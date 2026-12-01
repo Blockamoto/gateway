@@ -4,8 +4,7 @@ This is a narrow executable graph editor inside the existing top-left Recipe
 pane. Choose **New flow**, edit connections and selected fields, select retained
 outputs, then validate and save. Add the saved recipe from Tracks, Arm it, and
 press Play for the existing start review. Panel maximize is the existing
-workspace control. The separate `prototypes/flow-lab` remains synthetic and is
-not imported by this runtime.
+workspace control. The original synthetic Flow Lab prototype is preserved in the history before Gateway E.
 
 ## Implemented contract
 

@@ -1,0 +1,10 @@
+recipe headers
+name Bitcoin selected headers
+source bitcoin.header
+origin 0
+history sparse
+storage rows.json.v1
+table headers by ref
+
+for events
+  emit headers[decimal_format(.height)] = {bits: .bits, block: .block, height: .height, merkle_root: .merkle_root, nonce: .nonce, previous_block: .previous_block, raw_header: .raw_header, ref: decimal_format(.height), time: .time, version: .version}

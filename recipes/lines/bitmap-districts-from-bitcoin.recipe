@@ -1,0 +1,216 @@
+recipe bitmap-districts-from-bitcoin
+name Bitmap Districts Standard V1 from Bitcoin bytes
+source bitcoin.events
+origin 792435
+history ordered
+storage tables.cow.v1
+table winners by district
+table candidates by ref
+
+for events
+  if eq(.kind, "tx_begin")
+    let producer_tx_envelope = 0
+    if eq(.tx_index, 0)
+      let producer_block_envelope = 0
+  if eq(.kind, "input")
+    if not(.coinbase)
+      let producer_witness_size = list_length(.witness)
+      if less_equal(2, $producer_witness_size)
+        let producer_last_item = list_at(.witness, sub_uint($producer_witness_size, 1))
+        if less_equal(1, bytes_length($producer_last_item))
+          if bytes_equal(bytes_slice($producer_last_item, 0, 1), hex"50")
+            let producer_witness_size = sub_uint($producer_witness_size, 1)
+        if less_equal(2, $producer_witness_size)
+          let producer_script_index = sub_uint($producer_witness_size, 2)
+          let producer_script = list_at(.witness, $producer_script_index)
+          let producer_decoded_script = script_tokens($producer_script)
+          if get($producer_decoded_script, "complete")
+            let producer_script_hash = bytes_hex(bytes_sha256($producer_script))
+            let producer_scan = 0
+            let producer_stutter = false
+            let producer_input_envelope = 0
+            for each producer_item in get($producer_decoded_script, "tokens")
+              let producer_token = get($producer_item, "value")
+              let producer_opcode = get($producer_token, "opcode")
+              let producer_pushed = get($producer_token, "push")
+              let producer_data = get($producer_token, "data")
+              let producer_empty_push = and($producer_pushed, eq(bytes_length($producer_data), 0))
+              let producer_stage = $producer_scan
+              if eq($producer_stage, 0)
+                let producer_scan = 0
+                if $producer_empty_push
+                  let producer_scan = 1
+                  let producer_envelope_offset = get($producer_token, "offset")
+              if eq($producer_stage, 1)
+                if and(not($producer_pushed), eq($producer_opcode, 99))
+                  let producer_scan = 2
+                else
+                  let producer_stutter = $producer_empty_push
+                  let producer_scan = 0
+                  if $producer_empty_push
+                    let producer_scan = 1
+                    let producer_envelope_offset = get($producer_token, "offset")
+              if eq($producer_stage, 2)
+                if and($producer_pushed, bytes_equal($producer_data, hex"6f7264"))
+                  let producer_scan = 3
+                  let producer_payload = []
+                  let producer_pushnum = false
+                else
+                  let producer_stutter = $producer_empty_push
+                  let producer_scan = 0
+                  if $producer_empty_push
+                    let producer_scan = 1
+                    let producer_envelope_offset = get($producer_token, "offset")
+              if eq($producer_stage, 3)
+                if and(not($producer_pushed), eq($producer_opcode, 104))
+                  let producer_fields = literal"{\"kind\":\"object\",\"object\":{}}"
+                  let producer_body = hex""
+                  let producer_has_body = false
+                  let producer_tag = missing
+                  let producer_duplicate_fields = false
+                  let producer_unrecognized_even_field = false
+                  for each producer_part in $producer_payload
+                    let producer_part_bytes = get($producer_part, "value")
+                    if $producer_has_body
+                      let producer_body = bytes_concat($producer_body, $producer_part_bytes)
+                    else
+                      if present($producer_tag)
+                        let producer_tag_hex = bytes_hex($producer_tag)
+                        let producer_prior_field = object_find($producer_fields, $producer_tag_hex)
+                        let producer_had_field = present($producer_prior_field)
+                        if $producer_had_field
+                          let producer_duplicate_fields = true
+                        else
+                          let producer_prior_field = []
+                        if eq(bit_and(bytes_u64_le(bytes_slice($producer_tag, 0, 1)), 1), 0)
+                          if or(not(eq($producer_tag_hex, "02")), $producer_had_field)
+                            let producer_unrecognized_even_field = true
+                        let producer_fields = object_set($producer_fields, $producer_tag_hex, list_append($producer_prior_field, $producer_part_bytes))
+                        let producer_tag = missing
+                      else
+                        if eq(bytes_length($producer_part_bytes), 0)
+                          let producer_has_body = true
+                        else
+                          let producer_tag = $producer_part_bytes
+                  let producer_incomplete_field = present($producer_tag)
+                  let producer_content_type = hex"6170706c69636174696f6e2f6f637465742d73747265616d"
+                  if present(object_find($producer_fields, "01"))
+                    let producer_content_type = list_at(object_find($producer_fields, "01"), 0)
+                  let producer_content_encoding = hex""
+                  if present(object_find($producer_fields, "09"))
+                    let producer_content_encoding = list_at(object_find($producer_fields, "09"), 0)
+                  let producer_pointer_bytes = missing
+                  if present(object_find($producer_fields, "02"))
+                    let producer_pointer_bytes = list_at(object_find($producer_fields, "02"), 0)
+                  let producer_pointer = missing
+                  if present($producer_pointer_bytes)
+                    let producer_pointer = bytes_u64_le(bytes_trim_end($producer_pointer_bytes, 0))
+                  let producer_metadata = hex""
+                  if present(object_find($producer_fields, "05"))
+                    for each producer_meta in object_find($producer_fields, "05")
+                      let producer_metadata = bytes_concat($producer_metadata, get($producer_meta, "value"))
+                  let producer_parents = []
+                  if present(object_find($producer_fields, "03"))
+                    for each producer_parent in object_find($producer_fields, "03")
+                      let producer_parent_bytes = get($producer_parent, "value")
+                      let producer_parent_id = missing
+                      let producer_ref_size = bytes_length($producer_parent_bytes)
+                      if and(less_equal(32, $producer_ref_size), less_equal($producer_ref_size, 36))
+                        let producer_canonical_ref = true
+                        if and(less_equal(33, $producer_ref_size), less_equal($producer_ref_size, 35))
+                          let producer_canonical_ref = not(bytes_equal(bytes_slice($producer_parent_bytes, sub_uint($producer_ref_size, 1), $producer_ref_size), hex"00"))
+                        if $producer_canonical_ref
+                          let producer_parent_id = text_concat(text_concat(bytes_hex(bytes_reverse(bytes_slice($producer_parent_bytes, 0, 32))), "i"), decimal_format(bytes_u64_le(bytes_slice($producer_parent_bytes, 32, $producer_ref_size))))
+                      if present($producer_parent_id)
+                        let producer_parents = list_append($producer_parents, $producer_parent_id)
+                  let producer_delegate_bytes = missing
+                  if present(object_find($producer_fields, "0b"))
+                    let producer_delegate_bytes = list_at(object_find($producer_fields, "0b"), 0)
+                  let producer_delegate = missing
+                  if present($producer_delegate_bytes)
+                    let producer_delegate = missing
+                    let producer_ref_size = bytes_length($producer_delegate_bytes)
+                    if and(less_equal(32, $producer_ref_size), less_equal($producer_ref_size, 36))
+                      let producer_canonical_ref = true
+                      if and(less_equal(33, $producer_ref_size), less_equal($producer_ref_size, 35))
+                        let producer_canonical_ref = not(bytes_equal(bytes_slice($producer_delegate_bytes, sub_uint($producer_ref_size, 1), $producer_ref_size), hex"00"))
+                      if $producer_canonical_ref
+                        let producer_delegate = text_concat(text_concat(bytes_hex(bytes_reverse(bytes_slice($producer_delegate_bytes, 0, 32))), "i"), decimal_format(bytes_u64_le(bytes_slice($producer_delegate_bytes, 32, $producer_ref_size))))
+                  let producer_has_pointer = present($producer_pointer)
+                  if not($producer_has_pointer)
+                    let producer_pointer = 0
+                  let producer_has_delegate = present($producer_delegate)
+                  if not($producer_has_delegate)
+                    let producer_delegate = ""
+                  let __flow_row = {block: .block, block_order: $producer_block_envelope, body: $producer_body, content_encoding: $producer_content_encoding, content_hash: bytes_hex(bytes_sha256($producer_body)), content_type: $producer_content_type, delegate: $producer_delegate, duplicate_fields: $producer_duplicate_fields, envelope_index: $producer_input_envelope, fields: $producer_fields, has_body: $producer_has_body, has_content_type: present(object_find($producer_fields, "01")), has_delegate: $producer_has_delegate, has_pointer: $producer_has_pointer, height: .height, id: text_concat(text_concat(.txid, "i"), decimal_format($producer_tx_envelope)), incomplete_field: $producer_incomplete_field, incomplete_fields: $producer_incomplete_field, input_index: .input_index, kind: "reveal", metadata: $producer_metadata, parent_count: list_length($producer_parents), parents: $producer_parents, payload: $producer_payload, pointer: $producer_pointer, pushnum: $producer_pushnum, ref: inscription_ref(.height, .tx_index, $producer_tx_envelope), reveal_index: $producer_tx_envelope, script_offset: $producer_envelope_offset, script_sha256: $producer_script_hash, stutter: $producer_stutter, tx_index: .tx_index, txid: .txid, unrecognized_even_field: $producer_unrecognized_even_field, witness_script_index: $producer_script_index, wtxid: .wtxid}
+                  let consumer_marker = bytes_find_fold_ascii(get($__flow_row, "body"), hex"2e6269746d6170")
+                  if present($consumer_marker)
+                    let consumer_stem = bytes_slice(get($__flow_row, "body"), 0, $consumer_marker)
+                    let consumer_dot = bytes_find($consumer_stem, hex"2e")
+                    if not(present($consumer_dot))
+                      let consumer_reason = ""
+                      let consumer_media = media_type(get($__flow_row, "content_type"))
+                      let consumer_text_plain = false
+                      if present($consumer_media)
+                        if eq($consumer_media, "text/plain")
+                          let consumer_text_plain = true
+                      if not($consumer_text_plain)
+                        let consumer_reason = "text_plain_required"
+                      else
+                        let consumer_ascii = bytes_ascii(get($__flow_row, "body"))
+                        if not(present($consumer_ascii))
+                          let consumer_reason = "invalid_ascii"
+                      let consumer_decode_state = "fail"
+                      if eq($consumer_reason, "")
+                        let consumer_decode_state = "pass"
+                      let consumer_eligibility = "ineligible"
+                      let consumer_selection = "not-selected"
+                      let consumer_has_district = false
+                      let consumer_district = 0
+                      if eq($consumer_reason, "")
+                        if bytes_equal(bytes_concat($consumer_stem, hex"2e6269746d6170"), get($__flow_row, "body"))
+                          let consumer_number = decimal_parse($consumer_stem)
+                          if present($consumer_number)
+                            let consumer_has_district = true
+                            let consumer_district = $consumer_number
+                            if less_equal($consumer_number, get($__flow_row, "height"))
+                              let consumer_eligibility = "eligible"
+                              read winners[decimal_format($consumer_number)] as consumer_prior
+                              if present($consumer_prior)
+                                let consumer_reason = "already_claimed"
+                              else
+                                let consumer_selection = "selected"
+                                let consumer_reason = "first_qualifying_canonical_reveal"
+                            else
+                              let consumer_reason = "future_block"
+                          else
+                            let consumer_reason = "noncanonical_district"
+                        else
+                          let consumer_reason = "noncanonical_claim"
+                      let consumer_content = hex""
+                      if less_equal(bytes_length(get($__flow_row, "body")), 128)
+                        let consumer_content = get($__flow_row, "body")
+                      let consumer_candidate = {block: get($__flow_row, "block"), content: $consumer_content, content_hash: get($__flow_row, "content_hash"), decode_state: $consumer_decode_state, district: $consumer_district, eligibility: $consumer_eligibility, has_district: $consumer_has_district, height: get($__flow_row, "height"), kind: "district", ownership: "unknown", parent_count: get($__flow_row, "parent_count"), reason: $consumer_reason, ref: get($__flow_row, "ref"), reveal_index: get($__flow_row, "reveal_index"), selection: $consumer_selection, tx_index: get($__flow_row, "tx_index")}
+                      if eq($consumer_selection, "selected")
+                        put winners[decimal_format($consumer_district)] = $consumer_candidate
+                      put candidates[get($__flow_row, "ref")] = $consumer_candidate
+                  let producer_tx_envelope = add_uint($producer_tx_envelope, 1)
+                  let producer_input_envelope = add_uint($producer_input_envelope, 1)
+                  let producer_block_envelope = add_uint($producer_block_envelope, 1)
+                  let producer_scan = 0
+                else
+                  let producer_valid_push = true
+                  if not($producer_pushed)
+                    let producer_pushnum = true
+                    if eq($producer_opcode, 79)
+                      let producer_data = hex"81"
+                    else
+                      if and(less_equal(81, $producer_opcode), less_equal($producer_opcode, 96))
+                        let producer_data = uint_bytes_le(sub_uint($producer_opcode, 80), 1)
+                      else
+                        let producer_valid_push = false
+                  if $producer_valid_push
+                    let producer_payload = list_append($producer_payload, $producer_data)
+                  else
+                    let producer_scan = 0
+                    let producer_stutter = false

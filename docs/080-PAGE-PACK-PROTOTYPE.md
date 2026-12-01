@@ -1,6 +1,6 @@
 # Private immutable page-pack prototype
 
-Status: isolated experiment in `recipe_page_pack_experiment.go`, not wired into `ordinalTree`, staged checkpoints, any scheduler, public store or migration. Existing state generations and all existing page roots remain untouched. It has no measured end-to-end performance benefit.
+Status: isolated experiment in `recipe_page_pack_prototype_test.go`, not wired into `ordinalTree`, staged checkpoints, any scheduler, public store or migration. Existing state generations and all existing page roots remain untouched. It has no measured end-to-end performance benefit.
 
 ## Current staged-store behavior
 

@@ -1,10 +1,13 @@
 package main
 
 import (
+	"context"
 	"encoding/hex"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestV038PendingHeaderVerificationDoesNotRejectBlock(t *testing.T) {
@@ -30,17 +33,29 @@ func TestV038PendingHeaderVerificationDoesNotRejectBlock(t *testing.T) {
 }
 
 func TestV038PrefersConfiguredLocalCoreForHeaders(t *testing.T) {
-	d := t.TempDir()
-	if err := os.WriteFile(filepath.Join(d, "bitcoin.conf"), []byte("port=18444\n"), 0644); err != nil {
+	a := independentTestApp(t)
+	localCore := ordinaryFixture051(t, mainnetBlockOne(t), "")
+	discovered := ordinaryFixture051(t, mainnetBlockOne(t), "")
+	_, port, err := net.SplitHostPort(localCore)
+	if err != nil {
 		t.Fatal(err)
 	}
-	a := &app{settings: appSettings{BitcoinDataDir: d}, preferred: []string{"example.invalid:8333"}}
-	peers, core := a.headerPreferredPeers()
-	if core != "127.0.0.1:18444" {
-		t.Fatalf("core addr %q", core)
+	d := t.TempDir()
+	if err := os.WriteFile(filepath.Join(d, "bitcoin.conf"), []byte("port="+port+"\n"), 0644); err != nil {
+		t.Fatal(err)
 	}
-	if len(peers) < 2 || peers[0] != core {
-		t.Fatalf("local Core should be first header source: %#v", peers)
+	a.settings.CoreDisabled = false
+	a.settings.BitcoinDataDir = d
+	a.network.add(discovered, "fixture_bootstrap", nodeNetworkService)
+	a.network.maintain()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	session, err := a.network.headerSession(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if session.peer.addr != localCore {
+		t.Fatalf("header peer %s, want configured local Core %s", session.peer.addr, localCore)
 	}
 }
 

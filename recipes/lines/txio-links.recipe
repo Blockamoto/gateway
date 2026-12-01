@@ -1,0 +1,39 @@
+recipe txio-links
+name Input and output links
+source bitcoin.ordered
+origin 0
+history sparse
+storage rows.json.v1
+table links by ref
+table pending by ref
+lookup key="input_ref" name="cohort_creation" provider="cohort" revision="c6a0067795f578daa947a2a5fd0e948fd870b8bc011a7bb4646e35ef116d6734" semantic_hash="58c8841374463eedfc89c492396b66905c8b32381f7c5bcb3dcd993888caf073" source="bitcoin.input_creation" type="creation_evidence"
+lookup key="input_ref" name="same_block_creation" provider="same_block" revision="ae6fa76b20d98a4ee04cb76a4abe992033d6d2f79cb3f2fb192c6624c5e9a4ad" semantic_hash="4d18f47fc391e1461ee1465f2543514cfefee48a3662cd829b4263ea7c9493fc" source="bitcoin.input_creation" type="creation_evidence"
+lookup key="input_ref" name="stored_creation" provider="stored" revision="f93b1061645cfe45e45e884aa1f0cea7dced62bb4492833cd7cc249544cd3f86" semantic_hash="678160b23723ee90345645f821693861628d1e44c6e65f8f70a31acc5715634e" source="bitcoin.input_creation" type="creation_evidence"
+lookup key="input_ref" name="provider_creation" provider="provider" revision="e46c32e901b846daabdd01f49873a295ac800291fd13021e02aa28c9bcb38173" semantic_hash="1da58386b5b63524c42291f206721c2789fa8c72f52d2a8633d07718d6c6e3fd" source="bitcoin.input_creation" type="creation_evidence"
+
+for events
+  if eq(.kind, "tx_begin")
+    let vin = 0
+  if eq(.kind, "input")
+    let ref = input_ref(.height, .tx_index, $vin)
+    let chosen = missing
+    read cohort_creation[$ref] as cohort_evidence
+    if eq(get($cohort_evidence, "state"), "available")
+      let chosen = $cohort_evidence
+    else
+      read same_block_creation[$ref] as same_block_evidence
+      if eq(get($same_block_evidence, "state"), "available")
+        let chosen = $same_block_evidence
+      else
+        read stored_creation[$ref] as stored_evidence
+        if eq(get($stored_evidence, "state"), "available")
+          let chosen = $stored_evidence
+        else
+          read provider_creation[$ref] as provider_evidence
+          if eq(get($provider_evidence, "state"), "available")
+            let chosen = $provider_evidence
+    if present($chosen)
+      emit links[$ref] = {block_hash: .block, creation_block_hash: get($chosen, "block_hash"), input_index: $vin, output_ref: get($chosen, "position"), prev_txid: .prev_txid, prev_vout: .prev_vout, ref: $ref, tx_index: .tx_index, txid: .txid}
+    else
+      emit pending[$ref] = {block_hash: .block, evidence_state: "unavailable", input_index: $vin, prev_txid: .prev_txid, prev_vout: .prev_vout, ref: $ref, tx_index: .tx_index, txid: .txid}
+    let vin = add_money($vin, 1)

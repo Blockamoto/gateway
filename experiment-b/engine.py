@@ -1,0 +1,389 @@
+"""Finite typed row pipelines for the Gateway B experiment."""
+import hashlib
+import itertools
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+from dataclasses import dataclass
+
+import bitcoin
+import sources
+from cbor_reader import CBORBudget, CBORDecodeError, decode_cbor
+from script_flow import compile_pattern, label_scripts, matches, tokens
+
+VERSION = "gateway-b/1"
+MAX_HEIGHTS = 32
+MAX_ROWS = 100_000
+BLOCK = {"block_hash": "hash256?", "offset": "uint", "length": "uint", "raw": "bytes"}
+ID = re.compile(r"[a-f0-9]{64}")
+FIELD = re.compile(r"[a-z][a-z0-9_]{0,47}")
+BYTE_TRANSFORMS = {"slice":"bytes", "uintle":"uint", "hash256":"hash256",
+                   "compactsize":"uint", "utf8":"text", "cbor":"cbor"}
+VIEWS = {"inputs": "input_rows", "outputs": "output_rows", "witnesses": "witness_rows"}
+CHILD = {"inputs": dict(bitcoin.SCHEMAS["inputs"]), "outputs": dict(bitcoin.SCHEMAS["outputs"]),
+         "witnesses": {**bitcoin.SCHEMAS["witness"], "script_candidate": "bool"}}
+TX = {**bitcoin.SCHEMAS["transactions"], **{v: f"list<{k}>" for k, v in VIEWS.items()}}
+MATCH = {"block_hash": "hash256", "tx_index": "uint", "txid": "hash256", "input_index": "uint",
+         "item_index": "uint", "offset": "uint", "length": "uint", "span": "bytes"}
+TOKEN = {**{k:v for k,v in MATCH.items() if k!="span"}, "token_index":"uint",
+         "opcode":"uint","is_push":"bool","data":"bytes"}
+DEFINITIONS = {k: list(v.items()) for k, v in CHILD.items()}
+NATIVE_FIELDS = {"blocks":BLOCK, "headers":bitcoin.SCHEMAS["headers"], "transactions":TX,
+                 **CHILD, "tapscripts":CHILD["witnesses"], "matches":MATCH, "tokens":TOKEN}
+
+
+def encoded(obj):
+    return json.dumps(obj, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode()
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def instructions(recipe):
+    if not isinstance(recipe, str) or len(recipe) > 16_384:
+        raise ValueError("Recipe must be text under 16 KiB")
+    lines = [line.split() for line in recipe.splitlines() if line.strip()]
+    if not 1 <= len(lines) <= 64:
+        raise ValueError("Enter 1–64 instructions, one per line")
+    return lines
+
+
+def scope(source):
+    if not isinstance(source, dict):
+        raise ValueError("Select a block scope")
+    mode = source.get("mode")
+    if mode == "paste":
+        data = source.get("hex")
+        if not isinstance(data, str) or not data.strip() or len(data) > 8_200_000:
+            raise ValueError("Paste a bounded hex block")
+        return mode, data
+    def height(n):
+        if type(n) is not int or not 0 <= n <= 2_147_483_647:
+            raise ValueError("Heights must be non-negative integers")
+        return n
+    if mode == "single":
+        heights = [height(source.get("height"))]
+    elif mode == "list":
+        values = source.get("heights")
+        if not isinstance(values, list) or not 1 <= len(values) <= MAX_HEIGHTS:
+            raise ValueError("Choose 1–32 explicit heights")
+        heights = sorted({height(v) for v in values})
+        if len(heights) != len(values):
+            raise ValueError("Repeated block height")
+    elif mode == "range":
+        lo, hi = height(source.get("start")), height(source.get("end"))
+        if not 1 <= hi-lo+1 <= MAX_HEIGHTS:
+            raise ValueError("Choose an inclusive finite range of 1–32 blocks")
+        heights = list(range(lo, hi+1))
+    else:
+        raise ValueError("Choose a single height, an explicit list, a finite range, or pasted bytes.")
+    return mode, heights
+
+
+def literal(value, typ):
+    if typ in ("uint", "int"):
+        if not re.fullmatch(r"-?[0-9]+", value) or (typ == "uint" and value.startswith("-")):
+            raise ValueError("Expected integer predicate")
+        return int(value)
+    if typ == "bool":
+        if value not in ("true", "false"):
+            raise ValueError("Use true or false")
+        return value == "true"
+    if typ in ("hash256", "hash256?", "bytes"):
+        if not re.fullmatch(r"(?:[0-9a-fA-F]{2})*", value) or (typ.startswith("hash256") and len(value) != 64):
+            raise ValueError("Invalid hex predicate")
+        return value.lower()
+    if typ.startswith("list<") or typ == "cbor":
+        raise ValueError("where requires a scalar field")
+    return value
+
+
+def step_schema(kind, fields, words):
+    op, *args = words
+    if op in ("headers","transactions") and not args and kind == "blocks" and "raw" in fields:
+        return op, dict(bitcoin.SCHEMAS["headers"] if op == "headers" else TX)
+    if op in VIEWS and not args and fields.get(VIEWS[op]) == f"list<{op}>":
+        return op, dict(CHILD[op])
+    if op == "tapscripts" and not args and kind == "witnesses" and "script_candidate" in fields:
+        return op, fields
+    if op == "match" and kind == "tapscripts" and set(CHILD["witnesses"]) <= fields.keys():
+        compile_pattern(args)
+        return "matches", dict(MATCH)
+    if op == "tokens" and not args and kind == "matches" and set(MATCH) <= fields.keys():
+        return "tokens", dict(TOKEN)
+    if op == "where" and len(args) == 2 and args[0] in fields:
+        literal(args[1], fields[args[0]])
+        return kind, fields
+    if op == "select" and args and len(set(args)) == len(args) and all(a in fields for a in args):
+        return kind, {a: fields[a] for a in args}
+    if op == "number":
+        if len(args) != 6 or args[::2] != ["by", "from", "as"] or args[3] not in ("0", "1"):
+            raise ValueError("Use number by <field> from <0|1> as <column>")
+        group, column = args[1], args[5]
+        if fields.get(group) not in ("uint", "int", "bool", "bytes", "text", "hash256", "hash256?"):
+            raise ValueError(f"number by requires an existing scalar field: {group}")
+        if not FIELD.fullmatch(column) or column in fields or column in NATIVE_FIELDS[kind]:
+            raise ValueError(f"Choose a new field name for the number column: {column}")
+        return kind, {**fields, column: "uint"}
+    if op in BYTE_TRANSFORMS:
+        expected = {"slice":5,"compactsize":4}.get(op,3)
+        if (len(args) == expected and args[-2] == "as" and FIELD.fullmatch(args[-1])
+                and args[-1] not in fields and args[-1] not in NATIVE_FIELDS[kind]
+                and fields.get(args[0]) == "bytes"):
+            if op == "slice" and not all(re.fullmatch(r"[0-9]{1,8}", n) for n in args[1:3]):
+                raise ValueError("slice needs non-negative byte offset and length")
+            if op == "compactsize" and not re.fullmatch(r"[0-9]{1,8}", args[1]):
+                raise ValueError("compactsize needs a non-negative byte offset")
+            return kind, {**fields, args[-1]: BYTE_TRANSFORMS[op]}
+    raise ValueError(f"Invalid instruction for {kind}: {' '.join(words)}")
+
+
+@dataclass
+class Result:
+    payload: dict
+    metrics: dict
+    id: str
+
+    @property
+    def kind(self): return self.payload["kind"]
+    @property
+    def rows(self): return self.payload["rows"]
+    @property
+    def schema(self): return dict(self.payload["schema"])
+    @property
+    def anchors(self): return self.payload["anchors"]
+
+
+def framed_rows(block):
+    txs = [dict(tx, input_rows=[],output_rows=[],witness_rows=[]) for tx in block.transactions]
+    for view, children in (("inputs",block.inputs),("outputs",block.outputs),("witnesses",block.witness)):
+        for row in children:
+            txs[row["tx_index"]][VIEWS[view]].append(row)
+    for tx in txs:
+        for _, stack in itertools.groupby(tx["witness_rows"], key=lambda x:x["input_index"]):
+            label_scripts(list(stack))
+    return txs
+
+
+def atomic_write(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        tmp = Path(f.name)
+        try:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        except BaseException:
+            f.close()
+            tmp.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+class Engine:
+    def __init__(self, profile, provider=sources):
+        self.provider = provider
+        self.profile = Path(profile)
+        self.profile.mkdir(parents=True, exist_ok=True)
+
+    def saved(self, key):
+        if not ID.fullmatch(key):
+            raise ValueError("Use a complete 64-character producer ID")
+        path = self.profile / (key + ".json")
+        if not path.is_file():
+            raise ValueError("Saved producer unavailable in this profile")
+        data = path.read_bytes()
+        if digest(data) != key:
+            raise ValueError("Saved producer integrity check failed")
+        payload = json.loads(data)
+        if payload.get("version") != VERSION or payload.get("definitions") != json.loads(encoded(DEFINITIONS)):
+            raise ValueError("Saved producer contract has changed")
+        for anchor in payload["anchors"]:
+            self.provider.check_anchor(anchor)
+        return payload
+
+    def producers(self):
+        return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(self.profile.glob("*.label"))]
+
+    def save(self, result, name):
+        if not isinstance(name,str) or not 1 <= len(name.strip()) <= 80:
+            raise ValueError("Name the saved producer (1–80 characters)")
+        for anchor in result.anchors:
+            self.provider.check_anchor(anchor)
+        data = encoded(result.payload)
+        if digest(data) != result.id:
+            raise ValueError("Run integrity check failed")
+        atomic_write(self.profile / (result.id+".json"), data)
+        info = {"id":result.id,"name":name.strip(),"kind":result.kind,"count":len(result.rows)}
+        atomic_write(self.profile / (result.id+".label"), encoded(info))
+        return info
+
+    def plan(self, recipe, source):
+        lines = instructions(recipe)
+        parent = None
+        if lines[0] == ["blocks"]:
+            scope(source)
+            kind, schema = "blocks", BLOCK
+        elif len(lines[0]) == 2 and lines[0][0] == "saved":
+            if not isinstance(source,dict) or source.get("mode") != "saved":
+                raise ValueError("A saved producer inherits its exact original block scope")
+            parent = self.saved(lines[0][1])
+            kind, schema = parent["kind"], dict(parent["schema"])
+        else:
+            raise ValueError("Start with blocks or saved <producer ID>")
+        schemas = [schema]
+        for i, line in enumerate(lines[1:], 2):
+            try:
+                kind, schema = step_schema(kind,schema,line)
+            except ValueError as e:
+                raise ValueError(f"Line {i}: {e}") from e
+            schemas.append(schema)
+        return lines, parent, kind, schemas
+
+    def run(self, recipe, source):
+        lines, parent, kind, schemas = self.plan(recipe,source)
+        metrics = {"blocks_decoded":0, "saved_rows_read":0, "header_reads":0}
+        slice_budget = 8_000_000
+        utf8_budget = 8_000_000
+        cbor_budget = CBORBudget()
+        receipts = []
+        if parent is None:
+            checks = []
+            mode, selection = scope(source)
+            rows, anchors = [], []
+            total_bytes = 0
+            for item in ([selection] if mode == "paste" else selection):
+                if mode == "paste":
+                    raw, anchor = sources.load_paste(item)
+                elif self.provider is sources:
+                    raw, anchor = sources.load_height(item)
+                else:
+                    raw, anchor, receipt = self.provider.load_height(item)
+                    receipts.append(receipt)
+                total_bytes += len(raw)
+                if total_bytes > 16_000_000:
+                    raise ValueError("Selected bodies exceed the 16 MB run budget. Choose fewer blocks.")
+                rows.append({"block_hash":anchor["block_hash"],"offset":0,"length":len(raw),"raw":raw.hex()})
+                anchors.append(anchor)
+        else:
+            checks = list(parent["checks"])
+            receipts = list(parent.get("source_receipts", []))
+            rows, anchors = parent["rows"], parent["anchors"]
+            metrics["saved_rows_read"] = len(rows)
+        for n, (op,*args) in enumerate(lines[1:]):
+            if op == "transactions":
+                parsed = []
+                mainnet_heights = {a["block_hash"]: a["height"] for a in anchors
+                                   if a["network"] == "mainnet" and a["kind"] in ("retained", "gateway")}
+                for r in rows:
+                    raw = bytes.fromhex(r["raw"])
+                    block_hash = bitcoin.display_hash(bitcoin.hash256(raw[:80]))
+                    block = bitcoin.parse_block(raw, selected_mainnet_height=mainnet_heights.get(block_hash))
+                    checks.append({"block_hash":block.header["block_hash"], **block.checks})
+                    metrics["blocks_decoded"] += 1
+                    parsed.extend(framed_rows(block))
+                rows = parsed
+            elif op == "headers":
+                rows = [bitcoin.header_row(bytes.fromhex(r["raw"])) for r in rows]
+                metrics["header_reads"] += len(rows)
+            elif op in VIEWS:
+                rows = [child for r in rows for child in r[VIEWS[op]]]
+            elif op == "tapscripts":
+                rows = [r for r in rows if r["script_candidate"]]
+            elif op == "match":
+                pattern = compile_pattern(args)
+                hits = []
+                total_bytes = 0
+                for row in rows:
+                    script = bytes.fromhex(row["data"])
+                    for start,end in matches(script,pattern):
+                        total_bytes += end-start
+                        if total_bytes > 4_000_000:
+                            raise ValueError("Matched bytes exceed output budget")
+                        hit = {k: row[k] for k in MATCH if k not in ("offset","length","span")}
+                        hits.append({**hit,"offset":row["data_offset"]+start,"length":end-start,
+                                     "span":script[start:end].hex()})
+                        if len(hits) > MAX_ROWS:
+                            raise ValueError("Match count exceeds bounded row budget")
+                rows = hits
+            elif op == "tokens":
+                found = []
+                for row in rows:
+                    coords = {k:row[k] for k in MATCH if k not in ("offset","length","span")}
+                    for i,(opcode,data,start,end) in enumerate(tokens(bytes.fromhex(row["span"]))):
+                        if len(found) >= MAX_ROWS:
+                            raise ValueError("Token count exceeds bounded row budget")
+                        found.append({**coords,"offset":row["offset"]+start,"length":end-start,
+                                      "token_index":i,"opcode":opcode,"is_push":data is not None,
+                                      "data":(data or b"").hex()})
+                rows = found
+            elif op == "where":
+                field, value = args
+                expected = literal(value, schemas[n][field])
+                rows = [r for r in rows if r[field] == expected]
+            elif op == "select":
+                rows = [{k:r[k] for k in args} for r in rows]
+            elif op == "number":
+                group, start, column = args[1], int(args[3]), args[5]
+                counters = {}
+                numbered = []
+                for row in rows:
+                    key = row[group]
+                    value = counters.get(key, start)
+                    numbered.append({**row, column: value})
+                    counters[key] = value + 1
+                rows = numbered
+            else:
+                transformed = []
+                for row_index, row in enumerate(rows):
+                    raw = bytes.fromhex(row[args[0]])
+                    if op == "slice":
+                        off, length = map(int,args[1:3])
+                        if off+length > len(raw):
+                            raise ValueError("slice exceeds field bounds")
+                        slice_budget -= length
+                        if slice_budget < 0:
+                            raise ValueError("Sliced fields exceed the byte budget for this run")
+                        value = raw[off:off+length].hex()
+                    elif op == "compactsize":
+                        cursor = bitcoin.Cursor(memoryview(raw))
+                        cursor.take(int(args[1]))
+                        value = cursor.compact_size()
+                    elif op == "uintle":
+                        if len(raw) not in (1,2,4,8):
+                            raise ValueError("uintle requires 1, 2, 4 or 8 bytes")
+                        value = int.from_bytes(raw, "little")
+                    elif op == "cbor":
+                        try:
+                            value = decode_cbor(raw, budget=cbor_budget)
+                        except CBORDecodeError as exc:
+                            raise ValueError(f"Line {n+2}, row {row_index+1}, field {args[0]}: {exc}") from exc
+                    elif op == "utf8":
+                        utf8_budget -= len(raw)
+                        if utf8_budget < 0:
+                            raise ValueError("UTF-8 fields exceed the byte budget for this run")
+                        try:
+                            value = raw.decode("utf-8", errors="strict")
+                        except UnicodeDecodeError as exc:
+                            raise ValueError(f"Line {n+2}, row {row_index+1}: invalid UTF-8 in {args[0]} "
+                                             f"at byte offset {exc.start} ({exc.reason})") from exc
+                    else:
+                        value = bitcoin.display_hash(bitcoin.hash256(raw))
+                    transformed.append({**row,args[-1]:value})
+                rows = transformed
+            if len(rows) > MAX_ROWS:
+                raise ValueError("Output exceeds bounded row budget")
+        payload = {"version":VERSION,"instructions":lines,"kind":kind,"schema":list(schemas[-1].items()),
+                   "definitions":DEFINITIONS,"anchors":anchors,"checks":checks,"rows":rows}
+        if receipts:
+            payload["source_receipts"] = receipts
+        if self.provider is not sources:
+            for anchor in anchors:
+                self.provider.check_anchor(anchor)
+        data = encoded(payload)
+        return Result(payload,metrics,digest(data))

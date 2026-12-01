@@ -179,14 +179,3 @@ func (a *app) localBitcoinAdvertisement() (uint64, int64) {
 	}
 	return flags, height
 }
-func (a *app) gatewayListenerAddress() string {
-	if a.source == nil {
-		return ""
-	}
-	a.source.mu.Lock()
-	defer a.source.mu.Unlock()
-	if a.source.tcp == nil {
-		return ""
-	}
-	return a.source.tcp.Addr().String()
-}

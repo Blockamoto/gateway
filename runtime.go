@@ -117,6 +117,9 @@ func (a *app) handleRuntimeQuit(w http.ResponseWriter, r *http.Request) {
 		if a.network != nil {
 			a.network.stop()
 		}
+		if a.closeRecipeWorkbench != nil {
+			a.closeRecipeWorkbench()
+		}
 		_ = a.saveCacheIndex()
 		_ = os.Remove(runtimePath(a.dataDir))
 		stopWindowsTray()

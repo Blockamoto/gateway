@@ -2,14 +2,12 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"io"
-	mrand "math/rand"
 	"net"
 	"strconv"
 	"strings"
@@ -64,80 +62,6 @@ type message struct {
 	payload []byte
 }
 
-func fetchBlock(hash [32]byte, expectedHeader []byte, preferred []string) ([]byte, string, error) {
-	return fetchBlockContext(context.Background(), hash, expectedHeader, preferred)
-}
-func fetchBlockContext(ctx context.Context, hash [32]byte, expectedHeader []byte, preferred []string) ([]byte, string, error) {
-	candidates := append([]string{}, preferred...)
-	discovered, _ := discoverPeersContext(ctx)
-	candidates = append(candidates, discovered...)
-	seen := map[string]bool{}
-	attempts := 0
-	for _, addr := range candidates {
-		if err := ctx.Err(); err != nil {
-			return nil, "", err
-		}
-		if seen[addr] {
-			continue
-		}
-		seen[addr] = true
-		attempts++
-		if attempts > 64 {
-			break
-		}
-		c, err := (&net.Dialer{Timeout: 6 * time.Second}).DialContext(ctx, "tcp", addr)
-		if err != nil {
-			continue
-		}
-		stop := context.AfterFunc(ctx, func() { _ = c.Close() })
-		p, err := handshakeOutbound(c, addr)
-		if err != nil {
-			stop()
-			_ = c.Close()
-			continue
-		}
-		// Standard archival Bitcoin peers advertise NODE_NETWORK. BOD sparse
-		// peers are tried separately by fetchBlockFromOverlay and need not lie
-		// about NODE_NETWORK just to serve a cached block.
-		if p.services&nodeNetworkService == 0 {
-			stop()
-			_ = p.conn.Close()
-			continue
-		}
-		invType := uint32(2)
-		if p.services&nodeWitnessService != 0 {
-			invType = 0x40000002
-		}
-		var req bytes.Buffer
-		req.Write(encodeVarInt(1))
-		_ = binary.Write(&req, binary.LittleEndian, invType)
-		req.Write(hash[:])
-		if err = writeMessage(p.conn, "getdata", req.Bytes()); err != nil {
-			stop()
-			_ = p.conn.Close()
-			continue
-		}
-		msg, err := waitForBlockOrNotFound(p, 22*time.Second)
-		stop()
-		_ = p.conn.Close()
-		if err != nil {
-			continue
-		}
-		if len(msg.payload) < 81 {
-			continue
-		}
-		gotHash := hash256(msg.payload[:80])
-		if gotHash != hash {
-			continue
-		}
-		if len(expectedHeader) == 80 && !bytes.Equal(msg.payload[:80], expectedHeader) {
-			continue
-		}
-		return msg.payload, p.addr, nil
-	}
-	return nil, "", fmt.Errorf("no archival peer served the requested block; peer availability varies, so try again")
-}
-
 func waitForBlockOrNotFound(p *peerConn, timeout time.Duration) (message, error) {
 	p.conn.SetReadDeadline(time.Now().Add(timeout))
 	defer p.conn.SetReadDeadline(time.Time{})
@@ -155,69 +79,6 @@ func waitForBlockOrNotFound(p *peerConn, timeout time.Duration) (message, error)
 			_ = writeMessage(p.conn, "pong", m.payload)
 		}
 	}
-}
-
-func connectAnyPeer(preferred []string, requireArchive bool) (*peerConn, error) {
-	seen := map[string]bool{}
-	try := func(candidates []string) *peerConn {
-		for _, addr := range candidates {
-			if seen[addr] {
-				continue
-			}
-			seen[addr] = true
-			p, err := connectPeer(addr)
-			if err != nil {
-				continue
-			}
-			if requireArchive && p.services&nodeNetworkService == 0 {
-				_ = p.conn.Close()
-				continue
-			}
-			return p
-		}
-		return nil
-	}
-	// Preferred peers really are a fast path now. In particular, a local
-	// Bitcoin Core listener is attempted before any DNS-seed work is done.
-	if p := try(preferred); p != nil {
-		return p, nil
-	}
-	discovered, _ := discoverPeers()
-	if p := try(discovered); p != nil {
-		return p, nil
-	}
-	return nil, fmt.Errorf("could not connect to a suitable Bitcoin peer")
-}
-
-func discoverPeers() ([]string, error) {
-	return discoverPeersContext(context.Background())
-}
-func discoverPeersContext(ctx context.Context) ([]string, error) {
-	var all []string
-	for _, seed := range dnsSeeds {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		ips, err := net.DefaultResolver.LookupIP(ctx, "ip", seed)
-		if err != nil {
-			continue
-		}
-		for _, ip := range ips {
-			all = append(all, net.JoinHostPort(ip.String(), strconv.Itoa(mainnetPort)))
-		}
-		if len(all) >= 96 {
-			break
-		}
-	}
-	if len(all) == 0 {
-		return nil, fmt.Errorf("DNS seeds returned no peers")
-	}
-	r := mrand.New(mrand.NewSource(time.Now().UnixNano()))
-	r.Shuffle(len(all), func(i, j int) { all[i], all[j] = all[j], all[i] })
-	if len(all) > 96 {
-		all = all[:96]
-	}
-	return all, nil
 }
 
 type advertisedPeer struct {

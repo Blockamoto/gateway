@@ -1212,68 +1212,6 @@ func (a *app) queryPeers(req overlayRequest, capability string) (overlayResponse
 	return overlayResponse{}, overlayPeer{}, fmt.Errorf("Gateway peers could not answer: %s", strings.Join(errs, "; "))
 }
 
-// fetchBlockFromOverlay deliberately uses normal Bitcoin getdata/block. The
-// BOD protocol supplies knowledge; Bitcoin P2P supplies raw blocks.
-func (a *app) fetchBlockFromOverlay(hash string) (blockData, overlayPeer, error) {
-	if a.network != nil {
-		return a.network.fetchModuleBlock(hash)
-	}
-	peers := a.getOverlayPeers()
-	rawHash, err := displayHashRaw(hash)
-	if err != nil {
-		return blockData{}, overlayPeer{}, err
-	}
-	var errs []string
-	for _, p := range peers {
-		if !peerHasCap(p, "blockdata") {
-			continue
-		}
-		c, err := net.DialTimeout("tcp", p.Addr, 4*time.Second)
-		if err != nil {
-			errs = append(errs, p.Addr+": "+err.Error())
-			continue
-		}
-		pc, err := handshakeOutbound(c, p.Addr)
-		if err != nil {
-			_ = c.Close()
-			errs = append(errs, p.Addr+": "+err.Error())
-			continue
-		}
-		var req bytes.Buffer
-		req.Write(encodeVarInt(1))
-		_ = binary.Write(&req, binary.LittleEndian, uint32(2))
-		req.Write(rawHash[:])
-		if err = writeMessage(pc.conn, "getdata", req.Bytes()); err == nil {
-			var m message
-			m, err = waitForBlockOrNotFound(pc, 22*time.Second)
-			if err == nil && len(m.payload) >= 81 {
-				_ = pc.conn.Close()
-				height := int64(-1)
-				if loc, _, e := a.queryBlockLocationByHash(hash); e == nil {
-					height = loc.Height
-				}
-				return blockData{Height: height, BlockHash: strings.ToLower(hash), Raw: m.payload}, p, nil
-			}
-		}
-		_ = pc.conn.Close()
-		if err != nil {
-			errs = append(errs, p.Addr+": "+err.Error())
-		}
-	}
-	if len(errs) == 0 {
-		return blockData{}, overlayPeer{}, fmt.Errorf("no Gateway peer advertised a local block store")
-	}
-	return blockData{}, overlayPeer{}, fmt.Errorf("%s", strings.Join(errs, "; "))
-}
-
-func (a *app) queryBlockLocationByHash(hash string) (blockLocation, overlayPeer, error) {
-	resp, peer, err := a.queryPeers(overlayRequest{Type: "hashloc", BlockHash: strings.ToLower(hash)}, "blockloc")
-	if err != nil || resp.BlockLocation == nil {
-		return blockLocation{}, overlayPeer{}, err
-	}
-	return *resp.BlockLocation, peer, nil
-}
-
 func validHash(s string) bool {
 	if len(s) != 64 {
 		return false

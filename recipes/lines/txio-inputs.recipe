@@ -1,0 +1,15 @@
+recipe txio-inputs
+name Spending input outpoints
+source bitcoin.ordered
+origin 0
+history sparse
+storage rows.json.v1
+table inputs by ref
+
+for events
+  if eq(.kind, "tx_begin")
+    let vin = 0
+  if eq(.kind, "input")
+    let ref = input_ref(.height, .tx_index, $vin)
+    emit inputs[$ref] = {block_hash: .block, input_index: $vin, prev_txid: .prev_txid, prev_vout: .prev_vout, ref: $ref, tx_index: .tx_index, txid: .txid}
+    let vin = add_money($vin, 1)

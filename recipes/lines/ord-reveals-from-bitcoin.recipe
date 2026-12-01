@@ -1,0 +1,164 @@
+recipe ord-reveals-from-bitcoin
+name Ord reveals from Bitcoin bytes
+source bitcoin.events
+origin 0
+history sparse
+storage rows.json.v1
+table reveals by ref
+
+for events
+  if eq(.kind, "tx_begin")
+    let tx_envelope = 0
+    if eq(.tx_index, 0)
+      let block_envelope = 0
+  if eq(.kind, "input")
+    if not(.coinbase)
+      let witness_size = list_length(.witness)
+      if less_equal(2, $witness_size)
+        let last_item = list_at(.witness, sub_uint($witness_size, 1))
+        if less_equal(1, bytes_length($last_item))
+          if bytes_equal(bytes_slice($last_item, 0, 1), hex"50")
+            let witness_size = sub_uint($witness_size, 1)
+        if less_equal(2, $witness_size)
+          let script_index = sub_uint($witness_size, 2)
+          let script = list_at(.witness, $script_index)
+          let decoded_script = script_tokens($script)
+          if get($decoded_script, "complete")
+            let script_hash = bytes_hex(bytes_sha256($script))
+            let scan = 0
+            let stutter = false
+            let input_envelope = 0
+            for each item in get($decoded_script, "tokens")
+              let token = get($item, "value")
+              let opcode = get($token, "opcode")
+              let pushed = get($token, "push")
+              let data = get($token, "data")
+              let empty_push = and($pushed, eq(bytes_length($data), 0))
+              let stage = $scan
+              if eq($stage, 0)
+                let scan = 0
+                if $empty_push
+                  let scan = 1
+                  let envelope_offset = get($token, "offset")
+              if eq($stage, 1)
+                if and(not($pushed), eq($opcode, 99))
+                  let scan = 2
+                else
+                  let stutter = $empty_push
+                  let scan = 0
+                  if $empty_push
+                    let scan = 1
+                    let envelope_offset = get($token, "offset")
+              if eq($stage, 2)
+                if and($pushed, bytes_equal($data, hex"6f7264"))
+                  let scan = 3
+                  let payload = []
+                  let pushnum = false
+                else
+                  let stutter = $empty_push
+                  let scan = 0
+                  if $empty_push
+                    let scan = 1
+                    let envelope_offset = get($token, "offset")
+              if eq($stage, 3)
+                if and(not($pushed), eq($opcode, 104))
+                  let fields = literal"{\"kind\":\"object\",\"object\":{}}"
+                  let body = hex""
+                  let has_body = false
+                  let tag = missing
+                  let duplicate_fields = false
+                  let unrecognized_even_field = false
+                  for each part in $payload
+                    let part_bytes = get($part, "value")
+                    if $has_body
+                      let body = bytes_concat($body, $part_bytes)
+                    else
+                      if present($tag)
+                        let tag_hex = bytes_hex($tag)
+                        let prior_field = object_find($fields, $tag_hex)
+                        let had_field = present($prior_field)
+                        if $had_field
+                          let duplicate_fields = true
+                        else
+                          let prior_field = []
+                        if eq(bit_and(bytes_u64_le(bytes_slice($tag, 0, 1)), 1), 0)
+                          if or(not(eq($tag_hex, "02")), $had_field)
+                            let unrecognized_even_field = true
+                        let fields = object_set($fields, $tag_hex, list_append($prior_field, $part_bytes))
+                        let tag = missing
+                      else
+                        if eq(bytes_length($part_bytes), 0)
+                          let has_body = true
+                        else
+                          let tag = $part_bytes
+                  let incomplete_field = present($tag)
+                  let content_type = hex"6170706c69636174696f6e2f6f637465742d73747265616d"
+                  if present(object_find($fields, "01"))
+                    let content_type = list_at(object_find($fields, "01"), 0)
+                  let content_encoding = hex""
+                  if present(object_find($fields, "09"))
+                    let content_encoding = list_at(object_find($fields, "09"), 0)
+                  let pointer_bytes = missing
+                  if present(object_find($fields, "02"))
+                    let pointer_bytes = list_at(object_find($fields, "02"), 0)
+                  let pointer = missing
+                  if present($pointer_bytes)
+                    let pointer = bytes_u64_le(bytes_trim_end($pointer_bytes, 0))
+                  let metadata = hex""
+                  if present(object_find($fields, "05"))
+                    for each meta in object_find($fields, "05")
+                      let metadata = bytes_concat($metadata, get($meta, "value"))
+                  let parents = []
+                  if present(object_find($fields, "03"))
+                    for each parent in object_find($fields, "03")
+                      let parent_bytes = get($parent, "value")
+                      let parent_id = missing
+                      let ref_size = bytes_length($parent_bytes)
+                      if and(less_equal(32, $ref_size), less_equal($ref_size, 36))
+                        let canonical_ref = true
+                        if and(less_equal(33, $ref_size), less_equal($ref_size, 35))
+                          let canonical_ref = not(bytes_equal(bytes_slice($parent_bytes, sub_uint($ref_size, 1), $ref_size), hex"00"))
+                        if $canonical_ref
+                          let parent_id = text_concat(text_concat(bytes_hex(bytes_reverse(bytes_slice($parent_bytes, 0, 32))), "i"), decimal_format(bytes_u64_le(bytes_slice($parent_bytes, 32, $ref_size))))
+                      if present($parent_id)
+                        let parents = list_append($parents, $parent_id)
+                  let delegate_bytes = missing
+                  if present(object_find($fields, "0b"))
+                    let delegate_bytes = list_at(object_find($fields, "0b"), 0)
+                  let delegate = missing
+                  if present($delegate_bytes)
+                    let delegate = missing
+                    let ref_size = bytes_length($delegate_bytes)
+                    if and(less_equal(32, $ref_size), less_equal($ref_size, 36))
+                      let canonical_ref = true
+                      if and(less_equal(33, $ref_size), less_equal($ref_size, 35))
+                        let canonical_ref = not(bytes_equal(bytes_slice($delegate_bytes, sub_uint($ref_size, 1), $ref_size), hex"00"))
+                      if $canonical_ref
+                        let delegate = text_concat(text_concat(bytes_hex(bytes_reverse(bytes_slice($delegate_bytes, 0, 32))), "i"), decimal_format(bytes_u64_le(bytes_slice($delegate_bytes, 32, $ref_size))))
+                  let has_pointer = present($pointer)
+                  if not($has_pointer)
+                    let pointer = 0
+                  let has_delegate = present($delegate)
+                  if not($has_delegate)
+                    let delegate = ""
+                  emit reveals[inscription_ref(.height, .tx_index, $tx_envelope)] = {block: .block, block_order: $block_envelope, body: $body, content_encoding: $content_encoding, content_hash: bytes_hex(bytes_sha256($body)), content_type: $content_type, delegate: $delegate, duplicate_fields: $duplicate_fields, envelope_index: $input_envelope, fields: $fields, has_body: $has_body, has_content_type: present(object_find($fields, "01")), has_delegate: $has_delegate, has_pointer: $has_pointer, height: .height, id: text_concat(text_concat(.txid, "i"), decimal_format($tx_envelope)), incomplete_field: $incomplete_field, incomplete_fields: $incomplete_field, input_index: .input_index, kind: "reveal", metadata: $metadata, parent_count: list_length($parents), parents: $parents, payload: $payload, pointer: $pointer, pushnum: $pushnum, ref: inscription_ref(.height, .tx_index, $tx_envelope), reveal_index: $tx_envelope, script_offset: $envelope_offset, script_sha256: $script_hash, stutter: $stutter, tx_index: .tx_index, txid: .txid, unrecognized_even_field: $unrecognized_even_field, witness_script_index: $script_index, wtxid: .wtxid}
+                  let tx_envelope = add_uint($tx_envelope, 1)
+                  let input_envelope = add_uint($input_envelope, 1)
+                  let block_envelope = add_uint($block_envelope, 1)
+                  let scan = 0
+                else
+                  let valid_push = true
+                  if not($pushed)
+                    let pushnum = true
+                    if eq($opcode, 79)
+                      let data = hex"81"
+                    else
+                      if and(less_equal(81, $opcode), less_equal($opcode, 96))
+                        let data = uint_bytes_le(sub_uint($opcode, 80), 1)
+                      else
+                        let valid_push = false
+                  if $valid_push
+                    let payload = list_append($payload, $data)
+                  else
+                    let scan = 0
+                    let stutter = false

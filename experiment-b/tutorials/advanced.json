@@ -1,0 +1,239 @@
+[
+  {
+    "title": "Number the first two coinbase outputs",
+    "catalog": "Sats · sat-state · current FIFO state and sat-ranges",
+    "source": {
+      "mode": "range",
+      "start": 0,
+      "end": 1
+    },
+    "recipe": "blocks\ntransactions\nwhere coinbase true\noutputs\nselect block_hash txid output_index value_sats",
+    "observation": "Each block contains a single coinbase output of 5,000,000,000 sats. In issuance order, genesis accounts for sats 0–4,999,999,999 and block 1 for sats 5,000,000,000–9,999,999,999. Gateway records the genesis output as unspendable.",
+    "history": "These first two blocks suffice for this issuance example. A complete placement at a later tip requires every selected block from genesis or an authenticated earlier Sat checkpoint plus its uninterrupted suffix. Optional retention of spent-output ranges has its own coverage.",
+    "concepts": "The wire value gives the size of each range. Ordinal FIFO assigns identities by subsidy order, carries input ranges into outputs in order and sends fee ranges to the coinbase after subsidy.",
+    "reference": "docs/SATS-INDEX.md, recipes/builtins/sat-state.json, recipes/builtins/sat-ranges.json",
+    "expect": {
+      "count": 2,
+      "first": {
+        "block_hash": "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f",
+        "txid": "4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b",
+        "output_index": 0,
+        "value_sats": 5000000000
+      }
+    }
+  },
+  {
+    "title": "Locate the spend of a known output",
+    "catalog": "Satline · satline · forward and reverse satpoint evidence",
+    "source": {
+      "mode": "single",
+      "height": 908657
+    },
+    "recipe": "blocks\ntransactions\ninputs\nwhere prev_txid d1fac8dcc2902546525ececd9dfba755543fb90c70b4035dae57273a12548e75\nwhere prev_vout 2\nselect tx_index input_index prev_txid prev_vout txid",
+    "observation": "Input 0 of transaction 13 spends output 2 of transaction 12 in the same block. This gives the transaction and input for one forward hop from that outpoint.",
+    "history": "The selected block contains both ends of this spend. Following an individual sat requires its starting outpoint and offset, authenticated spends and the amounts needed at each hop. Starting from a sat number requires issuance or an authenticated placement. A journey only covers the hops established through its stated tip.",
+    "concepts": "To examine the funding side, replace everything after transactions with where tx_index 12, outputs, where output_index 2 and select value_sats, each on its own line. The primary Satline module keeps previously recorded evidence. Starting or resuming a trace is release-gated.",
+    "reference": "satline.go, satline_release_077_test.go, docs/SATS-INDEX.md",
+    "expect": {
+      "count": 1,
+      "first": {
+        "tx_index": 13,
+        "input_index": 0,
+        "prev_txid": "d1fac8dcc2902546525ececd9dfba755543fb90c70b4035dae57273a12548e75",
+        "prev_vout": 2,
+        "txid": "3115812a9c00347092987e389f5047ff5e24dab3d7fddcea99993579c3caa288"
+      }
+    }
+  },
+  {
+    "title": "Split a spent range between payment and fee",
+    "catalog": "Sats · sat-state · historical ranges, transaction fees and block fee prefix",
+    "source": {
+      "mode": "single",
+      "height": 908657
+    },
+    "recipe": "blocks\ntransactions\nwhere tx_index 13\noutputs\nselect tx_index output_index value_sats",
+    "observation": "Transaction 13 has one output of 589,000 sats. Its sole input consumes 600,000 sats from transaction 12, output 2. FIFO sends input offsets 0–588,999 to the output and offsets 589,000–599,999 into the transaction’s 11,000-sat fee.",
+    "history": "The two transactions establish this relative split. Proving the global sat numbers requires the prior input ranges from a genesis-first state or matching checkpoint. To place a fee sat in this block’s coinbase, account for the subsidy, fees of all earlier non-coinbase transactions and the coinbase outputs in order.",
+    "concepts": "Inspect the previous amount by changing 13 to 12 and inserting where output_index 2 after outputs. To check the single input, use where tx_index 13, inputs and select prev_txid prev_vout after transactions. Historical range retention preserves the spent output’s ordered identities where enabled.",
+    "reference": "satline.go, fee_cache_077.go, recipes/builtins/sat-ranges.json",
+    "expect": {
+      "count": 1,
+      "first": {
+        "tx_index": 13,
+        "output_index": 0,
+        "value_sats": 589000
+      }
+    }
+  },
+  {
+    "title": "Read the 908657.bitmap District claim",
+    "catalog": "Bitmap Districts · bitmap-districts-standard-v1",
+    "source": {
+      "mode": "single",
+      "height": 908657
+    },
+    "recipe": "blocks\ntransactions\nwitnesses\ntapscripts\nmatch op:00 op:63 push:6f7264 push:01 push:746578742f706c61696e op:00 push:3930383635372e6269746d6170 op:68\ntokens\nwhere token_index 6\nutf8 data as claim\nselect tx_index input_index item_index offset claim",
+    "observation": "Transaction 357, input 0, witness item 1 contains the whole ASCII body 908657.bitmap and the text/plain content-type field. Its target equals its reveal height. The recipe matches this particular envelope layout, including its closing opcode.",
+    "history": "An isolated reveal supplies candidate evidence. The complete Standard V1 District table evaluates all qualifying reveals in height, transaction and transaction-wide envelope order from 792435, or resumes its own authenticated checkpoint. The first qualifying reveal for each district wins. Current ownership requires separate evidence.",
+    "concepts": "The empty push after the content type opens the body. Rule checks use the claimant’s own ASCII bytes. Leading zeros, whitespace and a target above the reveal height fail. The shown UTF-8 conversion makes the already matched ASCII literal readable.",
+    "reference": "bitmap_standard.go, bitmap_canonical.go, recipes/protocols/bitmap-districts-from-bitcoin-v2.json",
+    "expect": {
+      "count": 1,
+      "first": {
+        "tx_index": 357,
+        "input_index": 0,
+        "item_index": 1,
+        "offset": 134885,
+        "claim": "908657.bitmap"
+      }
+    }
+  },
+  {
+    "title": "Compare District profiles on a text/plain parameter",
+    "catalog": "District profiles · bitmap · bitmap-districts · bitmap-districts-canonical · bitmap-districts-canonical-v2",
+    "source": {
+      "mode": "single",
+      "height": 908657
+    },
+    "recipe": "blocks\ntransactions\nwhere tx_index 2054\nwitnesses\ntapscripts\nmatch op:00 op:63 push:6f7264 pushes* op:68\ntokens\nwhere token_index 4\nutf8 data as media\nselect tx_index media",
+    "observation": "Transaction 2054 declares text/plain;charset=utf-8. Standard V1 accepts parameters on text/plain and interprets the actual body bytes as ASCII. To inspect this body, change token_index 4 to 6. It contains a BRC-20 JSON transfer, which fails the District claim grammar.",
+    "history": "The frozen canonical V1 pair declares a genesis-first origin. Canonical V2 and Standard V1 use the Bitmap origin at 792435. The legacy bitmap base and experimental bitmap-districts also begin their declared segments at 792435. Each profile retains its own rules, selection history and identity.",
+    "concepts": "The legacy bitmap base ignores MIME for a recognized claim. The experimental District profile interprets the declared charset. The fixed canonical rules ignore charset when checking raw ASCII. This fixture isolates the content-type check from the whole-body grammar.",
+    "reference": "index_catalog.go, bitmap_development.go, bitmap_canonical.go",
+    "expect": {
+      "count": 1,
+      "first": {
+        "tx_index": 2054,
+        "media": "text/plain;charset=utf-8"
+      }
+    }
+  },
+  {
+    "title": "Check the transaction bound for 0.0.bitmap",
+    "catalog": "Bitmap Parcels · bitmap-parcels-standard-v1 · candidate grammar and target bounds",
+    "source": {
+      "mode": "single",
+      "height": 0
+    },
+    "recipe": "blocks\ncompactsize raw 80 as district_tx_count\nselect block_hash district_tx_count",
+    "observation": "Bitcoin block 0 declares one transaction. The parcel component is a zero-based transaction position, so 0 fits the target for 0.0.bitmap and 1 is out of bounds. This reads the target block. The Parcel reveal occurs elsewhere.",
+    "history": "For this coordinate, the target count comes from Bitcoin genesis. Claim validation also needs the actual reveal, the selected 0.bitmap District and creation-time proof of its parent relationship. A complete Standard V1 Parcel table requires consecutive evaluations from 792435 and matching District winners. The older bitmap-parcels-standard-v1 generation is retained for inspection.",
+    "concepts": "The primary repository’s separate mainnet case places the 0.bitmap parent at 953i0.792435 and the 0.0.bitmap child at 1362i0.843701. Its test checks the parent’s bounded ancestry. This B recipe verifies only the coordinate bound using its retained genesis block.",
+    "reference": "bitmap_canonical.go, recipe_parcel_mainnet_test.go, docs/bitmap-evidence/parcel-0-0/source-manifest.json",
+    "expect": {
+      "count": 1,
+      "first": {
+        "block_hash": "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f",
+        "district_tx_count": 1
+      }
+    }
+  },
+  {
+    "title": "Find the outputs of a prospective District parent",
+    "catalog": "Parcel parent evidence · bitmap-parcels · bitmap-parcels-canonical · bitmap-parcels-canonical-v2 · bitmap-parcels-standard-v1",
+    "source": {
+      "mode": "single",
+      "height": 908657
+    },
+    "recipe": "blocks\ntransactions\nwhere tx_index 357\noutputs\nselect txid output_index value_sats",
+    "observation": "The transaction revealing 908657.bitmap creates output 0 with 330 sats and output 1 with 929,831 sats. These output positions and amounts are available for checking a later child’s claimed parent. A verifier must still establish the District winner, locate its inscribed sat and follow intervening spends to the child’s input.",
+    "history": "The saved V1 canonical Parcel profile starts at genesis. V2 and Standard V1 begin at 792435 and bind their corresponding District profile. The frozen implementations require creation-time parent evidence, using retained pre-block Sat context where supported. Unresolved same-block movements or missing context cannot finalize a Parcel.",
+    "concepts": "A parent tag names an inscription. A satpoint additionally identifies the containing transaction output and its offset. These two output values alone do not place the inscription. The V4 replay track has a separate parent policy and store.",
+    "reference": "bitmap_canonical.go, bitmap_standard.go, bitmap_parent_context.go",
+    "expect": {
+      "count": 2,
+      "first": {
+        "txid": "d6ff24111d85bedc0eb308e211cb196dd36961147d3456b9a1b9fa6059880498",
+        "output_index": 0,
+        "value_sats": 330
+      }
+    }
+  },
+  {
+    "title": "Distinguish a delegate from a Parcel parent",
+    "catalog": "Parcel replay · bitmap-parcels-standard-v1-replay-v4 · saved bitmap-parcels-standard-v1-replay (V3)",
+    "source": {
+      "mode": "single",
+      "height": 908657
+    },
+    "recipe": "blocks\ntransactions\nwhere tx_index 330\nwitnesses\ntapscripts\nmatch op:00 op:63 push:6f7264 push:0b pushes* op:68\ntokens\nwhere token_index 4\nselect tx_index input_index length data",
+    "observation": "The envelope in transaction 330 puts a 32-byte reference (33 bytes including the push opcode) after tag 11 (hex 0b), the Ord delegate field. Replacing push:0b with push:03 returns zero rows for this layout. Parcel validation requires tag 3 naming the selected District parent and evidence that the child’s reveal transaction actually spends the parent satpoint.",
+    "history": "The V4 Parcel track begins at 792435 and pins its own parent-policy identity. Its retained-raw, tx-locators and txio-links proof routes require the relevant authenticated prefix from genesis through the validation phase. Production replay needs the District checkpoint and selected transaction evidence, including intervening parent moves, initial placement and fee-origin cases. A lookup miss leaves the relationship unresolved. A no-spend rejection requires a checked scan of the complete interval and its attestation.",
+    "concepts": "Retained raw blocks supply transaction bytes directly. Locators supply positions to verify against blocks. Audited IO links locate funding and spending inputs. Each route still needs the actual bytes and values. Earlier Parcel V3 receipts keep their original identity.",
+    "reference": "bitmap_standard.go, docs/INDEXING.md, recipes/protocols/ord-parent-satpoint-replay-from-bitcoin.json",
+    "expect": {
+      "count": 1,
+      "first": {
+        "tx_index": 330,
+        "input_index": 0,
+        "length": 33,
+        "data": "00eb1b4db161c1bb90e61da8d9938b4ff022ec1a41004eec65c0b6c7d3eafc0a"
+      }
+    }
+  },
+  {
+    "title": "Identify the Bitcoin source of a District outcome",
+    "catalog": "Legacy Bitmap Chain · bitmap-chain · legacy bitmap-districts and bitmap-parcels",
+    "source": {
+      "mode": "single",
+      "height": 908657
+    },
+    "recipe": "blocks\ntransactions\nwhere tx_index 357\nwitnesses\ntapscripts\nmatch op:00 op:63 push:6f7264 pushes* op:68\nselect block_hash txid tx_index input_index item_index",
+    "observation": "The row identifies the selected Bitcoin block and transaction containing the 908657.bitmap reveal. In the legacy District Chain a block’s accepted District winners, in physical reveal order, are the input to the isolated outcome hash. This row supplies the source coordinate for a candidate.",
+    "history": "The legacy bitmap-chain consumes consecutive completed outcomes of its own experimental District producer from the declared segment at 792435. Earlier claims lie outside that segment. A completed empty outcome can advance the chain. Missing or unresolved producer evidence leaves a gap.",
+    "concepts": "Keep the per-block outcome, cumulative outcome, source Bitcoin hash and profile-bound commitment as distinct values. The separate experimental Parcel producer bitmap-parcels checks District-parent evidence. Its results do not enter this District-only chain.",
+    "reference": "bitmap_development.go, index_catalog.go, bitmap_profiles.go",
+    "expect": {
+      "count": 1,
+      "first": {
+        "block_hash": "00000000000000000001d253a31be91698f02d4851078e3cd5b4e29048219d26",
+        "txid": "d6ff24111d85bedc0eb308e211cb196dd36961147d3456b9a1b9fa6059880498",
+        "tx_index": 357,
+        "input_index": 0,
+        "item_index": 1
+      }
+    }
+  },
+  {
+    "title": "Reproduce the Bitcoin anchor of a saved Chain step",
+    "catalog": "Saved Bitmap Chains · bitmap-district-chain-dev-v1 · bitmap-parcel-chain-dev-v1",
+    "source": {
+      "mode": "single",
+      "height": 908657
+    },
+    "recipe": "blocks\nslice raw 0 80 as header_bytes\nhash256 header_bytes as source_hash\nselect block_hash source_hash",
+    "observation": "Hashing the 80-byte header reproduces the selected Bitcoin block hash for height 908657. Both saved development Chain profiles use a selected source hash as one input. Their per-block winner records and prior commitments come from separate saved state.",
+    "history": "Both draft chains start at the selected valid 0.bitmap reveal, then require a completed producer outcome for every following height. The District Chain binds bitmap-districts-canonical and the Parcel Chain binds bitmap-parcels-canonical, the frozen V1 producers with genesis-first evaluation. A step also needs the exact profile, active rule registry, previous commitments and its selected source block.",
+    "concepts": "The draft codec sorts encoded winner IDs, hashes their concatenation with single SHA-256 and folds each outcome into the running commitments. The recipe’s double SHA-256 with reversed display order reproduces only the Bitcoin header identifier. Both chain executors are disabled in the primary checkout.",
+    "reference": "bitmap_chain_codec.go, bitmap_canonical.go, bitmap_capabilities.go",
+    "expect": {
+      "count": 1,
+      "first": {
+        "block_hash": "00000000000000000001d253a31be91698f02d4851078e3cd5b4e29048219d26",
+        "source_hash": "00000000000000000001d253a31be91698f02d4851078e3cd5b4e29048219d26"
+      }
+    }
+  },
+  {
+    "title": "Check an eligibility condition for Terrain Claim Chains",
+    "catalog": "Bitmap: Terrain Claim Chains · bitmap-compatibility · legacy bitmap base and pinned OPI eligibility",
+    "source": {
+      "mode": "single",
+      "height": 908657
+    },
+    "recipe": "blocks\ntransactions\nwhere tx_index 357\nwitnesses\ntapscripts\nmatch op:00 op:63 push:6f7264 pushes* op:68\ntokens\nwhere token_index 4\nutf8 data as content_type\nselect tx_index input_index content_type",
+    "observation": "The 908657.bitmap candidate in transaction 357 declares text/plain, satisfying the pinned OPI comparator’s MIME condition. Its eligibility still depends on historical boundness and numbering. The primary comparator reports historical_context_missing when MIME passes on a Full record.",
+    "history": "The Gateway base uses physical reveal order from 792435 and evaluates its direct body independently of MIME. A complete OPI winner requires the pinned Ord history for boundness and inscription numbering, followed by prior eligible claims in inscription-number order. Lean records omit the comparator’s evidence. Terrain Claim Chains is gated.",
+    "concepts": "The named profile is opi-0a09b987c87692ec3cabd404c8bcc7367707ee9a-eligibility. It checks text/plain or text/plain with parameters on saved Full candidates. The comparator labels necessary conditions and leaves the base winner untouched.",
+    "reference": "bitmap_compatibility.go, index_catalog.go, docs/bitmap-evidence/opi-bitmap-index.py",
+    "expect": {
+      "count": 1,
+      "first": {
+        "tx_index": 357,
+        "input_index": 0,
+        "content_type": "text/plain"
+      }
+    }
+  }
+]

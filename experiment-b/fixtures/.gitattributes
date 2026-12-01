@@ -1,0 +1,3 @@
+# Preserve the exact provenance bytes pinned by selected-headers.json and sources.py.
+*.json -text
+validated-header-receipt.json whitespace=cr-at-eol

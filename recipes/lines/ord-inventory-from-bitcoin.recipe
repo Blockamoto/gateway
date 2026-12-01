@@ -1,0 +1,186 @@
+recipe ord-inventory-from-bitcoin
+name Complete Ord inventory from Bitcoin bytes
+source bitcoin.events
+origin 0
+history sparse
+storage rows.json.v1
+profile gateway-ordered-streaming-v2
+table reveals by ref
+table diagnostics by ordinal
+
+for events
+  if eq(.kind, "tx_begin")
+    let tx_envelope = 0
+    if eq(.tx_index, 0)
+      let block_envelope = 0
+      let inventory_witness_bytes = 0
+      let inventory_payload_items = 0
+      let inventory_diagnostics = 0
+  if eq(.kind, "input")
+    for each inventory_witness_item in .witness
+      let inventory_witness_bytes = add_uint($inventory_witness_bytes, add_uint(bytes_length(get($inventory_witness_item, "value")), 1))
+      require inventory_witness_bytes_limit = less_equal($inventory_witness_bytes, 4000000)
+    if not(.coinbase)
+      let witness_size = list_length(.witness)
+      if less_equal(2, $witness_size)
+        let last_item = list_at(.witness, sub_uint($witness_size, 1))
+        if less_equal(1, bytes_length($last_item))
+          if bytes_equal(bytes_slice($last_item, 0, 1), hex"50")
+            let witness_size = sub_uint($witness_size, 1)
+        if less_equal(2, $witness_size)
+          let script_index = sub_uint($witness_size, 2)
+          let script = list_at(.witness, $script_index)
+          let scan = 0
+          let stutter = false
+          let input_envelope = 0
+          for script_tokens item in $script
+            if eq(get($item, "index"), 0)
+              let script_hash = bytes_hex(bytes_sha256($script))
+            let token = get($item, "value")
+            let opcode = get($token, "opcode")
+            let pushed = get($token, "push")
+            let data = get($token, "data")
+            let empty_push = and($pushed, eq(bytes_length($data), 0))
+            let stage = $scan
+            if eq($stage, 0)
+              let scan = 0
+              if $empty_push
+                let scan = 1
+                let envelope_offset = get($token, "offset")
+            if eq($stage, 1)
+              if and(not($pushed), eq($opcode, 99))
+                let scan = 2
+              else
+                let stutter = $empty_push
+                let scan = 0
+                if $empty_push
+                  let scan = 1
+                  let envelope_offset = get($token, "offset")
+            if eq($stage, 2)
+              if and($pushed, bytes_equal($data, hex"6f7264"))
+                let scan = 3
+                builder_begin payload_builder as list
+                let pushnum = false
+              else
+                let stutter = $empty_push
+                let scan = 0
+                if $empty_push
+                  let scan = 1
+                  let envelope_offset = get($token, "offset")
+            if eq($stage, 3)
+              if and(not($pushed), eq($opcode, 104))
+                require inventory_occurrence_limit = less_equal(add_uint($block_envelope, 1), 100000)
+                builder_freeze payload_builder as payload
+                builder_begin fields_builder as groups
+                builder_begin body_builder as bytes
+                let has_body = false
+                let tag = missing
+                let duplicate_fields = false
+                let unrecognized_even_field = false
+                for each part in $payload
+                  let part_bytes = get($part, "value")
+                  if $has_body
+                    builder_add body_builder = $part_bytes
+                  else
+                    if present($tag)
+                      let tag_hex = bytes_hex($tag)
+                      builder_add fields_builder[$tag_hex] = $part_bytes as prior_field_count
+                      let had_field = not(eq($prior_field_count, 0))
+                      if $had_field
+                        let duplicate_fields = true
+                      if eq(bit_and(bytes_u64_le(bytes_slice($tag, 0, 1)), 1), 0)
+                        if or(not(eq($tag_hex, "02")), $had_field)
+                          let unrecognized_even_field = true
+                      let tag = missing
+                    else
+                      if eq(bytes_length($part_bytes), 0)
+                        let has_body = true
+                      else
+                        let tag = $part_bytes
+                builder_freeze fields_builder as fields
+                builder_freeze body_builder as body
+                let incomplete_field = present($tag)
+                let content_type = hex"6170706c69636174696f6e2f6f637465742d73747265616d"
+                if present(grouped_find($fields, "01"))
+                  let content_type = list_at(grouped_find($fields, "01"), 0)
+                let content_encoding = hex""
+                if present(grouped_find($fields, "09"))
+                  let content_encoding = list_at(grouped_find($fields, "09"), 0)
+                let pointer_bytes = missing
+                if present(grouped_find($fields, "02"))
+                  let pointer_bytes = list_at(grouped_find($fields, "02"), 0)
+                let pointer = missing
+                if present($pointer_bytes)
+                  let pointer = bytes_u64_le(bytes_trim_end($pointer_bytes, 0))
+                builder_begin metadata_builder as bytes
+                if present(grouped_find($fields, "05"))
+                  for each meta in grouped_find($fields, "05")
+                    builder_add metadata_builder = get($meta, "value")
+                builder_freeze metadata_builder as metadata
+                builder_begin parents_builder as list
+                if present(grouped_find($fields, "03"))
+                  for each parent in grouped_find($fields, "03")
+                    let parent_bytes = get($parent, "value")
+                    let parent_id = missing
+                    let ref_size = bytes_length($parent_bytes)
+                    if and(less_equal(32, $ref_size), less_equal($ref_size, 36))
+                      let canonical_ref = true
+                      if and(less_equal(33, $ref_size), less_equal($ref_size, 35))
+                        let canonical_ref = not(bytes_equal(bytes_slice($parent_bytes, sub_uint($ref_size, 1), $ref_size), hex"00"))
+                      if $canonical_ref
+                        let parent_id = text_concat(text_concat(bytes_hex(bytes_reverse(bytes_slice($parent_bytes, 0, 32))), "i"), decimal_format(bytes_u64_le(bytes_slice($parent_bytes, 32, $ref_size))))
+                    if present($parent_id)
+                      builder_add parents_builder = $parent_id
+                builder_freeze parents_builder as parents
+                let delegate_bytes = missing
+                if present(grouped_find($fields, "0b"))
+                  let delegate_bytes = list_at(grouped_find($fields, "0b"), 0)
+                let delegate = missing
+                if present($delegate_bytes)
+                  let delegate = missing
+                  let ref_size = bytes_length($delegate_bytes)
+                  if and(less_equal(32, $ref_size), less_equal($ref_size, 36))
+                    let canonical_ref = true
+                    if and(less_equal(33, $ref_size), less_equal($ref_size, 35))
+                      let canonical_ref = not(bytes_equal(bytes_slice($delegate_bytes, sub_uint($ref_size, 1), $ref_size), hex"00"))
+                    if $canonical_ref
+                      let delegate = text_concat(text_concat(bytes_hex(bytes_reverse(bytes_slice($delegate_bytes, 0, 32))), "i"), decimal_format(bytes_u64_le(bytes_slice($delegate_bytes, 32, $ref_size))))
+                let has_pointer = present($pointer)
+                if not($has_pointer)
+                  let pointer = 0
+                let has_delegate = present($delegate)
+                if not($has_delegate)
+                  let delegate = ""
+                emit reveals[inscription_ref(.height, .tx_index, $tx_envelope)] = {block: .block, block_order: $block_envelope, body: $body, content_encoding: $content_encoding, content_hash: bytes_hex(bytes_sha256($body)), content_type: $content_type, delegate: $delegate, duplicate_fields: $duplicate_fields, envelope_index: $input_envelope, fields: $fields, has_body: $has_body, has_content_type: present(grouped_find($fields, "01")), has_delegate: $has_delegate, has_pointer: $has_pointer, height: .height, id: text_concat(text_concat(.txid, "i"), decimal_format($tx_envelope)), incomplete_field: $incomplete_field, incomplete_fields: $incomplete_field, input_index: .input_index, kind: "reveal", metadata: $metadata, parent_count: list_length($parents), parents: $parents, payload: $payload, pointer: $pointer, pushnum: $pushnum, ref: inscription_ref(.height, .tx_index, $tx_envelope), reveal_index: $tx_envelope, script_offset: $envelope_offset, script_sha256: $script_hash, stutter: $stutter, tx_index: .tx_index, txid: .txid, unrecognized_even_field: $unrecognized_even_field, witness_script_index: $script_index, wtxid: .wtxid}
+                let tx_envelope = add_uint($tx_envelope, 1)
+                let input_envelope = add_uint($input_envelope, 1)
+                let block_envelope = add_uint($block_envelope, 1)
+                let scan = 0
+              else
+                let valid_push = true
+                if not($pushed)
+                  let pushnum = true
+                  if eq($opcode, 79)
+                    let data = hex"81"
+                  else
+                    if and(less_equal(81, $opcode), less_equal($opcode, 96))
+                      let data = uint_bytes_le(sub_uint($opcode, 80), 1)
+                    else
+                      let valid_push = false
+                if $valid_push
+                  let inventory_payload_items = add_uint($inventory_payload_items, 1)
+                  require inventory_payload_items_limit = less_equal($inventory_payload_items, 250000)
+                  builder_add payload_builder = $data
+                else
+                  builder_drop payload_builder
+                  emit diagnostics[decimal_format($inventory_diagnostics)] = {code: "non_push_envelope_opcode", has_offset: true, input_index: .input_index, offset: $envelope_offset, ordinal: decimal_format($inventory_diagnostics), tx_index: .tx_index}
+                  let inventory_diagnostics = add_uint($inventory_diagnostics, 1)
+                  let scan = 0
+                  let stutter = false
+          else
+            emit diagnostics[decimal_format($inventory_diagnostics)] = {code: "malformed_script", has_offset: false, input_index: .input_index, offset: 0, ordinal: decimal_format($inventory_diagnostics), tx_index: .tx_index}
+            let inventory_diagnostics = add_uint($inventory_diagnostics, 1)
+          if eq($scan, 3)
+            builder_drop payload_builder
+            emit diagnostics[decimal_format($inventory_diagnostics)] = {code: "unterminated_envelope", has_offset: true, input_index: .input_index, offset: $envelope_offset, ordinal: decimal_format($inventory_diagnostics), tx_index: .tx_index}
+            let inventory_diagnostics = add_uint($inventory_diagnostics, 1)

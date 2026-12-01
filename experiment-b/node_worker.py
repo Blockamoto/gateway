@@ -1,0 +1,79 @@
+"""Typed recipe evaluator owned by the Gateway process. All node I/O uses its private pipes."""
+import base64
+from pathlib import Path
+import sys
+
+# -I isolates the interpreter; only the Go binary's extracted engine is added.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import json
+from engine import encoded, digest
+from bitcoin import header_row, MAX_BLOCK_BYTES
+from recipe_api import RecipeAPI
+import sources
+
+
+def write_frame(value):
+    sys.stdout.buffer.write(encoded(value) + b"\n")
+    sys.stdout.buffer.flush()
+
+
+class GatewaySource:
+    def __init__(self):
+        self.recent = {}
+
+    def request(self, op, height=0):
+        write_frame({"source":op, "height":height})
+        frame = json.loads(sys.stdin.buffer.readline(9_000_000))
+        if "error" in frame:
+            raise sources.EvidenceError(frame["error"])
+        return frame["value"]
+
+    def status(self):
+        return {**self.request("status"), "blocks":list(reversed(self.recent.values()))}
+
+    def load_height(self, height):
+        result = self.request("block", height)
+        raw = base64.b64decode(result["raw"], validate=True)
+        anchor = result["anchor"]
+        if (anchor["kind"] != "gateway" or anchor["network"] != "mainnet" or
+                anchor["height"] != height or not 80 <= len(raw) <= MAX_BLOCK_BYTES or
+                len(raw) != anchor["size"] or digest(raw) != anchor["sha256"] or
+                header_row(raw)["block_hash"] != anchor["block_hash"]):
+            raise sources.EvidenceError("Gateway body differs from its verification receipt")
+        self.recent.pop(height, None)
+        self.recent[height] = {"height":height, "hash":anchor["block_hash"]}
+        if len(self.recent)>32:
+            del self.recent[next(iter(self.recent))]
+        return raw, anchor, {"height":height, "block_hash":anchor["block_hash"], **result["acquisition"]}
+
+    def check_anchor(self, anchor):
+        if anchor.get("kind") != "gateway":
+            # Old archived outputs keep their original immutable evidence and ID.
+            sources.check_anchor(anchor)
+            if anchor["kind"] == "paste":
+                return
+        elif (anchor.get("network") != "mainnet" or anchor.get("evidence") != "gateway-selected-header"
+              or not sources.DIGEST.fullmatch(anchor.get("sha256",""))
+              or not 80 <= anchor.get("size",0) <= MAX_BLOCK_BYTES):
+            raise sources.EvidenceError("Invalid Gateway source anchor")
+        current = self.request("anchor", anchor["height"])
+        if current["block_hash"] != anchor["block_hash"] or current["height"] != anchor["height"]:
+            raise sources.EvidenceError(f"Saved block at height {anchor['height']} conflicts with the selected chain")
+
+
+def main():
+    if sys.version_info < (3, 10):
+        raise SystemExit("Recipe Workbench requires Python 3.10 or newer")
+    api = RecipeAPI(Path(sys.argv[1]), GatewaySource())
+    write_frame({"ready":True})
+    for line in sys.stdin.buffer:
+        try:
+            request = json.loads(line)
+            status, value, filename = api.handle(request["method"], request["path"], request.get("body") or {})
+            write_frame({"status":status, "body":value, "filename":filename})
+        except (ValueError, OSError) as exc:
+            write_frame({"status":422, "body":{"status":"unavailable_or_incomplete", "error":str(exc)}})
+
+
+if __name__ == "__main__":
+    main()

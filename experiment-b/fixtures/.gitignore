@@ -1,0 +1,3 @@
+# Retain third-party inscription bytes only on the local machine.
+/908657.raw
+/.import-*

@@ -1148,6 +1148,9 @@ func (a *app) shutdownForUpdate() error {
 	case <-time.After(15 * time.Second):
 		return fmt.Errorf("active requests did not finish; update postponed. Restart Gateway before retrying")
 	}
+	if a.closeRecipeWorkbench != nil {
+		a.closeRecipeWorkbench()
+	}
 	a.syncMu.Lock()
 	if a.syncCancel != nil {
 		a.syncCancel()

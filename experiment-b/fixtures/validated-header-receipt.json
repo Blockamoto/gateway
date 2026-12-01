@@ -1,0 +1,43 @@
+{
+  "verified_utc": "2026-11-04T17:42:15.851388+00:00",
+  "bootstrap_status": {
+    "header_bootstrap_state": "ready",
+    "header_bootstrap_height": 969479,
+    "header_state": "current",
+    "header_target_source": "peer version start_height (unverified estimate)",
+    "header_last_progress": "2026-11-04T17:39:21Z",
+    "header_speed": 1982.4765631511345,
+    "ready": true,
+    "syncing": false,
+    "header_count": 974556,
+    "header_height": 974555,
+    "header_target_height": 974555,
+    "tip_hash": "00000000000000000001b178a3950a34c98e94bfadad5c97e5080928b5fa7950",
+    "header_source": "100.11.133.76:8333",
+    "header_mirror_required": false,
+    "message": "Caught up with this Bitcoin peer; its advertised target is only an estimate."
+  },
+  "paused_status": {
+    "header_bootstrap_state": "ready",
+    "header_bootstrap_height": 969479,
+    "header_state": "paused",
+    "header_target_source": "peer version start_height (unverified estimate)",
+    "header_last_progress": "2026-11-04T17:39:21Z",
+    "header_speed": 1982.4765631511345,
+    "ready": true,
+    "syncing": false,
+    "header_count": 974556,
+    "header_height": 974555,
+    "header_target_height": 974555,
+    "tip_hash": "00000000000000000001b178a3950a34c98e94bfadad5c97e5080928b5fa7950",
+    "header_source": "100.11.133.76:8333",
+    "header_mirror_required": false,
+    "message": "Header synchronization is paused by you."
+  },
+  "validated_header_count": 974556,
+  "validated_headers_sha256": "92ef3d4dc190a557494ab9b5e5d77e0d8044a7ad3c588f386253ccdc2bfcce24",
+  "baseline_prefix_sha256": "64889ec9d2d520cb7e8ffef7c4cd30e07bbeb5f53ead05404fac70e66498d467",
+  "additional_peer_headers": 5076,
+  "header_validation": "Gateway appendCheckedHeaders checked all imported headers and peer tail; selected header chain only, not full script/UTXO consensus",
+  "executable_sha256": "4d29ad765af8b25cf378fbf6de591bb343e336278770859fdefabad6c26ec194"
+}

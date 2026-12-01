@@ -1,0 +1,12 @@
+recipe output-scripts
+name Retained output scripts
+source bitcoin.ordered
+origin 0
+history sparse
+storage rows.json.v1
+table outputs by ref
+
+for events
+  if eq(.kind, "output")
+    let ref = output_ref(.height, .tx_index, .vout)
+    emit outputs[$ref] = {block_hash: .block, ref: $ref, script: .script}

@@ -1,0 +1,438 @@
+recipe ord-parent-satpoint-replay-from-bitcoin
+name Ord parent satpoint replay from Bitcoin evidence
+source bitcoin.events
+origin 0
+history ordered
+storage tables.cow.v1
+profile gateway-ordered-streaming-v2
+table relationships by key
+lookup key="chain_evidence_key" name="chain_evidence" provider="retained-raw" revision="dc055d316033583bb16335d73c24a7c4820d4891f22a4d40daf304a4ec381cdd" semantic_hash="02747fe1d9c3701acf9f4a9bf666e35643ad8a9bf03bd1bfc57753ef95fbf556" source="bitcoin.chain_evidence" type="chain_evidence"
+
+for events
+  let request = literal"{\"kind\":\"object\",\"object\":{\"child_tx_index\":{\"kind\":\"uint\",\"uint\":\"0\"},\"enabled\":{\"kind\":\"bool\"},\"point_block\":{\"kind\":\"text\"},\"point_height\":{\"kind\":\"uint\",\"uint\":\"0\"},\"point_offset\":{\"kind\":\"uint\",\"uint\":\"0\"},\"point_tx_index\":{\"kind\":\"uint\",\"uint\":\"0\"},\"point_txid\":{\"kind\":\"text\"},\"point_vout\":{\"kind\":\"uint\",\"uint\":\"0\"}}}"
+  if and(and(get($request, "enabled"), eq(.kind, "tx_end")), eq(.tx_index, get($request, "child_tx_index")))
+    let active = true
+    let state = "pending"
+    let reason = ""
+    let vin_present = false
+    let vin = 0
+    let error_prefix = ""
+    let missing_prefix = "Missing checked parent movement evidence: "
+    let overflow_error = "satoshi value overflow"
+    let point_height = get($request, "point_height")
+    let point_block = get($request, "point_block")
+    let point_txid = get($request, "point_txid")
+    let point_tx_index = get($request, "point_tx_index")
+    let point_vout = get($request, "point_vout")
+    let point_offset = get($request, "point_offset")
+    for range hop in 128
+      if $active
+        let error_prefix = ""
+        read chain_evidence[text_concat(text_concat(text_concat(text_concat("anchor", "/"), decimal_format($point_height)), "/"), $point_block)] as point_anchor
+        if not(get($point_anchor, "ok"))
+          let reason = get($point_anchor, "error")
+          let active = false
+        if $active
+          if or(not(less_equal($point_height, .height)), and(eq(.height, $point_height), less_equal(.tx_index, $point_tx_index)))
+            let state = "rejected"
+            let reason = "Parent satpoint did not exist before this reveal transaction."
+            let active = false
+        if $active
+          if and(eq($point_tx_index, 0), or(and(eq($point_height, 91722), less_equal(91880, .height)), and(eq($point_height, 91812), less_equal(91842, .height))))
+            let reason = "Historical duplicate coinbase needs checked movement before replacement."
+            let active = false
+        if $active
+          read chain_evidence[text_concat(text_concat(text_concat(text_concat(text_concat(text_concat("tx", "/"), decimal_format(.height)), "/"), .block), "/"), decimal_format(.tx_index))] as child_tx
+          if not(get($child_tx, "ok"))
+            let reason = text_concat(text_concat($missing_prefix, $error_prefix), get($child_tx, "error"))
+            let active = false
+          if $active
+            for range page_1 in get($child_tx, "input_pages")
+              if and($active, true)
+                read chain_evidence[text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat("inputs", "/"), decimal_format(.height)), "/"), .block), "/"), decimal_format(get($child_tx, "tx_index"))), "/"), decimal_format($page_1))] as page_1_data
+                if not(get($page_1_data, "ok"))
+                  let reason = text_concat(text_concat($missing_prefix, $error_prefix), get($page_1_data, "error"))
+                  let active = false
+                if $active
+                  for each page_1_row in get($page_1_data, "items")
+                    if $active
+                      if and(and(not(get(get($page_1_row, "value"), "coinbase")), eq(get(get($page_1_row, "value"), "prev_txid"), $point_txid)), eq(get(get($page_1_row, "value"), "prev_vout"), $point_vout))
+                        let vin_present = true
+                        let vin = get(get($page_1_row, "value"), "index")
+                        let state = "verified"
+                        let reason = "The reveal spends the authenticated parent satpoint."
+                        let active = false
+        if $active
+          if and(and(eq($point_height, 0), eq($point_block, "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f")), eq($point_tx_index, 0))
+            let reason = text_concat(text_concat($missing_prefix, $error_prefix), "The sat is at a known unspendable output; no sparse miss is proof of unspentness.")
+            let active = false
+        if $active
+          read chain_evidence[text_concat(text_concat(text_concat(text_concat(text_concat(text_concat("tx", "/"), decimal_format($point_height)), "/"), $point_block), "/"), decimal_format($point_tx_index))] as point_tx
+          if not(get($point_tx, "ok"))
+            let reason = text_concat(text_concat($missing_prefix, $error_prefix), get($point_tx, "error"))
+            let active = false
+          if $active
+            for range terminal_page in get($point_tx, "output_pages")
+              if $active
+                if and(less_equal(mul_uint($terminal_page, 256), $point_vout), not(less_equal(mul_uint(add_uint($terminal_page, 1), 256), $point_vout)))
+                  read chain_evidence[text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat("outputs", "/"), decimal_format($point_height)), "/"), $point_block), "/"), decimal_format($point_tx_index)), "/"), decimal_format($terminal_page))] as terminal_data
+                  if not(get($terminal_data, "ok"))
+                    let reason = text_concat(text_concat($missing_prefix, $error_prefix), get($terminal_data, "error"))
+                    let active = false
+                  if $active
+                    for each terminal_output in get($terminal_data, "items")
+                      if $active
+                        if and(eq(get(get($terminal_output, "value"), "index"), $point_vout), or(not(less_equal(get(get($terminal_output, "value"), "script_length"), 10000)), bytes_equal(get(get($terminal_output, "value"), "script_first"), hex"6a")))
+                          let reason = text_concat(text_concat($missing_prefix, $error_prefix), "The sat occupies a provably unspendable output; no missing spender lookup is interpreted as unspent.")
+                          let active = false
+        if $active
+          read chain_evidence[text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat("spend", "/"), decimal_format($point_height)), "/"), $point_block), "/"), decimal_format($point_tx_index)), "/"), $point_txid), "/"), decimal_format($point_vout)), "/"), decimal_format($point_offset)), "/"), decimal_format(.height)), "/"), .block)] as spend
+          if not(get($spend, "ok"))
+            let reason = text_concat(text_concat($missing_prefix, $error_prefix), get($spend, "error"))
+            let active = false
+          if $active
+            if eq(get($spend, "confirmed_state"), "unspent_at_snapshot")
+              if and(get($spend, "snapshot_present"), less_equal(.height, get($spend, "snapshot_height")))
+                read chain_evidence[text_concat(text_concat(text_concat(text_concat("anchor", "/"), decimal_format(get($spend, "snapshot_height"))), "/"), get($spend, "snapshot_hash"))] as snapshot_anchor
+                if not(get($snapshot_anchor, "ok"))
+                  let reason = get($snapshot_anchor, "error")
+                  let active = false
+                if $active
+                  let state = "rejected"
+                  let reason = "The parent output remained unspent through the reveal block."
+                  let active = false
+              else
+                let reason = text_concat(text_concat($missing_prefix, $error_prefix), "Confirmed lineage terminates at this satpoint through the stated chain snapshot. Mempool movement, if present, is reported separately and is not canonical Satline history.")
+                let active = false
+            else
+              if or(or(eq(get($spend, "confirmed_state"), "unknown"), eq(get($spend, "confirmed_state"), "provider_disagreement")), eq(get($spend, "confirmed_state"), ""))
+                let reason = text_concat(text_concat($missing_prefix, $error_prefix), text_concat("Spender knowledge is not complete enough to prove the next confirmed hop: ", get($spend, "note")))
+                let active = false
+              else
+                if not(eq(get($spend, "confirmed_state"), "confirmed_spent"))
+                  let reason = text_concat(text_concat($missing_prefix, $error_prefix), text_concat("Unsupported spender state: ", get($spend, "confirmed_state")))
+                  let active = false
+          if $active
+            if not(get($spend, "transaction_present"))
+              let reason = text_concat(text_concat($missing_prefix, $error_prefix), "Spender provider returned a confirmed spend without the verified spending transaction.")
+              let active = false
+          if $active
+            read chain_evidence[text_concat(text_concat("block", "/"), decimal_format(get($spend, "height")))] as move_context
+            if not(get($move_context, "ok"))
+              let reason = text_concat(text_concat($missing_prefix, $error_prefix), get($move_context, "error"))
+              let active = false
+            if $active
+              let move_height = get($move_context, "height")
+              let move_block = get($move_context, "block")
+              let spending_found = false
+              for range transactions_2 in get($move_context, "transaction_pages")
+                if and($active, not($spending_found))
+                  read chain_evidence[text_concat(text_concat(text_concat(text_concat(text_concat(text_concat("transactions", "/"), decimal_format($move_height)), "/"), $move_block), "/"), decimal_format($transactions_2))] as transactions_2_data
+                  if not(get($transactions_2_data, "ok"))
+                    let reason = text_concat(text_concat($missing_prefix, $error_prefix), get($transactions_2_data, "error"))
+                    let active = false
+                  if $active
+                    for each transactions_2_row in get($transactions_2_data, "items")
+                      if $active
+                        if and(not($spending_found), eq(get(get($transactions_2_row, "value"), "txid"), get($spend, "transaction_txid")))
+                          let spending_found = true
+                          let spending_tx = get($transactions_2_row, "value")
+              if $active
+                if not($spending_found)
+                  let reason = text_concat(text_concat($missing_prefix, $error_prefix), "Spending transaction was not present in its claimed block.")
+                  let active = false
+        if $active
+          let calc_tx = $spending_tx
+          let input_found = false
+          let hint_found = false
+          let spending_vin = 0
+          for range page_3 in get($calc_tx, "input_pages")
+            if and($active, true)
+              read chain_evidence[text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat("inputs", "/"), decimal_format($move_height)), "/"), $move_block), "/"), decimal_format(get($calc_tx, "tx_index"))), "/"), decimal_format($page_3))] as page_3_data
+              if not(get($page_3_data, "ok"))
+                let reason = text_concat(text_concat($missing_prefix, $error_prefix), get($page_3_data, "error"))
+                let active = false
+              if $active
+                for each page_3_row in get($page_3_data, "items")
+                  if $active
+                    if and(eq(get(get($page_3_row, "value"), "prev_txid"), $point_txid), eq(get(get($page_3_row, "value"), "prev_vout"), $point_vout))
+                      if not($input_found)
+                        let input_found = true
+                        let spending_vin = get(get($page_3_row, "value"), "index")
+                      if and(get($spend, "vin_present"), eq(get(get($page_3_row, "value"), "index"), get($spend, "vin")))
+                        let hint_found = true
+          if $active
+            if $hint_found
+              let spending_vin = get($spend, "vin")
+            if not($input_found)
+              let reason = text_concat(text_concat($missing_prefix, $error_prefix), "Verified spending transaction does not contain the expected source outpoint.")
+              let active = false
+          if $active
+            let position = 0
+            for range page_4 in get($calc_tx, "input_pages")
+              if and($active, true)
+                read chain_evidence[text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat("inputs", "/"), decimal_format($move_height)), "/"), $move_block), "/"), decimal_format(get($calc_tx, "tx_index"))), "/"), decimal_format($page_4))] as page_4_data
+                if not(get($page_4_data, "ok"))
+                  let reason = text_concat(text_concat($missing_prefix, $error_prefix), get($page_4_data, "error"))
+                  let active = false
+                if $active
+                  for each page_4_row in get($page_4_data, "items")
+                    if $active
+                      if less_equal(get(get($page_4_row, "value"), "index"), $spending_vin)
+                        if get(get($page_4_row, "value"), "coinbase")
+                          if not(less_equal($spending_vin, get(get($page_4_row, "value"), "index")))
+                            let reason = text_concat(text_concat($missing_prefix, $error_prefix), "ordinary spending transaction unexpectedly contains coinbase input")
+                            let active = false
+                          else
+                            let reason = text_concat(text_concat($missing_prefix, $error_prefix), "satline cannot traverse an ordinary sat through a coinbase input")
+                            let active = false
+                        if $active
+                          read chain_evidence[text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat("value", "/"), decimal_format($move_height)), "/"), $move_block), "/"), decimal_format(get($calc_tx, "tx_index"))), "/"), decimal_format(get(get($page_4_row, "value"), "index")))] as amount
+                          if not(get($amount, "ok"))
+                            let reason = text_concat(text_concat($missing_prefix, $error_prefix), get($amount, "error"))
+                            let active = false
+                          if $active
+                            if not(less_equal($spending_vin, get(get($page_4_row, "value"), "index")))
+                              if less_equal(get($amount, "value"), sub_uint(18446744073709551615, $position))
+                                let position = add_uint($position, get($amount, "value"))
+                              else
+                                let reason = text_concat(text_concat($missing_prefix, $error_prefix), $overflow_error)
+                                let active = false
+                            else
+                              if not(less_equal(get($amount, "value"), $point_offset))
+                                if less_equal($point_offset, sub_uint(18446744073709551615, $position))
+                                  let position = add_uint($position, $point_offset)
+                                else
+                                  let reason = text_concat(text_concat($missing_prefix, $error_prefix), $overflow_error)
+                                  let active = false
+                              else
+                                let reason = text_concat(text_concat($missing_prefix, $error_prefix), text_concat(text_concat(text_concat("source satpoint offset ", decimal_format($point_offset)), " is outside spent output value "), decimal_format(get($amount, "value"))))
+                                let active = false
+            if $active
+              let output_total = 0
+              for range page_5 in get($calc_tx, "output_pages")
+                if and($active, true)
+                  read chain_evidence[text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat("outputs", "/"), decimal_format($move_height)), "/"), $move_block), "/"), decimal_format(get($calc_tx, "tx_index"))), "/"), decimal_format($page_5))] as page_5_data
+                  if not(get($page_5_data, "ok"))
+                    let reason = text_concat(text_concat($missing_prefix, $error_prefix), get($page_5_data, "error"))
+                    let active = false
+                  if $active
+                    for each page_5_row in get($page_5_data, "items")
+                      if $active
+                        if less_equal(get(get($page_5_row, "value"), "value"), sub_uint(18446744073709551615, $output_total))
+                          let output_total = add_uint($output_total, get(get($page_5_row, "value"), "value"))
+                        else
+                          let reason = text_concat(text_concat($missing_prefix, $error_prefix), $overflow_error)
+                          let active = false
+        if $active
+          let fee_hop = not(not(less_equal($output_total, $position)))
+          if not($fee_hop)
+            let destination_tx = $spending_tx
+            let remain = $position
+            let has_destination = false
+            for range page_6 in get($destination_tx, "output_pages")
+              if and($active, not($has_destination))
+                read chain_evidence[text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat("outputs", "/"), decimal_format($move_height)), "/"), $move_block), "/"), decimal_format(get($destination_tx, "tx_index"))), "/"), decimal_format($page_6))] as page_6_data
+                if not(get($page_6_data, "ok"))
+                  let reason = text_concat(text_concat($missing_prefix, $error_prefix), get($page_6_data, "error"))
+                  let active = false
+                if $active
+                  for each page_6_row in get($page_6_data, "items")
+                    if $active
+                      if not($has_destination)
+                        if not(less_equal(get(get($page_6_row, "value"), "value"), $remain))
+                          let has_destination = true
+                          let destination_vout = get(get($page_6_row, "value"), "index")
+                          let destination_offset = $remain
+                        else
+                          let remain = sub_uint($remain, get(get($page_6_row, "value"), "value"))
+            if $active
+              if not($has_destination)
+                let reason = text_concat(text_concat($missing_prefix, $error_prefix), "FIFO output mapping failed despite position being inside output total.")
+                let active = false
+          else
+            let fee_offset = sub_uint($position, $output_total)
+            let fee_value = 0
+            if not(get($calc_tx, "coinbase"))
+              let fee_inputs = 0
+              for range page_7 in get($calc_tx, "input_pages")
+                if and($active, true)
+                  read chain_evidence[text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat("inputs", "/"), decimal_format($move_height)), "/"), $move_block), "/"), decimal_format(get($calc_tx, "tx_index"))), "/"), decimal_format($page_7))] as page_7_data
+                  if not(get($page_7_data, "ok"))
+                    let reason = text_concat(text_concat($missing_prefix, $error_prefix), get($page_7_data, "error"))
+                    let active = false
+                  if $active
+                    for each page_7_row in get($page_7_data, "items")
+                      if $active
+                        if not(get(get($page_7_row, "value"), "coinbase"))
+                          let fee_input_label = text_concat(text_concat("input ", text_concat(decimal_format(get(get($page_7_row, "value"), "index")), " prevout ")), text_concat(text_concat(get(get($page_7_row, "value"), "prev_txid"), ":"), text_concat(decimal_format(get(get($page_7_row, "value"), "prev_vout")), ": ")))
+                          read chain_evidence[text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat("value", "/"), decimal_format($move_height)), "/"), $move_block), "/"), decimal_format(get($calc_tx, "tx_index"))), "/"), decimal_format(get(get($page_7_row, "value"), "index")))] as amount
+                          if not(get($amount, "ok"))
+                            let reason = text_concat(text_concat($missing_prefix, $error_prefix), text_concat($fee_input_label, get($amount, "error")))
+                            let active = false
+                          if $active
+                            if less_equal(get($amount, "value"), sub_uint(18446744073709551615, $fee_inputs))
+                              let fee_inputs = add_uint($fee_inputs, get($amount, "value"))
+                            else
+                              let reason = text_concat(text_concat($missing_prefix, $error_prefix), $overflow_error)
+                              let active = false
+              if $active
+                let fee_outputs = 0
+                for range page_8 in get($calc_tx, "output_pages")
+                  if and($active, true)
+                    read chain_evidence[text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat("outputs", "/"), decimal_format($move_height)), "/"), $move_block), "/"), decimal_format(get($calc_tx, "tx_index"))), "/"), decimal_format($page_8))] as page_8_data
+                    if not(get($page_8_data, "ok"))
+                      let reason = text_concat(text_concat($missing_prefix, $error_prefix), get($page_8_data, "error"))
+                      let active = false
+                    if $active
+                      for each page_8_row in get($page_8_data, "items")
+                        if $active
+                          if less_equal(get(get($page_8_row, "value"), "value"), sub_uint(18446744073709551615, $fee_outputs))
+                            let fee_outputs = add_uint($fee_outputs, get(get($page_8_row, "value"), "value"))
+                          else
+                            let reason = text_concat(text_concat($missing_prefix, $error_prefix), $overflow_error)
+                            let active = false
+              if $active
+                if less_equal($fee_outputs, $fee_inputs)
+                  let fee_value = sub_uint($fee_inputs, $fee_outputs)
+                else
+                  let reason = text_concat(text_concat($missing_prefix, $error_prefix), text_concat(text_concat(text_concat(text_concat(text_concat(text_concat("transaction ", get($calc_tx, "txid")), " outputs "), decimal_format($fee_outputs)), " sats exceed inputs "), decimal_format($fee_inputs)), " sats"))
+                  let active = false
+            if $active
+              if not(not(less_equal($fee_value, $fee_offset)))
+                let reason = text_concat(text_concat($missing_prefix, $error_prefix), text_concat(text_concat(text_concat("fee-relative offset ", decimal_format($fee_offset)), " is outside transaction fee "), decimal_format($fee_value)))
+                let active = false
+            if $active
+              let prior_fees = 0
+              for range transactions_9 in get($move_context, "transaction_pages")
+                if and($active, not(less_equal(get($spending_tx, "tx_index"), mul_uint($transactions_9, 256))))
+                  read chain_evidence[text_concat(text_concat(text_concat(text_concat(text_concat(text_concat("transactions", "/"), decimal_format($move_height)), "/"), $move_block), "/"), decimal_format($transactions_9))] as transactions_9_data
+                  if not(get($transactions_9_data, "ok"))
+                    let reason = text_concat(text_concat($missing_prefix, $error_prefix), get($transactions_9_data, "error"))
+                    let active = false
+                  if $active
+                    for each transactions_9_row in get($transactions_9_data, "items")
+                      if $active
+                        if and(not(less_equal(get(get($transactions_9_row, "value"), "tx_index"), 0)), not(less_equal(get($spending_tx, "tx_index"), get(get($transactions_9_row, "value"), "tx_index"))))
+                          let calc_tx = get($transactions_9_row, "value")
+                          let error_prefix = text_concat(text_concat("fee for preceding transaction ", decimal_format(get(get($transactions_9_row, "value"), "tx_index"))), ": ")
+                          let fee_value = 0
+                          if not(get($calc_tx, "coinbase"))
+                            let fee_inputs = 0
+                            for range page_10 in get($calc_tx, "input_pages")
+                              if and($active, true)
+                                read chain_evidence[text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat("inputs", "/"), decimal_format($move_height)), "/"), $move_block), "/"), decimal_format(get($calc_tx, "tx_index"))), "/"), decimal_format($page_10))] as page_10_data
+                                if not(get($page_10_data, "ok"))
+                                  let reason = text_concat(text_concat($missing_prefix, $error_prefix), get($page_10_data, "error"))
+                                  let active = false
+                                if $active
+                                  for each page_10_row in get($page_10_data, "items")
+                                    if $active
+                                      if not(get(get($page_10_row, "value"), "coinbase"))
+                                        let fee_input_label = text_concat(text_concat("input ", text_concat(decimal_format(get(get($page_10_row, "value"), "index")), " prevout ")), text_concat(text_concat(get(get($page_10_row, "value"), "prev_txid"), ":"), text_concat(decimal_format(get(get($page_10_row, "value"), "prev_vout")), ": ")))
+                                        read chain_evidence[text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat("value", "/"), decimal_format($move_height)), "/"), $move_block), "/"), decimal_format(get($calc_tx, "tx_index"))), "/"), decimal_format(get(get($page_10_row, "value"), "index")))] as amount
+                                        if not(get($amount, "ok"))
+                                          let reason = text_concat(text_concat($missing_prefix, $error_prefix), text_concat($fee_input_label, get($amount, "error")))
+                                          let active = false
+                                        if $active
+                                          if less_equal(get($amount, "value"), sub_uint(18446744073709551615, $fee_inputs))
+                                            let fee_inputs = add_uint($fee_inputs, get($amount, "value"))
+                                          else
+                                            let reason = text_concat(text_concat($missing_prefix, $error_prefix), $overflow_error)
+                                            let active = false
+                            if $active
+                              let fee_outputs = 0
+                              for range page_11 in get($calc_tx, "output_pages")
+                                if and($active, true)
+                                  read chain_evidence[text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat("outputs", "/"), decimal_format($move_height)), "/"), $move_block), "/"), decimal_format(get($calc_tx, "tx_index"))), "/"), decimal_format($page_11))] as page_11_data
+                                  if not(get($page_11_data, "ok"))
+                                    let reason = text_concat(text_concat($missing_prefix, $error_prefix), get($page_11_data, "error"))
+                                    let active = false
+                                  if $active
+                                    for each page_11_row in get($page_11_data, "items")
+                                      if $active
+                                        if less_equal(get(get($page_11_row, "value"), "value"), sub_uint(18446744073709551615, $fee_outputs))
+                                          let fee_outputs = add_uint($fee_outputs, get(get($page_11_row, "value"), "value"))
+                                        else
+                                          let reason = text_concat(text_concat($missing_prefix, $error_prefix), $overflow_error)
+                                          let active = false
+                            if $active
+                              if less_equal($fee_outputs, $fee_inputs)
+                                let fee_value = sub_uint($fee_inputs, $fee_outputs)
+                              else
+                                let reason = text_concat(text_concat($missing_prefix, $error_prefix), text_concat(text_concat(text_concat(text_concat(text_concat(text_concat("transaction ", get($calc_tx, "txid")), " outputs "), decimal_format($fee_outputs)), " sats exceed inputs "), decimal_format($fee_inputs)), " sats"))
+                                let active = false
+                          if $active
+                            let error_prefix = ""
+                            if less_equal($fee_value, sub_uint(18446744073709551615, $prior_fees))
+                              let prior_fees = add_uint($prior_fees, $fee_value)
+                            else
+                              let reason = text_concat(text_concat($missing_prefix, $error_prefix), $overflow_error)
+                              let active = false
+              if $active
+                let coinbase_position = range_value(range_subsidy($move_height))
+                if less_equal($prior_fees, sub_uint(18446744073709551615, $coinbase_position))
+                  let coinbase_position = add_uint($coinbase_position, $prior_fees)
+                else
+                  let reason = text_concat(text_concat($missing_prefix, $error_prefix), $overflow_error)
+                  let active = false
+              if $active
+                if less_equal($fee_offset, sub_uint(18446744073709551615, $coinbase_position))
+                  let coinbase_position = add_uint($coinbase_position, $fee_offset)
+                else
+                  let reason = text_concat(text_concat($missing_prefix, $error_prefix), $overflow_error)
+                  let active = false
+              if $active
+                read chain_evidence[text_concat(text_concat(text_concat(text_concat(text_concat(text_concat("tx", "/"), decimal_format($move_height)), "/"), $move_block), "/"), "0")] as destination_tx
+                if not(get($destination_tx, "ok"))
+                  let reason = text_concat(text_concat($missing_prefix, $error_prefix), get($destination_tx, "error"))
+                  let active = false
+                if $active
+                  if not(get($destination_tx, "coinbase"))
+                    let reason = text_concat(text_concat($missing_prefix, $error_prefix), "Containing block has no decodable coinbase transaction.")
+                    let active = false
+              if $active
+                let remain = $coinbase_position
+                let has_destination = false
+                for range page_12 in get($destination_tx, "output_pages")
+                  if and($active, not($has_destination))
+                    read chain_evidence[text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat("outputs", "/"), decimal_format($move_height)), "/"), $move_block), "/"), decimal_format(get($destination_tx, "tx_index"))), "/"), decimal_format($page_12))] as page_12_data
+                    if not(get($page_12_data, "ok"))
+                      let reason = text_concat(text_concat($missing_prefix, $error_prefix), get($page_12_data, "error"))
+                      let active = false
+                    if $active
+                      for each page_12_row in get($page_12_data, "items")
+                        if $active
+                          if not($has_destination)
+                            if not(less_equal(get(get($page_12_row, "value"), "value"), $remain))
+                              let has_destination = true
+                              let destination_vout = get(get($page_12_row, "value"), "index")
+                              let destination_offset = $remain
+                            else
+                              let remain = sub_uint($remain, get(get($page_12_row, "value"), "value"))
+        if $active
+          read chain_evidence[text_concat(text_concat(text_concat(text_concat("anchor", "/"), decimal_format($move_height)), "/"), $move_block)] as hop_anchor
+          if not(get($hop_anchor, "ok"))
+            let reason = get($hop_anchor, "error")
+            let active = false
+          if $active
+            if or(not(less_equal($move_height, .height)), and(and(eq(.height, $move_height), less_equal(.tx_index, get($spending_tx, "tx_index"))), not(eq(get($spending_tx, "txid"), .txid))))
+              let state = "rejected"
+              let reason = "The authenticated parent satpoint was not consumed by this reveal."
+              let active = false
+          if $active
+            if not($has_destination)
+              let state = "rejected"
+              let reason = "The parent sat was lost before the reveal."
+              let active = false
+          if $active
+            let point_height = $move_height
+            let point_block = $move_block
+            let point_txid = get($destination_tx, "txid")
+            let point_tx_index = get($destination_tx, "tx_index")
+            let point_vout = $destination_vout
+            let point_offset = $destination_offset
+    if $active
+      let reason = "Parent movement exceeds the bounded 128-hop check."
+      let active = false
+    put relationships[text_concat(.block, ":requested")] = {point_block: $point_block, point_height: $point_height, point_offset: $point_offset, point_tx_index: $point_tx_index, point_txid: $point_txid, point_vout: $point_vout, reason: $reason, reference: "ord-b7ccfcf6e1b4f47cb578cb43997c37a4f9f16414", state: $state, vin: $vin, vin_present: $vin_present}

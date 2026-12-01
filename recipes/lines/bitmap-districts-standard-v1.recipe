@@ -1,0 +1,61 @@
+recipe bitmap-districts-standard-v1
+name Bitmap Districts Standard V1
+source bitcoin.reveal
+origin 792435
+history ordered
+storage tables.cow.v1
+table winners by district
+table candidates by ref
+
+for events
+  let marker = bytes_find_fold_ascii(.body, hex"2e6269746d6170")
+  if present($marker)
+    let stem = bytes_slice(.body, 0, $marker)
+    let dot = bytes_find($stem, hex"2e")
+    if not(present($dot))
+      let reason = ""
+      let media = media_type(.content_type)
+      let text_plain = false
+      if present($media)
+        if eq($media, "text/plain")
+          let text_plain = true
+      if not($text_plain)
+        let reason = "text_plain_required"
+      else
+        let ascii = bytes_ascii(.body)
+        if not(present($ascii))
+          let reason = "invalid_ascii"
+      let decode_state = "fail"
+      if eq($reason, "")
+        let decode_state = "pass"
+      let eligibility = "ineligible"
+      let selection = "not-selected"
+      let has_district = false
+      let district = 0
+      if eq($reason, "")
+        if bytes_equal(bytes_concat($stem, hex"2e6269746d6170"), .body)
+          let number = decimal_parse($stem)
+          if present($number)
+            let has_district = true
+            let district = $number
+            if less_equal($number, .height)
+              let eligibility = "eligible"
+              read winners[decimal_format($number)] as prior
+              if present($prior)
+                let reason = "already_claimed"
+              else
+                let selection = "selected"
+                let reason = "first_qualifying_canonical_reveal"
+            else
+              let reason = "future_block"
+          else
+            let reason = "noncanonical_district"
+        else
+          let reason = "noncanonical_claim"
+      let content = hex""
+      if less_equal(bytes_length(.body), 128)
+        let content = .body
+      let candidate = {block: .block, content: $content, content_hash: .content_hash, decode_state: $decode_state, district: $district, eligibility: $eligibility, has_district: $has_district, height: .height, kind: "district", ownership: "unknown", parent_count: .parent_count, reason: $reason, ref: .ref, reveal_index: .reveal_index, selection: $selection, tx_index: .tx_index}
+      if eq($selection, "selected")
+        put winners[decimal_format($district)] = $candidate
+      put candidates[.ref] = $candidate

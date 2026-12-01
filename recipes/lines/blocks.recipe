@@ -1,0 +1,10 @@
+recipe blocks
+name Verified Raw blocks
+source bitcoin.block
+origin 0
+history sparse
+storage rows.json.v1
+table blocks by ref
+
+for events
+  emit blocks[decimal_format(.height)] = {block: .block, body_sha256: .body_sha256, height: .height, raw_block: .raw_block, raw_header: .raw_header, ref: decimal_format(.height), serialized_bytes: .serialized_bytes, stripped_bytes: .stripped_bytes, transaction_count: .transaction_count, weight: .weight}

@@ -1,0 +1,19 @@
+recipe checked-fee-prefix
+name Checked Core fees and block prefix
+source bitcoin.ordered
+origin 0
+history ordered
+storage tables.cow.v1
+table fees by transaction
+table totals by block
+lookup key="transaction_ref" name="transaction_fee" provider="core" revision="69a5d992a4fae3f1a2789af436b357537e18d99ff2467863103daed701877e60" semantic_hash="fb47d3fce53948696cf0cb63b1fc7909ce1040e78f92d8c5f736a8c55566b207" source="bitcoin.transaction_fee" type="transaction_fee"
+
+for events
+  if eq(.kind, "tx_begin")
+    if .coinbase
+      let total = 0
+    read transaction_fee[text_concat(text_concat(decimal_format(.tx_index), "."), decimal_format(.height))] as checked_fee
+    let fee = get($checked_fee, "fee_sats")
+    put fees[text_concat(text_concat(decimal_format(.tx_index), "."), decimal_format(.height))] = {block: .block, fee_sats: $fee, height: .height, prior_fees_sats: $total, tx_index: .tx_index, txid: .txid}
+    let total = add_uint($total, $fee)
+    put totals[.block] = {block: .block, height: .height, total_fees_sats: $total}

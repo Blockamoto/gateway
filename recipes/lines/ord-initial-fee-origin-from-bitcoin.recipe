@@ -1,0 +1,197 @@
+recipe ord-initial-fee-origin-from-bitcoin
+name Initial Ord fee origin from Bitcoin events
+source bitcoin.events
+origin 0
+history ordered
+storage tables.cow.v1
+profile gateway-ordered-streaming-v2
+table origin_inputs by input_ref
+table origin_transactions by tx_index
+table origin_outputs by output_ref
+table origins by requested_transaction
+lookup key="input_ref" name="input_values" provider="selected" revision="3f4ca567ee97b86d27b2fe5407cd0a791a912cf28b37c1728c04854d15114ac2" semantic_hash="2d1ec70491e9ee1e88d327f29fd7f4bc76ed1f8222a5389b2f47fa4ab0447529" source="bitcoin.input_value" type="input_value"
+
+for events
+  let origin_request = literal"{\"kind\":\"object\",\"object\":{\"block\":{\"kind\":\"text\"},\"enabled\":{\"kind\":\"bool\"},\"height\":{\"kind\":\"uint\",\"uint\":\"0\"},\"placement_note\":{\"kind\":\"text\"},\"placement_state\":{\"kind\":\"text\",\"text\":\"verified_reveal_output\"},\"position\":{\"kind\":\"uint\",\"uint\":\"0\"},\"tx_count\":{\"kind\":\"uint\",\"uint\":\"0\"},\"tx_index\":{\"kind\":\"uint\",\"uint\":\"0\"},\"txid\":{\"kind\":\"text\"}}}"
+  if get($origin_request, "enabled")
+    require origin_source_identity = and(eq(.height, get($origin_request, "height")), eq(.block, get($origin_request, "block")))
+    if and(eq(.kind, "tx_begin"), eq(.tx_index, 0))
+      let origin_active = true
+      let origin_error = ""
+      let origin_lookup_error_prefix = ""
+      let origin_coinbase_txid = .txid
+      let origin_coinbase_outputs_chunks = 0
+      let origin_coinbase_outputs_tail = 0
+      let origin_target_outputs_chunks = 0
+      let origin_target_outputs_tail = 0
+      let origin_prior_count_chunks = 0
+      let origin_prior_count_tail = 0
+      if not(not(less_equal(get($origin_request, "tx_count"), get($origin_request, "tx_index"))))
+        let origin_error = text_concat(text_concat("transaction index ", decimal_format(get($origin_request, "tx_index"))), " outside block")
+        let origin_active = false
+      require origin_request_bounds = eq($origin_error, "")
+    if eq(.kind, "tx_begin")
+      let origin_tx_output_total = 0
+      let origin_tx_output_error = ""
+      let origin_tx_inputs_chunks = 0
+      let origin_tx_inputs_tail = 0
+    if and(eq(.kind, "input"), and(eq(get($origin_request, "placement_state"), "fee_to_coinbase"), and(not(less_equal(.tx_index, 0)), not(less_equal(get($origin_request, "tx_index"), .tx_index)))))
+      put origin_inputs[input_ref(.height, .tx_index, .input_index)] = {prev_txid: .prev_txid, prev_vout: .prev_vout}
+      let origin_tx_inputs_tail = add_uint($origin_tx_inputs_tail, 1)
+      if eq($origin_tx_inputs_tail, 4096)
+        let origin_tx_inputs_chunks = add_uint($origin_tx_inputs_chunks, 1)
+        let origin_tx_inputs_tail = 0
+    if eq(.kind, "output")
+      if or(and(eq(get($origin_request, "placement_state"), "fee_to_coinbase"), and(not(less_equal(.tx_index, 0)), not(less_equal(get($origin_request, "tx_index"), .tx_index)))), eq(.tx_index, get($origin_request, "tx_index")))
+        if eq($origin_tx_output_error, "")
+          if less_equal(.value, sub_uint(18446744073709551615, $origin_tx_output_total))
+            let origin_tx_output_total = add_uint($origin_tx_output_total, .value)
+          else
+            let origin_tx_output_error = "satoshi value overflow"
+      if and(eq(get($origin_request, "placement_state"), "fee_to_coinbase"), eq(.tx_index, 0))
+        put origin_outputs[output_ref(.height, 0, .vout)] = .value
+        let origin_coinbase_outputs_tail = add_uint($origin_coinbase_outputs_tail, 1)
+        if eq($origin_coinbase_outputs_tail, 4096)
+          let origin_coinbase_outputs_chunks = add_uint($origin_coinbase_outputs_chunks, 1)
+          let origin_coinbase_outputs_tail = 0
+      if eq(.tx_index, get($origin_request, "tx_index"))
+        put origin_outputs[output_ref(.height, .tx_index, .vout)] = .value
+        let origin_target_outputs_tail = add_uint($origin_target_outputs_tail, 1)
+        if eq($origin_target_outputs_tail, 4096)
+          let origin_target_outputs_chunks = add_uint($origin_target_outputs_chunks, 1)
+          let origin_target_outputs_tail = 0
+    if eq(.kind, "tx_end")
+      if and(eq(get($origin_request, "placement_state"), "fee_to_coinbase"), and(not(less_equal(.tx_index, 0)), not(less_equal(get($origin_request, "tx_index"), .tx_index))))
+        put origin_transactions[decimal_format(.tx_index)] = {input_chunks: $origin_tx_inputs_chunks, input_tail: $origin_tx_inputs_tail, output_error: $origin_tx_output_error, output_total: $origin_tx_output_total, txid: .txid}
+        let origin_prior_count_tail = add_uint($origin_prior_count_tail, 1)
+        if eq($origin_prior_count_tail, 4096)
+          let origin_prior_count_chunks = add_uint($origin_prior_count_chunks, 1)
+          let origin_prior_count_tail = 0
+      if eq(.tx_index, get($origin_request, "tx_index"))
+        require origin_target_identity = eq(.txid, get($origin_request, "txid"))
+        let origin_position = get($origin_request, "position")
+        let origin_fee_offset = 0
+        let origin_prior_fees = 0
+        let origin_subsidy = 0
+        let origin_has_output = false
+        let origin_vout = 0
+        let origin_offset = 0
+        let origin_dest_txid = .txid
+        let origin_dest_tx_index = .tx_index
+        let origin_dest_chunks = $origin_target_outputs_chunks
+        let origin_dest_tail = $origin_target_outputs_tail
+        if not(or(eq(get($origin_request, "placement_state"), "verified_reveal_output"), eq(get($origin_request, "placement_state"), "fee_to_coinbase")))
+          let origin_error = text_concat("parent placement unresolved: ", get($origin_request, "placement_note"))
+          let origin_active = false
+        if $origin_active
+          if eq(get($origin_request, "placement_state"), "fee_to_coinbase")
+            if not(eq($origin_tx_output_error, ""))
+              let origin_error = $origin_tx_output_error
+              let origin_active = false
+            if $origin_active
+              let origin_prior_index = 1
+              for range origin_prior_chunk in add_uint($origin_prior_count_chunks, 1)
+                let origin_prior_count = 4096
+                if eq($origin_prior_chunk, $origin_prior_count_chunks)
+                  let origin_prior_count = $origin_prior_count_tail
+                for range origin_prior_within in $origin_prior_count
+                  if $origin_active
+                    read origin_transactions[decimal_format($origin_prior_index)] as origin_prior_record
+                    let origin_input_total = 0
+                    let origin_input_index = 0
+                    for range origin_input_chunk in add_uint(get($origin_prior_record, "input_chunks"), 1)
+                      let origin_input_count = 4096
+                      if eq($origin_input_chunk, get($origin_prior_record, "input_chunks"))
+                        let origin_input_count = get($origin_prior_record, "input_tail")
+                      for range origin_input_within in $origin_input_count
+                        if $origin_active
+                          read origin_inputs[input_ref(.height, $origin_prior_index, $origin_input_index)] as origin_input_record
+                          let origin_lookup_error_prefix = text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat("fee for preceding transaction ", decimal_format($origin_prior_index)), ": "), "input "), decimal_format($origin_input_index)), " prevout "), get($origin_input_record, "prev_txid")), ":"), decimal_format(get($origin_input_record, "prev_vout"))), ": ")
+                          read input_values[input_ref(.height, $origin_prior_index, $origin_input_index)] as origin_amount
+                          let origin_lookup_error_prefix = ""
+                          if less_equal(get($origin_amount, "value"), sub_uint(18446744073709551615, $origin_input_total))
+                            let origin_input_total = add_uint($origin_input_total, get($origin_amount, "value"))
+                          else
+                            let origin_error = text_concat(text_concat(text_concat("fee for preceding transaction ", decimal_format($origin_prior_index)), ": "), "satoshi value overflow")
+                            let origin_active = false
+                          delete origin_inputs[input_ref(.height, $origin_prior_index, $origin_input_index)]
+                        let origin_input_index = add_uint($origin_input_index, 1)
+                    if $origin_active
+                      if not(eq(get($origin_prior_record, "output_error"), ""))
+                        let origin_error = text_concat(text_concat(text_concat("fee for preceding transaction ", decimal_format($origin_prior_index)), ": "), get($origin_prior_record, "output_error"))
+                        let origin_active = false
+                    if $origin_active
+                      if not(less_equal(get($origin_prior_record, "output_total"), $origin_input_total))
+                        let origin_error = text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat(text_concat("fee for preceding transaction ", decimal_format($origin_prior_index)), ": "), "transaction "), get($origin_prior_record, "txid")), " outputs "), decimal_format(get($origin_prior_record, "output_total"))), " sats exceed inputs "), decimal_format($origin_input_total)), " sats")
+                        let origin_active = false
+                    if $origin_active
+                      if less_equal(sub_uint($origin_input_total, get($origin_prior_record, "output_total")), sub_uint(18446744073709551615, $origin_prior_fees))
+                        let origin_prior_fees = add_uint($origin_prior_fees, sub_uint($origin_input_total, get($origin_prior_record, "output_total")))
+                      else
+                        let origin_error = text_concat("", "satoshi value overflow")
+                        let origin_active = false
+                    delete origin_transactions[decimal_format($origin_prior_index)]
+                  let origin_prior_index = add_uint($origin_prior_index, 1)
+            if $origin_active
+              if less_equal($origin_tx_output_total, $origin_position)
+                let origin_fee_offset = sub_uint($origin_position, $origin_tx_output_total)
+              else
+                let origin_fee_offset = add_uint(sub_uint(18446744073709551615, sub_uint($origin_tx_output_total, $origin_position)), 1)
+              let origin_position = $origin_fee_offset
+              if less_equal($origin_prior_fees, sub_uint(18446744073709551615, $origin_position))
+                let origin_position = add_uint($origin_position, $origin_prior_fees)
+              else
+                let origin_error = text_concat("", "satoshi value overflow")
+                let origin_active = false
+            if $origin_active
+              for each origin_epoch in [literal"{\"kind\":\"object\",\"object\":{\"height\":{\"kind\":\"uint\",\"uint\":\"0\"},\"value\":{\"kind\":\"uint\",\"uint\":\"5000000000\"}}}", literal"{\"kind\":\"object\",\"object\":{\"height\":{\"kind\":\"uint\",\"uint\":\"210000\"},\"value\":{\"kind\":\"uint\",\"uint\":\"2500000000\"}}}", literal"{\"kind\":\"object\",\"object\":{\"height\":{\"kind\":\"uint\",\"uint\":\"420000\"},\"value\":{\"kind\":\"uint\",\"uint\":\"1250000000\"}}}", literal"{\"kind\":\"object\",\"object\":{\"height\":{\"kind\":\"uint\",\"uint\":\"630000\"},\"value\":{\"kind\":\"uint\",\"uint\":\"625000000\"}}}", literal"{\"kind\":\"object\",\"object\":{\"height\":{\"kind\":\"uint\",\"uint\":\"840000\"},\"value\":{\"kind\":\"uint\",\"uint\":\"312500000\"}}}", literal"{\"kind\":\"object\",\"object\":{\"height\":{\"kind\":\"uint\",\"uint\":\"1050000\"},\"value\":{\"kind\":\"uint\",\"uint\":\"156250000\"}}}", literal"{\"kind\":\"object\",\"object\":{\"height\":{\"kind\":\"uint\",\"uint\":\"1260000\"},\"value\":{\"kind\":\"uint\",\"uint\":\"78125000\"}}}", literal"{\"kind\":\"object\",\"object\":{\"height\":{\"kind\":\"uint\",\"uint\":\"1470000\"},\"value\":{\"kind\":\"uint\",\"uint\":\"39062500\"}}}", literal"{\"kind\":\"object\",\"object\":{\"height\":{\"kind\":\"uint\",\"uint\":\"1680000\"},\"value\":{\"kind\":\"uint\",\"uint\":\"19531250\"}}}", literal"{\"kind\":\"object\",\"object\":{\"height\":{\"kind\":\"uint\",\"uint\":\"1890000\"},\"value\":{\"kind\":\"uint\",\"uint\":\"9765625\"}}}", literal"{\"kind\":\"object\",\"object\":{\"height\":{\"kind\":\"uint\",\"uint\":\"2100000\"},\"value\":{\"kind\":\"uint\",\"uint\":\"4882812\"}}}", literal"{\"kind\":\"object\",\"object\":{\"height\":{\"kind\":\"uint\",\"uint\":\"2310000\"},\"value\":{\"kind\":\"uint\",\"uint\":\"2441406\"}}}", literal"{\"kind\":\"object\",\"object\":{\"height\":{\"kind\":\"uint\",\"uint\":\"2520000\"},\"value\":{\"kind\":\"uint\",\"uint\":\"1220703\"}}}", literal"{\"kind\":\"object\",\"object\":{\"height\":{\"kind\":\"uint\",\"uint\":\"2730000\"},\"value\":{\"kind\":\"uint\",\"uint\":\"610351\"}}}", literal"{\"kind\":\"object\",\"object\":{\"height\":{\"kind\":\"uint\",\"uint\":\"2940000\"},\"value\":{\"kind\":\"uint\",\"uint\":\"305175\"}}}", literal"{\"kind\":\"object\",\"object\":{\"height\":{\"kind\":\"uint\",\"uint\":\"3150000\"},\"value\":{\"kind\":\"uint\",\"uint\":\"152587\"}}}", literal"{\"kind\":\"object\",\"object\":{\"height\":{\"kind\":\"uint\",\"uint\":\"3360000\"},\"value\":{\"kind\":\"uint\",\"uint\":\"76293\"}}}", literal"{\"kind\":\"object\",\"object\":{\"height\":{\"kind\":\"uint\",\"uint\":\"3570000\"},\"value\":{\"kind\":\"uint\",\"uint\":\"38146\"}}}", literal"{\"kind\":\"object\",\"object\":{\"height\":{\"kind\":\"uint\",\"uint\":\"3780000\"},\"value\":{\"kind\":\"uint\",\"uint\":\"19073\"}}}", literal"{\"kind\":\"object\",\"object\":{\"height\":{\"kind\":\"uint\",\"uint\":\"3990000\"},\"value\":{\"kind\":\"uint\",\"uint\":\"9536\"}}}", literal"{\"kind\":\"object\",\"object\":{\"height\":{\"kind\":\"uint\",\"uint\":\"4200000\"},\"value\":{\"kind\":\"uint\",\"uint\":\"4768\"}}}", literal"{\"kind\":\"object\",\"object\":{\"height\":{\"kind\":\"uint\",\"uint\":\"4410000\"},\"value\":{\"kind\":\"uint\",\"uint\":\"2384\"}}}", literal"{\"kind\":\"object\",\"object\":{\"height\":{\"kind\":\"uint\",\"uint\":\"4620000\"},\"value\":{\"kind\":\"uint\",\"uint\":\"1192\"}}}", literal"{\"kind\":\"object\",\"object\":{\"height\":{\"kind\":\"uint\",\"uint\":\"4830000\"},\"value\":{\"kind\":\"uint\",\"uint\":\"596\"}}}", literal"{\"kind\":\"object\",\"object\":{\"height\":{\"kind\":\"uint\",\"uint\":\"5040000\"},\"value\":{\"kind\":\"uint\",\"uint\":\"298\"}}}", literal"{\"kind\":\"object\",\"object\":{\"height\":{\"kind\":\"uint\",\"uint\":\"5250000\"},\"value\":{\"kind\":\"uint\",\"uint\":\"149\"}}}", literal"{\"kind\":\"object\",\"object\":{\"height\":{\"kind\":\"uint\",\"uint\":\"5460000\"},\"value\":{\"kind\":\"uint\",\"uint\":\"74\"}}}", literal"{\"kind\":\"object\",\"object\":{\"height\":{\"kind\":\"uint\",\"uint\":\"5670000\"},\"value\":{\"kind\":\"uint\",\"uint\":\"37\"}}}", literal"{\"kind\":\"object\",\"object\":{\"height\":{\"kind\":\"uint\",\"uint\":\"5880000\"},\"value\":{\"kind\":\"uint\",\"uint\":\"18\"}}}", literal"{\"kind\":\"object\",\"object\":{\"height\":{\"kind\":\"uint\",\"uint\":\"6090000\"},\"value\":{\"kind\":\"uint\",\"uint\":\"9\"}}}", literal"{\"kind\":\"object\",\"object\":{\"height\":{\"kind\":\"uint\",\"uint\":\"6300000\"},\"value\":{\"kind\":\"uint\",\"uint\":\"4\"}}}", literal"{\"kind\":\"object\",\"object\":{\"height\":{\"kind\":\"uint\",\"uint\":\"6510000\"},\"value\":{\"kind\":\"uint\",\"uint\":\"2\"}}}", literal"{\"kind\":\"object\",\"object\":{\"height\":{\"kind\":\"uint\",\"uint\":\"6720000\"},\"value\":{\"kind\":\"uint\",\"uint\":\"1\"}}}", literal"{\"kind\":\"object\",\"object\":{\"height\":{\"kind\":\"uint\",\"uint\":\"6930000\"},\"value\":{\"kind\":\"uint\",\"uint\":\"0\"}}}"]
+                if less_equal(get(get($origin_epoch, "value"), "height"), .height)
+                  let origin_subsidy = get(get($origin_epoch, "value"), "value")
+              if less_equal($origin_subsidy, sub_uint(18446744073709551615, $origin_position))
+                let origin_position = add_uint($origin_position, $origin_subsidy)
+              else
+                let origin_error = text_concat("", "satoshi value overflow")
+                let origin_active = false
+            if $origin_active
+              let origin_dest_txid = $origin_coinbase_txid
+              let origin_dest_tx_index = 0
+              let origin_dest_chunks = $origin_coinbase_outputs_chunks
+              let origin_dest_tail = $origin_coinbase_outputs_tail
+        if $origin_active
+          let origin_remain = $origin_position
+          let origin_map_index = 0
+          for range origin_map_chunk in add_uint($origin_dest_chunks, 1)
+            let origin_map_count = 4096
+            if eq($origin_map_chunk, $origin_dest_chunks)
+              let origin_map_count = $origin_dest_tail
+            for range origin_map_within in $origin_map_count
+              if not($origin_has_output)
+                read origin_outputs[output_ref(.height, $origin_dest_tx_index, $origin_map_index)] as origin_output
+                if not(less_equal($origin_output, $origin_remain))
+                  let origin_has_output = true
+                  let origin_vout = $origin_map_index
+                  let origin_offset = $origin_remain
+                else
+                  let origin_remain = sub_uint($origin_remain, $origin_output)
+              let origin_map_index = add_uint($origin_map_index, 1)
+          if not($origin_has_output)
+            let origin_error = "parent placement is outside claimed outputs"
+            let origin_active = false
+        require origin_policy_error = eq($origin_error, "")
+        put origins[output_ref(.height, get($origin_request, "tx_index"), 0)] = {block: .block, fee_offset: $origin_fee_offset, height: .height, offset: $origin_offset, position: $origin_position, prior_fees: $origin_prior_fees, subsidy: $origin_subsidy, tx_index: $origin_dest_tx_index, txid: $origin_dest_txid, vout: $origin_vout}
+        let origin_clear_target_index = 0
+        for range origin_clear_target_chunk in add_uint($origin_target_outputs_chunks, 1)
+          let origin_clear_target_count = 4096
+          if eq($origin_clear_target_chunk, $origin_target_outputs_chunks)
+            let origin_clear_target_count = $origin_target_outputs_tail
+          for range origin_clear_target_within in $origin_clear_target_count
+            delete origin_outputs[output_ref(.height, get($origin_request, "tx_index"), $origin_clear_target_index)]
+            let origin_clear_target_index = add_uint($origin_clear_target_index, 1)
+        let origin_clear_coinbase_index = 0
+        for range origin_clear_coinbase_chunk in add_uint($origin_coinbase_outputs_chunks, 1)
+          let origin_clear_coinbase_count = 4096
+          if eq($origin_clear_coinbase_chunk, $origin_coinbase_outputs_chunks)
+            let origin_clear_coinbase_count = $origin_coinbase_outputs_tail
+          for range origin_clear_coinbase_within in $origin_clear_coinbase_count
+            delete origin_outputs[output_ref(.height, 0, $origin_clear_coinbase_index)]
+            let origin_clear_coinbase_index = add_uint($origin_clear_coinbase_index, 1)

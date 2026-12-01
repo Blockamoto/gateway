@@ -1,0 +1,385 @@
+recipe ord-same-transaction-from-bitcoin
+name Same-transaction Ord parent declarations from Bitcoin bytes
+source bitcoin.events
+origin 0
+history ordered
+storage tables.cow.v1
+profile gateway-ordered-streaming-v2
+table relationship_envelopes by reveal_index
+table relationship_declarations by ordinal
+table relationships by ref_and_declaration
+table diagnostics by block_and_diagnostic
+table relationship_query by result
+
+for events
+  let relationship_request = literal"{\"kind\":\"object\",\"object\":{\"child_id_index\":{\"kind\":\"uint\",\"uint\":\"0\"},\"child_id_txid\":{\"kind\":\"text\"},\"child_id_valid\":{\"kind\":\"bool\"},\"child_index_present\":{\"kind\":\"bool\"},\"child_record_index\":{\"kind\":\"uint\",\"uint\":\"0\"},\"child_record_txid_fold\":{\"kind\":\"text\"},\"enabled\":{\"kind\":\"bool\"},\"height\":{\"kind\":\"uint\",\"uint\":\"0\"},\"height_present\":{\"kind\":\"bool\"},\"parent_declaration_fold\":{\"kind\":\"text\"},\"parent_height\":{\"kind\":\"uint\",\"uint\":\"0\"},\"parent_height_present\":{\"kind\":\"bool\"},\"parent_id_valid\":{\"kind\":\"bool\"},\"parent_index\":{\"kind\":\"uint\",\"uint\":\"0\"},\"parent_txid\":{\"kind\":\"text\"},\"tx_index\":{\"kind\":\"uint\",\"uint\":\"0\"}}}"
+  if eq(.kind, "tx_begin")
+    let relationship_pending_chunks = 0
+    let relationship_pending_tail = 0
+    let relationship_pending_count = 0
+    let relationship_envelope_chunks = 0
+    let relationship_envelope_tail = 0
+    let relationship_envelope_count = 0
+    let relationship_coinbase = .coinbase
+    let relationship_declared = false
+    let relationship_selected = or(not(get($relationship_request, "enabled")), eq(.tx_index, get($relationship_request, "tx_index")))
+  if eq(.kind, "tx_begin")
+    let tx_envelope = 0
+    if eq(.tx_index, 0)
+      let block_envelope = 0
+      let inventory_witness_bytes = 0
+      let inventory_payload_items = 0
+      let inventory_diagnostics = 0
+  if eq(.kind, "input")
+    for each inventory_witness_item in .witness
+      let inventory_witness_bytes = add_uint($inventory_witness_bytes, add_uint(bytes_length(get($inventory_witness_item, "value")), 1))
+      require inventory_witness_bytes_limit = less_equal($inventory_witness_bytes, 4000000)
+    if not(.coinbase)
+      let witness_size = list_length(.witness)
+      if less_equal(2, $witness_size)
+        let last_item = list_at(.witness, sub_uint($witness_size, 1))
+        if less_equal(1, bytes_length($last_item))
+          if bytes_equal(bytes_slice($last_item, 0, 1), hex"50")
+            let witness_size = sub_uint($witness_size, 1)
+        if less_equal(2, $witness_size)
+          let script_index = sub_uint($witness_size, 2)
+          let script = list_at(.witness, $script_index)
+          let scan = 0
+          let stutter = false
+          let input_envelope = 0
+          for script_tokens item in $script
+            if eq(get($item, "index"), 0)
+              let script_hash = bytes_hex(bytes_sha256($script))
+            let token = get($item, "value")
+            let opcode = get($token, "opcode")
+            let pushed = get($token, "push")
+            let data = get($token, "data")
+            let empty_push = and($pushed, eq(bytes_length($data), 0))
+            let stage = $scan
+            if eq($stage, 0)
+              let scan = 0
+              if $empty_push
+                let scan = 1
+                let envelope_offset = get($token, "offset")
+            if eq($stage, 1)
+              if and(not($pushed), eq($opcode, 99))
+                let scan = 2
+              else
+                let stutter = $empty_push
+                let scan = 0
+                if $empty_push
+                  let scan = 1
+                  let envelope_offset = get($token, "offset")
+            if eq($stage, 2)
+              if and($pushed, bytes_equal($data, hex"6f7264"))
+                let scan = 3
+                builder_begin payload_builder as list
+                let pushnum = false
+              else
+                let stutter = $empty_push
+                let scan = 0
+                if $empty_push
+                  let scan = 1
+                  let envelope_offset = get($token, "offset")
+            if eq($stage, 3)
+              if and(not($pushed), eq($opcode, 104))
+                require inventory_occurrence_limit = less_equal(add_uint($block_envelope, 1), 100000)
+                builder_freeze payload_builder as payload
+                builder_begin fields_builder as groups
+                builder_begin body_builder as bytes
+                let has_body = false
+                let tag = missing
+                let duplicate_fields = false
+                let unrecognized_even_field = false
+                for each part in $payload
+                  let part_bytes = get($part, "value")
+                  if $has_body
+                    builder_add body_builder = $part_bytes
+                  else
+                    if present($tag)
+                      let tag_hex = bytes_hex($tag)
+                      builder_add fields_builder[$tag_hex] = $part_bytes as prior_field_count
+                      let had_field = not(eq($prior_field_count, 0))
+                      if $had_field
+                        let duplicate_fields = true
+                      if eq(bit_and(bytes_u64_le(bytes_slice($tag, 0, 1)), 1), 0)
+                        if or(not(eq($tag_hex, "02")), $had_field)
+                          let unrecognized_even_field = true
+                      let tag = missing
+                    else
+                      if eq(bytes_length($part_bytes), 0)
+                        let has_body = true
+                      else
+                        let tag = $part_bytes
+                builder_freeze fields_builder as fields
+                builder_freeze body_builder as body
+                let incomplete_field = present($tag)
+                let content_type = hex"6170706c69636174696f6e2f6f637465742d73747265616d"
+                if present(grouped_find($fields, "01"))
+                  let content_type = list_at(grouped_find($fields, "01"), 0)
+                let content_encoding = hex""
+                if present(grouped_find($fields, "09"))
+                  let content_encoding = list_at(grouped_find($fields, "09"), 0)
+                let pointer_bytes = missing
+                if present(grouped_find($fields, "02"))
+                  let pointer_bytes = list_at(grouped_find($fields, "02"), 0)
+                let pointer = missing
+                if present($pointer_bytes)
+                  let pointer = bytes_u64_le(bytes_trim_end($pointer_bytes, 0))
+                builder_begin metadata_builder as bytes
+                if present(grouped_find($fields, "05"))
+                  for each meta in grouped_find($fields, "05")
+                    builder_add metadata_builder = get($meta, "value")
+                builder_freeze metadata_builder as metadata
+                builder_begin parents_builder as list
+                if present(grouped_find($fields, "03"))
+                  for each parent in grouped_find($fields, "03")
+                    let parent_bytes = get($parent, "value")
+                    let parent_id = missing
+                    let ref_size = bytes_length($parent_bytes)
+                    if and(less_equal(32, $ref_size), less_equal($ref_size, 36))
+                      let canonical_ref = true
+                      if and(less_equal(33, $ref_size), less_equal($ref_size, 35))
+                        let canonical_ref = not(bytes_equal(bytes_slice($parent_bytes, sub_uint($ref_size, 1), $ref_size), hex"00"))
+                      if $canonical_ref
+                        let parent_id = text_concat(text_concat(bytes_hex(bytes_reverse(bytes_slice($parent_bytes, 0, 32))), "i"), decimal_format(bytes_u64_le(bytes_slice($parent_bytes, 32, $ref_size))))
+                    if present($parent_id)
+                      builder_add parents_builder = $parent_id
+                      if $relationship_selected
+                        if get($relationship_request, "enabled")
+                          if and(eq($tx_envelope, get($relationship_request, "child_id_index")), eq($parent_id, get($relationship_request, "parent_declaration_fold")))
+                            let relationship_declared = true
+                        else
+                          put relationship_declarations[decimal_format($relationship_pending_count)] = {child_index: $tx_envelope, declaration_index: get($parent, "index"), parent_id: $parent_id, parent_index: bytes_u64_le(bytes_slice($parent_bytes, 32, bytes_length($parent_bytes))), parent_txid: bytes_hex(bytes_reverse(bytes_slice($parent_bytes, 0, 32)))}
+                          let relationship_pending_count = add_uint($relationship_pending_count, 1)
+                          let relationship_pending_tail = add_uint($relationship_pending_tail, 1)
+                          if eq($relationship_pending_tail, 4096)
+                            let relationship_pending_chunks = add_uint($relationship_pending_chunks, 1)
+                            let relationship_pending_tail = 0
+                builder_freeze parents_builder as parents
+                let delegate_bytes = missing
+                if present(grouped_find($fields, "0b"))
+                  let delegate_bytes = list_at(grouped_find($fields, "0b"), 0)
+                let delegate = missing
+                if present($delegate_bytes)
+                  let delegate = missing
+                  let ref_size = bytes_length($delegate_bytes)
+                  if and(less_equal(32, $ref_size), less_equal($ref_size, 36))
+                    let canonical_ref = true
+                    if and(less_equal(33, $ref_size), less_equal($ref_size, 35))
+                      let canonical_ref = not(bytes_equal(bytes_slice($delegate_bytes, sub_uint($ref_size, 1), $ref_size), hex"00"))
+                    if $canonical_ref
+                      let delegate = text_concat(text_concat(bytes_hex(bytes_reverse(bytes_slice($delegate_bytes, 0, 32))), "i"), decimal_format(bytes_u64_le(bytes_slice($delegate_bytes, 32, $ref_size))))
+                let has_pointer = present($pointer)
+                if not($has_pointer)
+                  let pointer = 0
+                let has_delegate = present($delegate)
+                if not($has_delegate)
+                  let delegate = ""
+                if $relationship_selected
+                  put relationship_envelopes[decimal_format($tx_envelope)] = {has_pointer: $has_pointer, input_index: .input_index, input_present: true}
+                  let relationship_envelope_count = add_uint($relationship_envelope_count, 1)
+                  let relationship_envelope_tail = add_uint($relationship_envelope_tail, 1)
+                  if eq($relationship_envelope_tail, 4096)
+                    let relationship_envelope_chunks = add_uint($relationship_envelope_chunks, 1)
+                    let relationship_envelope_tail = 0
+                let tx_envelope = add_uint($tx_envelope, 1)
+                let input_envelope = add_uint($input_envelope, 1)
+                let block_envelope = add_uint($block_envelope, 1)
+                let scan = 0
+              else
+                let valid_push = true
+                if not($pushed)
+                  let pushnum = true
+                  if eq($opcode, 79)
+                    let data = hex"81"
+                  else
+                    if and(less_equal(81, $opcode), less_equal($opcode, 96))
+                      let data = uint_bytes_le(sub_uint($opcode, 80), 1)
+                    else
+                      let valid_push = false
+                if $valid_push
+                  let inventory_payload_items = add_uint($inventory_payload_items, 1)
+                  require inventory_payload_items_limit = less_equal($inventory_payload_items, 250000)
+                  builder_add payload_builder = $data
+                else
+                  builder_drop payload_builder
+                  put diagnostics[text_concat(text_concat(.block, ":"), decimal_format($inventory_diagnostics))] = {code: "non_push_envelope_opcode", has_offset: true, input_index: .input_index, offset: $envelope_offset, tx_index: .tx_index}
+                  let inventory_diagnostics = add_uint($inventory_diagnostics, 1)
+                  let scan = 0
+                  let stutter = false
+          else
+            put diagnostics[text_concat(text_concat(.block, ":"), decimal_format($inventory_diagnostics))] = {code: "malformed_script", has_offset: false, input_index: .input_index, offset: 0, tx_index: .tx_index}
+            let inventory_diagnostics = add_uint($inventory_diagnostics, 1)
+          if eq($scan, 3)
+            builder_drop payload_builder
+            put diagnostics[text_concat(text_concat(.block, ":"), decimal_format($inventory_diagnostics))] = {code: "unterminated_envelope", has_offset: true, input_index: .input_index, offset: $envelope_offset, tx_index: .tx_index}
+            let inventory_diagnostics = add_uint($inventory_diagnostics, 1)
+  if eq(.kind, "tx_end")
+    if and(get($relationship_request, "enabled"), $relationship_selected)
+      put relationship_declarations["0"] = {}
+      let relationship_pending_tail = 1
+    let relationship_resolve_index = 0
+    for range relationship_resolve_chunk in $relationship_pending_chunks
+      for range relationship_resolve_within in 4096
+        read relationship_declarations[decimal_format($relationship_resolve_index)] as relationship_record
+        if get($relationship_request, "enabled")
+          let relationship_facts = {child_id_index: get($relationship_request, "child_id_index"), child_id_txid: get($relationship_request, "child_id_txid"), child_id_valid: get($relationship_request, "child_id_valid"), child_index_present: get($relationship_request, "child_index_present"), child_record_index: get($relationship_request, "child_record_index"), child_record_txid_fold: get($relationship_request, "child_record_txid_fold"), height: get($relationship_request, "height"), height_present: get($relationship_request, "height_present"), parent_declaration_fold: get($relationship_request, "parent_declaration_fold"), parent_id_valid: get($relationship_request, "parent_id_valid"), parent_index: get($relationship_request, "parent_index"), parent_txid: get($relationship_request, "parent_txid"), transaction_txid_fold: .txid}
+        else
+          let relationship_facts = {child_id_index: get($relationship_record, "child_index"), child_id_txid: .txid, child_id_valid: true, child_index_present: true, child_record_index: get($relationship_record, "child_index"), child_record_txid_fold: .txid, height: .height, height_present: true, parent_declaration_fold: get($relationship_record, "parent_id"), parent_id_valid: true, parent_index: get($relationship_record, "parent_index"), parent_txid: get($relationship_record, "parent_txid"), transaction_txid_fold: .txid}
+          let relationship_declared = true
+        let relationship_policy_state = "pending"
+        let relationship_policy_reason = "Same-transaction identity or Ord activation context is unavailable."
+        let relationship_policy_active = true
+        if not(and(and(and(and(and(and(and(and(get($relationship_facts, "parent_id_valid"), get($relationship_facts, "child_id_valid")), get($relationship_facts, "child_index_present")), get($relationship_facts, "height_present")), eq(get($relationship_facts, "parent_txid"), get($relationship_facts, "child_id_txid"))), eq(get($relationship_facts, "transaction_txid_fold"), get($relationship_facts, "child_id_txid"))), eq(get($relationship_facts, "child_record_txid_fold"), get($relationship_facts, "child_id_txid"))), eq(get($relationship_facts, "child_record_index"), get($relationship_facts, "child_id_index"))), less_equal(767430, get($relationship_facts, "height"))))
+          let relationship_policy_state = "pending"
+          let relationship_policy_reason = "Same-transaction identity or Ord activation context is unavailable."
+          let relationship_policy_active = false
+        if $relationship_policy_active
+          let relationship_policy_coinbase = false
+          let relationship_policy_coinbase = $relationship_coinbase
+          if $relationship_policy_coinbase
+            let relationship_policy_state = "pending"
+            let relationship_policy_reason = "Coinbase input does not admit this same-transaction proof."
+            let relationship_policy_active = false
+        if $relationship_policy_active
+          read relationship_envelopes[decimal_format(get($relationship_facts, "child_id_index"))] as relationship_policy_child
+          if not(present($relationship_policy_child))
+            let relationship_policy_state = "pending"
+            let relationship_policy_reason = "Same-transaction child envelope is unavailable under the pinned parser."
+            let relationship_policy_active = false
+        if $relationship_policy_active
+          if not($relationship_declared)
+            let relationship_policy_state = "pending"
+            let relationship_policy_reason = "Authenticated child envelope does not contain this parent declaration."
+            let relationship_policy_active = false
+        if $relationship_policy_active
+          if eq(get($relationship_facts, "parent_index"), get($relationship_facts, "child_id_index"))
+            let relationship_policy_state = "rejected"
+            let relationship_policy_reason = "An inscription has not entered Ord's sequence table when its own parents are associated."
+            let relationship_policy_active = false
+        if $relationship_policy_active
+          read relationship_envelopes[decimal_format(get($relationship_facts, "parent_index"))] as relationship_policy_parent
+          if not(present($relationship_policy_parent))
+            let relationship_policy_state = "pending"
+            let relationship_policy_reason = "Same-transaction parent envelope is unavailable under the pinned parser."
+            let relationship_policy_active = false
+        if $relationship_policy_active
+          let relationship_policy_parent_input = missing
+          if less_equal(add_uint(get($relationship_policy_parent, "input_index"), 1), .input_count)
+            let relationship_policy_parent_input = false
+          let relationship_policy_ordering = and(and(and(and(and(get($relationship_policy_parent, "input_present"), get($relationship_policy_child, "input_present")), present($relationship_policy_parent_input)), eq(get($relationship_policy_parent, "input_index"), get($relationship_policy_child, "input_index"))), not(get($relationship_policy_parent, "has_pointer"))), not(get($relationship_policy_child, "has_pointer")))
+          if $relationship_policy_ordering
+            let relationship_policy_ordering = not($relationship_policy_parent_input)
+          if not($relationship_policy_ordering)
+            let relationship_policy_state = "pending"
+            let relationship_policy_reason = "Same-transaction ordering requires checked input values or pointer context."
+            let relationship_policy_active = false
+        if $relationship_policy_active
+          if less_equal(get($relationship_facts, "parent_index"), get($relationship_facts, "child_id_index"))
+            let relationship_policy_state = "verified"
+            let relationship_policy_reason = "Both pointerless envelopes occupy the same input offset; Ord inserts the parent first in stable envelope order."
+            let relationship_policy_active = false
+          else
+            let relationship_policy_state = "rejected"
+            let relationship_policy_reason = text_concat(text_concat(text_concat(text_concat("Both pointerless envelopes occupy the same input offset; Ord inserts parent i", decimal_format(get($relationship_facts, "parent_index"))), " after child i"), decimal_format(get($relationship_facts, "child_id_index"))), ".")
+            let relationship_policy_active = false
+        if get($relationship_request, "enabled")
+          let relationship_declaration_error = ""
+          if not($relationship_declared)
+            let relationship_declaration_error = "child does not declare parent"
+          let relationship_admission_state = ""
+          let relationship_admission_reason = ""
+          if and(get($relationship_request, "parent_height_present"), not(less_equal(get($relationship_request, "parent_height"), .height)))
+            let relationship_admission_state = "rejected"
+            let relationship_admission_reason = "Parent was revealed after the child."
+          put relationship_query["result"] = {admission_reason: $relationship_admission_reason, admission_state: $relationship_admission_state, declaration_error: $relationship_declaration_error, declared: $relationship_declared, reason: $relationship_policy_reason, reference: "ord-b7ccfcf6e1b4f47cb578cb43997c37a4f9f16414", state: $relationship_policy_state}
+        else
+          put relationships[text_concat(text_concat(inscription_ref(.height, .tx_index, get($relationship_record, "child_index")), ":"), decimal_format(get($relationship_record, "declaration_index")))] = {block: .block, declaration_index: get($relationship_record, "declaration_index"), height: .height, id: text_concat(text_concat(.txid, "i"), decimal_format(get($relationship_record, "child_index"))), parent_id: get($relationship_record, "parent_id"), parent_index: get($relationship_record, "parent_index"), reason: $relationship_policy_reason, ref: inscription_ref(.height, .tx_index, get($relationship_record, "child_index")), reference: "ord-b7ccfcf6e1b4f47cb578cb43997c37a4f9f16414", reveal_index: get($relationship_record, "child_index"), state: $relationship_policy_state, tx_index: .tx_index, txid: .txid}
+        delete relationship_declarations[decimal_format($relationship_resolve_index)]
+        let relationship_resolve_index = add_uint($relationship_resolve_index, 1)
+    for range relationship_resolve_last in $relationship_pending_tail
+      read relationship_declarations[decimal_format($relationship_resolve_index)] as relationship_record
+      if get($relationship_request, "enabled")
+        let relationship_facts = {child_id_index: get($relationship_request, "child_id_index"), child_id_txid: get($relationship_request, "child_id_txid"), child_id_valid: get($relationship_request, "child_id_valid"), child_index_present: get($relationship_request, "child_index_present"), child_record_index: get($relationship_request, "child_record_index"), child_record_txid_fold: get($relationship_request, "child_record_txid_fold"), height: get($relationship_request, "height"), height_present: get($relationship_request, "height_present"), parent_declaration_fold: get($relationship_request, "parent_declaration_fold"), parent_id_valid: get($relationship_request, "parent_id_valid"), parent_index: get($relationship_request, "parent_index"), parent_txid: get($relationship_request, "parent_txid"), transaction_txid_fold: .txid}
+      else
+        let relationship_facts = {child_id_index: get($relationship_record, "child_index"), child_id_txid: .txid, child_id_valid: true, child_index_present: true, child_record_index: get($relationship_record, "child_index"), child_record_txid_fold: .txid, height: .height, height_present: true, parent_declaration_fold: get($relationship_record, "parent_id"), parent_id_valid: true, parent_index: get($relationship_record, "parent_index"), parent_txid: get($relationship_record, "parent_txid"), transaction_txid_fold: .txid}
+        let relationship_declared = true
+      let relationship_policy_state = "pending"
+      let relationship_policy_reason = "Same-transaction identity or Ord activation context is unavailable."
+      let relationship_policy_active = true
+      if not(and(and(and(and(and(and(and(and(get($relationship_facts, "parent_id_valid"), get($relationship_facts, "child_id_valid")), get($relationship_facts, "child_index_present")), get($relationship_facts, "height_present")), eq(get($relationship_facts, "parent_txid"), get($relationship_facts, "child_id_txid"))), eq(get($relationship_facts, "transaction_txid_fold"), get($relationship_facts, "child_id_txid"))), eq(get($relationship_facts, "child_record_txid_fold"), get($relationship_facts, "child_id_txid"))), eq(get($relationship_facts, "child_record_index"), get($relationship_facts, "child_id_index"))), less_equal(767430, get($relationship_facts, "height"))))
+        let relationship_policy_state = "pending"
+        let relationship_policy_reason = "Same-transaction identity or Ord activation context is unavailable."
+        let relationship_policy_active = false
+      if $relationship_policy_active
+        let relationship_policy_coinbase = false
+        let relationship_policy_coinbase = $relationship_coinbase
+        if $relationship_policy_coinbase
+          let relationship_policy_state = "pending"
+          let relationship_policy_reason = "Coinbase input does not admit this same-transaction proof."
+          let relationship_policy_active = false
+      if $relationship_policy_active
+        read relationship_envelopes[decimal_format(get($relationship_facts, "child_id_index"))] as relationship_policy_child
+        if not(present($relationship_policy_child))
+          let relationship_policy_state = "pending"
+          let relationship_policy_reason = "Same-transaction child envelope is unavailable under the pinned parser."
+          let relationship_policy_active = false
+      if $relationship_policy_active
+        if not($relationship_declared)
+          let relationship_policy_state = "pending"
+          let relationship_policy_reason = "Authenticated child envelope does not contain this parent declaration."
+          let relationship_policy_active = false
+      if $relationship_policy_active
+        if eq(get($relationship_facts, "parent_index"), get($relationship_facts, "child_id_index"))
+          let relationship_policy_state = "rejected"
+          let relationship_policy_reason = "An inscription has not entered Ord's sequence table when its own parents are associated."
+          let relationship_policy_active = false
+      if $relationship_policy_active
+        read relationship_envelopes[decimal_format(get($relationship_facts, "parent_index"))] as relationship_policy_parent
+        if not(present($relationship_policy_parent))
+          let relationship_policy_state = "pending"
+          let relationship_policy_reason = "Same-transaction parent envelope is unavailable under the pinned parser."
+          let relationship_policy_active = false
+      if $relationship_policy_active
+        let relationship_policy_parent_input = missing
+        if less_equal(add_uint(get($relationship_policy_parent, "input_index"), 1), .input_count)
+          let relationship_policy_parent_input = false
+        let relationship_policy_ordering = and(and(and(and(and(get($relationship_policy_parent, "input_present"), get($relationship_policy_child, "input_present")), present($relationship_policy_parent_input)), eq(get($relationship_policy_parent, "input_index"), get($relationship_policy_child, "input_index"))), not(get($relationship_policy_parent, "has_pointer"))), not(get($relationship_policy_child, "has_pointer")))
+        if $relationship_policy_ordering
+          let relationship_policy_ordering = not($relationship_policy_parent_input)
+        if not($relationship_policy_ordering)
+          let relationship_policy_state = "pending"
+          let relationship_policy_reason = "Same-transaction ordering requires checked input values or pointer context."
+          let relationship_policy_active = false
+      if $relationship_policy_active
+        if less_equal(get($relationship_facts, "parent_index"), get($relationship_facts, "child_id_index"))
+          let relationship_policy_state = "verified"
+          let relationship_policy_reason = "Both pointerless envelopes occupy the same input offset; Ord inserts the parent first in stable envelope order."
+          let relationship_policy_active = false
+        else
+          let relationship_policy_state = "rejected"
+          let relationship_policy_reason = text_concat(text_concat(text_concat(text_concat("Both pointerless envelopes occupy the same input offset; Ord inserts parent i", decimal_format(get($relationship_facts, "parent_index"))), " after child i"), decimal_format(get($relationship_facts, "child_id_index"))), ".")
+          let relationship_policy_active = false
+      if get($relationship_request, "enabled")
+        let relationship_declaration_error = ""
+        if not($relationship_declared)
+          let relationship_declaration_error = "child does not declare parent"
+        let relationship_admission_state = ""
+        let relationship_admission_reason = ""
+        if and(get($relationship_request, "parent_height_present"), not(less_equal(get($relationship_request, "parent_height"), .height)))
+          let relationship_admission_state = "rejected"
+          let relationship_admission_reason = "Parent was revealed after the child."
+        put relationship_query["result"] = {admission_reason: $relationship_admission_reason, admission_state: $relationship_admission_state, declaration_error: $relationship_declaration_error, declared: $relationship_declared, reason: $relationship_policy_reason, reference: "ord-b7ccfcf6e1b4f47cb578cb43997c37a4f9f16414", state: $relationship_policy_state}
+      else
+        put relationships[text_concat(text_concat(inscription_ref(.height, .tx_index, get($relationship_record, "child_index")), ":"), decimal_format(get($relationship_record, "declaration_index")))] = {block: .block, declaration_index: get($relationship_record, "declaration_index"), height: .height, id: text_concat(text_concat(.txid, "i"), decimal_format(get($relationship_record, "child_index"))), parent_id: get($relationship_record, "parent_id"), parent_index: get($relationship_record, "parent_index"), reason: $relationship_policy_reason, ref: inscription_ref(.height, .tx_index, get($relationship_record, "child_index")), reference: "ord-b7ccfcf6e1b4f47cb578cb43997c37a4f9f16414", reveal_index: get($relationship_record, "child_index"), state: $relationship_policy_state, tx_index: .tx_index, txid: .txid}
+      delete relationship_declarations[decimal_format($relationship_resolve_index)]
+      let relationship_resolve_index = add_uint($relationship_resolve_index, 1)
+    let relationship_cleanup_index = 0
+    for range relationship_cleanup_chunk in $relationship_envelope_chunks
+      for range relationship_cleanup_within in 4096
+        delete relationship_envelopes[decimal_format($relationship_cleanup_index)]
+        let relationship_cleanup_index = add_uint($relationship_cleanup_index, 1)
+    for range relationship_cleanup_last in $relationship_envelope_tail
+      delete relationship_envelopes[decimal_format($relationship_cleanup_index)]
+      let relationship_cleanup_index = add_uint($relationship_cleanup_index, 1)

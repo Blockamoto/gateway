@@ -1,0 +1,8 @@
+recipe inscriptions-lean
+name Inscriptions positions
+source bitcoin.reveal
+origin 0
+history sparse
+table positions by ref
+
+write positions = {ref: .ref}

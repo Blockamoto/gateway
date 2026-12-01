@@ -14,6 +14,12 @@ var builtinSatStateJSON []byte
 //go:embed recipes/builtins/sat-ranges.json
 var builtinSatRangesJSON []byte
 
+//go:embed recipes/lines/sat-state.recipe
+var builtinSatStateLines string
+
+//go:embed recipes/lines/sat-ranges.recipe
+var builtinSatRangesLines string
+
 var builtinSatOnce sync.Once
 var builtinSatPrograms [2]*recipeProgram
 var builtinSatError error
@@ -23,11 +29,9 @@ const recipeSatEquivalentSemantic = "cf32e338d8057228d9246db0d538c076f5f462314f7
 
 func builtinSatRecipes() ([2]*recipeProgram, error) {
 	builtinSatOnce.Do(func() {
-		for i, raw := range [][]byte{builtinSatStateJSON, builtinSatRangesJSON} {
-			d, err := parseRecipe(raw)
-			if err == nil {
-				builtinSatPrograms[i], err = compileRecipe(d)
-			}
+		for i, lines := range []string{builtinSatStateLines, builtinSatRangesLines} {
+			var err error
+			builtinSatPrograms[i], err = compileRecipeLines(lines)
 			if err != nil {
 				builtinSatError = err
 				return

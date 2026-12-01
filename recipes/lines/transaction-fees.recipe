@@ -1,0 +1,30 @@
+recipe transaction-fees
+name Transaction fees and block prefix
+source bitcoin.ordered
+origin 0
+history ordered
+storage tables.cow.v1
+table fees by transaction
+table totals by block
+lookup key="input_ref" name="input_value" provider="selected" revision="3f4ca567ee97b86d27b2fe5407cd0a791a912cf28b37c1728c04854d15114ac2" semantic_hash="2d1ec70491e9ee1e88d327f29fd7f4bc76ed1f8222a5389b2f47fa4ab0447529" source="bitcoin.input_value" type="input_value"
+
+for events
+  if eq(.kind, "tx_begin")
+    let inputs = 0
+    let outputs = 0
+    if .coinbase
+      let total = 0
+  if eq(.kind, "input")
+    read input_value[.input_ref] as amount
+    let inputs = add_uint($inputs, get($amount, "value"))
+  if eq(.kind, "output")
+    if not(.coinbase)
+      let outputs = add_uint($outputs, .value)
+  if eq(.kind, "tx_end")
+    let fee = 0
+    if not(.coinbase)
+      require "outputs must not exceed inputs" = less_equal($outputs, $inputs)
+      let fee = sub_uint($inputs, $outputs)
+    put fees[text_concat(text_concat(decimal_format(.tx_index), "."), decimal_format(.height))] = {block: .block, fee_sats: $fee, height: .height, prior_fees_sats: $total, tx_index: .tx_index, txid: .txid}
+    let total = add_uint($total, $fee)
+    put totals[.block] = {block: .block, height: .height, total_fees_sats: $total}

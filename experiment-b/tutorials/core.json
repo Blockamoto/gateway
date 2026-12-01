@@ -1,0 +1,412 @@
+[
+  {
+    "title": "Read the transaction count and header hash",
+    "catalog": "Bitcoin blocks · Located verified Raw blocks",
+    "source": {
+      "mode": "single",
+      "height": 908657
+    },
+    "recipe": "blocks\ncompactsize raw 80 as tx_count\nslice raw 0 80 as header_bytes\nhash256 header_bytes as header_id\nselect tx_count header_id",
+    "observation": "Choose Single, type 908657 and enter the recipe. Validate shows two output fields. Run recipe returns one row with tx_count 3113 and header_id ending 48219d26. Blocks decoded is zero. Compare header_id with the block hash in Evidence.",
+    "history": "One retained body and its selected-header anchor are sufficient at any height, including genesis. This run reads height 908657 only.",
+    "concepts": "Offsets count bytes from zero. The first 80 bytes form the header. CompactSize reads the variable-length count immediately after it. hash256 applies SHA-256 twice and displays the digest in Bitcoin identifier order. The count here is the declaration in the bytes. The next exercise checks it against the transactions.",
+    "reference": "recipes/builtins/raw-blocks.json",
+    "expect": {
+      "count": 1,
+      "first": {
+        "tx_count": 3113,
+        "header_id": "00000000000000000001d253a31be91698f02d4851078e3cd5b4e29048219d26"
+      }
+    }
+  },
+  {
+    "title": "Read and save the transactions",
+    "catalog": "TX ID Locators · transaction source",
+    "source": {
+      "mode": "single",
+      "height": 908657
+    },
+    "recipe": "blocks\ntransactions",
+    "observation": "Run the recipe. Its 3,113 rows follow block order. The first is the coinbase transaction at byte 83. It spans 378 bytes and has four outputs. Choose Save result, enter a name such as “908657 transactions” and save it for the next exercise.",
+    "history": "A transaction can be framed and located in any retained block, starting at height 0. This run covers every transaction in height 908657.",
+    "concepts": "Each row includes txid, the identifier computed without witness data, and wtxid, computed with it. input_rows, output_rows and witness_rows preserve the children in wire order. Evidence records the checks on this block, including its transaction Merkle root and witness commitment.",
+    "reference": "recipes/builtins/tx-locator.json",
+    "expect": {
+      "count": 3113,
+      "first": {
+        "tx_index": 0,
+        "offset": 83,
+        "length": 378,
+        "coinbase": true,
+        "output_count": 4
+      }
+    }
+  },
+  {
+    "title": "Expand the same outputs two ways",
+    "catalog": "Bitcoin blocks / TXIO index · output facts",
+    "source": {
+      "mode": "single",
+      "height": 908657
+    },
+    "recipe": "blocks\ntransactions\noutputs",
+    "observation": "Run the three lines to get 9,571 outputs. The first is output 0 of transaction 0, worth 315,767,054 sats. Now open Saved results, find the transaction result from the preceding exercise and choose Use as source. Keep its generated saved line, type outputs on the next line and run. You get the same ordered outputs. This time Saved rows read is 3,113 and Blocks decoded is zero.",
+    "history": "Output creation is visible in its own block from genesis onward. Both paths cover exactly height 908657. The saved result carries that original anchor into the new run.",
+    "concepts": "One satoshi (sat) is one hundred-millionth of a bitcoin. outputs emits one row per child of each transaction. Download JSON gives you all rows, including each locking script and its original byte coordinates.",
+    "reference": "recipes/builtins/output-values-scripts.json",
+    "expect": {
+      "count": 9571,
+      "first": {
+        "tx_index": 0,
+        "output_index": 0,
+        "value_sats": 315767054,
+        "script_length": 34
+      }
+    }
+  },
+  {
+    "title": "Decode a metaprotocol data push as UTF-8",
+    "catalog": "Inscriptions · Full reveal content",
+    "source": {
+      "mode": "single",
+      "height": 908657
+    },
+    "recipe": "blocks\ntransactions\nwhere tx_index 2201\nwitnesses\ntapscripts\nmatch op:00 op:63 push:6f7264 pushes* op:68\ntokens\nwhere token_index 8\nutf8 data as protocol\nselect tx_index token_index data protocol offset length",
+    "observation": "One row shows the original data 6c616269746275 beside its UTF-8 text labitbu. The token starts at byte 1,014,605 and occupies eight bytes, including its one-byte push instruction. End the recipe at match and run again to see the full 131-byte span at byte 1,014,484. Change 6f7264 to 6f7265 to see zero rows.",
+    "history": "Height 908657 contains the complete bytes for this field. Primary mainnet inscription scans begin at 767430 for full profile coverage. Locating a particular reveal uses its own block.",
+    "concepts": "A witness is the stack of byte strings attached to an input. A tapscript is the script revealed in a Taproot script-path spend. tapscripts uses the witness layout to select candidates. A token is one script instruction. A data push is an instruction that carries bytes onto the stack. Here the pattern matches OP_0, OP_IF, a push of “ord”, zero or more pushes and OP_ENDIF. tokens numbers instructions in that match from zero. In this layout tag 07 precedes the metaprotocol value at token 8. utf8 strictly decodes its bytes.",
+    "reference": "recipes/builtins/inscriptions-full.json, recipe_protocol_reference_908657_test.go",
+    "expect": {
+      "count": 1,
+      "first": {
+        "tx_index": 2201,
+        "token_index": 8,
+        "data": "6c616269746275",
+        "protocol": "labitbu",
+        "offset": 1014605,
+        "length": 8
+      }
+    }
+  },
+  {
+    "title": "Follow the first header link",
+    "catalog": "Bitcoin headers · Selected header retention",
+    "source": {
+      "mode": "range",
+      "start": 0,
+      "end": 1
+    },
+    "recipe": "blocks\nheaders\nselect block_hash previous_hash timestamp nonce",
+    "observation": "The two rows are in height order. Genesis has a zero previous_hash and nonce 2083236893. The next row's previous_hash equals the first row's block_hash. Its timestamp is 1231469665. Compare both rows with their heights in Evidence.",
+    "history": "The first complete header chain starts at height 0. Heights 0–1 supply the complete two-header prefix in this example. A later isolated header supplies its own fields, while validating its chain selection requires earlier header evidence.",
+    "concepts": "The previous_hash field commits to the preceding header. The nonce is a value miners vary during proof of work. B reads the local fields and uses the pinned selected-header snapshot as its source of chain identity.",
+    "reference": "recipes/builtins/headers.json",
+    "expect": {
+      "count": 2,
+      "first": {
+        "block_hash": "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f",
+        "previous_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+        "nonce": 2083236893
+      }
+    }
+  },
+  {
+    "title": "Look up a raw body by its block hash",
+    "catalog": "Bitcoin blocks · Located verified Raw blocks / Verified Raw bodies by hash",
+    "source": {
+      "mode": "range",
+      "start": 0,
+      "end": 1
+    },
+    "recipe": "blocks\nwhere block_hash 00000000839a8e6886ab5951d76f411475428afc90947ee320161bbf18eb6048\nselect block_hash length raw",
+    "observation": "The block-hash filter selects one 215-byte body. The raw field begins 01000000. In Evidence, the matching block hash is anchored at height 1. The height-0 anchor also appears because it belonged to the input range.",
+    "history": "Raw retention is sparse. The selected body and its header evidence suffice for a lookup starting at any retained height, including 0. An inventory of every block requires every height in the claimed interval.",
+    "concepts": "Primary's located variant records the body at a selected height. Its by-hash variant can identify the same bytes independently of that position. B demonstrates the lookup with a filter over the chosen source rows. Hex uses two characters per byte.",
+    "reference": "recipes/builtins/raw-blocks.json, recipes/builtins/raw-block-bodies.json",
+    "expect": {
+      "count": 1,
+      "first": {
+        "block_hash": "00000000839a8e6886ab5951d76f411475428afc90947ee320161bbf18eb6048",
+        "length": 215
+      }
+    }
+  },
+  {
+    "title": "Find a transaction from its ID",
+    "catalog": "TX ID Locators · tx-locator",
+    "source": {
+      "mode": "single",
+      "height": 908657
+    },
+    "recipe": "blocks\ntransactions\nwhere txid 466756833f52c39fc5d4ec239180be003d85caf33f86971a6bec9082c5a478aa\nselect txid block_hash tx_index offset length",
+    "observation": "The transaction ID locates one row at position 2,201. Its serialization begins at byte 1,014,291 and occupies 362 bytes. The row's block hash matches the Evidence anchor for height 908657.",
+    "history": "Each transaction contributes a locator in its own block. A complete historical lookup needs every block in the requested interval, from genesis for all-time coverage. This example searches one block.",
+    "concepts": "A locator answers where to find transaction bytes. Primary indexes by txid. Here where performs an exact comparison against the same identifier in the selected evidence.",
+    "reference": "recipes/builtins/tx-locator.json",
+    "expect": {
+      "count": 1,
+      "first": {
+        "txid": "466756833f52c39fc5d4ec239180be003d85caf33f86971a6bec9082c5a478aa",
+        "tx_index": 2201,
+        "offset": 1014291,
+        "length": 362
+      }
+    }
+  },
+  {
+    "title": "Scan a block for inscription positions",
+    "catalog": "Inscriptions · Current producer: complete inventory from Bitcoin bytes / Lean positions",
+    "source": {
+      "mode": "single",
+      "height": 908657
+    },
+    "recipe": "blocks\ntransactions\nwitnesses\ntapscripts\nmatch op:00 op:63 push:6f7264 pushes* op:68\nselect tx_index input_index item_index offset length",
+    "observation": "The marker pattern finds 56 spans. The first begins at byte 124,330 in transaction 330, input 0, witness item 1. The last begins at byte 1,495,391 in transaction 2,993. Primary's reference for this block also records 56 reveals.",
+    "history": "A sparse scan can cover one eligible block. Continuous production scan coverage begins at 767430. This pattern and the primary reference agree in count at 908657. Other layouts require the full parser before treating a count as a complete inventory.",
+    "concepts": "Leaving out where tx_index lets the recipe visit all transactions. A Lean position identifies a recognized occurrence by height, transaction and its transaction-wide reveal index. These B rows give you byte coordinates to inspect before assigning that index. Save this result to reuse those positions.",
+    "reference": "recipes/protocols/ord-inventory-from-bitcoin.json, recipes/builtins/inscriptions-lean.json, recipe_protocol_reference_908657_test.go",
+    "expect": {
+      "count": 56,
+      "first": {
+        "tx_index": 330,
+        "input_index": 0,
+        "item_index": 1,
+        "offset": 124330,
+        "length": 131
+      }
+    }
+  },
+  {
+    "title": "Decode CBOR metadata in an inscription reveal",
+    "catalog": "Inscriptions · Full reveal content",
+    "source": {
+      "mode": "single",
+      "height": 908657
+    },
+    "recipe": "blocks\ntransactions\nwhere tx_index 2201\nwitnesses\ntapscripts\nmatch op:00 op:63 push:6f7264 pushes* op:68\ntokens\nwhere token_index 6\ncbor data as metadata\nselect tx_index token_index opcode offset length data metadata",
+    "observation": "Run the recipe and open “Map · 1 entry” in the metadata column. Read the key and value together. The text key “labitbu” has the text value “b1d57d7e45e8bbe30107bb082a374db5a644be0be6b06ab3c604a36b15eaf358”. You can discover the keys this way even when you do not know their names. Expand data beside it to see the 75 payload bytes, starting with a1676c6162697462757840. The token starts at block byte 1,014,527 and spans 76 bytes including its push instruction.",
+    "history": "The reveal block supplies these bytes directly. Full profile retention stores reveal records and bodies for the scanned interval, starting at 767430 for complete production history. This example reads one metadata field.",
+    "concepts": "CBOR (Concise Binary Object Representation) encodes typed values. In this reveal, token 6 follows metadata tag 05. Its first byte a1 declares a map with one entry, 67 introduces a seven-byte text key, and 7840 introduces a 64-byte text value. The cbor step reads the whole map from data and names it metadata. In the UTF-8 exercise, token 8 follows metaprotocol tag 07 and carries the separate text label “labitbu”. To see both tags, end the recipe at tokens.",
+    "reference": "recipes/builtins/inscriptions-full.json, recipe_reference_908657_test.go",
+    "expect": {
+      "count": 1,
+      "first": {
+        "tx_index": 2201,
+        "token_index": 6,
+        "opcode": 75,
+        "offset": 1014527,
+        "length": 76,
+        "data": "a1676c616269746275784062316435376437653435653862626533303130376262303832613337346462356136343462653062653662303661623363363034613336623135656166333538",
+        "metadata": {
+          "type": "map",
+          "entries": [
+            {
+              "key": {"type": "text", "value": "labitbu"},
+              "value": {"type": "text", "value": "b1d57d7e45e8bbe30107bb082a374db5a644be0be6b06ab3c604a36b15eaf358"}
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "title": "Find a reveal by inscription ID and block height",
+    "catalog": "Inscriptions · Optional conventional IDs / Saved conventional IDs",
+    "source": {
+      "mode": "single",
+      "height": 908657
+    },
+    "recipe": "blocks\ntransactions\nwhere txid 466756833f52c39fc5d4ec239180be003d85caf33f86971a6bec9082c5a478aa\nwitnesses\ntapscripts\nmatch op:00 op:63 push:6f7264 pushes* op:68\nnumber by txid from 0 as i\nwhere i 0\nselect txid i tx_index input_index item_index",
+    "observation": "Choose Single and enter the reveal height. Use the 64 hex characters before the i in your inscription ID for where txid. After number, use the decimal suffix for where i. This i0 example returns the original txid and numeric i = 0 in separate columns, alongside transaction index 2201 and input 0. Remove where i 0 to list every match, or replace the final select line with tokens to inspect the selected script. For a real second match, try block 843701, txid a2bb72afdd73bcf0c575e2f8179dd583e6e2e846b6bd5bff048bb7db7eb9aa4c and where i 1. Add offset and length to select to see its 404 bytes starting at offset 1238487.",
+    "history": "The reveal transaction supplies its txid and transaction-wide occurrence order. Primary can retain the txid while scanning or add it to saved reveal evidence when the transaction identity is available. Complete protocol scan coverage starts at 767430. Global numbering has separate history requirements.",
+    "concepts": "i0 means the first inscription recognized by Ordinals in the transaction. The recipe numbers all matches in their incoming order for each txid before choosing one. Filtering to an input or a particular field before numbering could skip an earlier match and change i. The candidate numbers agree with conventional suffixes when the structural pattern finds the same envelopes in the same order as Ordinals. This tutorial checks one envelope form. input_index and item_index locate its witness bytes.",
+    "reference": "recipes/builtins/inscriptions-conventional-ids.json, recipes/builtins/inscriptions-saved-conventional-ids.json, recipe_protocol_reference_908657_test.go",
+    "expect": {
+      "count": 1,
+      "first": {
+        "txid": "466756833f52c39fc5d4ec239180be003d85caf33f86971a6bec9082c5a478aa",
+        "i": 0,
+        "tx_index": 2201,
+        "input_index": 0,
+        "item_index": 1
+      }
+    }
+  },
+  {
+    "title": "Read the outpoint that an input spends",
+    "catalog": "TXIO index (TXO spender) · Spending input outpoints",
+    "source": {
+      "mode": "single",
+      "height": 908657
+    },
+    "recipe": "blocks\ntransactions\nwhere tx_index 13\ninputs\nselect txid input_index prev_txid prev_vout",
+    "observation": "Input 0 of transaction 13 names previous txid d1fac8dcc2902546525ececd9dfba755543fb90c70b4035dae57273a12548e75 and prev_vout 2. Keep this pair for the next recipe.",
+    "history": "The spending transaction supplies the referenced outpoint in its own block. Sparse scans may start at any height. A missing spender in such a scan leaves its status unknown outside that coverage.",
+    "concepts": "An outpoint is the pair of a creating transaction ID and its zero-based output number. The input stores that pair directly. The amount and script are in the earlier output.",
+    "reference": "recipes/builtins/txio-inputs.json",
+    "expect": {
+      "count": 1,
+      "first": {
+        "txid": "3115812a9c00347092987e389f5047ff5e24dab3d7fddcea99993579c3caa288",
+        "input_index": 0,
+        "prev_txid": "d1fac8dcc2902546525ececd9dfba755543fb90c70b4035dae57273a12548e75",
+        "prev_vout": 2
+      }
+    }
+  },
+  {
+    "title": "Resolve a spend to its original output",
+    "catalog": "TXIO index (TXO spender) · Input to creation links and pending evidence",
+    "source": {
+      "mode": "single",
+      "height": 908657
+    },
+    "recipe": "blocks\ntransactions\nwhere txid d1fac8dcc2902546525ececd9dfba755543fb90c70b4035dae57273a12548e75\noutputs\nwhere output_index 2\nselect tx_index txid output_index value_sats script_pubkey",
+    "observation": "The outpoint from transaction 13 resolves to transaction 12, output 2, in the same block. That output holds 600,000 sats. You can read this link in either direction by comparing the two recipes' txid and output-number pairs.",
+    "history": "Height 908657 provides both ends of this link. For an older creation, resolving a spending input requires the original output or an authenticated lookup of it. An all-time bidirectional index needs coverage of creations and spends across the chosen history.",
+    "concepts": "Primary records resolved positions and keeps pending evidence for relationships it cannot resolve. In B, the two filters implement this one lookup using the literal prev_txid and prev_vout from the spending input.",
+    "reference": "recipes/builtins/txio-links.json",
+    "expect": {
+      "count": 1,
+      "first": {
+        "tx_index": 12,
+        "txid": "d1fac8dcc2902546525ececd9dfba755543fb90c70b4035dae57273a12548e75",
+        "output_index": 2,
+        "value_sats": 600000,
+        "script_pubkey": "00140da029de5438ca836b010678f7c207bb675d0201"
+      }
+    }
+  },
+  {
+    "title": "Choose which output facts to retain",
+    "catalog": "Bitcoin blocks / TXIO index · Retained output values / Retained exact scripts / Retained values and scripts",
+    "source": {
+      "mode": "single",
+      "height": 1
+    },
+    "recipe": "blocks\ntransactions\noutputs\nselect txid output_index value_sats script_pubkey",
+    "observation": "The only row holds 5,000,000,000 sats. Its locking script begins 4104 and ends ac. Run again with script_pubkey removed from select to inspect just the identified amount, then replace value_sats with script_pubkey to inspect just the identified script.",
+    "history": "Creation amounts and scripts can be retained from any selected block, beginning at genesis. The example covers block 1 only. Tracking an output after creation also needs spending evidence.",
+    "concepts": "The amount is expressed in integer satoshis. The exact locking script is the serialized condition for spending it. Keep txid and output_index in each version so that separately retained facts can be compared for the same output.",
+    "reference": "recipes/builtins/output-values.json, recipes/builtins/output-scripts.json, recipes/builtins/output-values-scripts.json",
+    "expect": {
+      "count": 1,
+      "first": {
+        "txid": "0e3e2357e806b6cdb1f70b54c3a3a17b6714ee1f0e68bebb44a74b1efd512098",
+        "output_index": 0,
+        "value_sats": 5000000000,
+        "script_pubkey": "410496b538e853519c726a2c91e61ec11600ae1390813a627c66fb8be7947be63c52da7589379515d4e0a604f8141781e62294721166bf621e73a82cbf2342c858eeac"
+      }
+    }
+  },
+  {
+    "title": "Calculate a fee from both sides of a spend",
+    "catalog": "TXIO index / Sat index · Transaction fees and block prefix",
+    "source": {
+      "mode": "single",
+      "height": 908657
+    },
+    "recipe": "blocks\ntransactions\nwhere tx_index 13\nselect tx_index input_count output_count output_rows",
+    "observation": "Transaction 13 has one input and one output. Replace the select line with outputs and run again to see value_sats of 589000. You can also inspect output_rows in the original run's Download JSON. The earlier lookup of its sole input found 600,000 sats. Subtracting 589,000 from 600,000 gives an 11,000-sat fee.",
+    "history": "One transaction fee requires the value of every input it spends and every output it creates. Here all the required bytes lie in height 908657. A cumulative block fee total through transaction 13 also requires every earlier non-coinbase fee in that block.",
+    "concepts": "Primary obtains input values through a selected evidence provider and sums fees in transaction order. This B recipe supplies the output side. Check input_count before reusing the one-input calculation on another transaction.",
+    "reference": "recipes/builtins/transaction-fees.json",
+    "expect": {
+      "count": 1,
+      "first": {
+        "tx_index": 13,
+        "input_count": 1,
+        "output_count": 1
+      }
+    }
+  },
+  {
+    "title": "Check the fee total in a coinbase-only block",
+    "catalog": "TXIO index / Sat index · Checked Core fee prefix",
+    "source": {
+      "mode": "single",
+      "height": 1
+    },
+    "recipe": "blocks\ntransactions\nselect tx_index coinbase txid",
+    "observation": "The only row is transaction 0 with coinbase true. There are zero ordinary transactions, so the sum of their fees for this block is zero sats.",
+    "history": "This particular block supplies all evidence for a zero-fee total at height 1. In a block with ordinary transactions the primary checked profile requires the Core fee evidence for each transaction in the claimed prefix.",
+    "concepts": "A block fee prefix is the running total of ordinary transaction fees in wire order. Primary's checked variant obtains per-transaction fees through its Bitcoin Core provider. Here you can establish the empty sum directly from the complete list of transactions.",
+    "reference": "recipes/builtins/checked-fee-prefix.json",
+    "expect": {
+      "count": 1,
+      "first": {
+        "tx_index": 0,
+        "coinbase": true,
+        "txid": "0e3e2357e806b6cdb1f70b54c3a3a17b6714ee1f0e68bebb44a74b1efd512098"
+      }
+    }
+  },
+  {
+    "title": "Derive the UTXO set at height 1",
+    "catalog": "UTXO set · utxo-state",
+    "source": {
+      "mode": "range",
+      "start": 0,
+      "end": 1
+    },
+    "recipe": "blocks\ntransactions\noutputs\nselect block_hash txid output_index value_sats",
+    "observation": "The two rows are the coinbase outputs at heights 0 and 1. Each records 5,000,000,000 sats. Apply the genesis exclusion in the primary UTXO rules. Height 1 contains only its coinbase, so its output 0 is the single UTXO at the end of this two-block prefix.",
+    "history": "Start at genesis and process every block in order, or continue from an authenticated complete UTXO checkpoint. Heights 0–1 form a complete prefix for this hand calculation. Extending it to 908657 would require the intervening transitions.",
+    "concepts": "UTXO means unspent transaction output. For every block the index removes spent outpoints and adds eligible new outputs. Bitcoin excludes the genesis coinbase output. A newly created coinbase UTXO also has a maturity condition. B shows creation rows here. Applying the stated rules gives the membership at height 1.",
+    "reference": "recipes/builtins/utxo-state.json, recipe_native_utxo_oracle_test.go",
+    "expect": {
+      "count": 2,
+      "first": {
+        "block_hash": "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f",
+        "txid": "4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b",
+        "output_index": 0,
+        "value_sats": 5000000000
+      }
+    }
+  },
+  {
+    "title": "Look up the live output for a bare public key",
+    "catalog": "Current address UTXOs · Current destination rules / Legacy payment-only rules",
+    "source": {
+      "mode": "range",
+      "start": 0,
+      "end": 1
+    },
+    "recipe": "blocks\ntransactions\noutputs\nwhere script_pubkey 410496b538e853519c726a2c91e61ec11600ae1390813a627c66fb8be7947be63c52da7589379515d4e0a604f8141781e62294721166bf621e73a82cbf2342c858eeac\nselect block_hash txid output_index value_sats",
+    "observation": "The exact script selects block 1's 5,000,000,000-sat output. It is also the sole member of the UTXO set derived at height 1. Primary's current destination rules can look this output up by its bare public key. The legacy payment-only rules omit that destination.",
+    "history": "A current destination balance needs a complete UTXO checkpoint at the named block hash. The complete genesis-to-1 prefix supplies that checkpoint's membership by inspection. A script match at an isolated modern height would only prove creation there.",
+    "concepts": "The script begins 41, which pushes the next 65 bytes as an uncompressed public key, and ends ac, OP_CHECKSIG. This is pay-to-public-key (P2PK). The destination here is that exact key in its P2PK form. A payment address derived from a hash of the key represents a different script.",
+    "reference": "recipes/builtins/address-state.json, recipes/builtins/address-state-payment-legacy.json",
+    "expect": {
+      "count": 1,
+      "first": {
+        "block_hash": "00000000839a8e6886ab5951d76f411475428afc90947ee320161bbf18eb6048",
+        "txid": "0e3e2357e806b6cdb1f70b54c3a3a17b6714ee1f0e68bebb44a74b1efd512098",
+        "output_index": 0,
+        "value_sats": 5000000000
+      }
+    }
+  },
+  {
+    "title": "Find a historical payment after its output was spent",
+    "catalog": "Historical address outputs · Current destination rules / Legacy payment-only rules",
+    "source": {
+      "mode": "single",
+      "height": 908657
+    },
+    "recipe": "blocks\ntransactions\noutputs\nwhere script_pubkey 00140da029de5438ca836b010678f7c207bb675d0201\nselect tx_index txid output_index value_sats",
+    "observation": "This payment script occurs once in the block. Transaction 12 created output 2 for 600,000 sats. Transaction 13 spent it later in the same block. The historical creation row remains a match after the spend.",
+    "history": "Historical address outputs can start at any creation height, including genesis. The row set is complete for this exact script in block 908657. A lifetime received total would require every relevant creation block from genesis onward.",
+    "concepts": "The 0014 prefix identifies a version-0 witness program with a 20-byte key hash (P2WPKH). Both primary destination profiles include this payment type. To try a bare public-key example, use the script and height from the preceding exercise. Only the current destination profile includes P2PK history.",
+    "reference": "recipes/builtins/address-history.json, recipes/builtins/address-history-payment-legacy.json",
+    "expect": {
+      "count": 1,
+      "first": {
+        "tx_index": 12,
+        "txid": "d1fac8dcc2902546525ececd9dfba755543fb90c70b4035dae57273a12548e75",
+        "output_index": 2,
+        "value_sats": 600000
+      }
+    }
+  }
+]

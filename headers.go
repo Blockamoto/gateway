@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/hex"
@@ -63,96 +62,6 @@ func ensureHeaderFile(path string) (int64, error) {
 		return 0, fmt.Errorf("header cache does not begin with Bitcoin mainnet genesis")
 	}
 	return size / 80, nil
-}
-
-func syncHeaders(path string, preferred []string, progress func(int64, string, int64)) (int64, error) {
-	st, err := os.Stat(path)
-	if err != nil {
-		return 0, err
-	}
-	count := st.Size() / 80
-	attempts := 0
-	for attempts < 12 {
-		last, err := readHeaderAt(path, count-1)
-		if err != nil {
-			return count, err
-		}
-		lastHash := hash256(last)
-		p, err := connectAnyPeer(preferred, false)
-		if err != nil {
-			attempts++
-			continue
-		}
-		if progress != nil {
-			progress(count, p.addr, p.startHeight)
-		}
-		batchErr := func() error {
-			defer p.conn.Close()
-			for {
-				req := makeGetHeaders(lastHash)
-				if err := writeMessage(p.conn, "getheaders", req); err != nil {
-					return err
-				}
-				msg, err := waitForCommand(p, "headers", 25_000_000_000)
-				if err != nil {
-					return err
-				}
-				headers, err := parseHeadersPayload(msg.payload)
-				if err != nil {
-					return err
-				}
-				if len(headers) == 0 {
-					return nil
-				}
-				f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0644)
-				if err != nil {
-					return err
-				}
-				for _, h := range headers {
-					prev := h[4:36]
-					if !bytes.Equal(prev, lastHash[:]) {
-						f.Close()
-						return fmt.Errorf("peer sent a header that does not connect to our tip")
-					}
-					if err := verifyHeaderConsensusBasics(path, count, h); err != nil {
-						f.Close()
-						return err
-					}
-					record, err := recipeNativeHeaderBytes(context.Background(), count, h)
-					if err != nil {
-						f.Close()
-						return err
-					}
-					if _, err := f.Write(record); err != nil {
-						f.Close()
-						return err
-					}
-					lastHash = hash256(h)
-					count++
-				}
-				if err := f.Close(); err != nil {
-					return err
-				}
-				if progress != nil {
-					progress(count, p.addr, p.startHeight)
-				}
-			}
-		}()
-		if batchErr == nil {
-			return count, nil
-		}
-		attempts++
-	}
-	return count, fmt.Errorf("could not complete header sync after multiple peers")
-}
-
-func makeGetHeaders(locator [32]byte) []byte {
-	var b bytes.Buffer
-	_ = binary.Write(&b, binary.LittleEndian, protocolVersion)
-	b.Write(encodeVarInt(1))
-	b.Write(locator[:])
-	b.Write(make([]byte, 32))
-	return b.Bytes()
 }
 
 func parseHeadersPayload(p []byte) ([][]byte, error) {
@@ -222,9 +131,6 @@ func findHeaderHeightByHash(path, wanted string) (int64, []byte, error) {
 	return -1, nil, fmt.Errorf("block hash was not found in the synced main-chain headers")
 }
 
-func verifyHeaderConsensusBasics(path string, height int64, h []byte) error {
-	return verifyHeaderConsensusWithReader(func(n int64) ([]byte, error) { return readHeaderAt(path, n) }, height, h)
-}
 func verifyHeaderConsensusWithReader(read func(int64) ([]byte, error), height int64, h []byte) error {
 	if len(h) != 80 {
 		return fmt.Errorf("header length %d", len(h))

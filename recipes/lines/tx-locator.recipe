@@ -1,0 +1,8 @@
+recipe tx-locator
+name TX ID Locators
+source bitcoin.transaction
+origin 0
+history sparse
+table transactions by txid
+
+write transactions = {block_hash: .block_hash, height: .height, ref: .ref, tx_index: .tx_index, txid: .txid}

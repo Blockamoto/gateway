@@ -1,0 +1,15 @@
+recipe address-history-payment-legacy
+name Historical address outputs (legacy payment destinations)
+source bitcoin.ordered
+origin 0
+history sparse
+storage rows.json.v1
+table outputs by ref
+export column="destination" kind="same_block" name="destination" table="outputs" type="text"
+
+for events
+  if eq(.kind, "output")
+    let destination = payment_destination(.script)
+    if get($destination, "supported")
+      let ref = output_ref(.height, .tx_index, .vout)
+      emit outputs[$ref] = {block_hash: .block, destination: get($destination, "destination"), ref: $ref, script: .script, script_type: get($destination, "kind"), value_sats: .value}

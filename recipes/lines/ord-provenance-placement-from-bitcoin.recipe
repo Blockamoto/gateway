@@ -1,0 +1,493 @@
+recipe ord-provenance-placement-from-bitcoin
+name Initial Ord provenance placement from Bitcoin bytes
+source bitcoin.events
+origin 0
+history ordered
+storage tables.cow.v1
+profile gateway-ordered-streaming-v2
+table placement_pending by reveal_index
+table placement_outputs by vout
+table placements by ref
+table diagnostics by block_and_diagnostic
+lookup key="input_ref" name="input_values" provider="selected" revision="3f4ca567ee97b86d27b2fe5407cd0a791a912cf28b37c1728c04854d15114ac2" semantic_hash="2d1ec70491e9ee1e88d327f29fd7f4bc76ed1f8222a5389b2f47fa4ab0447529" source="bitcoin.input_value" type="input_value"
+
+for events
+  let layout_target_id = ""
+  if eq(.kind, "tx_begin")
+    let layout_inputs_chunks = 0
+    let layout_inputs_tail = 0
+    let layout_outputs_chunks = 0
+    let layout_outputs_tail = 0
+    let layout_pending_chunks = 0
+    let layout_pending_tail = 0
+    let layout_pending_count = 0
+  if eq(.kind, "tx_begin")
+    let tx_envelope = 0
+    if eq(.tx_index, 0)
+      let block_envelope = 0
+      let inventory_witness_bytes = 0
+      let inventory_payload_items = 0
+      let inventory_diagnostics = 0
+  if eq(.kind, "input")
+    for each inventory_witness_item in .witness
+      let inventory_witness_bytes = add_uint($inventory_witness_bytes, add_uint(bytes_length(get($inventory_witness_item, "value")), 1))
+      require inventory_witness_bytes_limit = less_equal($inventory_witness_bytes, 4000000)
+    if not(.coinbase)
+      let witness_size = list_length(.witness)
+      if less_equal(2, $witness_size)
+        let last_item = list_at(.witness, sub_uint($witness_size, 1))
+        if less_equal(1, bytes_length($last_item))
+          if bytes_equal(bytes_slice($last_item, 0, 1), hex"50")
+            let witness_size = sub_uint($witness_size, 1)
+        if less_equal(2, $witness_size)
+          let script_index = sub_uint($witness_size, 2)
+          let script = list_at(.witness, $script_index)
+          let scan = 0
+          let stutter = false
+          let input_envelope = 0
+          for script_tokens item in $script
+            if eq(get($item, "index"), 0)
+              let script_hash = bytes_hex(bytes_sha256($script))
+            let token = get($item, "value")
+            let opcode = get($token, "opcode")
+            let pushed = get($token, "push")
+            let data = get($token, "data")
+            let empty_push = and($pushed, eq(bytes_length($data), 0))
+            let stage = $scan
+            if eq($stage, 0)
+              let scan = 0
+              if $empty_push
+                let scan = 1
+                let envelope_offset = get($token, "offset")
+            if eq($stage, 1)
+              if and(not($pushed), eq($opcode, 99))
+                let scan = 2
+              else
+                let stutter = $empty_push
+                let scan = 0
+                if $empty_push
+                  let scan = 1
+                  let envelope_offset = get($token, "offset")
+            if eq($stage, 2)
+              if and($pushed, bytes_equal($data, hex"6f7264"))
+                let scan = 3
+                builder_begin payload_builder as list
+                let pushnum = false
+              else
+                let stutter = $empty_push
+                let scan = 0
+                if $empty_push
+                  let scan = 1
+                  let envelope_offset = get($token, "offset")
+            if eq($stage, 3)
+              if and(not($pushed), eq($opcode, 104))
+                require inventory_occurrence_limit = less_equal(add_uint($block_envelope, 1), 100000)
+                builder_freeze payload_builder as payload
+                builder_begin fields_builder as groups
+                builder_begin body_builder as bytes
+                let has_body = false
+                let tag = missing
+                let duplicate_fields = false
+                let unrecognized_even_field = false
+                for each part in $payload
+                  let part_bytes = get($part, "value")
+                  if $has_body
+                    builder_add body_builder = $part_bytes
+                  else
+                    if present($tag)
+                      let tag_hex = bytes_hex($tag)
+                      builder_add fields_builder[$tag_hex] = $part_bytes as prior_field_count
+                      let had_field = not(eq($prior_field_count, 0))
+                      if $had_field
+                        let duplicate_fields = true
+                      if eq(bit_and(bytes_u64_le(bytes_slice($tag, 0, 1)), 1), 0)
+                        if or(not(eq($tag_hex, "02")), $had_field)
+                          let unrecognized_even_field = true
+                      let tag = missing
+                    else
+                      if eq(bytes_length($part_bytes), 0)
+                        let has_body = true
+                      else
+                        let tag = $part_bytes
+                builder_freeze fields_builder as fields
+                builder_freeze body_builder as body
+                let incomplete_field = present($tag)
+                let content_type = hex"6170706c69636174696f6e2f6f637465742d73747265616d"
+                if present(grouped_find($fields, "01"))
+                  let content_type = list_at(grouped_find($fields, "01"), 0)
+                let content_encoding = hex""
+                if present(grouped_find($fields, "09"))
+                  let content_encoding = list_at(grouped_find($fields, "09"), 0)
+                let pointer_bytes = missing
+                if present(grouped_find($fields, "02"))
+                  let pointer_bytes = list_at(grouped_find($fields, "02"), 0)
+                let pointer = missing
+                if present($pointer_bytes)
+                  let pointer = bytes_u64_le(bytes_trim_end($pointer_bytes, 0))
+                builder_begin metadata_builder as bytes
+                if present(grouped_find($fields, "05"))
+                  for each meta in grouped_find($fields, "05")
+                    builder_add metadata_builder = get($meta, "value")
+                builder_freeze metadata_builder as metadata
+                builder_begin parents_builder as list
+                if present(grouped_find($fields, "03"))
+                  for each parent in grouped_find($fields, "03")
+                    let parent_bytes = get($parent, "value")
+                    let parent_id = missing
+                    let ref_size = bytes_length($parent_bytes)
+                    if and(less_equal(32, $ref_size), less_equal($ref_size, 36))
+                      let canonical_ref = true
+                      if and(less_equal(33, $ref_size), less_equal($ref_size, 35))
+                        let canonical_ref = not(bytes_equal(bytes_slice($parent_bytes, sub_uint($ref_size, 1), $ref_size), hex"00"))
+                      if $canonical_ref
+                        let parent_id = text_concat(text_concat(bytes_hex(bytes_reverse(bytes_slice($parent_bytes, 0, 32))), "i"), decimal_format(bytes_u64_le(bytes_slice($parent_bytes, 32, $ref_size))))
+                    if present($parent_id)
+                      builder_add parents_builder = $parent_id
+                builder_freeze parents_builder as parents
+                let delegate_bytes = missing
+                if present(grouped_find($fields, "0b"))
+                  let delegate_bytes = list_at(grouped_find($fields, "0b"), 0)
+                let delegate = missing
+                if present($delegate_bytes)
+                  let delegate = missing
+                  let ref_size = bytes_length($delegate_bytes)
+                  if and(less_equal(32, $ref_size), less_equal($ref_size, 36))
+                    let canonical_ref = true
+                    if and(less_equal(33, $ref_size), less_equal($ref_size, 35))
+                      let canonical_ref = not(bytes_equal(bytes_slice($delegate_bytes, sub_uint($ref_size, 1), $ref_size), hex"00"))
+                    if $canonical_ref
+                      let delegate = text_concat(text_concat(bytes_hex(bytes_reverse(bytes_slice($delegate_bytes, 0, 32))), "i"), decimal_format(bytes_u64_le(bytes_slice($delegate_bytes, 32, $ref_size))))
+                let has_pointer = present($pointer)
+                if not($has_pointer)
+                  let pointer = 0
+                let has_delegate = present($delegate)
+                if not($has_delegate)
+                  let delegate = ""
+                if or(eq($layout_target_id, ""), eq($layout_target_id, text_concat(text_concat(.txid, "i"), decimal_format($tx_envelope))))
+                  put placement_pending[decimal_format($layout_pending_count)] = {has_pointer: $has_pointer, id: text_concat(text_concat(.txid, "i"), decimal_format($tx_envelope)), input_chunks: $layout_inputs_chunks, input_index: .input_index, input_tail: $layout_inputs_tail, pointer: $pointer, ref: inscription_ref(.height, .tx_index, $tx_envelope), reveal_index: $tx_envelope, unbound: $unrecognized_even_field}
+                  let layout_pending_tail = add_uint($layout_pending_tail, 1)
+                  if eq($layout_pending_tail, 4096)
+                    let layout_pending_chunks = add_uint($layout_pending_chunks, 1)
+                    let layout_pending_tail = 0
+                  let layout_pending_count = add_uint($layout_pending_count, 1)
+                let tx_envelope = add_uint($tx_envelope, 1)
+                let input_envelope = add_uint($input_envelope, 1)
+                let block_envelope = add_uint($block_envelope, 1)
+                let scan = 0
+              else
+                let valid_push = true
+                if not($pushed)
+                  let pushnum = true
+                  if eq($opcode, 79)
+                    let data = hex"81"
+                  else
+                    if and(less_equal(81, $opcode), less_equal($opcode, 96))
+                      let data = uint_bytes_le(sub_uint($opcode, 80), 1)
+                    else
+                      let valid_push = false
+                if $valid_push
+                  let inventory_payload_items = add_uint($inventory_payload_items, 1)
+                  require inventory_payload_items_limit = less_equal($inventory_payload_items, 250000)
+                  builder_add payload_builder = $data
+                else
+                  builder_drop payload_builder
+                  put diagnostics[text_concat(text_concat(.block, ":"), decimal_format($inventory_diagnostics))] = {code: "non_push_envelope_opcode", has_offset: true, input_index: .input_index, offset: $envelope_offset, tx_index: .tx_index}
+                  let inventory_diagnostics = add_uint($inventory_diagnostics, 1)
+                  let scan = 0
+                  let stutter = false
+          else
+            put diagnostics[text_concat(text_concat(.block, ":"), decimal_format($inventory_diagnostics))] = {code: "malformed_script", has_offset: false, input_index: .input_index, offset: 0, tx_index: .tx_index}
+            let inventory_diagnostics = add_uint($inventory_diagnostics, 1)
+          if eq($scan, 3)
+            builder_drop payload_builder
+            put diagnostics[text_concat(text_concat(.block, ":"), decimal_format($inventory_diagnostics))] = {code: "unterminated_envelope", has_offset: true, input_index: .input_index, offset: $envelope_offset, tx_index: .tx_index}
+            let inventory_diagnostics = add_uint($inventory_diagnostics, 1)
+  if eq(.kind, "input")
+    let layout_inputs_tail = add_uint($layout_inputs_tail, 1)
+    if eq($layout_inputs_tail, 4096)
+      let layout_inputs_chunks = add_uint($layout_inputs_chunks, 1)
+      let layout_inputs_tail = 0
+  if eq(.kind, "output")
+    if not(eq(add_uint($layout_pending_chunks, $layout_pending_tail), 0))
+      put placement_outputs[decimal_format(.vout)] = .value
+      let layout_outputs_tail = add_uint($layout_outputs_tail, 1)
+      if eq($layout_outputs_tail, 4096)
+        let layout_outputs_chunks = add_uint($layout_outputs_chunks, 1)
+        let layout_outputs_tail = 0
+  if eq(.kind, "tx_end")
+    let layout_reveal_index = 0
+    for range layout_reveal_chunk in $layout_pending_chunks
+      for range layout_reveal_within in 4096
+        read placement_pending[decimal_format($layout_reveal_index)] as layout_record
+        let placement_state = ""
+        let placement_note = ""
+        let placement_error = ""
+        let placement_position = 0
+        let placement_has_output = false
+        let placement_output_index = 0
+        let placement_offset = 0
+        let placement_active = true
+        if get($layout_record, "unbound")
+          let placement_state = "unbound"
+          let placement_note = "An unrecognized even field makes this inscription unbound."
+          let placement_active = false
+        if $placement_active
+          let placement_own_input = false
+          if not(and(true, present($placement_own_input)))
+            let placement_error = "inscription input is unavailable"
+            let placement_active = false
+          if $placement_active
+            if $placement_own_input
+              let placement_error = "inscription input is unavailable"
+              let placement_active = false
+        if $placement_active
+          read input_values[input_ref(.height, .tx_index, get($layout_record, "input_index"))] as placement_own
+          if eq(get($placement_own, "value"), 0)
+            let placement_state = "unbound"
+            let placement_note = "A zero-value inscription input is unbound."
+            let placement_active = false
+        if $placement_active
+          let placement_total = 0
+          let placement_loop_1_index = 0
+          for range placement_loop_1_chunk in $layout_outputs_chunks
+            for range placement_loop_1_within in 4096
+              read placement_outputs[decimal_format($placement_loop_1_index)] as placement_loop_1_value
+              let placement_output = {index: $placement_loop_1_index, value: $placement_loop_1_value}
+              if $placement_active
+                if less_equal(get($placement_output, "value"), sub_uint(18446744073709551615, $placement_total))
+                  let placement_total = add_uint($placement_total, get($placement_output, "value"))
+                else
+                  let placement_error = "satoshi value overflow"
+                  let placement_active = false
+              let placement_loop_1_index = add_uint($placement_loop_1_index, 1)
+          for range placement_loop_1_last in $layout_outputs_tail
+            read placement_outputs[decimal_format($placement_loop_1_index)] as placement_loop_1_value
+            let placement_output = {index: $placement_loop_1_index, value: $placement_loop_1_value}
+            if $placement_active
+              if less_equal(get($placement_output, "value"), sub_uint(18446744073709551615, $placement_total))
+                let placement_total = add_uint($placement_total, get($placement_output, "value"))
+              else
+                let placement_error = "satoshi value overflow"
+                let placement_active = false
+            let placement_loop_1_index = add_uint($placement_loop_1_index, 1)
+        if $placement_active
+          if and(get($layout_record, "has_pointer"), not(less_equal($placement_total, get($layout_record, "pointer"))))
+            let placement_position = get($layout_record, "pointer")
+          else
+            let placement_loop_2_index = 0
+            for range placement_loop_2_chunk in get($layout_record, "input_chunks")
+              for range placement_loop_2_within in 4096
+                let placement_input = {index: $placement_loop_2_index, value: false}
+                if $placement_active
+                  if not(less_equal(get($layout_record, "input_index"), get($placement_input, "index")))
+                    if get($placement_input, "value")
+                      let placement_error = "ordinary reveal contains a coinbase input"
+                      let placement_active = false
+                    if $placement_active
+                      read input_values[input_ref(.height, .tx_index, get($placement_input, "index"))] as placement_prior
+                      if less_equal(get($placement_prior, "value"), sub_uint(18446744073709551615, $placement_position))
+                        let placement_position = add_uint($placement_position, get($placement_prior, "value"))
+                      else
+                        let placement_position = 0
+                        let placement_error = "satoshi value overflow"
+                        let placement_active = false
+                let placement_loop_2_index = add_uint($placement_loop_2_index, 1)
+            for range placement_loop_2_last in get($layout_record, "input_tail")
+              let placement_input = {index: $placement_loop_2_index, value: false}
+              if $placement_active
+                if not(less_equal(get($layout_record, "input_index"), get($placement_input, "index")))
+                  if get($placement_input, "value")
+                    let placement_error = "ordinary reveal contains a coinbase input"
+                    let placement_active = false
+                  if $placement_active
+                    read input_values[input_ref(.height, .tx_index, get($placement_input, "index"))] as placement_prior
+                    if less_equal(get($placement_prior, "value"), sub_uint(18446744073709551615, $placement_position))
+                      let placement_position = add_uint($placement_position, get($placement_prior, "value"))
+                    else
+                      let placement_position = 0
+                      let placement_error = "satoshi value overflow"
+                      let placement_active = false
+              let placement_loop_2_index = add_uint($placement_loop_2_index, 1)
+        if $placement_active
+          if less_equal($placement_total, $placement_position)
+            let placement_state = "fee_to_coinbase"
+            let placement_note = "The reveal position enters block fees. A coinbase output is not assigned without the prior-fee allocation evidence."
+            let placement_active = false
+        if $placement_active
+          let placement_remain = $placement_position
+          let placement_loop_3_index = 0
+          for range placement_loop_3_chunk in $layout_outputs_chunks
+            for range placement_loop_3_within in 4096
+              read placement_outputs[decimal_format($placement_loop_3_index)] as placement_loop_3_value
+              let placement_output = {index: $placement_loop_3_index, value: $placement_loop_3_value}
+              if not($placement_has_output)
+                if not(less_equal(get($placement_output, "value"), $placement_remain))
+                  let placement_has_output = true
+                  let placement_output_index = get($placement_output, "index")
+                  let placement_offset = $placement_remain
+                else
+                  let placement_remain = sub_uint($placement_remain, get($placement_output, "value"))
+              let placement_loop_3_index = add_uint($placement_loop_3_index, 1)
+          for range placement_loop_3_last in $layout_outputs_tail
+            read placement_outputs[decimal_format($placement_loop_3_index)] as placement_loop_3_value
+            let placement_output = {index: $placement_loop_3_index, value: $placement_loop_3_value}
+            if not($placement_has_output)
+              if not(less_equal(get($placement_output, "value"), $placement_remain))
+                let placement_has_output = true
+                let placement_output_index = get($placement_output, "index")
+                let placement_offset = $placement_remain
+              else
+                let placement_remain = sub_uint($placement_remain, get($placement_output, "value"))
+            let placement_loop_3_index = add_uint($placement_loop_3_index, 1)
+          if $placement_has_output
+            let placement_state = "verified_reveal_output"
+            let placement_note = "Initial reveal-output position only; current ownership and movement history are not inferred."
+            let placement_active = false
+          else
+            let placement_error = "inscription position is outside the reveal outputs"
+            let placement_active = false
+        require placement_policy_error = eq($placement_error, "")
+        put placements[get($layout_record, "ref")] = {block: .block, has_output: $placement_has_output, height: .height, id: get($layout_record, "id"), input_index: get($layout_record, "input_index"), note: $placement_note, offset: $placement_offset, output_index: $placement_output_index, position: $placement_position, ref: get($layout_record, "ref"), reveal_index: get($layout_record, "reveal_index"), state: $placement_state, tx_index: .tx_index, txid: .txid}
+        delete placement_pending[decimal_format($layout_reveal_index)]
+        let layout_reveal_index = add_uint($layout_reveal_index, 1)
+    for range layout_reveal_last in $layout_pending_tail
+      read placement_pending[decimal_format($layout_reveal_index)] as layout_record
+      let placement_state = ""
+      let placement_note = ""
+      let placement_error = ""
+      let placement_position = 0
+      let placement_has_output = false
+      let placement_output_index = 0
+      let placement_offset = 0
+      let placement_active = true
+      if get($layout_record, "unbound")
+        let placement_state = "unbound"
+        let placement_note = "An unrecognized even field makes this inscription unbound."
+        let placement_active = false
+      if $placement_active
+        let placement_own_input = false
+        if not(and(true, present($placement_own_input)))
+          let placement_error = "inscription input is unavailable"
+          let placement_active = false
+        if $placement_active
+          if $placement_own_input
+            let placement_error = "inscription input is unavailable"
+            let placement_active = false
+      if $placement_active
+        read input_values[input_ref(.height, .tx_index, get($layout_record, "input_index"))] as placement_own
+        if eq(get($placement_own, "value"), 0)
+          let placement_state = "unbound"
+          let placement_note = "A zero-value inscription input is unbound."
+          let placement_active = false
+      if $placement_active
+        let placement_total = 0
+        let placement_loop_1_index = 0
+        for range placement_loop_1_chunk in $layout_outputs_chunks
+          for range placement_loop_1_within in 4096
+            read placement_outputs[decimal_format($placement_loop_1_index)] as placement_loop_1_value
+            let placement_output = {index: $placement_loop_1_index, value: $placement_loop_1_value}
+            if $placement_active
+              if less_equal(get($placement_output, "value"), sub_uint(18446744073709551615, $placement_total))
+                let placement_total = add_uint($placement_total, get($placement_output, "value"))
+              else
+                let placement_error = "satoshi value overflow"
+                let placement_active = false
+            let placement_loop_1_index = add_uint($placement_loop_1_index, 1)
+        for range placement_loop_1_last in $layout_outputs_tail
+          read placement_outputs[decimal_format($placement_loop_1_index)] as placement_loop_1_value
+          let placement_output = {index: $placement_loop_1_index, value: $placement_loop_1_value}
+          if $placement_active
+            if less_equal(get($placement_output, "value"), sub_uint(18446744073709551615, $placement_total))
+              let placement_total = add_uint($placement_total, get($placement_output, "value"))
+            else
+              let placement_error = "satoshi value overflow"
+              let placement_active = false
+          let placement_loop_1_index = add_uint($placement_loop_1_index, 1)
+      if $placement_active
+        if and(get($layout_record, "has_pointer"), not(less_equal($placement_total, get($layout_record, "pointer"))))
+          let placement_position = get($layout_record, "pointer")
+        else
+          let placement_loop_2_index = 0
+          for range placement_loop_2_chunk in get($layout_record, "input_chunks")
+            for range placement_loop_2_within in 4096
+              let placement_input = {index: $placement_loop_2_index, value: false}
+              if $placement_active
+                if not(less_equal(get($layout_record, "input_index"), get($placement_input, "index")))
+                  if get($placement_input, "value")
+                    let placement_error = "ordinary reveal contains a coinbase input"
+                    let placement_active = false
+                  if $placement_active
+                    read input_values[input_ref(.height, .tx_index, get($placement_input, "index"))] as placement_prior
+                    if less_equal(get($placement_prior, "value"), sub_uint(18446744073709551615, $placement_position))
+                      let placement_position = add_uint($placement_position, get($placement_prior, "value"))
+                    else
+                      let placement_position = 0
+                      let placement_error = "satoshi value overflow"
+                      let placement_active = false
+              let placement_loop_2_index = add_uint($placement_loop_2_index, 1)
+          for range placement_loop_2_last in get($layout_record, "input_tail")
+            let placement_input = {index: $placement_loop_2_index, value: false}
+            if $placement_active
+              if not(less_equal(get($layout_record, "input_index"), get($placement_input, "index")))
+                if get($placement_input, "value")
+                  let placement_error = "ordinary reveal contains a coinbase input"
+                  let placement_active = false
+                if $placement_active
+                  read input_values[input_ref(.height, .tx_index, get($placement_input, "index"))] as placement_prior
+                  if less_equal(get($placement_prior, "value"), sub_uint(18446744073709551615, $placement_position))
+                    let placement_position = add_uint($placement_position, get($placement_prior, "value"))
+                  else
+                    let placement_position = 0
+                    let placement_error = "satoshi value overflow"
+                    let placement_active = false
+            let placement_loop_2_index = add_uint($placement_loop_2_index, 1)
+      if $placement_active
+        if less_equal($placement_total, $placement_position)
+          let placement_state = "fee_to_coinbase"
+          let placement_note = "The reveal position enters block fees. A coinbase output is not assigned without the prior-fee allocation evidence."
+          let placement_active = false
+      if $placement_active
+        let placement_remain = $placement_position
+        let placement_loop_3_index = 0
+        for range placement_loop_3_chunk in $layout_outputs_chunks
+          for range placement_loop_3_within in 4096
+            read placement_outputs[decimal_format($placement_loop_3_index)] as placement_loop_3_value
+            let placement_output = {index: $placement_loop_3_index, value: $placement_loop_3_value}
+            if not($placement_has_output)
+              if not(less_equal(get($placement_output, "value"), $placement_remain))
+                let placement_has_output = true
+                let placement_output_index = get($placement_output, "index")
+                let placement_offset = $placement_remain
+              else
+                let placement_remain = sub_uint($placement_remain, get($placement_output, "value"))
+            let placement_loop_3_index = add_uint($placement_loop_3_index, 1)
+        for range placement_loop_3_last in $layout_outputs_tail
+          read placement_outputs[decimal_format($placement_loop_3_index)] as placement_loop_3_value
+          let placement_output = {index: $placement_loop_3_index, value: $placement_loop_3_value}
+          if not($placement_has_output)
+            if not(less_equal(get($placement_output, "value"), $placement_remain))
+              let placement_has_output = true
+              let placement_output_index = get($placement_output, "index")
+              let placement_offset = $placement_remain
+            else
+              let placement_remain = sub_uint($placement_remain, get($placement_output, "value"))
+          let placement_loop_3_index = add_uint($placement_loop_3_index, 1)
+        if $placement_has_output
+          let placement_state = "verified_reveal_output"
+          let placement_note = "Initial reveal-output position only; current ownership and movement history are not inferred."
+          let placement_active = false
+        else
+          let placement_error = "inscription position is outside the reveal outputs"
+          let placement_active = false
+      require placement_policy_error = eq($placement_error, "")
+      put placements[get($layout_record, "ref")] = {block: .block, has_output: $placement_has_output, height: .height, id: get($layout_record, "id"), input_index: get($layout_record, "input_index"), note: $placement_note, offset: $placement_offset, output_index: $placement_output_index, position: $placement_position, ref: get($layout_record, "ref"), reveal_index: get($layout_record, "reveal_index"), state: $placement_state, tx_index: .tx_index, txid: .txid}
+      delete placement_pending[decimal_format($layout_reveal_index)]
+      let layout_reveal_index = add_uint($layout_reveal_index, 1)
+    let layout_cleanup_index = 0
+    for range layout_cleanup_chunk in $layout_outputs_chunks
+      for range layout_cleanup_within in 4096
+        delete placement_outputs[decimal_format($layout_cleanup_index)]
+        let layout_cleanup_index = add_uint($layout_cleanup_index, 1)
+    for range layout_cleanup_last in $layout_outputs_tail
+      delete placement_outputs[decimal_format($layout_cleanup_index)]
+      let layout_cleanup_index = add_uint($layout_cleanup_index, 1)

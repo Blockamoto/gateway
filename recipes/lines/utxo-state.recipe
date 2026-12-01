@@ -1,0 +1,68 @@
+recipe utxo-state
+name UTXO set
+source bitcoin.ordered
+origin 0
+history ordered
+storage bitcoin.utxo.cow.v2
+table coins by outpoint
+table counts by txid
+
+for events
+  if eq(.kind, "tx_begin")
+    let inputs = 0
+    let outputs = 0
+    let remaining = 0
+    let duplicate = false
+  if eq(.kind, "input")
+    let key = outpoint(.prev_txid, .prev_vout)
+    read coins[$key] as coin
+    require "spend requires a live coin" = present($coin)
+    require "coin transaction matches" = eq(get($coin, "txid"), .prev_txid)
+    require "coin output matches" = eq(get($coin, "vout"), .prev_vout)
+    let inputs = add_money($inputs, get($coin, "value"))
+    emit prevouts[.input_ref] = {coin: $coin, input_index: .input_index, tx_index: .tx_index}
+    delete coins[$key]
+    read counts[.prev_txid] as info
+    require "live transaction count exists" = present($info)
+    let count = sub_money(get($info, "live"), 1)
+    if eq($count, 0)
+      delete counts[.prev_txid]
+    else
+      put counts[.prev_txid] = {live: $count}
+  if eq(.kind, "outputs_begin")
+    read counts[.txid] as info
+    if present($info)
+      require "duplicate requires exact historical exception" = bip30_exception(.height, .block, .coinbase)
+      let duplicate = true
+      let remaining = get($info, "live")
+  if eq(.kind, "output")
+    let outputs = add_money($outputs, .value)
+    if retains(.height, .script)
+      let key = outpoint(.txid, .vout)
+      read coins[$key] as existing
+      if present($existing)
+        require "replacement requires BIP30 exception" = $duplicate
+        require "old transaction matches replacement" = eq(get($existing, "txid"), .txid)
+        require "old output matches replacement" = eq(get($existing, "vout"), .vout)
+        delete coins[$key]
+        let remaining = sub_money($remaining, 1)
+        read counts[.txid] as info
+        let count = sub_money(get($info, "live"), 1)
+        if eq($count, 0)
+          delete counts[.txid]
+        else
+          put counts[.txid] = {live: $count}
+      put coins[$key] = {block: .block, coinbase: .coinbase, facts: {page: .fact_page, row: .fact_row}, height: .height, tx_index: .tx_index, txid: .txid, value: .value, vout: .vout}
+      read counts[.txid] as info
+      if present($info)
+        let count = get($info, "live")
+      else
+        let count = 0
+      let count = add_money($count, 1)
+      put counts[.txid] = {live: $count}
+  if eq(.kind, "tx_end")
+    require "every older live output was replaced" = eq($remaining, 0)
+    if .coinbase
+      pass
+    else
+      require "outputs do not exceed inputs" = less_equal($outputs, $inputs)

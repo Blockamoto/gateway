@@ -1,0 +1,70 @@
+recipe sat-ranges
+name Sat FIFO state with historical output ranges
+source bitcoin.fifo
+origin 0
+history ordered
+storage bitcoin.sats.cow.v1
+table outputs by outpoint
+table history by output
+
+for events
+  if eq(.kind, "block_begin")
+    let coinbase_stream = range_subsidy(.height)
+  if eq(.kind, "tx_begin")
+    if .coinbase
+      let stream = $coinbase_stream
+    else
+      let stream = range_empty()
+    if .coinbase
+      if eq(.height, 91842)
+        emit incarnations[.txid] = {height: .height}
+      else
+        if eq(.height, 91880)
+          emit incarnations[.txid] = {height: .height}
+  if eq(.kind, "input")
+    let key = outpoint(.prev_txid, .prev_vout)
+    read outputs[$key] as coin
+    require "input exists" = present($coin)
+    require "input is spendable" = eq(get($coin, "state"), "unspent")
+    require "input intervals match amount" = eq(range_value(get($coin, "ranges")), get($coin, "value"))
+    let stream = range_concat($stream, get($coin, "ranges"))
+    delete outputs[$key]
+  if eq(.kind, "inscription")
+    let known = false
+    if not(.unbound)
+      if not(eq(.input_value, 0))
+        let offset = .input_offset
+        if .has_pointer
+          if not(less_equal(.outputs_value, .pointer))
+            let offset = .pointer
+        let sat = range_at($stream, $offset)
+        require "inscription lies within input stream" = present($sat)
+        let known = true
+    if $known
+      emit identities[.id] = {sat: $sat, state: "known"}
+    else
+      emit identities[.id] = {state: "unbound"}
+  if eq(.kind, "output")
+    let split = range_split($stream, .value)
+    let stream = get($split, "rest")
+    let key = outpoint(.txid, .vout)
+    read outputs[$key] as old
+    if present($old)
+      require "only historical duplicate coinbases may displace an output" = .coinbase
+      if not(eq(.height, 91842))
+        require "historical duplicate height" = eq(.height, 91880)
+      put outputs[$key] = {block: get($old, "block"), output: get($old, "output"), ranges: get($old, "ranges"), state: "bip30_destroyed", txid: get($old, "txid"), value: get($old, "value"), vout: get($old, "vout")}
+    let position = output_ref(.height, .tx_index, .vout)
+    let output_state = "unspent"
+    if eq(.height, 0)
+      let output_state = "genesis_unspendable"
+    else
+      if not(retains(.height, .script))
+        let output_state = "burned"
+    put outputs[$key] = {block: .block, output: $position, ranges: get($split, "taken"), state: $output_state, txid: .txid, value: .value, vout: .vout}
+    put history[$position] = {block: .block, output: $position, ranges: get($split, "taken"), state: $output_state, txid: .txid, value: .value, vout: .vout}
+  if eq(.kind, "tx_end")
+    if .coinbase
+      emit lost[.block] = {ranges: $stream}
+    else
+      let coinbase_stream = range_concat($coinbase_stream, $stream)

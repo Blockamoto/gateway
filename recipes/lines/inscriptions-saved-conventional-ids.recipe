@@ -1,0 +1,8 @@
+recipe inscriptions-saved-conventional-ids
+name Retained reveal transaction IDs
+source bitcoin.reveal
+origin 0
+history sparse
+table transactions by ref conflict identical
+
+write transactions = {ref: .tx_ref, tx_index: .tx_index, txid: .txid}

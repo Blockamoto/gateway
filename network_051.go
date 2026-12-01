@@ -225,7 +225,6 @@ func peerNetworkGroup(addr string) string {
 	}
 	return host
 }
-func (n *bitcoinNetwork) dial(x bitcoinAddress) { n.dialBitcoinPeer(x) }
 func (n *bitcoinNetwork) failed(addr string, err error) {
 	n.failedOutcome(addr, err, "connection_failed")
 }
@@ -282,9 +281,6 @@ func (s *bitcoinSession) send(command string, payload []byte) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.sendLocked(command, payload, time.Now().Add(8*time.Second))
-}
-func (s *bitcoinSession) sendRequest(ctx context.Context, command string, payload []byte) error {
-	return s.sendRequestWithDispatch(ctx, command, payload, nil)
 }
 func (s *bitcoinSession) sendRequestWithDispatch(ctx context.Context, command string, payload []byte, dispatched *time.Time) error {
 	// A serving handler can own the writer while this direction waits. Do not
@@ -526,9 +522,6 @@ func (n *bitcoinNetwork) waitSession(ctx context.Context, archive bool) (*bitcoi
 		}
 	}
 }
-func (n *bitcoinNetwork) fetchBlock(hash [32]byte, header []byte) ([]byte, string, error) {
-	return n.fetchBlockContext(n.ctx, hash, header)
-}
 func (n *bitcoinNetwork) fetchBlockContext(parent context.Context, hash [32]byte, header []byte) ([]byte, string, error) {
 	return n.fetchTargetBlockContext(parent, blockTarget{Height: -1, HashRaw: hash, HashDisplay: reverseHex(hash[:]), ExpectedHeader: header})
 }
@@ -634,9 +627,6 @@ func (n *bitcoinNetwork) disconnect(addr string) bool {
 	return true
 }
 
-func (n *bitcoinNetwork) fetchModuleBlock(hash string) (blockData, overlayPeer, error) {
-	return n.fetchModuleBlockContext(n.ctx, hash)
-}
 func (n *bitcoinNetwork) fetchModuleBlockContext(parent context.Context, hash string) (blockData, overlayPeer, error) {
 	if err := requireReleaseFeature("gateway-peerhood"); err != nil {
 		return blockData{}, overlayPeer{}, err

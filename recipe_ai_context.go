@@ -38,7 +38,8 @@ const recipeAIContextMaxBytes = 2 << 20
 //go:embed recipe_ord_placement_bitcoin.go recipe_ord_properties.go recipe_ord_same_transaction.go recipe_ord_same_transaction_bitcoin.go recipe_ordered_capabilities.go recipe_ordered_consumer.go recipe_ordered_contract.go recipe_ordered_generation.go
 //go:embed recipe_ordered_json.go recipe_ordered_list.go recipe_ordered_maintenance.go recipe_ordered_output.go recipe_ordered_plan.go recipe_ordered_program.go recipe_ordered_ranges.go recipe_ordered_rebuild.go
 //go:embed recipe_ordered_resume.go recipe_ordered_script_stream.go recipe_ordered_source.go recipe_ordered_source_owned.go recipe_ordered_sparse.go recipe_ordered_state.go recipe_ordered_streaming.go recipe_ordered_text.go
-//go:embed recipe_ordinal_copy.go recipe_output.go recipe_page_pack_experiment.go recipe_prefix_backend.go recipe_projection_consumer.go recipe_projection_contract.go recipe_projection_facts.go recipe_projection_generation.go
+//go:embed recipe_ordinal_copy.go recipe_output.go recipe_prefix_backend.go recipe_projection_consumer.go recipe_projection_contract.go recipe_projection_facts.go recipe_projection_generation.go
+//go:embed recipe_line_compile.go recipe_line_diagnostic.go recipe_line_expr.go recipe_line_format.go recipe_line_projection.go recipe_shipped_lines.go recipe_workbench_native.go
 //go:embed recipe_preview.go recipe_preview_input.go recipe_preview_schema.go
 //go:embed recipe_projection_maintenance.go recipe_projection_materialize.go recipe_projection_output.go recipe_projection_parent.go recipe_projection_plan.go recipe_projection_rebuild.go recipe_protocol_primitives.go recipe_range_export.go
 //go:embed recipe_range_export_http.go recipe_range_output.go recipe_range_snapshot.go recipe_reconcile.go recipe_reconcile_journal.go recipe_registry.go recipe_registry_compile_memo.go recipe_resolution.go

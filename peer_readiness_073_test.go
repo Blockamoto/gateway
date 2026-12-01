@@ -243,7 +243,7 @@ func Test073PeerReadinessLoopbackSparseInscriptionSnapshotsAndPrivateBrowse(t *t
 	// locator membership. Sparse browsing likewise never grants sharing consent.
 	private := browseBlock073(t, start+1, hashes[1])
 	private.PreviousBlockHash = hashes[0]
-	if err = source.appendBlock(private, start, "ephemeral"); err != nil {
+	if err = indexPeerAppendFrozenFixture(source, private, start); err != nil {
 		t.Fatal(err)
 	}
 	privateSource, err := source.readBatch(source.checkpoint.Commitment)
@@ -256,7 +256,7 @@ func Test073PeerReadinessLoopbackSparseInscriptionSnapshotsAndPrivateBrowse(t *t
 	setBrowse073(t, provider, "tx-locator", true)
 	setBrowse073(t, provider, "inscriptions", true)
 	browsed := browseBlock073(t, start+3, hashes[3])
-	results := provider.indexBrowsedBlock(context.Background(), browsed, nil)
+	results := indexBrowsedFrozenFixture073(t, provider, browsed)
 	if len(results) != 2 || results[0].State == "error" || results[1].State == "error" {
 		t.Fatal("private browse fixture failed", results)
 	}
@@ -354,8 +354,23 @@ func Test073PeerReadinessFiveExplicitManifestsOverLoopback(t *testing.T) {
 	readinessFuturePeers073(t)
 	// Controlled source receipts cover the five-manifest negotiated inventory
 	// limit. No peer claim here is promoted to a consensus-verified local index.
-	provider, bitmap := indexPeerFixture(t, "bitmap", 1)
-	block := bitmapTestBlock(bitmap.checkpoint.Height, bitmap.checkpoint.BlockHash, strings.Repeat("0", 64), "0.bitmap")
+	provider, raw := testAppWithGenesis(t)
+	provider.settings.CoreDisabled, provider.settings.CoreMountDisabled, provider.settings.ServeGatewayData = true, true, true
+	genesis, err := parseBlockDetailed(0, genesisHashDisplay, raw[:80], raw, "genesis fixture", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Blocks and tx-locator consume authenticated genesis bytes. The other
+	// three publications use a frozen synthetic reveal at the Bitmap origin.
+	block := bitmapTestBlock(bitmapDevelopmentStart, "", strings.Repeat("0", 64), "0.bitmap")
+	installRunProtocolHeader(t, provider, &block)
+	bitmap, err := openIndexStore(provider.dataDir, "bitmap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = indexPeerAppendFrozenFixture(bitmap, block, block.Height); err != nil {
+		t.Fatal(err)
+	}
 	var source indexBatch
 	for _, id := range []string{"inscriptions", "tx-locator", "blocks"} {
 		s, err := openIndexStore(provider.dataDir, id)
@@ -363,14 +378,16 @@ func Test073PeerReadinessFiveExplicitManifestsOverLoopback(t *testing.T) {
 			t.Fatal(err)
 		}
 		s.head.Mode = "lean"
-		if err = s.appendBlock(block, block.Height, "ephemeral"); err != nil {
-			t.Fatal(err)
-		}
 		if id == "inscriptions" {
+			if err = indexPeerAppendFrozenFixture(s, block, block.Height); err != nil {
+				t.Fatal(err)
+			}
 			source, err = s.readBatch(s.checkpoint.Commitment)
 			if err != nil {
 				t.Fatal(err)
 			}
+		} else if err = s.appendBlock(genesis, genesis.Height, "ephemeral"); err != nil {
+			t.Fatal(id, err)
 		}
 	}
 	related, err := openIndexStore(provider.dataDir, inscriptionLocatorIndex)

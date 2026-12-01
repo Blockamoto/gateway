@@ -13,20 +13,25 @@ import (
 	"time"
 )
 
+// Isolated preview builds can substitute high ports with Go's linker -X flag.
+var (
+	domainBridgeDNSPort  = "53"
+	domainBridgeHTTPPort = "80"
+)
+
 type domainBridgeStatus struct {
 	DNSRunning  bool   `json:"dns_running"`
 	HTTPRunning bool   `json:"http_running"`
 	Error       string `json:"error,omitempty"`
 }
 type domainBridge struct {
-	mu       sync.RWMutex
-	dnsUDP   *net.UDPConn
-	dnsTCP   net.Listener
-	httpLn   net.Listener
-	httpSrv  *http.Server
-	baseURL  string
-	lastErr  string
-	stopping bool
+	mu      sync.RWMutex
+	dnsUDP  *net.UDPConn
+	dnsTCP  net.Listener
+	httpLn  net.Listener
+	httpSrv *http.Server
+	baseURL string
+	lastErr string
 }
 
 func (d *domainBridge) status() domainBridgeStatus {
@@ -110,7 +115,12 @@ func (d *domainBridge) recordErr(err error) {
 	}
 }
 func (d *domainBridge) startDNS() {
-	udpAddr, _ := net.ResolveUDPAddr("udp", "127.0.0.1:53")
+	address := net.JoinHostPort("127.0.0.1", domainBridgeDNSPort)
+	udpAddr, err := net.ResolveUDPAddr("udp", address)
+	if err != nil {
+		d.recordErr(fmt.Errorf("DNS bridge: %w", err))
+		return
+	}
 	udp, err := net.ListenUDP("udp", udpAddr)
 	if err != nil {
 		d.recordErr(fmt.Errorf("DNS bridge: %w", err))
@@ -131,7 +141,7 @@ func (d *domainBridge) startDNS() {
 			}
 		}()
 	}
-	tcp, err := net.Listen("tcp", "127.0.0.1:53")
+	tcp, err := net.Listen("tcp", address)
 	if err != nil {
 		d.recordErr(fmt.Errorf("DNS TCP bridge: %w", err))
 		return
@@ -205,7 +215,7 @@ func bitcoinProxyHandler(baseURL string) (http.Handler, error) {
 	}), nil
 }
 func (d *domainBridge) startHTTP() {
-	ln, err := net.Listen("tcp", "127.0.0.1:80")
+	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", domainBridgeHTTPPort))
 	if err != nil {
 		d.recordErr(fmt.Errorf(".bitcoin HTTP bridge: %w", err))
 		return
@@ -230,7 +240,6 @@ func (d *domainBridge) stop() {
 	d.mu.Lock()
 	udp, tcp, srv, ln := d.dnsUDP, d.dnsTCP, d.httpSrv, d.httpLn
 	d.dnsUDP, d.dnsTCP, d.httpSrv, d.httpLn = nil, nil, nil, nil
-	d.stopping = true
 	d.mu.Unlock()
 	if udp != nil {
 		_ = udp.Close()

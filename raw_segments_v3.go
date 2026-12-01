@@ -198,6 +198,14 @@ func appendRawSegmentLocked(ctx context.Context, root string, v blockView, limit
 	return &bitcoinIndexBlock{BodySchema: 3, VerifierVersion: blockVerifierVersion, TransactionCount: proof.Transactions, RawBody: &indexedRawBody{Format: "gateway-segment-v3", SHA256: hex.EncodeToString(proof.SHA[:]), Bytes: len(raw), Header: hex.EncodeToString(proof.Header[:]), Segment: &rawSegmentLocation{File: cursor.File, Offset: offset}}}, nil
 }
 
+func rawSegmentFrameMatches(frame []byte, target blockTarget, receipt *indexedRawBody) bool {
+	storedHeight := int64(binary.LittleEndian.Uint64(frame[12:]))
+	return bytes.Equal(frame[:8], rawSegmentMagic[:]) &&
+		int(binary.LittleEndian.Uint32(frame[8:])) == receipt.Bytes &&
+		(storedHeight == target.Height || storedHeight == -1 || target.Height == -1) &&
+		reverseHex(frame[20:52]) == target.HashDisplay
+}
+
 func readRawSegment(root string, target blockTarget, receipt *indexedRawBody) ([]byte, blockView, error) {
 	rawSegmentSnapshotMu.RLock()
 	defer rawSegmentSnapshotMu.RUnlock()
@@ -223,8 +231,7 @@ func readRawSegment(root string, target blockTarget, receipt *indexedRawBody) ([
 	if _, e = io.ReadFull(io.NewSectionReader(f, receipt.Segment.Offset, rawSegmentFrameBytes), frame); e != nil {
 		return nil, blockView{}, e
 	}
-	storedHeight := int64(binary.LittleEndian.Uint64(frame[12:]))
-	if !bytes.Equal(frame[:8], rawSegmentMagic[:]) || int(binary.LittleEndian.Uint32(frame[8:])) != receipt.Bytes || (storedHeight != target.Height && storedHeight != -1 && target.Height != -1) || reverseHex(frame[20:52]) != target.HashDisplay {
+	if !rawSegmentFrameMatches(frame, target, receipt) {
 		return nil, blockView{}, fmt.Errorf("raw segment frame identity differs")
 	}
 	raw := make([]byte, receipt.Bytes)

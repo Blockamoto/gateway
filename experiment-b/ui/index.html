@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Recipe editor · Gateway</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="/shell/theme.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <main>
+    <div class="page-heading">
+      <h1>Recipe editor</h1>
+      <div class="editor-guides">
+        <button id="index-recipes-button" class="button outline" aria-haspopup="dialog">Index recipes</button>
+        <button id="library-button" class="button outline" aria-haspopup="dialog">Saved results <span id="library-count" class="counter" hidden></span></button>
+        <button id="tutorials-button" class="button outline" aria-haspopup="dialog">Tutorials</button>
+        <button id="reference-button" class="button outline reference-button" aria-haspopup="dialog"><span class="code-symbol" aria-hidden="true">&lt;/&gt;</span> Language reference</button>
+      </div>
+    </div>
+    <div class="authoring-grid">
+      <section class="panel program" aria-labelledby="program-title">
+        <div class="panel-heading editor-heading">
+          <h2 id="program-title"><span class="file-icon" aria-hidden="true"></span> Recipe</h2>
+          <span class="editor-language">Plain text</span>
+        </div>
+        <div class="code-area">
+          <div id="line-numbers" class="line-numbers" aria-hidden="true">1</div>
+          <textarea id="recipe" aria-label="Recipe code" autocomplete="off" autocapitalize="off" spellcheck="false" wrap="off" placeholder="Write your recipe here…"></textarea>
+        </div>
+        <div class="editor-bottom">
+          <div class="editor-actions">
+            <button id="run" class="button primary"><span class="play-icon" aria-hidden="true"></span>Run recipe</button>
+            <button id="validate" class="button validate">Validate</button>
+            <button id="register-index-recipe" class="button outline" hidden>Register recipe</button>
+          </div>
+          <span id="cursor" class="cursor">Ln 1, Col 1</span>
+        </div>
+        <div id="editor-feedback" class="feedback" role="status" hidden></div>
+        <p id="registration-feedback" class="feedback" role="status" hidden></p>
+      </section>
+      <section class="panel scope" aria-labelledby="scope-title">
+        <div class="panel-heading"><h2 id="scope-title"><span class="scope-icon" aria-hidden="true"></span> Source scope</h2></div>
+        <div class="scope-body">
+          <div id="block-scope">
+            <div id="mode-buttons" class="scope-switch" role="group" aria-label="Block source mode">
+              <button data-mode="single" aria-pressed="true">Single</button>
+              <button data-mode="list" aria-pressed="false">List</button>
+              <button data-mode="range" aria-pressed="false">Range</button>
+              <button data-mode="paste" aria-pressed="false">Paste</button>
+            </div>
+            <div class="source-fields" data-fields="single">
+              <label for="height">Block height</label>
+              <input id="height" type="text" inputmode="numeric" list="catalog-heights" autocomplete="off" placeholder="Enter a height">
+            </div>
+            <div class="source-fields" data-fields="list" hidden>
+              <label for="heights">Block heights (up to 32)</label>
+              <textarea id="heights" rows="2" placeholder="Separate heights with commas or spaces" spellcheck="false"></textarea>
+            </div>
+            <div class="source-fields range-fields" data-fields="range" hidden>
+              <div><label for="range-start">First height</label><input id="range-start" inputmode="numeric" list="catalog-heights" autocomplete="off"></div>
+              <div><label for="range-end">Last height</label><input id="range-end" inputmode="numeric" list="catalog-heights" autocomplete="off"></div>
+              <p id="block-range-hint" class="range-hint">Choose up to 32 consecutive blocks.</p>
+            </div>
+            <div class="source-fields" data-fields="paste" hidden>
+              <label for="block-hex">Raw block hex</label>
+              <textarea id="block-hex" rows="3" placeholder="Paste a serialized block in hex" spellcheck="false" autocapitalize="off"></textarea>
+            </div>
+            <datalist id="catalog-heights"></datalist>
+            <p id="index-scope-hint" class="hint" hidden>Preview one or two consecutive blocks retained locally. Sats uses verified samples at block 0 or blocks 0–1. Choose the indexing range in Tracks.</p>
+            <div id="node-catalog">
+              <p id="source-node" class="hint" hidden></p>
+              <details id="available-blocks" class="disclosure"><summary id="catalog-summary">Available local blocks</summary><div id="block-list"></div></details>
+            </div>
+          </div>
+          <div id="saved-scope" hidden>
+            <p class="field-title">Saved result</p>
+            <strong id="saved-source-name"></strong>
+            <code id="saved-source-id" class="wrap-id"></code>
+            <p class="hint">Block scope and evidence come from this result.</p>
+          </div>
+        </div>
+      </section>
+    </div>
+    <section id="results" tabindex="-1" class="panel results" aria-labelledby="results-title">
+      <div class="panel-heading results-heading">
+        <h2 id="results-title"><span class="table-icon" aria-hidden="true"></span> Results <span id="result-count" class="counter" hidden></span></h2>
+        <div id="result-actions" class="editor-actions" hidden>
+          <a class="button outline small" id="download-result" download>Download JSON</a>
+          <button class="button outline small" id="save-button">Save result</button>
+        </div>
+      </div>
+      <div id="empty-results" class="empty-results">
+        <span class="empty-grid" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+        <div><h3>No results yet</h3><p>Run a recipe to inspect its rows, schema and evidence.</p></div>
+      </div>
+      <div id="result-content" hidden>
+        <div class="view-switch" role="group" aria-label="Result view">
+          <button aria-pressed="true" data-view="rows">Rows</button>
+          <button aria-pressed="false" data-view="schema">Schema</button>
+          <button aria-pressed="false" data-view="evidence">Evidence</button>
+        </div>
+        <div id="result-rows" class="result-pane"></div>
+        <div id="result-schema" class="result-pane" hidden></div>
+        <div id="result-evidence" class="result-pane" hidden></div>
+        <div id="result-footer" class="result-footer">
+          <span id="result-info"></span>
+          <div id="pagination" class="pagination" hidden>
+            <button id="previous" aria-label="Previous page">‹</button><span id="page-label"></span><button id="next" aria-label="Next page">›</button>
+          </div>
+        </div>
+        <div id="result-feedback" class="feedback inset" role="status" hidden></div>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="tutorials" aria-labelledby="tutorials-title">
+    <div class="dialog-heading">
+      <h2 id="tutorials-title">Tutorials</h2>
+      <button id="tutorial-back" class="button outline small" hidden><span aria-hidden="true">‹</span> All tutorials</button>
+      <button class="close" data-close aria-label="Close tutorials">×</button>
+    </div>
+    <div id="tutorial-index" class="dialog-body">
+      <div id="tutorial-search" hidden>
+        <label for="tutorial-query">Find a tutorial</label>
+        <input id="tutorial-query" type="search" placeholder="Search by title, index or command" autocomplete="off">
+      </div>
+      <p id="tutorial-list-feedback" class="feedback" role="status" hidden></p>
+      <div id="tutorial-list"></div>
+    </div>
+    <article id="tutorial-detail" class="dialog-body tutorial-detail" hidden>
+      <h2 id="tutorial-title" tabindex="-1"></h2>
+      <p id="tutorial-catalog"></p>
+      <h3>Source scope</h3>
+      <p id="tutorial-source"></p>
+      <div id="tutorial-concepts-section" hidden><h3>Concepts</h3><p id="tutorial-concepts"></p></div>
+      <div class="tutorial-recipe-heading">
+        <h3>Recipe</h3>
+        <button id="tutorial-copy" class="button outline small">Copy recipe</button>
+      </div>
+      <pre class="tutorial-recipe" tabindex="0" aria-label="Recipe to copy"><code id="tutorial-code"></code></pre>
+      <p id="tutorial-copy-feedback" class="feedback" role="status" hidden></p>
+      <p class="hint">Set the source scope in the editor, paste the recipe and choose Run recipe.</p>
+      <h3>What to look for</h3>
+      <p id="tutorial-observation"></p>
+      <h3>Historical context</h3>
+      <p id="tutorial-history"></p>
+      <h3>Reference</h3>
+      <p id="tutorial-reference"></p>
+    </article>
+  </dialog>
+  <dialog id="index-recipes" aria-labelledby="index-recipes-title">
+    <div class="dialog-heading"><h2 id="index-recipes-title">Index recipes</h2><button class="close" data-close aria-label="Close index recipes">×</button></div>
+    <div class="dialog-body">
+      <p class="dialog-intro">Open a recipe to edit its instructions and try it on a block range.</p>
+      <h3>Built-in recipes</h3>
+      <div id="index-recipe-list" class="index-recipe-list"></div>
+      <p id="index-recipes-feedback" class="feedback" role="status" hidden></p>
+      <h3>Saved index recipes</h3>
+      <div id="registered-recipe-list" class="index-recipe-list"></div>
+      <p id="registered-recipes-feedback" class="feedback" role="status" hidden></p>
+    </div>
+  </dialog>
+  <dialog id="reference" aria-labelledby="reference-title">
+    <div class="dialog-heading"><h2 id="reference-title">Language reference</h2><button class="close" data-close aria-label="Close language reference">×</button></div>
+    <div class="dialog-body">
+      <p class="dialog-intro">For a block query, start with a source and add one instruction per line. Validate to inspect its output fields.</p>
+      <h3>Index recipes</h3>
+      <p>Open <strong>Index recipes</strong> to edit a built-in or saved recipe. <strong>Validate</strong> checks the instructions. <strong>Run recipe</strong> previews the selected blocks. To index a range, give your recipe a unique ID, register it, then add it in <strong>Tracks</strong>.</p>
+      <h3>Sources</h3>
+      <dl class="grammar">
+        <dt><code>blocks</code></dt><dd>Read the blocks in the selected scope. The <code>raw</code> field holds each block’s serialized bytes.</dd>
+        <dt><code>saved &lt;result-id&gt;</code></dt><dd>Read a saved result by its 64-character ID.</dd>
+      </dl>
+      <h3>Expand rows</h3>
+      <dl class="grammar">
+        <dt><code>headers</code> · <code>transactions</code></dt><dd>From blocks, return a header per block or a row per transaction.</dd>
+        <dt><code>inputs</code> · <code>outputs</code> · <code>witnesses</code></dt><dd>From transactions, expand the selected child rows.</dd>
+        <dt><code>tapscripts</code></dt><dd>Identify candidate script-path spends by witness structure. The corresponding previous output remains unverified.</dd>
+        <dt><code>match &lt;token&gt; …</code></dt><dd>Find adjacent tokens in a candidate tapscript. Use <code>op:&lt;byte&gt;</code> for an opcode or <code>push:&lt;hex&gt;</code> for pushed bytes. After a prefix, <code>pushes*</code> consumes zero or more data pushes or small-integer opcodes before a final non-push opcode.</dd>
+        <dt><code>tokens</code></dt><dd>Expand each match into its ordered opcodes, pushed bytes and byte offsets.</dd>
+      </dl>
+      <h3>Shape rows</h3>
+      <dl class="grammar">
+        <dt><code>where &lt;field&gt; &lt;value&gt;</code></dt><dd>Keep rows whose field equals the given value.</dd>
+        <dt><code>number by &lt;field&gt; from &lt;0|1&gt; as &lt;column&gt;</code></dt><dd>Add an integer column that counts rows for each distinct scalar value in an existing field. Choose a start of 0 or 1 explicitly. Rows keep their incoming order, so keys A, B, A numbered from 0 receive 0, 0, 1. The new column is available to <code>where</code>, <code>select</code> and recipes that use the saved result.</dd>
+        <dt><code>select &lt;field&gt; …</code></dt><dd>Return the named fields in order.</dd>
+      </dl>
+      <h3>Derive fields from bytes</h3>
+      <dl class="grammar">
+        <dt><code>slice &lt;field&gt; &lt;offset&gt; &lt;length&gt; as &lt;name&gt;</code></dt><dd>Copy a byte span into a new field, starting at a zero-based byte offset.</dd>
+        <dt><code>hash256 &lt;field&gt; as &lt;name&gt;</code></dt><dd>Double-SHA-256 the bytes and return the hash in Bitcoin display order.</dd>
+        <dt><code>uintle &lt;field&gt; as &lt;name&gt;</code></dt><dd>Decode 1, 2, 4 or 8 bytes as an unsigned little-endian integer.</dd>
+        <dt><code>utf8 &lt;bytes-field&gt; as &lt;alias&gt;</code></dt><dd>Decode any bytes field into a text column, including a slice or pushed data. Invalid UTF-8 stops the run and reports the byte offset of the malformed sequence in that field.</dd>
+        <dt><code>cbor &lt;bytes-field&gt; as &lt;alias&gt;</code></dt>
+        <dd>
+          Decode one complete CBOR item into a typed column. Open maps, arrays and tags in the result to inspect their contents. Select the original bytes field and the alias to compare them side by side. Invalid input or trailing bytes stop the run.
+          <details class="cbor-reference">
+            <summary>CBOR types and limits</summary>
+            <p>Integers retain full precision. Byte strings display as hex and UTF-8 text as quoted strings. Floats show their width and exact bits. Booleans, null, undefined and simple values retain their distinct types. A tag shows its number and child value for you to interpret.</p>
+            <p>Arrays and maps retain their encoded order. Maps preserve duplicate keys and accept any CBOR item as a key. Strings and containers may use definite or indefinite lengths.</p>
+            <p>Each decoded field allows up to 4,000,000 encoded bytes, 16,384 items including string chunks, and a nesting depth of 64 with the root at depth 0. Each array, map or chunked string allows up to 4,096 elements, pairs or chunks, respectively.</p>
+            <p>Across all CBOR instructions in a run, the combined limit is 8,000,000 source bytes and 100,000 items. Exceeding a limit stops the run.</p>
+          </details>
+        </dd>
+        <dt><code>compactsize &lt;field&gt; &lt;offset&gt; as &lt;name&gt;</code></dt><dd>Read a canonical Bitcoin CompactSize integer at the given byte offset.</dd>
+      </dl>
+    </div>
+  </dialog>
+  <dialog id="library" aria-labelledby="library-title">
+    <div class="dialog-heading"><h2 id="library-title">Saved results</h2><button class="close" data-close aria-label="Close saved results">×</button></div>
+    <div class="dialog-body"><p class="dialog-intro">Choose a result to start a new recipe with its rows and block scope.</p><div id="producers"></div><p id="library-feedback" class="feedback inset" role="status" hidden></p></div>
+  </dialog>
+  <dialog id="save-dialog" aria-labelledby="save-title">
+    <div class="dialog-heading"><h2 id="save-title">Save result</h2><button class="close" data-close aria-label="Close save dialog">×</button></div>
+    <form id="save-form" class="dialog-body">
+      <label for="result-name">Result name</label><input id="result-name" required maxlength="80" autocomplete="off" placeholder="Name this result">
+      <p id="save-details" class="hint"></p>
+      <div id="save-feedback" class="feedback inset" role="status" hidden></div>
+      <div class="dialog-actions"><button type="button" class="button outline" data-close>Cancel</button><button id="save-submit" class="button primary" type="submit">Save result</button></div>
+    </form>
+  </dialog>
+  <noscript>JavaScript is required to edit and run recipes in this workbench.</noscript>
+</body>
+</html>

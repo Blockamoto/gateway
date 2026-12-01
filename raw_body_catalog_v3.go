@@ -267,15 +267,15 @@ func retainVerifiedRawBlock(ctx context.Context, root string, v blockView, guard
 		}
 	}
 	target := blockTarget{Height: v.Height, HashDisplay: v.Hash, ExpectedHeader: proof.Header[:]}
-	if receipt, er := rawBodyCatalogReceipt(ctx, root, target); er == nil && receipt != nil && receipt.SHA256 == hex.EncodeToString(proof.SHA[:]) && receipt.Bytes == len(raw) {
+	if receipt, er := rawBodyCatalogReceipt(ctx, root, target); er == nil && receipt != nil && receipt.SHA256 == hex.EncodeToString(proof.SHA[:]) && receipt.Bytes == len(raw) && receipt.transactionCount == proof.Transactions {
 		// Digest verification protects reuse without a second transaction parse.
 		p := rawSegmentPath(root, receipt.Segment.File)
 		if er = updateapply.CheckPath(p); er == nil {
 			if f, er := os.Open(p); er == nil {
-				got := make([]byte, len(raw))
-				_, er = f.ReadAt(got, receipt.Segment.Offset+rawSegmentFrameBytes)
+				got := make([]byte, rawSegmentFrameBytes+len(raw))
+				_, er = f.ReadAt(got, receipt.Segment.Offset)
 				f.Close()
-				if er == nil && bytes.Equal(got, raw) {
+				if er == nil && rawSegmentFrameMatches(got[:rawSegmentFrameBytes], target, receipt) && bytes.Equal(got[rawSegmentFrameBytes:], raw) {
 					record := &bitcoinIndexBlock{BodySchema: 3, VerifierVersion: blockVerifierVersion, TransactionCount: proof.Transactions, RawBody: receipt}
 					if v.Height >= 0 {
 						if guard != nil {

@@ -1,0 +1,66 @@
+recipe bitmap-parcel-claims-standard-v1
+name Bitmap Parcel Standard V1 candidate grammar
+source bitcoin.reveal
+origin 792435
+history ordered
+storage tables.cow.v1
+table candidates by ref
+
+for events
+  let marker = bytes_find_fold_ascii(.body, hex"2e6269746d6170")
+  if present($marker)
+    let stem = bytes_slice(.body, 0, $marker)
+    let dot = bytes_find($stem, hex"2e")
+    if present($dot)
+      let district_start = add_money($dot, 1)
+      let district_bytes = bytes_slice($stem, $district_start, bytes_length($stem))
+      let extra_dot = bytes_find($district_bytes, hex"2e")
+      if not(present($extra_dot))
+        let reason = ""
+        let media = media_type(.content_type)
+        let text_plain = false
+        if present($media)
+          if eq($media, "text/plain")
+            let text_plain = true
+        if not($text_plain)
+          let reason = "text_plain_required"
+        else
+          let ascii = bytes_ascii(.body)
+          if not(present($ascii))
+            let reason = "invalid_ascii"
+        let decode_state = "fail"
+        if eq($reason, "")
+          let decode_state = "pass"
+        let eligibility = "ineligible"
+        let selection = "not-selected"
+        let has_transaction = false
+        let transaction = 0
+        let syntax_valid = false
+        let has_district = false
+        let district = 0
+        if eq($reason, "")
+          if bytes_equal(bytes_concat($stem, hex"2e6269746d6170"), .body)
+            let district_number = decimal_parse($district_bytes)
+            if present($district_number)
+              let has_district = true
+              let district = $district_number
+              let transaction_bytes = bytes_slice($stem, 0, $dot)
+              let transaction_number = decimal_parse($transaction_bytes)
+              if present($transaction_number)
+                let has_transaction = true
+                let transaction = $transaction_number
+                if less_equal($district, .height)
+                  let syntax_valid = true
+                else
+                  let reason = "future_block"
+              else
+                let reason = "noncanonical_transaction"
+            else
+              let reason = "noncanonical_district"
+          else
+            let reason = "noncanonical_claim"
+        let content = hex""
+        if less_equal(bytes_length(.body), 128)
+          let content = .body
+        let candidate = {block: .block, content: $content, content_hash: .content_hash, decode_state: $decode_state, district: $district, eligibility: $eligibility, has_district: $has_district, has_transaction: $has_transaction, height: .height, kind: "parcel", ownership: "unknown", parent_count: .parent_count, reason: $reason, ref: .ref, reveal_index: .reveal_index, selection: $selection, syntax_valid: $syntax_valid, transaction: $transaction, tx_index: .tx_index}
+        put candidates[.ref] = $candidate

@@ -173,6 +173,12 @@ func (a *app) handleIndexAPI(w http.ResponseWriter, r *http.Request) {
 	case "recipes/preview":
 		a.handleRecipePreview(w, r)
 		return
+	case "recipes/text":
+		a.handleRecipeWorkbenchText(w, r)
+		return
+	case "recipes/text/registered":
+		a.handleWorkbenchRegisteredRecipes(w, r)
+		return
 	case "block-map":
 		a.handleIndexBlockMap(w, r)
 		return

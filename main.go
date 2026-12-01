@@ -21,6 +21,7 @@ import (
 )
 
 type app struct {
+	closeRecipeWorkbench   func()
 	updater                *desktopUpdater
 	updateAPIWork          sync.WaitGroup
 	updateBackgroundWork   sync.WaitGroup
@@ -325,90 +326,56 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", a.handleHome)
-	mux.HandleFunc("/api/status", a.handleStatus)
-	mux.HandleFunc("/api/meta", a.handleMeta)
-	mux.HandleFunc("/api/modules", a.handleModules)
-	mux.HandleFunc("/api/fetch", a.handleFetch)
-	mux.HandleFunc("/api/search", a.handleSearch)
-	mux.HandleFunc("/api/p2p/status", a.handleP2PStatus)
-	mux.HandleFunc("/api/settings", a.handleSettings)
-	mux.HandleFunc("/api/tx/resolve", a.handleResolveTx)
-	mux.HandleFunc("/api/prevout/resolve", a.handleResolvePrevout)
-	mux.HandleFunc("/api/spender/resolve", a.handleResolveSpender)
-	mux.HandleFunc("/api/graph/status", a.handleGraphStatus)
-	mux.HandleFunc("/api/graph/spender", a.handleResolveSpender)
-	mux.HandleFunc("/api/graph/build", a.handleGraphBuild)
-	mux.HandleFunc("/api/graph/stop", a.handleGraphStop)
-	mux.HandleFunc("/api/satline/resolve", a.handleSatlineResolve)
-	mux.HandleFunc("/api/satline/follow", a.handleSatlineFollow)
-	mux.HandleFunc("/api/satline/status", a.handleSatlineStatus)
-	mux.HandleFunc("/api/satline/cache/remove", a.handleSatlineCacheRemove)
-	mux.HandleFunc("/api/satline/cache/clear", a.handleSatlineCacheClear)
-	mux.HandleFunc("/api/address/utxos", a.handleAddressUTXOs)
-	mux.HandleFunc("/api/sync/status", a.handleSyncStatus)
-	mux.HandleFunc("/api/sync/start", a.handleSyncStart)
-	mux.HandleFunc("/api/sync/stop", a.handleSyncStop)
-	mux.HandleFunc("/api/coverage", a.handleCoverage)
-	mux.HandleFunc("/api/resolve", a.handleLocalResolve)
-	mux.HandleFunc("/api/runtime/ping", a.handleRuntimePing)
-	mux.HandleFunc("/api/runtime/quit", a.handleRuntimeQuit)
-	mux.HandleFunc("/api/runtime/toggle-serving", a.handleRuntimeToggleServing)
-	mux.HandleFunc("/api/system/status", a.handleSystemStatus)
-	mux.HandleFunc("/api/system/startup", a.handleSystemStartup)
-	mux.HandleFunc("/api/system/god", a.handleSystemGOD)
-	mux.HandleFunc("/api/system/ond", a.handleSystemOND)
-	mux.HandleFunc("/api/system/bitcoin-domain", a.handleSystemBitcoinDomain)
-	mux.HandleFunc("/api/browser/status", a.handleBrowserStatus)
-	mux.HandleFunc("/api/browser/namespaces", a.handleBrowserNamespaces)
-	mux.HandleFunc("/api/browser/validate", a.handleBrowserValidate)
-	mux.HandleFunc("/api/browser/companion/heartbeat", a.handleBrowserCompanionHeartbeat)
-	mux.HandleFunc("/api/browser/open-setup", a.handleBrowserOpenSetup)
-
-	// Stable local API v1. The legacy /api/* routes remain for the bundled
-	// 0.3.x skin; custom skins and future modules should target /api/v1/*.
-	mux.HandleFunc("/api/v1/status", a.handleStatus)
-	mux.HandleFunc("/api/v1/meta", a.handleMeta)
-	mux.HandleFunc("/api/v1/modules", a.handleModules)
-	mux.HandleFunc("/api/v1/search", a.handleSearch)
-	mux.HandleFunc("/api/v1/fetch", a.handleFetch)
-	mux.HandleFunc("/api/v1/p2p/status", a.handleP2PStatus)
-	mux.HandleFunc("/api/v1/settings", a.handleSettings)
-	mux.HandleFunc("/api/v1/tx/resolve", a.handleResolveTx)
-	mux.HandleFunc("/api/v1/prevout/resolve", a.handleResolvePrevout)
-	mux.HandleFunc("/api/v1/spender/resolve", a.handleResolveSpender)
-	mux.HandleFunc("/api/v1/graph/status", a.handleGraphStatus)
-	mux.HandleFunc("/api/v1/graph/spender", a.handleResolveSpender)
-	mux.HandleFunc("/api/v1/graph/build", a.handleGraphBuild)
-	mux.HandleFunc("/api/v1/graph/stop", a.handleGraphStop)
-	mux.HandleFunc("/api/v1/satline/resolve", a.handleSatlineResolve)
-	mux.HandleFunc("/api/v1/satline/follow", a.handleSatlineFollow)
-	mux.HandleFunc("/api/v1/satline/status", a.handleSatlineStatus)
-	mux.HandleFunc("/api/v1/satline/cache/remove", a.handleSatlineCacheRemove)
-	mux.HandleFunc("/api/v1/satline/cache/clear", a.handleSatlineCacheClear)
-	mux.HandleFunc("/api/v1/address/utxos", a.handleAddressUTXOs)
-	mux.HandleFunc("/api/v1/sync/status", a.handleSyncStatus)
-	mux.HandleFunc("/api/v1/sync/start", a.handleSyncStart)
-	mux.HandleFunc("/api/v1/sync/stop", a.handleSyncStop)
-	mux.HandleFunc("/api/v1/coverage", a.handleCoverage)
-	mux.HandleFunc("/api/v1/resolve", a.handleLocalResolve)
-	mux.HandleFunc("/api/v1/runtime/ping", a.handleRuntimePing)
-	mux.HandleFunc("/api/v1/runtime/quit", a.handleRuntimeQuit)
-	mux.HandleFunc("/api/v1/runtime/toggle-serving", a.handleRuntimeToggleServing)
-	mux.HandleFunc("/api/v1/system/status", a.handleSystemStatus)
-	mux.HandleFunc("/api/v1/system/startup", a.handleSystemStartup)
-	mux.HandleFunc("/api/v1/system/god", a.handleSystemGOD)
-	mux.HandleFunc("/api/v1/system/ond", a.handleSystemOND)
-	mux.HandleFunc("/api/v1/system/bitcoin-domain", a.handleSystemBitcoinDomain)
-	mux.HandleFunc("/api/v1/browser/status", a.handleBrowserStatus)
-	mux.HandleFunc("/api/v1/browser/namespaces", a.handleBrowserNamespaces)
-	mux.HandleFunc("/api/v1/browser/validate", a.handleBrowserValidate)
-	mux.HandleFunc("/api/v1/browser/companion/heartbeat", a.handleBrowserCompanionHeartbeat)
-	mux.HandleFunc("/api/v1/browser/open-setup", a.handleBrowserOpenSetup)
+	// Both namespaces are public. The original skin uses /api and newer clients use /api/v1.
+	registerAlias := func(path string, handler http.HandlerFunc) {
+		mux.HandleFunc("/api/"+path, handler)
+		mux.HandleFunc("/api/v1/"+path, handler)
+	}
+	registerAlias("status", a.handleStatus)
+	registerAlias("meta", a.handleMeta)
+	registerAlias("modules", a.handleModules)
+	registerAlias("fetch", a.handleFetch)
+	registerAlias("search", a.handleSearch)
+	registerAlias("p2p/status", a.handleP2PStatus)
+	registerAlias("settings", a.handleSettings)
+	registerAlias("tx/resolve", a.handleResolveTx)
+	registerAlias("prevout/resolve", a.handleResolvePrevout)
+	registerAlias("spender/resolve", a.handleResolveSpender)
+	registerAlias("graph/status", a.handleGraphStatus)
+	registerAlias("graph/spender", a.handleResolveSpender)
+	registerAlias("graph/build", a.handleGraphBuild)
+	registerAlias("graph/stop", a.handleGraphStop)
+	registerAlias("satline/resolve", a.handleSatlineResolve)
+	registerAlias("satline/follow", a.handleSatlineFollow)
+	registerAlias("satline/status", a.handleSatlineStatus)
+	registerAlias("satline/cache/remove", a.handleSatlineCacheRemove)
+	registerAlias("satline/cache/clear", a.handleSatlineCacheClear)
+	registerAlias("address/utxos", a.handleAddressUTXOs)
+	registerAlias("sync/status", a.handleSyncStatus)
+	registerAlias("sync/start", a.handleSyncStart)
+	registerAlias("sync/stop", a.handleSyncStop)
+	registerAlias("coverage", a.handleCoverage)
+	registerAlias("resolve", a.handleLocalResolve)
+	registerAlias("runtime/ping", a.handleRuntimePing)
+	registerAlias("runtime/quit", a.handleRuntimeQuit)
+	registerAlias("runtime/toggle-serving", a.handleRuntimeToggleServing)
+	registerAlias("system/status", a.handleSystemStatus)
+	registerAlias("system/startup", a.handleSystemStartup)
+	registerAlias("system/god", a.handleSystemGOD)
+	registerAlias("system/ond", a.handleSystemOND)
+	registerAlias("system/bitcoin-domain", a.handleSystemBitcoinDomain)
+	registerAlias("browser/status", a.handleBrowserStatus)
+	registerAlias("browser/namespaces", a.handleBrowserNamespaces)
+	registerAlias("browser/validate", a.handleBrowserValidate)
+	registerAlias("browser/companion/heartbeat", a.handleBrowserCompanionHeartbeat)
+	registerAlias("browser/open-setup", a.handleBrowserOpenSetup)
 
 	a.registerSatlineRoutes(mux)
 	a.registerGatewayRoutes(mux)
 	a.registerIndexRoutes(mux)
 	a.registerTXIORoutes(mux)
+	a.closeRecipeWorkbench = a.registerBRecipeRoutes(mux)
+	defer a.closeRecipeWorkbench()
 	executable, exeErr := os.Executable()
 	if exeErr == nil && portablePreviewBuild == "" {
 		restartArgs, restartErr := desktopUpdateRestartArgs(os.Args[1:], dataDir, url)
@@ -510,175 +477,6 @@ func (a *app) primeHeaderStatus() {
 		s.Ready = count > 0
 		s.Message = "Cached headers ready; background verification sync has not started yet."
 	})
-}
-
-func (a *app) headerPreferredPeers() ([]string, string) {
-	peers := append([]string{}, a.preferred...)
-	a.settingsMu.RLock()
-	settings := a.settings
-	a.settingsMu.RUnlock()
-	coreAddr, ok := coreP2PAddr(settings)
-	if ok {
-		// Local Core is deliberately first. It already has the user's validated
-		// header chain, so re-fetching those headers from the wider network is
-		// needless work. If Core is not listening, normal Bitcoin peers remain
-		// the automatic fallback.
-		peers = append([]string{coreAddr}, peers...)
-		return peers, coreAddr
-	}
-	return peers, ""
-}
-
-func (a *app) syncHeadersBackground() {
-	a.headerSyncMu.Lock()
-	defer a.headerSyncMu.Unlock()
-
-	count, err := ensureHeaderFile(a.headersPath)
-	if err != nil {
-		a.setStatus(func(s *appStatus) { s.Error = err.Error(); s.Message = "Header cache error" })
-		return
-	}
-	a.settingsMu.RLock()
-	settings := a.settings
-	a.settingsMu.RUnlock()
-	core := inspectCore(settings)
-	if core.Connected && !settings.MaintainHeaderMirror {
-		a.setStatus(func(s *appStatus) {
-			s.HeaderCount = count
-			s.HeaderHeight = count - 1
-			s.HeaderTargetHeight = core.Height
-			s.Syncing = false
-			s.Ready = true
-			s.Error = ""
-			s.HeaderSource = "paused"
-			s.ChainAuthority = "Bitcoin Core"
-			s.ChainAuthorityHeight = core.Height
-			s.ChainAuthorityHash = core.BestBlockHash
-			s.HeaderMirrorRequired = false
-			s.Message = "Bitcoin Core supplies active-chain authority; the independent Bitcoin on Demand header mirror is paused."
-		})
-		return
-	}
-	a.setStatus(func(s *appStatus) {
-		s.HeaderCount = count
-		s.HeaderHeight = count - 1
-		s.Syncing = true
-		s.HeaderMirrorRequired = true
-		if core.Connected && core.Height > s.HeaderTargetHeight {
-			s.HeaderTargetHeight = core.Height
-		}
-		if core.Connected {
-			s.ChainAuthority = "Bitcoin Core"
-			s.ChainAuthorityHeight = core.Height
-			s.ChainAuthorityHash = core.BestBlockHash
-		} else {
-			s.ChainAuthority = "Bitcoin on Demand headers"
-			s.ChainAuthorityHeight = count - 1
-		}
-		s.Message = "Synchronizing the independent Bitcoin on Demand header mirror…"
-	})
-	headerPeers, coreHeaderPeer := a.headerPreferredPeers()
-	count, err = syncHeaders(a.headersPath, headerPeers, func(c int64, peer string, target int64) {
-		source := "Bitcoin P2P"
-		if coreHeaderPeer != "" && peer == coreHeaderPeer {
-			source = "local Bitcoin Core"
-		}
-		a.setStatus(func(s *appStatus) {
-			s.HeaderCount = c
-			s.HeaderHeight = c - 1
-			if target > s.HeaderTargetHeight {
-				s.HeaderTargetHeight = target
-			}
-			s.Syncing = true
-			s.HeaderSource = source
-			if s.ChainAuthority == "" || s.ChainAuthority == "Bitcoin on Demand headers" {
-				s.ChainAuthority = "Bitcoin on Demand headers"
-				s.ChainAuthorityHeight = c - 1
-			}
-			s.Message = fmt.Sprintf("Synchronizing independent headers via %s", source)
-		})
-	})
-	if err != nil {
-		a.setStatus(func(s *appStatus) {
-			s.HeaderCount = count
-			s.HeaderHeight = count - 1
-			s.Syncing = false
-			s.Ready = count > 1
-			s.Error = err.Error()
-			s.HeaderMirrorRequired = !core.Connected
-			if core.Connected {
-				s.ChainAuthority = "Bitcoin Core"
-				s.ChainAuthorityHeight = core.Height
-				s.ChainAuthorityHash = core.BestBlockHash
-				s.Ready = true
-				s.Message = "Bitcoin Core still supplies chain authority; independent header mirror sync did not complete."
-			} else {
-				s.Message = "Using cached independent headers; live mirror sync did not complete"
-			}
-		})
-		return
-	}
-	tip := ""
-	if count > 0 {
-		if h, e := a.readSelectedHeader(count - 1); e == nil {
-			x := hash256(h)
-			tip = reverseHex(x[:])
-		}
-	}
-	a.setStatus(func(s *appStatus) {
-		s.HeaderCount = count
-		s.HeaderHeight = count - 1
-		s.TipHash = tip
-		s.Syncing = false
-		s.Ready = true
-		s.Error = ""
-		s.HeaderMirrorRequired = !core.Connected
-		if core.Connected {
-			s.ChainAuthority = "Bitcoin Core"
-			s.ChainAuthorityHeight = core.Height
-			s.ChainAuthorityHash = core.BestBlockHash
-		} else {
-			s.ChainAuthority = "Bitcoin on Demand headers"
-			s.ChainAuthorityHeight = count - 1
-			s.ChainAuthorityHash = tip
-		}
-		if s.HeaderSource == "" {
-			s.HeaderSource = "Bitcoin P2P"
-		}
-		s.Message = "Ready. Resolution uses the strongest available chain authority."
-	})
-	go func() { _ = a.anchorCoreStoreToHeaders() }()
-}
-
-func (a *app) superviseHeaderMirror() {
-	for {
-		a.syncHeadersBackground()
-		time.Sleep(15 * time.Second)
-		a.settingsMu.RLock()
-		settings := a.settings
-		a.settingsMu.RUnlock()
-		core := inspectCore(settings)
-		st := a.getStatus()
-		if core.Connected && !settings.MaintainHeaderMirror {
-			a.setStatus(func(s *appStatus) {
-				s.ChainAuthority = "Bitcoin Core"
-				s.ChainAuthorityHeight = core.Height
-				s.ChainAuthorityHash = core.BestBlockHash
-				s.HeaderTargetHeight = core.Height
-				s.HeaderMirrorRequired = false
-				s.Syncing = false
-				s.Error = ""
-				s.Message = "Bitcoin Core supplies active-chain authority; the independent Bitcoin on Demand header mirror is paused."
-			})
-			continue
-		}
-		if !core.Connected && st.HeaderSource == "paused" {
-			a.setStatus(func(s *appStatus) {
-				s.HeaderMirrorRequired = true
-				s.Message = "Bitcoin Core is offline; resuming the independent Bitcoin on Demand header mirror."
-			})
-		}
-	}
 }
 
 func (a *app) handleStatus(w http.ResponseWriter, r *http.Request) {

@@ -1,0 +1,144 @@
+recipe bitmap-parcels-standard-v1-txio-links
+name Bitmap Parcel Standard V1 (txio-links)
+source bitcoin.reveal
+origin 792435
+history ordered
+storage tables.cow.v1
+table winners by "transaction.district"
+table candidates by ref
+table evaluation by ref
+dependency coverage="snapshot" export="winners" instance="bitmap-districts-standard-v1" name="districts" revision="40ad26d241869a5d395e38f09273435e39dae56005046be752ac2cf11396dbea" scope="builtin" semantic_hash="b8c0a7d0622cbd19092133c560bcff848bdcfd36abc5a31f71c69774b15b8b01" type="typed"
+lookup key="height" name="block_context" provider="selected" revision="73baf4a41a53a397df3bc6a74ea6c58ef43ef99ce181bd368619ac0e9cc86829" semantic_hash="2d356328e3b16717ba73a3e4c172464bf4657038912ede4aa9fb35886ec25ec3" source="bitcoin.block_context" type="block_context"
+lookup key="inscription_ref" name="inscription_identity" provider="selected" revision="8bb11a452d6891b4356b3ec13d54d838790155afa60a5388de12ce61efe2c7b8" semantic_hash="915ce8a3fb5e5e2e1db99edb769b0bf93cf871a4b7867511aa7c746201af2f8c" source="bitcoin.inscription_identity" type="inscription_identity"
+lookup key="inscription_pair" name="parent_replay" provider="txio-links" revision="4ecfb077f19abd239bffbab98ea0b37d89facb2b3ddecc7bdd770a8294002a5b" semantic_hash="ea25a98987a4f1b6fa9ec2dcb9342e38263cbe42c21f103c6797d2a2fe3c6573" source="bitcoin.inscription_parent" type="inscription_parent"
+
+for events
+  let marker = bytes_find_fold_ascii(.body, hex"2e6269746d6170")
+  if present($marker)
+    let stem = bytes_slice(.body, 0, $marker)
+    let dot = bytes_find($stem, hex"2e")
+    if present($dot)
+      let district_start = add_money($dot, 1)
+      let district_bytes = bytes_slice($stem, $district_start, bytes_length($stem))
+      let extra_dot = bytes_find($district_bytes, hex"2e")
+      if not(present($extra_dot))
+        let reason = ""
+        let media = media_type(.content_type)
+        let text_plain = false
+        if present($media)
+          if eq($media, "text/plain")
+            let text_plain = true
+        if not($text_plain)
+          let reason = "text_plain_required"
+        else
+          let ascii = bytes_ascii(.body)
+          if not(present($ascii))
+            let reason = "invalid_ascii"
+        let decode_state = "fail"
+        if eq($reason, "")
+          let decode_state = "pass"
+        let eligibility = "ineligible"
+        let selection = "not-selected"
+        let has_transaction = false
+        let transaction = 0
+        let syntax_valid = false
+        let has_district = false
+        let district = 0
+        if eq($reason, "")
+          if bytes_equal(bytes_concat($stem, hex"2e6269746d6170"), .body)
+            let district_number = decimal_parse($district_bytes)
+            if present($district_number)
+              let has_district = true
+              let district = $district_number
+              let transaction_bytes = bytes_slice($stem, 0, $dot)
+              let transaction_number = decimal_parse($transaction_bytes)
+              if present($transaction_number)
+                let has_transaction = true
+                let transaction = $transaction_number
+                if less_equal($district, .height)
+                  let syntax_valid = true
+                else
+                  let reason = "future_block"
+              else
+                let reason = "noncanonical_transaction"
+            else
+              let reason = "noncanonical_district"
+          else
+            let reason = "noncanonical_claim"
+        let content = hex""
+        if less_equal(bytes_length(.body), 128)
+          let content = .body
+        let selected_parent_declared = false
+        let parent_ref = ""
+        let provenance = hex""
+        let unresolved_dependencies = []
+        if $syntax_valid
+          put evaluation[.ref] = {append_error: false, error_dependency: false, note: "Matching completed selected District evaluation is unavailable; no dependency index was started."}
+          read districts[decimal_format($district)] as parent
+          delete evaluation[.ref]
+          if present($parent)
+            let parent_precedes_reveal = true
+            if eq(get($parent, "height"), .height)
+              if not(less_equal(get($parent, "tx_index"), .tx_index))
+                let parent_precedes_reveal = false
+                let reason = "district_parent_not_yet_recognized"
+            if $parent_precedes_reveal
+              let eligibility = "unresolved"
+              let reason = "transaction_count_evidence_required"
+              let unresolved_dependencies = ["authenticated target-block transaction count"]
+              put candidates[.ref] = {block: .block, content: $content, content_hash: .content_hash, decode_state: $decode_state, district: $district, eligibility: $eligibility, has_district: $has_district, has_transaction: $has_transaction, height: .height, kind: "parcel", ownership: "unknown", parent_count: .parent_count, parent_ref: $parent_ref, provenance: $provenance, reason: $reason, ref: .ref, reveal_index: .reveal_index, selected_parent_declared: $selected_parent_declared, selection: $selection, syntax_valid: $syntax_valid, transaction: $transaction, tx_index: .tx_index, unresolved_dependencies: $unresolved_dependencies}
+              put evaluation[.ref] = {append_error: true, error_dependency: false, note: "Referenced transaction-count evidence is unavailable: "}
+              read block_context[decimal_format($district)] as target_block
+              delete evaluation[.ref]
+              let eligibility = "ineligible"
+              let unresolved_dependencies = []
+              let reason = ""
+              if less_equal(get($target_block, "transaction_count"), $transaction)
+                let reason = "transaction_out_of_range"
+              else
+                if eq(.parent_count, 0)
+                  let reason = "recognized_district_not_declared_parent"
+                else
+                  let eligibility = "unresolved"
+                  let reason = "selected_parent_reveal_evidence_required"
+                  let unresolved_dependencies = []
+                  put candidates[.ref] = {block: .block, content: $content, content_hash: .content_hash, decode_state: $decode_state, district: $district, eligibility: $eligibility, has_district: $has_district, has_transaction: $has_transaction, height: .height, kind: "parcel", ownership: "unknown", parent_count: .parent_count, parent_ref: $parent_ref, provenance: $provenance, reason: $reason, ref: .ref, reveal_index: .reveal_index, selected_parent_declared: $selected_parent_declared, selection: $selection, syntax_valid: $syntax_valid, transaction: $transaction, tx_index: .tx_index, unresolved_dependencies: $unresolved_dependencies}
+                  put evaluation[.ref] = {append_error: false, error_dependency: true, note: "Selected District reveal evidence is unavailable; no unrelated index was started."}
+                  read inscription_identity[get($parent, "ref")] as parent_identity
+                  require "selected District parent identity" = present($parent_identity)
+                  delete evaluation[.ref]
+                  let eligibility = "ineligible"
+                  let unresolved_dependencies = []
+                  let reason = ""
+                  if list_contains(.parents, get($parent_identity, "id"))
+                    let selected_parent_declared = true
+                    let parent_ref = get($parent, "ref")
+                    let eligibility = "unresolved"
+                    let reason = "parent_proof_evidence_unavailable"
+                    let unresolved_dependencies = []
+                    put candidates[.ref] = {block: .block, content: $content, content_hash: .content_hash, decode_state: $decode_state, district: $district, eligibility: $eligibility, has_district: $has_district, has_transaction: $has_transaction, height: .height, kind: "parcel", ownership: "unknown", parent_count: .parent_count, parent_ref: $parent_ref, provenance: $provenance, reason: $reason, ref: .ref, reveal_index: .reveal_index, selected_parent_declared: $selected_parent_declared, selection: $selection, syntax_valid: $syntax_valid, transaction: $transaction, tx_index: .tx_index, unresolved_dependencies: $unresolved_dependencies}
+                    put evaluation[.ref] = {append_error: true, error_dependency: true, note: "Checked parent provenance is unavailable: "}
+                    read parent_replay[text_concat(text_concat(.ref, ";"), $parent_ref)] as relationship
+                    require "checked inscription parent relationship" = present($relationship)
+                    delete evaluation[.ref]
+                    let eligibility = "ineligible"
+                    let unresolved_dependencies = []
+                    let reason = ""
+                    let provenance = get($relationship, "proof")
+                    if eq(get($relationship, "state"), "rejected")
+                      let reason = "parent_not_consumed_by_reveal"
+                    else
+                      let eligibility = "eligible"
+                      read winners[text_concat(text_concat(decimal_format($transaction), "."), decimal_format($district))] as prior
+                      if present($prior)
+                        let reason = "already_claimed"
+                      else
+                        let selection = "selected"
+                        let reason = "first_qualifying_canonical_reveal"
+                        put winners[text_concat(text_concat(decimal_format($transaction), "."), decimal_format($district))] = {block: .block, content: $content, content_hash: .content_hash, decode_state: $decode_state, district: $district, eligibility: $eligibility, has_district: $has_district, has_transaction: $has_transaction, height: .height, kind: "parcel", ownership: "unknown", parent_count: .parent_count, parent_ref: $parent_ref, provenance: $provenance, reason: $reason, ref: .ref, reveal_index: .reveal_index, selected_parent_declared: $selected_parent_declared, selection: $selection, syntax_valid: $syntax_valid, transaction: $transaction, tx_index: .tx_index, unresolved_dependencies: $unresolved_dependencies}
+                  else
+                    let reason = "recognized_district_not_declared_parent"
+          else
+            let reason = "no_recognized_district_at_reveal"
+        let candidate = {block: .block, content: $content, content_hash: .content_hash, decode_state: $decode_state, district: $district, eligibility: $eligibility, has_district: $has_district, has_transaction: $has_transaction, height: .height, kind: "parcel", ownership: "unknown", parent_count: .parent_count, parent_ref: $parent_ref, provenance: $provenance, reason: $reason, ref: .ref, reveal_index: .reveal_index, selected_parent_declared: $selected_parent_declared, selection: $selection, syntax_valid: $syntax_valid, transaction: $transaction, tx_index: .tx_index, unresolved_dependencies: $unresolved_dependencies}
+        put candidates[.ref] = $candidate

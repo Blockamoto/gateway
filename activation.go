@@ -105,8 +105,11 @@ func (a *app) guardGateway(next http.Handler) http.Handler {
 				// Hexadecimal mixed-CBOR transport has a separate bounded budget.
 				// Each exceptional endpoint retains its separate decoded-data cap.
 				bodyLimit = recipeMetadataMaxRequest
-			} else if r.URL.Path == "/api/v1/index/recipes" || r.URL.Path == "/api/v1/index/recipes/validate" {
+			} else if r.URL.Path == "/api/v1/index/recipes" || r.URL.Path == "/api/v1/index/recipes/validate" || r.URL.Path == "/api/v1/index/recipes/text/registered" {
 				bodyLimit = recipeRegistryMaxHTTPBytes
+			}
+			if r.URL.Path == "/api/run" || r.URL.Path == "/api/validate" {
+				bodyLimit = bRecipeMaxRequest
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, bodyLimit)
 			if r.Method != "GET" && r.Method != "HEAD" && r.Method != "OPTIONS" && !strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {

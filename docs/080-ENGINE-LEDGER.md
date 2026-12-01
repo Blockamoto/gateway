@@ -2814,3 +2814,10 @@ revision, coverage and within-block position, and which use cases justify exact
 amount arithmetic. Consider a checked movement export before adding further
 protocol-specific functions. External validation and private proofs need a
 separate evidence contract. The audit does not authorize these changes.
+
+## 2026-12-01 — Integrated text-track preview
+
+- The working 0.8.0 integration includes the E product cleanup from `7914cf2`. The review runtime uses a separate profile and did not install or publish anything.
+- The text workbench lists and validates all 28 distinct executable variants from the active native track catalog. Registration preserves editable source and the existing immutable revision checks, and starts no index job.
+- The live browser test saved and reopened a locator recipe, attached it to a track, confirmed the finite 0–1 plan and checked coverage and both committed transaction rows. The demonstration track was disarmed afterward. This establishes one authored track, distinct from a bulk conversion of native tracks.
+- The online preview synchronized headers and retrieved a previously unretained block from an ordinary Bitcoin peer. The received bytes matched the selected header and passed proof-of-work and transaction Merkle checks. Gateway peer exchange was tested separately on loopback with a test-only gate.

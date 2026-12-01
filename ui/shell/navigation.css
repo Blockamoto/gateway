@@ -1,0 +1,33 @@
+/* Shell layout only; colours and appearance remain owned by the existing theme. */
+.shell-navigation{display:contents}
+.topbar #address-form{min-width:0;min-height:44px;padding-right:15px}
+.shell-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+
+@media(max-width:900px){
+ .topbar{display:grid;grid-template-columns:36px 36px minmax(0,1fr);column-gap:8px;row-gap:6px;padding:10px 12px;min-height:0;height:auto;align-items:center}
+ .topbar .brand{grid-column:1;grid-row:1;margin:0;padding:0;min-height:44px;justify-content:center}
+ .topbar .brand>span:last-child{display:none}
+ .topbar .brand-mark{width:24px;min-width:24px;height:31px}
+ .topbar #back{display:inline-flex;grid-column:2;grid-row:1;align-items:center;justify-content:center;width:36px;min-height:44px;padding:6px}
+ .topbar #address-form{grid-column:3;grid-row:1;order:0;flex-basis:auto;margin-right:0;padding:6px 10px;gap:6px}
+ .topbar #address{font-size:13px}
+ .topbar .shell-navigation{display:flex;grid-column:1/-1;grid-row:2;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+ .topbar #settings-button{position:absolute;right:12px;top:10px;display:inline-flex;align-items:center;justify-content:center;width:36px;min-height:44px;margin:0;padding:6px}
+ .topbar .top-nav{min-height:36px;padding:7px 10px;font-size:12px}
+ .topbar #runtime-status{min-height:36px;margin-left:auto;padding:6px 9px;font-size:11px}
+ .topbar #updates-status{min-width:0;max-width:100px;min-height:36px;padding:7px;font-size:10px}
+ .topbar #updates-status[hidden]{display:none}
+}
+
+/* Peers and Settings reuse their native views inside workspace tabs. */
+body.workspace-service-document{height:100dvh;min-height:0;overflow:auto}
+.workspace-service-document .topbar,.workspace-service-document .app-footer,.workspace-service-document>.skip,.workspace-service-document #gateway-arrival{display:none!important}
+.workspace-service-document :is(.app-shell,.main-shell){display:block;min-height:0;height:auto;max-width:none;margin:0;padding:0}
+.workspace-service-document #content{display:block;min-height:0;max-width:none;margin:0;padding:16px 20px;overflow:visible}
+.workspace-service-document .page-heading{margin:0 0 18px;padding:0;min-height:0}
+.workspace-service-document .page-heading h1{font-size:24px;line-height:1.25;letter-spacing:-.5px}
+.workspace-service-document .page-heading .lede{font-size:13px;line-height:1.5}
+.workspace-service-document .settings-sections{flex-wrap:wrap}
+.workspace-service-document .panel{padding:16px;border-radius:7px}
+.workspace-service-document .settings-sections button{min-height:32px;padding:6px 10px;font-size:12px}
+@media(max-width:600px){.workspace-service-document #content{padding:12px}.workspace-service-document .page-heading h1{font-size:21px}.workspace-service-document .panel{padding:12px}}

@@ -71,6 +71,7 @@ type inscriptionBlockResult struct {
 // succeeds. Consumer-specific claim subsets and decoded JSON have no receipt.
 // It never changes persisted inscription bytes, recipe hashes or checkpoints.
 type inscriptionInventoryReceipt struct {
+	producerProfile  string // process-local execution provenance; never persisted or hashed
 	TransactionCount uint64
 	OccurrenceCount  int
 	DiagnosticCount  int
@@ -149,8 +150,10 @@ type inscriptionParsedEnvelope struct {
 	scriptOffset int
 }
 
-// extractInscriptionOccurrences consumes the already decoded shared block. It
-// performs no fetch, save, publication, ownership inference or numbering work.
+// extractInscriptionOccurrences is the frozen compatibility/oracle extractor.
+// Current producers use extractInscriptionOccurrencesContext. This explicit
+// compatibility entry consumes an already decoded block and performs no fetch,
+// save, publication, ownership inference or numbering work.
 // Integrity receipts must originate from the local block decoder, never from a
 // peer's JSON claim. The caller separately enforces current-chain membership.
 // Resource-limit failures return no partial result, so they cannot commit false

@@ -1,5 +1,4 @@
-{
-  "format": "gateway-recipe",
+{"gateway":{"recipe":{
   "version": 1,
   "id": "headers",
   "name": "Bitcoin selected headers",
@@ -74,4 +73,4 @@
       }
     ]
   }
-}
+}}}

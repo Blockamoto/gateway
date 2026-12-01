@@ -14,7 +14,7 @@ import (
 const recipeOrderedSparseStorage = "rows.json.v1"
 
 func recipeSparseSource(source string) bool {
-	return source == "bitcoin.reveal" || source == "bitcoin.transaction" || source == "bitcoin.ordered" || recipeWholeBlockSource(source)
+	return source == "bitcoin.reveal" || source == "bitcoin.transaction" || recipeBitcoinEventSource(source) || recipeWholeBlockSource(source)
 }
 
 func compileOrderedSparseRecipe(d recipeDefinition) (*recipeProgram, error) {
@@ -47,12 +47,12 @@ func compileOrderedSparseRecipe(d recipeDefinition) (*recipeProgram, error) {
 	if err := recipeValidateDependencyDeclarations(d); err != nil {
 		return nil, err
 	}
-	program, err := parseOrderedRecipeProgram(d.Ordered, true)
+	program, err := parseOrderedRecipeProgram(d.Ordered, true, d.ExecutionProfile)
 	if err != nil {
 		return nil, err
 	}
 	fields := map[string]bool{}
-	sourceFields := recipeOrderedSourceFields()
+	sourceFields := recipeSourceFields(d.Source)
 	if recipeWholeBlockSource(d.Source) {
 		sourceFields = recipeBlockSourceFields(d.Source)
 	}
@@ -216,7 +216,7 @@ func (p *recipeProgram) evaluateOrderedSparseInto(ctx context.Context, block blo
 }
 
 func (p *recipeProgram) evaluateOrderedSparseWithLookupsInto(ctx context.Context, block blockView, factory func(blockView) (*recipeInputCreationLookups, error), sink func(recipeRowProposal) error) error {
-	if ctx == nil || p == nil || p.ordered == nil || p.definition.Source != "bitcoin.ordered" || p.definition.History != "sparse" || p.definition.Storage != recipeOrderedSparseStorage || sink == nil || block.Height < p.definition.Origin {
+	if ctx == nil || p == nil || p.ordered == nil || !recipeBitcoinEventSource(p.definition.Source) || p.definition.History != "sparse" || p.definition.Storage != recipeOrderedSparseStorage || sink == nil || block.Height < p.definition.Origin {
 		return fmt.Errorf("invalid stateless event projection")
 	}
 	if err := ctx.Err(); err != nil {
@@ -252,6 +252,9 @@ func (p *recipeProgram) evaluateOrderedSparseWithLookupsInto(ctx context.Context
 		defer reader.AbortOrdered()
 	}
 	return p.evaluateOrderedSparseTypedStateEventsInto(ctx, state, func(emit func(map[string]recipeOrderedValue) error) error {
+		if p.definition.Source == recipeBitcoinEventsSource {
+			return recipeBitcoinEventsWalk(ctx, source.block, emit)
+		}
 		return recipeVerifiedWalk(ctx, source.block, emit)
 	}, func(table, key string, value recipeOrderedValue) error {
 		converted, err := recipeOrderedRowValue(value)
@@ -295,7 +298,7 @@ func (p *recipeProgram) evaluateOrderedSparseTypedStateEventsInto(ctx context.Co
 	if state == nil {
 		return fmt.Errorf("typed source reader is required")
 	}
-	machine := recipeOrderedMachine{ctx: ctx, orderedState: state, vars: map[string]recipeOrderedValue{}, unboundedEmits: true,
+	machine := recipeOrderedMachine{ctx: ctx, executionProfile: p.ordered.ExecutionProfile, orderedState: state, vars: map[string]recipeOrderedValue{}, unboundedEmits: true,
 		source: func(emit func(map[string]recipeOrderedValue) error) error {
 			return source(emit)
 		},

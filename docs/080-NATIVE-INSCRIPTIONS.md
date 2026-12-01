@@ -11,9 +11,20 @@ retains identical encoded rows once and rejects conflicting values at the same
 transaction key. This is a generic table operation available in guided controls,
 not hidden deduplication in the physical adapter.
 
-The source adapter admits a complete parser-owned extraction receipt tied to
-the host's verified block. A synchronous host operation may share that admitted
-inventory between recipe layers. The host owns its immutable decoded data.
+The active working-tree source producer is
+`recipes/protocols/ord-inventory-from-bitcoin.json` under the explicit
+`gateway-ordered-streaming-v2` execution profile. Ordinary instructions derive
+complete occurrences, diagnostic order and the native whole-block admission
+counters. The strict converter reconstructs the existing native representation
+from typed rows and ordered field groups; it performs no envelope parsing.
+`extractInscriptionOccurrencesContext` independently owns the raw source and
+issues a compatible private receipt only after complete successful execution.
+A valid cached receipt is reused after owned-block validation and verification
+metadata comparison. Cancellation or failure never invokes the frozen parser.
+The old `extractInscriptionOccurrences` is an explicit compatibility/oracle
+implementation, including old detached replay policy; it is not the current
+producer. A synchronous operation may share the admitted immutable inventory
+between recipe layers.
 The receipt does not establish selected-chain authority; existing native
 admission/publication/query fences remain responsible for it. Legacy Full
 numbering fixtures still use their separate explicit historical machinery.
@@ -35,6 +46,30 @@ New record recipes have a 64 MiB event/output bound, matching the existing block
 output bound. Other recipe event limits are unchanged. Generic durable units
 still have their current 16 MiB engineering bound; large custom full-record
 retention and durable fact sharing remain unfinished release work.
+
+
+The current producer program fingerprint is
+`692ad5370b984415c4efefccebdcf8095bc624ea9f8ae7807c753820bbfc1525`;
+its source/converter/frozen-projection bundle is
+`9fdca1c36a1e6317f778c76add2d69b5f2d8c554248a3809fac4b3482e83fcac`.
+
+Diagnostic rows include their declared text `ordinal`, equal to the emitted
+sparse key. The strict native converter checks that field before projecting the
+same frozen diagnostic representation. This corrects public sparse persistence;
+the writer still rejects a proposal whose key differs from its typed row.
+Actual block 792435 now persists and reopens 877 reveals plus 4,016 diagnostics.
+The post-correction maximal-domain rerun also matches the frozen digest for
+571,423 diagnostics in a 4,000,000-byte witness; no resource budget was raised.
+The active producer opens first in the catalogue; all four named retention
+projections remain available. Source display metadata does not enter frozen
+native rule hashes. Complete inventory, diagnostic and admitted verification
+parity cover the real 792435 block and controlled syntax cases. Exact native
+Lean/Full files, locator-prefix appends, old-generation continuation, reopening
+and reorg pass; optional ID payload bytes are compared separately. Individual
+and combined maximal-domain digests match the frozen oracle, including exact
+4,000,000 witness bytes, 250,000 payload pushes and 100,000 occurrences. Evidence
+is summarized under `build/streaming-v2-evidence`; this is working-tree evidence,
+not a new packaged preview or full-chain performance result.
 
 The three-program semantic bundle is
 `200c2ef4cf177d51e631bc6bc362ce49acf6113016d10627140e0a598a4baf9a`.

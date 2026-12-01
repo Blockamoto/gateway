@@ -1,5 +1,4 @@
-{
-  "format": "gateway-recipe",
+{"gateway":{"recipe":{
   "version": 1,
   "id": "checked-fee-prefix",
   "name": "Checked Core fees and block prefix",
@@ -223,4 +222,4 @@
       }
     ]
   }
-}
+}}}

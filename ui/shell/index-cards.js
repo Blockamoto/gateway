@@ -2,7 +2,7 @@
 // Cards project real definition/provider/instance state. They do not create
 // placeholder indexes or automatically fetch advertised peer claims.
 window.GatewayIndexCards = (() => {
-  const blockedParcel = definition => definition?.id !== 'bitmap-parcels-standard-v1-replay' && (definition?.kind === 'parcel' || definition?.producer_kind === 'parcel' || /^bitmap-(?:parcels(?:-|$)|parcel-chain(?:-|$))/.test(definition?.id||''));
+  const blockedParcel = definition => definition?.id !== 'bitmap-parcels-standard-v1-replay-v4' && (definition?.kind === 'parcel' || definition?.producer_kind === 'parcel' || /^bitmap-(?:parcels(?:-|$)|parcel-chain(?:-|$))/.test(definition?.id||''));
   const active = job => ['running', 'waiting', 'pausing'].includes(job?.state);
   const owns = (job,id) => job && (job.index === id || (job.outputs || []).includes(id));
   function jobFor(id,snapshot) {

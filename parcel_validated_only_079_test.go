@@ -47,10 +47,8 @@ func TestParcelValidatedSelectionInvariant079(t *testing.T) {
 func TestParcelPairIgnoresSavedDiscoveryUntilValidated079(t *testing.T) {
 	ctx := context.Background()
 	a := runTestApp(t)
-	b0 := bitmapDevelopmentFixtureBlock(bitmapDevelopmentStart, "")
-	installRunProtocolHeader(t, a, &b0)
-	b1 := bitmapDevelopmentFixtureBlock(b0.Height+1, b0.Hash)
-	installRunProtocolHeader(t, a, &b1)
+	b0 := parcelOwnedProtocolSlot080(t, a, bitmapDevelopmentStart, 0)
+	b1 := parcelOwnedProtocolSlot080(t, a, b0.Height+1, 1)
 	b2 := bitmapDevelopmentFixtureBlock(b1.Height+1, b1.Hash)
 	installRunProtocolHeader(t, a, &b2)
 	a.parcelEvidenceHooks079 = &parcelEvidenceHooks079{Timeline: func() indexTimelineView {
@@ -88,7 +86,9 @@ func TestParcelPairIgnoresSavedDiscoveryUntilValidated079(t *testing.T) {
 	if _, err = appendParcelDiscovery079(ctx, a, b1, nil); err != nil {
 		t.Fatal(err)
 	}
-	writer, err := openBitmapRunConsumer(ctx, a, bitmapStandardDistrictID)
+	// This synthetic fixture checks the existing publication/proof barrier;
+	// owned-raw native execution has separate authenticated-block coverage.
+	writer, err := openBitmapStoredConsumer(ctx, a, bitmapStandardDistrictID)
 	if err != nil {
 		t.Fatal(err)
 	}

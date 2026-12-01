@@ -29,7 +29,8 @@ type bitmapPerformanceRecord struct {
 	BlockRoot        string `json:"block_root"`
 }
 
-// This isolates the real Standard Apply and durable page writer in TempDir.
+// This isolates the frozen reveal-source Standard Apply and durable page writer
+// in TempDir. It does not benchmark the new owned-raw Bitcoin-source program.
 // Its synthetic, structurally verified blocks are not Bitcoin throughput or
 // independently authenticated mainnet history. No application worker runs.
 //
@@ -38,7 +39,7 @@ type bitmapPerformanceRecord struct {
 func TestBitmapPerformanceDiagnostic(t *testing.T) {
 	const claimsPerBlock = 1000
 	root, ctx := t.TempDir(), context.Background()
-	adapter, err := openBitmapRunConsumer(ctx, &app{dataDir: root}, bitmapStandardDistrictID)
+	adapter, err := openBitmapStoredConsumer(ctx, &app{dataDir: root}, bitmapStandardDistrictID)
 	if err != nil {
 		t.Fatal(err)
 	}

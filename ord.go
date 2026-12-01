@@ -233,7 +233,7 @@ func (a *app) resolveInscriptionInBlock(ctx context.Context, block blockView, tx
 	// Indexing and on-demand resolution use the same pinned extraction handler.
 	// In particular, iN counts all recognized occurrences across this transaction,
 	// rather than a separate parser's interpretation of each witness input.
-	parsed, e := extractInscriptionOccurrences(block)
+	parsed, e := extractInscriptionOccurrencesContext(ctx, block)
 	if e != nil {
 		return ordRecord{}, e
 	}

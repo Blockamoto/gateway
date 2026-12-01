@@ -112,12 +112,15 @@ func (a *app) authenticatedOrdRecord(ctx context.Context, rec ordRecord) (ordRec
 	if !integrityVerified(block) || !block.Verification.WitnessCommitment {
 		return ordRecord{}, blockView{}, fmt.Errorf("authenticated witness block unavailable")
 	}
-	fresh, err := a.authenticatedOrdFromBlock(rec.ID, block)
+	fresh, err := a.authenticatedOrdFromBlockContext(ctx, rec.ID, block)
 	return fresh, block, err
 }
 
 func (a *app) authenticatedOrdFromBlock(id string, block blockView) (ordRecord, error) {
-	parsed, err := extractInscriptionOccurrences(block)
+	return a.authenticatedOrdFromBlockContext(context.Background(), id, block)
+}
+func (a *app) authenticatedOrdFromBlockContext(ctx context.Context, id string, block blockView) (ordRecord, error) {
+	parsed, err := extractInscriptionOccurrencesContext(ctx, block)
 	if err != nil {
 		return ordRecord{}, err
 	}
@@ -257,7 +260,9 @@ func ordParentAtReveal(r *satlineResolver, start satlinePoint, child transaction
 	return "pending", "Parent movement exceeds the bounded 128-hop check.", -1, point
 }
 
-func (a *app) evaluateOrdParent(ctx context.Context, child ordRecord, childTx transactionView, childIndex int, parentID string) ordRelationship {
+// Frozen policy oracle. Current browsing uses evaluateOrdParent in the 080
+// composition; v3 receipt replay retains its explicit 079 policy functions.
+func (a *app) evaluateOrdParent079(ctx context.Context, child ordRecord, childTx transactionView, childIndex int, parentID string) ordRelationship {
 	result := ordRelationship{ParentID: parentID, ChildID: child.ID, State: "pending", ChildHeight: child.Height, ChildBlockHash: child.BlockHash, Reference: ordParentReference}
 	ptx, _, _ := inscriptionParts(parentID)
 	if strings.EqualFold(ptx, child.TxID) {
@@ -401,12 +406,10 @@ func (a *app) revalidateOrdChild(ctx context.Context, parentID string, saved ord
 		saved.Reason = "Child reveal evidence unavailable: " + err.Error()
 		return saved, true
 	}
-	declared := false
-	for _, id := range child.Envelope.Parents {
-		if id == parentID {
-			declared = true
-			break
-		}
+	declared, err := currentOrdDeclaredParent080(ctx, block, child, parentID)
+	if err != nil {
+		saved.State, saved.Reason = "pending", err.Error()
+		return saved, true
 	}
 	if !declared {
 		return saved, false

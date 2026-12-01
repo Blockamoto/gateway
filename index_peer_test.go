@@ -25,7 +25,7 @@ func indexPeerFixture(t *testing.T, id string, count int) (*app, *indexStore) {
 		hash := fmt.Sprintf("%064x", i+1)
 		b := bitmapTestBlock(792435+int64(i), hash, prev, fmt.Sprintf("%d.bitmap", i))
 		b.Transactions[1].TxID = fmt.Sprintf("%064x", 100+i)
-		if err = s.appendBlock(b, 792435, "ephemeral"); err != nil {
+		if err = indexPeerAppendFrozenFixture(s, b, 792435); err != nil {
 			t.Fatal(err)
 		}
 		prev = hash
@@ -36,6 +36,17 @@ func indexPeerFixture(t *testing.T, id string, count int) (*app, *indexStore) {
 	a := &app{dataDir: root, settings: settings}
 	a.source = newOverlayServer(a)
 	return a, s
+}
+
+// These deliberately synthetic saved batches exercise peer claims, private
+// publication and tamper checks. Explicit frozen inventory does not grant their
+// decoded fields the raw-source authority required by current ingestion.
+func indexPeerAppendFrozenFixture(s *indexStore, block blockView, from int64) error {
+	inventory, err := extractInscriptionOccurrences(block)
+	if err != nil {
+		return err
+	}
+	return s.appendPreparedBlock(block, from, "ephemeral", &inventory)
 }
 
 func indexPeerFirstRequest(m indexPeerManifest, count int64) indexPeerRangeRequest {
@@ -91,7 +102,7 @@ func TestIndexPeerPublicationPrivateFrozenAndRevocable(t *testing.T) {
 		t.Fatalf("serve: %v", err)
 	}
 	private := bitmapTestBlock(792437, strings.Repeat("a", 64), s.checkpoint.BlockHash, "42.bitmap")
-	if err = s.appendBlock(private, 792435, "ephemeral"); err != nil {
+	if err = indexPeerAppendFrozenFixture(s, private, 792435); err != nil {
 		t.Fatal(err)
 	}
 	if a.storedIndexPublicationMatches("bitmap", s.checkpoint) {

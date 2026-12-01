@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -46,7 +45,7 @@ func saveOrderedRecipeForRun(t *testing.T, a *app, id string, empty bool) recipe
 			t.Fatal(err)
 		}
 	}
-	raw, err := json.Marshal(p.definition)
+	raw, err := recipeMarshalDocument(p.definition)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +272,7 @@ func TestRecipeOrderedPublicLiveReorgPauseAndRestart(t *testing.T) {
 	a.setStatus(func(s *appStatus) { s.HeaderCount = 2; s.HeaderHeight = 1; s.TipHash = hash })
 	changed := v.Recipe
 	changed.Name = "new display name"
-	encoded, _ := json.Marshal(changed)
+	encoded, _ := recipeMarshalDocument(changed)
 	registryView(t, indexInterfaceCall(indexInterfaceHandler(a), "POST", "/api/v1/index/recipes", registryPayload(string(encoded), v.SemanticHash, v.Revision)))
 	restarted := &app{dataDir: a.dataDir, headersPath: a.headersPath, settings: a.settings, status: a.getStatus(), cacheIndex: newCacheIndex(), coverage: newCoverageState()}
 	restarted.indexRunSourceBlock = a.indexRunSourceBlock

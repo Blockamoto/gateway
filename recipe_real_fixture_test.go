@@ -21,7 +21,7 @@ func TestRecipeVerifiedGenesisEmptyUnit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	definition, err := parseRecipe([]byte(`{"format":"gateway-recipe","version":1,"id":"genesis-test","name":"Genesis","source":"bitcoin.reveal","origin":0,"history":"sparse","tables":[{"name":"rows","key":"ref"}],"steps":[{"op":"write","table":"rows","row":{"ref":{"field":["ref"]}}}]}`))
+	definition, err := parseRecipe([]byte(`{"gateway":{"recipe":{"version":1,"id":"genesis-test","name":"Genesis","source":"bitcoin.reveal","origin":0,"history":"sparse","tables":[{"name":"rows","key":"ref"}],"steps":[{"op":"write","table":"rows","row":{"ref":{"field":["ref"]}}}]}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}

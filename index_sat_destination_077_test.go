@@ -29,9 +29,7 @@ func Test077SatP2PKDestinationsUseExactSelectedSnapshotAndHoldings(t *testing.T)
 				t.Fatal(err)
 			}
 			for _, b := range []blockView{b0, b1, b2} {
-				if err = s.appendBlock(b, 0, "pruned"); err != nil {
-					t.Fatal(err)
-				}
+				appendSatHoldingsFrozenFixture077(t, s, b)
 			}
 			settings, calls, stop := satline077RPC(t, map[int64]string{0: b0.Hash, 1: b1.Hash, 2: b2.Hash})
 			defer stop()

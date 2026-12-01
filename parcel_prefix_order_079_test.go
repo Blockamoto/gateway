@@ -53,7 +53,9 @@ func TestParcelDistrictPublicationWaitsForProofPrefix079(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			writer, err := openBitmapRunConsumer(ctx, a, bitmapStandardDistrictID)
+			// This synthetic fixture checks the existing publication/proof barrier;
+			// owned-raw native execution has separate authenticated-block coverage.
+			writer, err := openBitmapStoredConsumer(ctx, a, bitmapStandardDistrictID)
 			if err != nil {
 				t.Fatal(err)
 			}

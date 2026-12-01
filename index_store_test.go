@@ -15,6 +15,17 @@ func bitmapTestBlock(height int64, hash, prev, body string) blockView {
 	b.PreviousBlockHash = prev
 	return b
 }
+
+// Saved-codec/recovery vectors deliberately use synthetic decoded blocks.
+// Supply their frozen inventory explicitly; current ingestion still owns and
+// authenticates raw bytes, as exercised by TestBitmapRealOriginBlock below.
+func indexStoreAppendFrozenFixture(s *indexStore, block blockView, from int64, retention string) error {
+	inventory, err := extractInscriptionOccurrences(block)
+	if err != nil {
+		return err
+	}
+	return s.appendPreparedBlock(block, from, retention, &inventory)
+}
 func TestIndexStoreResumeCollisionAndReorg(t *testing.T) {
 	root := t.TempDir()
 	s, e := openIndexStore(root, "bitmap")
@@ -22,13 +33,13 @@ func TestIndexStoreResumeCollisionAndReorg(t *testing.T) {
 		t.Fatal(e)
 	}
 	first := bitmapTestBlock(792435, strings.Repeat("1", 64), strings.Repeat("0", 64), "0.bitmap")
-	if e = s.appendBlock(first, 792435, "ephemeral"); e != nil {
+	if e = indexStoreAppendFrozenFixture(s, first, 792435, "ephemeral"); e != nil {
 		t.Fatal(e)
 	}
 	original := s.checkpoint.Commitment
 	second := bitmapTestBlock(792436, strings.Repeat("2", 64), first.Hash, "0.bitmap")
 	second.Transactions[1].TxID = strings.Repeat("4", 64)
-	if e = s.appendBlock(second, 792435, "ephemeral"); e != nil {
+	if e = indexStoreAppendFrozenFixture(s, second, 792435, "ephemeral"); e != nil {
 		t.Fatal(e)
 	}
 	resumed, e := openIndexStore(root, "bitmap")
@@ -55,7 +66,7 @@ func TestIndexStoreResumeCollisionAndReorg(t *testing.T) {
 	}
 	alternative := second
 	alternative.Hash = strings.Repeat("5", 64)
-	if e = resumed.appendBlock(alternative, 792435, "ephemeral"); e != nil {
+	if e = indexStoreAppendFrozenFixture(resumed, alternative, 792435, "ephemeral"); e != nil {
 		t.Fatal(e)
 	}
 }
@@ -69,7 +80,7 @@ func TestIndexStoreResumeThroughBlockWithoutCandidates(t *testing.T) {
 				t.Fatal(err)
 			}
 			first := bitmapTestBlock(792435, strings.Repeat("1", 64), strings.Repeat("0", 64), "0.bitmap")
-			if err = s.appendBlock(first, 792435, "ephemeral"); err != nil {
+			if err = indexStoreAppendFrozenFixture(s, first, 792435, "ephemeral"); err != nil {
 				t.Fatal(err)
 			}
 			prior := s.checkpoint.Commitment
@@ -79,7 +90,7 @@ func TestIndexStoreResumeThroughBlockWithoutCandidates(t *testing.T) {
 			empty.Hash = strings.Repeat("2", 64)
 			empty.Transactions = inscriptionTestBlock().Transactions
 			empty.TransactionCount = uint64(len(empty.Transactions))
-			if err = s.appendBlock(empty, 792435, "ephemeral"); err != nil {
+			if err = indexStoreAppendFrozenFixture(s, empty, 792435, "ephemeral"); err != nil {
 				t.Fatal(err)
 			}
 			resumed, err := openIndexStore(root, id)
@@ -96,7 +107,7 @@ func TestIndexStoreOrphanAndCorruption(t *testing.T) {
 	root := t.TempDir()
 	s, _ := openIndexStore(root, "bitmap")
 	b := bitmapTestBlock(792435, strings.Repeat("1", 64), strings.Repeat("0", 64), "0.bitmap")
-	if e := s.appendBlock(b, 792435, "ephemeral"); e != nil {
+	if e := indexStoreAppendFrozenFixture(s, b, 792435, "ephemeral"); e != nil {
 		t.Fatal(e)
 	}
 	if e := os.WriteFile(filepath.Join(s.dir, "commits", strings.Repeat("f", 64)+".json"), []byte("interrupted"), 0600); e != nil {
@@ -128,13 +139,13 @@ func TestIndexFingerprintIndependentOfProvider(t *testing.T) {
 	a, _ := openIndexStore(t.TempDir(), "inscriptions")
 	b, _ := openIndexStore(t.TempDir(), "inscriptions")
 	block := bitmapTestBlock(792435, strings.Repeat("1", 64), strings.Repeat("0", 64), "0.bitmap")
-	if e := a.appendBlock(block, 792435, "ephemeral"); e != nil {
+	if e := indexStoreAppendFrozenFixture(a, block, 792435, "ephemeral"); e != nil {
 		t.Fatal(e)
 	}
 	block.Verification.ConsensusValidated = true
 	block.SourcePeer = "Core"
 	block.VerificationState = "consensus_validated"
-	if e := b.appendBlock(block, 792435, "retain"); e != nil {
+	if e := indexStoreAppendFrozenFixture(b, block, 792435, "retain"); e != nil {
 		t.Fatal(e)
 	}
 	if a.checkpoint.Commitment != b.checkpoint.Commitment {

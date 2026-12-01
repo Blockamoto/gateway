@@ -125,7 +125,7 @@ func (a *app) handleIndexBlockMap(w http.ResponseWriter, r *http.Request) {
 	}
 	extracted := block.inscriptionExtraction
 	if extracted == nil {
-		complete, extractErr := extractInscriptionOccurrences(block)
+		complete, extractErr := extractInscriptionOccurrencesContext(r.Context(), block)
 		if extractErr != nil {
 			jsonError(w, 400, extractErr)
 			return

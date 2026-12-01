@@ -121,7 +121,14 @@ func TestRecipeNativeSatExactPhysicalParity(t *testing.T) {
 			b2 := utxoFixtureBlock(2, b1.Hash, utxoFixtureCoinbase(861004, subsidyAtHeight(2)+1), one, two)
 			for _, block := range []blockView{b0, b1, b2} {
 				appendSatPhysicalOracle(t, old, block)
-				if err = fresh.appendBlock(block, 0, "pruned"); err != nil {
+				// This decoded-only fixture tests the physical FIFO adapter.
+				// Supply explicit frozen inventory instead of claiming raw-source
+				// authority for synthetic transaction identifiers.
+				inventory, e := extractInscriptionOccurrences(block)
+				if e != nil {
+					t.Fatal(e)
+				}
+				if err = fresh.appendPreparedBlock(block, 0, "pruned", &inventory); err != nil {
 					t.Fatal(block.Height, err)
 				}
 				oldBatch, e1 := old.readBatch(old.head.Commitment)
@@ -142,6 +149,52 @@ func TestRecipeNativeSatExactPhysicalParity(t *testing.T) {
 				if e1 != nil || e2 != nil || !reflect.DeepEqual(a, b) {
 					t.Fatal(sat, a, b, e1, e2)
 				}
+			}
+		})
+	}
+}
+
+func TestRecipeNativeSatInventoryCoverageAuthority(t *testing.T) {
+	block := utxoFixtureBlock(0, "", utxoFixtureCoinbase(861100, subsidyAtHeight(0)))
+	for _, mode := range []string{"unavailable", "prepared", "cached", "missing_receipt", "changed_receipt"} {
+		t.Run(mode, func(t *testing.T) {
+			s, err := openIndexStore(t.TempDir(), "sat-state")
+			if err != nil {
+				t.Fatal(err)
+			}
+			b := block
+			var prepared *inscriptionBlockResult
+			if mode != "unavailable" {
+				inventory, e := extractInscriptionOccurrences(b)
+				if e != nil {
+					t.Fatal(e)
+				}
+				prepared = &inventory
+				switch mode {
+				case "cached":
+					b.inscriptionExtraction, prepared = prepared, nil
+				case "missing_receipt":
+					prepared.inventoryReceipt = nil
+				case "changed_receipt":
+					prepared.Diagnostics = append(prepared.Diagnostics, inscriptionExtractionDiagnostic{Code: "changed"})
+				}
+			}
+			snapshot, err := s.deriveSatPreparedBlock(b, prepared)
+			if mode == "missing_receipt" || mode == "changed_receipt" {
+				if err == nil || snapshot != nil || s.checkpoint != nil {
+					t.Fatal("unreceipted inventory acquired Sat identity coverage", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == "unavailable" {
+				if len(snapshot.IdentityCoverage) != 0 || !strings.HasPrefix(snapshot.InscriptionState, "identity_extraction_unavailable:") {
+					t.Fatal("missing owned raw became complete or fell back to the frozen parser", snapshot.InscriptionState, snapshot.IdentityCoverage)
+				}
+			} else if snapshot.InscriptionState != "complete_this_block" || !reflect.DeepEqual(snapshot.IdentityCoverage, []heightInterval{{0, 0}}) {
+				t.Fatal("complete prepared inventory lost identity coverage", snapshot.InscriptionState, snapshot.IdentityCoverage)
 			}
 		})
 	}

@@ -36,6 +36,12 @@ func TestParcelScanConsentRoundTrip079(t *testing.T) {
 	if c := normal.Consumers[0]; c.ParcelEvidenceRoute != "retained-raw" || c.ParcelRawScanBudget != 25 {
 		t.Fatalf("lost explicit consent: %+v", c)
 	}
+	if normal.Consumers[0].Index != bitmapReplayParcelLegacyID {
+		t.Fatal("saved V3 request silently moved to the V4 generation")
+	}
+	if _, err := normalizeIndexRunRequest(normal); err == nil {
+		t.Fatal("saved V3 request became executable under the V4 producer")
+	}
 	encoded, err := json.Marshal(normal)
 	if err != nil {
 		t.Fatal(err)

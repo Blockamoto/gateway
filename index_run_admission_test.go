@@ -208,11 +208,10 @@ func TestSelectedCoreCapturedHeightDoesNotQueryNewLatestTip(t *testing.T) {
 
 func TestTimelineRunExtensionDuringBitmapPublicationIsNotTerminal(t *testing.T) {
 	a := runTestApp(t)
-	b := bitmapDevelopmentFixtureBlock(bitmapDevelopmentStart, "", "0.bitmap")
-	installRunProtocolHeader(t, a, &b)
+	b, next := inventoryLiveMainnetBlocks080(t)
+	installInventoryLiveHeader080(t, a, b)
 	a.indexRunSourceBlock = func(ctx context.Context, target blockTarget, retention string) (blockView, error) {
-		next := bitmapDevelopmentFixtureBlock(b.Height+1, b.Hash)
-		installRunProtocolHeader(t, a, &next)
+		installInventoryLiveHeader080(t, a, next)
 		return b, nil
 	}
 	first := b.Height
@@ -220,8 +219,8 @@ func TestTimelineRunExtensionDuringBitmapPublicationIsNotTerminal(t *testing.T) 
 	if _, err := a.startIndexRun(context.Background(), req, ""); err != nil {
 		t.Fatal(err)
 	}
-	d := waitRun(t, a)
-	if d.Run.State != "complete" || d.Run.Counts.SourceReads != 1 {
+	d := waitRecipeSparseLargeRun(t, a)
+	if d.Run.State != "complete" || d.Run.Counts.SourceReads != 1 || d.Run.Counts.OrderedSourceVerifications != 1 || d.Run.Counts.InscriptionExtractions != 0 {
 		t.Fatal(d.Run)
 	}
 	for _, p := range d.Run.Consumers {

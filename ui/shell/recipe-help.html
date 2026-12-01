@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Recipe guide · Gateway</title>
+<link rel="stylesheet" href="/shell/style.css">
+<link rel="stylesheet" href="/shell/theme.css">
+<link rel="stylesheet" href="/shell/recipe-help.css">
+<script src="/shell/theme.js" defer></script>
+<script src="/shell/recipe-help-content.js" defer></script>
+<script src="/shell/recipe-help.js" defer></script>
+</head>
+<body class="recipe-help-page">
+<div id="recipe-help-app">
+<div class="help-controls">
+<header class="help-header" aria-label="Recipe guide controls">
+<nav class="guide-actions" aria-label="Help navigation">
+<button type="button" id="help-back" aria-label="Back to previous help page" title="Back to previous help page" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5-7 7 7 7M7 12h14"/></svg></button>
+<a id="help-home" class="help-brand" href="#nav:home" data-help-topic="nav:home" aria-label="Recipe guide home" title="Recipe guide home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7M5 9v12h5v-7h4v7h5V9"/></svg></a>
+<button type="button" id="help-forward" aria-label="Forward to next visited help page" title="Forward to next visited help page" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 5 7 7-7 7M3 12h14"/></svg></button>
+<button type="button" id="help-up" aria-label="Up to parent topic" title="Up to parent topic" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 10 7-7 7 7M12 3v18"/></svg></button>
+</nav>
+<div class="guide-search" role="search"><label class="guide-sr" for="help-search">Search the Recipe guide</label><input id="help-search" type="search" placeholder="Search help" autocomplete="off" maxlength="512" aria-controls="help-results"><button id="help-clear" type="button" title="Clear search" aria-label="Clear search" hidden>×</button></div>
+</header>
+</div>
+<div class="help-reading" aria-label="Recipe help reading area">
+<div class="help-layout">
+<details id="help-browse" class="help-browse"><summary>Guide contents</summary><nav class="help-paths" aria-label="Quick starts"><a href="#start-here" data-help-topic="start-here">Start here</a><a href="#first-index" data-help-topic="first-index">Make an index</a><a href="#nav:home" data-help-topic="nav:home">All topics</a></nav><nav id="help-navigation" aria-label="Guide contents"></nav></details>
+<main id="help-main"><section id="help-search-view" hidden aria-labelledby="help-search-heading"><h1 id="help-search-heading" tabindex="-1">Search help</h1><div class="help-search-filters"><label>Search in<select id="help-scope"><option value="">All help</option></select></label><label>Content section<select id="help-section"><option value="">All sections</option></select></label></div><p id="help-results-status" role="status" aria-live="polite" aria-atomic="true"></p><div id="help-results" role="list"></div><button type="button" id="help-more" hidden>Show more results</button></section><article id="help-article" aria-live="off"></article></main>
+</div>
+<footer class="help-footer"><p id="help-load-status" class="help-load-status" role="status" aria-live="polite">Reading this build’s reference…</p><details><summary>About this reference</summary><p id="help-provenance">Beginner guidance is available while the current reference loads.</p><p>Reading help, downloading examples and validating a draft do not start indexing. Any unavailable or undocumented detail is identified explicitly.</p></details></footer>
+</div>
+<nav id="help-breadcrumbs" aria-label="Breadcrumb"></nav>
+</div>
+</body>
+</html>

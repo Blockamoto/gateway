@@ -63,6 +63,7 @@ type recipeCBORDecoder struct {
 	data  []byte
 	pos   int
 	nodes int
+	visit func() error
 }
 
 // recipeCBORDecode decodes exactly one complete data item. It copies the input
@@ -125,6 +126,11 @@ func (d *recipeCBORDecoder) argument(ai byte) (uint64, error) {
 }
 
 func (d *recipeCBORDecoder) item(depth int) (recipeCBORValue, error) {
+	if d.visit != nil {
+		if err := d.visit(); err != nil {
+			return recipeCBORValue{}, err
+		}
+	}
 	if depth > recipeCBORMaxDepth || d.nodes >= recipeCBORMaxNodes {
 		return recipeCBORValue{}, errRecipeCBORBudget
 	}

@@ -38,11 +38,11 @@ func replayInscriptionParent(ctx context.Context, source inscriptionParentReplay
 		if parent.Height != childBlock.Height || !strings.EqualFold(parent.BlockHash, childBlock.Hash) || !childBlock.Verification.WitnessCommitment {
 			return nil, fmt.Errorf("same-transaction parent witness unavailable")
 		}
-		parentRecord, err := source.app.authenticatedOrdFromBlock(parent.ID, childBlock)
+		parentRecord, err := source.app.authenticatedOrdFromBlockContext(ctx, parent.ID, childBlock)
 		if err != nil {
 			return nil, err
 		}
-		childRecord, err := source.app.authenticatedOrdFromBlock(occurrence.ID, childBlock)
+		childRecord, err := source.app.authenticatedOrdFromBlockContext(ctx, occurrence.ID, childBlock)
 		if err != nil {
 			return nil, err
 		}
@@ -67,7 +67,7 @@ func replayInscriptionParent(ctx context.Context, source inscriptionParentReplay
 	if !strings.EqualFold(parentBlock.Hash, parent.BlockHash) || !parentBlock.Verification.WitnessCommitment || !childBlock.Verification.WitnessCommitment {
 		return nil, fmt.Errorf("selected District parent witness unavailable")
 	}
-	parentRecord, err := source.app.authenticatedOrdFromBlock(parent.ID, parentBlock)
+	parentRecord, err := source.app.authenticatedOrdFromBlockContext(ctx, parent.ID, parentBlock)
 	if err != nil {
 		return nil, err
 	}

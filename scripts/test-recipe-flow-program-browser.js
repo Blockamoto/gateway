@@ -1,0 +1,87 @@
+'use strict';
+require('../ui/shell/recipe-document.js');const D=globalThis.GatewayRecipeDocument;
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+const pw=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright'));
+const replaceDraft=require('./recipe-browser-replacement');
+const reveal=require('./recipe-browser-disclosure');
+const at=process.argv.indexOf('--profile');if(at<0)throw Error('--profile required');
+const profile=path.resolve(process.argv[at+1]),runtime=JSON.parse(fs.readFileSync(path.join(profile,'runtime.json'),'utf8').replace(/^\uFEFF/,'')),origin=new URL(runtime.url).origin,out=path.join(profile,'..','program-browser-evidence');fs.mkdirSync(out,{recursive:true});
+const executablePath=['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe','C:/Program Files/Google/Chrome/Application/chrome.exe'].find(fs.existsSync),id='qa-program-'+Date.now().toString(36);
+async function main(){const browser=await pw.chromium.launch({headless:true,executablePath}),context=await browser.newContext({viewport:{width:1440,height:1000},reducedMotion:'reduce',extraHTTPHeaders:{'X-Gateway-Token':runtime.token}}),page=await context.newPage(),errors=[],posts=[];
+ page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(r.method()==='POST')posts.push(new URL(r.url()).pathname);});await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+ const api=async(url,body)=>{const r=await context.request.fetch(origin+url,{method:body?'POST':'GET',...(body?{data:body}:{})});assert(r.ok(),await r.text());return r.json();},wait=async(fn,message)=>{for(let i=0;i<200;i++){const v=await fn();if(v)return v;await new Promise(r=>setTimeout(r,150));}throw Error(message);};
+ try{
+  await page.goto(origin+'/indexes');await page.locator('#timeline-recipe-tab').waitFor();await page.locator('#timeline-recipe-tab').click();
+  const editor=page.locator('#recipe-editor'),raw=editor.locator('[data-recipe=raw]'),flow=editor.locator('[data-recipe=flow]'),program=flow.locator('.flow-program');
+  const nodePicker=()=>editor.locator('.flow-workbar:not([hidden])').getByLabel('Find flow node'),selectNode=async id=>{await reveal(nodePicker());await nodePicker().selectOption(id);};
+  await reveal(editor.getByLabel('New flow type'));await editor.getByLabel('New flow type').selectOption('core-counts');await replaceDraft(page,()=>editor.getByRole('button',{name:'New flow',exact:true}).click());await program.waitFor({state:'visible'});
+  for(const [key,value]of [['id',id],['name','Block 1 input state'],['origin','1']]){await reveal(editor.locator('[data-program-identity='+key+']'));await editor.locator('[data-program-identity='+key+']').fill(value);await editor.locator('[data-program-identity='+key+']').press('Tab');}
+  await page.keyboard.press('Escape');await page.locator('#timeline-recipe-tab').focus();await page.locator('#timeline-inspector').hover();await page.keyboard.press('Backquote');await page.waitForFunction(()=>document.querySelector('#index-timeline').dataset.maximizedPanel==='inspector');
+  let d=D.read(await raw.inputValue());assert.equal(d.flow.version,2);assert.equal(d.source,'bitcoin.events');const increment=d.flow.nodes.find(n=>n.kind==='literal'&&n.literal.kind==='uint'&&n.literal.uint==='1');
+  await selectNode(increment.id);await program.getByLabel('Literal value',{exact:true}).fill('2');await program.getByLabel('Literal value',{exact:true}).press('Tab');
+  d=D.read(await raw.inputValue());assert.equal(d.flow.nodes.find(n=>n.id===increment.id).literal.uint,'2');
+  const put=d.flow.nodes.find(n=>n.kind==='step'&&n.op==='put'),edge=d.flow.edges.find(e=>e.to===put.id&&e.to_port==='expr');
+  await selectNode(put.id);await program.locator('[data-program-input=expr]').selectOption('');const before=posts.filter(p=>p==='/api/v1/index/recipes').length;await editor.getByRole('button',{name:'Save draft',exact:true}).click();assert.match(await editor.locator('[data-recipe=status]').textContent(),/Complete the flow/);assert.equal(posts.filter(p=>p==='/api/v1/index/recipes').length,before);
+  await program.locator('[data-program-input=expr]').selectOption(edge.from+'|value');await program.getByRole('button',{name:'Inspect expression',exact:true}).click();await flow.getByRole('button',{name:'Fit',exact:true}).click();
+  await page.screenshot({path:path.join(out,'state-expression.png')});
+  await editor.getByRole('button',{name:'Validate draft',exact:true}).click();await wait(async()=>/Validated by/.test(await editor.locator('[data-recipe=status]').textContent()),'compiler validation');
+  await editor.getByRole('button',{name:'Save draft',exact:true}).click();await wait(async()=>/Draft saved/.test(await editor.locator('[data-recipe=status]').textContent()),'save');const saved=await api('/api/v1/index/recipes?id='+id),params=new URLSearchParams({id,revision:saved.revision,semantic_hash:saved.semantic_hash,height:1});assert.equal((await api('/api/v1/index/recipes/output?'+params)).state,'uncovered');
+  assert.equal(saved.json_sha256,require('node:crypto').createHash('sha256').update(saved.recipe_json,'utf8').digest('hex'));
+  await reveal(editor.locator('[data-recipe=identity-json]'));assert.equal(await editor.locator('[data-recipe=identity-json]').innerText(),saved.json_sha256);assert.equal(await raw.inputValue(),saved.recipe_json);
+  const exactEvent=page.waitForEvent('download');await editor.getByRole('button',{name:'Download exact JSON',exact:true}).click();const exact=await exactEvent;assert.deepEqual(fs.readFileSync(await exact.path()),Buffer.from(saved.recipe_json,'utf8'));
+  await reveal(editor.locator('[data-recipe=export]'));const downloadEvent=page.waitForEvent('download');await editor.getByRole('button',{name:'Export JSON',exact:true}).click();const download=await downloadEvent;assert.deepEqual(JSON.parse(fs.readFileSync(await download.path(),'utf8')),JSON.parse(saved.recipe_json));
+  await editor.locator('[data-recipe=library] > summary').click();assert.equal(await editor.getByLabel('Saved recipe drafts').getAttribute('size'),'4');await editor.getByLabel('Saved recipe drafts').selectOption(id);
+  await reveal(raw);await raw.fill('{');await reveal(editor.locator('[data-recipe=load]'));await replaceDraft(page,()=>editor.getByRole('button',{name:'Load selected draft',exact:true}).click(),{accept:false,required:true});assert.equal(await raw.inputValue(),'{','cancel preserves invalid unsaved work');
+  await replaceDraft(page,()=>editor.getByRole('button',{name:'Load selected draft',exact:true}).click(),{required:true});await wait(async()=>/Saved draft loaded/.test(await editor.locator('[data-recipe=status]').textContent()),'explicit saved recipe reopen');assert.equal(await raw.inputValue(),saved.recipe_json);
+  await reveal(raw);await raw.fill('{');await reveal(editor.locator('[data-recipe=import]'));await replaceDraft(page,()=>editor.locator('[data-recipe=import]').setInputFiles({name:'state.json',mimeType:'application/json',buffer:Buffer.from(saved.recipe_json)}),{required:true});await wait(async()=>await editor.getAttribute('data-flow-active')==='true','graph import');assert.deepEqual(D.read(await raw.inputValue()).flow,saved.recipe.flow);await page.keyboard.press('Escape');
+  await reveal(nodePicker());await editor.getByRole('button',{name:'Program',exact:true}).click();const loop=saved.recipe.flow.nodes.find(n=>n.op==='for_events');await program.locator('[data-flow-node='+loop.id+']').getByRole('button',{name:'Open body',exact:true}).click();await page.screenshot({path:path.join(out,'state-control.png')});
+  await page.getByRole('button',{name:'Restore layout',exact:true}).last().click();const expand=page.getByRole('button',{name:'Expand index tracks',exact:true});if(await expand.isVisible())await expand.click();
+  await page.getByRole('button',{name:'Add a category or track',exact:true}).click();await page.getByRole('button',{name:'New index',exact:true}).click();await page.getByRole('button',{name:'Use saved recipe',exact:true}).click();const form=page.locator('#timeline-tracks-panel .presentation-editor').first();await form.getByLabel('Recipe to add',{exact:true}).selectOption(id);await form.getByRole('button',{name:'Add to timeline',exact:true}).click();const track=page.locator('.presentation-row[data-index="'+id+'"]');await track.waitFor();await track.locator('[data-control=arm]').click();
+  const previousRun=(await api('/api/v1/index/run')).run?.id;await page.getByRole('button',{name:'Start indexing',exact:true}).click();await page.getByRole('button',{name:'Start at Block 1',exact:true}).click();const run=await wait(async()=>{const r=await api('/api/v1/index/run');if(r.run?.state==='failed')throw Error(r.run.error);return r.run?.id!==previousRun&&r.run?.state==='complete'&&r;},'reviewed execution');assert.equal(run.run.counts.source_reads,1);
+  const output=await api('/api/v1/index/recipes/output?'+params);assert.equal(output.state,'covered');assert(output.rows.some(r=>r.key==='["counts","inputs"]'&&r.value?.uint==='2'),JSON.stringify(output));
+  await track.getByRole('button',{name:'Block 1 input state',exact:true}).click();
+  await page.getByLabel('Output block height',{exact:true}).fill('1');await page.getByRole('button',{name:'Read committed output',exact:true}).click();
+  await wait(async()=>/Covered table snapshot · 2 keyed value/.test(await page.locator('#timeline-tracks-panel').innerText()),'committed input state in GUI');
+  assert.equal(await page.getByRole('group',{name:'Export committed rows',exact:true}).isVisible(),false);
+  assert.equal(await page.getByRole('button',{name:'Rebuild on next Start',exact:true}).isVisible(),true);
+  await page.getByText(/^Covered table snapshot · 2 keyed value/).scrollIntoViewIfNeeded();await page.screenshot({path:path.join(out,'state-completed.png')});
+  await page.locator('#timeline-recipe-tab').click();await reveal(editor.getByLabel('New flow type'));await editor.getByLabel('New flow type').selectOption('ord');await replaceDraft(page,()=>editor.getByRole('button',{name:'New flow',exact:true}).click());
+  await reveal(editor.locator('[data-program-identity=id]'));await editor.locator('[data-program-identity=id]').fill(id+'-composed');await editor.locator('[data-program-identity=id]').press('Tab');
+  await reveal(editor.locator('[data-flow-compose]'));await editor.locator('[data-flow-compose]').setInputFiles(path.join(__dirname,'../recipes/builtins/bitmap-districts-standard-v1.json'));
+  await wait(async()=>D.read(await raw.inputValue()).storage==='tables.cow.v1','row consumer composition');
+  const composed=D.read(await raw.inputValue());assert.equal(composed.source,'bitcoin.events');assert(composed.flow.nodes.length>700);assert.equal(composed.origin,792435);
+  await editor.getByRole('button',{name:'Validate draft',exact:true}).click();await wait(async()=>/Validated by/.test(await editor.locator('[data-recipe=status]').textContent()),'composed validation');
+  await editor.getByRole('button',{name:'Save draft',exact:true}).click();await wait(async()=>/Draft saved/.test(await editor.locator('[data-recipe=status]').textContent()),'composed save');
+  const large=D.read(fs.readFileSync(path.join(__dirname,'../recipes/protocols/bitmap-parcels-from-bitcoin-v4-retained-raw.json'),'utf8'));large.id=id+'-parcel';
+  await reveal(editor.locator('[data-recipe=import]'));await replaceDraft(page,()=>editor.locator('[data-recipe=import]').setInputFiles({name:'parcel.json',mimeType:'application/json',buffer:Buffer.from(D.write(large))}));await wait(async()=>D.read(await raw.inputValue()).id===large.id,'large graph import');await page.keyboard.press('Escape');
+  await reveal(editor.locator('[data-program-identity=name]'));await editor.locator('[data-program-identity=name]').fill('Parcel flow from Bitcoin bytes');await editor.locator('[data-program-identity=name]').press('Tab');assert((await raw.inputValue()).length>262144,'test exercises pretty JSON above request limit');
+  await editor.getByRole('button',{name:'Save draft',exact:true}).click();await wait(async()=>/Draft saved/.test(await editor.locator('[data-recipe=status]').textContent()),'large structured graph save');
+  await reveal(editor.getByRole('button',{name:'Share repeated inputs',exact:true,includeHidden:true}));await editor.getByRole('button',{name:'Share repeated inputs',exact:true}).click();
+  const shared=D.read(await raw.inputValue());assert(shared.flow.nodes.length<large.flow.nodes.length);assert.deepEqual(shared.ordered,large.ordered);
+  await page.keyboard.press('Escape');await page.locator('#timeline-recipe-tab').focus();await page.locator('#timeline-inspector').hover();await page.keyboard.press('Backquote');await page.waitForFunction(()=>document.querySelector('#index-timeline').dataset.maximizedPanel==='inspector');
+  for(const kind of ['ord-properties','ord-metadata']){
+    await reveal(editor.getByLabel('New flow type'));await editor.getByLabel('New flow type').selectOption(kind);await replaceDraft(page,()=>editor.getByRole('button',{name:'New flow',exact:true}).click());
+    await reveal(editor.locator('[data-program-identity=id]'));await editor.locator('[data-program-identity=id]').fill(id+'-'+kind);await editor.locator('[data-program-identity=id]').press('Tab');await page.keyboard.press('Escape');
+    const encoded=D.read(await raw.inputValue());assert.equal(encoded.source,'bitcoin.events');assert(encoded.flow.nodes.some(n=>n.function==='cbor_item'));
+    const sharedValue=encoded.flow.nodes.find(n=>['literal','variable','field'].includes(n.kind)&&encoded.flow.edges.filter(e=>e.from===n.id&&e.from_port==='value').length>1);
+    assert(sharedValue);await selectNode(sharedValue.id);assert.match(await program.locator('.flow-node-settings').innerText(),/Edits apply to every connection/);
+    const decoder=encoded.flow.nodes.find(n=>n.function===(kind==='ord-properties'?'bytes_brotli':'cbor_item'));
+    await selectNode(decoder.id);await program.getByRole('button',{name:'Inspect expression',exact:true}).click();await flow.getByRole('button',{name:'Fit',exact:true}).click();
+    await wait(async()=>await program.locator('svg.flow-wires:not(.flow-wire-focus) > path[data-to-port="'+decoder.id+'.arg:1"]').count()===1,'named port wire');
+    const inputPaths=await Promise.all([0,1].map(i=>program.locator('svg.flow-wires:not(.flow-wire-focus) > path[data-to-port="'+decoder.id+'.arg:'+i+'"]').getAttribute('d')));assert.notEqual(inputPaths[0].split(',').at(-1),inputPaths[1].split(',').at(-1),'named inputs must have distinct wire endpoints');
+    await program.getByLabel('General executable flow',{exact:true}).scrollIntoViewIfNeeded();await program.getByLabel('General executable flow',{exact:true}).screenshot({path:path.join(out,kind+'-decoder.png')});
+    await editor.getByRole('button',{name:'Validate draft',exact:true}).click();await wait(async()=>/Validated by/.test(await editor.locator('[data-recipe=status]').textContent()),kind+' validation');
+    await editor.getByRole('button',{name:'Save draft',exact:true}).click();await wait(async()=>/Draft saved/.test(await editor.locator('[data-recipe=status]').textContent()),kind+' save');
+  }
+  await reveal(editor.getByLabel('New flow type'));await editor.getByLabel('New flow type').selectOption('ord-inventory');await replaceDraft(page,()=>editor.getByRole('button',{name:'New flow',exact:true}).click());
+  await reveal(editor.locator('[data-program-identity=id]'));await editor.locator('[data-program-identity=id]').fill(id+'-inventory');await editor.locator('[data-program-identity=id]').press('Tab');
+  const inventory=D.read(await raw.inputValue());assert.equal(inventory.execution_profile,'gateway-ordered-streaming-v2');assert(inventory.flow.nodes.some(n=>n.op==='builder_begin'));
+  await editor.getByRole('button',{name:'Validate draft',exact:true}).click();await wait(async()=>/Validated by/.test(await editor.locator('[data-recipe=status]').textContent()),'streaming inventory validation');
+  await editor.getByRole('button',{name:'Save draft',exact:true}).click();await wait(async()=>/Draft saved/.test(await editor.locator('[data-recipe=status]').textContent()),'streaming inventory save');
+  // Every actual native family is admitted through independent graph derivation.
+  const cases=JSON.parse(fs.readFileSync(path.join(__dirname,'../recipes/flows/program-cases.json'),'utf8'));let validated=0;
+  for(const file of fs.readdirSync(path.join(__dirname,'../recipes/protocols')))cases.push({definition:JSON.parse(fs.readFileSync(path.join(__dirname,'../recipes/protocols',file),'utf8'))});
+  for(const c of cases){const d=c.definition;d.gateway.recipe.id='qa-program-family-'+validated;await api('/api/v1/index/recipes/validate',{recipe:d});validated++;}
+  assert.deepEqual(errors,[]);fs.writeFileSync(path.join(out,'result.json'),JSON.stringify({id,url:origin+'/indexes',source:'real mainnet block 1',editedIncrement:'2',run:run.run,output,validatedGraphFamilies:validated,pageErrors:errors},null,2));console.log(JSON.stringify({id,validated,output:output.rows,evidence:out}));
+ }catch(e){await page.screenshot({path:path.join(out,'failure.png')}).catch(()=>{});throw e;}finally{await browser.close();}}
+main().catch(e=>{console.error(e);process.exitCode=1;});

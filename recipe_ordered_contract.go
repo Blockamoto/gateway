@@ -10,6 +10,7 @@ const recipeOrderedDocumentProfile = "gateway-ordered-document-v1"
 const recipeOrderedSourceProfile = "gateway-ordered-raw-owned-source-v1"
 const recipeOrderedGenerationProfile = "gateway-custom-utxo-origin-v1"
 const recipeOrderedPublicEnabled = true
+const recipeOrderedStreamingProfile = "gateway-ordered-streaming-v2"
 
 // The first physical contract reuses authenticated Coin facts and native COW
 // state/undo. Its fixed table shapes are storage bindings, not an executor for
@@ -20,6 +21,9 @@ func compileOrderedRecipe(d recipeDefinition) (*recipeProgram, error) {
 	}
 	if d.History == "sparse" {
 		return compileOrderedSparseRecipe(d)
+	}
+	if d.Source == recipeBitcoinEventsSource {
+		return nil, recipeDiagnosticAt("RECIPE_BITCOIN_EVENTS_STORAGE", "/storage", "Bitcoin witness events use sparse rows or general typed tables")
 	}
 	if d.History != "ordered" {
 		return nil, recipeDiagnosticAt("RECIPE_ORDERED_HISTORY", "/history", "ordered source requires ordered history")
@@ -49,7 +53,7 @@ func compileOrderedRecipe(d recipeDefinition) (*recipeProgram, error) {
 	if tables["coins"] != "outpoint" || tables["counts"] != "txid" {
 		return nil, recipeDiagnosticAt("RECIPE_ORDERED_TABLES", "/tables", "the Coin contract declares coins/outpoint and counts/txid tables")
 	}
-	program, err := parseOrderedRecipeProgram(d.Ordered, true)
+	program, err := parseOrderedRecipeProgram(d.Ordered, true, d.ExecutionProfile)
 	if err != nil {
 		return nil, recipeDiagnosticAt("RECIPE_ORDERED_PROGRAM", "/ordered", err.Error())
 	}
@@ -152,6 +156,12 @@ func recipeOrderedProgramJSON(program recipeOrderedProgram) ([]byte, error) {
 			m := map[string]any{"op": step.Op}
 			if step.Name != "" {
 				m["name"] = step.Name
+			}
+			if step.Kind != "" {
+				m["kind"] = step.Kind
+			}
+			if step.As != "" {
+				m["as"] = step.As
 			}
 			if step.Table != "" {
 				m["table"] = step.Table

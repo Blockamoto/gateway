@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 )
 
@@ -79,7 +80,10 @@ func (s *recipeTableDependencySet) checkRegistryLocked(ctx context.Context) erro
 		}
 	}
 	if s.lookups != nil {
-		return s.lookups.checkHeadersLocked(ctx)
+		if err := s.lookups.checkHeadersLocked(ctx); err != nil {
+			return err
+		}
+		return s.lookups.checkParentAuthorities080(ctx)
 	}
 	return nil
 }
@@ -233,7 +237,13 @@ func recipeReadImportedFactWithBlobs(ctx context.Context, root, key string, ref 
 			return fact, err
 		}
 	}
-	if len(fact.Blobs) > 0 {
+	if fact.Lookup != nil && fact.Lookup.Source == recipeChainEvidenceSource {
+		// Chain facts require their binding receipt even when the raw extent
+		// set is empty (for example an anchor or unavailable observation).
+		if err := recipeCheckChainEvidenceBlobs(ctx, root, fact, verified); err != nil {
+			return fact, err
+		}
+	} else if len(fact.Blobs) > 0 {
 		if fact.Lookup == nil || fact.Lookup.Source != "bitcoin.inscription_parent" {
 			return fact, fmt.Errorf("unexpected owned source blobs")
 		}
@@ -283,14 +293,15 @@ func (s *recipeTableDependencySet) receipts() []recipeDependencyReceipt {
 // cumulative COW reference root survive parent collection and are archived with
 // the child's state. A complete-checkpoint absence is retained as missing.
 type recipeTablesImportState struct {
-	ctx     context.Context
-	root    string
-	own     *recipeTablesEdit
-	sources *recipeTableDependencySet
-	facts   *ordinalTree
-	cache   map[string]recipeOrderedValue
-	sizes   map[string]int
-	closed  bool
+	ctx            context.Context
+	root           string
+	own            *recipeTablesEdit
+	sources        *recipeTableDependencySet
+	facts          *ordinalTree
+	cache          map[string]recipeOrderedValue
+	parentFacts080 map[string]recipeImportedFact
+	sizes          map[string]int
+	closed         bool
 }
 
 func newRecipeTablesImportState(ctx context.Context, root, importRoot string, own *recipeTablesEdit, sources *recipeTableDependencySet) *recipeTablesImportState {
@@ -328,6 +339,20 @@ func (s *recipeTablesImportState) ReadOrdered(ctx context.Context, key recipeSta
 	expected := fact
 	physical := recipeImportedFactKey(fact)
 	if value, ok := s.cache[physical]; ok {
+		if fact.Lookup != nil && recipeInscriptionParentLookupVersion(fact.Lookup) == 4 {
+			owned, have := s.parentFacts080[physical]
+			if !have || indexDigest(owned.Value) != indexDigest(value) {
+				return recipeOrderedValue{}, fmt.Errorf("cached v4 relationship authority unavailable")
+			}
+			if err := recipeCheckParentPointReplay080(ctx, s.root, s.sources.lookups, owned); err != nil {
+				return recipeOrderedValue{}, err
+			}
+		}
+		if fact.Lookup != nil && fact.Lookup.Source == recipeChainEvidenceSource && strings.HasPrefix(key.Key, "anchor/") {
+			if err := s.sources.lookups.recheckChainEvidenceAnchor(ctx, *fact.Lookup, key.Key); err != nil {
+				return recipeOrderedValue{}, err
+			}
+		}
 		if err := s.own.spend(s.sizes[physical]); err != nil {
 			return recipeOrderedValue{}, err
 		}
@@ -347,6 +372,11 @@ func (s *recipeTablesImportState) ReadOrdered(ctx context.Context, key recipeSta
 			return recipeOrderedValue{}, err
 		}
 		if fact.Lookup != nil {
+			if fact.Lookup.Source == recipeChainEvidenceSource && strings.HasPrefix(key.Key, "anchor/") {
+				if err = s.sources.lookups.recheckChainEvidenceAnchor(ctx, *fact.Lookup, key.Key); err != nil {
+					return recipeOrderedValue{}, err
+				}
+			}
 			if err = s.sources.lookups.adoptEvidence(ctx, fact); err != nil {
 				return recipeOrderedValue{}, err
 			}
@@ -385,6 +415,25 @@ func (s *recipeTablesImportState) ReadOrdered(ctx context.Context, key recipeSta
 				fact.Blobs = append(fact.Blobs, input.Ref)
 			}
 		}
+		if source == nil && fact.Lookup.Source == recipeChainEvidenceSource {
+			result, have := s.sources.lookups.chainFacts[recipeParentPointCacheKey(*fact.Lookup, key.Key)]
+			if !have || indexDigest(result.Value) != indexDigest(fact.Value) {
+				return recipeOrderedValue{}, fmt.Errorf("chain source evidence unavailable or changed")
+			}
+			fact.Evidence = append([]recipeTablePointEvidence(nil), result.Evidence...)
+			for _, input := range result.Blobs {
+				if err = recipeOwnSourceBlob(ctx, s.root, input); err != nil {
+					return recipeOrderedValue{}, err
+				}
+				fact.Blobs = append(fact.Blobs, input.Ref)
+			}
+			if err = recipeCheckChainEvidenceFact(fact); err != nil {
+				return recipeOrderedValue{}, err
+			}
+			if err = s.sources.lookups.adoptEvidence(ctx, fact); err != nil {
+				return recipeOrderedValue{}, err
+			}
+		}
 		fact.Checksum = recipeImportedFactDigest(fact)
 		raw, e := json.Marshal(fact)
 		if e != nil {
@@ -410,6 +459,15 @@ func (s *recipeTablesImportState) ReadOrdered(ctx context.Context, key recipeSta
 	lookupMatches := fact.Lookup == nil && expected.Lookup == nil || fact.Lookup != nil && expected.Lookup != nil && *fact.Lookup == *expected.Lookup
 	if fact.Binding != expected.Binding || fact.Snapshot != expected.Snapshot || fact.Key != key.Key || !lookupMatches {
 		return recipeOrderedValue{}, fmt.Errorf("imported point identity differs")
+	}
+	if fact.Lookup != nil && recipeInscriptionParentLookupVersion(fact.Lookup) == 4 {
+		if err := recipeCheckParentPointReplay080(ctx, s.root, s.sources.lookups, fact); err != nil {
+			return recipeOrderedValue{}, err
+		}
+		if s.parentFacts080 == nil {
+			s.parentFacts080 = map[string]recipeImportedFact{}
+		}
+		s.parentFacts080[physical] = fact
 	}
 	if err := s.own.spend(int(ref.Bytes) + 128 + len(key.Key)); err != nil {
 		return recipeOrderedValue{}, err

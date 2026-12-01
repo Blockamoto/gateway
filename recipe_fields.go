@@ -29,6 +29,9 @@ func recipeSourceFields(source string) []recipeFieldCapability {
 	if source == recipeUTXOProjectionSource {
 		return recipeUTXOProjectionFields()
 	}
+	if source == recipeBitcoinEventsSource {
+		return recipeBitcoinEventsFields()
+	}
 	if source == "bitcoin.ordered" {
 		return recipeOrderedSourceFields()
 	}

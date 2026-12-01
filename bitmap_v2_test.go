@@ -106,12 +106,11 @@ func TestBitmapV2OriginPublishedRulesBlocatorsAndLegacyIsolation(t *testing.T) {
 func TestBitmapV2ArmedResolvedBlocksRequireExactNextAndRefreshAdapter(t *testing.T) {
 	ctx := context.Background()
 	a := runTestApp(t)
-	b0 := bitmapDevelopmentFixtureBlock(bitmapDevelopmentStart, "", "0.bitmap")
-	installRunProtocolHeader(t, a, &b0)
-	b1 := bitmapDevelopmentFixtureBlock(b0.Height+1, b0.Hash)
-	installRunProtocolHeader(t, a, &b1)
-	b2 := bitmapDevelopmentFixtureBlock(b1.Height+1, b1.Hash)
-	installRunProtocolHeader(t, a, &b2)
+	// These owned empty blocks isolate incidental scheduling at explicitly
+	// local protocol-height slots. Nonempty claim rules have separate vectors.
+	b0 := parcelOwnedProtocolSlot080(t, a, bitmapDevelopmentStart, 0)
+	b1 := parcelOwnedProtocolSlot080(t, a, b0.Height+1, 1)
+	b2 := parcelOwnedProtocolSlot080(t, a, b1.Height+1, 2)
 	if err := a.ingestArmedBitmapBlock(ctx, b0, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -147,15 +146,14 @@ func TestBitmapV2ArmedResolvedBlocksRequireExactNextAndRefreshAdapter(t *testing
 		}
 	}
 	head, err := readBitmapDevelopmentHead(ctx, a.dataDir, bitmapCanonicalDistrictID)
-	if err != nil || head.Height != b2.Height || head.WinnerCount != 1 || head.LastBlock.WinnerBlocators == nil {
+	if err != nil || head == nil || head.Height != b2.Height || head.WinnerCount != 0 || head.CandidateCount != 0 || !head.LastBlock.CompleteScope || !head.LastBlock.BlockEvaluated || head.LastBlock.WinnerBlocators == nil {
 		t.Fatal(head, err)
 	}
 	before := head.Commitment
 	if _, err = a.prepareIndexRun(indexRunRequest{Consumers: []indexRunSelection{{Index: bitmapCanonicalDistrictID, Armed: false}}}); err != nil {
 		t.Fatal(err)
 	}
-	b3 := bitmapDevelopmentFixtureBlock(b2.Height+1, b2.Hash, "3.bitmap")
-	installRunProtocolHeader(t, a, &b3)
+	b3 := parcelOwnedProtocolSlot080(t, a, b2.Height+1, 3)
 	if err = a.ingestArmedBitmapBlock(ctx, b3, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -167,8 +165,7 @@ func TestBitmapV2ArmedResolvedBlocksRequireExactNextAndRefreshAdapter(t *testing
 
 func TestBitmapV2ResolvedAdmissionBlocksPrefixAndRechecksPublication(t *testing.T) {
 	a := runTestApp(t)
-	block := bitmapDevelopmentFixtureBlock(bitmapDevelopmentStart, "", "0.bitmap")
-	installRunProtocolHeader(t, a, &block)
+	block := parcelOwnedProtocolSlot080(t, a, bitmapDevelopmentStart, 0)
 	request := indexRunRequest{Consumers: []indexRunSelection{{Index: bitmapCanonicalDistrictID, Armed: true}}}
 	if _, err := a.prepareIndexRun(request); err != nil {
 		t.Fatal(err)
@@ -223,7 +220,14 @@ func TestBitmapV2ParentReceiptUsesBlocatorsAndCheckedContext(t *testing.T) {
 	parentTx := utxoFixtureSpend(986002, []inputView{{N: 0, PrevTxID: cb.TxID, Witness: ordWitness050(inscriptionTestScript([]byte{1}, []byte("text/plain"), nil, []byte("0.bitmap")))}}, 10)
 	b2 := utxoFixtureBlock(2, b1.Hash, utxoFixtureCoinbase(986003, subsidyAtHeight(2)), parentTx)
 	for _, b := range []blockView{b0, b1, b2} {
-		if err = s.appendBlock(b, 0, "pruned"); err != nil {
+		// This frozen v2 receipt fixture uses synthetic transaction IDs and
+		// decoded witness fields. Supply its compatibility inventory explicitly;
+		// it does not acquire current parser-owned raw-source authority.
+		inventory, e := extractInscriptionOccurrences(b)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if err = s.appendPreparedBlock(b, 0, "pruned", &inventory); err != nil {
 			t.Fatal(err)
 		}
 	}

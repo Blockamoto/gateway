@@ -1,5 +1,4 @@
-{
-  "format": "gateway-recipe",
+{"gateway":{"recipe":{
   "version": 1,
   "id": "output-destinations",
   "name": "Output destinations",
@@ -40,4 +39,4 @@
       }]
     }]
   }
-}
+}}}

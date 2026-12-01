@@ -9,6 +9,9 @@ import (
 // Validate every owned extent before maintenance can remove anything. The
 // receipt binds exact blocks and any local no-spend attestation to the value.
 func recipeCheckParentPointBlobs(ctx context.Context, root string, f recipeImportedFact, verified map[string]int64) error {
+	if recipeInscriptionParentLookupVersion(f.Lookup) == 4 {
+		return recipeCheckParentPointBlobs080(ctx, root, f, verified)
+	}
 	var proof bitmapParentProof
 	if json.Unmarshal(f.Value.Object["proof"].Bytes, &proof) != nil {
 		return fmt.Errorf("invalid owned relationship proof")

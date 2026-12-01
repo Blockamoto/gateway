@@ -123,7 +123,7 @@ func TestRecipeParcelClaimGrammarNativePhysicalAndPendingParity(t *testing.T) {
 				if err := district.Apply(ctx, tc.block, nil); err != nil {
 					t.Fatal(err)
 				}
-				parcel := bitmapTestConsumer(t, root, bitmapReplayParcelID)
+				parcel := bitmapTestConsumer(t, root, bitmapReplayParcelLegacyID)
 				parcel.SetBlockSource(func(_ context.Context, height int64) (blockView, error) {
 					if height == tc.block.Height {
 						return tc.block, nil

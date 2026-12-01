@@ -1,0 +1,142 @@
+{"gateway":{"recipe":{
+  "version": 1,
+  "id": "flow-both",
+  "name": "Flow both",
+  "source": "bitcoin.ordered",
+  "origin": 1,
+  "history": "sparse",
+  "dependencies": [],
+  "tables": [
+    {
+      "name": "outputs",
+      "key": "ref"
+    }
+  ],
+  "storage": "rows.json.v1",
+  "ordered": {
+    "steps": [
+      {
+        "op": "for_events",
+        "body": [
+          {
+            "op": "if",
+            "expr": {
+              "call": "eq",
+              "args": [
+                {
+                  "field": "kind"
+                },
+                {
+                  "literal": {
+                    "kind": "text",
+                    "text": "output"
+                  }
+                }
+              ]
+            },
+            "body": [
+              {
+                "op": "emit",
+                "table": "outputs",
+                "key": {
+                  "call": "output_ref",
+                  "args": [
+                    {
+                      "field": "height"
+                    },
+                    {
+                      "field": "tx_index"
+                    },
+                    {
+                      "field": "vout"
+                    }
+                  ]
+                },
+                "expr": {
+                  "object": {
+                    "ref": {
+                      "call": "output_ref",
+                      "args": [
+                        {
+                          "field": "height"
+                        },
+                        {
+                          "field": "tx_index"
+                        },
+                        {
+                          "field": "vout"
+                        }
+                      ]
+                    },
+                    "block_hash": {
+                      "field": "block"
+                    },
+                    "value_sats": {
+                      "field": "value"
+                    },
+                    "script": {
+                      "field": "script"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "flow": {
+    "version": 1,
+    "nodes": [
+      {
+        "id": "source",
+        "kind": "source",
+        "source": "bitcoin.ordered",
+        "x": 35,
+        "y": 75
+      },
+      {
+        "id": "outputs",
+        "kind": "outputs",
+        "x": 295,
+        "y": 75
+      },
+      {
+        "id": "fields",
+        "kind": "project",
+        "fields": [
+          "ref",
+          "block_hash",
+          "value_sats",
+          "script"
+        ],
+        "x": 555,
+        "y": 75
+      },
+      {
+        "id": "retain",
+        "kind": "retain",
+        "table": "outputs",
+        "key": "ref",
+        "enabled": true,
+        "x": 815,
+        "y": 75
+      }
+    ],
+    "edges": [
+      {
+        "from": "source",
+        "to": "outputs"
+      },
+      {
+        "from": "outputs",
+        "to": "fields"
+      },
+      {
+        "from": "fields",
+        "to": "retain"
+      }
+    ]
+  }
+}}}

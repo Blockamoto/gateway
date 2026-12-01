@@ -57,7 +57,7 @@ func TestRecipeOutputFactPhysicalParityAndSavedComposition(t *testing.T) {
 		// sparse executor; it does not dispatch a native retained-layer writer.
 		a := runTestApp(t)
 		_ = recipeCoordinatorSource(t)
-		raw, _ := json.Marshal(programs[i].definition)
+		raw, _ := recipeMarshalDocument(programs[i].definition)
 		v := registryView(t, indexInterfaceCall(indexInterfaceHandler(a), "POST", "/api/v1/index/recipes", registryPayload(string(raw), "")))
 		if !v.Runnable {
 			t.Fatal("retained layer copy is not runnable")
@@ -91,7 +91,7 @@ func TestRecipeOutputFactPublicFiniteLayers(t *testing.T) {
 	views := []recipeRegistryView{}
 	choices := []indexRunSelection{{Index: "txo-spender", Armed: true, indexRunOptions: indexRunOptions{RetainOutputValues: boolPointer(true), RetainOutputScripts: boolPointer(true)}}}
 	for _, p := range programs {
-		raw, _ := json.Marshal(p.definition)
+		raw, _ := recipeMarshalDocument(p.definition)
 		v := registryView(t, indexInterfaceCall(indexInterfaceHandler(a), "POST", "/api/v1/index/recipes", registryPayload(string(raw), "")))
 		views = append(views, v)
 		choices = append(choices, indexRunSelection{Index: v.Recipe.ID, Armed: true})

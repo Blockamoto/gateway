@@ -352,7 +352,10 @@ func TestBitmapTargetCoveragePendingMissingHeadSnapshotAndReorgStayUnknown(t *te
 	// The new replay index has its own validated checkpoint. The older saved
 	// pending candidate is not copied into it or shown as a selected claim.
 	replay := bitmapTestConsumer(t, a.dataDir, bitmapReplayParcelID)
-	if err := replay.Apply(ctx, b0, nil); err != nil {
+	// This is a saved-state/query fixture over synthetic identities. Build
+	// the exact current row codec from explicit controlled event proposals;
+	// do not present decoded-only blocks to public owned-raw execution.
+	if err := applyNativeParcelControlledEvents(t, replay, ctx, b0); err != nil {
 		t.Fatal("empty replay checkpoint", err)
 	}
 	v, err = a.bitmapTargetCoverageContext(ctx, bitmapTargetCoverageQuery{Axis: "transactions", District: &district, From: 0, To: 2, Pixels: 3})
@@ -442,7 +445,11 @@ func TestBitmapTargetCoverageParcelTransactionAxisFromRealApply(t *testing.T) {
 	coinbase := utxoFixtureCoinbase(998401, 10, subsidyAtHeight(1)-10)
 	b1 := utxoFixtureBlock(1, b0.Hash, coinbase)
 	for _, block := range []blockView{b0, b1} {
-		if err = sat.appendBlock(block, 0, "pruned"); err != nil {
+		inventory, e := extractInscriptionOccurrences(block)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if err = sat.appendPreparedBlock(block, 0, "pruned", &inventory); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -470,8 +477,14 @@ func TestBitmapTargetCoverageParcelTransactionAxisFromRealApply(t *testing.T) {
 	parentTx := utxoFixtureSpend(998402, []inputView{{N: 0, PrevTxID: coinbase.TxID, Witness: ordWitness050(parentScript)}}, 10)
 	parentBlock := utxoFixtureBlock(bitmapDevelopmentStart, seed.Checkpoint.BlockHash, utxoFixtureCoinbase(998403, subsidyAtHeight(bitmapDevelopmentStart)), parentTx)
 	installRunProtocolHeader(t, a, &parentBlock)
-	if err = sat.appendBlock(parentBlock, 0, "pruned"); err != nil {
-		t.Fatal("derive real parent Sat context", err)
+	// The saved v2 proof uses an explicit frozen inventory on synthetic Sat
+	// history. Current owned-raw source admission is not part of this fixture.
+	inventory, err := extractInscriptionOccurrences(parentBlock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = sat.appendPreparedBlock(parentBlock, 0, "pruned", &inventory); err != nil {
+		t.Fatal("derive frozen parent Sat context", err)
 	}
 	district := bitmapTestConsumer(t, a.dataDir, bitmapCanonicalDistrictID)
 	parcel := bitmapTestConsumer(t, a.dataDir, bitmapCanonicalParcelID)
@@ -525,7 +538,7 @@ func TestBitmapTargetCoverageParcelTransactionAxisFromRealApply(t *testing.T) {
 	if err != nil || resolved != position {
 		t.Fatal("legacy Parcel target transaction differs from reveal block", resolved, err)
 	}
-	// Public transaction-axis queries use only validated replay-v3 identities.
+	// Public transaction-axis queries use the current validated replay identity.
 	// The retained older winner must not appear as a newly validated Parcel.
 	v, err := a.bitmapTargetCoverageContext(ctx, q)
 	winners, unknown := bitmapTargetSum(v)

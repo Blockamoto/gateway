@@ -58,6 +58,22 @@ func browseOriginFixture073(t *testing.T, count int) (*app, [][]byte, []string) 
 	a.status.HeaderCount = a.status.HeaderHeight + 1
 	return a, raws, hashes
 }
+
+// These two saved-sparse receipt tests isolate consent, deduplication and
+// selected-head publication using the frozen decoded fixture. Supply that
+// inventory at the private prepared boundary; this does not exercise or bypass
+// the current raw-source admission contract in production.
+func indexBrowsedFrozenFixture073(t *testing.T, a *app, block blockView) []indexBrowseResult {
+	t.Helper()
+	inventory, err := extractInscriptionOccurrences(block)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared := &indexRunPrepared{block: block, extraction: &inventory, extractionAttempted: true, refs: map[string]map[string]outputFactRef{}, prevouts: map[string]utxoCoin{}}
+	ctx := context.WithValue(context.Background(), indexRunPreparedKey{}, prepared)
+	return a.indexBrowsedBlock(ctx, block, &inventory)
+}
+
 func Test073BrowseOptInIndependentSparseAndRestart(t *testing.T) {
 	a, _, hashes := browseOriginFixture073(t, 7)
 	b2, b5 := browseBlock073(t, firstMainnetInscriptionHeight+2, hashes[2]), browseBlock073(t, firstMainnetInscriptionHeight+5, hashes[5])
@@ -86,8 +102,8 @@ func Test073BrowseOptInIndependentSparseAndRestart(t *testing.T) {
 		t.Fatal("TX preference enabled inscriptions", available, err)
 	}
 	setBrowse073(t, a, "inscriptions", true)
-	assertResults(a.indexBrowsedBlock(context.Background(), b2, nil), map[string]string{"tx-locator": "already_indexed", "inscriptions": "indexed"})
-	assertResults(a.indexBrowsedBlock(context.Background(), b5, nil), map[string]string{"tx-locator": "indexed", "inscriptions": "indexed"})
+	assertResults(indexBrowsedFrozenFixture073(t, a, b2), map[string]string{"tx-locator": "already_indexed", "inscriptions": "indexed"})
+	assertResults(indexBrowsedFrozenFixture073(t, a, b5), map[string]string{"tx-locator": "indexed", "inscriptions": "indexed"})
 	for _, id := range []string{"inscriptions", "tx-locator"} {
 		s, err := indexStoreHead(a.dataDir, id)
 		if err != nil || s.checkpoint != nil {
@@ -116,7 +132,7 @@ func Test073BrowseOptInIndependentSparseAndRestart(t *testing.T) {
 	}
 	setBrowse073(t, a, "tx-locator", false)
 	b3 := browseBlock073(t, firstMainnetInscriptionHeight+3, hashes[3])
-	got := a.indexBrowsedBlock(context.Background(), b3, nil)
+	got := indexBrowsedFrozenFixture073(t, a, b3)
 	if len(got) != 1 || got[0].Index != "inscriptions" {
 		t.Fatal("independent off ignored", got)
 	}
@@ -144,8 +160,8 @@ func Test073BrowseConcurrentDedupReorgAndTampering(t *testing.T) {
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
-			for _, r := range a.indexBrowsedBlock(context.Background(), b, nil) {
-				if r.State == "error" {
+			for _, r := range indexBrowsedFrozenFixture073(t, a, b) {
+				if r.Error != "" || r.State != "indexed" && r.State != "already_indexed" {
 					t.Errorf("concurrent browse: %s", r.Error)
 				}
 			}
@@ -396,12 +412,11 @@ func Test073TransactionBuildResumeAndRetroactiveInscriptionLocators(t *testing.T
 	if err != nil || s.checkpoint.Commitment != commit {
 		t.Fatal("completed transaction resume rewrote history", s, err)
 	}
-	// The inscription stage uses a synthetic selected empty block at its
-	// protocol origin; the earlier transaction-locator stage remains genesis.
+	// The public inscription worker uses owned empty Bitcoin bytes in a local
+	// protocol-origin slot; this is not a mainnet claim at the assigned height.
+	// The earlier transaction-locator stage remains at genuine genesis.
 	height := firstMainnetInscriptionHeight
-	block := inscriptionTestBlock()
-	block.Height = height
-	installRunProtocolHeader(t, a, &block)
+	block := parcelOwnedProtocolSlot080(t, a, height, 0)
 	a.blockBaseAcquire = func(ctx context.Context, target blockTarget, _ appSettings) (blockView, error) {
 		if target.Height != block.Height || target.HashDisplay != block.Hash {
 			return blockView{}, fmt.Errorf("unexpected fixture block")

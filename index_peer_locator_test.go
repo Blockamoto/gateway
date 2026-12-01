@@ -77,7 +77,7 @@ func Test073SparseRelatedPublicationHasExactActualPositionAndPrivateSource(t *te
 		t.Fatal(err)
 	}
 	source.head.Mode = "lean"
-	if err = source.appendBlock(block, height, "ephemeral"); err != nil {
+	if err = indexPeerAppendFrozenFixture(source, block, height); err != nil {
 		t.Fatal(err)
 	}
 	b, err := source.readBatch(source.checkpoint.Commitment)

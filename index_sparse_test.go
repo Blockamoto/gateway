@@ -39,7 +39,13 @@ func positionalInscriptionFixture(t *testing.T, root, mode string, height int64,
 		t.Fatal("implicit numbering/input-history work")
 		return nil, nil
 	}
-	if err = s.appendBlock(b, height, "ephemeral"); err != nil {
+	// This fixture tests saved positional/ID codecs using deliberately
+	// synthetic decoded transactions, not current raw-source admission.
+	inventory, err := extractInscriptionOccurrences(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.appendPreparedBlock(b, height, "ephemeral", &inventory); err != nil {
 		t.Fatal(err)
 	}
 	batch, err := s.readBatch(s.head.Commitment)
@@ -403,9 +409,9 @@ func Test073InscriptionLocatorStageChoiceIsolation(t *testing.T) {
 func Test073InscriptionLeanBuildPersistsExplicitOffAndKnownEmptyQuery(t *testing.T) {
 	a := prepareLiveTestApp063(t)
 	zero := firstMainnetInscriptionHeight
-	block := inscriptionTestBlock()
-	block.Height = zero
-	installRunProtocolHeader(t, a, &block)
+	// Exercise the current producer with owned empty Bitcoin bytes in a local
+	// eligible scheduler slot; this is not a claim about mainnet at this height.
+	block := parcelOwnedProtocolSlot080(t, a, zero, 0)
 	a.blockBaseAcquire = func(ctx context.Context, target blockTarget, _ appSettings) (blockView, error) {
 		if target.Height != block.Height || target.HashDisplay != block.Hash {
 			return blockView{}, fmt.Errorf("unexpected fixture block")

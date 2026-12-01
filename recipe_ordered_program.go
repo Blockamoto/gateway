@@ -20,15 +20,23 @@ const recipeOrderedMaxWork = 1000000
 const recipeOrderedMaxDepth = 32
 const recipeOrderedMaxRange = 4096
 
+// A bounded control tree can compose protocol stages without expanding a
+// single sequential scope. Per-scope, depth, definition and event-work limits
+// remain separate; the legacy scalar instruction limit is unchanged.
+const recipeOrderedMaxInstructions = 1024
+
 type recipeOrderedValue struct {
-	Kind   string                        `json:"kind"`
-	Text   string                        `json:"text,omitempty"`
-	Uint   uint64                        `json:"-"`
-	Bool   bool                          `json:"bool,omitempty"`
-	Bytes  []byte                        `json:"bytes,omitempty"`
-	Object map[string]recipeOrderedValue `json:"object,omitempty"`
-	Ranges recipeOrderedRanges           `json:"ranges,omitempty"`
-	List   []recipeOrderedValue          `json:"list,omitempty"`
+	Kind string `json:"kind"`
+	Text string `json:"text,omitempty"`
+	Uint uint64 `json:"-"`
+	Bool bool   `json:"bool,omitempty"`
+	// A machine-local provenance stamp occupies existing alignment padding.
+	// It is never serialized and cannot identify values from another machine.
+	streamSeal uint32
+	Bytes      []byte                        `json:"bytes,omitempty"`
+	Object     map[string]recipeOrderedValue `json:"object,omitempty"`
+	Ranges     recipeOrderedRanges           `json:"ranges,omitempty"`
+	List       []recipeOrderedValue          `json:"list,omitempty"`
 }
 
 // Decimal strings preserve integers through JavaScript and other JSON clients.
@@ -101,22 +109,32 @@ type recipeOrderedExpr struct {
 }
 type recipeOrderedInstruction struct {
 	Op, Name, Table string
+	Kind            string `json:",omitempty"`
+	As              string `json:",omitempty"`
 	Expr, Key       recipeOrderedExpr
 	Body, Else      []recipeOrderedInstruction
 }
-type recipeOrderedProgram struct{ Steps []recipeOrderedInstruction }
+type recipeOrderedProgram struct {
+	Steps            []recipeOrderedInstruction
+	ExecutionProfile string `json:",omitempty"`
+}
 type recipeOrderedMachine struct {
-	ctx            context.Context
-	state          *recipeStateTxn
-	orderedState   recipeOrderedState
-	events         []map[string]recipeOrderedValue
-	event          map[string]recipeOrderedValue
-	vars           map[string]recipeOrderedValue
-	work           int
-	source         func(func(map[string]recipeOrderedValue) error) error
-	emit           func(string, string, recipeOrderedValue) error
-	streaming      bool
-	unboundedEmits bool
+	ctx                 context.Context
+	state               *recipeStateTxn
+	orderedState        recipeOrderedState
+	events              []map[string]recipeOrderedValue
+	event               map[string]recipeOrderedValue
+	vars                map[string]recipeOrderedValue
+	work                int
+	maxWork             int  // Optional host cap; zero preserves the installed profile limit.
+	remainingWork       *int // Optional shared host ledger, including across blocks/events.
+	remainingValueBytes *int // Optional cumulative intermediate-value admission ledger.
+	source              func(func(map[string]recipeOrderedValue) error) error
+	emit                func(string, string, recipeOrderedValue) error
+	streaming           bool
+	unboundedEmits      bool
+	executionProfile    string
+	streamState         *recipeStreamingState
 }
 
 func rovText(v string) recipeOrderedValue { return recipeOrderedValue{Kind: "text", Text: v} }
@@ -135,9 +153,22 @@ func (m *recipeOrderedMachine) tick(depth int) error {
 	if err := m.ctx.Err(); err != nil {
 		return err
 	}
+	if err := m.chargeHostWork(1); err != nil {
+		return err
+	}
 	m.work++
-	if depth > recipeOrderedMaxDepth || m.work > recipeOrderedMaxWork {
+	if depth > recipeOrderedMaxDepth || m.work > m.workLimit() {
 		return errRecipeStateBudget
+	}
+	return nil
+}
+
+func (m *recipeOrderedMachine) chargeHostWork(n int) error {
+	if m.remainingWork != nil {
+		if n < 0 || n > *m.remainingWork {
+			return errRecipeStateBudget
+		}
+		*m.remainingWork -= n
 	}
 	return nil
 }
@@ -146,6 +177,18 @@ func recipeOrderedCheck(v recipeOrderedValue, depth int) error {
 	return recipeOrderedCheckWork(v, depth, &remaining)
 }
 func recipeOrderedCheckWork(v recipeOrderedValue, depth int, remaining *int) error {
+	return recipeOrderedCheckVisit(v, depth, remaining, nil)
+}
+
+// A nil visitor preserves the existing native value-validation contract. New
+// collection primitives supply a visitor to charge recursive validation work
+// against their event budget and to observe cancellation during traversal.
+func recipeOrderedCheckVisit(v recipeOrderedValue, depth int, remaining *int, visit func(recipeOrderedValue) error) error {
+	if visit != nil {
+		if err := visit(v); err != nil {
+			return err
+		}
+	}
 	*remaining--
 	if *remaining < 0 {
 		return errRecipeStateBudget
@@ -165,7 +208,7 @@ func recipeOrderedCheckWork(v recipeOrderedValue, depth int, remaining *int) err
 			return fmt.Errorf("invalid ordered list")
 		}
 		for _, item := range v.List {
-			if err := recipeOrderedCheckWork(item, depth+1, remaining); err != nil {
+			if err := recipeOrderedCheckVisit(item, depth+1, remaining, visit); err != nil {
 				return err
 			}
 		}
@@ -181,10 +224,15 @@ func recipeOrderedCheckWork(v recipeOrderedValue, depth int, remaining *int) err
 			return fmt.Errorf("invalid ordered object")
 		}
 		for name, x := range v.Object {
+			if visit != nil {
+				if err := visit(rovText(name)); err != nil {
+					return err
+				}
+			}
 			if !utf8.ValidString(name) {
 				return fmt.Errorf("invalid ordered field name")
 			}
-			if err := recipeOrderedCheckWork(x, depth+1, remaining); err != nil {
+			if err := recipeOrderedCheckVisit(x, depth+1, remaining, visit); err != nil {
 				return err
 			}
 		}
@@ -196,6 +244,11 @@ func recipeOrderedCheckWork(v recipeOrderedValue, depth int, remaining *int) err
 		// expansion and cannot be limited by the expression-node budget.
 		supply := theoreticalSatSupply()
 		for _, r := range v.Ranges {
+			if visit != nil {
+				if err := visit(rovUint(0)); err != nil {
+					return err
+				}
+			}
 			if r.Start >= r.End || r.End > supply {
 				return fmt.Errorf("invalid ordered sat interval")
 			}
@@ -205,7 +258,18 @@ func recipeOrderedCheckWork(v recipeOrderedValue, depth int, remaining *int) err
 	}
 	return nil
 }
-func (m *recipeOrderedMachine) eval(e recipeOrderedExpr, depth int) (recipeOrderedValue, error) {
+func (m *recipeOrderedMachine) eval(e recipeOrderedExpr, depth int) (outValue recipeOrderedValue, outErr error) {
+	if m.remainingValueBytes != nil {
+		defer func() {
+			if outErr == nil {
+				if err := m.ctx.Err(); err != nil {
+					outErr = err
+					return
+				}
+				outErr = recipeResumeValueBudget(outValue, 0, m.remainingValueBytes)
+			}
+		}()
+	}
 	if err := m.tick(depth); err != nil {
 		return recipeOrderedValue{}, err
 	}
@@ -230,7 +294,7 @@ func (m *recipeOrderedMachine) eval(e recipeOrderedExpr, depth int) (recipeOrder
 	}
 	if e.Literal != nil {
 		v := *e.Literal
-		if err := recipeOrderedCheck(v, depth); err != nil {
+		if err := m.valueCheck(v, depth); err != nil {
 			return recipeOrderedValue{}, err
 		}
 		return v, nil
@@ -281,10 +345,18 @@ func (m *recipeOrderedMachine) eval(e recipeOrderedExpr, depth int) (recipeOrder
 	fail := func() (recipeOrderedValue, error) {
 		return recipeOrderedValue{}, fmt.Errorf("invalid arguments to ordered function %s", e.Call)
 	}
+	if m.streamingV2() {
+		if err := m.streamLegacyCallWork(e.Call, args); err != nil {
+			return recipeOrderedValue{}, err
+		}
+	}
 	if value, handled, err := m.rangeCall(e.Call, args); handled {
 		return value, err
 	}
 	if value, handled, err := m.listCall(e.Call, args); handled {
+		return value, err
+	}
+	if value, handled, err := m.protocolCall(e.Call, args); handled {
 		return value, err
 	}
 	switch e.Call {
@@ -397,12 +469,34 @@ func (m *recipeOrderedMachine) eval(e recipeOrderedExpr, depth int) (recipeOrder
 	}
 	return fail()
 }
-func (m *recipeOrderedMachine) exec(steps []recipeOrderedInstruction, depth int) error {
-	for _, s := range steps {
+func (m *recipeOrderedMachine) exec(steps []recipeOrderedInstruction, depth int) (err error) {
+	if depth == 0 && m.streamingV2() {
+		defer func() {
+			if err == nil {
+				err = m.streamBoundary()
+			}
+			if m.streamState != nil {
+				m.streamState.builders = map[string]*recipeStreamBuilder{}
+			}
+		}()
+	}
+	for i := range steps {
+		// Instructions are immutable during execution. Keep the streaming
+		// callback's reference on the admitted program rather than making the
+		// large range-variable copy escape for every executed instruction.
+		s := &steps[i]
 		if err := m.tick(depth); err != nil {
 			return err
 		}
 		switch s.Op {
+		case "builder_begin", "builder_add", "builder_freeze", "builder_drop":
+			if err := m.execBuilder(s, depth); err != nil {
+				return err
+			}
+		case "for_script_tokens":
+			if err := m.execScriptTokens(s, depth); err != nil {
+				return err
+			}
 		case "for_events":
 			prior := m.event
 			if m.source != nil {
@@ -411,14 +505,22 @@ func (m *recipeOrderedMachine) exec(steps []recipeOrderedInstruction, depth int)
 				}
 				m.streaming = true
 				err := m.source(func(event map[string]recipeOrderedValue) error {
-					// A complete block is not limited to a fixed event count. Each
-					// event retains bounded expression work and cancellation checks.
-					m.work = 0
+					// The old profile bounds work per event. The explicit v2
+					// profile retains its cumulative complete-unit work ledger.
+					if !m.streamingV2() {
+						m.work = 0
+					}
 					m.event = event
 					if err := m.tick(depth + 1); err != nil {
 						return err
 					}
-					return m.exec(s.Body, depth+1)
+					if err := m.exec(s.Body, depth+1); err != nil {
+						return err
+					}
+					if m.streamingV2() {
+						return m.streamBoundary()
+					}
+					return nil
 				})
 				m.streaming = false
 				m.event = prior
@@ -434,6 +536,11 @@ func (m *recipeOrderedMachine) exec(steps []recipeOrderedInstruction, depth int)
 				m.event = event
 				if err := m.exec(s.Body, depth+1); err != nil {
 					return err
+				}
+				if m.streamingV2() {
+					if err := m.streamBoundary(); err != nil {
+						return err
+					}
 				}
 			}
 			m.event = prior
@@ -457,6 +564,32 @@ func (m *recipeOrderedMachine) exec(steps []recipeOrderedInstruction, depth int)
 					return err
 				}
 				m.vars[s.Name] = rovUint(i)
+				if err = m.exec(s.Body, depth+1); err != nil {
+					return err
+				}
+			}
+			if existed {
+				m.vars[s.Name] = prior
+			} else {
+				delete(m.vars, s.Name)
+			}
+		case "for_each":
+			if s.Name == "" {
+				return fmt.Errorf("list iteration variable required")
+			}
+			values, err := m.eval(s.Expr, depth+1)
+			if err != nil {
+				return err
+			}
+			if values.Kind != "list" || values.List == nil {
+				return fmt.Errorf("list iteration requires a typed list")
+			}
+			prior, existed := m.vars[s.Name]
+			for i, value := range values.List {
+				if err = m.tick(depth + 1); err != nil {
+					return err
+				}
+				m.vars[s.Name] = recipeOrderedValue{Kind: "object", Object: map[string]recipeOrderedValue{"index": rovUint(uint64(i)), "value": value}}
 				if err = m.exec(s.Body, depth+1); err != nil {
 					return err
 				}
@@ -514,7 +647,7 @@ func (m *recipeOrderedMachine) exec(steps []recipeOrderedInstruction, depth int)
 					return err
 				}
 			}
-			if err = recipeOrderedCheck(value, 0); err != nil {
+			if err = m.valueCheck(value, 0); err != nil {
 				return err
 			}
 			remaining := recipeStateHardValueBytes
@@ -552,7 +685,7 @@ func (m *recipeOrderedMachine) exec(steps []recipeOrderedInstruction, depth int)
 				if e != nil {
 					return e
 				}
-				if e = recipeOrderedCheck(v, 0); e != nil {
+				if e = m.valueCheck(v, 0); e != nil {
 					return e
 				}
 				m.vars[s.Name] = v
@@ -564,7 +697,7 @@ func (m *recipeOrderedMachine) exec(steps []recipeOrderedInstruction, depth int)
 				if v.Kind == "missing" {
 					return fmt.Errorf("cannot store missing ordered value")
 				}
-				if e = recipeOrderedCheck(v, 0); e != nil {
+				if e = m.valueCheck(v, 0); e != nil {
 					return e
 				}
 				if e = state.PutOrdered(m.ctx, k, v); e != nil {
@@ -592,7 +725,7 @@ func recipeOrderedExecute(ctx context.Context, p recipeOrderedProgram, tx *recip
 	if ctx == nil || tx == nil || len(events) > recipeOrderedMaxEvents {
 		return errRecipeStateBudget
 	}
-	m := recipeOrderedMachine{ctx: ctx, state: tx, events: events, vars: map[string]recipeOrderedValue{}}
+	m := recipeOrderedMachine{ctx: ctx, state: tx, events: events, vars: map[string]recipeOrderedValue{}, executionProfile: p.ExecutionProfile}
 	return m.exec(p.Steps, 0)
 }
 
@@ -620,7 +753,7 @@ func recipeOrderedExecuteStateStream(ctx context.Context, p recipeOrderedProgram
 	if err := recipeOrderedProgramValidate(p, true); err != nil {
 		return err
 	}
-	m := recipeOrderedMachine{ctx: ctx, orderedState: state, vars: map[string]recipeOrderedValue{}, source: source, emit: emit}
+	m := recipeOrderedMachine{ctx: ctx, orderedState: state, vars: map[string]recipeOrderedValue{}, source: source, emit: emit, executionProfile: p.ExecutionProfile}
 	if policy, ok := state.(interface{ unboundedOrderedEmits() bool }); ok {
 		m.unboundedEmits = policy.unboundedOrderedEmits()
 	}

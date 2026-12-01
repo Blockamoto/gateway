@@ -100,7 +100,15 @@ func (a *app) guardGateway(next http.Handler) http.Handler {
 				a.updater.mu.Unlock()
 				defer a.updateAPIWork.Done()
 			}
-			r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+			bodyLimit := int64(1 << 20)
+			if r.URL.Path == "/api/v1/index/recipes/metadata" {
+				// Hexadecimal mixed-CBOR transport has a separate bounded budget.
+				// Each exceptional endpoint retains its separate decoded-data cap.
+				bodyLimit = recipeMetadataMaxRequest
+			} else if r.URL.Path == "/api/v1/index/recipes" || r.URL.Path == "/api/v1/index/recipes/validate" {
+				bodyLimit = recipeRegistryMaxHTTPBytes
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, bodyLimit)
 			if r.Method != "GET" && r.Method != "HEAD" && r.Method != "OPTIONS" && !strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
 				jsonError(w, 415, fmt.Errorf("application/json required"))
 				return

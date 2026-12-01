@@ -46,7 +46,7 @@ func compileUTXOProjectionRecipe(d recipeDefinition) (*recipeProgram, error) {
 	if len(tables) != 2 || !tables["members"] || !tables["excluded"] {
 		return nil, fmt.Errorf("address projection declares members/ref and excluded/ref tables")
 	}
-	program, err := parseOrderedRecipeProgram(d.Ordered, true)
+	program, err := parseOrderedRecipeProgram(d.Ordered, true, d.ExecutionProfile)
 	if err != nil {
 		return nil, err
 	}

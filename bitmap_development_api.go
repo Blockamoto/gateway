@@ -156,7 +156,7 @@ func (a *app) bitmapInstanceViewContext(ctx context.Context, kind, id, expectedP
 	}
 	// Replay receipts can contain many blocks. Bound each read page to one
 	// candidate; pagination exposes additional rows without unbounded IO.
-	if id == bitmapReplayParcelID && limit > 1 {
+	if bitmapParcelReplayVersion(id) != 0 && limit > 1 {
 		limit = 1
 	}
 	var h *bitmapDevelopmentHead
@@ -172,7 +172,7 @@ func (a *app) bitmapInstanceViewContext(ctx context.Context, kind, id, expectedP
 		return out, nil
 	}
 	var pending *bitmapDevelopmentPending
-	if id != bitmapReplayParcelID {
+	if bitmapParcelReplayVersion(id) == 0 {
 		pending, err = readBitmapPending(ctx, a.dataDir, id, h)
 		if err != nil {
 			out.State = "unavailable"
@@ -209,7 +209,7 @@ func (a *app) bitmapInstanceViewContext(ctx context.Context, kind, id, expectedP
 		out.CompleteScope = true
 		out.Result = map[string]any{"winner_count": h.WinnerCount, "candidate_count": h.CandidateCount}
 	}
-	if pending != nil && id != bitmapReplayParcelID {
+	if pending != nil && bitmapParcelReplayVersion(id) == 0 {
 		target, e := a.utxoSelectedTarget(ctx, authority, pending.Height)
 		if e == nil && target.HashDisplay == pending.BlockHash {
 			out.PendingCandidates = append(out.PendingCandidates, pending.Candidates...)

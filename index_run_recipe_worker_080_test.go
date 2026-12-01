@@ -123,8 +123,8 @@ func TestRecipeCoordinatorFiniteOutAndSharedExtraction(t *testing.T) {
 			t.Fatalf("fetched beyond Out: %v", heights)
 		}
 	}
-	if done.Run.Counts.InscriptionExtractions != 1 {
-		t.Fatalf("expected one shared extraction: %+v", done.Run.Counts)
+	if done.Run.Counts.SourceReads != 1 || done.Run.Counts.OrderedSourceVerifications != 1 || done.Run.Counts.InscriptionExtractions != 0 {
+		t.Fatalf("expected one shared owned source and ordinary inventory, with no host extraction: %+v", done.Run.Counts)
 	}
 }
 

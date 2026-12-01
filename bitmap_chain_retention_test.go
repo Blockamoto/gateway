@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -45,11 +44,10 @@ func TestTimelineRunLiveFairnessIdleNewTipAndSameHeightReorg(t *testing.T) {
 	var err error
 	producer := bitmapTestConsumer(t, a.dataDir, live.ID)
 	blocks := map[int64]blockView{}
-	previous := ""
-	for i := int64(0); i < 20; i++ {
-		b := bitmapDevelopmentFixtureBlock(bitmapDevelopmentStart+i, previous)
-		installRunProtocolHeader(t, a, &b)
-		previous = b.Hash
+	// Nine historical cohorts exceed the scheduler's eight-cohort Live turn
+	// interval, so the fairness assertion cannot pass from ordinary completion.
+	for i := int64(0); i < 9; i++ {
+		b := ownedFairnessProtocolSlot080(t, a, bitmapDevelopmentStart+i, i)
 		blocks[b.Height] = b
 		if err = producer.Apply(ctx, b, nil); err != nil {
 			t.Fatal(err)
@@ -94,8 +92,7 @@ func TestTimelineRunLiveFairnessIdleNewTipAndSameHeightReorg(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("historical consumer did not start")
 	}
-	b := bitmapDevelopmentFixtureBlock(bitmapDevelopmentStart+20, previous)
-	installRunProtocolHeader(t, a, &b)
+	b := ownedFairnessProtocolSlot080(t, a, bitmapDevelopmentStart+9, 9)
 	mu.Lock()
 	blocks[b.Height] = b
 	mu.Unlock()
@@ -141,26 +138,37 @@ func TestTimelineRunLiveFairnessIdleNewTipAndSameHeightReorg(t *testing.T) {
 	if !reflect.DeepEqual(counts, idle.Run.Counts) || string(storedBefore) != string(storedAfter) {
 		t.Fatal("idle Live did work or rewrote unchanged run state", counts, idle.Run.Counts)
 	}
-	// A changed selected hash at the same height must wake Live reconciliation.
-	replacement := bitmapDevelopmentFixtureBlock(b.Height, b.PreviousBlockHash, "0.bitmap")
-	header := make([]byte, 80)
-	binary.LittleEndian.PutUint32(header, 1)
-	binary.LittleEndian.PutUint64(header[72:], uint64(b.Height)+10000000)
-	digest := hash256(header)
-	replacement.Hash = reverseHex(digest[:])
+	// Replace the bounded branch at unchanged tip height with disjoint genuine
+	// early bodies. Both branches retain their own predecessor links; these
+	// protocol-height scheduler slots do not represent a real mainnet fork.
+	scratch := runTestApp(t)
+	replacements := []blockView{}
+	for i := int64(0); i < 10; i++ {
+		replacements = append(replacements, ownedFairnessProtocolSlot080(t, scratch, bitmapDevelopmentStart+i, i+10))
+	}
+	replacement := replacements[len(replacements)-1]
+	a.headerChainMu.Lock()
 	mu.Lock()
-	blocks[b.Height] = replacement
-	mu.Unlock()
 	f, e := os.OpenFile(a.headersPath, os.O_WRONLY, 0600)
 	if e != nil {
+		mu.Unlock()
+		a.headerChainMu.Unlock()
 		t.Fatal(e)
 	}
-	_, e = f.WriteAt(header, b.Height*80)
+	for _, block := range replacements {
+		_, e = f.WriteAt(block.verifiedRaw[:80], block.Height*80)
+		if e != nil {
+			break
+		}
+		blocks[block.Height] = block
+	}
 	closeErr := f.Close()
+	a.setStatus(func(s *appStatus) { s.TipHash = replacement.Hash })
+	mu.Unlock()
+	a.headerChainMu.Unlock()
 	if e != nil || closeErr != nil {
 		t.Fatal(e, closeErr)
 	}
-	a.setStatus(func(s *appStatus) { s.TipHash = replacement.Hash })
 	reorg := waitRunCondition(t, a, func(d indexRunDocument) bool {
 		if d.Run == nil || d.Run.State != "waiting" {
 			return false
@@ -172,8 +180,8 @@ func TestTimelineRunLiveFairnessIdleNewTipAndSameHeightReorg(t *testing.T) {
 		}
 		return false
 	})
-	if reorg.Run.Counts.SourceReads != counts.SourceReads+1 || reorg.Run.Counts.InscriptionExtractions != counts.InscriptionExtractions+1 {
-		t.Fatal("same-height reorg did not make exactly one fresh step", counts, reorg.Run.Counts)
+	if reorg.Run.Counts.SourceReads != counts.SourceReads+10 || reorg.Run.Counts.OrderedSourceVerifications != counts.OrderedSourceVerifications+10 || reorg.Run.Counts.InscriptionExtractions != 0 {
+		t.Fatal("same-height branch replacement did not share exactly ten owned steps", counts, reorg.Run.Counts)
 	}
 	if _, err = a.controlIndexRun(ctx, reorg.Run.ID, "pause"); err != nil {
 		t.Fatal(err)

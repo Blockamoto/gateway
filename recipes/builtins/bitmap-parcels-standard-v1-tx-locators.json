@@ -1,5 +1,4 @@
-{
-  "format": "gateway-recipe",
+{"gateway":{"recipe":{
   "version": 1,
   "id": "bitmap-parcels-standard-v1-tx-locators",
   "name": "Bitmap Parcel Standard V1 (tx-locators)",
@@ -2094,4 +2093,4 @@
       "type": "inscription_parent"
     }
   ]
-}
+}}}

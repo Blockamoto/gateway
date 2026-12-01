@@ -1,5 +1,4 @@
-{
-  "format": "gateway-recipe",
+{"gateway":{"recipe":{
   "version": 1,
   "id": "address-history-payment-legacy",
   "name": "Historical address outputs (legacy payment destinations)",
@@ -151,4 +150,4 @@
       }
     ]
   }
-}
+}}}

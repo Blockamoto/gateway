@@ -9,6 +9,9 @@ import (
 const recipeRevealTablesSourceProfile = "gateway-typed-owned-reveal-events-v1"
 
 func recipeTablesSourceProfileFor(source string) string {
+	if source == recipeBitcoinEventsSource {
+		return recipeBitcoinEventsProfile
+	}
 	if source == "bitcoin.reveal" {
 		return indexDigest(struct {
 			Source, Parser, Reference string
@@ -37,6 +40,9 @@ func recipeRevealTablesFields() []recipeFieldCapability {
 }
 
 func recipeTablesFieldsFor(source string) []recipeFieldCapability {
+	if source == recipeBitcoinEventsSource {
+		return recipeBitcoinEventsFields()
+	}
 	if source == "bitcoin.reveal" {
 		return recipeRevealTablesFields()
 	}
@@ -69,7 +75,7 @@ func recipeRevealTablesWalk(ctx context.Context, b blockView, sink func(map[stri
 		inventory = b.inscriptionExtraction
 	}
 	if inventory == nil {
-		extraction, e := extractInscriptionOccurrences(source.block)
+		extraction, e := extractInscriptionOccurrencesContext(ctx, source.block)
 		if e != nil {
 			return e
 		}

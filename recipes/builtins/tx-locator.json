@@ -1,5 +1,4 @@
-{
-  "format": "gateway-recipe",
+{"gateway":{"recipe":{
   "version": 1,
   "id": "tx-locator",
   "name": "TX ID Locators",
@@ -15,4 +14,4 @@
     "height": {"field": ["height"]},
     "tx_index": {"field": ["tx_index"]}
   }}]
-}
+}}}

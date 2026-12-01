@@ -152,6 +152,10 @@ func walkPackedLocatorInner(ctx context.Context, f *os.File, r packedLocatorRece
 // The caller holds indexLocatorMu. All frames for one outer byte share one
 // append, file sync and receipt replacement per physical flush.
 func (s *indexStore) appendPackedLocatorGroups(ctx context.Context, groups map[string][]byte, replay bool) error {
+	return s.appendPackedLocatorGroupsWorkers(ctx, groups, replay, 1)
+}
+
+func (s *indexStore) appendPackedLocatorGroupsWorkers(ctx context.Context, groups map[string][]byte, replay bool, workers int) error {
 	buckets := map[string][]string{}
 	for prefix := range groups {
 		buckets[prefix[:2]] = append(buckets[prefix[:2]], prefix)
@@ -161,12 +165,40 @@ func (s *indexStore) appendPackedLocatorGroups(ctx context.Context, groups map[s
 		outer = append(outer, prefix)
 	}
 	sort.Strings(outer)
-	for _, prefix := range outer {
-		if err := s.appendPackedLocatorBucket(ctx, prefix, buckets[prefix], groups, replay); err != nil {
-			return err
+	if workers <= 1 {
+		for _, prefix := range outer {
+			if err := s.appendPackedLocatorBucket(ctx, prefix, buckets[prefix], groups, replay); err != nil {
+				return err
+			}
 		}
+		return nil
 	}
-	return nil
+	if len(outer) == 0 {
+		return ctx.Err()
+	}
+	// Acknowledge the common directory hierarchy before any parallel writer.
+	// Workers own their counters and directory memo; no shared mutable store
+	// metadata is touched until all workers join, including on failure.
+	dir := filepath.Join(s.dir, "locators-packed-v1")
+	if err := s.makeLocatorDirectories(dir); err != nil {
+		return err
+	}
+	results := make([]indexLocatorWriteStats, len(outer))
+	err := runLocatorPersistence(ctx, len(outer), workers, func(work context.Context, i int) error {
+		writer := *s
+		writer.locatorWrites = &results[i]
+		writer.locatorDirectoriesSynced = make(map[string]bool, len(s.locatorDirectoriesSynced))
+		for path, synced := range s.locatorDirectoriesSynced {
+			writer.locatorDirectoriesSynced[path] = synced
+		}
+		prefix := outer[i]
+		return writer.appendPackedLocatorBucket(work, prefix, buckets[prefix], groups, replay)
+	})
+	stats := s.locatorWriteCounters()
+	for _, result := range results {
+		stats.add(result)
+	}
+	return err
 }
 
 func (s *indexStore) appendPackedLocatorBucket(ctx context.Context, outer string, prefixes []string, groups map[string][]byte, replay bool) error {

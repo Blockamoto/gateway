@@ -1,5 +1,4 @@
-{
-  "format": "gateway-recipe",
+{"gateway":{"recipe":{
   "version": 1,
   "id": "address-history",
   "name": "Historical address outputs",
@@ -151,4 +150,4 @@
       }
     ]
   }
-}
+}}}

@@ -104,6 +104,13 @@ func bitmapCanonicalInstance(id string) (bitmapProfileInstance, bool) {
 		kind, label = "parcel", "Bitmap Parcels"
 	case bitmapReplayParcelID:
 		kind, label = "parcel", "Bitmap Parcels"
+	case bitmapReplayParcelLegacyID:
+		p := bitmapReplayParcelV3Profile()
+		return bitmapProfileInstance{ID: id, Kind: "parcel", Label: "Saved Bitmap Parcels replay V3", Profile: p,
+			ProfileHash: bitmapProfileHash(p), StartHeight: bitmapDevelopmentStart, State: "ready", Legacy: true,
+			ConfigurationRevision: 1, RulesLocked: true, Classification: "legacy",
+			DistrictInstance: bitmapStandardDistrictID, DistrictProfileHash: p.DistrictProfileHash,
+			Note: "Preserved replay V3 generation under its original authenticated identity. Saved evidence remains available for inspection and export. New indexing uses a separate V4 store; no automatic migration or resume occurs."}, true
 	case bitmapCanonicalV2DistrictID, bitmapCanonicalV2ParcelID:
 		kind = "district"
 		if id == bitmapCanonicalV2ParcelID {
@@ -134,16 +141,11 @@ func bitmapCanonicalInstance(id string) (bitmapProfileInstance, bool) {
 	}
 	p := bitmapStandardProfile(kind)
 	if id == bitmapReplayParcelID {
-		p.ID = "gateway-bitmap-parcel-standard-v1-replay"
-		p.ImplementationVersion = "gateway-bitmap-parcel-replay-v1"
-		p.ParentPolicy = "tag3-selected-district-replayed-satpoint-v3"
-		p.ImplementationLimits = []string{
-			"This replay generation starts at block 792435 and never resumes or reinterprets an older Parcel checkpoint.",
-			"Candidate order follows reveal block height, Bitcoin transaction position and transaction-wide inscription index. Missing evidence never becomes a completed empty block.",
-			"Current ownership, inscription numbering and chain records are separate from Parcel validity.",
+		var err error
+		p, err = bitmapReplayParcelV4Profile()
+		if err != nil {
+			return bitmapProfileInstance{}, false
 		}
-		p.ImplementationLimits = append(p.ImplementationLimits,
-			"Accepted parent relationships replay selected-chain witness and transaction block evidence. A no-spend rejection uses an installation-authenticated local scan attestation; independent replay requires its retained Raw interval. Missing evidence remains unresolved.")
 	}
 	i := bitmapProfileInstance{ID: id, Kind: kind, Label: label, Profile: p,
 		ProfileHash: bitmapProfileHash(p), StartHeight: bitmapDevelopmentStart, State: "ready",

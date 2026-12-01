@@ -9,7 +9,7 @@ window.GatewayBitmapWorkspace = (() => {
   const customInstance = id => /^bitmap-(?:districts|parcels|chain)-[0-9a-f]{32}$/.test(id || '');
   const capabilities = value => value?.capabilities || value?.bitmap_capabilities || value?.bitmap?.capabilities || {};
   const featureEnabled = (value, feature) => capabilities(value)[feature] === true;
-  const parcelDefinition=value=>(value?.id||value?.instance)!=='bitmap-parcels-standard-v1-replay'&&(value?.kind==='parcel'||value?.producer_kind==='parcel'||/^bitmap-(?:parcels(?:-|$)|parcel-chain(?:-|$))/.test(value?.id||value?.instance||'')||/^bitmap-(?:parcels(?:-|$)|parcel-chain(?:-|$))/.test(value?.district_instance||''));
+  const parcelDefinition=value=>(value?.id||value?.instance)!=='bitmap-parcels-standard-v1-replay-v4'&&(value?.kind==='parcel'||value?.producer_kind==='parcel'||/^bitmap-(?:parcels(?:-|$)|parcel-chain(?:-|$))/.test(value?.id||value?.instance||'')||/^bitmap-(?:parcels(?:-|$)|parcel-chain(?:-|$))/.test(value?.district_instance||''));
   const parcelReason = 'This earlier Bitmap Parcels generation remains available for inspection.';
   const deferredReason = 'Legacy experimental definitions and saved results are available for inspection and deletion. Current District indexes use fixed canonical rules. Bitmap Chain methodology is being developed.';
   function address(target) {
@@ -73,7 +73,7 @@ window.GatewayBitmapWorkspace = (() => {
       metadata(content,[['Index ID',source.id],['Profile ID',p.id],['Profile hash',source.profile_hash],['Implementation',p.implementation_version||p.fingerprint_schema],['Pinned source revision',p.reference_revision],['Source blob',p.reference_blob],['Index start',source.start_height],['Exact outcome producer',source.district_instance],['Producer profile hash',source.district_profile_hash]],el);
       sourceLink(content,p,el);
       const list=el('ol');for(const rule of p.rules||[])list.append(el('li',rule));content.append(el('h3',canonical?'Published Bitmap rules':'Saved rules'),list);
-      const visibleLimits=source.id==='bitmap-parcels-standard-v1-replay'?(p.implementation_limits||[]):(p.implementation_limits||[]).filter(limit=>!/parcel/i.test(limit));if(visibleLimits.length){const limits=el('ul');for(const limit of visibleLimits)limits.append(el('li',limit));content.append(el('h3','Implementation limits'),limits);}
+      const visibleLimits=source.id==='bitmap-parcels-standard-v1-replay-v4'?(p.implementation_limits||[]):(p.implementation_limits||[]).filter(limit=>!/parcel/i.test(limit));if(visibleLimits.length){const limits=el('ul');for(const limit of visibleLimits)limits.append(el('li',limit));content.append(el('h3','Implementation limits'),limits);}
       if(!active&&source.kind!=='chain')content.append(el('p',source.kind==='parcel'?parcelReason:deferredReason,'small bitmap-availability'));
       if(source.note)content.append(el('p',source.note,'small muted'));
       if(source.district_instance)content.append(button('Inspect exact dependency',()=>onInspect?.(source.district_instance),'text-button'));

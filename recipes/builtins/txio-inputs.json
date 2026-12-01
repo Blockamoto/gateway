@@ -1,5 +1,4 @@
-{
-  "format": "gateway-recipe",
+{"gateway":{"recipe":{
   "version": 1,
   "id": "txio-inputs",
   "name": "Spending input outpoints",
@@ -139,4 +138,4 @@
       }
     ]
   }
-}
+}}}

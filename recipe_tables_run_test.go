@@ -11,7 +11,7 @@ import (
 
 func saveTablesRecipeForRun(t *testing.T, a *app, p *recipeProgram) recipeRegistryView {
 	t.Helper()
-	raw, err := json.Marshal(p.definition)
+	raw, err := recipeMarshalDocument(p.definition)
 	if err != nil {
 		t.Fatal(err)
 	}

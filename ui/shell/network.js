@@ -25,7 +25,7 @@
  }
  async function refreshReadiness(){if(readinessBusy||working||!snapshot||!$('gateway-setup').open||stage!==1)return;readinessBusy=true;try{const fresh=await api('/api/v1/setup');if(stage!==1||!$('gateway-setup').open)return;snapshot={...snapshot,browser:fresh.browser,system:fresh.system,native_host_registered:fresh.native_host_registered,progress:{...snapshot.progress,navigation_at:fresh.progress.navigation_at,navigation_address:fresh.progress.navigation_address}};renderBrowserState()}catch(e){if($('setup-browser-state'))$('setup-browser-state').textContent='Readiness unavailable: '+e.message}finally{readinessBusy=false}}
  function observeNetwork(n){window.GatewayNetworkSnapshot={value:n,observedAt:Date.now()};window.dispatchEvent(new Event('gateway:network-status'));renderNetwork(n);}
- async function poll(){try{observeNetwork(await api('/api/v1/network'));await refreshReadiness()}catch(e){$('network-summary').textContent='Connection status unavailable';$('header-progress').textContent=e.message}finally{setTimeout(poll,2500)}}
+ async function poll(){try{if(document.body.dataset.panelVisible==='false')return;observeNetwork(await api('/api/v1/network'));await refreshReadiness()}catch(e){$('network-summary').textContent='Connection status unavailable';$('header-progress').textContent=e.message}finally{setTimeout(poll,2500)}}
  function routingReady(){const sys=snapshot.system||{},installed=(snapshot.browser?.browsers||[]).filter(x=>x.installed);return !!sys.god_protocol&&!!sys.bitcoin_domain_rule&&installed.length>0&&installed.every(x=>x.native_registered)}
  function renderBrowserState(){
   if(!snapshot||!$('setup-browser-state'))return;const b=snapshot.browser||{},sys=snapshot.system||{},selected=$('setup-browser')?.value||snapshot.progress.browser,registration=(b.browsers||[]).find(x=>x.id===selected);
@@ -82,5 +82,5 @@
  $('headers-retry').onclick=async()=>{try{await api('/api/v1/headers',{action:'retry'});observeNetwork(await api('/api/v1/network'))}catch(e){$('header-progress').textContent=e.message}};
  document.addEventListener('gateway:dev-mode',()=>{if(network)renderNetwork(network)});
  document.addEventListener('gateway:index-status',event=>{indexStatus=event.detail;if(network)renderNetwork(network)});
- poll();api('/api/v1/setup').then(s=>{snapshot=s;if(s.show_automatically||new URLSearchParams(location.search).get('setup')==='1')open()}).catch(()=>{});
+ poll();api('/api/v1/setup').then(s=>{snapshot=s;if(!document.body.classList.contains('workspace-service-document')&&(s.show_automatically||new URLSearchParams(location.search).get('setup')==='1'))open()}).catch(()=>{});
 })();

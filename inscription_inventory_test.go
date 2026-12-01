@@ -30,6 +30,39 @@ func inscriptionInventoryFixture(t *testing.T) (*app, blockView, inscriptionBloc
 	return a, block, extracted
 }
 
+// Current source tests use the pinned authentic 792435 body and its exact
+// selected fixture header. This is raw-body admission, not a claim of connected
+// header synchronization. The frozen extraction supplies expected values only.
+func inscriptionInventoryOwnedFixture(t *testing.T) (*app, blockView, inscriptionBlockResult) {
+	t.Helper()
+	a := runTestApp(t)
+	block, expected := recipeDependencyReferenceBlock(t)
+	raw, _, err := exactVerifiedBlockPayload(block)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(a.headersPath, os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteAt(raw[:80], block.Height*80)
+	closeErr := f.Close()
+	if err != nil || closeErr != nil {
+		t.Fatal(err, closeErr)
+	}
+	a.setStatus(func(s *appStatus) {
+		s.HeaderHeight, s.HeaderCount, s.TipHash = block.Height, block.Height+1, block.Hash
+		s.Ready, s.Syncing = true, false
+	})
+	block.Verification.HeaderChainMatch = true
+	// Recompute the expected receipt after the explicit selected-slot flag.
+	extracted, err := extractInscriptionOccurrences(block)
+	if err != nil || len(extracted.Occurrences) != len(expected.Occurrences) || len(extracted.Occurrences) < 2 {
+		t.Fatal("owned inventory fixture", err)
+	}
+	return a, block, extracted
+}
+
 func TestInscriptionInventoryRejectsPartialOrChangedPreparedExtraction(t *testing.T) {
 	_, block, full := inscriptionInventoryFixture(t)
 	for _, test := range []struct {
@@ -98,11 +131,11 @@ func TestInscriptionInventoryRejectsPartialOrChangedPreparedExtraction(t *testin
 }
 
 func TestInscriptionInventoryLeanFullEmptyAndNativeBytes(t *testing.T) {
-	_, block, extracted := inscriptionInventoryFixture(t)
+	_, block, extracted := inscriptionInventoryOwnedFixture(t)
 	for _, mode := range []string{"lean", "full"} {
 		choice := indexRunSelection{Index: "inscriptions", indexRunOptions: indexRunOptions{Mode: mode}}
 		prepared, err := singletonBrowseBatchMode(choice, block, &extracted)
-		if err != nil || !inscriptionBatchInventoryComplete(prepared) || len(prepared.InscriptionCoordinates) != 3 {
+		if err != nil || !inscriptionBatchInventoryComplete(prepared) || len(prepared.InscriptionCoordinates) != len(extracted.Occurrences) {
 			t.Fatal("complete extraction lost inventory", mode, prepared, err)
 		}
 		fresh, err := singletonBrowseBatchMode(choice, block, nil)
@@ -125,15 +158,21 @@ func TestInscriptionInventoryLeanFullEmptyAndNativeBytes(t *testing.T) {
 			t.Fatal("private receipt changed native sequential commitment", commits)
 		}
 	}
+	// The empty decoded-only vector checks the saved complete-inventory codec;
+	// the current producer comparison above uses authenticated raw bytes.
 	empty := bitmapDevelopmentFixtureBlock(bitmapDevelopmentStart, "")
-	batch, err := singletonBrowseBatch("inscriptions", empty, nil)
+	emptyInventory, err := extractInscriptionOccurrences(empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch, err := singletonBrowseBatch("inscriptions", empty, &emptyInventory)
 	if err != nil || !inscriptionBatchInventoryComplete(batch) || len(batch.InscriptionCoordinates) != 0 {
 		t.Fatal("fully scanned empty block is not complete", batch, err)
 	}
 }
 
 func TestBitmapExtractionWithInscriptionsOffHasNoGlobalPublication(t *testing.T) {
-	a, block, _ := inscriptionInventoryFixture(t)
+	a, block, expected := inscriptionInventoryOwnedFixture(t)
 	request := indexRunRequest{Consumers: []indexRunSelection{{Index: "inscriptions", Armed: false}, {Index: "tx-locator", Armed: false}, {Index: bitmapStandardDistrictID, Armed: true}}}
 	if _, err := a.prepareIndexRun(request); err != nil {
 		t.Fatal(err)
@@ -144,7 +183,7 @@ func TestBitmapExtractionWithInscriptionsOffHasNoGlobalPublication(t *testing.T)
 		}
 	}
 	bitmap, err := readBitmapDevelopmentHead(context.Background(), a.dataDir, bitmapStandardDistrictID)
-	if err != nil || bitmap == nil || bitmap.WinnerCount != 1 {
+	if err != nil || bitmap == nil || bitmap.WinnerCount != 1 || uint64(len(expected.Occurrences)) <= bitmap.WinnerCount {
 		t.Fatal("Bitmap did not retain its independently owned claim", bitmap, err)
 	}
 	for _, path := range []string{filepath.Join(a.dataDir, "indexes", "inscriptions"), filepath.Join(a.dataDir, "indexes", "browse", "inscriptions"), filepath.Join(a.dataDir, "indexes", inscriptionLocatorIndex)} {
@@ -163,7 +202,7 @@ func TestBitmapExtractionWithInscriptionsOffHasNoGlobalPublication(t *testing.T)
 		}
 	}
 	batch, have, err := a.browsedBatchContext(context.Background(), "inscriptions", block.Height, block.Hash)
-	if err != nil || !have || !inscriptionBatchInventoryComplete(batch) || len(batch.InscriptionCoordinates) != 3 {
+	if err != nil || !have || !inscriptionBatchInventoryComplete(batch) || len(batch.InscriptionCoordinates) != len(expected.Occurrences) {
 		t.Fatal("explicitly armed inventory omitted non-Bitmap inscriptions", batch, have, err)
 	}
 	if source := a.browseProviderSource("inscriptions"); !source.Complete || !reflect.DeepEqual(source.Ranges, []heightInterval{{block.Height, block.Height}}) {
@@ -412,7 +451,12 @@ func TestInscriptionInventoryWriterResumeRejectsPointOnlyPrefix(t *testing.T) {
 			if scenario == "point_prefix" {
 				next := bitmapDevelopmentFixtureBlock(first.Height+1, first.Hash, "1.bitmap")
 				installRunProtocolHeader(t, a, &next)
-				last, err = singletonBrowseBatchMode(indexRunSelection{Index: "inscriptions", indexRunOptions: indexRunOptions{Mode: "full"}}, next, nil)
+				// This saved-prefix fixture does not exercise current raw ingestion.
+				nextInventory, extractErr := extractInscriptionOccurrences(next)
+				if extractErr != nil {
+					t.Fatal(extractErr)
+				}
+				last, err = singletonBrowseBatchMode(indexRunSelection{Index: "inscriptions", indexRunOptions: indexRunOptions{Mode: "full"}}, next, &nextInventory)
 				if err != nil {
 					t.Fatal(err)
 				}

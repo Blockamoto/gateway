@@ -223,6 +223,9 @@ func singletonBrowseBatch(id string, block blockView, extracted *inscriptionBloc
 	return singletonBrowseBatchMode(indexRunSelection{Index: id, indexRunOptions: indexRunOptions{Mode: "lean", ConventionalIDs: boolPointer(false)}}, block, extracted)
 }
 func singletonBrowseBatchMode(choice indexRunSelection, block blockView, extracted *inscriptionBlockResult) (indexBatch, error) {
+	return singletonBrowseBatchModeContext(context.Background(), choice, block, extracted)
+}
+func singletonBrowseBatchModeContext(ctx context.Context, choice indexRunSelection, block blockView, extracted *inscriptionBlockResult) (indexBatch, error) {
 	id := choice.Index
 	if !integrityVerified(block) || (!block.Verification.HeaderChainMatch && !block.Verification.ConsensusValidated) || block.Height < 0 || len(block.Transactions) == 0 || block.TransactionCount != uint64(len(block.Transactions)) {
 		return indexBatch{}, fmt.Errorf("browsing index requires verified selected-chain block")
@@ -238,13 +241,13 @@ func singletonBrowseBatchMode(choice indexRunSelection, block blockView, extract
 	}
 	b := indexBatch{PreviousBlockHash: block.PreviousBlockHash}
 	if id == "tx-locator" {
-		b.TransactionLocator, err = transactionLocatorFromRecipe(context.Background(), block)
+		b.TransactionLocator, err = transactionLocatorFromRecipe(ctx, block)
 		if err != nil {
 			return b, err
 		}
 	} else if id == "inscriptions" {
 		if extracted == nil {
-			result, e := extractInscriptionOccurrences(block)
+			result, e := extractInscriptionOccurrencesContext(ctx, block)
 			if e != nil {
 				return b, e
 			}
@@ -254,7 +257,7 @@ func singletonBrowseBatchMode(choice indexRunSelection, block blockView, extract
 		if mode == "" {
 			mode = "lean"
 		}
-		payload, e := inscriptionPayloadFromRecipes(context.Background(), block, extracted, mode, inscriptionIDsEnabled(choice.ConventionalIDs))
+		payload, e := inscriptionPayloadFromRecipes(ctx, block, extracted, mode, inscriptionIDsEnabled(choice.ConventionalIDs))
 		if e != nil {
 			return b, e
 		}

@@ -28,9 +28,14 @@ func TestRecipeDependencyPreservesUnrelatedV4Identity(t *testing.T) {
 	for _, deps := range []string{"null", "[]"} {
 		raw := strings.Replace(registryRecipe, `"dependencies":[]`, `"dependencies":`+deps, 1)
 		var old recipeLegacyDefinitionV4
-		if err := json.Unmarshal([]byte(raw), &old); err != nil {
+		document, err := recipeReadDocument([]byte(raw))
+		if err != nil {
 			t.Fatal(err)
 		}
+		if err := json.Unmarshal(document.RecipeJSON, &old); err != nil {
+			t.Fatal(err)
+		}
+		old.Format = "gateway-recipe"
 		d, err := parseRecipe([]byte(raw))
 		if err != nil {
 			t.Fatal(err)
@@ -86,7 +91,7 @@ func recipeDependencyFixture(t *testing.T) (*app, *recipeProgram, *recipeStore, 
 	t.Helper()
 	ctx := context.Background()
 	a := &app{dataDir: t.TempDir()}
-	parentJSON := `{"format":"gateway-recipe","version":1,"id":"parent","name":"Parent","source":"bitcoin.reveal","origin":792435,"history":"sparse","dependencies":[],"exports":[{"name":"kind","kind":"same_block","table":"items","column":"kind","type":"text"}],"tables":[{"name":"items","key":"ref"}],"steps":[{"op":"require","test":{"call":"eq","args":[{"field":["txid"]},{"literal":"86539aff946c437af8088955827b7e6ff48fc6192836d4071b697b5359b7a732"}]}},{"op":"write","table":"items","row":{"ref":{"field":["ref"]},"kind":{"literal":"alpha"}}}]}`
+	parentJSON := `{"gateway":{"recipe":{"version":1,"id":"parent","name":"Parent","source":"bitcoin.reveal","origin":792435,"history":"sparse","dependencies":[],"exports":[{"name":"kind","kind":"same_block","table":"items","column":"kind","type":"text"}],"tables":[{"name":"items","key":"ref"}],"steps":[{"op":"require","test":{"call":"eq","args":[{"field":["txid"]},{"literal":"86539aff946c437af8088955827b7e6ff48fc6192836d4071b697b5359b7a732"}]}},{"op":"write","table":"items","row":{"ref":{"field":["ref"]},"kind":{"literal":"alpha"}}}]}}}`
 	view, canonical, err := recipeRegistryCompile([]byte(parentJSON))
 	if err != nil {
 		t.Fatal(err)
@@ -105,7 +110,7 @@ func recipeDependencyFixture(t *testing.T) (*app, *recipeProgram, *recipeStore, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	childJSON := fmt.Sprintf(`{"format":"gateway-recipe","version":1,"id":"child","name":"Child","source":"bitcoin.reveal","origin":792435,"history":"sparse","dependencies":[{"name":"parent","instance":"parent","revision":%q,"semantic_hash":%q,"export":"kind","coverage":"same_block","type":"text"}],"tables":[{"name":"items","key":"ref"}],"steps":[{"op":"let","as":"kind","value":{"call":"dependency.lookup","args":[{"literal":"parent"},{"field":["ref"]}]}},{"op":"require","test":{"call":"and","args":[{"call":"valid","args":[{"variable":"kind"}]},{"call":"eq","args":[{"variable":"kind"},{"literal":"alpha"}]}]}},{"op":"write","table":"items","row":{"ref":{"field":["ref"]},"kind":{"variable":"kind"}}}]}`, view.Revision, view.SemanticHash)
+	childJSON := fmt.Sprintf(`{"gateway":{"recipe":{"version":1,"id":"child","name":"Child","source":"bitcoin.reveal","origin":792435,"history":"sparse","dependencies":[{"name":"parent","instance":"parent","revision":%q,"semantic_hash":%q,"export":"kind","coverage":"same_block","type":"text"}],"tables":[{"name":"items","key":"ref"}],"steps":[{"op":"let","as":"kind","value":{"call":"dependency.lookup","args":[{"literal":"parent"},{"field":["ref"]}]}},{"op":"require","test":{"call":"and","args":[{"call":"valid","args":[{"variable":"kind"}]},{"call":"eq","args":[{"variable":"kind"},{"literal":"alpha"}]}]}},{"op":"write","table":"items","row":{"ref":{"field":["ref"]},"kind":{"variable":"kind"}}}]}}}`, view.Revision, view.SemanticHash)
 	d, err := parseRecipe([]byte(childJSON))
 	if err != nil {
 		t.Fatal(err)
@@ -167,7 +172,7 @@ func TestRecipeDependencyPredicateAndConcurrentParentRemoval(t *testing.T) {
 	changed := child.definition
 	changed.Steps = append([]recipeStep(nil), child.definition.Steps...)
 	// Reparse a modified definition to avoid sharing nested expression storage.
-	raw, _ := json.Marshal(changed)
+	raw, _ := recipeMarshalDocument(changed)
 	raw = []byte(strings.Replace(string(raw), `"alpha"`, `"beta"`, 1))
 	d, err := parseRecipe(raw)
 	if err != nil {

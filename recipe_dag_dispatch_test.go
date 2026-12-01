@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -77,8 +76,8 @@ func TestRecipeDAGSchedulerOrdersSelectedParentsAtSameBlock(t *testing.T) {
 			t.Fatalf("missing ordered receipt %s: %+v %v %v", node.ID, unit, found, e)
 		}
 	}
-	if done.Run.Counts.InscriptionExtractions != 1 {
-		t.Fatalf("cohort did not share extraction: %+v", done.Run.Counts)
+	if done.Run.Counts.SourceReads != 1 || done.Run.Counts.OrderedSourceVerifications != 1 || done.Run.Counts.InscriptionExtractions != 0 {
+		t.Fatalf("cohort did not share one owned source with ordinary inventory: %+v", done.Run.Counts)
 	}
 	firstStore, err := openRecipeStore(a.dataDir, first.ID, first.SemanticHash)
 	if err != nil {
@@ -265,7 +264,7 @@ func TestRecipeDAGSchedulerMixedIndependentTransactionAndRevealGraph(t *testing.
 		t.Fatal(err)
 	}
 	def.ID = "mixed-transaction"
-	raw, err := json.Marshal(def)
+	raw, err := recipeMarshalDocument(def)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +303,7 @@ func TestRecipeDAGSchedulerMixedIndependentTransactionAndRevealGraph(t *testing.
 	if err != nil || !found {
 		t.Fatalf("dependent reveal receipt: %v %v", found, err)
 	}
-	if done.Run.Counts.InscriptionExtractions != 1 {
-		t.Fatalf("mixed cohort inventory count: %+v", done.Run.Counts)
+	if done.Run.Counts.SourceReads != 1 || done.Run.Counts.OrderedSourceVerifications != 1 || done.Run.Counts.InscriptionExtractions != 0 {
+		t.Fatalf("mixed cohort did not share one owned source with ordinary inventory: %+v", done.Run.Counts)
 	}
 }

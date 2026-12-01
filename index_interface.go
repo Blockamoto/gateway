@@ -64,7 +64,7 @@ func (a *app) handleIndexPage(w http.ResponseWriter, r *http.Request) {
 	if frameSource == "" {
 		frameSource = " 'none'"
 	}
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'self' 'nonce-"+nonce+"'; connect-src 'self'; img-src 'self' data:"+contentSource+"; media-src"+frameSource+"; frame-src"+frameSource+"; object-src 'none'; frame-ancestors "+ancestors+"; base-uri 'none'; form-action 'self'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'self' 'nonce-"+nonce+"'; connect-src 'self'; img-src 'self' data:"+contentSource+"; media-src"+frameSource+"; frame-src 'self'"+contentSource+"; object-src 'none'; frame-ancestors "+ancestors+"; base-uri 'none'; form-action 'self'")
 	bootstrap, _ := json.Marshal(map[string]any{"content_origin": a.contentURL})
 	page := strings.ReplaceAll(string(body), "__INDEX_NONCE__", nonce)
 	page = strings.Replace(page, "__INDEX_BOOTSTRAP__", string(bootstrap), 1)
@@ -150,6 +150,9 @@ func (a *app) handleIndexAPI(w http.ResponseWriter, r *http.Request) {
 	case "recipes/validate":
 		a.handleRecipeRegistry(w, r, true)
 		return
+	case "recipes/metadata":
+		a.handleRecipeMetadata(w, r)
+		return
 	case "recipes/catalogue":
 		if !safeLocalRequest(r) {
 			jsonError(w, http.StatusForbidden, fmt.Errorf("recipe catalogue is restricted to the local management interface"))
@@ -160,6 +163,15 @@ func (a *app) handleIndexAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, recipeCatalogue())
+		return
+	case "recipes/ai-context":
+		a.handleRecipeAIContext(w, r)
+		return
+	case "recipes/help-reference":
+		a.handleRecipeHelpReference(w, r)
+		return
+	case "recipes/preview":
+		a.handleRecipePreview(w, r)
 		return
 	case "block-map":
 		a.handleIndexBlockMap(w, r)

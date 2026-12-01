@@ -61,7 +61,7 @@ assert.equal(context.window.GatewayIndexCards.jobFor('sat-state',waiting).error,
 const withProgressError=context.window.GatewayIndexTransport.visibleSnapshot({jobs:[{id:'waiting',index:'sat-state',state:'waiting',error:'Parent error',progress:[{index:'sat-state',state:'running',error:'Specific error'}]}]});
 assert.equal(context.window.GatewayIndexCards.jobFor('sat-state',withProgressError).error,'Specific error','A present progress error still takes precedence');
 
-const replay={id:'bitmap-parcels-standard-v1-replay',kind:'parcel',buildable:true};
+const replay={id:'bitmap-parcels-standard-v1-replay-v4',kind:'parcel',buildable:true};
 assert.equal(context.window.GatewayIndexTransport.processingAvailable(replay),true,'Only the replay track can be offered for processing');
 assert.equal(context.window.GatewayIndexTransport.processingAvailable({...replay,buildable:false}),false,'Backend buildability gates admission');
 assert.equal(context.window.GatewayIndexTransport.visibleSnapshot({definitions:[replay,parcel],timeline:{tracks:[{id:replay.id},{id:parcel.id}]}}).definitions.length,1);

@@ -16,7 +16,7 @@ func recipeDAGRenameSaved(t *testing.T, a *app, saved resolvedSavedRecipe) {
 	t.Helper()
 	definition := saved.Definition
 	definition.Name += " updated"
-	raw, err := json.Marshal(definition)
+	raw, err := recipeMarshalDocument(definition)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +269,7 @@ func TestRecipeDAGPublicSemanticGenerationReuse(t *testing.T) {
 			if scenario == "name-only" {
 				recipeDAGRenameSaved(t, a, parent)
 			} else {
-				raw, err := json.Marshal(parent.Definition)
+				raw, err := recipeMarshalDocument(parent.Definition)
 				if err != nil {
 					t.Fatal(err)
 				}

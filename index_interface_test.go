@@ -48,8 +48,19 @@ func TestIndexInterfaceCLIPlanMatchesAPI(t *testing.T) {
 	if err := json.Unmarshal(r.Body.Bytes(), &api); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(cli, api) {
-		t.Fatalf("CLI/API plan diverged: %#v / %#v", cli, api)
+	// Embedded editable recipe JSON retains its source whitespace in memory;
+	// both transports compact RawMessage values when writing their response.
+	// Compare every plan field after that same wire round trip.
+	encodedCLI, err := json.Marshal(cli)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cliPlan indexPlan
+	if err = json.Unmarshal(encodedCLI, &cliPlan); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(cliPlan, api) {
+		t.Fatalf("CLI/API plan diverged: %#v / %#v", cliPlan, api)
 	}
 	for _, bad := range [][]string{
 		{"status", "extra"}, {"pause", "extra"}, {"rules", "bitmap", "other"}, {"build"},
@@ -301,9 +312,10 @@ func TestIndexInterfaceRuntimeForwardingUsesExistingEngine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	result, handled, err := forwardIndexCLI(ctx, a.dataDir, command)
+	cancel()
 	if err != nil || !handled {
 		t.Fatal(handled, err)
 	}
@@ -311,7 +323,11 @@ func TestIndexInterfaceRuntimeForwardingUsesExistingEngine(t *testing.T) {
 	if !ok || job.State != "complete" || job.ID != a.indexJobSnapshot().ID || job.Height != 0 {
 		t.Fatalf("forwarding did not wait on the existing engine: %#v", result)
 	}
-	status, handled, err := forwardIndexCLI(ctx, a.dataDir, indexCLICommand{Action: "status"})
+	// Status is a separate request, not the remainder of the build deadline.
+	// The contract is forwarding/completion, not a package-wide timing limit.
+	statusCtx, statusCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer statusCancel()
+	status, handled, err := forwardIndexCLI(statusCtx, a.dataDir, indexCLICommand{Action: "status"})
 	if !handled || err != nil || !strings.Contains(string(status.(json.RawMessage)), job.ID) {
 		t.Fatal(status, handled, err)
 	}

@@ -77,14 +77,14 @@ func TestRecipeSparseCoordinatorLargeEventBlockParentAndDownload(t *testing.T) {
 		d.Steps = append(d.Steps, step)
 	}
 	d.Exports = []recipeExport{{Name: "tx", Kind: "same_block", Table: d.Tables[0].Name, Column: "txid", Type: "text"}}
-	raw, _ := json.Marshal(d)
+	raw, _ := recipeMarshalDocument(d)
 	parent := registryView(t, indexInterfaceCall(indexInterfaceHandler(a), "POST", "/api/v1/index/recipes", registryPayload(string(raw), "")))
 	childDefinition := locatorRecipeProgram(t).definition
 	childDefinition.ID = "large-child"
 	childDefinition.Name = childDefinition.ID
 	childDefinition.Dependencies = []recipeDependency{{Name: "parent", Instance: parent.Recipe.ID, Revision: parent.Revision, SemanticHash: parent.SemanticHash, Export: "tx", Coverage: "same_block", Type: "text"}}
 	childDefinition.Steps[len(childDefinition.Steps)-1].Row["parent_txid"] = recipeExpr{Call: "dependency.lookup", Args: []recipeExpr{{Literal: json.RawMessage(`"parent"`)}, {Field: []string{"txid"}}}}
-	raw, _ = json.Marshal(childDefinition)
+	raw, _ = recipeMarshalDocument(childDefinition)
 	child := registryView(t, indexInterfaceCall(indexInterfaceHandler(a), "POST", "/api/v1/index/recipes", registryPayload(string(raw), "")))
 	a.indexRunSourceBlock = func(_ context.Context, target blockTarget, _ string) (blockView, error) {
 		return source[target.Height], nil

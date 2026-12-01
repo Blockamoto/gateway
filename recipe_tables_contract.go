@@ -23,7 +23,7 @@ func recipeTablesFields() []recipeFieldCapability {
 }
 
 func compileRecipeTablesContract(d recipeDefinition) (*recipeProgram, error) {
-	if d.Source != "bitcoin.ordered" && d.Source != "bitcoin.reveal" || d.History != "ordered" || d.Storage != recipeTablesStorage || d.Origin < 0 || len(d.Steps) != 0 || len(d.Exports) != 0 {
+	if !recipeBitcoinEventSource(d.Source) && d.Source != "bitcoin.reveal" || d.History != "ordered" || d.Storage != recipeTablesStorage || d.Origin < 0 || len(d.Steps) != 0 || len(d.Exports) != 0 {
 		return nil, recipeDiagnosticAt("RECIPE_TABLE_STATE_CONTRACT", "/storage", "typed COW tables require a continuous ordered event prefix and declared tables")
 	}
 	if len(d.Tables) == 0 || len(d.Tables) > recipeMaxTables {
@@ -44,7 +44,7 @@ func compileRecipeTablesContract(d recipeDefinition) (*recipeProgram, error) {
 	if err != nil {
 		return nil, err
 	}
-	program, err := parseOrderedRecipeProgram(d.Ordered, false)
+	program, err := parseOrderedRecipeProgram(d.Ordered, false, d.ExecutionProfile)
 	if err != nil {
 		return nil, err
 	}

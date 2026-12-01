@@ -1,5 +1,4 @@
-{
-  "format": "gateway-recipe",
+{"gateway":{"recipe":{
   "version": 1,
   "id": "address-state",
   "name": "Current Addresses",
@@ -169,4 +168,4 @@
       }
     ]
   }
-}
+}}}

@@ -1,0 +1,124 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {describe}=require('../ui/shell/index-progress.js');
+const H='a'.repeat(64),A='b'.repeat(64),C='c'.repeat(64);
+const def={id:'tx-locator',buildable:true,start_height:100};
+function fixture(){return {
+  observation:{details_chain_current:true,run_chain_current:true},
+  timeline:{tip_known:true,tip_height:199,tip_hash:H,tracks:[{id:'tx-locator',potential_from:100,coverage_complete:true,coverage:[{from:100,to:149}],gaps:[{from:150,to:199}]}]},
+  run:{run:{id:'example',state:'running',target_height:199,target_hash:H,request:{in:100,out:199,consumers:[{index:'tx-locator',armed:true,live:false}]},consumers:[{index:'tx-locator',state:'running',range_mode:'contiguous_append',from:100,to:199,height:124,block_hash:A,commitment:C,staged_height:149,staged_blocks:25}]}}
+};}
+let checks=0;
+function check(name,test){test();checks++;console.log('PASS '+name);}
+check('coverage and committed run use separate denominators and ignore staging',()=>{
+  const f=fixture(),before=JSON.stringify(f),p=describe(def,f);
+  assert.deepEqual([p.coverage.completed,p.coverage.total,p.coverage.percent],[50,100,50]);
+  assert.deepEqual([p.run.completed,p.run.total,p.run.percent],[25,100,25]);
+  assert.equal(JSON.stringify(f),before);
+  f.run.run.consumers[0].added_blocks=999;f.run.run.consumers[0].staged_height=199;
+  assert.equal(describe(def,f).run.percent,25);
+});
+check('union counts overlap once, excludes gaps and clips applicable scope',()=>{
+  const f=fixture(),t=f.timeline.tracks[0];t.coverage=[{from:0,to:110},{from:105,to:129},{from:140,to:159},{from:180,to:250}];t.gaps=[{from:109,to:111},{from:150,to:154}];
+  assert.equal(describe(def,f).coverage.completed,62);
+  assert.equal(describe(def,f).coverage.percent,62);
+});
+check('known empty is zero, while missing and occurrence-only inventory are unknown',()=>{
+  const f=fixture(),t=f.timeline.tracks[0];t.coverage=[];assert.equal(describe(def,f).coverage.percent,0);
+  delete t.coverage;assert.equal(describe(def,f).coverage.percent,null);
+  t.coverage=[{from:100,to:199}];t.coverage_complete=false;assert.equal(describe(def,f).coverage.known,false);
+  t.coverage_complete=true;t.coverage=[{from:'100',to:199}];assert.equal(describe(def,f).coverage.known,false);
+});
+check('stale chain fences independent coverage and run observations',()=>{
+  const f=fixture();f.observation.details_chain_current=false;assert.equal(describe(def,f).coverage.known,false);assert.equal(describe(def,f).run.percent,25);
+  f.observation.details_chain_current=true;f.observation.run_chain_current=false;assert.equal(describe(def,f).coverage.percent,50);assert.equal(describe(def,f).run.known,false);
+  delete f.observation;assert.equal(describe(def,f).coverage.known,false);assert.equal(describe(def,f).run.known,false);
+});
+check('missing status, failed polling, details errors and run errors do not imply idle or zero',()=>{
+  for(const f of [undefined,{}, {...fixture(),error:'failure'}, {...fixture(),observation:{details_error:'failure'}}]){const p=describe(def,f);assert.equal(p.coverage.known,false);assert.equal(p.run.known,false);}
+  const f=fixture();assert.equal(describe(def,f,{healthy:false}).run.known,false);
+  f.run={error:'broken'};assert.equal(describe(def,f).run.known,false);
+  f.run={schema:1,configured:false};assert.equal(describe(def,f).run,null);
+});
+check('paused commits remain measurable and completed run is labelled as last run',()=>{
+  const f=fixture();f.run.run.state='paused';const p=describe(def,f).run;assert.equal(p.percent,25);assert.equal(p.statusLabel,'Paused');
+  f.run.run.state='complete';f.run.run.consumers[0].state='complete';f.run.run.consumers[0].height=199;f.run.run.consumers[0].block_hash=H;
+  const done=describe(def,f).run;assert.equal(done.percent,100);assert.equal(done.label,'Last run');assert.equal(done.statusLabel,'Completed');
+});
+check('live is bounded, moves with target and never claims live completion',()=>{
+  const f=fixture(),r=f.run.run;r.request.out=null;r.request.consumers[0].live=true;r.consumers[0].height=199;r.consumers[0].block_hash=H;
+  const p=describe(def,f).run;assert.equal(p.percent,100);assert.equal(p.label,'Live window');assert.match(p.detail,/not completion/);
+  r.target_height=299;assert.equal(describe(def,f).run.known,false);
+  r.consumers[0].to=299;assert.equal(describe(def,f).run.percent,50);
+  r.target_hash='bad';assert.equal(describe(def,f).run.known,false);
+});
+check('explicit admitted empty window is zero; staging, malformed anchors and blocked states do not count',()=>{
+  const f=fixture(),p=f.run.run.consumers[0];p.height=-1;delete p.block_hash;delete p.commitment;
+  assert.equal(describe(def,f).run.percent,0);p.height=99;assert.equal(describe(def,f).run.percent,0);
+  p.height=124;assert.equal(describe(def,f).run.known,false);p.block_hash=A;p.commitment=C;p.state='blocked';assert.equal(describe(def,f).run.known,false);
+  p.state='running';p.admission_state='blocked';assert.equal(describe(def,f).run.known,false);
+});
+check('sparse recipes, sparse facts and snapshot projections do not become height percentages',()=>{
+  for(const mode of ['sparse','sparse_facts','checkpoint_projection','snapshot_projection','']){const f=fixture();f.run.run.consumers[0].range_mode=mode;assert.equal(describe(def,f).run.known,false,mode);}
+  const f=fixture();for(const id of ['address-state','sat-state','txio-sat-ranges'])assert.equal(describe({...def,id},f).coverage.known,false,id);
+});
+check('unknown target, impossible window and unsafe integers are never coerced',()=>{
+  const f=fixture();f.timeline.tip_known=false;assert.equal(describe(def,f).coverage.known,false);f.timeline.tip_known=true;
+  f.timeline.tracks[0].potential_from=200;assert.equal(describe(def,f).coverage.state,'not-applicable');
+  f.run.run.consumers[0].from=200;assert.equal(describe(def,f).run.known,false);
+  f.run.run.consumers[0].from=100;f.run.run.consumers[0].to=Number.MAX_SAFE_INTEGER+1;assert.equal(describe(def,f).run.known,false);
+});
+check('provider ranges and checkpoints do not fill unproven coverage',()=>{
+  const f=fixture();f.timeline.tracks[0].coverage=[];f.providers=[{id:'tx-locator',coverage:[{from:0,to:199}],queryable:true}];f.instances=[{definition:'tx-locator',checkpoint:{height:199,block_hash:H},verification:'selected_chain'}];
+  assert.equal(describe(def,f).coverage.percent,0);
+  delete f.timeline.tracks[0].coverage;assert.equal(describe(def,f).coverage.known,false);
+});
+check('raw measures retained inventory, not broader availability',()=>{
+  const f=fixture(),t=f.timeline.tracks[0];t.id='blocks';t.coverage=[{from:100,to:199}];t.gaps=[];
+  assert.equal(describe({id:'blocks',buildable:true},f).coverage.known,false);
+  t.retained_coverage={scope:'gateway_retained_raw',state:'complete',complete:true,ranges:[{from:110,to:119}],total_blocks:10};
+  assert.equal(describe({id:'blocks',buildable:true},f).coverage.percent,10);
+  t.retained_coverage.total_blocks=11;assert.equal(describe({id:'blocks'},f).coverage.known,false);
+});
+check('local headers explicitly avoid a network-sync denominator',()=>{
+  const f=fixture(),t=f.timeline.tracks[0];t.id='headers';t.potential_from=0;t.coverage=[{from:0,to:199}];t.gaps=[];f.timeline.target_height=999;
+  const p=describe({id:'headers',buildable:false},f).coverage;assert.equal(p.percent,100);assert.equal(p.total,200);assert.match(p.detail,/not network/);
+});
+check('precision preserves tiny positive, incomplete and exact terminal counts',()=>{
+  const f=fixture(),t=f.timeline.tracks[0];f.timeline.tip_height=Number.MAX_SAFE_INTEGER-1;t.potential_from=0;t.coverage=[{from:0,to:0}];t.gaps=[];
+  assert.equal(describe(def,f).coverage.percentageText,'<0.1%');
+  t.coverage=[{from:0,to:Number.MAX_SAFE_INTEGER-2}];const near=describe(def,f).coverage;assert.equal(near.percentageText,'>99.9%');assert.ok(near.percent<100);
+  t.coverage=[{from:0,to:Number.MAX_SAFE_INTEGER-1}];assert.equal(describe(def,f).coverage.percentageText,'100%');
+  f.timeline.tip_height=Number.MAX_SAFE_INTEGER;assert.equal(describe(def,f).coverage.known,false);
+});
+check('an owner run cannot supply progress for another independently armed layer',()=>{
+  const f=fixture();assert.equal(describe({id:'txio-values'},f).run,null);
+  f.run={};f.job={index:'tx-locator',state:'running',from:100,to:199,height:149};assert.equal(describe(def,f).run.known,false);
+});
+check('contradictory same-height hashes and relevant errors suppress percentages',()=>{
+  const f=fixture();f.run.run.target_hash=A;assert.equal(describe(def,f).run.known,false);
+  f.run.run.target_hash=H;f.run.run.consumers[0].height=199;assert.equal(describe(def,f).run.known,false);
+  f.errors=['tx-locator: invalid saved checkpoint'];assert.equal(describe(def,f).coverage.known,false);
+  f.errors=['utxo-state: unavailable'];assert.equal(describe(def,f).coverage.known,true);
+});
+check('saved recipe run identity must match its currently saved definition',()=>{
+  const f=fixture(),recipe={...def,savedRecipe:true,revision:'r1',semantic_hash:C},p=f.run.run.consumers[0];p.range_mode='continuous_prefix';p.recipe_revision='r1';p.recipe_semantic_hash=C;
+  assert.equal(describe(recipe,f).run.percent,25);recipe.revision='r2';assert.equal(describe(recipe,f).run.known,false);
+  recipe.revision='r1';recipe.semantic_hash=A;assert.equal(describe(recipe,f).run.known,false);
+});
+check('historical live windows report their terminal outcome',()=>{
+  const f=fixture(),r=f.run.run;r.request.out=null;r.request.consumers[0].live=true;
+  for(const [state,label] of [['complete','Completed'],['failed','Failed'],['cancelled','Cancelled']]){r.state=state;const p=describe(def,f).run;assert.equal(p.label,'Last run');assert.equal(p.statusLabel,label);assert.match(p.detail,/no longer active/);}
+});
+check('coverage age and in-flight refresh stay explicit',()=>{
+  const f=fixture();f.observation.details_age_milliseconds=14999;f.observation.details_refreshing=true;
+  assert.equal(describe(def,f).coverage.statusLabel,'Recorded snapshot · 14 s old · refreshing');
+  f.observation.progress_error='queue failed';assert.equal(describe(def,f).run.known,false);assert.equal(describe(def,f).coverage.known,false);
+});
+check('older enrichment gaps cannot borrow a completed checkpoint percentage',()=>{
+  const f=fixture(),p=f.run.run.consumers[0];p.height=199;p.block_hash=H;p.missing_ranges=[{from:110,to:119}];p.next_required_height=110;
+  assert.equal(describe(def,f).run.known,false);
+  p.next_required_height=200;p.state='complete';f.run.run.state='complete';assert.equal(describe(def,f).run.percent,100);
+  for(const state of ['changed','review_limit']){p.saved_coverage_state=state;assert.equal(describe(def,f).run.known,false);}
+});
+console.log(checks+' progress semantic checks passed.');

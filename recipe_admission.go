@@ -62,7 +62,7 @@ func recipeAdmissionCloneRequest(req indexRunRequest) (indexRunRequest, error) {
 }
 
 func recipeAdmissionBuild(resolved resolvedSavedRecipe, req indexRunRequest, targetHeight int64, targetHash string) (recipeAdmissionPlan, error) {
-	if resolved.Source == "bitcoin.ordered" && resolved.History == "sparse" && len(resolved.Definition.Lookups) == 0 {
+	if recipeBitcoinEventSource(resolved.Source) && resolved.History == "sparse" && len(resolved.Definition.Lookups) == 0 {
 		for _, selection := range req.Consumers {
 			if selection.Index == resolved.ID && selection.Rebuild {
 				return recipeAdmissionPlan{}, fmt.Errorf("sparse rebuild requires declared source evidence")
@@ -80,7 +80,7 @@ func recipeAdmissionBuildIdentity(resolved resolvedSavedRecipe, req indexRunRequ
 	sparse := recipeSparseSource(resolved.Source) && resolved.History == "sparse"
 	ordered := recipePrefixSource(resolved.Source) && resolved.History == "ordered"
 	projection := resolved.Source == recipeUTXOProjectionSource && resolved.History == "projection" && resolved.Origin == 0
-	sourceEvidence := resolved.Source == "bitcoin.ordered" && resolved.History == "sparse"
+	sourceEvidence := recipeBitcoinEventSource(resolved.Source) && resolved.History == "sparse"
 	if resolved.ID == "" || !recipeStoreHashValid(resolved.Revision) || !recipeStoreHashValid(resolved.SemanticHash) || (!sparse && !ordered && !projection) || resolved.Origin < 0 {
 		return p, fmt.Errorf("unsupported recipe admission identity or capability")
 	}

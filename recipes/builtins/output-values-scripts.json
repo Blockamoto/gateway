@@ -1,5 +1,4 @@
-{
-  "format": "gateway-recipe",
+{"gateway":{"recipe":{
   "version": 1,
   "id": "output-values-scripts",
   "name": "Retained output values and scripts",
@@ -83,4 +82,4 @@
       }
     ]
   }
-}
+}}}

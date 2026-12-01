@@ -146,7 +146,7 @@ func TestParcelReplayMainnetReference079(t *testing.T) {
 	backend := &parcelReplayBackend079{blocks: byHeight}
 	app := &app{dataDir: root}
 	rawSpenderCalls := 0
-	consumer := &bitmapRunConsumer{a: app, root: root, id: bitmapReplayParcelID, hashAt: hashAt,
+	consumer := &bitmapRunConsumer{a: app, root: root, id: bitmapReplayParcelLegacyID, hashAt: hashAt,
 		blockAt: func(_ context.Context, h int64) (blockView, error) {
 			b, ok := byHeight[h]
 			if !ok {
@@ -203,7 +203,7 @@ func TestParcelReplayMainnetReference079(t *testing.T) {
 	if err := districtConsumer.publish(ctx, dh); err != nil {
 		t.Fatal(err)
 	}
-	parcel := bitmapTestConsumer(t, root, bitmapReplayParcelID)
+	parcel := bitmapTestConsumer(t, root, bitmapReplayParcelLegacyID)
 	parcel.hashAt, parcel.blockAt = consumer.hashAt, consumer.blockAt
 	parcel.parcelRawSpender, parcel.parcelRawTransaction = consumer.parcelRawSpender, consumer.parcelRawTransaction
 	previous := bitmapDevelopmentHead{Schema: 1, Index: parcel.id, Profile: parcel.instance.Profile, ProfileHash: parcel.instance.ProfileHash, Height: childBlock.Height - 1, BlockHash: childBlock.PreviousBlockHash, SegmentStart: bitmapDevelopmentStart, DistrictInstance: bitmapStandardDistrictID,
@@ -238,7 +238,7 @@ func TestParcelReplayMainnetReference079(t *testing.T) {
 	if err := parcel.Apply(ctx, childBlock, &subset); err == nil || !strings.Contains(err.Error(), "complete authenticated inventory") {
 		t.Fatalf("subset of real occurrences accepted as a complete inventory: %v", err)
 	}
-	reopened, err := readBitmapDevelopmentHead(ctx, root, bitmapReplayParcelID)
+	reopened, err := readBitmapDevelopmentHead(ctx, root, bitmapReplayParcelLegacyID)
 	if err != nil || reopened == nil || reopened.Commitment != before || reopened.Height != childBlock.Height-1 || reopened.WinnerCount != 0 {
 		t.Fatalf("rejected fabricated claims changed Parcel coverage or winners: %+v %v", reopened, err)
 	}

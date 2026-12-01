@@ -28,8 +28,14 @@ func recipeOrderedJSONObj(raw json.RawMessage, allowed ...string) (map[string]js
 	return object, nil
 }
 
-func parseOrderedRecipeProgram(raw []byte, allowEmit bool) (recipeOrderedProgram, error) {
+func parseOrderedRecipeProgram(raw []byte, allowEmit bool, profiles ...string) (recipeOrderedProgram, error) {
 	var program recipeOrderedProgram
+	if len(profiles) > 1 {
+		return program, fmt.Errorf("one execution profile is required")
+	}
+	if len(profiles) == 1 {
+		program.ExecutionProfile = profiles[0]
+	}
 	if len(raw) > recipeMaxDefinitionBytes {
 		return program, errRecipeStateBudget
 	}
@@ -144,7 +150,11 @@ func parseOrderedRecipeProgram(raw []byte, allowEmit bool) (recipeOrderedProgram
 			return fmt.Errorf("ordered step array required")
 		}
 		for _, step := range steps {
-			instruction, e := recipeOrderedJSONObj(step, "op", "name", "table", "expr", "key", "body", "else")
+			allowed := []string{"op", "name", "table", "expr", "key", "body", "else"}
+			if program.ExecutionProfile == recipeOrderedStreamingProfile {
+				allowed = append(allowed, "kind", "as")
+			}
+			instruction, e := recipeOrderedJSONObj(step, allowed...)
 			if e != nil {
 				return e
 			}

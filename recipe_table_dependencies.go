@@ -58,11 +58,7 @@ func recipeResolveBuiltinDefinition(dep recipeDependency) (resolvedSavedRecipe, 
 	if dep.Scope != "builtin" || dep.Instance != bitmapStandardDistrictID || dep.Revision != revision || dep.SemanticHash != semantic {
 		return resolvedSavedRecipe{}, fmt.Errorf("builtin table definition identity differs")
 	}
-	raw, err := json.Marshal(builtinBitmapDistrictProgram.definition)
-	if err != nil {
-		return resolvedSavedRecipe{}, err
-	}
-	return recipeResolveView(recipeRegistryView{Recipe: builtinBitmapDistrictProgram.definition, RecipeJSON: string(raw), Revision: revision, SemanticHash: semantic, Validated: true})
+	return recipeResolveBuiltinProgram(builtinBitmapDistrictProgram, revision, semantic)
 }
 
 func recipeTableParentDeclares(parent resolvedSavedRecipe, dep recipeDependency) bool {

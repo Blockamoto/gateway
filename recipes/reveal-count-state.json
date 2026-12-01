@@ -1,5 +1,4 @@
-{
-  "format": "gateway-recipe",
+{"gateway":{"recipe":{
   "version": 1,
   "id": "my-reveal-count",
   "name": "Reveal count from inscription origin",
@@ -88,4 +87,4 @@
       }
     ]
   }
-}
+}}}

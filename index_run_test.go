@@ -91,11 +91,13 @@ func TestTimelineRunSharesBlocksWithIndependentStateAndNoRawTrack(t *testing.T) 
 	if _, err = a.startIndexRun(context.Background(), req, p.PlanID); err != nil {
 		t.Fatal(err)
 	}
-	d := waitRun(t, a)
+	// Six real native consumers include Sat and address publication work; wait
+	// for their durable boundary instead of treating 15 seconds as throughput.
+	d := waitRecipeSparseLargeRun(t, a)
 	if d.Run.State != "complete" {
 		t.Fatal(d.Run)
 	}
-	if d.Run.Counts.SourceReads != 2 || d.Run.Counts.DecodedBlocks != 2 || d.Run.Counts.InscriptionExtractions != 2 {
+	if d.Run.Counts.SourceReads != 2 || d.Run.Counts.DecodedBlocks != 4 || d.Run.Counts.OrderedSourceVerifications != 2 || d.Run.Counts.InscriptionExtractions != 0 {
 		t.Fatal("duplicate source work", d.Run.Counts)
 	}
 	for _, c := range d.Run.Consumers {
@@ -425,18 +427,9 @@ func installRunProtocolHeader(t *testing.T, a *app, block *blockView) {
 
 func TestTimelineRunBitmapSharedExtractionAndRetainedParcelProvenanceWait(t *testing.T) {
 	a := runTestApp(t)
-	b0 := bitmapDevelopmentFixtureBlock(bitmapDevelopmentStart, "", "792435.bitmap")
-	installRunProtocolHeader(t, a, &b0)
-	parent, err := hex.DecodeString(b0.Transactions[1].TxID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i, j := 0, len(parent)-1; i < j; i, j = i+1, j-1 {
-		parent[i], parent[j] = parent[j], parent[i]
-	}
-	b1 := bitmapDevelopmentFixtureBlock(b0.Height+1, b0.Hash, "0.792435.bitmap")
-	b1.Transactions[1].Inputs[0].Witness = ordWitness050(inscriptionTestScript([]byte{1}, []byte("text/plain"), []byte{3}, parent, nil, []byte("0.792435.bitmap")))
-	installRunProtocolHeader(t, a, &b1)
+	b0, b1 := inventoryLiveMainnetBlocks080(t)
+	installInventoryLiveHeader080(t, a, b0)
+	installInventoryLiveHeader080(t, a, b1)
 	a.indexRunSourceBlock = func(ctx context.Context, target blockTarget, retention string) (blockView, error) {
 		for _, b := range []blockView{b0, b1} {
 			if b.Height == target.Height && b.Hash == target.HashDisplay {
@@ -454,20 +447,14 @@ func TestTimelineRunBitmapSharedExtractionAndRetainedParcelProvenanceWait(t *tes
 	if _, err = a.startIndexRun(context.Background(), req, p.PlanID); err != nil {
 		t.Fatal(err)
 	}
-	done := waitRun(t, a)
-	if done.Run.State != "complete" || done.Run.Counts.SourceReads != 1 || done.Run.Counts.InscriptionExtractions != 1 {
-		t.Fatal("empty Parcel evaluation duplicated extraction or blocked the run", done.Run)
+	done := waitRecipeSparseLargeRun(t, a)
+	if done.Run.State != "complete" || done.Run.Counts.SourceReads != 1 || done.Run.Counts.OrderedSourceVerifications != 1 || done.Run.Counts.InscriptionExtractions != 0 {
+		t.Fatal("District duplicated owned source work or blocked the run", done.Run)
 	}
 	for _, c := range done.Run.Consumers {
 		if c.Height != b0.Height || c.State != "complete" || c.Commitment == "" {
 			t.Fatal(c)
 		}
-	}
-	// Retained Parcel implementation semantics remain testable without enabling
-	// the unavailable public track or giving it scheduler consent.
-	parcel := bitmapTestConsumer(t, a.dataDir, bitmapCanonicalParcelID)
-	if err = parcel.Apply(context.Background(), b0, nil); err != nil {
-		t.Fatal(err)
 	}
 	last = b1.Height
 	p, err = a.planIndexRun(context.Background(), req)
@@ -477,19 +464,47 @@ func TestTimelineRunBitmapSharedExtractionAndRetainedParcelProvenanceWait(t *tes
 	if _, err = a.startIndexRun(context.Background(), req, p.PlanID); err != nil {
 		t.Fatal(err)
 	}
-	done = waitRun(t, a)
-	if done.Run.State != "complete" || done.Run.Counts.InscriptionExtractions != 1 || done.Run.Counts.SourceReads != 1 {
+	done = waitRecipeSparseLargeRun(t, a)
+	if done.Run.State != "complete" || done.Run.Counts.InscriptionExtractions != 0 || done.Run.Counts.OrderedSourceVerifications != 1 || done.Run.Counts.SourceReads != 1 {
 		t.Fatal("enabled District repeated shared facts", done.Run)
 	}
-	if err = parcel.Apply(context.Background(), b1, nil); !errors.Is(err, ErrBitmapEvidenceRequired) {
+	// Separate frozen codec/provenance vectors retain the old unresolved-parent
+	// assertion. They do not claim current raw-source admission or enable an old
+	// public Parcel writer; the public scheduler above uses authentic bodies.
+	legacyRoot := t.TempDir()
+	district := bitmapTestConsumer(t, legacyRoot, bitmapCanonicalDistrictID)
+	parcel := bitmapTestConsumer(t, legacyRoot, bitmapCanonicalParcelID)
+	legacyFirst := bitmapDevelopmentFixtureBlock(bitmapDevelopmentStart, "", "792435.bitmap")
+	parent, err := hex.DecodeString(legacyFirst.Transactions[1].TxID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, j := 0, len(parent)-1; i < j; i, j = i+1, j-1 {
+		parent[i], parent[j] = parent[j], parent[i]
+	}
+	legacyNext := bitmapDevelopmentFixtureBlock(legacyFirst.Height+1, legacyFirst.Hash, "0.792435.bitmap")
+	legacyNext.Transactions[1].Inputs[0].Witness = ordWitness050(inscriptionTestScript([]byte{1}, []byte("text/plain"), []byte{3}, parent, nil, []byte("0.792435.bitmap")))
+	if err = district.applyBitmapOracle(context.Background(), legacyFirst, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err = parcel.applyBitmapOracle(context.Background(), legacyFirst, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err = district.applyBitmapOracle(context.Background(), legacyNext, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err = parcel.applyBitmapOracle(context.Background(), legacyNext, nil); !errors.Is(err, ErrBitmapEvidenceRequired) {
 		t.Fatal("retained Parcel lost its unresolved provenance fence", err)
 	}
-	pending, err := readBitmapPending(context.Background(), a.dataDir, bitmapCanonicalParcelID, parcel.head)
+	pending, err := readBitmapPending(context.Background(), legacyRoot, bitmapCanonicalParcelID, parcel.head)
 	if err != nil || pending == nil || len(pending.Candidates) != 1 || pending.Candidates[0].Eligibility != "unresolved" {
 		t.Fatal(pending, err)
 	}
 	if _, err = os.Stat(filepath.Join(a.dataDir, "indexes", "sat-state", "head.json")); !os.IsNotExist(err) {
 		t.Fatal("conditional Parcel proof started Sats", err)
+	}
+	if _, err = os.Stat(filepath.Join(legacyRoot, "indexes", "sat-state", "head.json")); !os.IsNotExist(err) {
+		t.Fatal("frozen provenance vector started Sats", err)
 	}
 }
 

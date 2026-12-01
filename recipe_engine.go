@@ -20,20 +20,22 @@ import (
 // recipeDefinition is an executable document, not a selector for a built-in
 // index. Presentation and dependency identities do not choose an algorithm.
 type recipeDefinition struct {
-	Ordered      json.RawMessage      `json:"ordered,omitempty"`
-	Storage      string               `json:"storage,omitempty"`
-	Format       string               `json:"format"`
-	Version      int                  `json:"version"`
-	ID           string               `json:"id"`
-	Name         string               `json:"name"`
-	Source       string               `json:"source"`
-	Origin       int64                `json:"origin"`
-	History      string               `json:"history"`
-	Dependencies []recipeDependency   `json:"dependencies"`
-	Lookups      []recipeSourceLookup `json:"lookups,omitempty"`
-	Exports      []recipeExport       `json:"exports,omitempty"`
-	Tables       []recipeTable        `json:"tables"`
-	Steps        []recipeStep         `json:"steps,omitempty"`
+	ExecutionProfile string               `json:"execution_profile,omitempty"`
+	Flow             *recipeFlowGraph     `json:"flow,omitempty"`
+	Ordered          json.RawMessage      `json:"ordered,omitempty"`
+	Storage          string               `json:"storage,omitempty"`
+	Format           string               `json:"format"`
+	Version          int                  `json:"version"`
+	ID               string               `json:"id"`
+	Name             string               `json:"name"`
+	Source           string               `json:"source"`
+	Origin           int64                `json:"origin"`
+	History          string               `json:"history"`
+	Dependencies     []recipeDependency   `json:"dependencies"`
+	Lookups          []recipeSourceLookup `json:"lookups,omitempty"`
+	Exports          []recipeExport       `json:"exports,omitempty"`
+	Tables           []recipeTable        `json:"tables"`
+	Steps            []recipeStep         `json:"steps,omitempty"`
 }
 
 type recipeTable struct {
@@ -68,7 +70,9 @@ type recipeProgram struct {
 }
 type recipeRows map[string]map[string]map[string]any
 
-const recipeMaxDefinitionBytes = 1 << 20
+// Primary documents include formatting and other independent namespaces.
+const recipeMaxDefinitionBytes = 2 << 20
+const recipeMaxInternalDefinitionBytes = 1 << 20
 const recipeMaxSteps = 256
 const recipeMaxTables = 64
 const recipeMaxColumns = 128
@@ -123,7 +127,9 @@ func recipeCheckJSONValue(dec *json.Decoder, depth int) error {
 	return err
 }
 
-func parseRecipe(data []byte) (recipeDefinition, error) {
+// parseRecipeDefinition is only the private AST decoder. Public recipe JSON is
+// read by parseRecipe and must use the gateway.recipe namespace.
+func parseRecipeDefinition(data []byte) (recipeDefinition, error) {
 	var d recipeDefinition
 	if err := recipeValidateJSON(data); err != nil {
 		return d, fmt.Errorf("invalid recipe: %w", err)
@@ -159,9 +165,17 @@ func compileRecipe(d recipeDefinition) (*recipeProgram, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid recipe: %w", err)
 	}
-	d, err = parseRecipe(raw)
+	if len(raw) > recipeMaxInternalDefinitionBytes {
+		return nil, fmt.Errorf("compiled recipe exceeds byte limit")
+	}
+	d, err = parseRecipeDefinition(raw)
 	if err != nil {
 		return nil, err
+	}
+	if d.Flow != nil {
+		if err = recipeFlowVerify(d); err != nil {
+			return nil, recipeDiagnosticAt("RECIPE_FLOW_MISMATCH", "/flow", err.Error())
+		}
 	}
 	if d.Format != "gateway-recipe" {
 		return nil, recipeDiagnosticAt("RECIPE_UNSUPPORTED_FORMAT", "/format", "unsupported recipe format")
@@ -178,10 +192,13 @@ func compileRecipe(d recipeDefinition) (*recipeProgram, error) {
 	if d.Origin < 0 {
 		return nil, recipeDiagnosticAt("RECIPE_INVALID_ORIGIN", "/origin", "origin must be non-negative")
 	}
-	if len(d.Lookups) > 0 && !(d.Source == "bitcoin.ordered" && d.History == "sparse" && d.Storage == recipeOrderedSparseStorage) && !((d.Source == "bitcoin.ordered" || d.Source == "bitcoin.reveal") && d.History == "ordered" && d.Storage == recipeTablesStorage) {
+	if d.ExecutionProfile != "" && (d.ExecutionProfile != recipeOrderedStreamingProfile || len(d.Ordered) == 0 || d.Storage == "") {
+		return nil, recipeDiagnosticAt("RECIPE_EXECUTION_PROFILE", "/execution_profile", "streaming execution requires its explicit supported typed-program profile")
+	}
+	if len(d.Lookups) > 0 && !(recipeBitcoinEventSource(d.Source) && d.History == "sparse" && d.Storage == recipeOrderedSparseStorage) && !((recipeBitcoinEventSource(d.Source) || d.Source == "bitcoin.reveal") && d.History == "ordered" && d.Storage == recipeTablesStorage) {
 		return nil, recipeDiagnosticAt("RECIPE_LOOKUP_SOURCE", "/lookups", "source lookups require their supported source, history and storage contract")
 	}
-	if d.Source == "bitcoin.ordered" {
+	if recipeBitcoinEventSource(d.Source) {
 		return compileOrderedRecipe(d)
 	}
 	if recipeWholeBlockSource(d.Source) {
@@ -373,9 +390,30 @@ func recipeEvaluateExpr(e recipeExpr, event map[string]any, vars map[string]any)
 type recipeEvalBudget struct {
 	work, decodedBytes int
 	lookup             func(string, string) (any, error)
+	ctx                context.Context
+	remainingWork      *int
+	valueCheck         func(any) error
 }
 
-func recipeEvaluateExprBudget(e recipeExpr, event map[string]any, vars map[string]any, budget *recipeEvalBudget) (any, error) {
+func recipeEvaluateExprBudget(e recipeExpr, event map[string]any, vars map[string]any, budget *recipeEvalBudget) (outValue any, outErr error) {
+	if budget.valueCheck != nil {
+		defer func() {
+			if outErr == nil {
+				outErr = budget.valueCheck(outValue)
+			}
+		}()
+	}
+	if budget.ctx != nil {
+		if err := budget.ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	if budget.remainingWork != nil {
+		if *budget.remainingWork <= 0 {
+			return nil, errRecipeStateBudget
+		}
+		*budget.remainingWork--
+	}
 	budget.work++
 	if budget.work > recipeMaxExpressionWork {
 		return nil, fmt.Errorf("recipe expression work exceeds limit")
@@ -681,6 +719,14 @@ func (p *recipeProgram) evaluateRowProposals(event map[string]any, lookup func(s
 	}
 	rows := []recipeRowProposal{}
 	budget := &recipeEvalBudget{lookup: lookup}
+	if host, ok := spool.(interface {
+		evaluationBudget() (context.Context, *int)
+	}); ok {
+		budget.ctx, budget.remainingWork = host.evaluationBudget()
+	}
+	if host, ok := spool.(interface{ validateValue(any) error }); ok {
+		budget.valueCheck = host.validateValue
+	}
 	outputBytes := 0
 	var duplicateExportError error
 	outputLimit := recipeMaxEventOutputBytes
@@ -737,6 +783,11 @@ func (p *recipeProgram) evaluateRowProposals(event map[string]any, lookup func(s
 			}
 			var encoded []byte
 			var err error
+			if host, ok := spool.(interface{ validateRow(map[string]any) error }); ok {
+				if err = host.validateRow(row); err != nil {
+					return nil, false, err
+				}
+			}
 			if spool == nil {
 				encoded, err = json.Marshal(row)
 			} else {

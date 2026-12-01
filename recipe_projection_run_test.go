@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -202,7 +201,7 @@ func TestRecipeProjectionPublicLiveForkPauseAndHistoricalRestart(t *testing.T) {
 	a.setStatus(func(status *appStatus) { status.HeaderCount = 2; status.HeaderHeight = 1; status.TipHash = hash })
 	changed := resolved.Definition
 	changed.Name = "Updated checkpoint display name"
-	raw, err := json.Marshal(changed)
+	raw, err := recipeMarshalDocument(changed)
 	if err != nil {
 		t.Fatal(err)
 	}

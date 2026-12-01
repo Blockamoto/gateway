@@ -23,7 +23,7 @@ func saveSourceDAGRecipe(t *testing.T, a *app, id, source, keyField string, pare
 		value = `{"variable":"found"}`
 	}
 	encoded, _ := json.Marshal(deps)
-	raw := fmt.Sprintf(`{"format":"gateway-recipe","version":1,"id":%q,"name":%q,"source":%q,"origin":0,"history":"sparse","dependencies":%s,"exports":[{"name":"kind","kind":"same_block","table":"items","column":"value","type":"text"}],"tables":[{"name":"items","key":"id"}],"steps":[%s{"op":"write","table":"items","row":{"id":{"field":[%q]},"value":%s}}]}`, id, id, source, encoded, steps, keyField, value)
+	raw := fmt.Sprintf(`{"gateway":{"recipe":{"version":1,"id":%q,"name":%q,"source":%q,"origin":0,"history":"sparse","dependencies":%s,"exports":[{"name":"kind","kind":"same_block","table":"items","column":"value","type":"text"}],"tables":[{"name":"items","key":"id"}],"steps":[%s{"op":"write","table":"items","row":{"id":{"field":[%q]},"value":%s}}]}}}`, id, id, source, encoded, steps, keyField, value)
 	view, canonical, err := recipeRegistryCompile([]byte(raw))
 	if err != nil {
 		t.Fatal(err)

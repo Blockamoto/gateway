@@ -14,12 +14,12 @@ func TestParcelDiscoveryViewKeepsExperimentalDataPrivate079(t *testing.T) {
 	prepareDiscoveryFixtureRun079(t, a, start, start+1)
 	first := bitmapDevelopmentFixtureBlock(start, "", "0.100.bitmap", "01.100.bitmap")
 	installRunProtocolHeader(t, a, &first)
-	if _, err := appendParcelDiscovery079(ctx, a, first, nil); err != nil {
+	if _, err := appendParcelDiscoveryFrozenFixture079(ctx, a, first); err != nil {
 		t.Fatal(err)
 	}
 	second := bitmapDevelopmentFixtureBlock(start+1, first.Hash, "0.100.bitmap")
 	installRunProtocolHeader(t, a, &second)
-	head, err := appendParcelDiscovery079(ctx, a, second, nil)
+	head, err := appendParcelDiscoveryFrozenFixture079(ctx, a, second)
 	if err != nil {
 		t.Fatal(err)
 	}

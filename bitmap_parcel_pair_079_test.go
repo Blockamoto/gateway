@@ -10,21 +10,16 @@ import (
 	"time"
 )
 
-// Synthetic protocol-height blocks exercise publication ordering. Their
-// header slots are local fixtures, not a mainnet full-chain acceptance test.
+// Genuine early Bitcoin bodies at controlled protocol-height slots exercise
+// publication ordering, not authentic mainnet protocol-height coverage.
 func TestParcelPairHoldsDistrictUntilExactCompleteCatchup079(t *testing.T) {
 	ctx := context.Background()
 	a := runTestApp(t)
-	b0 := bitmapDevelopmentFixtureBlock(bitmapDevelopmentStart, "")
-	installRunProtocolHeader(t, a, &b0)
-	b1 := bitmapDevelopmentFixtureBlock(b0.Height+1, b0.Hash)
-	installRunProtocolHeader(t, a, &b1)
-	b2 := bitmapDevelopmentFixtureBlock(b1.Height+1, b1.Hash)
-	installRunProtocolHeader(t, a, &b2)
-	b3 := bitmapDevelopmentFixtureBlock(b2.Height+1, b2.Hash)
-	installRunProtocolHeader(t, a, &b3)
-	b4 := bitmapDevelopmentFixtureBlock(b3.Height+1, b3.Hash)
-	installRunProtocolHeader(t, a, &b4)
+	b0 := parcelOwnedProtocolSlot080(t, a, bitmapDevelopmentStart, 0)
+	b1 := parcelOwnedProtocolSlot080(t, a, b0.Height+1, 1)
+	b2 := parcelOwnedProtocolSlot080(t, a, b1.Height+1, 2)
+	b3 := parcelOwnedProtocolSlot080(t, a, b2.Height+1, 3)
+	b4 := parcelOwnedProtocolSlot080(t, a, b3.Height+1, 4)
 	a.parcelEvidenceHooks079 = &parcelEvidenceHooks079{Timeline: func() indexTimelineView {
 		return testParcelProofTimeline079("retained-raw", b4.Height, b4.Height)
 	}}
@@ -60,7 +55,9 @@ func TestParcelPairHoldsDistrictUntilExactCompleteCatchup079(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writer, err := openBitmapRunConsumer(ctx, a, bitmapStandardDistrictID)
+	// The barrier is exercised through the native writer with owned bodies;
+	// only their scheduler heights and the advertised proof prefix are controlled.
+	writer, err := openBitmapStoredConsumer(ctx, a, bitmapStandardDistrictID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,10 +248,8 @@ func TestParcelPairCapsDistrictLiveWhenTipAdvances079(t *testing.T) {
 func TestParcelValidationWakesOnlyForRelevantPrefixWithoutQuota079(t *testing.T) {
 	ctx := context.Background()
 	a := runTestApp(t)
-	b0 := bitmapDevelopmentFixtureBlock(bitmapDevelopmentStart, "")
-	installRunProtocolHeader(t, a, &b0)
-	b1 := bitmapDevelopmentFixtureBlock(b0.Height+1, b0.Hash)
-	installRunProtocolHeader(t, a, &b1)
+	b0 := parcelOwnedProtocolSlot080(t, a, bitmapDevelopmentStart, 0)
+	b1 := parcelOwnedProtocolSlot080(t, a, b0.Height+1, 1)
 	a.indexRunSourceBlock = func(_ context.Context, target blockTarget, _ string) (blockView, error) {
 		if target.Height == b0.Height {
 			return b0, nil

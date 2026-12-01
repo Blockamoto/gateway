@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"strings"
 	"sync"
 	"time"
 )
@@ -14,11 +16,55 @@ const indexStatusDetailInterval = 30 * time.Second
 const indexStatusPollBudget = 8 << 20
 
 type indexStatusObservation struct {
+	DetailsChainCurrent           bool   `json:"details_chain_current"`
+	RunChainCurrent               bool   `json:"run_chain_current"`
+	DetailsError                  string `json:"details_error,omitempty"`
+	ProgressError                 string `json:"progress_error,omitempty"`
 	Mode                          string `json:"mode"`
 	DetailsObservedAt             string `json:"details_observed_at"`
 	DetailsAgeMilliseconds        int64  `json:"details_age_milliseconds"`
 	DetailsRefreshing             bool   `json:"details_refreshing"`
 	DetailsRefreshIntervalSeconds int    `json:"details_refresh_interval_seconds"`
+}
+
+// Percentages must not attach an older cached coverage map or durable paused
+// run to a changed selected chain. This bounded read checks only local header
+// anchors; it never contacts Core/peers, repairs files, or starts work.
+func (a *app) observeIndexProgressChain(out *indexStatusView) {
+	if out.Observation == nil {
+		return
+	}
+	out.Observation.DetailsChainCurrent = false
+	out.Observation.RunChainCurrent = false
+	a.headerChainMu.RLock()
+	defer a.headerChainMu.RUnlock()
+	if _, err := os.Stat(headerAppendMarkerPath051(a.headersPath)); !os.IsNotExist(err) {
+		return
+	}
+	f, err := os.Open(a.headersPath)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size()%80 != 0 {
+		return
+	}
+	h := &timelineLocalReader{file: f, count: info.Size() / 80, hashes: make(map[int64]string)}
+	out.Observation.DetailsChainCurrent = out.Timeline.TipKnown && out.Timeline.TipHeight == h.count-1 && h.matches(out.Timeline.TipHeight, out.Timeline.TipHash)
+	run := out.Run.Run
+	if run == nil || len(run.Consumers) > 512 || !h.matches(run.TargetHeight, run.TargetHash) {
+		return
+	}
+	for _, progress := range run.Consumers {
+		if progress.State == "off" || progress.AdmissionState == "off" {
+			continue
+		}
+		if progress.Height >= progress.From && (!validHash(progress.BlockHash) || !h.matches(progress.Height, strings.ToLower(progress.BlockHash))) {
+			return
+		}
+	}
+	out.Observation.RunChainCurrent = true
 }
 
 type indexStatusPollCache struct {
@@ -41,11 +87,17 @@ func statusObservation(mode string, at time.Time, refreshing bool) *indexStatusO
 	return &indexStatusObservation{Mode: mode, DetailsObservedAt: at.UTC().Format(time.RFC3339Nano), DetailsAgeMilliseconds: age, DetailsRefreshing: refreshing, DetailsRefreshIntervalSeconds: int(indexStatusDetailInterval / time.Second)}
 }
 
-func (a *app) refreshIndexStatusProgress(out *indexStatusView) {
+func (a *app) refreshIndexStatusProgress(out *indexStatusView) string {
+	var progressErrors []string
 	out.Run = a.indexRunSnapshot()
+	if out.Run.Error != "" {
+		progressErrors = append(progressErrors, "run: "+out.Run.Error)
+	}
 	out.Job = a.indexJobSnapshot()
 	if jobs, err := a.indexJobsSnapshot(); err == nil {
 		out.Jobs = jobs
+	} else {
+		progressErrors = append(progressErrors, "queue: "+err.Error())
 	}
 	out.Browse = resolvedIngestionCapabilities(out.Run)
 	a.settingsMu.RLock()
@@ -57,6 +109,7 @@ func (a *app) refreshIndexStatusProgress(out *indexStatusView) {
 			out.Providers[n].OnDemand = peersAvailable
 		}
 	}
+	return strings.Join(progressErrors, "; ")
 }
 
 func (a *app) indexStatusSnapshot() indexStatusView {
@@ -70,8 +123,10 @@ func (a *app) indexStatusSnapshot() indexStatusView {
 	} else {
 		out = a.indexStatus()
 	}
-	a.refreshIndexStatusProgress(&out)
+	progressError := a.refreshIndexStatusProgress(&out)
 	out.Observation = statusObservation("details", at, false)
+	out.Observation.ProgressError = progressError
+	a.observeIndexProgressChain(&out)
 	raw, err := json.Marshal(out)
 	if err == nil && len(raw) > indexStatusPollBudget {
 		err = fmt.Errorf("detailed index status exceeds the bounded progress snapshot budget")
@@ -131,14 +186,19 @@ func (a *app) indexProgressStatus(ctx context.Context) (indexStatusView, error) 
 		if time.Since(c.completed) >= indexStatusDetailInterval && !c.refreshing {
 			a.startIndexStatusRefreshLocked()
 		}
-		raw, at, refreshing := c.raw, c.at, c.refreshing
+		raw, at, refreshing, detailsErr := c.raw, c.at, c.refreshing, c.err
 		c.mu.Unlock()
 		var out indexStatusView
 		if err := json.Unmarshal(raw, &out); err != nil {
 			return out, err
 		}
-		a.refreshIndexStatusProgress(&out)
+		progressError := a.refreshIndexStatusProgress(&out)
 		out.Observation = statusObservation("progress", at, refreshing)
+		out.Observation.ProgressError = progressError
+		if detailsErr != nil {
+			out.Observation.DetailsError = detailsErr.Error()
+		}
+		a.observeIndexProgressChain(&out)
 		return out, nil
 	}
 }

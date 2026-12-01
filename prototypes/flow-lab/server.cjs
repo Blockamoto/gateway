@@ -1,0 +1,7 @@
+'use strict';
+// This server serves only four static prototype assets, on loopback. It has no API.
+const http=require('node:http'),fs=require('node:fs'),path=require('node:path');
+const directory=path.join(__dirname,'dist');
+const allowed=new Map([['/','index.html'],['/index.html','index.html'],['/styles.css','styles.css'],['/engine.js','engine.js'],['/app.js','app.js']]);
+const server=http.createServer((req,res)=>{const p=new URL(req.url,'http://127.0.0.1').pathname,file=allowed.get(p);if(req.method!=='GET'&&req.method!=='HEAD'){res.writeHead(405);return res.end('Read-only static preview');}if(!file){res.writeHead(404);return res.end('No API or file at this path');}const data=fs.readFileSync(path.join(directory,file));res.writeHead(200,{'Content-Type':file.endsWith('.js')?'text/javascript; charset=utf-8':file.endsWith('.css')?'text/css; charset=utf-8':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'self'; connect-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'"});res.end(req.method==='HEAD'?undefined:data);});
+server.listen(Number(process.env.FLOW_LAB_PORT||0),'127.0.0.1',()=>{const runtime={pid:process.pid,url:'http://127.0.0.1:'+server.address().port,root:directory};fs.writeFileSync(path.join(__dirname,'runtime.json'),JSON.stringify(runtime,null,2));console.log('Flow Lab: '+runtime.url);});

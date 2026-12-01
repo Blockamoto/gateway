@@ -19,7 +19,9 @@ func TestInscriptionNumberingEnrichmentReorgCommonHeadReuse(t *testing.T) {
 		b.PreviousBlockHash = previous
 		b.Transactions[0].Outputs[0].ValueSats = subsidyAtHeight(h)
 		blocks[h] = b
-		if e = s.appendBlock(b, firstMainnetInscriptionHeight, "ephemeral"); e != nil {
+		// Retain the frozen synthetic occurrence codec while testing numbering
+		// prefix recovery; these decoded IDs are not raw-source authority.
+		if e = indexStoreAppendFrozenFixture(s, b, firstMainnetInscriptionHeight, "ephemeral"); e != nil {
 			t.Fatal(e)
 		}
 		previous = b.Hash
@@ -55,7 +57,7 @@ func TestInscriptionNumberingEnrichmentReorgCommonHeadReuse(t *testing.T) {
 		t.Errorf("selected enrichment still points to orphan height %d after successful common-prefix repair (want %d)", head.Source.Height, s.checkpoint.Height)
 	}
 	s.numberingValues = values(context.Background(), fork)
-	if e = s.appendBlock(fork, firstMainnetInscriptionHeight, "ephemeral"); e != nil {
+	if e = indexStoreAppendFrozenFixture(s, fork, firstMainnetInscriptionHeight, "ephemeral"); e != nil {
 		t.Fatal(e)
 	}
 	b, e := s.readBatch(s.head.Commitment)

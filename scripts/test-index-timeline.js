@@ -165,4 +165,4 @@ const disabledParcelModel=trackModel(parcelDefinition,{live:[{index:parcelDefini
 assert.equal(disabledParcelModel.on,false);assert.equal(disabledParcelModel.live,false);assert.equal(disabledParcelModel.state,'Processing disabled');
 console.log('Parcel timeline availability PASS: empty policies/jobs hidden; saved data hidden from timeline; stale active status remains disabled.');
 
-assert.equal(sandbox.window.GatewayIndexTimeline.parcelVisible({id:'bitmap-parcels-standard-v1-replay',kind:'parcel',buildable:true}),true,'Replay-backed Parcel track is visible');
+assert.equal(sandbox.window.GatewayIndexTimeline.parcelVisible({id:'bitmap-parcels-standard-v1-replay-v4',kind:'parcel',buildable:true}),true,'Replay-backed Parcel track is visible');

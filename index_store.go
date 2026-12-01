@@ -544,7 +544,7 @@ func (s *indexStore) appendPreparedBlock(block blockView, from int64, retention 
 			}
 			extracted = *prepared
 		} else {
-			extracted, e = extractInscriptionOccurrences(block)
+			extracted, e = extractInscriptionOccurrencesContext(s.ordinalContext(), block)
 			if e != nil {
 				return e
 			}

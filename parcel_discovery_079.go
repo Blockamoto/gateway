@@ -473,7 +473,7 @@ func appendParcelDiscovery079(ctx context.Context, a *app, block blockView, prep
 		return nil, fmt.Errorf("Parcel discovery requires the exact next selected block after %d", lastHeight)
 	}
 	if prepared == nil {
-		x, e := extractInscriptionOccurrences(block)
+		x, e := extractInscriptionOccurrencesContext(ctx, block)
 		if e != nil {
 			return nil, e
 		}

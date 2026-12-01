@@ -45,13 +45,17 @@ async function run() {
       }
       if(url.pathname==='/favicon.ico')return reply('','image/x-icon');
       if(url.pathname==='/api/v1/appearance')return reply({theme:'light',default:'light'});
+      if(url.pathname==='/api/v1/index/layout/hierarchy')return reply({revision:0,nodes:[]});
+      if(url.pathname==='/api/v1/index/recipes')return reply([]);
+      if(url.pathname==='/api/v1/index/recipes/catalogue')return reply({version:1,sources:[],functions:[],steps:[]});
+      if(url.pathname==='/api/v1/network')return reply({enabled:false,headers_user_paused:true,headers:{header_state:'paused'}});
       if(url.pathname==='/api/v1/bitmap/profiles')return reply({instances:[],drafts:[]});
       if(url.pathname==='/api/v1/navigate')return reply({error:'Offline block fixture'},'application/json',503);
       const body=req.method()==='POST'?req.postDataJSON():null;
       calls.push({method:req.method(),path:url.pathname,body});
       if(['/api/v1/index/status','/api/v1/index/progress'].includes(url.pathname))return reply(snapshot);
       if(url.pathname==='/api/v1/bitmap/target-coverage')return reply({state:'not_built',axis:url.searchParams.get('axis'),from:Number(url.searchParams.get('from')),to:Number(url.searchParams.get('to')),bins:[],note:'No target mapping in this fixture.'});
-      if(url.pathname==='/api/v1/bitmap/view')return reply({kind:'parcel',instance:'bitmap-parcels-standard-v1-replay',state:'provisional',discovery_state:'not_yet_validated',profile_hash:'c'.repeat(64),discovery_snapshot:{height:792440,block_hash:'a'.repeat(64),commitment:'b'.repeat(64),profile_hash:'c'.repeat(64)},discovery_coverage:[{from:792435,to:792440}],provisional_candidates:[{status:'invalid_syntax',reason:'Unknown target',blocator:'0i9.792440'}]});
+      if(url.pathname==='/api/v1/bitmap/view')return reply({kind:'parcel',instance:'bitmap-parcels-standard-v1-replay-v4',state:'provisional',discovery_state:'not_yet_validated',profile_hash:'c'.repeat(64),discovery_snapshot:{height:792440,block_hash:'a'.repeat(64),commitment:'b'.repeat(64),profile_hash:'c'.repeat(64)},discovery_coverage:[{from:792435,to:792440}],provisional_candidates:[{status:'invalid_syntax',reason:'Unknown target',blocator:'0i9.792440'}]});
       if(url.pathname==='/api/v1/index/query')return reply({rows:[],total:0,total_known:true,inspected_blocks:0,chain_state:'selected_chain'});
       if(url.pathname==='/api/v1/index/plan')return reply({definition:snapshot.definitions.find(d=>d.id===body.index),from:body.from,to:body.to??snapshot.timeline.tip_height,retention:body.retention,dependencies:[],notes:['Disposable plan only.'],storage_estimate:'Fixture',verification:'selected_chain'});
       unexpected.push(req.method()+' '+url.pathname);
@@ -71,7 +75,7 @@ async function run() {
   await page.goto(origin+'/indexes',{waitUntil:'networkidle'});await page.locator('#timeline-collapse:not([aria-expanded=true])').click();
     await page.locator('#timeline-divider').waitFor();if(await page.locator('#timeline-group-blocks').getAttribute('aria-expanded')==='false')await page.locator('#timeline-group-blocks').click();
     assert.deepEqual(await page.locator('.timeline-track').evaluateAll(nodes=>nodes.map(n=>n.dataset.index)),['headers','blocks'],'Headers and Blocks are default tracks even without stored blocks');
-    assert.equal(await page.locator('#timeline-add-index').isDisabled(),true,'Canonical built-ins remain fixed; custom Bitmap creation is unavailable');
+    assert.equal(await page.locator('#timeline-add-index').isDisabled(),false,'The current authoring command can add categories and saved recipe tracks; opening it is separate from indexing');
     await page.locator('.timeline-track[data-index="blocks"] .timeline-track-select').click();
     await page.locator('#timeline-details').evaluate(el=>el.open=true);
     assert.deepEqual(await page.locator('.timeline-track').evaluateAll(nodes=>nodes.map(n=>n.dataset.index)),['headers','blocks']);
@@ -249,7 +253,7 @@ async function run() {
       await page.locator('#timeline-collapse').click();await settle();
       const inspectorScroll=page.locator('#timeline-inspector-panel');
       assert(await inspectorScroll.evaluate(el=>el.scrollHeight>el.clientHeight),width+' collapsed inspector has visible overflow for wheel regression');
-      for(const [name,target,modifier] of [['compact text',page.locator('#timeline-current-height'),'Control'],['compact button',page.locator('#timeline-collapse:not([aria-expanded=true])'),'Meta'],['compact padding',page.locator('.timeline-compact-label'),'Alt'],['compact text shift',page.locator('#timeline-current-height'),'Shift'],['compact actual lane',page.locator('#timeline-compact-scrubber'),null]]){
+      for(const [name,target,modifier] of [['compact history button',page.locator('#timeline-history-back'),'Control'],['compact button',page.locator('#timeline-collapse:not([aria-expanded=true])'),'Meta'],['compact padding',page.locator('.timeline-compact-label'),'Alt'],['compact history button shift',page.locator('#timeline-history-back'),'Shift'],['compact actual lane',page.locator('#timeline-compact-scrubber'),null]]){
         await inspectorScroll.evaluate(el=>el.scrollTop=0);const hiddenScroll=await trackViewport.evaluate(el=>el.scrollTop),before=await wheelState(),box=await target.boundingBox();
         await page.mouse.move(box.x+box.width/2,box.y+box.height/2);if(modifier)await page.keyboard.down(modifier);
         try{await page.mouse.wheel(3,120);}finally{if(modifier)await page.keyboard.up(modifier);}await settle();
@@ -364,11 +368,11 @@ async function run() {
     // Requirements used to be destroyed and recreated on every progress poll,
     // closing the expanded dependency details and pulling the scroll position
     // upward. Exercise the real controller in this disposable profile.
-    snapshot.definitions.push({...base,id:'bitmap-parcels-standard-v1-replay',name:'Bitmap Parcels',kind:'parcel',district_instance:'bitmap-districts-standard-v1',start_height:792435});
+    snapshot.definitions.push({...base,id:'bitmap-parcels-standard-v1-replay-v4',name:'Bitmap Parcels',kind:'parcel',district_instance:'bitmap-districts-standard-v1',start_height:792435});
     snapshot.parcel_prerequisites={reason:'Evidence remains pending until checked.',scope:'Observed coverage only.',district:{state:'coverage_gaps',coverage:[{from:792435,to:792450}],gaps:[{from:792451,to:792499}]},routes:Array.from({length:14},(_,i)=>({id:'route-'+i,state:'coverage_gaps',from:0,to:792500,note:'Evidence needs an explicitly selected proof route.',coverage:[{from:0,to:5}],gaps:[{from:6,to:792500}]}))};
-    snapshot.timeline.tip_height=snapshot.timeline.target_height=792500;snapshot.timeline.tracks.push({id:'bitmap-parcels-standard-v1-replay',coverage:[],gaps:[],coverage_complete:true,discovery_state:'not_yet_validated',discovery_coverage:[{from:792435,to:792440}],provisional_discovered_count:2});
-    await refresh();await page.evaluate(()=>selectIndex('bitmap-parcels-standard-v1-replay','build'));await page.locator('#timeline-inspector-tab').click();
-    const parcelLane=page.locator('.timeline-track[data-index="bitmap-parcels-standard-v1-replay"] canvas');assert.doesNotMatch(await parcelLane.getAttribute('aria-label'),/discovery|provisional|not yet validated/i);assert.equal(await parcelLane.getAttribute('data-discovery-coverage'),null,'Experimental observations do not draw index coverage');assert.doesNotMatch(await page.locator('.timeline-track[data-index="bitmap-parcels-standard-v1-replay"]').textContent(),/discovery|provisional|not yet validated/i);
+    snapshot.timeline.tip_height=snapshot.timeline.target_height=792500;snapshot.timeline.tracks.push({id:'bitmap-parcels-standard-v1-replay-v4',coverage:[],gaps:[],coverage_complete:true,discovery_state:'not_yet_validated',discovery_coverage:[{from:792435,to:792440}],provisional_discovered_count:2});
+    await refresh();await page.evaluate(()=>selectIndex('bitmap-parcels-standard-v1-replay-v4','build'));await page.locator('#timeline-inspector-tab').click();
+    const parcelLane=page.locator('.timeline-track[data-index="bitmap-parcels-standard-v1-replay-v4"] canvas');assert.doesNotMatch(await parcelLane.getAttribute('aria-label'),/discovery|provisional|not yet validated/i);assert.equal(await parcelLane.getAttribute('data-discovery-coverage'),null,'Experimental observations do not draw index coverage');assert.doesNotMatch(await page.locator('.timeline-track[data-index="bitmap-parcels-standard-v1-replay-v4"]').textContent(),/discovery|provisional|not yet validated/i);
     const req=page.locator('#index-requirements'),details=req.locator('details'),scroll=page.locator('#timeline-inspector-panel');await details.evaluate(el=>el.open=true);await settle();
     await scroll.evaluate(el=>{el.scrollTop=Math.min(300,el.scrollHeight-el.clientHeight)});const scrollBefore=await scroll.evaluate(el=>el.scrollTop);assert(scrollBefore>0,'dependency panel fixture must scroll');
     const stableNode=await details.evaluate(el=>{window.__dependencyNode=el;return true});assert(stableNode);await refresh();assert.equal(await details.evaluate(el=>el.open),true,'poll preserves expanded evidence');assert.equal(await details.evaluate(el=>el===window.__dependencyNode),true,'unchanged requirements keep DOM and pointer targets');assert.equal(await scroll.evaluate(el=>el.scrollTop),scrollBefore,'poll preserves dependency scroll position');

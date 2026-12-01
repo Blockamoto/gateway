@@ -140,8 +140,8 @@ func TestRecipeRevealTablesPublicSharedReferenceReuseQueryAndRebuild(t *testing.
 	if _, err = a.startIndexRun(ctx, req, plan.PlanID); err != nil {
 		t.Fatal(err)
 	}
-	if done := waitRun(t, a); done.Run.State != "complete" || done.Run.Counts.SourceReads != 1 || done.Run.Counts.DecodedBlocks != 2 || done.Run.Counts.OrderedSourceVerifications != 1 || done.Run.Counts.InscriptionExtractions != 1 {
-		t.Fatal("reveal cohort did not share source/inventory", done.Run)
+	if done := waitRun(t, a); done.Run.State != "complete" || done.Run.Counts.SourceReads != 1 || done.Run.Counts.DecodedBlocks != 2 || done.Run.Counts.OrderedSourceVerifications != 1 || done.Run.Counts.InscriptionExtractions != 0 {
+		t.Fatal("reveal cohort did not share owned source and ordinary inventory without host extraction", done.Run)
 	}
 	for _, view := range []recipeRegistryView{v, other} {
 		out, _, e := a.readRecipeOutput(ctx, view.Recipe.ID, view.Revision, view.SemanticHash, height, 0, 10, "")

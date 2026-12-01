@@ -362,7 +362,7 @@ func (s *indexStore) deriveSat077Block(block blockView, prepared *inscriptionBlo
 	}
 	occurrences := map[string][]inscriptionOccurrence{}
 	var extraction inscriptionBlockResult
-	if s.recipeSatPrivate && prepared == nil && block.inscriptionExtraction != nil {
+	if prepared == nil && block.inscriptionExtraction != nil {
 		if err = validateCompleteInscriptionInventory(block, block.inscriptionExtraction); err != nil {
 			return nil, err
 		}
@@ -372,9 +372,12 @@ func (s *indexStore) deriveSat077Block(block blockView, prepared *inscriptionBlo
 		if prepared.BlockHash != block.Hash || prepared.BlockHeight != block.Height || prepared.ParserProfile != inscriptionParserProfile {
 			return nil, fmt.Errorf("Sat inscription evidence context mismatch")
 		}
+		if err = validateCompleteInscriptionInventory(block, prepared); err != nil {
+			return nil, err
+		}
 		extraction = *prepared
 	} else {
-		extraction, err = extractInscriptionOccurrences(block)
+		extraction, err = extractInscriptionOccurrencesContext(ctx, block)
 	}
 	e.snapshot.InscriptionState = "complete_this_block"
 	if err != nil {

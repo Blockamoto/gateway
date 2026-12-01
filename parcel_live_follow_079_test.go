@@ -20,8 +20,7 @@ import (
 func TestParcelLiveFollowsEvidencePauseAndReorg079(t *testing.T) {
 	ctx := context.Background()
 	a := runTestApp(t)
-	b0 := bitmapDevelopmentFixtureBlock(bitmapDevelopmentStart, "")
-	installRunProtocolHeader(t, a, &b0)
+	b0 := parcelOwnedProtocolSlot080(t, a, bitmapDevelopmentStart, 0)
 	var mu sync.Mutex
 	blocks := map[int64]blockView{b0.Height: b0}
 	through := b0.Height
@@ -106,7 +105,8 @@ func TestParcelLiveFollowsEvidencePauseAndReorg079(t *testing.T) {
 			t.Log("Live failure snapshot: " + string(raw))
 		}
 	}()
-	waitHeight := func(height int64, hash string) indexRunDocument {
+	waitHeight := func(stage string, height int64, hash string) indexRunDocument {
+		t.Logf("waiting for %s: height=%d hash=%s", stage, height, hash)
 		return waitRunCondition(t, a, func(d indexRunDocument) bool {
 			if d.Run == nil || d.Run.State != "waiting" {
 				return false
@@ -115,14 +115,13 @@ func TestParcelLiveFollowsEvidencePauseAndReorg079(t *testing.T) {
 			return ok && p.ParcelValidatedHeight != nil && *p.ParcelValidatedHeight == height && p.ParcelValidatedHash == hash
 		})
 	}
-	waitHeight(b0.Height, b0.Hash)
+	waitHeight("initial publication", b0.Height, b0.Hash)
 	first := proofReads.Load()
 	time.Sleep(1200 * time.Millisecond)
 	if proofReads.Load() != first {
 		t.Fatal("unchanged evidence repeated proof work")
 	}
-	b1 := bitmapDevelopmentFixtureBlock(b0.Height+1, b0.Hash)
-	installRunProtocolHeader(t, a, &b1)
+	b1 := parcelOwnedProtocolSlot080(t, a, b0.Height+1, 1)
 	mu.Lock()
 	blocks[b1.Height] = b1
 	mu.Unlock()
@@ -157,7 +156,7 @@ func TestParcelLiveFollowsEvidencePauseAndReorg079(t *testing.T) {
 	}
 	// Recovery has no additional prefix or District notification.
 	missingBytes.Store(false)
-	waitHeight(b1.Height, b1.Hash)
+	waitHeight("source recovery", b1.Height, b1.Hash)
 	if _, err = a.controlIndexRun(ctx, record.ID, "pause"); err != nil {
 		t.Fatal(err)
 	}
@@ -165,33 +164,44 @@ func TestParcelLiveFollowsEvidencePauseAndReorg079(t *testing.T) {
 	if _, err = a.controlIndexRun(ctx, record.ID, "resume"); err != nil {
 		t.Fatal(err)
 	}
-	waitHeight(b1.Height, b1.Hash)
-	// Replace the selected tip at the same height. Only the new selected
-	// District and checked Parcel outcome may become the published heads.
-	replacement := bitmapDevelopmentFixtureBlock(b1.Height, b0.Hash)
-	header := make([]byte, 80)
-	binary.LittleEndian.PutUint32(header, 1)
-	binary.LittleEndian.PutUint64(header[72:], uint64(b1.Height)+10000000)
-	digest := hash256(header)
-	replacement.Hash = reverseHex(digest[:])
-	mu.Lock()
-	blocks[b1.Height] = replacement
-	mu.Unlock()
+	waitHeight("resume", b1.Height, b1.Hash)
+	// Reconcile to a shorter selected chain, then restore the genuine next
+	// block. This tests current writers without inventing a mined alternate
+	// header/body; protocol heights here are explicitly local scheduler slots.
 	f, e := os.OpenFile(a.headersPath, os.O_WRONLY, 0600)
 	if e != nil {
 		t.Fatal(e)
 	}
-	_, e = f.WriteAt(header, b1.Height*80)
+	e = f.Truncate((b0.Height + 1) * 80)
 	closeErr := f.Close()
 	if e != nil || closeErr != nil {
 		t.Fatal(e, closeErr)
 	}
-	a.setStatus(func(s *appStatus) { s.TipHash = replacement.Hash })
+	a.setStatus(func(s *appStatus) { s.HeaderHeight, s.HeaderCount, s.TipHash = b0.Height, b0.Height+1, b0.Hash })
+	mu.Lock()
+	through = b0.Height
+	delete(blocks, b1.Height)
+	mu.Unlock()
 	notifyParcelIndexCommit079(a.dataDir, "tx-locator")
-	waitHeight(replacement.Height, replacement.Hash)
+	waitHeight("shorter selected chain", b0.Height, b0.Hash)
+	for _, id := range []string{bitmapStandardDistrictID, bitmapReplayParcelID} {
+		h, err := readBitmapDevelopmentHead(ctx, a.dataDir, id)
+		if err != nil || h == nil || h.Height != b0.Height || h.BlockHash != b0.Hash {
+			t.Fatal("current writer did not reconcile the shorter selected chain", id, h, err)
+		}
+	}
+	restored := parcelOwnedProtocolSlot080(t, a, b1.Height, 1)
+	mu.Lock()
+	blocks[restored.Height], through = restored, restored.Height
+	mu.Unlock()
+	notifyParcelIndexCommit079(a.dataDir, "tx-locator")
+	done := waitHeight("restored selected extension", restored.Height, restored.Hash)
+	if done.Run.Counts.InscriptionExtractions != 0 {
+		t.Fatal("current ordinary writers invoked hidden host inventory", done.Run.Counts)
+	}
 	for _, id := range []string{bitmapStandardDistrictID, bitmapReplayParcelID} {
 		h, e := readBitmapDevelopmentHead(ctx, a.dataDir, id)
-		if e != nil || h == nil || h.BlockHash != replacement.Hash {
+		if e != nil || h == nil || h.BlockHash != restored.Hash {
 			t.Fatalf("%s did not reconcile selected tip: %+v %v", id, h, e)
 		}
 	}
@@ -207,8 +217,7 @@ func TestParcelLiveFollowsEvidencePauseAndReorg079(t *testing.T) {
 func TestParcelLiveHonorsFiniteOutFence079(t *testing.T) {
 	ctx := context.Background()
 	a := runTestApp(t)
-	b0 := bitmapDevelopmentFixtureBlock(bitmapDevelopmentStart, "")
-	installRunProtocolHeader(t, a, &b0)
+	b0 := parcelOwnedProtocolSlot080(t, a, bitmapDevelopmentStart, 0)
 	a.parcelEvidenceHooks079 = &parcelEvidenceHooks079{Timeline: func() indexTimelineView {
 		return testParcelProofTimeline079("retained-raw", b0.Height, b0.Height+1)
 	}}
@@ -234,8 +243,7 @@ func TestParcelLiveHonorsFiniteOutFence079(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b1 := bitmapDevelopmentFixtureBlock(b0.Height+1, b0.Hash)
-	installRunProtocolHeader(t, a, &b1)
+	b1 := parcelOwnedProtocolSlot080(t, a, b0.Height+1, 1)
 	if err = a.allowPairedDistrictPublication079(ctx, b1.Height); !errors.Is(err, ErrBitmapEvidenceRequired) {
 		t.Fatalf("Live crossed finite Out: %v", err)
 	}
@@ -247,10 +255,8 @@ func TestParcelLiveHonorsFiniteOutFence079(t *testing.T) {
 func TestParcelLiveRebindsOnlyAfterProvenReorg079(t *testing.T) {
 	ctx := context.Background()
 	a := runTestApp(t)
-	b0 := bitmapDevelopmentFixtureBlock(bitmapDevelopmentStart, "")
-	installRunProtocolHeader(t, a, &b0)
-	b1 := bitmapDevelopmentFixtureBlock(b0.Height+1, b0.Hash)
-	installRunProtocolHeader(t, a, &b1)
+	b0 := parcelOwnedProtocolSlot080(t, a, bitmapDevelopmentStart, 0)
+	b1 := parcelOwnedProtocolSlot080(t, a, b0.Height+1, 1)
 	district := bitmapTestConsumer(t, a.dataDir, bitmapStandardDistrictID)
 	parcel := bitmapTestConsumer(t, a.dataDir, bitmapReplayParcelID)
 	for _, b := range []blockView{b0, b1} {
@@ -309,8 +315,7 @@ func TestParcelLiveRebindsOnlyAfterProvenReorg079(t *testing.T) {
 func TestParcelLiveReorgAtHeadPublicationIsRejected079(t *testing.T) {
 	ctx := context.Background()
 	a := runTestApp(t)
-	b := bitmapDevelopmentFixtureBlock(bitmapDevelopmentStart, "")
-	installRunProtocolHeader(t, a, &b)
+	b := parcelOwnedProtocolSlot080(t, a, bitmapDevelopmentStart, 0)
 	district := bitmapTestConsumer(t, a.dataDir, bitmapStandardDistrictID)
 	if err := district.Apply(ctx, b, nil); err != nil {
 		t.Fatal(err)

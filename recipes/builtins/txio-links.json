@@ -1,5 +1,4 @@
-{
-  "format": "gateway-recipe",
+{"gateway":{"recipe":{
   "version": 1,
   "id": "txio-links",
   "name": "Input and output links",
@@ -457,4 +456,4 @@
       }
     ]
   }
-}
+}}}

@@ -150,9 +150,12 @@ func recipeUsesProperties(d recipeDefinition) bool {
 // semanticHash excludes presentation identity, while retaining every current
 // execution field and its interpreter/parser profiles. It is not a claim of
 // compatibility with any legacy store.
-func (p *recipeProgram) semanticHash() string {
+func (p *recipeProgram) semanticHashBase() string {
 	d := p.definition
 	d.ID, d.Name = "", ""
+	// Flow is a checked authoring representation. Execution is bound by the
+	// derived AST below; layout and disabled outputs cannot change its meaning.
+	d.Flow = nil
 	if recipeWholeBlockSource(d.Source) {
 		profile := recipeHeaderSourceProfile
 		if d.Source == recipeBlockSource {
@@ -193,12 +196,16 @@ func (p *recipeProgram) semanticHash() string {
 			Definition                                      recipeDefinition
 		}{recipeOrderedDocumentProfile, recipeOrderedProfile, recipeOrderedStreamProfile, recipeUTXOProjectionProfile, recipeAddressProjectionStorage, d})
 	}
-	if d.Source == "bitcoin.ordered" {
+	if recipeBitcoinEventSource(d.Source) {
+		sourceProfile := recipeOrderedSourceProfile
+		if d.Source == recipeBitcoinEventsSource {
+			sourceProfile = recipeBitcoinEventsProfile
+		}
 		if d.History == "sparse" {
 			return indexDigest(struct {
 				Document, Interpreter, Stream, Source, Physical string
 				Definition                                      recipeDefinition
-			}{recipeOrderedDocumentProfile, recipeOrderedProfile, recipeOrderedStreamProfile, recipeOrderedSourceProfile, recipeOrderedSparseStorage, d})
+			}{recipeOrderedDocumentProfile, recipeOrderedProfile, recipeOrderedStreamProfile, sourceProfile, recipeOrderedSparseStorage, d})
 		}
 		return indexDigest(struct {
 			Document, Interpreter, Stream, Source, Bitcoin, Physical string

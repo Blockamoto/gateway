@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -16,7 +15,7 @@ func TestRecipeOrderedDocumentCompilesNativeAndCustomThroughSameContract(t *test
 		t.Fatal("native complete ordered document unavailable", err)
 	}
 	d.ID, d.Name = "my-coins", "My coin state"
-	pretty, err := json.MarshalIndent(d, "", "  ")
+	pretty, err := recipeMarshalDocument(d)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +52,7 @@ func TestRecipeOrderedDocumentRejectsUnknownBindingsAndMixedModes(t *testing.T) 
 		t.Fatal(err)
 	}
 	for _, bad := range []string{"origin", "history", "storage", "tables", "field", "state", "output", "steps", "dependencies"} {
-		raw, _ := json.Marshal(d)
+		raw, _ := recipeMarshalDocument(d)
 		copy, err := parseRecipe(raw)
 		if err != nil {
 			t.Fatal(err)

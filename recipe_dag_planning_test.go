@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,7 +40,7 @@ func TestRecipeDAGPlanningRejectsParentOriginAfterRequestedStart(t *testing.T) {
 	ctx := context.Background()
 	a := &app{dataDir: t.TempDir()}
 	parent := recipeDAGExecutionFixtureRecipe(t, a, "origin-a", nil)
-	data, err := json.Marshal(parent.Definition)
+	data, err := recipeMarshalDocument(parent.Definition)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +91,7 @@ func TestRecipeTransactionDependencyPlansUnknownSavedCoverage(t *testing.T) {
 	}
 	d.ID = "txdep-child"
 	d.Dependencies = []recipeDependency{recipeGraphFixtureEdge("parent", parent)}
-	raw, err := json.Marshal(d)
+	raw, err := recipeMarshalDocument(d)
 	if err != nil {
 		t.Fatal(err)
 	}

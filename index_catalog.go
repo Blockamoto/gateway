@@ -10,43 +10,57 @@ import (
 
 // Definitions describe recipes. They never assert that this node holds their data.
 type indexDefinition struct {
-	ExecutableRecipeVariants []indexExecutableRecipe `json:"executable_recipe_variants,omitempty"`
-	ExecutableRecipe         json.RawMessage         `json:"executable_recipe,omitempty"`
-	ExecutableRecipeHash     string                  `json:"executable_recipe_hash,omitempty"`
-	LiveSupported            *bool                   `json:"live_supported,omitempty"`
-	SourceURL                string                  `json:"source_url,omitempty"`
-	SourceRevision           string                  `json:"source_revision,omitempty"`
-	Metadata                 any                     `json:"metadata,omitempty"`
-	ConfigurationRevision    uint64                  `json:"configuration_revision,omitempty"`
-	Classification           string                  `json:"classification,omitempty"`
-	Kind                     string                  `json:"kind,omitempty"`
-	ProfileHash              string                  `json:"profile_hash,omitempty"`
-	RecipeHash               string                  `json:"recipe_hash,omitempty"`
-	DistrictInstance         string                  `json:"district_instance,omitempty"`
-	DistrictProfileHash      string                  `json:"district_profile_hash,omitempty"`
-	ChainInstance            string                  `json:"chain_instance,omitempty"`
-	Locked                   bool                    `json:"locked,omitempty"`
-	LockReason               string                  `json:"lock_reason,omitempty"`
-	ID                       string                  `json:"id"`
-	Name                     string                  `json:"name"`
-	Version                  int                     `json:"version"`
-	Network                  string                  `json:"network"`
-	Theory                   string                  `json:"theory"`
-	Rules                    []string                `json:"rules"`
-	RuleHash                 string                  `json:"rule_hash"`
-	Dependencies             []string                `json:"dependencies"`
-	StartHeight              int64                   `json:"start_height"`
-	ArbitraryStart           bool                    `json:"arbitrary_start"`
-	Buildable                bool                    `json:"buildable"`
-	CheckpointSchema         int                     `json:"checkpoint_schema"`
-	OutputSchema             int                     `json:"output_schema"`
-	CanonicalEncoding        string                  `json:"canonical_encoding"`
+	ExecutableEquivalence    *indexExecutableEquivalence `json:"executable_equivalence,omitempty"`
+	ExecutableRecipeVariants []indexExecutableRecipe     `json:"executable_recipe_variants,omitempty"`
+	ExecutableRecipe         json.RawMessage             `json:"executable_recipe,omitempty"`
+	ExecutableRecipeHash     string                      `json:"executable_recipe_hash,omitempty"`
+	LiveSupported            *bool                       `json:"live_supported,omitempty"`
+	SourceURL                string                      `json:"source_url,omitempty"`
+	SourceRevision           string                      `json:"source_revision,omitempty"`
+	Metadata                 any                         `json:"metadata,omitempty"`
+	ConfigurationRevision    uint64                      `json:"configuration_revision,omitempty"`
+	Classification           string                      `json:"classification,omitempty"`
+	Kind                     string                      `json:"kind,omitempty"`
+	ProfileHash              string                      `json:"profile_hash,omitempty"`
+	RecipeHash               string                      `json:"recipe_hash,omitempty"`
+	DistrictInstance         string                      `json:"district_instance,omitempty"`
+	DistrictProfileHash      string                      `json:"district_profile_hash,omitempty"`
+	ChainInstance            string                      `json:"chain_instance,omitempty"`
+	Locked                   bool                        `json:"locked,omitempty"`
+	LockReason               string                      `json:"lock_reason,omitempty"`
+	ID                       string                      `json:"id"`
+	Name                     string                      `json:"name"`
+	Version                  int                         `json:"version"`
+	Network                  string                      `json:"network"`
+	Theory                   string                      `json:"theory"`
+	Rules                    []string                    `json:"rules"`
+	RuleHash                 string                      `json:"rule_hash"`
+	Dependencies             []string                    `json:"dependencies"`
+	StartHeight              int64                       `json:"start_height"`
+	ArbitraryStart           bool                        `json:"arbitrary_start"`
+	Buildable                bool                        `json:"buildable"`
+	CheckpointSchema         int                         `json:"checkpoint_schema"`
+	OutputSchema             int                         `json:"output_schema"`
+	CanonicalEncoding        string                      `json:"canonical_encoding"`
 }
 
 type indexExecutableRecipe struct {
 	Name         string          `json:"name"`
 	Definition   json.RawMessage `json:"definition"`
 	SemanticHash string          `json:"semantic_hash"`
+}
+
+// Execution bindings are display evidence, separate from immutable native
+// generation identity and the frozen definition used by checkpoint consumers.
+type indexExecutableEquivalence struct {
+	Status                 string `json:"status,omitempty"`
+	Reason                 string `json:"reason,omitempty"`
+	Source                 string `json:"source"`
+	BundleHash             string `json:"bundle_hash"`
+	NativeProfileHash      string `json:"native_profile_hash"`
+	PhysicalCodec          string `json:"physical_codec"`
+	CheckpointRevision     string `json:"checkpoint_revision"`
+	CheckpointSemanticHash string `json:"checkpoint_semantic_hash"`
 }
 
 type indexInstance struct {
@@ -216,6 +230,21 @@ func indexDefinitions() []indexDefinition {
 					d.ExecutableRecipeVariants = append(d.ExecutableRecipeVariants, indexExecutableRecipe{Name: "Saved conventional IDs", Definition: append(json.RawMessage(nil), builtinSavedInscriptionIDsJSON...), SemanticHash: saved.semanticHash()})
 				}
 			}
+			if candidate, err := nativeInventoryBitcoinRecipe(); err == nil {
+				name, status, reason := "Inactive candidate: complete inventory from Bitcoin bytes", "candidate-inactive", nativeInventoryBitcoinActivationBlocked
+				if nativeInventoryBitcoinActive {
+					name, status, reason = "Current producer: complete inventory from Bitcoin bytes", "active-reviewed", ""
+					d.ExecutableRecipe = append(json.RawMessage(nil), nativeInventoryBitcoinJSON...)
+					d.ExecutableRecipeHash = candidate.semanticHash()
+				}
+				producer := indexExecutableRecipe{Name: name, Definition: append(json.RawMessage(nil), nativeInventoryBitcoinJSON...), SemanticHash: candidate.semanticHash()}
+				if nativeInventoryBitcoinActive {
+					d.ExecutableRecipeVariants = append([]indexExecutableRecipe{producer}, d.ExecutableRecipeVariants...)
+				} else {
+					d.ExecutableRecipeVariants = append(d.ExecutableRecipeVariants, producer)
+				}
+				d.ExecutableEquivalence = &indexExecutableEquivalence{Status: status, Reason: reason, Source: recipeBitcoinEventsSource, BundleHash: nativeInventoryBitcoinSemantic, NativeProfileHash: d.RuleHash, PhysicalCodec: "gateway-native-inscription-batch-v2"}
+			}
 		}
 		if d.ID == "tx-locator" {
 			// Refine only the public label after hashing the frozen recipe above.
@@ -313,7 +342,7 @@ func indexDefinitions() []indexDefinition {
 			d.LockReason = releaseLockReason(d.ID)
 		}
 	}
-	for _, id := range []string{bitmapStandardDistrictID, bitmapStandardParcelID, bitmapReplayParcelID, bitmapCanonicalV2DistrictID, bitmapCanonicalV2ParcelID, bitmapCanonicalV1DistrictID, bitmapCanonicalV1ParcelID, "bitmap-district-chain-dev-v1", "bitmap-parcel-chain-dev-v1"} {
+	for _, id := range []string{bitmapStandardDistrictID, bitmapStandardParcelID, bitmapReplayParcelID, bitmapReplayParcelLegacyID, bitmapCanonicalV2DistrictID, bitmapCanonicalV2ParcelID, bitmapCanonicalV1DistrictID, bitmapCanonicalV1ParcelID, "bitmap-district-chain-dev-v1", "bitmap-parcel-chain-dev-v1"} {
 		if d, ok := bitmapFixedIndexDefinition(id); ok {
 			defs = append(defs, d)
 		}
@@ -361,19 +390,48 @@ func bitmapFixedIndexDefinition(id string) (indexDefinition, bool) {
 	}
 	if id == bitmapStandardDistrictID {
 		d.ExecutableRecipe = append(json.RawMessage(nil), builtinBitmapDistrictJSON...)
-		if p, err := builtinBitmapDistrictRecipe(); err == nil {
-			d.ExecutableRecipeHash = p.semanticHash()
-			d.ExecutableRecipeVariants = []indexExecutableRecipe{{Name: "Standard V1 District claims and first-winner state", Definition: append(json.RawMessage(nil), builtinBitmapDistrictJSON...), SemanticHash: p.semanticHash()}}
+		if p, err := nativeDistrictBitcoinRecipe(); err == nil {
+			if revision, semantic, err := recipeNativeBitmapDistrictRevision(); err == nil {
+				d.ExecutableRecipeHash = semantic
+				d.ExecutableEquivalence = &indexExecutableEquivalence{Status: "candidate-inactive", Reason: nativeDistrictBitcoinActivationBlocked, Source: recipeBitcoinEventsSource, BundleHash: nativeDistrictBitcoinSemantic, NativeProfileHash: d.ProfileHash, PhysicalCodec: nativeDistrictBitcoinPhysicalProfile, CheckpointRevision: revision, CheckpointSemanticHash: semantic}
+				d.ExecutableRecipeVariants = []indexExecutableRecipe{{Name: "Current execution and checkpoint view: Frozen reveal-source contract", Definition: append(json.RawMessage(nil), builtinBitmapDistrictJSON...), SemanticHash: semantic}, {Name: "Inactive candidate: Bitcoin bytes to Standard V1 District state", Definition: append(json.RawMessage(nil), nativeDistrictBitcoinJSON...), SemanticHash: p.semanticHash()}}
+				if nativeDistrictBitcoinActive {
+					d.ExecutableRecipe = append(json.RawMessage(nil), nativeDistrictBitcoinJSON...)
+					d.ExecutableRecipeHash = p.semanticHash()
+					d.ExecutableEquivalence.Status = "active-reviewed"
+					d.ExecutableEquivalence.Reason = ""
+					d.ExecutableRecipeVariants = []indexExecutableRecipe{{Name: "Current producer: streaming Bitcoin bytes to Standard V1 District state", Definition: append(json.RawMessage(nil), nativeDistrictBitcoinJSON...), SemanticHash: p.semanticHash()}, {Name: "Frozen compatible checkpoint view (legacy reveal-source definition)", Definition: append(json.RawMessage(nil), builtinBitmapDistrictJSON...), SemanticHash: semantic}}
+				}
+			}
 		}
 	}
-	if id == bitmapReplayParcelID {
+	if id == bitmapReplayParcelLegacyID {
 		for _, provider := range []string{"retained-raw", "tx-locators", "txio-links"} {
 			if p, err := builtinParcelRecipe(provider); err == nil {
 				raw := append(json.RawMessage(nil), builtinParcelRecipeBytes(provider)...)
 				if d.ExecutableRecipe == nil {
 					d.ExecutableRecipe, d.ExecutableRecipeHash = raw, p.semanticHash()
 				}
-				d.ExecutableRecipeVariants = append(d.ExecutableRecipeVariants, indexExecutableRecipe{Name: "Standard V1 Parcels (" + provider + ")", Definition: raw, SemanticHash: p.semanticHash()})
+				d.ExecutableRecipeVariants = append(d.ExecutableRecipeVariants, indexExecutableRecipe{Name: "Frozen replay V3 Parcels (" + provider + ")", Definition: raw, SemanticHash: p.semanticHash()})
+			}
+		}
+	}
+	if id == bitmapReplayParcelID {
+		d.ExecutableEquivalence = &indexExecutableEquivalence{Status: "unavailable", Source: recipeBitcoinEventsSource, NativeProfileHash: d.ProfileHash, PhysicalCodec: nativeParcelBitcoinPhysicalProfile}
+		if err := nativeParcelBitcoinCheckEquivalence(); err != nil {
+			d.ExecutableEquivalence.Reason = err.Error()
+		} else {
+			d.ExecutableEquivalence.Status, d.ExecutableEquivalence.BundleHash = "active-reviewed", nativeParcelBitcoinSemantic
+			for _, provider := range []string{"retained-raw", "tx-locators", "txio-links"} {
+				p, err := nativeParcelBitcoinRecipe(provider)
+				if err != nil {
+					continue
+				}
+				raw := append(json.RawMessage(nil), nativeParcelBitcoinRecipeBytes(provider)...)
+				if d.ExecutableRecipe == nil {
+					d.ExecutableRecipe, d.ExecutableRecipeHash = raw, p.semanticHash()
+				}
+				d.ExecutableRecipeVariants = append(d.ExecutableRecipeVariants, indexExecutableRecipe{Name: "Current V4 producer: Bitcoin bytes to Standard V1 Parcels (" + provider + ")", Definition: raw, SemanticHash: p.semanticHash()})
 			}
 		}
 	}

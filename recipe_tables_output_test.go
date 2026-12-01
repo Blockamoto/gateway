@@ -63,7 +63,7 @@ func TestRecipeTablesOutputSnapshotsCursorEmptyAndCorruption(t *testing.T) {
 	// A later display edit retains access to the admitted immutable definition.
 	changed := v.Recipe
 	changed.Name = "new display name"
-	raw, _ := json.Marshal(changed)
+	raw, _ := recipeMarshalDocument(changed)
 	registryView(t, indexInterfaceCall(indexInterfaceHandler(a), "POST", "/api/v1/index/recipes", registryPayload(string(raw), v.SemanticHash, v.Revision)))
 	if _, _, err = page(unit, cursor); err != nil {
 		t.Fatal("historical recipe revision unavailable", err)

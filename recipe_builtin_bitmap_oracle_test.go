@@ -294,7 +294,7 @@ func (s *bitmapRunConsumer) applyBitmapOracle(ctx context.Context, block blockVi
 				c.ParentBlocators = []string{parent.Blocator}
 			}
 			var proof *bitmapParentProof
-			if s.id == bitmapReplayParcelID {
+			if s.id == bitmapReplayParcelLegacyID {
 				proof, e = s.checkedReplayParent(ctx, block, o, parent)
 			} else {
 				proof, e = checkedBitmapParent(ctx, s.a, block, o, parent)
@@ -308,7 +308,7 @@ func (s *bitmapRunConsumer) applyBitmapOracle(ctx context.Context, block blockVi
 				}
 				c.Eligibility = "unresolved"
 				c.Reason = "parent_proof_evidence_unavailable"
-				if s.id != bitmapReplayParcelID {
+				if s.id != bitmapReplayParcelLegacyID {
 					c.Reason = "saved_sat_dependency_unavailable"
 				}
 				c.UnresolvedDependencies = []string{e.Error()}

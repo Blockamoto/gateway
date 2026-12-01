@@ -1,0 +1,39 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const args={};for(let i=2;i<process.argv.length;i+=2)args[process.argv[i].replace(/^--/,'')]=process.argv[i+1];
+const root=path.resolve(__dirname,'..'),reference=JSON.parse(fs.readFileSync(path.resolve(args.reference||'build/recipe-workspace-r24/reference.json'),'utf8').replace(/^\uFEFF/,'')),catalogue=reference.catalogue||reference;
+const context=vm.createContext({TextEncoder,TextDecoder});
+for(const file of ['recipe-document.js','recipe-ordered-editor.js','recipe-wizard.js'])vm.runInContext(fs.readFileSync(path.join(root,'ui/shell',file),'utf8'),context,{filename:file});
+const W=context.GatewayRecipeWizard,D=context.GatewayRecipeDocument,plain=value=>JSON.parse(JSON.stringify(value)),fixtures=[];
+const save=(name,a)=>{const definition=W.build(a,catalogue),recipe_json=D.write(definition);assert.equal(D.read(recipe_json).id,a.recipeID);assert.equal(definition.origin,Number(a.origin));assert.equal(definition.history,a.path.endsWith('-state')?'ordered':'sparse');assert(!definition.flow,'Wizard creates executable recipes without invented canvas layout');fixtures.push({name,answers:plain(a),recipe_json,shape:plain(W.shape(a,catalogue))});return plain(definition);};
+const available=W.paths(catalogue);assert.equal(available.length,11,'all installed common paths are offered');
+const metadata=plain(W.defaults('inscription-rows',catalogue));metadata.origin='908657';metadata.name='My retained metadata';W.setPurpose(metadata,'metadata',catalogue);
+assert.deepEqual(plain(metadata.columns),['ref','height','metadata_hex']);assert.equal(metadata.filter.mode,'present');
+const metadataDefinition=save('inscription-metadata',metadata);assert.deepEqual(metadataDefinition.steps[0],{op:'require',test:{call:'present',args:[{field:['metadata_hex']}]}});assert.deepEqual(metadataDefinition.steps.at(-1).row.metadata_hex,{field:['metadata_hex']});assert(!JSON.stringify(metadataDefinition).includes('cbor.decode'));
+assert.deepEqual(plain(W.sequence(metadata,catalogue)),['intent','data','purpose','filter','review']);
+const record=plain(W.defaults('output-rows',catalogue));assert.deepEqual(plain(W.sequence(record,catalogue)),['intent','data','filter','columns','review']);
+const counter=plain(W.defaults('input-state',catalogue));assert.deepEqual(plain(W.sequence(counter,catalogue)),['intent','data','filter','key','history','review']);
+const sumPath=plain(W.defaults('output-state',catalogue));assert(W.sequence(sumPath,catalogue).includes('measure'));assert(!W.sequence(counter,catalogue).includes('measure'));
+metadata.filter={mode:'match',field:'content_type',operator:'eq',value:'text/plain'};assert(W.sequence(metadata,catalogue).includes('filter-detail'));save('inscription-metadata-content-type',metadata);
+metadata.columns.push('metaprotocol');const optional=save('inscription-metadata-optional-context',metadata);assert.deepEqual(optional.steps[0],{op:'require',test:{call:'present',args:[{field:['metaprotocol']}]}});
+W.setPurpose(metadata,'records',catalogue);assert.equal(metadata.origin,'908657');assert.equal(metadata.name,'My retained metadata');assert.equal(metadata.filter.mode,'all');W.setPurpose(metadata,'metadata',catalogue);assert.equal(metadata.filter.value,'text/plain');assert(metadata.columns.includes('metaprotocol'));metadata.filter.mode='present';metadata.filter.field='metadata_hex';assert(!JSON.stringify(W.build(metadata,catalogue)).includes('text/plain'),'removing a match leaves no stale predicate');
+const optionalRecord=plain(W.defaults('inscription-rows',catalogue));optionalRecord.columns.push('metadata_hex');const guarded=save('inscription-records-with-optional-metadata',optionalRecord);assert.equal(guarded.steps[0].test.call,'present');
+const missingMetadata=plain(metadata);missingMetadata.columns=missingMetadata.columns.filter(name=>name!=='metadata_hex');assert.throws(()=>W.build(missingMetadata,catalogue),/metadata_hex/);
+for(const p of available){
+ const a=plain(W.defaults(p.id,catalogue));save(p.id+'-default',a);
+ if(p.intent==='rows'){a.columns=p.fields.map(f=>f.name);a.conflict='identical';save(p.id+'-all-columns',a);for(const key of W.keys(p)){a.key=key.id;save(p.id+'-key-'+key.id,a);}}
+ else{for(const key of W.keys(p)){a.key=key.id;save(p.id+'-group-'+key.id,a);}if(p.sum){a.metric='sum';save(p.id+'-sum',a);}}
+ for(const type of ['text','bool','integer','uint']){const field=p.fields.find(f=>!f.derived&&f.type===type);if(!field)continue;const b=plain(W.defaults(p.id,catalogue));b.filter={mode:'match',field:field.name,operator:'eq',value:type==='text'?'example':type==='bool'?'true':'100'};save(p.id+'-filter-'+type,b);if(type==='uint'){b.filter.operator='minimum';save(p.id+'-minimum',b);}}
+}
+const a=plain(W.defaults('transaction-rows',catalogue));a.dependency={name:'parent',instance:'parent-index',revision:'a'.repeat(64),semantic_hash:'b'.repeat(64),export:'locations',coverage:'same_block',type:'text',column:'parent_value'};
+const dep=save('transaction-same-block-parent',a);assert.equal(dep.dependencies[0].revision,a.dependency.revision);assert.equal(dep.steps.at(-1).row.parent_value.variable,'parent_value');assert.equal(dep.steps.at(-2).op,'require');
+for(const wrong of [{...a,recipeID:'NOT valid'},{...a,origin:'-1'},{...a,origin:'1.5'},{...a,origin:'9007199254740992'},{...a,key:'arbitrary'},{...a,columns:['unknown']},{...a,dependency:{...a.dependency,revision:''}},{...a,dependency:{...a.dependency,column:'txid'}}])assert.throws(()=>W.build(wrong,catalogue));
+const typed=plain(W.defaults('output-rows',catalogue));typed.filter={mode:'match',field:'value',operator:'minimum',value:'18446744073709551616'};assert.throws(()=>W.build(typed,catalogue),/64-bit/);typed.filter.value='18446744073709551615';save('exact-uint64-filter',typed);
+const stateShape=plain(W.shape(W.defaults('output-state',catalogue),catalogue));assert.deepEqual(stateShape.tables[0].columns,[{name:'value',type:'uint'}]);assert.equal(stateShape.tables[0].key,'group');assert.match(stateShape.note,/separate from this scalar value/);
+const scalar=plain(W.defaults('transaction-rows',catalogue));scalar.filter={mode:'match',field:'height',operator:'eq',value:'9007199254740992'};assert.throws(()=>W.build(scalar,catalogue),/exactly representable/);
+const unavailable=plain(catalogue);unavailable.sources=unavailable.sources.filter(s=>s.id!=='bitcoin.header');assert(!W.paths(unavailable).some(p=>p.id==='header-rows'));assert.throws(()=>W.build(W.defaults('header-rows',catalogue),unavailable),/supported/);
+const drift=plain(catalogue);drift.sources.find(s=>s.id==='bitcoin.events').functions=drift.sources.find(s=>s.id==='bitcoin.events').functions.filter(f=>f.name!=='output_ref');assert.throws(()=>W.build(W.defaults('output-rows',catalogue),drift),/output_ref/);
+const parent={validated:true,revision:'a'.repeat(64),semantic_hash:'b'.repeat(64),recipe:{id:'parent-index',history:'sparse',dependencies:[],tables:[{name:'rows',key:'ref'}],exports:[{name:'locations',kind:'same_block',table:'rows',column:'height',type:'integer'}]}};
+assert.equal(W.eligibleExports(parent).length,1);assert.equal(W.eligibleExports({...parent,validated:false}).length,0);assert.equal(W.eligibleExports({...parent,recipe:{...parent.recipe,dependencies:[{}]}}).length,0);
+if(args.out){const out=path.resolve(args.out);fs.mkdirSync(path.dirname(out),{recursive:true});fs.writeFileSync(out,JSON.stringify({version:1,fixtures},null,2)+'\n');}
+console.log(JSON.stringify({passed:true,paths:available.length,fixtures:fixtures.length,checks:['Catalogue-bound sources and exact fields','Row keys, every retained field and duplicate policy','Typed count/sum state and grouping','Text/bool/integer/uint filters including exact uint64','Immutable eligible same-block parent binding','Invalid choice, precision and catalogue drift rejection'],fixtureFile:args.out||null}));

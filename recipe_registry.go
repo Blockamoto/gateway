@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"sync"
@@ -20,14 +21,22 @@ import (
 )
 
 const recipeRegistryMaxRequest = 256 << 10
+const recipeRegistryMaxDocumentBytes = recipeMaxDefinitionBytes
+
+// recipe_json is an exact JSON string. Its HTTP spelling may expand every
+// source byte to a six-byte escape without increasing the document itself.
+const recipeRegistryMaxHTTPBytes = 6*recipeRegistryMaxDocumentBytes + (16 << 10)
 const recipeRegistryMaxEntries = 1024
 
 var recipeRegistryMu sync.Mutex
 var recipeRegistryID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 type recipeRegistryView struct {
+	// Recipe is a computed semantic DTO. RecipeJSON is the sole complete
+	// persisted/importable document, including all independent namespaces.
 	Recipe       recipeDefinition `json:"recipe"`
 	RecipeJSON   string           `json:"recipe_json"`
+	JSONSHA256   string           `json:"json_sha256"`
 	SemanticHash string           `json:"semantic_hash"`
 	Revision     string           `json:"revision"`
 	Runnable     bool             `json:"runnable"`
@@ -50,7 +59,6 @@ type recipeRegistryReceipt struct {
 	ID           string `json:"id"`
 	Revision     string `json:"revision"`
 	SemanticHash string `json:"semantic_hash"`
-	Legacy       bool   `json:"legacy,omitempty"`
 	Checksum     string `json:"checksum"`
 }
 
@@ -108,6 +116,21 @@ func recipeRegistryDir(root, id string) (string, error) {
 
 func recipeRegistryCompile(raw []byte) (recipeRegistryView, []byte, error) {
 	var out recipeRegistryView
+	key := recipeStoreHash(raw)
+	if len(raw) > recipeRegistryMaxDocumentBytes {
+		return out, nil, fmt.Errorf("recipe document exceeds size limit")
+	}
+	if text, semantic, definition, ok := registryCompileMemo.getCompiled(key); ok && definition != "" {
+		// Decode a private definition from text already fully checked by this
+		// process. No mutable AST, flow or byte slice is shared with a caller.
+		canonical := []byte(text)
+		var d recipeDefinition
+		if err := json.Unmarshal([]byte(definition), &d); err != nil {
+			return out, nil, err
+		}
+		out = recipeRegistryView{Recipe: d, RecipeJSON: text, JSONSHA256: recipeStoreHash(canonical), SemanticHash: semantic, Revision: recipeRegistryRevisionHash(semantic, canonical), Validated: true, Runnable: recipeRegistryRunnable(d), Note: recipeRegistryCapabilityNote(d)}
+		return out, canonical, nil
+	}
 	d, err := parseRecipe(raw)
 	if err != nil {
 		return out, nil, err
@@ -123,16 +146,22 @@ func recipeRegistryCompile(raw []byte) (recipeRegistryView, []byte, error) {
 	}
 	p, err := compileRecipe(d)
 	if err != nil {
-		return out, nil, err
+		return out, nil, recipeDocumentDiagnostic(err)
 	}
-	canonical, err := json.Marshal(p.definition)
+	definition, err := json.Marshal(p.definition)
 	if err != nil {
 		return out, nil, err
 	}
-	if len(canonical) > recipeRegistryMaxRequest {
-		return out, nil, fmt.Errorf("recipe exceeds size limit")
+	if len(definition) > recipeRegistryMaxRequest {
+		return out, nil, fmt.Errorf("compiled recipe exceeds size limit")
 	}
-	out = recipeRegistryView{Recipe: p.definition, RecipeJSON: string(canonical), SemanticHash: p.semanticHash(), Revision: recipeRegistryRevisionHash(p.semanticHash(), canonical), Validated: true, Runnable: recipeRegistryRunnable(p.definition), Note: recipeRegistryCapabilityNote(p.definition)}
+	// Save the reviewed primary document exactly. Compiler normalization is
+	// confined to the immutable semantic DTO and cannot discard namespaces.
+	canonical := bytes.Clone(raw)
+	semantic := p.semanticHash()
+	text := string(canonical)
+	registryCompileMemo.putCompiled(key, text, semantic, string(definition))
+	out = recipeRegistryView{Recipe: p.definition, RecipeJSON: text, JSONSHA256: recipeStoreHash(canonical), SemanticHash: semantic, Revision: recipeRegistryRevisionHash(semantic, canonical), Validated: true, Runnable: recipeRegistryRunnable(p.definition), Note: recipeRegistryCapabilityNote(p.definition)}
 	return out, canonical, nil
 }
 
@@ -220,7 +249,7 @@ func recipeRegistryRead(root, id, revision string) (recipeRegistryView, error) {
 	if err = updateapply.CheckPath(path); err != nil {
 		return out, err
 	}
-	b, err = recipeStoreReadBounded(path, recipeRegistryMaxRequest)
+	b, err = recipeStoreReadBounded(path, recipeRegistryMaxDocumentBytes)
 	if err != nil {
 		if os.IsNotExist(err) && revision == head.Revision {
 			return out, fmt.Errorf("saved recipe head points to a missing revision")
@@ -235,19 +264,12 @@ func recipeRegistryRead(root, id, revision string) (recipeRegistryView, error) {
 	receiptBytes, receiptErr := recipeStoreReadBounded(receiptPath, 16<<10)
 	if receiptErr == nil {
 		var receipt recipeRegistryReceipt
-		if json.Unmarshal(receiptBytes, &receipt) != nil || receipt.Schema != 1 || receipt.ID != id || receipt.Revision != revision || !recipeStoreHashValid(receipt.SemanticHash) || receipt.Checksum != recipeRegistryReceiptDigest(receipt) || (!receipt.Legacy && recipeRegistryRevisionHash(receipt.SemanticHash, b) != revision) || (receipt.Legacy && recipeStoreHash(b) != revision) {
+		if json.Unmarshal(receiptBytes, &receipt) != nil || receipt.Schema != 1 || receipt.ID != id || receipt.Revision != revision || !recipeStoreHashValid(receipt.SemanticHash) || receipt.Checksum != recipeRegistryReceiptDigest(receipt) || recipeRegistryRevisionHash(receipt.SemanticHash, b) != revision {
 			return out, fmt.Errorf("saved recipe revision receipt is damaged")
 		}
 		semantic = receipt.SemanticHash
 	} else if os.IsNotExist(receiptErr) {
-		// Old revisions used only the content digest. The current old head
-		// retains its fingerprint; a historical one without a receipt does not.
-		if recipeStoreHash(b) != revision {
-			return out, fmt.Errorf("saved recipe revision receipt is missing")
-		}
-		if revision == head.Revision {
-			semantic = head.SemanticHash
-		}
+		return out, fmt.Errorf("saved recipe revision receipt is missing")
 	} else {
 		return out, receiptErr
 	}
@@ -256,22 +278,23 @@ func recipeRegistryRead(root, id, revision string) (recipeRegistryView, error) {
 	}
 	// Reading must remain possible when the installed interpreter no longer
 	// validates this document or has a different profile/fingerprint.
-	d, parseErr := parseRecipe(b)
+	current, _, compileErr := recipeRegistryCompile(b)
+	var d recipeDefinition
+	var parseErr error
+	if compileErr == nil {
+		// Successful compilation has checked these exact bytes. Preserve the
+		// stored display definition while owning all of its mutable fields.
+		d = current.Recipe
+	} else {
+		d, parseErr = parseRecipe(b)
+	}
 	if parseErr != nil {
-		var summary struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
-		}
-		if json.Unmarshal(b, &summary) != nil || summary.ID != id {
-			return out, fmt.Errorf("saved recipe revision identity is damaged")
-		}
-		d = recipeDefinition{ID: summary.ID, Name: summary.Name}
+		return out, fmt.Errorf("saved recipe document is invalid: %w", parseErr)
 	}
 	if d.ID != id {
 		return out, fmt.Errorf("saved recipe revision identity is damaged")
 	}
-	out = recipeRegistryView{Recipe: d, RecipeJSON: string(b), SemanticHash: semantic, Revision: revision, Runnable: false}
-	current, _, compileErr := recipeRegistryCompile(b)
+	out = recipeRegistryView{Recipe: d, RecipeJSON: string(b), JSONSHA256: recipeStoreHash(b), SemanticHash: semantic, Revision: revision, Runnable: false}
 	switch {
 	case semantic == "":
 		out.Note = "Historical recipe is preserved, but its original semantic fingerprint was not retained; compatibility is unknown."
@@ -287,6 +310,9 @@ func recipeRegistryRead(root, id, revision string) (recipeRegistryView, error) {
 	return out, nil
 }
 func recipeRegistrySave(ctx context.Context, root string, view recipeRegistryView, canonical []byte, previous, previousRevision string) (recipeRegistryView, error) {
+	// This is a display/verification digest of the exact stored JSON, not a
+	// replacement for the semantic identity or profile-bound revision token.
+	view.JSONSHA256 = recipeStoreHash(canonical)
 	dir, err := recipeRegistryDir(root, view.Recipe.ID)
 	if err != nil {
 		return view, err
@@ -331,27 +357,6 @@ func recipeRegistrySave(ctx context.Context, root string, view recipeRegistryVie
 		return view, err
 	}
 	receipts := filepath.Join(dir, "receipts")
-	// Preserve the prior legacy head's authenticated semantics before moving
-	// it to history; older revisions without such evidence stay unknown.
-	if old.Revision != "" && recipeStoreHash([]byte(old.RecipeJSON)) == old.Revision {
-		legacyPath := filepath.Join(receipts, old.Revision+".json")
-		if err = updateapply.CheckPath(legacyPath); err != nil {
-			return view, err
-		}
-		if _, e := os.Lstat(legacyPath); os.IsNotExist(e) {
-			legacy := recipeRegistryReceipt{Schema: 1, ID: old.Recipe.ID, Revision: old.Revision, SemanticHash: old.SemanticHash, Legacy: true}
-			legacy.Checksum = recipeRegistryReceiptDigest(legacy)
-			data, e := json.Marshal(legacy)
-			if e != nil {
-				return view, e
-			}
-			if e = recipeStorePutImmutable(receipts, old.Revision, data); e != nil {
-				return view, e
-			}
-		} else if e != nil {
-			return view, e
-		}
-	}
 	if err = updateapply.CheckPath(filepath.Join(receipts, view.Revision+".json")); err != nil {
 		return view, err
 	}
@@ -489,7 +494,7 @@ func (a *app) handleRecipeRegistry(w http.ResponseWriter, r *http.Request, valid
 			// return full definitions and avoid multiplying response size.
 			summaries := make([]map[string]any, 0, len(views))
 			for _, v := range views {
-				summaries = append(summaries, map[string]any{"recipe": map[string]string{"id": v.Recipe.ID, "name": v.Recipe.Name}, "semantic_hash": v.SemanticHash, "revision": v.Revision, "validated": v.Validated, "runnable": v.Runnable, "note": v.Note})
+				summaries = append(summaries, map[string]any{"recipe": map[string]string{"id": v.Recipe.ID, "name": v.Recipe.Name}, "json_sha256": v.JSONSHA256, "semantic_hash": v.SemanticHash, "revision": v.Revision, "validated": v.Validated, "runnable": v.Runnable, "note": v.Note})
 			}
 			writeJSON(w, summaries)
 			return
@@ -515,19 +520,27 @@ func (a *app) handleRecipeRegistry(w http.ResponseWriter, r *http.Request, valid
 		jsonError(w, 405, fmt.Errorf("unsupported method"))
 		return
 	}
+	if r.URL.RawQuery != "" {
+		jsonError(w, 400, fmt.Errorf("recipe writes and validation do not accept query parameters"))
+		return
+	}
 	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || contentType != "application/json" {
 		jsonError(w, 400, fmt.Errorf("application/json required"))
 		return
 	}
 	var req recipeRegistryRequest
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, recipeRegistryMaxRequest))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, recipeRegistryMaxHTTPBytes))
 	if err != nil {
 		jsonError(w, 400, fmt.Errorf("one bounded JSON recipe request is required"))
 		return
 	}
 	if err = recipeValidateJSON(body); err != nil {
 		jsonError(w, 400, fmt.Errorf("invalid recipe request: %w", err))
+		return
+	}
+	if err = recipeCheckJSONShape(body, reflect.TypeOf(req), ""); err != nil {
+		jsonError(w, 400, err)
 		return
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))

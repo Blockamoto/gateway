@@ -115,7 +115,7 @@ func TestRecipeBitmapDistrictSavedCompleteProgramMatchesNativeRows(t *testing.T)
 		t.Fatal(err)
 	}
 	d.ID, d.Name = "my-standard-districts", "My Standard Districts"
-	encoded, _ := json.Marshal(d)
+	encoded, _ := recipeMarshalDocument(d)
 	v := registryView(t, indexInterfaceCall(indexInterfaceHandler(a), "POST", "/api/v1/index/recipes", registryPayload(string(encoded), "")))
 	a.indexRunSourceBlock = func(_ context.Context, target blockTarget, _ string) (blockView, error) {
 		if target.Height != block.Height {
@@ -188,7 +188,7 @@ func TestRecipeBitmapDistrictSavedCompleteProgramMatchesNativeRows(t *testing.T)
 		}
 	}
 	catalogue, ok := bitmapFixedIndexDefinition(bitmapStandardDistrictID)
-	if !ok || catalogue.RuleHash != bitmapProfileHash(bitmapStandardProfile("district")) || catalogue.ExecutableRecipeHash != p.semanticHash() {
+	if !ok || catalogue.RuleHash != bitmapProfileHash(bitmapStandardProfile("district")) || catalogue.ExecutableEquivalence == nil || catalogue.ExecutableEquivalence.CheckpointSemanticHash != p.semanticHash() {
 		t.Fatal("native identity or executable inspector binding changed")
 	}
 	customRaw := bytes.ReplaceAll(builtinBitmapDistrictJSON, []byte("LmJpdG1hcA=="), []byte("LmN1c3RvbQ=="))
@@ -197,7 +197,7 @@ func TestRecipeBitmapDistrictSavedCompleteProgramMatchesNativeRows(t *testing.T)
 		t.Fatal(err)
 	}
 	custom.ID, custom.Name = "my-custom-districts", "My custom suffix claims"
-	encoded, _ = json.Marshal(custom)
+	encoded, _ = recipeMarshalDocument(custom)
 	customView := registryView(t, indexInterfaceCall(indexInterfaceHandler(a), "POST", "/api/v1/index/recipes", registryPayload(string(encoded), "")))
 	if customView.SemanticHash == v.SemanticHash {
 		t.Fatal("changing the claim grammar did not change its fingerprint")

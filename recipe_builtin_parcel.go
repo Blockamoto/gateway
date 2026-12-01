@@ -44,7 +44,7 @@ func recipeParcelCompositionSemantic() string {
 		}
 		programs = append(programs, struct{ Provider, Program string }{provider, p.semanticHash()})
 	}
-	native, _ := bitmapCanonicalInstance(bitmapReplayParcelID)
+	native, _ := bitmapCanonicalInstance(bitmapReplayParcelLegacyID)
 	return indexDigest(struct {
 		Admitted, Source, Physical, Profile string
 		Programs                            []struct{ Provider, Program string }
@@ -410,7 +410,7 @@ func (s *bitmapRunConsumer) applyParcelRecipe(ctx context.Context, block blockVi
 	if err = recipeParcelCheckEquivalence(builtinParcelSemantic); err != nil {
 		return err
 	}
-	native, _ := bitmapCanonicalInstance(bitmapReplayParcelID)
+	native, _ := bitmapCanonicalInstance(bitmapReplayParcelLegacyID)
 	if s.instance.ProfileHash != native.ProfileHash {
 		return fmt.Errorf("native Parcel recipe requires its exact Standard profile")
 	}

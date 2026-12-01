@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// An opt-in, synthetic structural pilot. Its single 20,000-claim block is not
+// An opt-in, synthetic structural pilot of the frozen reveal-source writer. Its single 20,000-claim block is not
 // an authenticated Bitcoin block or a plausible whole-chain history.
 func TestBitmapPopulatedPilotSeed(t *testing.T) {
 	testStarted := time.Now()
@@ -30,7 +30,7 @@ func TestBitmapPopulatedPilotSeed(t *testing.T) {
 		t.Fatal("pilot seed must be new:", err)
 	}
 	ctx := context.Background()
-	adapter, err := openBitmapRunConsumer(ctx, &app{dataDir: root}, bitmapStandardDistrictID)
+	adapter, err := openBitmapStoredConsumer(ctx, &app{dataDir: root}, bitmapStandardDistrictID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestBitmapPopulatedPilotApply(t *testing.T) {
 	if err != nil || head == nil || head.CandidateCount != 20000 || head.WinnerCount != 20000 || head.Height != bitmapDevelopmentStart {
 		t.Fatal("not the 20k synthetic seed", head, err)
 	}
-	adapter, err := openBitmapRunConsumer(ctx, &app{dataDir: root}, bitmapStandardDistrictID)
+	adapter, err := openBitmapStoredConsumer(ctx, &app{dataDir: root}, bitmapStandardDistrictID)
 	if err != nil {
 		t.Fatal(err)
 	}

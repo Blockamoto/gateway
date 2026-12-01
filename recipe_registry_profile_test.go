@@ -52,18 +52,18 @@ func TestRecipeRegistryPreservesProfileIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Validated || got.SemanticHash != oldSemantic || got.Revision != oldRevision || got.RecipeJSON != string(bytes) || !strings.Contains(got.Note, "different interpreter") {
+	if got.Validated || got.SemanticHash != oldSemantic || got.Revision != oldRevision || got.RecipeJSON != string(bytes) || got.JSONSHA256 != registryJSONFingerprint(string(bytes)) || !strings.Contains(got.Note, "different interpreter") {
 		t.Fatalf("old profile was silently reinterpreted: %+v", got)
 	}
 	newView, err := recipeRegistrySave(context.Background(), root, current, bytes, oldSemantic, oldRevision)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !newView.Validated || newView.Revision == oldRevision {
+	if !newView.Validated || newView.Revision == oldRevision || newView.JSONSHA256 != got.JSONSHA256 {
 		t.Fatal("new profile revision was not distinct")
 	}
 	prior, err := recipeRegistryRead(root, current.Recipe.ID, oldRevision)
-	if err != nil || prior.Validated || prior.SemanticHash != oldSemantic {
+	if err != nil || prior.Validated || prior.SemanticHash != oldSemantic || prior.JSONSHA256 != got.JSONSHA256 {
 		t.Fatalf("old revision not preserved: %+v %v", prior, err)
 	}
 	if err = os.Remove(filepath.Join(dir, "receipts", oldRevision+".json")); err != nil {
@@ -96,7 +96,7 @@ func TestRecipeParserRejectsLossyUnicodeAndDuplicateKeys(t *testing.T) {
 	}
 }
 
-func TestRecipeRegistryBackfillsLegacyHeadIdentity(t *testing.T) {
+func TestRecipeRegistryRefusesUnreceiptedPreviewWithoutMigration(t *testing.T) {
 	root := t.TempDir()
 	current, raw, err := recipeRegistryCompile([]byte(registryRecipe))
 	if err != nil {
@@ -109,8 +109,11 @@ func TestRecipeRegistryBackfillsLegacyHeadIdentity(t *testing.T) {
 	if err = os.MkdirAll(filepath.Join(dir, "revisions"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	legacyRevision := recipeStoreHash(raw)
-	if err = os.WriteFile(filepath.Join(dir, "revisions", legacyRevision+".json"), raw, 0600); err != nil {
+	// An earlier development-only content-hash revision has no authority in
+	// the first public recipe format. Opening or saving must not migrate it.
+	legacyRaw := []byte("\n" + string(raw) + "\n")
+	legacyRevision := recipeStoreHash(legacyRaw)
+	if err = os.WriteFile(filepath.Join(dir, "revisions", legacyRevision+".json"), legacyRaw, 0600); err != nil {
 		t.Fatal(err)
 	}
 	marker := recipeRegistryMarker{Schema: 1, ID: current.Recipe.ID}
@@ -123,15 +126,22 @@ func TestRecipeRegistryBackfillsLegacyHeadIdentity(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	prior, err := recipeRegistryRead(root, current.Recipe.ID, "")
-	if err != nil || !prior.Validated {
-		t.Fatalf("legacy read: %+v %v", prior, err)
+	if _, err = recipeRegistryRead(root, current.Recipe.ID, ""); err == nil {
+		t.Fatal("unreceipted development revision accepted")
 	}
-	if _, err = recipeRegistrySave(context.Background(), root, current, raw, current.SemanticHash, legacyRevision); err != nil {
-		t.Fatal(err)
+	if _, err = recipeRegistrySave(context.Background(), root, current, raw, current.SemanticHash, legacyRevision); err == nil {
+		t.Fatal("save silently migrated a development revision")
 	}
-	prior, err = recipeRegistryRead(root, current.Recipe.ID, legacyRevision)
-	if err != nil || !prior.Validated || prior.SemanticHash != current.SemanticHash {
-		t.Fatalf("legacy identity lost: %+v %v", prior, err)
+	if _, err = os.Stat(filepath.Join(dir, "receipts")); !os.IsNotExist(err) {
+		t.Fatal("refused read/save created receipt data")
+	}
+	preserved, err := os.ReadFile(filepath.Join(dir, "revisions", legacyRevision+".json"))
+	if err != nil || string(preserved) != string(legacyRaw) {
+		t.Fatal("refused read/save changed the development document", err)
+	}
+	header, err := os.ReadFile(filepath.Join(dir, "head.json"))
+	var after recipeRegistryHead
+	if err != nil || json.Unmarshal(header, &after) != nil || after != head {
+		t.Fatal("refused read/save changed the development head", err)
 	}
 }

@@ -18,6 +18,11 @@ var errResolvedNotApplicable = errors.New("resolved block is not the next applic
 type parcelEvidenceReadKey079 struct{}
 
 func prepareResolvedBlockExtraction(ctx context.Context, root string, b *blockView) {
+	// The coordinator prepares one owned source for the whole eligible cohort.
+	// Incidental body acquisition outside that cohort still prepares inventory.
+	if coordinator, _ := ctx.Value(indexRunCoordinatorSourceKey{}).(bool); coordinator {
+		return
+	}
 	if evidence, _ := ctx.Value(parcelEvidenceReadKey079{}).(bool); evidence {
 		return
 	}
@@ -29,8 +34,8 @@ func prepareResolvedBlockExtraction(ctx context.Context, root string, b *blockVi
 		return
 	}
 	for _, c := range indexRunEffectiveRequest(d).Consumers {
-		if c.Armed && (c.Index == "inscriptions" || c.Index == "sat-state" || bitmapConsumerID(c.Index)) && resolvedAdmissionAllowedForRoot(root, d, c.Index, b.Height) == nil {
-			if x, err := extractInscriptionOccurrences(*b); err == nil {
+		if c.Armed && resolvedNeedsInventory(c.Index) && resolvedAdmissionAllowedForRoot(root, d, c.Index, b.Height) == nil {
+			if x, err := extractInscriptionOccurrencesContext(ctx, *b); err == nil {
 				b.inscriptionExtraction = &x
 			}
 			return
@@ -275,8 +280,8 @@ func (a *app) ingestArmedResolvedBlock(ctx context.Context, block blockView) []i
 			return []indexBrowseResult{{Index: "resolved", State: "unavailable", Error: err.Error()}}
 		}
 	}
-	prepareSharedBlockInventory(a.dataDir, prepared, d)
 	ctx = context.WithValue(ctx, indexRunPreparedKey{}, prepared)
+	prepareSharedBlockInventory(ctx, a.dataDir, prepared, d)
 
 	out := []indexBrowseResult{}
 	var resultsMu sync.Mutex
@@ -419,7 +424,7 @@ func (a *app) ingestArmedResolvedBlock(ctx context.Context, block blockView) []i
 			}
 		}
 	}
-	for _, id := range []string{bitmapStandardDistrictID, bitmapStandardParcelID, bitmapReplayParcelID} {
+	for _, id := range []string{bitmapStandardDistrictID, bitmapReplayParcelID} {
 		id := id
 		if id == bitmapReplayParcelID && native[id] == nil {
 			continue // Only an explicitly admitted coordinated run may do replay work.
@@ -497,9 +502,9 @@ func (a *app) ingestArmedResolvedBlock(ctx context.Context, block blockView) []i
 }
 
 func resolvedNeedsInventory(id string) bool {
-	return id == "inscriptions" || id == "sat-state" || bitmapConsumerID(id)
+	return id == "inscriptions" || id == "sat-state" || bitmapConsumerID(id) && id != bitmapReplayParcelID && !(id == bitmapStandardDistrictID && nativeDistrictBitcoinActive)
 }
-func prepareSharedBlockInventory(root string, p *indexRunPrepared, d indexRunDocument) {
+func prepareSharedBlockInventory(ctx context.Context, root string, p *indexRunPrepared, d indexRunDocument) {
 	if p.extractionAttempted {
 		return
 	}
@@ -519,12 +524,16 @@ func prepareSharedBlockInventory(root string, p *indexRunPrepared, d indexRunDoc
 		return
 	}
 	p.extractionAttempted = true
-	if p.extraction == nil {
-		x, err := extractInscriptionOccurrences(p.block)
+	if p.extraction == nil || nativeInventoryBitcoinActive {
+		block := p.block
+		block.inscriptionExtraction = p.extraction
+		x, err := extractInscriptionOccurrencesContext(context.WithValue(ctx, indexRunPreparedKey{}, p), block)
 		p.extractionErr = err
-		if err == nil {
-			p.extraction = &x
+		if err != nil {
+			p.extraction = nil
+			return
 		}
+		p.extraction = &x
 	}
 	if p.extraction != nil {
 		p.extractionErr = validateCompleteInscriptionInventory(p.block, p.extraction)
@@ -567,7 +576,7 @@ func (a *app) ingestSparseBatch(ctx context.Context, c indexRunSelection, block 
 				c.ConventionalIDs = boolPointer(false)
 			}
 		}
-		b, err := singletonBrowseBatchMode(c, block, x)
+		b, err := singletonBrowseBatchModeContext(ctx, c, block, x)
 		if err != nil {
 			return err
 		}

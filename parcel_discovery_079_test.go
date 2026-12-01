@@ -8,6 +8,17 @@ import (
 	"testing"
 )
 
+// These inactive saved-journal fixtures isolate the retained codec/admission
+// contract. Their decoded synthetic claims use the explicit frozen inventory;
+// they never establish current owned-raw source or validated Parcel authority.
+func appendParcelDiscoveryFrozenFixture079(ctx context.Context, a *app, block blockView) (*parcelDiscoveryHead079, error) {
+	inventory, err := extractInscriptionOccurrences(block)
+	if err != nil {
+		return nil, err
+	}
+	return appendParcelDiscovery079(ctx, a, block, &inventory)
+}
+
 func prepareDiscoveryFixtureRun079(t *testing.T, a *app, from, to int64) {
 	t.Helper()
 	req := indexRunRequest{Consumers: []indexRunSelection{{Index: bitmapStandardDistrictID, Armed: true}, {Index: "blocks", Armed: true}, {Index: bitmapReplayParcelID, Armed: true, indexRunOptions: indexRunOptions{ParcelEvidenceRoute: "retained-raw", ParcelRawScanBudget: 12}}}}
@@ -67,7 +78,7 @@ func TestParcelDiscoveryPersistsSeparatePendingAndRewinds079(t *testing.T) {
 	if err = district.Apply(ctx, second, nil); err != nil {
 		t.Fatal(err)
 	}
-	h2, err := appendParcelDiscovery079(ctx, a, second, nil)
+	h2, err := appendParcelDiscoveryFrozenFixture079(ctx, a, second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +96,7 @@ func TestParcelDiscoveryPersistsSeparatePendingAndRewinds079(t *testing.T) {
 	if _, _, err = parcelDiscoveryTarget079(ctx, a.dataDir, h.Commitment, 100, 0, "", 1); err == nil {
 		t.Fatal("stale snapshot cursor accepted")
 	}
-	if _, err = appendParcelDiscovery079(ctx, a, second, nil); err == nil {
+	if _, err = appendParcelDiscoveryFrozenFixture079(ctx, a, second); err == nil {
 		t.Fatal("duplicate block silently advanced")
 	}
 	if _, err = reconcileParcelDiscovery079(ctx, a, func(height int64) (string, error) {
@@ -159,11 +170,11 @@ func TestParcelDiscoveryMissingDistrictAndAdmissionFence079(t *testing.T) {
 	a := runTestApp(t)
 	block := bitmapDevelopmentFixtureBlock(bitmapDevelopmentStart, "", "0.100.bitmap")
 	installRunProtocolHeader(t, a, &block)
-	if _, err := appendParcelDiscovery079(ctx, a, block, nil); err == nil {
+	if _, err := appendParcelDiscoveryFrozenFixture079(ctx, a, block); err == nil {
 		t.Fatal("unadmitted scan was accepted")
 	}
 	prepareDiscoveryFixtureRun079(t, a, block.Height, block.Height)
-	h, err := appendParcelDiscovery079(ctx, a, block, nil)
+	h, err := appendParcelDiscoveryFrozenFixture079(ctx, a, block)
 	if err != nil {
 		t.Fatal(err)
 	}

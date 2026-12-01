@@ -32,7 +32,10 @@ type parcelCaptureBackend079 struct {
 // Other generations keep their original read-only receipt interpretation.
 func verifyBitmapCandidateEvidence079(ctx context.Context, a *app, index string, candidate bitmapDevelopmentCandidate, hashAt func(int64) (string, error)) error {
 	root := a.dataDir
-	if index != bitmapReplayParcelID {
+	if index == bitmapReplayParcelID {
+		return verifyBitmapCandidateEvidence080(ctx, a, candidate, hashAt)
+	}
+	if index != bitmapReplayParcelLegacyID {
 		return verifyBitmapParentEvidence(ctx, root, candidate.Provenance)
 	}
 	p := candidate.Provenance
@@ -188,5 +191,12 @@ func (b *parcelCaptureBackend079) Transaction(id string, before int64) (satlineT
 }
 
 func (s *bitmapRunConsumer) checkedReplayParent(ctx context.Context, childBlock blockView, occurrence inscriptionOccurrence, parent bitmapDevelopmentCandidate) (*bitmapParentProof, error) {
+	if s.id == bitmapReplayParcelID {
+		provider := s.parcelRecipeProvider
+		if provider == "" {
+			provider = "retained-raw"
+		}
+		return replayInscriptionParent080(ctx, inscriptionParentReplaySource{app: s.a, root: s.root, hashAt: s.hashAt, blockAt: s.blockAt, spender: s.parcelRawSpender, transaction: s.parcelRawTransaction}, childBlock, occurrence, inscriptionParentReplayReference{ID: parent.ID, Ref: parent.Blocator, BlockHash: parent.RevealHash, Height: parent.RevealHeight, TxIndex: parent.TxIndex, Index: parent.InscriptionIndex}, provider)
+	}
 	return replayInscriptionParent(ctx, inscriptionParentReplaySource{app: s.a, root: s.root, hashAt: s.hashAt, blockAt: s.blockAt, spender: s.parcelRawSpender, transaction: s.parcelRawTransaction}, childBlock, occurrence, inscriptionParentReplayReference{ID: parent.ID, Ref: parent.Blocator, BlockHash: parent.RevealHash, Height: parent.RevealHeight, TxIndex: parent.TxIndex, Index: parent.InscriptionIndex})
 }

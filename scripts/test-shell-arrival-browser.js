@@ -43,6 +43,7 @@ async function fixture(options={}){
   if(url.pathname==='/shell/network.js')return fulfill('moduleStarts.push({name:"network",at:performance.now()});','application/javascript');
   if(url.pathname==='/shell/style.css')return fulfill(options.noCSS?'':css,'text/css');
   if(url.pathname==='/shell/theme.css')return fulfill(theme,'text/css');
+  if(url.pathname==='/shell/navigation.css')return fulfill(read('navigation.css'),'text/css');
   if(url.pathname.endsWith('.css'))return fulfill('','text/css');
   if(url.pathname==='/shell/theme.js')return fulfill('document.documentElement.dataset.theme='+JSON.stringify(options.theme||'light')+';','application/javascript');
   if(url.pathname.endsWith('.js'))return fulfill('','application/javascript');
@@ -75,7 +76,7 @@ async function run(){
   await immediate('workspace-pointer',async f=>{await f.page.frameLocator('#indexes-module').getByRole('button',{name:'Existing action'}).click();assert.equal(await f.page.frameLocator('#indexes-module').locator('body').getAttribute('data-clicked'),'true');});
   await immediate('workspace-keyboard-input',async f=>{const input=f.page.frameLocator('#indexes-module').getByRole('textbox',{name:'Workspace input'});await input.focus();await f.page.keyboard.press('x');assert.equal(await input.inputValue(),'x');});
   await immediate('workspace-first-captured-shortcut',async f=>{const frame=f.page.frameLocator('#indexes-module');await frame.getByRole('button',{name:'Existing action'}).focus();assert.equal(await f.node.evaluate(node=>node.hidden),false,'Programmatic iframe focus leaves the entrance active before the first key');await f.page.keyboard.press('Backquote');assert.equal(await frame.locator('body').getAttribute('data-shortcut-count'),'1','The real document capture shortcut still runs exactly once');assert.equal(await frame.locator('body').getAttribute('data-shortcut'),'Backquote','The first real key reaches the existing shortcut despite dismissing the entrance');});
-  await immediate('workspace-navigation',async f=>{await f.page.frameLocator('#indexes-module').locator('body').evaluate(()=>parent.postMessage({type:'gateway:workspace-focused',address:'1.bitcoin',historyMode:'push'},location.origin));await f.page.waitForFunction(()=>document.getElementById('address').value==='1.bitcoin');});
+  await immediate('workspace-navigation',async f=>{await f.page.frameLocator('#indexes-module').locator('body').evaluate(()=>parent.postMessage({type:'gateway:workspace-focused',address:'1.bitcoin',historyMode:'push',navigationId:Number(new URLSearchParams(location.search).get('navigationId'))},location.origin));await f.page.waitForFunction(()=>document.getElementById('address').value==='1.bitcoin');});
   await immediate('parent-navigation',async f=>{await f.page.evaluate(()=>{document.getElementById('address').value='indexes.gateway';document.getElementById('address-form').requestSubmit();});});
   await immediate('dialog-opening',async f=>{await f.page.evaluate(()=>document.getElementById('gateway-setup').showModal());await f.page.evaluate(()=>Promise.resolve());});
   await immediate('setup-completion-class',async f=>{await f.page.evaluate(()=>document.body.classList.add('gateway-entering'));await f.page.evaluate(()=>Promise.resolve());});

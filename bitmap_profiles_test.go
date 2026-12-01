@@ -34,9 +34,9 @@ func TestBitmapNamedProfilesRegistryAndImmutableDependencies(t *testing.T) {
 		t.Fatal(a, b)
 	}
 	instances, err := bitmapProfileInstances(ctx, root)
-	// Twelve fixed current/preserved definitions plus the five named instances
+	// Thirteen fixed current/preserved definitions plus the five named instances
 	// created above (two District/Chain pairs and one linked Parcel).
-	if err != nil || len(instances) != 17 {
+	if err != nil || len(instances) != 18 {
 		t.Fatal(instances, err)
 	}
 	fixed := map[string]bitmapProfileInstance{}

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"testing"
@@ -16,7 +15,7 @@ func orderedConsumerFixture(t *testing.T, live bool) (*app, *recipeOrderedRunCon
 	a := runTestApp(t)
 	blocks := recipeCoordinatorSource(t)
 	definition := orderedGenerationTestProgram(t, "ordered-coins").definition
-	raw, err := json.Marshal(definition)
+	raw, err := recipeMarshalDocument(definition)
 	if err != nil {
 		t.Fatal(err)
 	}

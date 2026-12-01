@@ -242,7 +242,14 @@ func TestBitmapDevelopmentCheckedParentRequiresLiveSatInput(t *testing.T) {
 	parentTx := utxoFixtureSpend(76002, []inputView{{N: 0, PrevTxID: cb.TxID, Witness: ordWitness050(script)}}, 10)
 	b2 := utxoFixtureBlock(2, b1.Hash, utxoFixtureCoinbase(76003, subsidyAtHeight(2)), parentTx)
 	for _, b := range []blockView{b0, b1, b2} {
-		if err = s.appendBlock(b, 0, "pruned"); err != nil {
+		// This legacy detached Sat-proof fixture deliberately uses synthetic
+		// identifiers. Its frozen inventory is explicit, without granting
+		// current raw-source authority to the decoded-only blocks.
+		inventory, e := extractInscriptionOccurrences(b)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if err = s.appendPreparedBlock(b, 0, "pruned", &inventory); err != nil {
 			t.Fatal(err)
 		}
 	}

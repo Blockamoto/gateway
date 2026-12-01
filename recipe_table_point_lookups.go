@@ -25,7 +25,7 @@ func recipeTablePointLookupBindings() []recipeSourceLookup {
 		Revision, Network, Authority string
 		Verifier                     int
 	}{identity.Revision, "bitcoin-mainnet", authority, blockVerifierVersion})
-	return append(append([]recipeSourceLookup{lookup, identity}, recipeInscriptionParentLookupBindings()...), recipeInputValueLookupBinding(), recipeCoreFeeLookupBinding())
+	return append(append(append(append([]recipeSourceLookup{lookup, identity}, recipeInscriptionParentLookupBindings()...), recipeInputValueLookupBinding(), recipeCoreFeeLookupBinding()), recipeChainEvidenceLookupBindings()...), recipeInscriptionParentLookupBindings080()...)
 }
 
 func recipeValidateTablePointLookups(d recipeDefinition, tables map[string]bool, deps map[string]recipeDependency) (map[string]recipeSourceLookup, error) {
@@ -63,21 +63,24 @@ func recipeTablePointUnit(lookup recipeSourceLookup, block blockView) string {
 }
 
 type recipeTablePointLookups struct {
-	a              *app
-	block          blockView
-	declarations   map[string]recipeSourceLookup
-	cache          map[int64]recipeOrderedValue
-	anchors        map[int64]string
-	identities     map[string]recipeOrderedValue
-	lastInventory  *inscriptionBlockResult
-	lastPositions  map[recipeIdentityPosition]int
-	parentSources  map[string]inscriptionParentReplaySource
-	parentFacts    map[string]recipeParentPointResult
-	parentCurrent  *recipeParentInventoryPoint
-	parentPrevious *recipeParentInventoryPoint
-	inputValues    *recipeInputValuePoints
-	inputPositions map[string][]int
-	coreFees       []uint64
+	a                    *app
+	block                blockView
+	declarations         map[string]recipeSourceLookup
+	cache                map[int64]recipeOrderedValue
+	anchors              map[int64]string
+	identities           map[string]recipeOrderedValue
+	lastInventory        *inscriptionBlockResult
+	lastPositions        map[recipeIdentityPosition]int
+	parentSources        map[string]inscriptionParentReplaySource
+	parentFacts          map[string]recipeParentPointResult
+	parentAuthorities080 map[string]recipeParentPointAuthority080
+	parentCurrent        *recipeParentInventoryPoint
+	parentPrevious       *recipeParentInventoryPoint
+	inputValues          *recipeInputValuePoints
+	inputPositions       map[string][]int
+	coreFees             []uint64
+	chainTransports      map[string]*recipeChainEvidenceTransport
+	chainFacts           map[string]recipeChainEvidenceResult
 }
 
 func newRecipeTablePointLookups(a *app, d recipeDefinition, source *recipeOrderedOwnedSource) (*recipeTablePointLookups, error) {
@@ -111,6 +114,9 @@ func (r *recipeTablePointLookups) read(ctx context.Context, lookup recipeSourceL
 	}
 	if lookup.Source == "bitcoin.transaction_fee" {
 		return r.readCoreFee(ctx, key)
+	}
+	if lookup.Source == recipeChainEvidenceSource {
+		return r.readChainEvidence(ctx, lookup, key)
 	}
 	if lookup.Source == "bitcoin.input_value" {
 		return r.readInputValue(ctx, key)
@@ -187,6 +193,9 @@ func (r *recipeTablePointLookups) loadBlock(ctx context.Context, height int64) (
 func recipeCheckTablePointFact(f recipeImportedFact) error {
 	if f.Lookup == nil {
 		return fmt.Errorf("owned point source unavailable")
+	}
+	if f.Lookup.Source == recipeChainEvidenceSource {
+		return recipeCheckChainEvidenceFact(f)
 	}
 	if f.Lookup.Source == "bitcoin.transaction_fee" {
 		return recipeCheckCoreFeeFact(f)

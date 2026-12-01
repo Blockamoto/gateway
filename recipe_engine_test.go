@@ -10,7 +10,7 @@ import (
 )
 
 func TestRecipePredicateAndIdentity(t *testing.T) {
-	text := `{"format":"gateway-recipe","version":1,"id":"example","name":"Example","source":"bitcoin.reveal","origin":0,"history":"sparse","dependencies":[],"tables":[{"name":"items","key":"ref"}],"steps":[{"op":"require","test":{"call":"eq","args":[{"field":["metaprotocol"]},{"literal":"alpha"}]}},{"op":"write","table":"items","row":{"ref":{"field":["ref"]},"protocol":{"field":["metaprotocol"]}}}]}`
+	text := `{"gateway":{"recipe":{"version":1,"id":"example","name":"Example","source":"bitcoin.reveal","origin":0,"history":"sparse","dependencies":[],"tables":[{"name":"items","key":"ref"}],"steps":[{"op":"require","test":{"call":"eq","args":[{"field":["metaprotocol"]},{"literal":"alpha"}]}},{"op":"write","table":"items","row":{"ref":{"field":["ref"]},"protocol":{"field":["metaprotocol"]}}}]}}}`
 	d, err := parseRecipe([]byte(text))
 	if err != nil {
 		t.Fatal(err)
@@ -41,7 +41,7 @@ func TestRecipePredicateAndIdentity(t *testing.T) {
 }
 
 func TestRecipeEvaluatesCompleteInscriptionBlock(t *testing.T) {
-	text := `{"format":"gateway-recipe","version":1,"id":"test","name":"Test","source":"bitcoin.reveal","origin":792435,"history":"sparse","tables":[{"name":"items","key":"ref"}],"steps":[{"op":"require","test":{"call":"eq","args":[{"field":["metaprotocol"]},{"literal":"alpha"}]}},{"op":"write","table":"items","row":{"ref":{"field":["ref"]},"metadata":{"field":["metadata_hex"]}}}]}`
+	text := `{"gateway":{"recipe":{"version":1,"id":"test","name":"Test","source":"bitcoin.reveal","origin":792435,"history":"sparse","tables":[{"name":"items","key":"ref"}],"steps":[{"op":"require","test":{"call":"eq","args":[{"field":["metaprotocol"]},{"literal":"alpha"}]}},{"op":"write","table":"items","row":{"ref":{"field":["ref"]},"metadata":{"field":["metadata_hex"]}}}]}}}`
 	d, err := parseRecipe([]byte(text))
 	if err != nil {
 		t.Fatal(err)
@@ -91,7 +91,7 @@ func TestRecipeEvaluatesCompleteInscriptionBlock(t *testing.T) {
 func TestRecipeMetadataLookupAndMissingGuard(t *testing.T) {
 	// Metadata is CBOR {"name":"sats"}; a missing key and malformed CBOR
 	// are both explicitly guarded, while operational budget errors propagate.
-	text := `{"format":"gateway-recipe","version":1,"id":"metadata","name":"Metadata","source":"bitcoin.reveal","origin":0,"history":"sparse","tables":[{"name":"items","key":"ref"}],"steps":[{"op":"let","as":"value","value":{"call":"cbor.scalar","args":[{"call":"cbor.key","args":[{"call":"cbor.decode","args":[{"field":["metadata_hex"]}]},{"literal":"name"}]}]}},{"op":"require","test":{"call":"and","args":[{"call":"valid","args":[{"variable":"value"}]},{"call":"eq","args":[{"variable":"value"},{"literal":"sats"}]}]}},{"op":"write","table":"items","row":{"ref":{"field":["ref"]}}}]}`
+	text := `{"gateway":{"recipe":{"version":1,"id":"metadata","name":"Metadata","source":"bitcoin.reveal","origin":0,"history":"sparse","tables":[{"name":"items","key":"ref"}],"steps":[{"op":"let","as":"value","value":{"call":"cbor.scalar","args":[{"call":"cbor.key","args":[{"call":"cbor.decode","args":[{"field":["metadata_hex"]}]},{"literal":"name"}]}]}},{"op":"require","test":{"call":"and","args":[{"call":"valid","args":[{"variable":"value"}]},{"call":"eq","args":[{"variable":"value"},{"literal":"sats"}]}]}},{"op":"write","table":"items","row":{"ref":{"field":["ref"]}}}]}}}`
 	d, err := parseRecipe([]byte(text))
 	if err != nil {
 		t.Fatal(err)
@@ -122,7 +122,7 @@ func TestRecipeMetadataLookupAndMissingGuard(t *testing.T) {
 }
 
 func TestRecipeBlockCommitAndEmptyCoverage(t *testing.T) {
-	text := `{"format":"gateway-recipe","version":1,"id":"test","name":"Test","source":"bitcoin.reveal","origin":0,"history":"sparse","tables":[{"name":"items","key":"ref"}],"steps":[{"op":"write","table":"items","row":{"ref":{"field":["ref"]}}}]}`
+	text := `{"gateway":{"recipe":{"version":1,"id":"test","name":"Test","source":"bitcoin.reveal","origin":0,"history":"sparse","tables":[{"name":"items","key":"ref"}],"steps":[{"op":"write","table":"items","row":{"ref":{"field":["ref"]}}}]}}}`
 	d, err := parseRecipe([]byte(text))
 	if err != nil {
 		t.Fatal(err)

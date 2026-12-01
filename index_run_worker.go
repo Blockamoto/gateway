@@ -20,6 +20,9 @@ type indexRunExternalConsumer interface {
 	Checkpoint() *indexCheckpoint
 	Close()
 }
+type indexRunSelectedReconciler interface {
+	ReconcileSelected(context.Context, int64, func(int64) (string, error)) error
+}
 type indexRunBlockSource interface {
 	SetBlockSource(func(context.Context, int64) (blockView, error))
 }
@@ -279,7 +282,9 @@ func preparedSourceContext(ctx context.Context, p *indexRunPrepared) context.Con
 }
 func countPreparedExtraction(p *indexRunPrepared, counts *indexRunCounts) {
 	if p.extraction != nil && !p.extractionCounted {
-		counts.InscriptionExtractions++
+		if p.extraction.inventoryReceipt == nil || p.extraction.inventoryReceipt.producerProfile != nativeInventoryBitcoinAdapterProfile {
+			counts.InscriptionExtractions++
+		}
 		p.extractionCounted = true
 	}
 }
@@ -633,6 +638,29 @@ func (a *app) reconcileRunConsumer(ctx context.Context, c *indexRunConsumer, aut
 	}
 	if err == nil {
 		c.reconciled, c.authority = true, authority
+		if bitmapConsumerID(c.selection.Index) {
+			// A later asynchronous Parcel lane publishes this in-memory
+			// progress without sampling a busy writer. Replace disconnected
+			// coverage now, before that lane can start after reconciliation.
+			priorHeight, priorHash, priorCommitment := c.progress.Height, c.progress.BlockHash, c.progress.Commitment
+			c.progress.Height, c.progress.BlockHash, c.progress.Commitment = c.progress.From-1, "", ""
+			if c.selection.Index == bitmapReplayParcelID {
+				c.progress.ParcelValidatedHeight, c.progress.ParcelValidatedHash = nil, ""
+			}
+			if cp := c.checkpoint(); cp != nil {
+				c.progress.Height, c.progress.BlockHash, c.progress.Commitment = cp.Height, cp.BlockHash, cp.Commitment
+				if c.selection.Index == bitmapReplayParcelID {
+					height := cp.Height
+					c.progress.ParcelValidatedHeight, c.progress.ParcelValidatedHash = &height, cp.BlockHash
+				}
+			}
+			if c.selection.Index == bitmapReplayParcelID && (priorHeight != c.progress.Height || priorHash != c.progress.BlockHash || priorCommitment != c.progress.Commitment) {
+				// Restoring the same next block can reproduce its earlier
+				// evidence observation without a provider commit notification.
+				c.parcelObservationKey, c.parcelValidationKey = "", ""
+				c.parcelSourceRetryAt = time.Time{}
+			}
+		}
 	}
 	return err
 }
@@ -702,6 +730,9 @@ func countLocatorWrites(c *indexRunConsumer, counts *indexRunCounts) {
 func (a *app) reconcileRunConsumerUncached(ctx context.Context, c *indexRunConsumer, authority chainAuthorityView) error {
 	hashAt := a.addressSelectedHashes(ctx, authority)
 	if c.external != nil {
+		if selected, ok := c.external.(indexRunSelectedReconciler); ok {
+			return selected.ReconcileSelected(ctx, authority.Height, hashAt)
+		}
 		return c.external.Reconcile(ctx, hashAt)
 	}
 	if c.utxo != nil {
@@ -752,6 +783,15 @@ func (a *app) reconcileRunConsumerUncached(ctx context.Context, c *indexRunConsu
 		}
 		if c.selection.Index == "sat-state" {
 			return c.store.reconcileSatStateSelected(ctx, authority.Height, hashAt)
+		}
+		if c.selection.Index == "inscriptions" {
+			if err := c.store.reconcileNativeSelected(ctx, authority.Height, hashAt); err != nil {
+				return err
+			}
+			return a.reconcileRunInscriptionLocators080(ctx, c, authority)
+		}
+		if c.selection.Index == "tx-locator" || c.selection.Index == "txo-spender" {
+			return c.store.reconcileNativeSelected(ctx, authority.Height, hashAt)
 		}
 		return c.store.reconcile(hashAt)
 	}
@@ -878,7 +918,7 @@ func (a *app) applyRunConsumer(ctx context.Context, c *indexRunConsumer, prepare
 	return nil
 }
 func runTerminal(err error) bool {
-	return satTerminalError077(err) || errors.Is(err, ErrUTXORebuildRequired) || errors.Is(err, ErrUTXOStateCorrupt) || errors.Is(err, ErrAddressStateCorrupt) || errors.Is(err, ErrRecipeTablesCorrupt) || errors.Is(err, ErrRecipeTablesRebuild)
+	return satTerminalError077(err) || errors.Is(err, ErrUTXORebuildRequired) || errors.Is(err, ErrUTXOStateCorrupt) || errors.Is(err, ErrAddressStateCorrupt) || errors.Is(err, ErrRecipeTablesCorrupt) || errors.Is(err, ErrRecipeTablesRebuild) || errors.Is(err, errInscriptionLocatorRepairRequired080)
 }
 
 // Preserve genuine failures, but do not mislabel a publication interrupted by
@@ -2252,13 +2292,6 @@ func (a *app) runCoordinatedIndexes(ctx context.Context, id string) {
 			}
 		}
 
-		extractionStarted := time.Now()
-		wasAttempted := p.extractionAttempted || p.extraction != nil
-		prepareSharedBlockInventory(a.dataDir, p, a.indexRunSnapshot())
-		if !wasAttempted && p.extractionAttempted {
-			counts.ExtractionMilliseconds += time.Since(extractionStarted).Milliseconds()
-		}
-		countPreparedExtraction(p, &counts)
 		for _, i := range eligible {
 			c := consumers[i]
 			if nexts[i] == h && c.selection.Recipe && c.progress.Recipe != nil && c.progress.Recipe.Source == "bitcoin.transaction" {
@@ -2272,7 +2305,7 @@ func (a *app) runCoordinatedIndexes(ctx context.Context, id string) {
 		owners := map[string]bool{}
 		for _, i := range eligible {
 			c := consumers[i]
-			if nexts[i] == h && c.selection.Recipe && c.progress.Recipe != nil && (c.progress.Recipe.Source == "bitcoin.ordered" || c.progress.Recipe.Source == recipeBlockSource || c.progress.Recipe.Source == recipeBlockBodySource || c.progress.Recipe.History == "ordered" && recipePrefixSource(c.progress.Recipe.Source)) {
+			if nexts[i] == h && (c.selection.Index == bitmapReplayParcelID || c.selection.Index == bitmapStandardDistrictID && nativeDistrictBitcoinActive || nativeInventoryBitcoinActive && (resolvedNeedsInventory(c.selection.Index) || c.selection.Recipe && c.progress.Recipe != nil && (c.progress.Recipe.Source == "bitcoin.reveal" || c.progress.Recipe.Source == recipeSatSource)) || c.selection.Recipe && c.progress.Recipe != nil && (recipeBitcoinEventSource(c.progress.Recipe.Source) || c.progress.Recipe.Source == recipeBlockSource || c.progress.Recipe.Source == recipeBlockBodySource || c.progress.Recipe.History == "ordered" && recipePrefixSource(c.progress.Recipe.Source))) {
 				if !p.orderedAttempted {
 					p.orderedAttempted = true
 					started := time.Now()
@@ -2307,6 +2340,13 @@ func (a *app) runCoordinatedIndexes(ctx context.Context, id string) {
 				break
 			}
 		}
+		extractionStarted := time.Now()
+		wasAttempted := p.extractionAttempted || p.extraction != nil
+		prepareSharedBlockInventory(ctx, a.dataDir, p, a.indexRunSnapshot())
+		if !wasAttempted && p.extractionAttempted {
+			counts.ExtractionMilliseconds += time.Since(extractionStarted).Milliseconds()
+		}
+		countPreparedExtraction(p, &counts)
 		for _, i := range eligible {
 			if nexts[i] == h {
 				owners[consumers[i].selection.Index] = true

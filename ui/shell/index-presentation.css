@@ -7,3 +7,32 @@
 .presentation-row{display:grid;grid-template-columns:var(--track-label) minmax(0,1fr);min-height:var(--timeline-track-height,24px);border-bottom:1px solid var(--line);font-size:10px}
 .presentation-heading{display:flex;align-items:center;gap:4px;min-width:0;border-right:1px solid var(--line);overflow:hidden}.presentation-heading>span,.presentation-heading>button{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.presentation-heading button{border:0;background:transparent;color:var(--text);font-size:10px;padding:2px;min-height:0}.presentation-spacer{width:12px;flex:0 0 12px}
 .presentation-lane{display:flex;align-items:center;min-width:0;margin:0 12px;color:var(--muted)}.presentation-lane canvas{display:block;width:100%;height:8px}.presentation-lane span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+.timeline-tracks-panel .presentation-editor{margin:18px 0 0;font-size:12px}
+.timeline-tracks-panel .presentation-editor[open]{position:static;width:100%;max-height:none;overflow:visible;padding:12px;box-shadow:none}
+.timeline-tracks-panel .presentation-editor>select,.timeline-tracks-panel .presentation-editor>input{display:block;max-width:100%;width:100%;margin:8px 0;box-sizing:border-box}
+.timeline-tracks-panel .presentation-actions>*{min-width:0;max-width:100%;box-sizing:border-box}
+.timeline-tracks-panel pre{max-width:100%;overflow-wrap:anywhere}
+.timeline-tracks-panel fieldset{min-width:0;margin-top:14px}
+.timeline-tracks-panel fieldset input{max-width:100%;box-sizing:border-box}
+.timeline-add-label{grid-area:1/2;align-self:center;padding:8px 12px;color:var(--muted);font-size:11px;pointer-events:none}
+@media(max-width:600px){.timeline-tracks-panel .presentation-fields{grid-template-columns:1fr}}
+
+/* Use the same row heights, disclosure and action stations as native tracks. */
+.presentation-row{height:var(--timeline-track-height,24px);background:var(--panel)}
+.presentation-row[data-parent-row=true]{height:32px;background:var(--bg);font-weight:600}
+.presentation-heading{position:relative;gap:0;overflow:hidden}
+.presentation-heading .presentation-toggle{left:calc(22px + var(--presentation-indent,0px));top:50%;margin-top:-12px;padding:0;width:20px;height:24px;font-size:18px;line-height:1;transform:none}
+.presentation-heading .presentation-toggle[aria-expanded=true]{transform:rotate(90deg)}
+.presentation-heading .presentation-toggle:disabled{visibility:hidden}
+.presentation-heading .presentation-select{background:transparent!important;flex:1;min-width:0;height:100%;padding:0 4px 0 calc(46px + var(--presentation-indent,0px));text-align:left;font:inherit;border-radius:0}
+.presentation-heading .timeline-track-actions{flex-shrink:0}
+.presentation-heading .timeline-track-switch{font-size:inherit}
+.presentation-row[data-selected=true] .presentation-heading{background:color-mix(in srgb,var(--accent) 5%,var(--panel));box-shadow:inset 3px 0 var(--accent)}
+.presentation-lane{cursor:pointer;font-weight:400}
+.presentation-select:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.timeline-add-track-row{display:flex;align-items:center;justify-content:center;gap:10px;min-height:64px}
+.timeline-add-track-row:before{display:none}
+.timeline-add-track-row .timeline-add-circle{position:absolute;left:50%;transform:translateX(-50%);margin:0}
+.timeline-add-label{position:absolute;left:calc(50% + 22px);padding:0;max-width:calc(50% - 30px);line-height:1.4}
+.presentation-actions[hidden]{display:none}

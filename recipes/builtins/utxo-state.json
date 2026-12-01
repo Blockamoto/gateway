@@ -1,5 +1,4 @@
-{
-  "format": "gateway-recipe",
+{"gateway":{"recipe":{
   "version": 1,
   "id": "utxo-state",
   "name": "UTXO set",
@@ -865,4 +864,4 @@
       }
     ]
   }
-}
+}}}

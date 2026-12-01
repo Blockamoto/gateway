@@ -1,7 +1,7 @@
 package main
 
 func recipeOrderedSteps() []string {
-	return []string{"for_events", "for_range", "let", "read", "put", "delete", "if", "require", "emit"}
+	return []string{"for_events", "for_range", "for_each", "let", "read", "put", "delete", "if", "require", "emit", "builder_begin", "builder_add", "builder_freeze", "builder_drop", "for_script_tokens"}
 }
 func recipeOrderedEvents() []string {
 	return []string{"tx_begin", "input", "outputs_begin", "output", "tx_end"}
@@ -14,6 +14,20 @@ func recipeOrderedFunctions() []recipeFunctionCapability {
 		return recipeFunctionCapability{Name: name, Arguments: args, Result: recipeTypeSpec{Types: []string{result}}}
 	}
 	return []recipeFunctionCapability{
+		function("grouped_find", "any", arg("entries", "list"), arg("key", "text")),
+		function("cbor_item", "object", arg("value", "bytes"), arg("allow_trailing", "bool")),
+		function("bytes_brotli", "object", arg("value", "bytes"), arg("max_output", "uint")),
+		function("bytes_arc4", "object", arg("value", "bytes"), arg("key", "bytes")),
+		function("json_item", "object", arg("value", "bytes"), arg("allow_trailing", "bool")),
+		function("leb128_u128", "object", arg("value", "bytes"), arg("offset", "uint")),
+		function("mul_uint", "uint", arg("left", "uint"), arg("right", "uint")),
+		function("and", "bool", arg("left", "bool"), arg("right", "bool")), function("or", "bool", arg("left", "bool"), arg("right", "bool")),
+		function("bit_and", "uint", arg("left", "uint"), arg("right", "uint")), function("uint_bytes_le", "any", arg("value", "uint"), arg("width", "uint")),
+		function("bytes_sha256", "bytes", arg("value", "bytes")), function("bytes_reverse", "bytes", arg("value", "bytes")), function("bytes_trim_end", "bytes", arg("value", "bytes"), arg("byte", "uint")),
+		function("object_set", "object", arg("object", "object"), arg("key", "text"), arg("value", "any")),
+		function("script_token_at", "object", arg("script", "bytes"), arg("offset", "uint")), function("script_tokens", "object", arg("script", "bytes")),
+		function("bytes_utf8", "any", arg("value", "bytes")), function("bytes_hex", "text", arg("value", "bytes")), function("bytes_u64_le", "any", arg("value", "bytes")),
+		function("list_append", "list", arg("values", "list"), arg("value", "any")), function("list_concat", "list", arg("left", "list"), arg("right", "list")), function("object_find", "any", arg("object", "object"), arg("key", "text")),
 		function("eq", "bool", arg("left", "text", "uint", "bool"), arg("right", "text", "uint", "bool")),
 		function("not", "bool", arg("value", "bool")), function("present", "bool", arg("value", "any")),
 		function("add_uint", "uint", arg("left", "uint"), arg("right", "uint")), function("sub_uint", "uint", arg("left", "uint"), arg("right", "uint")),

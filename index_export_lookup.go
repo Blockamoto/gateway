@@ -121,7 +121,7 @@ func (s *indexExportSession) identity(blocator, blockHash string) (string, error
 		}
 		s.rawView = view
 		if view != nil {
-			extracted, err := extractInscriptionOccurrences(*view)
+			extracted, err := extractInscriptionOccurrencesContext(s.ctx, *view)
 			if err != nil {
 				return "", err
 			}
@@ -207,7 +207,7 @@ func (s *indexExportSession) verifyOmittedIdentity(position bodCoordinate, bloca
 		}
 		s.rawView = view
 		if view != nil {
-			extracted, err := extractInscriptionOccurrences(*view)
+			extracted, err := extractInscriptionOccurrencesContext(s.ctx, *view)
 			if err != nil {
 				return err
 			}

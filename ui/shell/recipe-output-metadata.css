@@ -1,0 +1,65 @@
+.recipe-output-metadata{border:1px solid var(--line);border-radius:5px;padding:12px;margin:12px 0;min-width:0;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.recipe-output-metadata[hidden]{display:none}
+.recipe-output-metadata :is(button,textarea){box-sizing:border-box;max-width:100%;font:inherit}
+.recipe-output-metadata button{min-height:32px;white-space:normal;overflow-wrap:anywhere}
+.recipe-output-metadata :is(button,textarea,h3,h4):focus-visible{outline:2px solid var(--accent,currentColor);outline-offset:2px}
+.recipe-output-metadata-header,.recipe-output-metadata-actions,.recipe-output-metadata-pages{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.recipe-output-metadata-header{justify-content:space-between}
+.recipe-output-metadata-header h3{margin:0!important}
+.recipe-output-metadata p{margin:8px 0}
+.recipe-output-metadata>details{margin:10px 0}
+.recipe-output-metadata summary{cursor:pointer;min-height:30px;line-height:30px}
+.recipe-output-metadata textarea{width:100%;resize:vertical;font-family:monospace;font-size:12px;overflow-wrap:anywhere}
+#recipe-output-metadata-copy-status{display:inline-block;margin:5px 8px}
+#recipe-output-metadata-breadcrumbs{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:12px 0}
+#recipe-output-metadata-breadcrumbs [aria-current]{font-weight:650}
+#recipe-output-metadata-node pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:8px;font-size:12px}
+#recipe-output-metadata-children{list-style:none;padding:0;display:grid;gap:6px;margin:10px 0}
+.recipe-output-metadata-entry{display:flex;flex-wrap:wrap;align-items:start;gap:6px;min-width:0}
+.recipe-output-metadata-child{flex:1 1 180px;text-align:start;min-width:0}
+.recipe-output-metadata-child>span{display:block;font-weight:650}
+.recipe-output-metadata-child>small{display:block;font-size:12px;white-space:pre-wrap}
+.recipe-output-metadata-pages{justify-content:space-between}
+#recipe-output-metadata-limits{font-size:12px;color:var(--muted)}
+[data-output-inspect-metadata]{display:block;min-height:32px;margin-top:7px;font-size:12px;white-space:normal}
+@media(max-width:380px){.recipe-output-metadata{padding:9px}.recipe-output-metadata-entry{display:grid;grid-template-columns:minmax(0,1fr)}.recipe-output-metadata-entry>button{text-align:start}.recipe-output-metadata-pages>span{order:-1;flex-basis:100%}}
+
+/* Computed rows share the Output pane with the metadata reader. */
+.recipe-output-row-group{container:recipe-output-rows / inline-size;margin:18px 0;min-width:0}
+.recipe-output-computed-table{max-width:100%;overflow:auto;border:1px solid var(--line);border-radius:5px}
+.recipe-output-computed-table table{min-width:100%;width:max-content;max-width:none}
+.recipe-output-computed-table :is(td,th){box-sizing:border-box;min-width:110px;max-width:240px;padding:8px;line-height:1.45;white-space:normal}
+.recipe-output-computed-table thead th{font-size:12px}
+.recipe-output-computed-table .recipe-output-row-key{font-weight:400;min-width:135px;max-width:210px;background:transparent}
+.recipe-output-row-key>code{display:block;overflow-wrap:anywhere;font-size:12px}
+.recipe-output-computed-table tbody tr:nth-child(even){background:var(--panel)}
+.recipe-output-computed-table [hidden]{display:none!important}
+.recipe-output-card-label{display:none}
+.recipe-output-cell-value{min-width:0;overflow-wrap:anywhere}
+.recipe-output-scalar{white-space:pre-wrap;font-size:12px;overflow-wrap:anywhere}
+.recipe-output-value-note{color:var(--muted);font-size:12px;line-height:1.45}
+.recipe-output-row-json{margin-top:5px;font-size:12px}
+.recipe-output-value summary,.recipe-output-row-json summary{cursor:pointer;min-height:30px;line-height:1.5;padding:4px 0;box-sizing:border-box;overflow-wrap:anywhere}
+.recipe-output-value summary{font-size:12px}
+.recipe-output-computed-table :is(summary,button):focus-visible,.recipe-output-computed-table:focus-visible,.recipe-output-column-controls button:focus-visible{outline:2px solid var(--accent,currentColor);outline-offset:2px}
+.recipe-output-computed-table pre{margin:5px 0!important;max-height:220px!important;max-width:100%;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.recipe-output-computed-table [data-output-inspect-metadata]{margin:0 0 5px;max-width:100%}
+.recipe-output-members{margin:6px 0;min-width:0}
+.recipe-output-members>div{padding:5px 0;border-top:1px solid var(--line);min-width:0}
+.recipe-output-members dt{font-weight:650;font-size:12px;overflow-wrap:anywhere}
+.recipe-output-members dd{margin:3px 0 0;min-width:0}
+.recipe-output-value-pages,.recipe-output-column-controls{display:flex;flex-wrap:wrap;align-items:center;gap:7px;font-size:12px;margin:7px 0}
+.recipe-output-value-pages button,.recipe-output-column-controls button{font:inherit;min-height:30px}
+.recipe-output-scroll-hint{font-size:12px;color:var(--muted);margin:5px 0}
+@container recipe-output-rows (max-width:520px){
+  .recipe-output-computed-table{border:0;overflow:visible}
+  .recipe-output-computed-table table,.recipe-output-computed-table tbody{display:block;width:100%;min-width:0}
+  .recipe-output-computed-table thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .recipe-output-computed-table tbody tr{display:block;margin:0 0 12px;border:1px solid var(--line);border-radius:5px;padding:3px 8px}
+  .recipe-output-computed-table :is(td,th){min-width:0;max-width:none;width:100%;padding:7px 0;border-bottom:0}
+  .recipe-output-computed-table td{display:grid;grid-template-columns:minmax(80px,30%) minmax(0,1fr);gap:9px;border-top:1px solid var(--line)}
+  .recipe-output-computed-table .recipe-output-row-key{display:block;min-width:0;max-width:none}
+  .recipe-output-card-label{display:block;font-weight:650;font-size:12px;overflow-wrap:anywhere}
+  .recipe-output-row-key>.recipe-output-card-label{margin-bottom:4px}
+}
+@container recipe-output-rows (max-width:280px){.recipe-output-computed-table td{grid-template-columns:minmax(0,1fr);gap:4px}}

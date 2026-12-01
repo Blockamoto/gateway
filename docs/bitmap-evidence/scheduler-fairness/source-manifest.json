@@ -1,0 +1,157 @@
+{
+  "kind": "authentic-early-bitcoin-controlled-scheduler-slots",
+  "retrieved_utc": "2026-11-05T00:20:11.926336+00:00",
+  "scope": "Genuine bodies 5-19 extend existing pinned blocks 0-4. Tests reparse every raw body and use disjoint contiguous branches at controlled protocol-height slots; this does not claim an actual mainnet fork or authentic slot heights.",
+  "blocks": [
+    {
+      "height": 5,
+      "hash": "000000009b7262315dbf071787ad3656097b892abffd1f95a1a022f896f533fc",
+      "bytes": 215,
+      "sha256": "c17ba20365737a96c0ad9cb27c2f8562f922308a848349ca07337bf37fe57727",
+      "source": "https://blockstream.info/api/block/000000009b7262315dbf071787ad3656097b892abffd1f95a1a022f896f533fc/raw",
+      "hash_source": "https://blockstream.info/api/block-height/5",
+      "file": "5-000000009b7262315dbf071787ad3656097b892abffd1f95a1a022f896f533fc.raw",
+      "previous": "000000004ebadb55ee9096c9a2f8880e09da59c0d68b1c228da88e48844a1485"
+    },
+    {
+      "height": 6,
+      "hash": "000000003031a0e73735690c5a1ff2a4be82553b2a12b776fbd3a215dc8f778d",
+      "bytes": 215,
+      "sha256": "34137021b09685c5f5187f4d53c74f8785e3ba13343ca9880ff543308231cf0f",
+      "source": "https://blockstream.info/api/block/000000003031a0e73735690c5a1ff2a4be82553b2a12b776fbd3a215dc8f778d/raw",
+      "hash_source": "https://blockstream.info/api/block-height/6",
+      "file": "6-000000003031a0e73735690c5a1ff2a4be82553b2a12b776fbd3a215dc8f778d.raw",
+      "previous": "000000009b7262315dbf071787ad3656097b892abffd1f95a1a022f896f533fc"
+    },
+    {
+      "height": 7,
+      "hash": "0000000071966c2b1d065fd446b1e485b2c9d9594acd2007ccbd5441cfc89444",
+      "bytes": 215,
+      "sha256": "71821d7ac3384398c9e4776c6ab9b94fa4978bf0d50ac3198dfdbf15411b9a44",
+      "source": "https://blockstream.info/api/block/0000000071966c2b1d065fd446b1e485b2c9d9594acd2007ccbd5441cfc89444/raw",
+      "hash_source": "https://blockstream.info/api/block-height/7",
+      "file": "7-0000000071966c2b1d065fd446b1e485b2c9d9594acd2007ccbd5441cfc89444.raw",
+      "previous": "000000003031a0e73735690c5a1ff2a4be82553b2a12b776fbd3a215dc8f778d"
+    },
+    {
+      "height": 8,
+      "hash": "00000000408c48f847aa786c2268fc3e6ec2af68e8468a34a28c61b7f1de0dc6",
+      "bytes": 215,
+      "sha256": "2ad9569c6e230ead538faa518002e4590ffce2e1c98bc9d44061b35a76a415cb",
+      "source": "https://blockstream.info/api/block/00000000408c48f847aa786c2268fc3e6ec2af68e8468a34a28c61b7f1de0dc6/raw",
+      "hash_source": "https://blockstream.info/api/block-height/8",
+      "file": "8-00000000408c48f847aa786c2268fc3e6ec2af68e8468a34a28c61b7f1de0dc6.raw",
+      "previous": "0000000071966c2b1d065fd446b1e485b2c9d9594acd2007ccbd5441cfc89444"
+    },
+    {
+      "height": 9,
+      "hash": "000000008d9dc510f23c2657fc4f67bea30078cc05a90eb89e84cc475c080805",
+      "bytes": 215,
+      "sha256": "243045fd70485c372b049000175bc78f135c8464d69ea7866403ef2f94b800b4",
+      "source": "https://blockstream.info/api/block/000000008d9dc510f23c2657fc4f67bea30078cc05a90eb89e84cc475c080805/raw",
+      "hash_source": "https://blockstream.info/api/block-height/9",
+      "file": "9-000000008d9dc510f23c2657fc4f67bea30078cc05a90eb89e84cc475c080805.raw",
+      "previous": "00000000408c48f847aa786c2268fc3e6ec2af68e8468a34a28c61b7f1de0dc6"
+    },
+    {
+      "height": 10,
+      "hash": "000000002c05cc2e78923c34df87fd108b22221ac6076c18f3ade378a4d915e9",
+      "bytes": 215,
+      "sha256": "4014dced8c57f6163fcaed348f5f51cbe8f1254179203111cc8347ecd68c30ed",
+      "source": "https://blockstream.info/api/block/000000002c05cc2e78923c34df87fd108b22221ac6076c18f3ade378a4d915e9/raw",
+      "hash_source": "https://blockstream.info/api/block-height/10",
+      "file": "10-000000002c05cc2e78923c34df87fd108b22221ac6076c18f3ade378a4d915e9.raw",
+      "previous": "000000008d9dc510f23c2657fc4f67bea30078cc05a90eb89e84cc475c080805"
+    },
+    {
+      "height": 11,
+      "hash": "0000000097be56d606cdd9c54b04d4747e957d3608abe69198c661f2add73073",
+      "bytes": 215,
+      "sha256": "e2fcd70de6fde305c720d78e4f508999fb10937fdea721f216e810f1b02ea90a",
+      "source": "https://blockstream.info/api/block/0000000097be56d606cdd9c54b04d4747e957d3608abe69198c661f2add73073/raw",
+      "hash_source": "https://blockstream.info/api/block-height/11",
+      "file": "11-0000000097be56d606cdd9c54b04d4747e957d3608abe69198c661f2add73073.raw",
+      "previous": "000000002c05cc2e78923c34df87fd108b22221ac6076c18f3ade378a4d915e9"
+    },
+    {
+      "height": 12,
+      "hash": "0000000027c2488e2510d1acf4369787784fa20ee084c258b58d9fbd43802b5e",
+      "bytes": 215,
+      "sha256": "fc3df9505a6c27811acd0c58f1b2996574eafbbbe71ef4408820dd5f0e49c2ac",
+      "source": "https://blockstream.info/api/block/0000000027c2488e2510d1acf4369787784fa20ee084c258b58d9fbd43802b5e/raw",
+      "hash_source": "https://blockstream.info/api/block-height/12",
+      "file": "12-0000000027c2488e2510d1acf4369787784fa20ee084c258b58d9fbd43802b5e.raw",
+      "previous": "0000000097be56d606cdd9c54b04d4747e957d3608abe69198c661f2add73073"
+    },
+    {
+      "height": 13,
+      "hash": "000000005c51de2031a895adc145ee2242e919a01c6d61fb222a54a54b4d3089",
+      "bytes": 215,
+      "sha256": "a9d3031d13a6e6092def0db94c6908ec3706fb81bdcec49c1fb1499616542976",
+      "source": "https://blockstream.info/api/block/000000005c51de2031a895adc145ee2242e919a01c6d61fb222a54a54b4d3089/raw",
+      "hash_source": "https://blockstream.info/api/block-height/13",
+      "file": "13-000000005c51de2031a895adc145ee2242e919a01c6d61fb222a54a54b4d3089.raw",
+      "previous": "0000000027c2488e2510d1acf4369787784fa20ee084c258b58d9fbd43802b5e"
+    },
+    {
+      "height": 14,
+      "hash": "0000000080f17a0c5a67f663a9bc9969eb37e81666d9321125f0e293656f8a37",
+      "bytes": 215,
+      "sha256": "0b0e6f10a9289ab4098409f0df1a46161d078ec6aca73afe78ba1e9198384697",
+      "source": "https://blockstream.info/api/block/0000000080f17a0c5a67f663a9bc9969eb37e81666d9321125f0e293656f8a37/raw",
+      "hash_source": "https://blockstream.info/api/block-height/14",
+      "file": "14-0000000080f17a0c5a67f663a9bc9969eb37e81666d9321125f0e293656f8a37.raw",
+      "previous": "000000005c51de2031a895adc145ee2242e919a01c6d61fb222a54a54b4d3089"
+    },
+    {
+      "height": 15,
+      "hash": "00000000b3322c8c3ef7d2cf6da009a776e6a99ee65ec5a32f3f345712238473",
+      "bytes": 215,
+      "sha256": "1fce961fd307016366a9ff740daabd2f417067e2826c0d530957e5abd84d5dea",
+      "source": "https://blockstream.info/api/block/00000000b3322c8c3ef7d2cf6da009a776e6a99ee65ec5a32f3f345712238473/raw",
+      "hash_source": "https://blockstream.info/api/block-height/15",
+      "file": "15-00000000b3322c8c3ef7d2cf6da009a776e6a99ee65ec5a32f3f345712238473.raw",
+      "previous": "0000000080f17a0c5a67f663a9bc9969eb37e81666d9321125f0e293656f8a37"
+    },
+    {
+      "height": 16,
+      "hash": "00000000174a25bb399b009cc8deff1c4b3ea84df7e93affaaf60dc3416cc4f5",
+      "bytes": 215,
+      "sha256": "8b90de021a815bd91f3cb842d235a9d451d80104938f8badda9201862e742c1c",
+      "source": "https://blockstream.info/api/block/00000000174a25bb399b009cc8deff1c4b3ea84df7e93affaaf60dc3416cc4f5/raw",
+      "hash_source": "https://blockstream.info/api/block-height/16",
+      "file": "16-00000000174a25bb399b009cc8deff1c4b3ea84df7e93affaaf60dc3416cc4f5.raw",
+      "previous": "00000000b3322c8c3ef7d2cf6da009a776e6a99ee65ec5a32f3f345712238473"
+    },
+    {
+      "height": 17,
+      "hash": "000000003ff1d0d70147acfbef5d6a87460ff5bcfce807c2d5b6f0a66bfdf809",
+      "bytes": 215,
+      "sha256": "1d93d39c6422480da9cf815c55707fa96d9c86cb4ad910c2e4b5540ebbae2de4",
+      "source": "https://blockstream.info/api/block/000000003ff1d0d70147acfbef5d6a87460ff5bcfce807c2d5b6f0a66bfdf809/raw",
+      "hash_source": "https://blockstream.info/api/block-height/17",
+      "file": "17-000000003ff1d0d70147acfbef5d6a87460ff5bcfce807c2d5b6f0a66bfdf809.raw",
+      "previous": "00000000174a25bb399b009cc8deff1c4b3ea84df7e93affaaf60dc3416cc4f5"
+    },
+    {
+      "height": 18,
+      "hash": "000000008693e98cf893e4c85a446b410bb4dfa129bd1be582c09ed3f0261116",
+      "bytes": 215,
+      "sha256": "65e9337dde3daacb72aa3433946425819d2d0c92ba5f462bfd3c5187b48c38d2",
+      "source": "https://blockstream.info/api/block/000000008693e98cf893e4c85a446b410bb4dfa129bd1be582c09ed3f0261116/raw",
+      "hash_source": "https://blockstream.info/api/block-height/18",
+      "file": "18-000000008693e98cf893e4c85a446b410bb4dfa129bd1be582c09ed3f0261116.raw",
+      "previous": "000000003ff1d0d70147acfbef5d6a87460ff5bcfce807c2d5b6f0a66bfdf809"
+    },
+    {
+      "height": 19,
+      "hash": "00000000841cb802ca97cf20fb9470480cae9e5daa5d06b4a18ae2d5dd7f186f",
+      "bytes": 215,
+      "sha256": "8ad5433ff243ab5340be13d019616c4146347c386f2dc6f802a596fa8905b7c2",
+      "source": "https://blockstream.info/api/block/00000000841cb802ca97cf20fb9470480cae9e5daa5d06b4a18ae2d5dd7f186f/raw",
+      "hash_source": "https://blockstream.info/api/block-height/19",
+      "file": "19-00000000841cb802ca97cf20fb9470480cae9e5daa5d06b4a18ae2d5dd7f186f.raw",
+      "previous": "000000008693e98cf893e4c85a446b410bb4dfa129bd1be582c09ed3f0261116"
+    }
+  ]
+}

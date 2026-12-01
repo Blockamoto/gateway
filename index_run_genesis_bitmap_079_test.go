@@ -8,10 +8,8 @@ import (
 func TestIndexRunBitmapGenesisInReusesSavedOrigin079(t *testing.T) {
 	ctx := context.Background()
 	a := runTestApp(t)
-	b0 := bitmapDevelopmentFixtureBlock(bitmapDevelopmentStart, "")
-	installRunProtocolHeader(t, a, &b0)
-	b1 := bitmapDevelopmentFixtureBlock(b0.Height+1, b0.Hash)
-	installRunProtocolHeader(t, a, &b1)
+	b0 := parcelOwnedProtocolSlot080(t, a, bitmapDevelopmentStart, 0)
+	b1 := parcelOwnedProtocolSlot080(t, a, b0.Height+1, 1)
 	district := bitmapTestConsumer(t, a.dataDir, bitmapStandardDistrictID)
 	parcel := bitmapTestConsumer(t, a.dataDir, bitmapReplayParcelID)
 	if err := district.Apply(ctx, b0, nil); err != nil {
@@ -55,10 +53,8 @@ func TestIndexRunBitmapGenesisInReusesSavedOrigin079(t *testing.T) {
 func TestIndexRunBlockedParcelPreventsOtherProducersStarting079(t *testing.T) {
 	ctx := context.Background()
 	a := runTestApp(t)
-	b0 := bitmapDevelopmentFixtureBlock(bitmapDevelopmentStart, "")
-	installRunProtocolHeader(t, a, &b0)
-	b1 := bitmapDevelopmentFixtureBlock(b0.Height+1, b0.Hash)
-	installRunProtocolHeader(t, a, &b1)
+	b0 := parcelOwnedProtocolSlot080(t, a, bitmapDevelopmentStart, 0)
+	b1 := parcelOwnedProtocolSlot080(t, a, b0.Height+1, 1)
 	district := bitmapTestConsumer(t, a.dataDir, bitmapStandardDistrictID)
 	if err := district.Apply(ctx, b0, nil); err != nil {
 		t.Fatal(err)

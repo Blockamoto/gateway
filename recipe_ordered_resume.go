@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -159,15 +160,41 @@ func recipeResumeExprEmpty(e recipeOrderedExpr) bool {
 	return e.Literal == nil && e.Var == "" && e.Field == "" && e.Call == "" && len(e.Args) == 0 && e.Object == nil
 }
 func recipeResumeProgramValidate(p recipeOrderedProgram) error {
+	if p.ExecutionProfile != "" {
+		return fmt.Errorf("streaming execution is unavailable in the experimental continuation format")
+	}
+	// The public executor commits whole events. This private experimental
+	// continuation format has no list-loop frame and must fail before staging.
+	var scan func([]recipeOrderedInstruction) error
+	scan = func(steps []recipeOrderedInstruction) error {
+		for _, s := range steps {
+			if s.Op == "for_each" {
+				return fmt.Errorf("list iteration is unavailable in experimental resumable execution")
+			}
+			if err := scan(s.Body); err != nil {
+				return err
+			}
+			if err := scan(s.Else); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := scan(p.Steps); err != nil {
+		return err
+	}
 	return recipeOrderedProgramValidate(p, false)
 }
 
 func recipeOrderedProgramValidate(p recipeOrderedProgram, allowEmit bool) error {
+	if p.ExecutionProfile != "" && p.ExecutionProfile != recipeOrderedStreamingProfile {
+		return fmt.Errorf("unsupported ordered execution profile")
+	}
 	if len(p.Steps) != 1 || p.Steps[0].Op != "for_events" {
 		return fmt.Errorf("resumable program requires one outer event loop")
 	}
 	outer := p.Steps[0]
-	if outer.Name != "" || outer.Table != "" || !recipeResumeExprEmpty(outer.Expr) || !recipeResumeExprEmpty(outer.Key) || len(outer.Else) != 0 {
+	if outer.Name != "" || outer.Kind != "" || outer.As != "" || outer.Table != "" || !recipeResumeExprEmpty(outer.Expr) || !recipeResumeExprEmpty(outer.Key) || len(outer.Else) != 0 {
 		return fmt.Errorf("invalid outer event loop")
 	}
 	count := 0
@@ -207,6 +234,9 @@ func recipeOrderedProgramValidate(p recipeOrderedProgram, allowEmit bool) error 
 			forms++
 		}
 		if e.Call != "" {
+			if e.Call == "grouped_find" && p.ExecutionProfile != recipeOrderedStreamingProfile {
+				return fmt.Errorf("grouped_find requires the streaming execution profile")
+			}
 			forms++
 		}
 		if e.Object != nil {
@@ -218,6 +248,10 @@ func recipeOrderedProgramValidate(p recipeOrderedProgram, allowEmit bool) error 
 		if e.Call != "" {
 			arity := map[string]int{"eq": 2, "not": 1, "present": 1, "add_uint": 2, "sub_uint": 2, "add_money": 2, "sub_money": 2, "less_equal": 2, "outpoint": 2, "output_ref": 3, "input_ref": 3, "retains": 2, "bip30_exception": 3, "get": 2, "destination": 1, "payment_destination": 1, "range_empty": 0, "range_subsidy": 1, "range_concat": 2, "range_split": 2, "range_value": 1, "range_at": 2,
 				"text_concat": 2, "bytes_length": 1, "bytes_ascii": 1, "bytes_slice": 3, "bytes_concat": 2, "bytes_equal": 2, "bytes_find": 2, "bytes_find_fold_ascii": 2, "decimal_parse": 1, "decimal_format": 1, "media_type": 1, "inscription_ref": 3, "list_length": 1, "list_at": 2, "list_contains": 2}
+			for name, n := range recipeProtocolArities {
+				arity[name] = n
+			}
+			arity["grouped_find"] = 2
 			want, ok := arity[e.Call]
 			if !ok || len(e.Args) != want {
 				return fmt.Errorf("unsupported resumable function: %s", e.Call)
@@ -253,14 +287,18 @@ func recipeOrderedProgramValidate(p recipeOrderedProgram, allowEmit bool) error 
 		}
 		for _, s := range steps {
 			count++
-			if count > recipeMaxSteps {
+			if count > recipeOrderedMaxInstructions {
 				return errRecipeStateBudget
 			}
-			if !utf8.ValidString(s.Op) || !utf8.ValidString(s.Name) || !utf8.ValidString(s.Table) {
+			if !utf8.ValidString(s.Op) || !utf8.ValidString(s.Name) || !utf8.ValidString(s.Table) || !utf8.ValidString(s.Kind) || !utf8.ValidString(s.As) {
 				return fmt.Errorf("invalid resumable instruction text")
 			}
 			switch s.Op {
-			case "let", "require", "read", "put", "delete", "if", "for_range":
+			case "let", "require", "read", "put", "delete", "if", "for_range", "for_each":
+			case "builder_begin", "builder_add", "builder_freeze", "builder_drop", "for_script_tokens":
+				if p.ExecutionProfile != recipeOrderedStreamingProfile {
+					return fmt.Errorf("%s requires the streaming execution profile", s.Op)
+				}
 			case "emit":
 				if !allowEmit {
 					return fmt.Errorf("resumable output sink unavailable")
@@ -268,22 +306,44 @@ func recipeOrderedProgramValidate(p recipeOrderedProgram, allowEmit bool) error 
 			default:
 				return fmt.Errorf("unsupported resumable instruction: %s", s.Op)
 			}
-			for _, n := range []int{128, len(s.Op), len(s.Name), len(s.Table)} {
+			for _, n := range []int{128, len(s.Op), len(s.Name), len(s.Table), len(s.Kind), len(s.As)} {
 				if err := recipeResumeSpendBudget(&remaining, n); err != nil {
 					return err
 				}
 			}
-			if (s.Op == "let" || s.Op == "read" || s.Op == "for_range") && s.Name == "" {
+			if (s.Op == "let" || s.Op == "read" || s.Op == "for_range" || s.Op == "for_each" || s.Op == "for_script_tokens" || strings.HasPrefix(s.Op, "builder_")) && s.Name == "" {
 				return fmt.Errorf("resumable variable name required")
 			}
+			if s.Op == "builder_begin" {
+				if s.Kind != "list" && s.Kind != "bytes" && s.Kind != "groups" {
+					return fmt.Errorf("builder kind must be list, bytes or groups")
+				}
+			} else if s.Kind != "" {
+				return fmt.Errorf("unexpected builder kind")
+			}
+			if s.Op == "builder_freeze" && s.As == "" {
+				return fmt.Errorf("builder freeze requires an output variable")
+			}
+			if s.As != "" && s.Op != "builder_add" && s.Op != "builder_freeze" {
+				return fmt.Errorf("unexpected builder output variable")
+			}
 			usesKey := s.Op == "read" || s.Op == "put" || s.Op == "delete" || s.Op == "emit"
-			usesExpr := s.Op == "let" || s.Op == "require" || s.Op == "if" || s.Op == "for_range" || s.Op == "put" || s.Op == "emit"
+			usesExpr := s.Op == "let" || s.Op == "require" || s.Op == "if" || s.Op == "for_range" || s.Op == "for_each" || s.Op == "for_script_tokens" || s.Op == "builder_add" || s.Op == "put" || s.Op == "emit"
 			if usesKey {
 				if s.Table == "" {
 					return fmt.Errorf("resumable table required")
 				}
 				if err := checkExpr(s.Key, depth+1); err != nil {
 					return err
+				}
+			} else if s.Op == "builder_add" {
+				if s.Table != "" {
+					return fmt.Errorf("builders cannot bind storage tables")
+				}
+				if !recipeResumeExprEmpty(s.Key) {
+					if err := checkExpr(s.Key, depth+1); err != nil {
+						return err
+					}
 				}
 			} else if s.Table != "" || !recipeResumeExprEmpty(s.Key) {
 				return fmt.Errorf("unexpected state key or table")
@@ -298,14 +358,14 @@ func recipeOrderedProgramValidate(p recipeOrderedProgram, allowEmit bool) error 
 			if usesKey && recipeStageReservedTable(s.Table) {
 				return fmt.Errorf("reserved continuation table")
 			}
-			if s.Op == "if" {
+			if s.Op == "if" || s.Op == "for_script_tokens" {
 				if err := scan(s.Body, depth+1); err != nil {
 					return err
 				}
 				if err := scan(s.Else, depth+1); err != nil {
 					return err
 				}
-			} else if s.Op == "for_range" {
+			} else if s.Op == "for_range" || s.Op == "for_each" {
 				if len(s.Else) != 0 {
 					return fmt.Errorf("unexpected range branch")
 				}

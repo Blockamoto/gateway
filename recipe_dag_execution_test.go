@@ -20,7 +20,7 @@ func recipeDAGExecutionFixtureRecipe(t *testing.T, a *app, id string, parent *re
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw := fmt.Sprintf(`{"format":"gateway-recipe","version":1,"id":%q,"name":%q,"source":"bitcoin.reveal","origin":0,"history":"sparse","dependencies":%s,"exports":[{"name":"kind","kind":"same_block","table":"items","column":"ref","type":"text"}],"tables":[{"name":"items","key":"ref"}],"steps":[%s{"op":"write","table":"items","row":{"ref":{"field":["ref"]}}}]}`, id, id, encoded, steps)
+	raw := fmt.Sprintf(`{"gateway":{"recipe":{"version":1,"id":%q,"name":%q,"source":"bitcoin.reveal","origin":0,"history":"sparse","dependencies":%s,"exports":[{"name":"kind","kind":"same_block","table":"items","column":"ref","type":"text"}],"tables":[{"name":"items","key":"ref"}],"steps":[%s{"op":"write","table":"items","row":{"ref":{"field":["ref"]}}}]}}}`, id, id, encoded, steps)
 	view, canonical, err := recipeRegistryCompile([]byte(raw))
 	if err != nil {
 		t.Fatal(err)

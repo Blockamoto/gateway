@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/url"
 	"os"
@@ -15,7 +14,7 @@ import (
 func saveSatRecipeForRun(t *testing.T, a *app, id string, history bool) recipeRegistryView {
 	t.Helper()
 	p := recipeSatTestProgram(t, id, history)
-	raw, err := json.Marshal(p.definition)
+	raw, err := recipeMarshalDocument(p.definition)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,8 +59,8 @@ func TestRecipeSatPublicMixedPrefixQueriesReuseAndRebuild(t *testing.T) {
 	if done.Run.State != "complete" {
 		t.Fatal(done.Run)
 	}
-	if done.Run.Counts.SourceReads != 2 || done.Run.Counts.OrderedSourceVerifications != 2 || done.Run.Counts.InscriptionExtractions != 2 {
-		t.Fatal("FIFO cohort source/inventory sharing", done.Run.Counts)
+	if done.Run.Counts.SourceReads != 2 || done.Run.Counts.OrderedSourceVerifications != 2 || done.Run.Counts.InscriptionExtractions != 0 {
+		t.Fatal("FIFO cohort did not share owned sources and ordinary inventory without host extraction", done.Run.Counts)
 	}
 	for _, v := range []recipeRegistryView{current, history} {
 		first, _, err := a.readRecipeOutput(ctx, v.Recipe.ID, v.Revision, v.SemanticHash, 1, 0, 1, "")
@@ -242,7 +241,7 @@ func TestRecipeSatPublicLiveReorgPauseAndRestart(t *testing.T) {
 	a.setStatus(func(s *appStatus) { s.HeaderCount = 2; s.HeaderHeight = 1; s.TipHash = hash })
 	changed := v.Recipe
 	changed.Name = "new display name"
-	encoded, _ := json.Marshal(changed)
+	encoded, _ := recipeMarshalDocument(changed)
 	registryView(t, indexInterfaceCall(indexInterfaceHandler(a), "POST", "/api/v1/index/recipes", registryPayload(string(encoded), v.SemanticHash, v.Revision)))
 	restarted := &app{dataDir: a.dataDir, headersPath: a.headersPath, settings: a.settings, status: a.getStatus(), cacheIndex: newCacheIndex(), coverage: newCoverageState()}
 	restarted.indexRunSourceBlock = a.indexRunSourceBlock

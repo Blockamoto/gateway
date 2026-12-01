@@ -1,0 +1,144 @@
+.recipe-flow [hidden]{display:none!important}
+.recipe-flow{margin:12px 0 18px;min-width:0}.flow-toolbar,.flow-add{display:flex;flex-wrap:wrap;gap:7px;align-items:center}.flow-toolbar strong{margin-right:auto}.flow-toolbar button,.flow-add button,.flow-toolbar select,.flow-add select{font-size:11px;padding:6px 9px;min-height:28px}.flow-notice{font-size:11px!important;color:var(--muted);line-height:1.6!important;margin:10px 0}.flow-identity{display:grid;grid-template-columns:1fr 1.3fr 90px;gap:9px;margin-bottom:10px}.flow-identity label,.flow-node-settings>label{display:grid;gap:4px;font-size:11px;min-width:0}.flow-identity input{width:100%;min-width:0;font-size:12px}.flow-add{margin:9px 0}.flow-canvas{position:relative;height:340px;overflow:hidden;background-color:var(--bg);background-image:radial-gradient(var(--line) 1px,transparent 1px);background-size:22px 22px;border:1px solid var(--line);border-radius:7px;touch-action:none}.flow-plane{position:absolute;transform-origin:0 0;width:1px;height:1px}.flow-wires{position:absolute;width:100000px;height:100000px;overflow:visible;pointer-events:none}.flow-wire{fill:none;stroke:var(--accent,var(--mint));stroke-width:3;pointer-events:stroke;cursor:pointer}.flow-wire:hover{stroke-width:7}.flow-node{position:absolute;width:205px;min-height:135px;background:var(--panel);border:1px solid var(--line);border-radius:7px;box-shadow:0 3px 8px #0002;padding:8px 0 10px}.flow-node.selected{outline:2px solid var(--accent,var(--mint));outline-offset:1px}.flow-node-kind{display:block;font-size:9px;color:var(--muted);letter-spacing:1px;padding:0 11px}.flow-node-head{display:block;width:100%;border:0!important;background:transparent!important;color:var(--text);text-align:left;padding:4px 11px!important;font-size:13px!important;cursor:grab}.flow-ports{display:flex;justify-content:space-between;align-items:center;height:38px;margin-top:7px}.flow-ports button{font-size:10px;min-height:24px;padding:3px 7px;border:0;background:transparent;color:var(--text)}.flow-node small{display:block;font-size:10px;color:var(--muted);padding:3px 11px;overflow-wrap:anywhere}.flow-node-settings{display:flex;align-items:start;gap:12px;flex-wrap:wrap;padding:12px 0}.flow-node-settings>strong{flex-basis:100%;font-size:12px}.flow-node-settings input:not([type=checkbox]),.flow-node-settings select{font-size:11px;max-width:100%}.flow-fields{display:flex;flex-wrap:wrap;gap:8px}.flow-fields label{display:flex;align-items:center;gap:5px;font-size:11px}.flow-fields input{width:auto}.flow-status{font-size:11px!important;line-height:1.6!important;color:var(--muted)}.flow-status[data-error=true]{color:var(--red)}.recipe-editor[data-flow-active=true]>[data-recipe=guided],.recipe-editor[data-flow-active=true]>[data-recipe=ordered]{display:none!important}#index-timeline[data-maximized-panel=inspector] .flow-canvas{height:min(60vh,720px)}@media(max-width:500px){.flow-identity{grid-template-columns:1fr 1fr}.flow-identity label:last-child{grid-column:1/-1}.flow-node-settings{display:block}.flow-node-settings>label{margin:10px 0}.flow-canvas{height:360px}}
+
+.flow-program .flow-ports{height:auto;min-height:30px;flex-wrap:wrap;justify-content:flex-start;gap:2px}.flow-program .flow-node{min-height:145px}.flow-program .flow-node>button:not(.flow-node-head){font-size:10px;margin:3px 7px;padding:3px 7px}.flow-program .flow-node-settings label{max-width:100%;flex:1 1 180px}.flow-program .flow-node-settings select,.flow-program textarea{width:100%;max-width:100%}.flow-program .flow-add select{max-width:360px}.flow-program .flow-node-settings textarea{min-height:70px;font-size:11px}
+
+.flow-program .flow-ports{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:4px;row-gap:3px}
+.flow-program .flow-ports button{position:relative;min-width:0;width:100%;border-radius:0;text-align:left;grid-column:1}
+.flow-program .flow-ports button[data-program-port^="out:"]{grid-column:2;text-align:right}
+.flow-program .flow-port-label{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.flow-program .flow-ports button:before{content:"";position:absolute;width:7px;height:7px;border-radius:50%;background:var(--panel);border:2px solid var(--accent,var(--mint));left:-4px;top:50%;transform:translateY(-50%)}
+.flow-program .flow-ports button[data-program-port^="out:"]:before{left:auto;right:-4px}
+
+/* Graph navigation changes only the view; the executable document stays exact. */
+.flow-toolbar,.flow-add{gap:8px}
+.flow-toolbar button,.flow-add button,.flow-toolbar select,.flow-add select{font-size:13px;min-height:36px;padding:7px 10px;max-width:100%}
+.flow-toolbar>strong{font-size:16px}
+.flow-toolbar>.flow-toolbar{margin-left:auto}
+.flow-view-controls{display:flex;align-items:center;gap:3px;flex:0 0 auto}
+.flow-view-controls button{min-width:36px;min-height:36px;padding:6px 9px;font-size:13px}
+.flow-view-controls [aria-label="Reset zoom"]{min-width:64px;font-variant-numeric:tabular-nums}
+.flow-notice,.flow-status{font-size:13px!important}
+.flow-identity{grid-template-columns:minmax(140px,1fr) minmax(180px,1.4fr) 110px;gap:12px}
+.flow-identity label,.flow-node-settings>label{font-size:13px}
+.flow-identity input{font-size:14px}
+.flow-canvas{height:420px;border-radius:10px}
+.flow-canvas:focus-visible{outline:3px solid var(--accent,var(--mint));outline-offset:3px}
+.flow-node{width:240px;min-height:165px;border-radius:9px}
+.flow-node-kind{font-size:11px;letter-spacing:.6px}
+.flow-node-head{font-size:14px!important;min-height:36px}
+.flow-ports button{font-size:12px;min-height:32px;padding:6px 8px}
+.flow-node small{font-size:12px;line-height:1.45}
+.flow-node-settings{padding:16px;margin-top:12px;border:1px solid var(--line);border-radius:9px;background:var(--panel)}
+.flow-node-settings>strong{font-size:14px}
+.flow-node-settings input:not([type=checkbox]),.flow-node-settings select,.flow-program textarea{font-size:13px;min-height:36px}
+.flow-fields label{font-size:13px;min-height:32px}
+.flow-program .flow-node{min-height:165px}
+.flow-program .flow-node>button:not(.flow-node-head){font-size:12px;min-height:32px;padding:5px 8px}
+.flow-program .flow-port-label{line-height:1.4}
+@media(max-width:600px){.flow-toolbar>.flow-toolbar{margin-left:0}.flow-toolbar>select{flex:1;min-width:0}.flow-identity{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.flow-identity label:last-child{grid-column:1/-1}.flow-canvas{height:380px}.flow-add>select{min-width:0;max-width:100%}.flow-node-settings{padding:12px}}
+.flow-details{margin:8px 0;border:1px solid var(--line);border-radius:8px;padding:7px 10px}
+.flow-details>summary{font-size:13px;line-height:28px;min-height:28px;cursor:pointer}
+.flow-details[open]>.flow-identity{margin-top:10px}
+.flow-program>.flow-add>strong{font-size:12px;color:var(--muted)}
+.flow-program>.flow-add>select{flex:1;min-width:140px;max-width:none}
+@media(max-width:600px){.flow-program>.flow-add>strong{order:3;flex-basis:100%}.flow-program>.flow-add>select{min-width:0}}
+
+/* The canvas occupies the whole workspace; tools float above its surface. */
+.recipe-editor .recipe-flow{min-width:0;min-height:0;margin:0;position:relative;height:100%;width:100%}
+.recipe-editor [data-recipe=flow],.recipe-editor .flow-shell>.recipe-flow{position:absolute;inset:0}
+.recipe-editor .flow-stage,.recipe-editor .flow-stage:has(>.flow-node-settings:not([hidden])){position:absolute;inset:0;display:block;min-width:0;min-height:0}
+.recipe-editor .flow-canvas,#index-timeline[data-maximized-panel=inspector] .recipe-editor .flow-canvas{position:absolute;inset:0;height:100%;width:100%;min-height:0;border:0;border-radius:0}
+.recipe-editor .flow-toolbar{gap:6px;padding:0;min-width:0}
+.recipe-editor .flow-main-toolbar{position:absolute;z-index:4;top:calc(var(--recipe-toolbar-bottom,52px) + 8px);left:12px;right:12px;display:flex;align-items:center;flex-wrap:wrap;padding:5px;border:1px solid var(--line);border-radius:8px;background:var(--panel);box-shadow:0 3px 12px #0002}
+.recipe-editor .flow-main-toolbar>.flow-mode-label{display:block;flex:0 1 auto;min-width:0;max-width:100%;margin:0 auto 0 0;padding:4px 6px;font-size:12px;line-height:20px;overflow-wrap:anywhere}
+.recipe-editor .flow-starter-label{font-size:11px;color:var(--muted);white-space:nowrap}
+.recipe-editor .flow-toolbar button,.recipe-editor .flow-toolbar select,.recipe-editor .flow-add button,.recipe-editor .flow-add select{font-size:12px;min-height:32px;padding:5px 8px}
+.recipe-editor .flow-main-toolbar>select{width:200px;min-width:0;flex:0 1 200px;max-width:100%}
+.recipe-editor .flow-toolbar>.flow-program-actions{margin:0;padding:0}
+.recipe-editor .flow-view-controls{position:absolute;z-index:4;bottom:12px;right:12px;margin:0;gap:3px;padding:4px;border:1px solid var(--line);border-radius:8px;background:var(--panel);box-shadow:0 3px 12px #0002}
+.recipe-editor .flow-view-controls button{min-height:32px;min-width:32px;padding:5px 8px;font-size:12px}
+.recipe-editor .flow-view-controls [aria-label="Reset zoom"]{min-width:53px}
+.recipe-editor .flow-workbar{position:absolute;z-index:6;top:calc(var(--flow-toolbar-bottom,104px) + 6px);left:12px;right:12px;display:flex;align-items:center;gap:8px;min-width:0;padding:4px;border:1px solid var(--line);border-radius:8px;background:var(--panel);box-shadow:0 3px 12px #0002}
+.recipe-editor .flow-workbar>.flow-add{display:flex;align-items:center;margin:0;min-width:0;flex:1;flex-wrap:nowrap;gap:6px}
+.recipe-editor .flow-workbar>.flow-add>strong{display:block;min-width:0;font-size:11px;max-width:200px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--muted)}
+.recipe-editor .flow-workbar>.flow-add>select{flex:1;min-width:0;width:150px;max-width:none}
+.recipe-editor .flow-details{margin:0;padding:0;border:0;position:static;background:transparent;flex:0 0 auto}
+.recipe-editor .flow-details>summary{padding:5px 8px;min-height:32px;line-height:22px;border-radius:5px;font-size:12px;cursor:pointer;white-space:nowrap}
+.recipe-editor .flow-details[open]>summary,.recipe-editor .flow-details>summary:hover{background:var(--panel2)}
+.recipe-editor .flow-popover-body{position:absolute;top:calc(100% + 6px);left:0;z-index:10;box-sizing:border-box;width:min(650px,100%);max-height:min(520px,calc(100dvh - 240px));overflow:auto;overscroll-behavior:contain;padding:14px;border:1px solid var(--line);border-radius:8px;background:var(--panel);box-shadow:0 10px 30px #0003}
+.recipe-editor .flow-node-settings{position:absolute;top:calc(var(--flow-workbar-bottom,152px) + 12px);right:12px;bottom:62px;z-index:5;display:flex;align-content:flex-start;gap:12px;width:min(320px,calc(100% - 24px));min-width:0;min-height:0;max-height:none;box-sizing:border-box;overflow:auto;overscroll-behavior:contain;margin:0;padding:14px;border:1px solid var(--line);border-radius:8px;background:var(--panel);box-shadow:-4px 3px 18px #0003}
+.recipe-editor .flow-node-settings>strong{flex:0 0 100%;font-size:12px;padding-right:28px;overflow-wrap:anywhere}
+.recipe-editor .flow-node-settings>label{flex:1 1 160px;min-width:0;max-width:100%}
+.recipe-editor .flow-node-settings>p{font-size:12px;margin:0}
+.recipe-editor .flow-inspector-close{position:absolute;right:4px;top:4px;width:28px;min-height:28px;line-height:20px;padding:3px;font-size:18px}
+.recipe-editor .flow-status{position:absolute;z-index:3;bottom:12px;left:12px;max-width:calc(100% - 212px);margin:0;padding:4px 6px;border-radius:5px;background:var(--panel);font-size:11px!important;line-height:1.4!important;max-height:3em;overflow:auto}
+.recipe-editor .flow-status:empty{display:none}
+.recipe-editor .flow-node.selected{outline-width:3px;box-shadow:0 0 0 5px color-mix(in srgb,var(--accent,var(--mint)) 18%,transparent),0 5px 15px #0003}
+.flow-wire.selected{stroke-width:4;opacity:1}
+/* Intrinsic overlay rows keep wrapped controls apart during a viewport resize.
+   The stage stays absolute over the full root, outside these sizing rows. */
+.recipe-editor .flow-shell{display:grid;grid-template-rows:auto minmax(0,1fr)}
+.recipe-editor .flow-shell>.flow-main-toolbar{grid-row:1;position:relative;top:auto;left:auto;right:auto;margin:calc(var(--recipe-toolbar-bottom,52px) + 8px) 12px 0}
+.recipe-editor .flow-shell>.recipe-flow{grid-area:2 / 1;position:static;inset:auto;height:auto;width:auto}
+.recipe-editor .flow-shell>.recipe-flow>.flow-workbar{position:relative;top:auto;left:auto;right:auto;margin:6px 12px 0}
+@media(max-width:700px){
+  .recipe-editor .flow-main-toolbar{left:8px;right:8px;gap:4px}
+  .recipe-editor .flow-main-toolbar>.flow-mode-label{flex-basis:100%;padding:0 4px;line-height:18px}
+  .recipe-editor .flow-main-toolbar>select{width:140px;flex:1 1 120px}
+  .recipe-editor .flow-workbar{left:8px;right:8px;gap:4px;align-items:flex-start}
+  .recipe-editor .flow-workbar>.flow-add{flex-wrap:wrap;gap:4px}
+  .recipe-editor .flow-workbar>.flow-add>strong{order:3;flex-basis:100%;max-width:none;font-size:10px;line-height:16px}
+  .recipe-editor .flow-workbar>.flow-add>select{width:80px;flex:1 1 80px}
+  .recipe-editor .flow-workbar>.flow-add>button{padding:5px}
+  .recipe-editor .flow-details>summary{font-size:11px;padding:5px}
+  .recipe-editor .flow-node-settings{right:8px;width:min(320px,calc(100% - 16px));bottom:58px}
+  .recipe-editor .flow-view-controls{right:8px;bottom:8px}
+  .recipe-editor .flow-popover-body{padding:10px}
+  .recipe-editor .flow-status{left:8px;bottom:8px;max-width:calc(100% - 210px)}
+  .recipe-editor .flow-shell>.flow-main-toolbar{margin-left:8px;margin-right:8px}
+  .recipe-editor .flow-shell>.recipe-flow>.flow-workbar{margin-left:8px;margin-right:8px}
+}
+/* Embedded editors share the Recipe toolbar rather than reserving rows. */
+.recipe-editor:has(.recipe-commandbar[data-unified=true]) .flow-shell{display:block}
+.recipe-editor:has(.recipe-commandbar[data-unified=true]) .flow-shell>.recipe-flow{position:absolute;inset:0;height:100%;width:100%}
+.recipe-editor:has(.recipe-commandbar[data-unified=true]) .flow-node-settings{top:calc(var(--recipe-toolbar-bottom,52px) + 12px)}
+.flow-node-head{touch-action:none;user-select:none}
+.flow-wires{width:1px;height:1px;overflow:visible}
+.flow-wire-declaration{stroke:var(--muted);stroke-dasharray:7 5}
+.flow-wire-control{stroke:var(--accent,var(--mint))}
+.flow-wire-value{stroke:var(--sky,var(--accent,var(--mint)))}
+.flow-wire-focus{z-index:2;pointer-events:none}
+.flow-wire-focus .flow-wire{pointer-events:none}
+
+/* Semantic cues share the current surface colours; these are not themes.
+   Names, port shapes and line patterns carry the same meaning as the accents. */
+.recipe-flow{--flow-source:light-dark(#24674d,#9edbb7);--flow-operation:light-dark(#7a4e8c,#d2b1eb);--flow-output:light-dark(#956018,#e4bc79);--flow-value:light-dark(#24638d,#9dcff3);--flow-binding:light-dark(#8a5145,#e8b6a7);--flow-table:light-dark(#74529b,#c9b2ef);--flow-control:var(--flow-source);--flow-declaration:var(--flow-output)}
+.flow-node[data-node-category]{border-top:4px solid var(--node-accent,var(--line))}
+.flow-node[data-node-category=source]{--node-accent:var(--flow-source)}
+.flow-node[data-node-category=operation]{--node-accent:var(--flow-operation)}
+.flow-node[data-node-category=output]{--node-accent:var(--flow-output)}
+.flow-node[data-node-category=value]{--node-accent:var(--flow-value)}
+.flow-node[data-node-category=table]{--node-accent:var(--flow-table)}
+.flow-node[data-node-category=binding]{--node-accent:var(--flow-binding)}
+.flow-node[data-node-category] .flow-node-kind{color:var(--node-accent);font-weight:650;letter-spacing:.4px}
+.flow-wire{stroke-width:3.5;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.flow-wire-control{stroke:var(--flow-control)}
+.flow-wire-declaration{stroke:var(--flow-declaration);stroke-dasharray:8 5}
+.flow-wire-value{stroke:var(--flow-value)}
+.flow-wire-table{stroke:var(--flow-table);stroke-dasharray:2 5}
+.flow-wire:hover,.flow-wire:focus-visible,.flow-wire.wire-selected{stroke-width:6;outline:none}
+.flow-wire.wire-selected{filter:drop-shadow(0 0 2px var(--panel))}
+.flow-ports [data-port-kind]{--port-accent:var(--flow-value)}
+.flow-ports [data-port-kind=control]{--port-accent:var(--flow-control)}
+.flow-ports [data-port-kind=declaration]{--port-accent:var(--flow-declaration)}
+.flow-ports [data-port-kind=table]{--port-accent:var(--flow-table)}
+.flow-program .flow-ports [data-port-kind]:before{border-color:var(--port-accent);background:var(--panel)}
+.flow-program .flow-ports [data-port-kind=control]:before{border:0;width:10px;height:10px;border-radius:0;clip-path:polygon(0 0,100% 50%,0 100%);background:var(--port-accent)}
+.flow-program .flow-ports [data-port-kind=declaration]:before,.flow-program .flow-ports [data-port-kind=table]:before{border-radius:1px}
+.flow-program .flow-ports [data-port-kind=table]:before{border-style:double;border-width:3px;width:9px;height:9px}
+.flow-ports button:focus-visible{outline:2px solid var(--port-accent,var(--accent));outline-offset:1px}
+.flow-connection-picker{min-width:0;max-width:100%}
+.flow-connection-label{overflow-wrap:anywhere;white-space:normal;font-family:ui-monospace,monospace}
+.flow-wire-hit{fill:none;stroke:transparent;stroke-width:12;pointer-events:stroke;cursor:pointer;vector-effect:non-scaling-stroke}
+.flow-node-settings [data-flow-disconnect]{font-size:12px;max-width:100%;white-space:normal}

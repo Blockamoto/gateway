@@ -218,7 +218,7 @@ func (a *app) discoverInscriptionSat(ctx context.Context, id string) (inscriptio
 	if block.Hash != rec.BlockHash {
 		return result, fmt.Errorf("inscription reveal changed selected chain")
 	}
-	extracted, e := extractInscriptionOccurrences(block)
+	extracted, e := extractInscriptionOccurrencesContext(ctx, block)
 	if e != nil {
 		return result, e
 	}
@@ -554,7 +554,7 @@ func (a *app) localIndexedReveal(id string, height int64, hash string) *ordRecor
 	if e != nil {
 		return nil
 	}
-	extracted, e := extractInscriptionOccurrences(block)
+	extracted, e := extractInscriptionOccurrencesContext(context.Background(), block)
 	if e != nil {
 		return nil
 	}

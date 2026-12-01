@@ -90,12 +90,20 @@ func (a *app) serveGatewayShell(w http.ResponseWriter, r *http.Request) {
 	if a.contentURL != "" {
 		frame += " " + a.contentURL
 	}
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src "+frame+"; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'")
+	ancestors := "'none'"
+	// Only the two dedicated workspace services may be framed by this local
+	// origin. Ordinary resolver pages retain their top-level-only policy.
+	panel := r.URL.Query().Get("workspace-panel")
+	if len(r.URL.Query()["workspace-panel"]) == 1 && len(r.URL.Query()["resolve"]) == 1 &&
+		(panel == "peers" || panel == "settings") && r.URL.Query().Get("resolve") == panel+".gateway" {
+		ancestors = "'self'"
+	}
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src "+frame+"; frame-ancestors "+ancestors+"; object-src 'none'; base-uri 'none'; form-action 'self'")
 	fmt.Fprint(w, html)
 }
 func (a *app) handleShellAsset(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(r.URL.Path, "/shell/")
-	if name != "index-recipe-tracks.js" && name != "index-presentation.js" && name != "index-presentation.css" && name != "recipe-editor.js" && name != "recipe-editor.css" && name != "index-export.js" && name != "explorer-features.js" && name != "explorer-features.css" && name != "index-help.js" && name != "index-help-content.js" && name != "index-help.css" && name != "index-scrollbar-geometry.js" && name != "bitmap-workspace.js" && name != "bitmap-workspace.css" && name != "index-transport.js" && name != "bitmap-view.js" && name != "workspace-resources.js" && name != "sat-view.js" && name != "sat-panel.js" && name != "address-view.js" && name != "address-panel.js" && name != "utxo-panel.js" && name != "theme.js" && name != "theme.css" && name != "app.js" && name != "workspace.js" && name != "style.css" && name != "sparse.css" && name != "updates.js" && name != "updates.css" && name != "index-cards.js" && name != "index-cards.css" && name != "index-timeline.js" && name != "index-timeline.css" && name != "index-workspace.js" && name != "timeline-explorer.js" && name != "block-viewport.css" && name != "block-viewport.js" && name != "transaction-flow-layout.css" && name != "transaction-flow-layout.js" && name != "inscription-viewport.js" && name != "index-semantic.js" && name != "network.js" && name != "network.css" && name != "gateway-mark.svg" && name != "gateway.ico" {
+	if name != "recipe-wizard.js" && name != "recipe-wizard.css" && name != "recipe-output-values.js" && name != "recipe-output-metadata.js" && name != "recipe-output-metadata.css" && name != "recipe-output.js" && name != "recipe-help.html" && name != "recipe-help.js" && name != "recipe-help.css" && name != "recipe-help-host.js" && name != "recipe-help-content.js" && name != "recipe-ai-tools.js" && name != "index-progress.js" && name != "recipe-document.js" && name != "recipe-ordered-editor.js" && name != "recipe-flow-editor.js" && name != "recipe-flow-program.js" && name != "recipe-flow-starters.js" && name != "recipe-ord-flow.js" && name != "recipe-ord-properties-flow.js" && name != "recipe-flow-program-editor.js" && name != "recipe-flow-editor.css" && name != "index-recipe-tracks.js" && name != "index-presentation.js" && name != "index-presentation.css" && name != "recipe-editor.js" && name != "recipe-editor.css" && name != "index-export.js" && name != "explorer-features.js" && name != "explorer-features.css" && name != "index-help.js" && name != "index-help-content.js" && name != "index-help.css" && name != "index-scrollbar-geometry.js" && name != "bitmap-workspace.js" && name != "bitmap-workspace.css" && name != "index-transport.js" && name != "bitmap-view.js" && name != "workspace-resources.js" && name != "sat-view.js" && name != "sat-panel.js" && name != "address-view.js" && name != "address-panel.js" && name != "utxo-panel.js" && name != "theme.js" && name != "theme.css" && name != "navigation.css" && name != "app.js" && name != "workspace.js" && name != "style.css" && name != "sparse.css" && name != "updates.js" && name != "updates.css" && name != "index-cards.js" && name != "index-cards.css" && name != "index-timeline.js" && name != "index-timeline.css" && name != "index-workspace.js" && name != "timeline-explorer.js" && name != "block-viewport.css" && name != "block-viewport.js" && name != "transaction-flow-layout.css" && name != "transaction-flow-layout.js" && name != "inscription-viewport.js" && name != "index-semantic.js" && name != "network.js" && name != "network.css" && name != "gateway-mark.svg" && name != "gateway.ico" {
 		http.NotFound(w, r)
 		return
 	}
@@ -105,6 +113,11 @@ func (a *app) handleShellAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ct := "text/css; charset=utf-8"
+	if name == "recipe-help.html" {
+		ct = "text/html; charset=utf-8"
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+	}
 	if strings.HasSuffix(name, ".js") {
 		ct = "application/javascript; charset=utf-8"
 	}

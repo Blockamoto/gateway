@@ -352,8 +352,9 @@ func TestIndexRunSweepPicksLowestReadyIndependentOfArmOrder079(t *testing.T) {
 
 func TestIndexRunMissingEarlierBodyDoesNotBlockIndependentProducer079(t *testing.T) {
 	a := runTestApp(t)
-	block := bitmapDevelopmentFixtureBlock(firstMainnetInscriptionHeight, "", "separate frontier")
-	sharedProtocolHeader(t, a, &block)
+	// A genuine empty body at an explicit scheduler slot isolates independent
+	// progress without granting current source authority to decoded-only data.
+	block := parcelOwnedProtocolSlot080(t, a, firstMainnetInscriptionHeight, 0)
 	a.indexRunSourceBlock = func(_ context.Context, target blockTarget, _ string) (blockView, error) {
 		if target.Height == block.Height && target.HashDisplay == block.Hash {
 			return block, nil

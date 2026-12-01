@@ -19,7 +19,7 @@ func saveTXIOLinksForRun(t *testing.T, a *app, id string) recipeRegistryView {
 		t.Fatal(err)
 	}
 	d.ID, d.Name = id, "Saved input creation links"
-	raw, _ := json.Marshal(d)
+	raw, _ := recipeMarshalDocument(d)
 	return registryView(t, indexInterfaceCall(indexInterfaceHandler(a), "POST", "/api/v1/index/recipes", registryPayload(string(raw), "")))
 }
 
@@ -378,7 +378,7 @@ func TestRecipeSourceLookupRebuildRejectsOrdinarySparseProjection(t *testing.T) 
 		t.Fatal(err)
 	}
 	d.ID = "immutable-inputs"
-	raw, _ := json.Marshal(d)
+	raw, _ := recipeMarshalDocument(d)
 	v := registryView(t, indexInterfaceCall(indexInterfaceHandler(a), "POST", "/api/v1/index/recipes", registryPayload(string(raw), "")))
 	one := int64(1)
 	req := indexRunRequest{In: &one, Out: &one, Consumers: []indexRunSelection{{Index: v.Recipe.ID, Armed: true, indexRunOptions: indexRunOptions{Rebuild: true}}}}
@@ -467,7 +467,7 @@ func TestRecipeSourceLookupLiveReorgPauseRestart(t *testing.T) {
 	writeHeader(mainnetBlockOne(t)[:80], hash)
 	changed := v.Recipe
 	changed.Name = "Changed display name"
-	encoded, _ := json.Marshal(changed)
+	encoded, _ := recipeMarshalDocument(changed)
 	registryView(t, indexInterfaceCall(indexInterfaceHandler(a), "POST", "/api/v1/index/recipes", registryPayload(string(encoded), v.SemanticHash, v.Revision)))
 	restarted := &app{dataDir: a.dataDir, headersPath: a.headersPath, settings: a.settings, status: a.getStatus(), cacheIndex: newCacheIndex(), coverage: newCoverageState()}
 	restarted.indexRunSourceBlock = a.indexRunSourceBlock

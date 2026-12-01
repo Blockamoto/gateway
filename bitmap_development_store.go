@@ -25,7 +25,7 @@ var bitmapSnapshotMu sync.RWMutex
 // protects against deletion/compaction without blocking District publication
 // while an explicitly approved evidence scan runs.
 func (s *bitmapRunConsumer) lockWriter() func() {
-	if s.id == bitmapReplayParcelID {
+	if bitmapParcelReplayVersion(s.id) != 0 {
 		bitmapReplayParcelMu.Lock()
 		bitmapSnapshotMu.RLock()
 		return func() { bitmapSnapshotMu.RUnlock(); bitmapReplayParcelMu.Unlock() }
@@ -148,6 +148,8 @@ type bitmapRunConsumer struct {
 	parcelRawSpender     func(context.Context, satlinePoint, int64, parcelScanObserver079) (spenderLookupView, error)
 	parcelRawTransaction func(context.Context, string, int64) (satlineTxEvidence, error)
 	parcelRecipeProvider string
+	districtBitcoin      bool
+	ordinaryInventory    bool
 	instance             bitmapProfileInstance
 	retention            string
 }
@@ -307,7 +309,18 @@ func openBitmapRunConsumer(ctx context.Context, a *app, id string) (indexRunExte
 	if err := requireReleaseIndexExecution(id); err != nil {
 		return nil, err
 	}
-	return openBitmapStoredConsumer(ctx, a, id)
+	consumer, err := openBitmapStoredConsumer(ctx, a, id)
+	if err != nil {
+		return nil, err
+	}
+	consumer.(*bitmapRunConsumer).ordinaryInventory = true
+	if id == bitmapStandardDistrictID && nativeDistrictBitcoinActive {
+		if err = nativeDistrictBitcoinCheckEquivalence(); err != nil {
+			return nil, err
+		}
+		consumer.(*bitmapRunConsumer).districtBitcoin = true
+	}
+	return consumer, nil
 }
 
 // The stored-format adapter is kept for compatibility validation. Public run
@@ -418,6 +431,51 @@ func (s *bitmapRunConsumer) publish(ctx context.Context, h bitmapDevelopmentHead
 	}
 	return nil
 }
+
+// ReconcileSelected distinguishes a known shorter selected chain from missing
+// header evidence. Only heights above its authenticated tip are disconnected;
+// every lookup within that chain must still produce a valid selected hash.
+func (s *bitmapRunConsumer) ReconcileSelected(ctx context.Context, tip int64, hashAt func(int64) (string, error)) error {
+	if ctx == nil || tip < 0 || hashAt == nil {
+		return fmt.Errorf("selected Bitmap tip and authority required")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	tipHash, err := hashAt(tip)
+	if err != nil {
+		return err
+	}
+	if !validHash(tipHash) {
+		return fmt.Errorf("selected Bitmap chain anchor unavailable at %d", tip)
+	}
+	guarded := context.WithValue(ctx, indexRunPublicationKey{}, func() error {
+		if err := checkIndexRunPublication(ctx); err != nil {
+			return err
+		}
+		selected, err := hashAt(tip)
+		if err != nil {
+			return err
+		}
+		if selected != tipHash {
+			return fmt.Errorf("selected Bitmap tip changed before recovery publication")
+		}
+		return nil
+	})
+	return s.Reconcile(guarded, func(height int64) (string, error) {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		if height > tip {
+			return "", nil
+		}
+		hash, err := hashAt(height)
+		if err == nil && !validHash(hash) {
+			err = fmt.Errorf("selected Bitmap chain anchor unavailable at %d", height)
+		}
+		return hash, err
+	})
+}
 func (s *bitmapRunConsumer) Reconcile(ctx context.Context, hashAt func(int64) (string, error)) error {
 	unlock := s.lockWriter()
 	defer unlock()
@@ -523,7 +581,7 @@ func (s *bitmapRunConsumer) pending(ctx context.Context, block blockView, rows [
 	// Replay Parcels never write an unresolved/provisional journal. Previously
 	// saved experimental pending data is left untouched and is not returned as
 	// validated coverage or candidates.
-	if s.id == bitmapReplayParcelID {
+	if bitmapParcelReplayVersion(s.id) != 0 {
 		return fmt.Errorf("%w: %s", ErrBitmapEvidenceRequired, note)
 	}
 	for i := range rows {
@@ -689,6 +747,22 @@ func (s *bitmapRunConsumer) Apply(ctx context.Context, block blockView, prepared
 			return s.publish(ctx, h)
 		}
 	}
+	if s.id == bitmapStandardDistrictID && s.districtBitcoin {
+		// Check a paired Parcel hold before expensive raw verification. The
+		// publication path repeats this check under the same admission lock.
+		if s.a != nil {
+			parcelDistrictAdmissionMu079.Lock()
+			err := s.a.allowPairedDistrictPublication079(ctx, block.Height)
+			parcelDistrictAdmissionMu079.Unlock()
+			if err != nil {
+				return err
+			}
+		}
+		return s.applyDistrictBitcoinRecipe(ctx, block, h, row, winners, candidates, targets, blocks)
+	}
+	if s.id == bitmapReplayParcelID {
+		return s.applyParcelBitcoinRecipe(ctx, block, h, row, winners, candidates, targets, blocks)
+	}
 	var extraction inscriptionBlockResult
 	var err error
 	if prepared != nil {
@@ -700,7 +774,11 @@ func (s *bitmapRunConsumer) Apply(ctx context.Context, block blockView, prepared
 		}
 		extraction = *prepared
 	} else {
-		extraction, err = extractInscriptionOccurrences(block)
+		if s.ordinaryInventory {
+			extraction, err = extractInscriptionOccurrencesContext(ctx, block)
+		} else {
+			extraction, err = extractInscriptionOccurrences(block)
+		}
 		if err != nil {
 			return err
 		}
@@ -708,7 +786,7 @@ func (s *bitmapRunConsumer) Apply(ctx context.Context, block blockView, prepared
 	if s.id == bitmapStandardDistrictID {
 		return s.applyDistrictRecipe(ctx, block, &extraction, h, row, winners, candidates, targets, blocks)
 	}
-	if s.id == bitmapReplayParcelID {
+	if s.id == bitmapReplayParcelLegacyID {
 		return s.applyParcelRecipe(ctx, block, &extraction, h, row, winners, candidates, targets, blocks)
 	}
 	ordered := append([]inscriptionOccurrence(nil), extraction.Occurrences...)
@@ -900,7 +978,7 @@ func (s *bitmapRunConsumer) Apply(ctx context.Context, block blockView, prepared
 				c.ParentBlocators = []string{parent.Blocator}
 			}
 			var proof *bitmapParentProof
-			if s.id == bitmapReplayParcelID {
+			if bitmapParcelReplayVersion(s.id) != 0 {
 				proof, e = s.checkedReplayParent(ctx, block, o, parent)
 			} else {
 				proof, e = checkedBitmapParent(ctx, s.a, block, o, parent)
@@ -914,7 +992,7 @@ func (s *bitmapRunConsumer) Apply(ctx context.Context, block blockView, prepared
 				}
 				c.Eligibility = "unresolved"
 				c.Reason = "parent_proof_evidence_unavailable"
-				if s.id != bitmapReplayParcelID {
+				if bitmapParcelReplayVersion(s.id) == 0 {
 					c.Reason = "saved_sat_dependency_unavailable"
 				}
 				c.UnresolvedDependencies = []string{e.Error()}
@@ -929,7 +1007,7 @@ func (s *bitmapRunConsumer) Apply(ctx context.Context, block blockView, prepared
 				continue
 			}
 			c.Provenance = proof
-			if proof.ReplayVersion == 3 && proof.RelationState == "rejected" {
+			if proof.ReplayVersion == bitmapParcelReplayVersion(s.id) && proof.ReplayVersion != 0 && proof.RelationState == "rejected" {
 				c.Eligibility, c.Reason = "ineligible", "parent_not_consumed_by_reveal"
 				staged = append(staged, c)
 				continue

@@ -1,0 +1,137 @@
+{"gateway":{"recipe":{
+  "version": 1,
+  "id": "bitcoin-script-tokens",
+  "name": "bitcoin-script-tokens",
+  "source": "bitcoin.events",
+  "origin": 0,
+  "history": "sparse",
+  "storage": "rows.json.v1",
+  "dependencies": [],
+  "tables": [
+    {
+      "name": "scripts",
+      "key": "ref"
+    }
+  ],
+  "ordered": {
+    "steps": [
+      {
+        "op": "for_events",
+        "body": [
+          {
+            "op": "if",
+            "expr": {
+              "call": "eq",
+              "args": [
+                {
+                  "field": "kind"
+                },
+                {
+                  "literal": {
+                    "kind": "text",
+                    "text": "output"
+                  }
+                }
+              ]
+            },
+            "body": [
+              {
+                "op": "let",
+                "name": "decoded",
+                "expr": {
+                  "call": "script_tokens",
+                  "args": [
+                    {
+                      "field": "script"
+                    }
+                  ]
+                }
+              },
+              {
+                "op": "emit",
+                "table": "scripts",
+                "key": {
+                  "call": "output_ref",
+                  "args": [
+                    {
+                      "field": "height"
+                    },
+                    {
+                      "field": "tx_index"
+                    },
+                    {
+                      "field": "vout"
+                    }
+                  ]
+                },
+                "expr": {
+                  "object": {
+                    "ref": {
+                      "call": "output_ref",
+                      "args": [
+                        {
+                          "field": "height"
+                        },
+                        {
+                          "field": "tx_index"
+                        },
+                        {
+                          "field": "vout"
+                        }
+                      ]
+                    },
+                    "script": {
+                      "field": "script"
+                    },
+                    "complete": {
+                      "call": "get",
+                      "args": [
+                        {
+                          "var": "decoded"
+                        },
+                        {
+                          "literal": {
+                            "kind": "text",
+                            "text": "complete"
+                          }
+                        }
+                      ]
+                    },
+                    "error_offset": {
+                      "call": "get",
+                      "args": [
+                        {
+                          "var": "decoded"
+                        },
+                        {
+                          "literal": {
+                            "kind": "text",
+                            "text": "error_offset"
+                          }
+                        }
+                      ]
+                    },
+                    "tokens": {
+                      "call": "get",
+                      "args": [
+                        {
+                          "var": "decoded"
+                        },
+                        {
+                          "literal": {
+                            "kind": "text",
+                            "text": "tokens"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}}}

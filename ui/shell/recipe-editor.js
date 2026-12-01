@@ -115,10 +115,10 @@
     if(hasExport)result.exports=[{name:g.exportName,kind:'same_block',table:g.table,column:g.exportColumn,type:g.exportType}];return result;
   }
 
-  async function defaultRequest(action, body) {
+  async function defaultRequest(action, body, {signal}={}) {
     const options=body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)};
-    const response=await fetch('/api/v1/index/recipes'+action,options), value=await response.json();
-    if (!response.ok) throw new Error(value.error||'Recipe request failed ('+response.status+').');
+    const response=await fetch('/api/v1/index/recipes'+action,{...options,signal}), value=await response.json();
+    if (!response.ok) {const error=new Error(value.error||'Recipe request failed ('+response.status+').');if(typeof value.pointer==='string')error.pointer=value.pointer;throw error;}
     return value;
   }
   // Guided edits use JavaScript values, so refuse any document where parsing
@@ -146,27 +146,191 @@
     if (!Array.isArray(source?.fields)) return [];
     return [...new Set(source.fields.filter(f=>!f.dynamic_tail && Array.isArray(f.path) && f.path.length && f.path.every(p=>typeof p==='string' && p && !p.includes('.'))).map(f=>f.path.join('.')))];
   }
-  function mount(root, {request=defaultRequest}={}) {
+  function mount(root, {request=defaultRequest,onSaved,confirmDiscard=message=>global.confirm?.(message)===true}={}) {
     if (!root) return;
-    const q=id=>root.querySelector('[data-recipe="'+id+'"]'), names=['source','id','name','origin','table','key','keyPath','conflict','filterMode','filterPath','filterKey','filterValue','valueColumn','valuePath','exportName','exportColumn','exportType','dependencyName','dependencyInstance','dependencyRevision','dependencySemanticHash','dependencyExport','dependencyType','lookupColumn'];
+    const documentFormat=global.GatewayRecipeDocument;
+    if(!documentFormat)throw Error('Recipe document support is unavailable.');
+    // The workspace reparents these mounted controls into its right-hand tool
+    // pages. Keep their identity and event handlers independent of DOM position.
+    const controls=new Map([...root.querySelectorAll?.('[data-recipe]')||[]].map(node=>[node.dataset.recipe,node]));
+    const q=id=>controls.get(id)||root.querySelector('[data-recipe="'+id+'"]'), names=['source','id','name','origin','table','key','keyPath','conflict','filterMode','filterPath','filterKey','filterValue','valueColumn','valuePath','exportName','exportColumn','exportType','dependencyName','dependencyInstance','dependencyRevision','dependencySemanticHash','dependencyExport','dependencyType','lookupColumn'];
     const raw=q('raw'), status=q('status'), guided=q('guided'), saveNote=q('save-note');
-    let model=initial(), revision=0, base=null, pendingGuided=false, busy=false, importing=false, importEpoch=0, requestEpoch=0, parentEpoch=0, parentSnapshot=null, extraFilters=[], extraColumns=[], catalogue=null;
+    const openHelp=(id='start-here')=>{for(const panel of toolPanels())panel.open=false;root.dispatchEvent(new global.CustomEvent('gateway:recipe-help',{bubbles:true,detail:{id,anchor:root.querySelector('.recipe-editor-help>summary')}}));};
+    root.addEventListener?.('click',event=>{const button=event.target.closest?.('[data-recipe-help]');if(button){event.preventDefault();openHelp(button.dataset.recipeHelp);}});
+    root.addEventListener?.('keydown',event=>{if(event.key==='F1'&&!event.ctrlKey&&!event.metaKey&&!event.altKey){event.preventDefault();openHelp('start-here');}});
+    // These are view panels only. Opening a panel never replaces the draft.
+    const toolPanels=()=>[...root.querySelectorAll('.recipe-popover,.flow-details')];
+    root.addEventListener?.('toggle',event=>{if(!event.target.matches?.('.recipe-popover,.flow-details')||!event.target.open)return;for(const panel of toolPanels())if(panel!==event.target)panel.open=false;sizeToolPanels();},true);
+    root.addEventListener?.('keydown',event=>{if(event.key!=='Escape')return;const panel=event.target.closest?.('.recipe-popover[open],.flow-details[open]')||toolPanels().find(panel=>panel.open);if(!panel)return;event.preventDefault();event.stopPropagation();panel.open=false;panel.querySelector(':scope > summary')?.focus();});
+    function sizeToolPanels(){
+      if(root.dataset.toolsAttached==='true')return;
+      if(!root.getBoundingClientRect)return;const bounds=root.getBoundingClientRect();if(!bounds.height)return;
+      const toolbar=root.querySelector('.recipe-commandbar');
+      if(toolbar?.getClientRects().length)root.style.setProperty('--recipe-toolbar-bottom',Math.ceil(toolbar.getBoundingClientRect().bottom-bounds.top)+'px');
+      for(const body of root.querySelectorAll('.recipe-popover-body,.flow-popover-body')){
+        const anchor=body.closest('.recipe-commandbar,.flow-workbar');if(!anchor?.getClientRects().length)continue;
+        body.style.maxHeight=Math.max(0,Math.min(520,Math.floor(bounds.bottom-anchor.getBoundingClientRect().bottom-14)))+'px';
+      }
+    }
+    // The upper workspace may be much shorter than the browser viewport. Keep
+    // focus scrolling inside each optional tool panel, not the recipe shell.
+    if(global.ResizeObserver){const toolBounds=new global.ResizeObserver(sizeToolPanels);toolBounds.observe(root);const toolbar=root.querySelector('.recipe-commandbar');if(toolbar)toolBounds.observe(toolbar);}
+    function paintStatusLabel(){
+      const label=q('status-label'),summary=q('draft-status')?.querySelector(':scope > summary');if(!label||!summary)return;
+      const message=saveNote.textContent||status.textContent||'',state=q('draft-state')?.textContent||'';
+      label.textContent=root.dataset.draftDirty==='true'?'Unsaved changes':/Saved revision loaded/.test(state)?'Saved':'New draft';
+      if(/^(Validation:|Save:|Load:|JSON:|Import:|Cannot export:|Complete the flow)/.test(message)||saveNote.textContent)label.textContent='Needs attention';
+      else if(/^Validated by/.test(message))label.textContent='Validated';
+      summary.title=[state,message].filter(Boolean).join('\n');summary.setAttribute('aria-label','Draft status: '+label.textContent);
+    }
+    if(global.MutationObserver){const statusChanges=new global.MutationObserver(paintStatusLabel);for(const node of [status,saveNote])statusChanges.observe(node,{childList:true,characterData:true,subtree:true});}
+    let identitySnapshot=null;
+    function showIdentity(result,saved){const panel=q('identity');if(!panel)return;identitySnapshot=null;panel.hidden=true;if(typeof result?.recipe_json!=='string'||!(/^[0-9a-f]{64}$/.test(result.json_sha256||'')))return;const id=documentFormat.read(result.recipe_json).id;identitySnapshot={id,json:result.recipe_json,revision:result.revision};q('identity-label').textContent=(saved?'Last saved JSON':'Last compiler-produced JSON')+' for '+id+(result.validated===false?' · not validated by this interpreter':'');q('identity-semantic').textContent=result.semantic_hash||'Unknown';q('identity-revision').textContent=result.revision||'Unknown';q('identity-json').textContent=result.json_sha256;panel.hidden=false;}
+    function clearIdentity(){identitySnapshot=null;if(q('identity'))q('identity').hidden=true;}
+    q('export-exact')?.addEventListener('click',()=>{if(!identitySnapshot)return;const url=URL.createObjectURL(new Blob([identitySnapshot.json],{type:'application/json'})),link=document.createElement('a');link.href=url;link.download=identitySnapshot.id+'.'+String(identitySnapshot.revision||'compiled').slice(0,12)+'.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),0);});
+    let model=initial(), revision=0, base=null, pendingGuided=false, busy=false, importing=false, importEpoch=0, requestEpoch=0, libraryEpoch=0, selectionEpoch=0, libraryItems=[], parentEpoch=0, parentSnapshot=null, extraFilters=[], extraColumns=[], catalogue=null, cleanText='';
+    let metadataContext=null,metadataImported=null,metadataPrepared=null,metadataInspectEpoch=0,metadataPath=[],metadataOffset=0,metadataNext=null,inspectedSnapshot=null;
+    const metadataSnapshot=()=>q('metadata-inspect-source')?.value==='prepared'?metadataPrepared:metadataImported;
+    const metadataOpaqueNote=paths=>Array.isArray(paths)&&paths.length?' '+paths.length+' CBOR-only field'+(paths.length===1?' is':'s are')+' preserved in CBOR exports and available in the inspector, but omitted from JSON downloads.':'';
+    function resetMetadataInspection(){
+      ++metadataInspectEpoch;inspectedSnapshot=null;metadataPath=[];metadataOffset=0;metadataNext=null;
+      for(const name of ['metadata-breadcrumbs','metadata-node','metadata-children'])q(name)?.replaceChildren();
+      for(const name of ['metadata-document-status','metadata-inspect-status','metadata-page','metadata-raw','metadata-raw-note'])if(q(name))q(name).textContent='';
+      if(q('metadata-path'))q('metadata-path').value='[]';
+      for(const name of ['metadata-previous','metadata-next'])if(q(name))q(name).disabled=true;
+    }
+    function refreshMetadataSources(preferred,inspect=false){
+      const select=q('metadata-inspect-source');if(!select)return;const selected=preferred||select.value,doc=root.ownerDocument;select.replaceChildren();
+      for(const [value,snapshot]of [['imported',metadataImported],['prepared',metadataPrepared]])if(snapshot){const item=doc.createElement('option');item.value=value;item.textContent=value==='imported'?'Imported file: '+snapshot.name:'Prepared export snapshot';select.append(item);}
+      if(!select.children.length){const item=doc.createElement('option');item.value='';item.textContent='Import metadata or preview an export';select.append(item);}
+      if([...select.children].some(item=>item.value===selected))select.value=selected;
+      select.disabled=!metadataImported&&!metadataPrepared;
+      for(const name of ['metadata-inspect-root','metadata-inspect-recipe','metadata-path-open','metadata-path'])if(q(name))q(name).disabled=select.disabled;
+      resetMetadataInspection();
+      if(inspect&&q('metadata-explorer')?.open)inspectMetadata([],0);
+    }
+    function clearMetadata(){metadataContext=metadataImported=metadataPrepared=null;refreshMetadataSources();if(q('metadata-status'))q('metadata-status').textContent='CBOR exports contain this document tree with typed fields at gateway.recipe. Importing or previewing does not save a recipe or create an inscription.';}
+    const metadataSegment=part=>typeof part==='string'||Number.isSafeInteger(part)&&part>=0||part&&typeof part==='object'&&!Array.isArray(part)&&(Object.keys(part).length===1&&part.tag===true||Object.keys(part).length===2&&Number.isSafeInteger(part.entry)&&part.entry>=0&&['key','value'].includes(part.part));
+    const metadataSegmentLabel=part=>typeof part==='string'?part:typeof part==='number'?'['+part+']':part.tag?'Tag content':'Entry '+part.entry+' '+part.part;
+    async function inspectMetadata(path=metadataPath,offset=0){
+      const snapshot=metadataSnapshot(),target=q('metadata-node');if(!snapshot||!target)return;
+      if(!Array.isArray(path)||!path.every(metadataSegment)){q('metadata-inspect-status').textContent='Use a JSON path array with text keys, array indexes, map entries or tag content.';return;}
+      const ticket=++metadataInspectEpoch,requested=JSON.parse(JSON.stringify(path));inspectedSnapshot=snapshot;q('metadata-inspect-status').textContent='Reading actual CBOR node…';
+      try{
+        const result=await request('/metadata',{action:'inspect',metadata_hex:snapshot.hex,path:requested,offset,limit:25});
+        if(ticket!==metadataInspectEpoch||snapshot!==metadataSnapshot())return;
+        if(!result.node||typeof result.node.type!=='string'||!Array.isArray(result.children))throw Error('Invalid CBOR inspection response.');
+        const doc=root.ownerDocument,make=(tag,text)=>{const node=doc.createElement(tag);node.textContent=text;return node;};
+        const action=(text,run)=>{const button=make('button',text);button.type='button';button.addEventListener('click',run);return button;};
+        metadataPath=Array.isArray(result.path)?result.path:requested;metadataOffset=result.offset||0;metadataNext=Number.isSafeInteger(result.next_offset)?result.next_offset:null;q('metadata-path').value=JSON.stringify(metadataPath);
+        const crumbs=q('metadata-breadcrumbs');crumbs.replaceChildren(action('Metadata',()=>inspectMetadata([],0)));
+        metadataPath.forEach((part,index)=>{crumbs.append(make('span','›'),action(metadataSegmentLabel(part),()=>inspectMetadata(metadataPath.slice(0,index+1),0)));});
+        const documentStatus=q('metadata-document-status');documentStatus.dataset.invalid=String(result.document_status==='invalid');documentStatus.textContent=result.document_status==='valid'?'Valid Gateway recipe document · version '+result.version:result.document_status==='absent'?'No Gateway recipe in this metadata.':'Recipe document is invalid: '+(result.document_error||'Unrecognized or invalid recipe metadata.')+' Inspection does not import it.';
+        const typeInfo=(result.node.tag!==undefined?' · tag '+result.node.tag:'')+(result.node.float_width?' · '+result.node.float_width+' bits · '+result.node.float_bits:'');
+        target.replaceChildren(make('strong',result.node.type+typeInfo+' · '+result.node.raw_bytes+' CBOR bytes'+(result.node.child_count?' · '+result.node.child_count+' child entries':'')),make('pre',result.node.display||''));
+        const children=q('metadata-children');children.replaceChildren();
+        for(const child of result.children){
+          const row=action('',()=>inspectMetadata([...metadataPath,child.segment],0));row.className='recipe-metadata-child';row.dataset.metadataLabel=child.label;row.dataset.metadataSegment=JSON.stringify(child.segment);row.setAttribute('aria-label','Inspect '+child.label+' ('+child.type+')');row.append(make('strong',child.label),make('span',child.type),make('small',child.display||''));
+          const entry=make('div','');entry.className='recipe-metadata-entry';entry.append(row);if(child.key_segment!==undefined){const key=action('Key',()=>inspectMetadata([...metadataPath,child.key_segment],0));key.setAttribute('aria-label','Inspect CBOR key for '+child.label);entry.append(key);}children.append(entry);
+        }
+        const total=Number.isSafeInteger(result.total_children)?result.total_children:result.node.child_count||0;q('metadata-page').textContent=total?(metadataOffset+1)+'–'+Math.min(total,metadataOffset+result.children.length)+' of '+total+' entries':'No child entries';q('metadata-previous').disabled=metadataOffset===0;q('metadata-next').disabled=metadataNext===null;
+        q('metadata-raw').textContent=result.node.raw_hex||'';q('metadata-raw-note').textContent=result.node.raw_truncated?'Showing the first 4,096 raw bytes of this '+result.node.raw_bytes+'-byte CBOR node.':'Exact raw CBOR bytes for this node.';
+        q('metadata-inspect-status').textContent=(snapshot===metadataPrepared&&snapshot.recipeJSON!==raw.value?'This prepared export is from an earlier draft. Preview again to inspect current edits. ':'')+'Types, children and values are read from the selected CBOR snapshot.';
+      }catch(e){if(ticket===metadataInspectEpoch&&snapshot===metadataSnapshot())q('metadata-inspect-status').textContent='CBOR inspection: '+e.message;}
+    }
+    q('metadata-inspect-source')?.addEventListener('change',()=>{resetMetadataInspection();inspectMetadata([],0);});
+    q('metadata-explorer')?.addEventListener('toggle',event=>{if(event.target.open&&metadataSnapshot()!==inspectedSnapshot)inspectMetadata([],0);});
+    q('metadata-inspect-root')?.addEventListener('click',()=>inspectMetadata([],0));
+    q('metadata-inspect-recipe')?.addEventListener('click',()=>inspectMetadata(['gateway','recipe'],0));
+    function openMetadataPath(){try{inspectMetadata(JSON.parse(q('metadata-path').value),0);}catch(e){q('metadata-inspect-status').textContent='CBOR path must be a JSON array.';}}
+    q('metadata-path-open')?.addEventListener('click',openMetadataPath);
+    q('metadata-path')?.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();openMetadataPath();}});
+    q('metadata-previous')?.addEventListener('click',()=>inspectMetadata(metadataPath,Math.max(0,metadataOffset-25)));
+    q('metadata-next')?.addEventListener('click',()=>{if(metadataNext!==null)inspectMetadata(metadataPath,metadataNext);});
+    const hasChanges=()=>pendingGuided||raw.value!==cleanText;
+    let lastDraftText, lastPending;
+    function notifyDraftChange(){
+      if(lastDraftText===raw.value&&lastPending===pendingGuided)return;
+      lastDraftText=raw.value;
+      lastPending=pendingGuided;
+      if(global.CustomEvent)root.dispatchEvent(new global.CustomEvent('gateway:recipe-draft-changed'));
+    }
+    function paintDraft(){notifyDraftChange();const state=q('draft-state');if(!state)return;const changed=hasChanges();root.dataset.draftDirty=String(changed);state.textContent=(base?'Editing '+(model.name||base.id):'New recipe draft')+' · '+(changed?'Unsaved changes':base?'Saved revision loaded':'Not saved')+'.';state.title=state.textContent;paintStatusLabel();}
+    function cleanDraft(){cleanText=raw.value;paintDraft();}
+    function closeLibrary(restoreFocus){const library=q('library');if(!library)return;const doc=root.ownerDocument,active=doc.activeElement,moveFocus=restoreFocus===undefined?doc.hasFocus()&&library.contains(active)&&active!==library.querySelector(':scope > summary'):restoreFocus;library.open=false;if(moveFocus)root.querySelector('#recipe-heading')?.focus();}
+    function replaceDraft(action){if(!hasChanges())return true;const allowed=confirmDiscard(action+'? Your unsaved recipe changes will be replaced. Choose Cancel to keep editing.');if(!allowed){status.textContent='Unsaved changes kept. Continue editing or export the draft before replacing it.';}return allowed;}
+    q('saved').size=4;
+    function describeSelection(){const note=q('library-status');if(!note)return;const item=libraryItems.find(item=>item.recipe.id===q('saved').value);note.textContent=item?'Selected: '+item.recipe.name+' · '+item.recipe.id+(item.recipe.source?' · '+item.recipe.source:'')+(item.revision?' · revision '+item.revision.slice(0,12):'')+(item.validated===false?' · review required':'')+'. Load to edit; selection alone keeps your current draft.':libraryItems.length?libraryItems.length+' saved recipe'+(libraryItems.length===1?'':'s')+'. Choose one, then load it to edit.':'No saved recipes yet. Start a flow or import JSON, then save it here.';}
     function sourceFields(){const paths=cataloguePaths(catalogue,q('source').value);if(!paths.length)return;const doc=root.ownerDocument;q('field-list').replaceChildren(...paths.map(path=>{const option=doc.createElement('option');option.value=path;return option;}));}
     const workButtons=['validate','save','load','refresh'];
-    function paintBusy() { for (const name of workButtons) q(name).disabled=busy||importing; }
+    function paintBusy() { for (const name of workButtons) q(name).disabled=busy||importing; q('load').disabled=busy||importing||!q('saved').value;for(const name of ['metadata-import','metadata-export','metadata-preview','metadata-clear'])if(q(name))q(name).disabled=busy||importing; }
     function setBusy(value) { busy=value; paintBusy(); }
     function cancelImport() { importEpoch++; importing=false; paintBusy(); }
+    const draftPayload=()=>({recipe_json:raw.value});
     function draft() {
       if (importing) throw new Error('Wait for the import to finish.');
-      if (pendingGuided) throw new Error('Apply guided changes before validating or saving.');
-      const value=JSON.parse(raw.value);
-      if (!value || typeof value!=='object' || Array.isArray(value)) throw new Error('A recipe must be an object.');
-      return value;
+      if (pendingGuided) throw new Error(root.dataset.flowActive==='true' ? 'Complete the flow connections and configuration before validating or saving.' : 'Apply guided changes before validating or saving.');
+      return documentFormat.read(raw.value);
     }
-    function guidedChanged(){cancelImport();revision++;pendingGuided=true;status.textContent='Apply guided changes before validating or saving.';}
+    function guidedChanged(){cancelImport();revision++;pendingGuided=true;paintDraft();status.textContent='Apply guided changes before validating or saving.';}
+    const flowEditor=q('flow')&&global.GatewayRecipeFlowEditor?.mount(q('flow'),{
+      getCatalogue:()=>catalogue,
+      onNew(definition){if(!replaceDraft('Start a new flow'))return;clearMetadata();cancelImport();revision++;base=null;model=definition;showModel(true);cleanDraft();closeLibrary();},
+      onChange(definition,error){
+        cancelImport();revision++;root.dataset.flowActive='true';pendingGuided=!!error;
+        if(error){paintDraft();status.textContent=error.message||String(error);return;}
+        model=definition;raw.value=documentFormat.write(model,raw.value);
+        paintDraft();
+        status.textContent='Flow changes applied to the executable JSON draft. Review and save before running.';
+      }
+    });
+    // One toolbar owns the existing controls. Moving these elements preserves
+    // their listeners, form state, and executable-draft behaviour.
+    const syncFlowTools=consolidateFlowTools();
+    function consolidateFlowTools(){
+      if(!flowEditor)return ()=>{};
+      const bar=root.querySelector('.recipe-commandbar'),host=q('flow'),header=host?.querySelector('.flow-main-toolbar');
+      if(!bar||!header)return ()=>{};
+      const doc=root.ownerDocument,makeMenu=(label,kind)=>{
+        const panel=doc.createElement('details'),summary=doc.createElement('summary'),body=doc.createElement('div');
+        panel.className='recipe-popover recipe-canvas-menu';panel.dataset.canvasTool=kind;summary.textContent=label;summary.title=kind==='find'?'Find and navigate graph nodes and connections':'Flow mode, starters and undo';body.className='recipe-popover-body';panel.append(summary,body);bar.insertBefore(panel,q('draft-status'));return {panel,body};
+      };
+      const flowMenu=makeMenu('Flow','flow');flowMenu.body.append(header);
+      const findMenu=makeMenu('Find','find'),modeTools=[];
+      const sections=[...host.querySelectorAll('.flow-simple,.flow-program')];if(!sections.length)sections.push(host);
+      for(const section of sections){
+        const workbar=section.querySelector('.flow-workbar'),details=workbar?.querySelector('.flow-details');if(!workbar||!details)continue;
+        const summary=details.querySelector(':scope > summary');summary.textContent='Edit';summary.title='Recipe identity, nodes and tools';
+        details.dataset.canvasTool='edit';bar.insertBefore(details,findMenu.panel);findMenu.body.append(workbar);modeTools.push({section,workbar,details});
+      }
+      const menus=bar.querySelector('.recipe-menubar');
+      if(menus){for(const item of [menus.querySelector('.recipe-file-actions'),...modeTools.map(t=>t.details),q('library'),flowMenu.panel,findMenu.panel,q('code'),menus.querySelector('.recipe-editor-help')])if(item)menus.append(item);}
+      for(const panel of menus?.children||[]){const name=panel.querySelector(':scope>summary')?.textContent?.trim().toLowerCase();if(!['file','edit','recipes','flow','find','json'].includes(name))continue;const body=panel.querySelector(':scope>.recipe-popover-body,:scope>.flow-popover-body');if(body&&!body.querySelector('.recipe-context-help')){const help=root.ownerDocument.createElement('button');help.type='button';help.className='recipe-context-help';help.dataset.recipeHelp='menus-'+name;help.textContent='Help with '+name[0].toUpperCase()+name.slice(1);body.append(help);}}
+      bar.dataset.unified='true';
+      flowMenu.body.addEventListener('click',event=>{if(event.target.closest('button')?.textContent==='New flow'&&root.dataset.toolsAttached!=='true'){flowMenu.panel.open=false;[...host.querySelectorAll('.flow-canvas')].find(node=>node.getClientRects().length)?.focus();}});
+      findMenu.body.addEventListener('change',event=>{if(event.target.matches('select')&&root.dataset.toolsAttached!=='true'){findMenu.panel.open=false;findMenu.panel.querySelector('summary').focus();}});
+      findMenu.body.addEventListener('click',event=>{if(event.target.closest('button')&&root.dataset.toolsAttached!=='true'){findMenu.panel.open=false;findMenu.panel.querySelector('summary').focus();}});
+      return active=>{
+        for(const {section,workbar,details}of modeTools){const visible=active&&!section.hidden;workbar.hidden=!visible;details.hidden=!visible;details.open=root.dataset.toolsAttached==='true'||details.open&&visible;}
+        findMenu.panel.hidden=!active;if(!active&&root.dataset.toolsAttached!=='true')findMenu.panel.open=false;sizeToolPanels();
+      };
+    }
     const orderedHost=q('ordered'),orderedEditor=orderedHost&&global.GatewayOrderedRecipeEditor?.mount(orderedHost,{onChange:guidedChanged,getCatalogue:()=>catalogue,readParent:id=>request('?id='+encodeURIComponent(id)),onApply(){
       cancelImport();revision++;try{model=orderedEditor.definition();showModel();status.textContent='Ordered changes applied to the JSON draft.';}catch(e){status.textContent=e.message;}
     }});
+    function applyValidatedDraft(text,result,fromWizard){
+      if(busy||importing)throw Error('Wait for the current recipe operation to finish before replacing the draft.');
+      const candidate=documentFormat.read(text);
+      if(fromWizard){
+        if(!result?.validated||result.recipe_json!==text)throw Error('Validate these exact Wizard answers before using the recipe.');
+        if(!confirmDiscard('Replace the current editor draft with this Wizard recipe? Choose Cancel to keep the draft and your Wizard answers.'))return false;
+      }else if(!replaceDraft('Use the validated AI response as a new draft'))return false;
+      clearMetadata();cancelImport();++revision;++requestEpoch;base=null;pendingGuided=false;
+      model=candidate;raw.value=text;saveNote.textContent='';clearIdentity();showGuided();showIdentity(result,false);paintDraft();
+      status.textContent=fromWizard?'Wizard recipe loaded as an unsaved draft. Save it from File when ready.':'Validated response loaded as an unsaved draft. Review it and explicitly save when ready. Running still requires a separate reviewed plan; indexing has not started.';
+      return true;
+    }
+    global.GatewayRecipeAI?.mount(root,{request,apply:(text,result)=>applyValidatedDraft(text,result,false)});
     function labelled(text,input){const label=root.ownerDocument.createElement('label');label.textContent=text;label.append(input);return label;}
     function renderExtras(){
       const doc=root.ownerDocument,filterNodes=extraFilters.map((f,index)=>{
@@ -186,73 +350,93 @@
     }
     q('addFilter').addEventListener('click',()=>{if(extraFilters.length>=31){status.textContent='At most 32 guided filters are supported.';return;}extraFilters.push({mode:'field',path:'',key:'',value:''});guidedChanged();renderExtras();});
     q('addColumn').addEventListener('click',()=>{if(extraColumns.length>=126){status.textContent='At most 127 guided value columns are supported.';return;}extraColumns.push({name:'',path:''});guidedChanged();renderExtras();});
-    function showModel() { pendingGuided=false; raw.value=JSON.stringify(model,null,2); showGuided(); }
+    function showModel(fresh=false) { if(!base)clearIdentity();pendingGuided=false;raw.value=documentFormat.write(model,fresh?undefined:raw.value||undefined);showGuided();paintDraft(); }
     function filterControls() { const mode=q('filterMode').value; q('filterPath').disabled=mode!=='field'; q('filterKey').disabled=mode==='field'; }
     function showGuided() {
-      if(orderedEditor&&guidableJSON(raw.value)&&global.GatewayOrderedRecipeEditor.toGuided(model)){
+      let safe=false;try{safe=guidableJSON(documentFormat.inspect(raw.value).recipeJSON);}catch{}
+      const flowActive=!!flowEditor?.load(safe?model:null);root.dataset.flowActive=String(flowActive);syncFlowTools(flowActive);
+      if(flowActive){guided.hidden=true;guided.disabled=true;orderedEditor?.load(null);status.textContent='The flow represents this executable draft. Wiring, fields and selected outputs update its JSON.';return;}
+      if(orderedEditor&&safe&&global.GatewayOrderedRecipeEditor.toGuided(model)){
         guided.hidden=true;guided.disabled=true;orderedEditor.load(model);status.textContent='Guided ordered controls represent this draft. Apply ordered changes to update JSON.';return;
       }
       orderedEditor?.load(null);guided.hidden=false;
-      const g=guidableJSON(raw.value) ? toGuided(model) : null; guided.disabled=!g;
+      const g=safe ? toGuided(model) : null; guided.disabled=!g;
       if (g) { for (const name of names) q(name).value=g[name]; extraFilters=g.extraFilters.map(f=>({...f}));extraColumns=g.extraColumns.map(c=>({...c}));filterControls();sourceFields();renderExtras(); }
       status.textContent=g ? 'Guided controls represent this draft. Apply guided changes to update JSON.' : 'This JSON cannot be represented safely by the guided controls. Its original text is preserved.';
     }
     for (const name of names) q(name).addEventListener('input',()=>{guidedChanged();if(name==='filterMode')filterControls();if(name==='source')sourceFields();});
-    raw.addEventListener('input',()=>{ cancelImport(); revision++; pendingGuided=false; try { const d=JSON.parse(raw.value); if (!d || typeof d!=='object' || Array.isArray(d)) throw new Error('A recipe must be an object.'); model=d; showGuided(); } catch(e) { guided.disabled=true;orderedEditor?.load(null);status.textContent='JSON: '+e.message; } });
+    let lastRawInput=null,lastRawModel=null;
+    raw.addEventListener('input',()=>{
+      const text=raw.value;
+      // A multiline insertion can emit an event per line after the complete
+      // value is already present. Rebuild once, while still accepting edits
+      // after a guided change, another loaded model, or a pending import.
+      if(text===lastRawInput&&model===lastRawModel&&!pendingGuided&&!importing)return;
+      cancelImport();revision++;pendingGuided=false;
+      try { model=documentFormat.read(text);showGuided(); }
+      catch(e) { guided.disabled=true;orderedEditor?.load(null);flowEditor?.load(null);root.dataset.flowActive='false';status.textContent='JSON: '+e.message; }
+      lastRawInput=text;lastRawModel=model;paintDraft();
+    });
     q('apply').addEventListener('click',()=>{ cancelImport(); revision++; try { const g={}; for (const name of names) g[name]=q(name).value;g.extraFilters=extraFilters.map(f=>({...f}));g.extraColumns=extraColumns.map(c=>({...c}));model=fromGuided(g); showModel(); status.textContent='Guided changes applied to the JSON draft.'; } catch(e) { status.textContent=e.message; } });
-    q('reset').addEventListener('click',()=>{ cancelImport(); revision++; base=null; model=initial(); showModel(); });
-    q('newTables')?.addEventListener('click',()=>{cancelImport();revision++;base=null;model=global.GatewayOrderedRecipeEditor.initialTables();showModel();});
-    q('newReveals')?.addEventListener('click',()=>{cancelImport();revision++;base=null;model=global.GatewayOrderedRecipeEditor.initialReveals();showModel();});
-    for(const [name,starter] of [['newHeaders','initialHeaders'],['newBlocks','initialBlocks'],['newBodies','initialBodies']])q(name)?.addEventListener('click',()=>{cancelImport();revision++;base=null;model=global.GatewayOrderedRecipeEditor[starter]();showModel();});
+    const newProgram=()=>global.GatewayRecipeFlowEditor?.starter('program')||initial();
+    q('reset').addEventListener('click',()=>{if(!replaceDraft('Start a new draft'))return;clearMetadata();cancelImport();revision++;base=null;model=newProgram();showModel(true);cleanDraft();closeLibrary();});
+    for(const [name,starter] of [['newTables','initialTables'],['newReveals','initialReveals'],['newHeaders','initialHeaders'],['newBlocks','initialBlocks'],['newBodies','initialBodies']])q(name)?.addEventListener('click',()=>{if(!replaceDraft('Use another recipe starter'))return;clearMetadata();cancelImport();revision++;base=null;model=global.GatewayOrderedRecipeEditor[starter]();showModel(true);cleanDraft();closeLibrary();});
     q('import').addEventListener('change',async event=>{
-      const file=event.target.files?.[0]; if (!file) return; const started=++revision, epoch=++importEpoch;
-      if (file.size>1024*1024) { importing=false; paintBusy(); status.textContent='Import is limited to 1 MiB.'; event.target.value=''; return; }
+      const file=event.target.files?.[0]; if (!file) return;if(!replaceDraft('Import another recipe')){event.target.value='';return;} const started=++revision, epoch=++importEpoch;
+      if (file.size>2*1024*1024) { importing=false; paintBusy(); status.textContent='Import is limited to 2 MiB.'; event.target.value=''; return; }
       importing=true; paintBusy(); status.textContent='Reading recipe JSON…';
-      try { const bytes=await file.arrayBuffer(); if (started!==revision || epoch!==importEpoch) return; const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes); const d=JSON.parse(text); if (!d || typeof d!=='object' || Array.isArray(d)) throw new Error('A recipe must be an object.'); model=d; pendingGuided=false; raw.value=text; showGuided(); }
+      try { const bytes=await file.arrayBuffer(); if (started!==revision || epoch!==importEpoch) return; const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes),d=documentFormat.read(text);clearMetadata();model=d;clearIdentity();pendingGuided=false;raw.value=text;showGuided(); }
       catch(e) { if (started===revision && epoch===importEpoch) status.textContent='Import: '+e.message; }
-      finally { if (epoch===importEpoch) { importing=false; paintBusy(); event.target.value=''; } }
+      finally { if (epoch===importEpoch) { importing=false; paintBusy();paintDraft();event.target.value=''; } }
     });
     q('validate').addEventListener('click',async()=>{
       if (busy || importing) return; let value; try { value=draft(); } catch(e) { status.textContent=e.message; return; }
       const started=revision; ++requestEpoch; setBusy(true);
-      try { await request('/validate',{recipe_json:raw.value}); if (started===revision) status.textContent='Validated by the recipe compiler. Finite and Live runs require a reviewed plan; Out caps either choice. Same-block dependencies require a reviewed plan and matching parent coverage; saved-only parents are not started automatically.'; }
+      try { const result=await request('/validate',draftPayload()); if (started===revision) {showIdentity(result,false);status.textContent='Validated by the recipe compiler. Finite and Live runs require a reviewed plan; Out caps either choice. Same-block dependencies require a reviewed plan and matching parent coverage; saved-only parents are not started automatically.'; }}
       catch(e) { if (started===revision) status.textContent='Validation: '+e.message; }
       finally { setBusy(false); }
     });
     q('save').addEventListener('click',async()=>{
       if (busy || importing) return; let value; try { value=draft(); } catch(e) { status.textContent=e.message; return; }
-      const started=revision, body={recipe_json:raw.value}; ++requestEpoch; saveNote.textContent='';
+      const started=revision, choiceAtSave=selectionEpoch, body=draftPayload(); ++requestEpoch; saveNote.textContent='';
       if (base && value.id===base.id) { body.previous_revision=base.revision; body.previous_semantic_hash=base.semanticHash; }
       setBusy(true);
       try {
-        const result=await request('',body);
-        if (started===revision) { base={id:value.id,revision:result.revision,semanticHash:result.semantic_hash}; status.textContent='Draft saved and validated. Finite and Live runs require a reviewed plan; Out caps either choice. Same-block dependencies require a reviewed plan and matching parent coverage; saved-only parents are not started automatically.'; }
+        const result=await request('',body);onSaved?.(result);
+        if (started===revision) { showIdentity(result,true);base={id:value.id,revision:result.revision,semanticHash:result.semantic_hash};cleanDraft();status.textContent='Draft saved and validated. Add the saved recipe in Tracks, then use Play to review the run. Saving has not started indexing.';++libraryEpoch;renderLibrary([...libraryItems.filter(item=>item.recipe.id!==value.id),{recipe:{id:value.id,name:value.name,source:value.source},revision:result.revision,semantic_hash:result.semantic_hash,validated:true}],choiceAtSave===selectionEpoch?value.id:q('saved').value); }
         else { if (base?.id===value.id) base=null; saveNote.textContent='An earlier version of '+value.id+' was saved. Export newer edits, then reload the saved draft before saving this ID again.'; }
       } catch(e) { if (started===revision) status.textContent='Save: '+e.message; }
       finally { setBusy(false); }
     });
-    q('refresh').addEventListener('click',async()=>{
-      if (busy || importing) return; const epoch=++requestEpoch, started=revision;
+    function renderLibrary(items,wanted){
+      libraryItems=items;const select=q('saved'),doc=root.ownerDocument,options=[],first=doc.createElement('option');first.value='';first.textContent=items.length?'Choose a saved recipe':'No saved recipes yet';options.push(first);
+      for(const item of items){const option=doc.createElement('option');option.value=item.recipe.id;option.textContent=item.recipe.name+' ('+item.recipe.id+')'+(item.validated===false?' · review required':'');options.push(option);}
+      select.replaceChildren(...options);select.value=items.some(item=>item.recipe.id===wanted)?wanted:'';paintBusy();describeSelection();
+    }
+    async function refreshLibrary(preferred){
+      const epoch=++libraryEpoch,select=q('saved'),selected=select.value;const note=q('library-status');if(note)note.textContent='Reading saved recipes…';
       try {
-        const items=await request(''); if (epoch!==requestEpoch || started!==revision) return;
-        const select=q('saved'),doc=root.ownerDocument, options=[];
-        const first=doc.createElement('option');first.value='';first.textContent='Choose a draft';options.push(first);
-        for (const item of items) {const option=doc.createElement('option');option.value=item.recipe.id;option.textContent=item.recipe.name+' ('+item.recipe.id+')';options.push(option);}
-        select.replaceChildren(...options); status.textContent=items.length ? 'Select a saved draft to load.' : 'No saved drafts.';
-      } catch(e) { if (epoch===requestEpoch && started===revision) status.textContent='List: '+e.message; }
-    });
-    q('saved').addEventListener('change',()=>{ cancelImport(); revision++; });
+        const items=await request('');if(epoch!==libraryEpoch)return;if(!Array.isArray(items)||items.some(item=>!item?.recipe?.id||typeof item.recipe.name!=='string'))throw Error('Saved recipe list is unavailable.');
+        const wanted=select.value!==selected?select.value:preferred||selected||base?.id||'';renderLibrary(items,wanted);
+      }catch(e){if(epoch===libraryEpoch){if(note)note.textContent='Saved recipes: '+e.message;else status.textContent='List: '+e.message;}}
+    }
+    q('refresh').addEventListener('click',()=>{if(!busy&&!importing)return refreshLibrary();});
+    q('saved').addEventListener('change',()=>{selectionEpoch++;paintBusy();describeSelection();});
     q('load').addEventListener('click',async()=>{
       if (busy || importing) return; const id=q('saved').value; if (!id) { status.textContent='Choose a saved draft first.'; return; }
-      const started=revision; ++requestEpoch; setBusy(true);
+      if(!replaceDraft('Load the selected saved recipe'))return;const started=revision,selectedAtLoad=selectionEpoch,doc=root.ownerDocument,focusAtLoad=doc.activeElement,restoreLoadFocus=!!q('library')?.contains(focusAtLoad);let focusMoved=false;
+      // Disabling a focused Load button can send focus to BODY before the GET returns.
+      // Capture its intent first, then yield to any later user navigation.
+      ++requestEpoch;setBusy(true);const focusChanged=()=>{focusMoved=true;},focusEvents=['focusin','pointerdown','keydown'];
+      if(restoreLoadFocus)for(const type of focusEvents)doc.addEventListener(type,focusChanged,true);
       try {
         const result=await request('?id='+encodeURIComponent(id));
-        if (started!==revision) return;
+        if (started!==revision||selectedAtLoad!==selectionEpoch) return;
         if (typeof result.recipe_json!=='string') throw new Error('Saved recipe text is unavailable.');
-        const loaded=JSON.parse(result.recipe_json); model=loaded; base={id:loaded.id,revision:result.revision,semanticHash:result.semantic_hash}; revision++; pendingGuided=false; raw.value=result.recipe_json; showGuided(); saveNote.textContent='';
-        status.textContent=result.validated===false ? (result.note||'Saved draft is not validated by the current interpreter.') : 'Saved draft loaded. Finite and Live runs require a reviewed plan; Out caps either choice. Same-block dependencies require a reviewed plan and matching parent coverage; saved-only parents are not started automatically.';
-      } catch(e) { if (started===revision) status.textContent='Load: '+e.message; }
-      finally { setBusy(false); }
+        const loaded=documentFormat.read(result.recipe_json);if(loaded.id!==id)throw Error('Saved recipe identity does not match the selection.');const restoreFocus=restoreLoadFocus&&!focusMoved&&doc.hasFocus()&&[focusAtLoad,doc.body,doc.documentElement].includes(doc.activeElement);clearMetadata();model=loaded;base={id:loaded.id,revision:result.revision,semanticHash:result.semantic_hash};revision++;pendingGuided=false;raw.value=result.recipe_json;showGuided();showIdentity(result,true);cleanDraft();closeLibrary(restoreFocus);saveNote.textContent='';
+        status.textContent=result.validated===false?(result.note||'Saved draft is not validated by the current interpreter.'):'Saved draft loaded. Running requires a reviewed plan.';
+      } catch(e) { if (started===revision&&selectedAtLoad===selectionEpoch) status.textContent='Load: '+e.message; }
+      finally { if(restoreLoadFocus)for(const type of focusEvents)doc.removeEventListener(type,focusChanged,true);setBusy(false); }
     });
     // Parent discovery is read-only and never changes the draft. An explicit
     // Use action pins a fetched immutable identity; late fetches are fenced.
@@ -267,7 +451,7 @@
     parentChoice.addEventListener('change',async()=>{
       const id=parentChoice.value,ticket=++parentEpoch,started=revision;clearParent();if(!id){parentStatus.textContent='Choose a saved parent.';return;}parentStatus.textContent='Reading immutable parent definition…';
       try{const v=await request('?id='+encodeURIComponent(id));if(ticket!==parentEpoch||parentChoice.value!==id)return;if(started!==revision){parentStatus.textContent='Draft changed; select the parent again.';return;}
-        const d=v?.recipe;if(!v?.validated||d?.id!==id||!['bitcoin.reveal','bitcoin.transaction','bitcoin.ordered','bitcoin.header','bitcoin.block','bitcoin.block_body'].includes(d.source)||d.history!=='sparse'||(d.dependencies!=null&&(!Array.isArray(d.dependencies)||d.dependencies.length))||!Array.isArray(d.exports)||!d.exports.length||!(/^[0-9a-f]{64}$/.test(v.revision||'')&&/^[0-9a-f]{64}$/.test(v.semantic_hash||'')))throw new Error('No validated independent same-block exports are available.');
+        const d=v?.recipe;if(!v?.validated||d?.id!==id||!['bitcoin.reveal','bitcoin.transaction','bitcoin.ordered','bitcoin.events','bitcoin.header','bitcoin.block','bitcoin.block_body'].includes(d.source)||d.history!=='sparse'||(d.dependencies!=null&&(!Array.isArray(d.dependencies)||d.dependencies.length))||!Array.isArray(d.exports)||!d.exports.length||!(/^[0-9a-f]{64}$/.test(v.revision||'')&&/^[0-9a-f]{64}$/.test(v.semantic_hash||'')))throw new Error('No validated independent same-block exports are available.');
         const exports=d.exports.filter(e=>e?.kind==='same_block'&&['text','bool','integer','null'].includes(e.type)&&typeof e.name==='string'&&e.name);if(!exports.length)throw new Error('No supported same-block exports are available.');
         parentSnapshot={id,revision:v.revision,semanticHash:v.semantic_hash,exports};parentExportChoice.replaceChildren(option('','Choose export'),...exports.map(e=>option(e.name,e.name+' · '+e.type+' · '+e.table+'.'+e.column)));parentStatus.textContent='Choose an export, then use it to pin this exact revision. Parent coverage is checked during a reviewed run; saved-only parents are not started automatically.';
       }catch(e){if(ticket===parentEpoch&&started===revision&&parentChoice.value===id)parentStatus.textContent='Parent: '+e.message;}
@@ -283,16 +467,77 @@
       const url=URL.createObjectURL(new Blob([raw.value],{type:'application/json'})), link=document.createElement('a');
       link.href=url; link.download='gateway-recipe.json'; link.click(); setTimeout(()=>URL.revokeObjectURL(url),0);
     });
-    showModel();
+    // Metadata is a distinct file transport. Never parse/stringify the text we
+    // send for encoding: the exact JSON bytes may carry non-JavaScript numbers.
+    q('metadata-clear')?.addEventListener('click',()=>{clearMetadata();});
+    q('metadata-import')?.addEventListener('change',async event=>{
+      const file=event.target.files?.[0];if(!file||busy||importing)return;
+      // Own the File before yielding. A cancelled/stale import must still let
+      // the user choose the same file again without waiting for its response.
+      event.target.value='';
+      if(file.size>4000000){q('metadata-status').textContent='Metadata is limited to 4,000,000 bytes.';event.target.value='';return;}
+      const started=++revision,epoch=++importEpoch;let candidate=null;importing=true;paintBusy();q('metadata-status').textContent='Reading metadata CBOR…';
+      try{
+        const bytes=new Uint8Array(await file.arrayBuffer());if(started!==revision||epoch!==importEpoch)return;
+        const hexParts=[];for(let offset=0;offset<bytes.length;offset+=16384)hexParts.push(Array.from(bytes.subarray(offset,offset+16384),b=>b.toString(16).padStart(2,'0')).join(''));const metadata_hex=hexParts.join('');
+        candidate={hex:metadata_hex,name:file.name,version:0};
+        const result=await request('/metadata',{action:'decode',metadata_hex});if(started!==revision||epoch!==importEpoch)return;
+        candidate={...candidate,hex:result.metadata_hex,version:result.version,hasRecipe:result.has_recipe};
+        if(result.has_recipe){
+          if(typeof result.recipe_json!=='string')throw Error('Recipe JSON is missing.');
+          const loaded=documentFormat.read(result.recipe_json);
+          if(!replaceDraft('Import the recipe from this metadata')){metadataImported=candidate;refreshMetadataSources('imported',true);q('metadata-status').textContent='Metadata import cancelled; current draft and template kept. The file is available for inspection only.';return;}
+          model=loaded;if(base?.id!==loaded.id)base=null;clearIdentity();pendingGuided=false;raw.value=result.recipe_json;showGuided();
+        }
+        metadataContext={hex:result.metadata_hex,recipeHash:result.json_sha256||'',name:file.name,opaquePaths:result.opaque_paths||[]};metadataImported=candidate;metadataPrepared=null;refreshMetadataSources('imported',true);
+        q('metadata-status').textContent=(result.has_recipe?'Imported the typed recipe from '+file.name+'. CBOR import normalizes JSON text, including whitespace and number spelling; validate and save as a new revision.':'Using '+file.name+' as a metadata template. Its other entries will be kept when exporting this draft.')+metadataOpaqueNote(metadataContext.opaquePaths);
+      }catch(e){if(started===revision&&epoch===importEpoch){if(candidate){metadataImported=candidate;refreshMetadataSources('imported',true);}q('metadata-status').textContent='Metadata import: '+e.message+'. Current draft and template are unchanged; the file can be inspected separately.';}}
+      finally{if(epoch===importEpoch){importing=false;paintBusy();paintDraft();event.target.value='';}}
+    });
+    async function prepareMetadata(download){
+      if(busy||importing)return;try{draft();}catch(e){q('metadata-status').textContent='Cannot export metadata: '+e.message;return;}
+      const started=revision,context=metadataContext,body={action:'encode',recipe_json:raw.value};
+      if(context){body.metadata_hex=context.hex;if(context.recipeHash)body.previous_recipe_sha256=context.recipeHash;}
+      setBusy(true);q('metadata-status').textContent='Preparing metadata CBOR…';
+      try{
+        const result=await request('/metadata',body);if(started!==revision||context!==metadataContext)return;
+        if(typeof result.metadata_hex!=='string'||!/^(?:[0-9a-f]{2})+$/.test(result.metadata_hex))throw Error('Invalid encoded metadata response.');
+        metadataPrepared={hex:result.metadata_hex,version:result.version,hasRecipe:result.has_recipe,recipeJSON:raw.value,name:'Prepared export'};refreshMetadataSources('prepared');
+        if(download){const bytes=Uint8Array.from(result.metadata_hex.match(/../g),pair=>parseInt(pair,16));const url=URL.createObjectURL(new Blob([bytes],{type:'application/cbor'})),link=root.ownerDocument.createElement('a');link.href=url;link.download='gateway-recipe-metadata.cbor';link.click();setTimeout(()=>URL.revokeObjectURL(url),0);}
+        else if(q('metadata-explorer'))q('metadata-explorer').open=true;
+        if(q('metadata-explorer')?.open)inspectMetadata(['gateway','recipe'],0);
+        q('metadata-status').textContent=(download?'Exported':'Prepared')+' the document tree as typed CBOR'+(context?', preserving other imported metadata':'')+'. '+(download?'The source file is unchanged.':'This is a byte snapshot; nothing was downloaded or saved.')+metadataOpaqueNote(result.opaque_paths||context?.opaquePaths);
+      }catch(e){if(started===revision&&context===metadataContext)q('metadata-status').textContent='Metadata export: '+e.message;}
+      finally{setBusy(false);if(started!==revision&&context===metadataContext)q('metadata-status').textContent='Draft changed while preparing metadata; export again to use the current draft.';}
+    }
+    q('metadata-export')?.addEventListener('click',()=>prepareMetadata(true));
+    q('metadata-preview')?.addEventListener('click',()=>prepareMetadata(false));
+    model=newProgram();showModel(true);cleanDraft();paintBusy();clearMetadata();
     // Suggestions are independent of draft state. If the catalogue is absent
     // or invalid, retain the static HTML options; no saved text is changed.
-    Promise.resolve().then(()=>request('/catalogue')).then(value=>{
+    async function loadCatalogue(){
+      const value=await request('/catalogue');
       catalogue=value;sourceFields();
-    }).catch(()=>{});
-    return {useDefinition(definition){
+      return value;
+    }
+    let catalogueRequest=Promise.resolve().then(loadCatalogue);
+    catalogueRequest.catch(()=>{catalogueRequest=null;});
+    function getCatalogue(){
+      if(catalogue)return Promise.resolve(catalogue);
+      if(!catalogueRequest){
+        catalogueRequest=loadCatalogue();
+        catalogueRequest.catch(()=>{catalogueRequest=null;});
+      }
+      return catalogueRequest;
+    }
+    Promise.resolve().then(()=>refreshLibrary());
+    return {request,getCatalogue,readDraft:()=>raw.value,hasPendingGuided:()=>pendingGuided,
+      applyWizard:(text,result)=>applyValidatedDraft(text,result,true),
+      useDefinition(definition){
       const copy=JSON.parse(JSON.stringify(definition));
-      if(!toGuided(copy)&&!(orderedEditor&&global.GatewayOrderedRecipeEditor.toGuided(copy)))throw new Error('This recipe requires the JSON editor.');
-      cancelImport();revision++;base=null;copy.id=copy.id+'-copy';copy.name=copy.name+' copy';model=copy;showModel();
+      if(!toGuided(copy)&&!global.GatewayRecipeFlowEditor?.fromDefinition(copy)&&!(orderedEditor&&global.GatewayOrderedRecipeEditor.toGuided(copy)))throw new Error('This recipe requires the JSON editor.');
+      if(!replaceDraft('Copy this executable recipe into the editor'))return;
+      clearMetadata();cancelImport();revision++;base=null;copy.id=copy.id+'-copy';copy.name=copy.name+' copy';model=copy;showModel(true);
       status.textContent='Custom draft copied from the executable recipe. Choose a new ID, then review and save; no indexing has started.';
     }};
   }

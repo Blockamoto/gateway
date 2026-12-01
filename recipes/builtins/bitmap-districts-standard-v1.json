@@ -1,5 +1,4 @@
-{
-  "format": "gateway-recipe",
+{"gateway":{"recipe":{
   "version": 1,
   "id": "bitmap-districts-standard-v1",
   "name": "Bitmap Districts Standard V1",
@@ -688,4 +687,4 @@
       }
     ]
   }
-}
+}}}

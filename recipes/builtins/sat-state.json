@@ -1,5 +1,4 @@
-{
-  "format": "gateway-recipe",
+{"gateway":{"recipe":{
   "version": 1,
   "id": "sat-state",
   "name": "Sat FIFO state",
@@ -969,4 +968,4 @@
       }
     ]
   }
-}
+}}}

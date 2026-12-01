@@ -9,7 +9,7 @@ import (
 )
 
 func recipeTypeTestDefinition(steps string) recipeDefinition {
-	text := fmt.Sprintf(`{"format":"gateway-recipe","version":1,"id":"types","name":"Types","source":"bitcoin.reveal","origin":0,"history":"sparse","tables":[{"name":"items","key":"ref"}],"steps":[%s]}`, steps)
+	text := fmt.Sprintf(`{"gateway":{"recipe":{"version":1,"id":"types","name":"Types","source":"bitcoin.reveal","origin":0,"history":"sparse","tables":[{"name":"items","key":"ref"}],"steps":[%s]}}}`, steps)
 	d, err := parseRecipe([]byte(text))
 	if err != nil {
 		panic(err)
@@ -19,7 +19,7 @@ func recipeTypeTestDefinition(steps string) recipeDefinition {
 
 func TestRecipeCatalogueDescribesInstalledTypes(t *testing.T) {
 	c := recipeCatalogue()
-	if c.Version != 1 || len(c.Sources) != 8 || c.Sources[0].ID != "bitcoin.reveal" || c.Sources[5].ID != recipeHeaderSource || c.Sources[6].ID != recipeBlockSource || c.Sources[7].ID != recipeBlockBodySource || len(c.Steps) != 3 {
+	if c.Version != 1 || len(c.Sources) != 9 || c.Sources[8].ID != recipeBitcoinEventsSource || c.Sources[0].ID != "bitcoin.reveal" || c.Sources[5].ID != recipeHeaderSource || c.Sources[6].ID != recipeBlockSource || c.Sources[7].ID != recipeBlockBodySource || len(c.Steps) != 3 {
 		t.Fatalf("catalogue: %+v", c)
 	}
 	projection := c.Sources[3]

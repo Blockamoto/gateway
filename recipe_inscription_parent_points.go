@@ -118,7 +118,7 @@ func (r *recipeTablePointLookups) parentOccurrence(ctx context.Context, block bl
 		}
 		return cached.Inventory.Occurrences[index], true, nil
 	}
-	parsed, err := extractInscriptionOccurrences(block)
+	parsed, err := extractInscriptionOccurrencesContext(ctx, block)
 	if err != nil {
 		return inscriptionOccurrence{}, false, err
 	}
@@ -146,6 +146,13 @@ func (r *recipeTablePointLookups) parentOccurrence(ctx context.Context, block bl
 }
 
 func (r *recipeTablePointLookups) readParent(ctx context.Context, lookup recipeSourceLookup, key string) (recipeOrderedValue, error) {
+	version := recipeInscriptionParentLookupVersion(&lookup)
+	if version == 4 {
+		return r.readParent080(ctx, lookup, key)
+	}
+	if version != 3 {
+		return recipeOrderedValue{}, fmt.Errorf("unsupported relationship source revision")
+	}
 	childPosition, parentPosition, ok := recipeInscriptionParentKey(key, r.block.Height)
 	if !ok {
 		return recipeOrderedValue{}, fmt.Errorf("relationship source requires current-child;nonfuture-parent positional references")
@@ -298,6 +305,10 @@ func (r *recipeTablePointLookups) readParent(ctx context.Context, lookup recipeS
 }
 
 func recipeCheckParentPointFact(f recipeImportedFact) error {
+	version := recipeInscriptionParentLookupVersion(f.Lookup)
+	if version == 0 {
+		return fmt.Errorf("owned relationship lookup revision changed")
+	}
 	child, parent, ok := recipeInscriptionParentKey(f.Key, f.Snapshot.Height)
 	if !ok || len(f.Evidence) == 0 || len(f.Evidence) > parcelReplayMaxBlocks079+2 {
 		return fmt.Errorf("owned relationship key/anchors changed")
@@ -305,7 +316,7 @@ func recipeCheckParentPointFact(f recipeImportedFact) error {
 	anchors := map[int64]string{}
 	last := int64(-1)
 	for _, e := range f.Evidence {
-		if e.Height <= last || e.Height > f.Snapshot.Height || !validHash(e.BlockHash) {
+		if e.Height <= last || version == 3 && e.Height > f.Snapshot.Height || !validHash(e.BlockHash) {
 			return fmt.Errorf("owned relationship source anchors changed")
 		}
 		last = e.Height
@@ -326,7 +337,7 @@ func recipeCheckParentPointFact(f recipeImportedFact) error {
 		return fmt.Errorf("owned relationship value changed")
 	}
 	var proof bitmapParentProof
-	if json.Unmarshal(v["proof"].Bytes, &proof) != nil || !proof.Verified || proof.ReplayVersion != 3 || proof.RelationState != v["state"].Text || proof.ChildBlocator != parts[0] || proof.ParentBlocator != parts[1] || proof.ChildBlockHash != f.Snapshot.BlockHash || !isInscriptionID(proof.ParentID) || !isInscriptionID(proof.ChildID) || !validHash(proof.EvidenceHash) {
+	if json.Unmarshal(v["proof"].Bytes, &proof) != nil || !proof.Verified || proof.ReplayVersion != version || proof.RelationState != v["state"].Text || proof.ChildBlocator != parts[0] || proof.ParentBlocator != parts[1] || proof.ChildBlockHash != f.Snapshot.BlockHash || !isInscriptionID(proof.ParentID) || !isInscriptionID(proof.ChildID) || !validHash(proof.EvidenceHash) {
 		return fmt.Errorf("owned relationship proof changed")
 	}
 	if len(f.Blobs) < 2 || len(f.Blobs) > parcelReplayMaxBlocks079+2 {

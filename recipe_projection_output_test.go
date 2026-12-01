@@ -13,7 +13,7 @@ import (
 
 func projectionTestSave(t *testing.T, a *app, d recipeDefinition) resolvedSavedRecipe {
 	t.Helper()
-	raw, err := json.Marshal(d)
+	raw, err := recipeMarshalDocument(d)
 	if err != nil {
 		t.Fatal(err)
 	}

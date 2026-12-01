@@ -148,6 +148,19 @@ func Test077SatReverseRequiresLocalExplicitTrace(t *testing.T) {
 	}
 }
 
+// Holdings tests isolate saved Sat/address joins with synthetic identifiers.
+// Their explicit frozen inventory does not satisfy current owned-raw admission.
+func appendSatHoldingsFrozenFixture077(t *testing.T, store *indexStore, block blockView) {
+	t.Helper()
+	inventory, err := extractInscriptionOccurrences(block)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.appendPreparedBlock(block, 0, "pruned", &inventory); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func Test077SatAddressHoldingsBoundedZeroCoverageAndRootedCursor(t *testing.T) {
 	ctx := context.Background()
 	values, scripts := make([]uint64, 40), make([]string, 40)
@@ -164,9 +177,7 @@ func Test077SatAddressHoldingsBoundedZeroCoverageAndRootedCursor(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, b := range []blockView{b0, b1} {
-		if err = s.appendBlock(b, 0, "pruned"); err != nil {
-			t.Fatal(err)
-		}
+		appendSatHoldingsFrozenFixture077(t, s, b)
 	}
 	b2 := utxoFixtureBlock(2, b1.Hash, utxoFixtureCoinbase(77999, subsidyAtHeight(2)))
 	settings, calls, stop := satline077RPC(t, map[int64]string{0: b0.Hash, 1: b1.Hash, 2: b2.Hash})
@@ -201,9 +212,7 @@ func Test077SatAddressHoldingsBoundedZeroCoverageAndRootedCursor(t *testing.T) {
 	if _, err = a.satAddressContext077(ctx, addressRuntime076Address, 1, first.NextCursor); err == nil {
 		t.Fatal("cursor crossed addresses")
 	}
-	if err = s.appendBlock(b2, 0, "pruned"); err != nil {
-		t.Fatal(err)
-	}
+	appendSatHoldingsFrozenFixture077(t, s, b2)
 	if _, err = a.satAddressContext077(ctx, address, 1, first.NextCursor); err == nil {
 		t.Fatal("old Sat commitment cursor survived replacement")
 	}
@@ -229,9 +238,7 @@ func Test077SatAddressKnownIdentityPagingUsesMatchingOutputAndOffset(t *testing.
 		t.Fatal(err)
 	}
 	for _, b := range []blockView{b0, b1, b2} {
-		if err = s.appendBlock(b, 0, "pruned"); err != nil {
-			t.Fatal(err)
-		}
+		appendSatHoldingsFrozenFixture077(t, s, b)
 	}
 	settings, calls, stop := satline077RPC(t, map[int64]string{0: b0.Hash, 1: b1.Hash, 2: b2.Hash})
 	defer stop()

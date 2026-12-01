@@ -160,7 +160,7 @@ func TestRecipeOrderedSparsePublicArbitraryStartAndExportedParent(t *testing.T) 
 	source := recipeCoordinatorSource(t)
 	d := recipeOrderedSparseTestDefinition(t)
 	d.Origin = 1
-	raw, _ := json.Marshal(d)
+	raw, _ := recipeMarshalDocument(d)
 	parent := registryView(t, indexInterfaceCall(indexInterfaceHandler(a), "POST", "/api/v1/index/recipes", registryPayload(string(raw), "")))
 	childDefinition := locatorRecipeProgram(t).definition
 	childDefinition.ID = "destination-consumer"
@@ -169,7 +169,7 @@ func TestRecipeOrderedSparsePublicArbitraryStartAndExportedParent(t *testing.T) 
 	childDefinition.Dependencies = []recipeDependency{{Name: "outputs", Instance: d.ID, Revision: parent.Revision, SemanticHash: parent.SemanticHash, Export: "destination", Type: "text", Coverage: "same_block"}}
 	key, _ := json.Marshal(outputCoordinate(0, 0, 1))
 	childDefinition.Steps[len(childDefinition.Steps)-1].Row["destination"] = recipeExpr{Call: "dependency.lookup", Args: []recipeExpr{{Literal: json.RawMessage(`"outputs"`)}, {Literal: key}}}
-	raw, _ = json.Marshal(childDefinition)
+	raw, _ = recipeMarshalDocument(childDefinition)
 	child := registryView(t, indexInterfaceCall(indexInterfaceHandler(a), "POST", "/api/v1/index/recipes", registryPayload(string(raw), "")))
 	a.indexRunSourceBlock = func(_ context.Context, target blockTarget, _ string) (blockView, error) {
 		return source[target.Height], nil

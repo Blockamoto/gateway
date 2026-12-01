@@ -668,7 +668,7 @@ func (a *app) runSharedIndexBuild(ctx context.Context, j indexJob) {
 		var extracted *inscriptionBlockResult
 		for _, i := range pending {
 			if j.Progress[i].Index == "inscriptions" || j.Progress[i].Index == "bitmap" {
-				x, e := extractInscriptionOccurrences(block)
+				x, e := extractInscriptionOccurrencesContext(ctx, block)
 				if e != nil {
 					for _, k := range pending {
 						if j.Progress[k].Index == "inscriptions" || j.Progress[k].Index == "bitmap" {

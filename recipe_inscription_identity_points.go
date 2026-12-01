@@ -36,7 +36,7 @@ func (r *recipeTablePointLookups) readIdentity(ctx context.Context, key string) 
 		}
 		inventory = block.inscriptionExtraction
 		if inventory == nil {
-			parsed, err := extractInscriptionOccurrences(block)
+			parsed, err := extractInscriptionOccurrencesContext(ctx, block)
 			if err != nil {
 				return recipeOrderedValue{}, err
 			}

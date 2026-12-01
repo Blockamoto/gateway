@@ -20,7 +20,9 @@ func TestInscriptionNumberingRepairResumesWithoutReplacingOccurrences(t *testing
 		b.PreviousBlockHash = previous
 		b.Transactions[0].Outputs[0].ValueSats = subsidyAtHeight(h)
 		blocks[h] = b
-		if e = s.appendBlock(b, firstMainnetInscriptionHeight, "ephemeral"); e != nil {
+		// This recovery vector owns synthetic saved occurrences; raw-source
+		// admission is independent of the numbering enrichment contract.
+		if e = indexStoreAppendFrozenFixture(s, b, firstMainnetInscriptionHeight, "ephemeral"); e != nil {
 			t.Fatal(e)
 		}
 		previous = b.Hash
@@ -93,7 +95,7 @@ func TestInscriptionNumberingRepairResumesWithoutReplacingOccurrences(t *testing
 	next.PreviousBlockHash = previous
 	next.Transactions[0].Outputs[0].ValueSats = subsidyAtHeight(next.Height)
 	s.numberingValues = values(context.Background(), next)
-	if e = s.appendBlock(next, firstMainnetInscriptionHeight, "ephemeral"); e != nil {
+	if e = indexStoreAppendFrozenFixture(s, next, firstMainnetInscriptionHeight, "ephemeral"); e != nil {
 		t.Fatal(e)
 	}
 	batch, e := s.readBatch(s.head.Commitment)

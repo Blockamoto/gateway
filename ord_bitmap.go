@@ -39,7 +39,7 @@ func (a *app) enrichOrdBitmap(ctx context.Context, rec *ordRecord) {
 			continue
 		}
 		block, err := a.fetchBlockAtLocationContext(ctx, rec.Height, rec.BlockHash, "Bitmap inscription identity")
-		if err != nil || !ordBitmapWitnessMatches(rec, block) {
+		if err != nil || !ordBitmapWitnessMatchesContext(ctx, rec, block) {
 			continue
 		}
 		if id == bitmapReplayParcelID {
@@ -76,7 +76,7 @@ func (a *app) enrichOrdBitmap(ctx context.Context, rec *ordRecord) {
 
 // Caller holds bitmapSnapshotMu.RLock while accessing immutable pages.
 func (a *app) savedOrdBitmapCandidate(ctx context.Context, rec *ordRecord, position, id string) (*bitmapDevelopmentHead, bitmapDevelopmentCandidate) {
-	if id != bitmapStandardDistrictID && id != bitmapReplayParcelID {
+	if id != bitmapStandardDistrictID && id != bitmapReplayParcelID && id != bitmapReplayParcelLegacyID {
 		return nil, bitmapDevelopmentCandidate{}
 	}
 	var empty bitmapDevelopmentCandidate
@@ -102,7 +102,7 @@ func (a *app) savedOrdBitmapCandidate(ctx context.Context, rec *ordRecord, posit
 			return nil, empty
 		}
 	} else {
-		if c.Kind != "parcel" || c.Transaction == nil || c.Provenance == nil || c.Provenance.RelationState != "verified" || c.Provenance.ReplayVersion != 3 || !strings.EqualFold(c.Provenance.ChildID, rec.ID) || c.Provenance.ChildBlocator != position || c.Provenance.ChildBlockHash != rec.BlockHash {
+		if c.Kind != "parcel" || c.Transaction == nil || c.Provenance == nil || c.Provenance.RelationState != "verified" || c.Provenance.ReplayVersion != bitmapParcelReplayVersion(id) || !strings.EqualFold(c.Provenance.ChildID, rec.ID) || c.Provenance.ChildBlocator != position || c.Provenance.ChildBlockHash != rec.BlockHash {
 			return nil, empty
 		}
 	}
@@ -122,10 +122,13 @@ func (a *app) savedOrdBitmapCandidate(ctx context.Context, rec *ordRecord, posit
 // A reveal position is useful only after the block's witness commitment and
 // parser bind it to this exact conventional inscription ID.
 func ordBitmapWitnessMatches(rec *ordRecord, block blockView) bool {
+	return ordBitmapWitnessMatchesContext(context.Background(), rec, block)
+}
+func ordBitmapWitnessMatchesContext(ctx context.Context, rec *ordRecord, block blockView) bool {
 	if rec.TxIndex == nil || !integrityVerified(block) || !block.Verification.WitnessCommitment || block.Height != rec.Height || !strings.EqualFold(block.Hash, rec.BlockHash) {
 		return false
 	}
-	parsed, err := extractInscriptionOccurrences(block)
+	parsed, err := extractInscriptionOccurrencesContext(ctx, block)
 	if err != nil {
 		return false
 	}

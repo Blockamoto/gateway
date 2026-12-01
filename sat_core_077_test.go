@@ -104,7 +104,13 @@ func Test077SatCoreSameBlockHistoryBurnedAndInscriptionPaging(t *testing.T) {
 	two := utxoFixtureSpend(92003, []inputView{{N: 0, PrevTxID: one.TxID, Witness: ordWitness050(append(append([]byte{}, plain...), unbound...))}}, 5)
 	b2 := utxoFixtureBlock(2, b1.Hash, utxoFixtureCoinbase(92004, subsidyAtHeight(2)+3), one, two)
 	for _, b := range []blockView{b0, b1, b2} {
-		if err = s.appendBlock(b, 0, "pruned"); err != nil {
+		// These synthetic identifiers isolate FIFO/history and paging. Their
+		// complete inventory is explicit; they do not represent owned raw bytes.
+		inventory, e := extractInscriptionOccurrences(b)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if err = s.appendPreparedBlock(b, 0, "pruned", &inventory); err != nil {
 			t.Fatal(b.Height, err)
 		}
 	}

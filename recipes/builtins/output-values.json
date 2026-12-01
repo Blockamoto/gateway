@@ -1,5 +1,4 @@
-{
-  "format": "gateway-recipe",
+{"gateway":{"recipe":{
   "version": 1,
   "id": "output-values",
   "name": "Retained output values",
@@ -80,4 +79,4 @@
       }
     ]
   }
-}
+}}}

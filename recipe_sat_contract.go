@@ -43,7 +43,7 @@ func compileSatRecipe(d recipeDefinition) (*recipeProgram, error) {
 	if tables["outputs"] != "outpoint" {
 		return nil, fmt.Errorf("FIFO state requires outputs/outpoint")
 	}
-	program, err := parseOrderedRecipeProgram(d.Ordered, true)
+	program, err := parseOrderedRecipeProgram(d.Ordered, true, d.ExecutionProfile)
 	if err != nil {
 		return nil, err
 	}

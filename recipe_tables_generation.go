@@ -366,6 +366,9 @@ func (g *recipeTablesGeneration) applyFromToken(ctx context.Context, b blockView
 		if g.program.definition.Source == "bitcoin.reveal" {
 			return recipeRevealTablesWalk(ctx, b, sink)
 		}
+		if g.program.definition.Source == recipeBitcoinEventsSource {
+			return recipeBitcoinEventsFromBlock(ctx, b, sink)
+		}
 		return recipeTablesWalk(ctx, b, sink)
 	}, nil); err != nil {
 		return err

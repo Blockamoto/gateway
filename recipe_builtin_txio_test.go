@@ -112,7 +112,7 @@ func TestRecipeTXIOInputsPublicVerifiedReferenceRange(t *testing.T) {
 	d := p.definition
 	d.ID = "my-spending-inputs"
 	d.Name = "My spending input outpoints"
-	encoded, _ := json.Marshal(d)
+	encoded, _ := recipeMarshalDocument(d)
 	v := registryView(t, indexInterfaceCall(indexInterfaceHandler(a), "POST", "/api/v1/index/recipes", registryPayload(string(encoded), "")))
 	height := block.Height
 	req := indexRunRequest{In: &height, Out: &height, Consumers: []indexRunSelection{{Index: v.Recipe.ID, Armed: true}}}

@@ -1,5 +1,4 @@
-{
-  "format": "gateway-recipe",
+{"gateway":{"recipe":{
   "version": 1,
   "id": "my-parent-mentions",
   "name": "Declared parent mentions",
@@ -20,4 +19,4 @@
       ]}
     ]}]
   }
-}
+}}}

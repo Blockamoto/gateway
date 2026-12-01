@@ -1,6 +1,8 @@
 'use strict';
 (() => {
  const boot=JSON.parse(document.getElementById('gateway-bootstrap').textContent),$=id=>document.getElementById(id);let root=$('content'),dismissArrival=()=>{};
+ const panelParams=new URLSearchParams(location.search),panelName=panelParams.get('workspace-panel'),panelEmbedded=parent!==window&&['peers','settings'].includes(panelName)&&panelParams.get('resolve')===panelName+'.gateway';let panelVisible=true,panelRevision=Number(panelParams.get('panelRevision'))||0,panelSection=panelParams.get('panelSection');if(panelEmbedded)document.body.classList.add('workspace-service-document');
+ const serviceMessage=value=>parent.postMessage({...value,revision:panelRevision},location.origin);
  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const num=v=>typeof v==='number'?v.toLocaleString('en-GB'):String(v??'unknown');
  const short=v=>v&&v.length>23?v.slice(0,12)+'…'+v.slice(-9):String(v??'');
@@ -18,6 +20,34 @@
  }
  applyDevMode();
  let current='.gateway',sequence=0,lastResource=null,settings=null,activityTimer=null,txContext=null,addressView=null,satView=null,workspaceFrame=null,addressEdited=false,addressEditRevision=0,workspaceNavigationId=0,workspaceEchoAllowed=false;
+ // The shell owns resource addresses. Help articles and other child frames
+ // have their own histories and must not consume a timeline Back or Forward.
+ const navigation=window.navigation;
+ function resourceEntry(direction){
+  if(!navigation?.currentEntry)return null;
+  const entries=navigation.entries(),index=navigation.currentEntry.index;
+  const address=entry=>{
+   if(!entry?.url||!entry.sameDocument)return null;
+   const url=new URL(entry.url);
+   return url.origin===location.origin&&url.pathname===location.pathname?(url.searchParams.get('resolve')||'.gateway'):null;
+  };
+  const currentAddress=address(entries[index]);
+  if(currentAddress===null)return null;
+  for(let i=index+direction;i>=0&&i<entries.length;i+=direction){
+   const candidate=address(entries[i]);
+   if(candidate===null)break;
+   if(candidate!==currentAddress)return entries[i];
+  }
+  return null;
+ }
+ window.GatewayResourceHistory={
+  state:()=>({back:!!resourceEntry(-1),forward:!!resourceEntry(1)}),
+  go(direction){
+   const entry=direction==='back'?resourceEntry(-1):direction==='forward'?resourceEntry(1):null;
+   if(entry)actionError(navigation.traverseTo(entry.key).finished);
+  }
+ };
+ navigation?.addEventListener('currententrychange',()=>window.dispatchEvent(new Event('gateway:resource-history')));
  $('address').addEventListener('input',()=>{addressEdited=true;addressEditRevision++;});
  $('version').textContent='v'+boot.version+' · early access';$('footer-status').textContent='Gateway '+boot.version+' · early access';
  const featureLocked=id=>id==='satline'||boot.release_availability?.[id]!==true; const lockMessage='Available in a later stage. Headers, Bitcoin Blocks, transactions and inscriptions are available now; Gateway peer lookup remains locked.'; const lockedAction=label=>`<button type="button" data-release-locked aria-disabled="true" title="${lockMessage}">🔒 ${esc(label)}</button>`; function showLockedFeature(name){const message=name==='Satline'?'Satline is deferred in v0.7.7 while trace progress and cancellation are improved. Saved trace evidence is retained. Sat locations, ranges and address views remain available.':lockMessage;root.innerHTML=heading('AVAILABLE LATER','🔒 '+name,message)+`<section class="panel"><p>Saved data is retained. This feature cannot be started from this build.</p>${btn('bitcoin.gateway','Explore Bitcoin blocks','primary')}${btn('indexes.gateway','View indexes')}</section>`;} document.addEventListener('click',e=>{if(e.target.closest('[data-release-locked]')){e.preventDefault();e.stopImmediatePropagation();notice(lockMessage);}},true); const badge=(s,warn=false)=>`<span class="badge ${warn?'warn':''}">${esc(String(s||'unknown').replaceAll('_',' '))}</span>`;
@@ -33,9 +63,9 @@
  window.GatewayUpdates.start({api,currentVersion:boot.version});
  function actionError(p){Promise.resolve(p).catch(e=>notice(e.message,true));}
  function activateNav(module){document.body.classList.toggle('indexes-workspace',module==='indexes');document.querySelectorAll('.nav-item').forEach(b=>{const route=b.dataset.route||'';const key=route==='.gateway'?'home':route.split('.')[0];const active=key===module;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});root.classList.remove('embed-host');}
- async function navigate(address,history=true,inputRevision=null){
+ async function navigate(address,history=true,inputRevision=null,serviceSection=null){
   dismissArrival();
-  address=String(address||'.gateway').trim();const ticket=++sequence;workspaceEchoAllowed=false;
+  address=String(address||'.gateway').trim();if(panelEmbedded&&history){if(panelVisible)serviceMessage({type:'gateway:workspace-service-navigate',address});return;}const ticket=++sequence;workspaceEchoAllowed=false;
   if(!['bitcoin','tip','latest'].includes(address)&&window.GatewaySatView.nameNumber(address)!==null)address+='.sat';
   if(/^[0-9]+$/.test(address)&&address.length!==64&&!((address.length===66||address.length===130)&&window.GatewayAddressView.destination(address).isPublicKey)){
    const number=Number(address);if(!Number.isSafeInteger(number)){workspaceEchoAllowed=true;throw Error('Enter a whole number within the supported exact range.');}
@@ -49,12 +79,12 @@
   const exceptions=['settings.gateway','peers.gateway'];
   addressView?.teardown();addressView=null;satView?.teardown();satView=null;current=address;workspaceNavigationId=ticket;workspaceEchoAllowed=true;addressEdited=false;$('address').value=address;notice('');if($('workspace-location-hint'))$('workspace-location-hint').hidden=true;window.GatewayUpdates.unmount();if(activityTimer){clearTimeout(activityTimer);activityTimer=null;}
   if(history){window.history.pushState({address},'',location.pathname+'?resolve='+encodeURIComponent(address));}
-  if(exceptions.includes(address)){
+  if(panelEmbedded&&exceptions.includes(address)){
    setWorkspacePanelMode(null);const existing=$('indexes-module');if(existing){workspaceFrame=existing;existing.contentWindow.postMessage({type:'gateway:workspace-visibility',visible:false},location.origin);existing.hidden=true;existing.style.display='none';}let exception=$('workspace-exception');if(!exception){exception=document.createElement('section');exception.id='workspace-exception';$('content').append(exception);}root=exception;root.tabIndex=-1;
    activateNav(address==='settings.gateway'?'settings':'peers');root.focus({preventScroll:true});return address==='settings.gateway'?showSettings():showPeers();
   }
   if(address==='satline.gateway'&&featureLocked('satline'))address='satline.gateway';
-  showIndexWorkspace(address,false,{navigationId:ticket,historyMode:'replace',focus:history});
+  showIndexWorkspace(address,false,{navigationId:ticket,historyMode:'replace',focus:history,serviceSection});
  }
  async function showHome(){const ticket=sequence;return window.GatewayWorkspace.home({root,api,esc,num,btn,heading,badge,notice,toast,isCurrent:()=>ticket===sequence,schedule:fn=>{if(activityTimer)clearTimeout(activityTimer);activityTimer=setTimeout(fn,8000)}});}
  function showBitcoinHome(){root.innerHTML=heading('BITCOIN ON DEMAND','Read the chain.','Enter a block height, transaction ID, output, or exact satpoint. The same addresses work throughout Gateway.')+`<div class="grid two"><section class="panel"><div class="eyebrow">START SOMEWHERE</div><h2>The first block.</h2><p class="muted">A small, useful test of the whole route from your address to your Bitcoin data.</p>${btn('0.bitcoin','Open block 0','primary')}</section><section class="panel"><div class="eyebrow">PRECISE ADDRESSES</div>${kv([['Block','840000.bitcoin'],['Transaction','123.840000.bitcoin'],['Output','2.123.840000.bitcoin'],['Input','i1.123.840000.bitcoin'],['Sat offset','500.2.123.840000.bitcoin'],['Raw outpoint','txid:vout'],['Raw satpoint','txid:vout:offset']])}</section></div>`;}
@@ -78,14 +108,14 @@
  function showIndexWorkspace(focus='',viewer=false,options={}){
   root=$('content');$('workspace-exception')?.remove();activateNav('indexes');root.classList.add('embed-host');const address=focus||(viewer?'ord.gateway':'.gateway');
   if(workspaceFrame){workspaceFrame.hidden=false;workspaceFrame.style.display='';if(workspaceFrame.parentElement!==root)root.append(workspaceFrame);workspaceFrame.contentWindow.postMessage({type:'gateway:workspace-visibility',visible:true},location.origin);workspaceFrame.contentWindow.postMessage({type:'gateway:workspace-address',address,...options},location.origin);return;}
-  const frame=document.createElement('iframe');frame.id='indexes-module';frame.className='module-frame indexes-frame';frame.title='Gateway timeline workspace';frame.allow='fullscreen';frame.setAttribute('allowfullscreen','');const params=new URLSearchParams({embedded:'1',focus:address,navigationId:String(options.navigationId||sequence)});if(options.focus)params.set('focusPanel','1');frame.src='/indexes?'+params;workspaceFrame=frame;root.replaceChildren(frame);
+  const frame=document.createElement('iframe');frame.id='indexes-module';frame.className='module-frame indexes-frame';frame.title='Gateway timeline workspace';frame.allow='fullscreen';frame.setAttribute('allowfullscreen','');const params=new URLSearchParams({embedded:'1',focus:address,navigationId:String(options.navigationId||sequence)});if(options.focus)params.set('focusPanel','1');if(options.serviceSection)params.set('serviceSection',options.serviceSection);frame.src='/indexes?'+params;workspaceFrame=frame;root.replaceChildren(frame);
  }
  async function showAddressBuild(id,rebuildSnapshot=null){
   await navigate('indexes.gateway');const frame=$('indexes-module');const send=()=>frame.contentWindow.postMessage({type:'gateway:workspace-select-index',index:id,...(id==='address-state'&&rebuildSnapshot?{rebuild_snapshot:rebuildSnapshot}:{})},location.origin);frame.addEventListener('load',send,{once:true});send();
  }
  function showOrdHome(){if(featureLocked('inscriptions'))return showLockedFeature('Inscriptions');showIndexWorkspace('',true);}
  function renderOrd(rec){if(featureLocked('inscriptions'))return showLockedFeature('Inscriptions');showIndexWorkspace(rec.reveal_coordinate||rec.id);}
- async function showPeers(){const ticket=sequence;return window.GatewayWorkspace.connections({root,api,esc,num,btn,heading,badge,notice,toast,isCurrent:()=>ticket===sequence,schedule:fn=>{if(activityTimer)clearTimeout(activityTimer);activityTimer=setTimeout(fn,8000)}});}
+ async function showPeers(){const ticket=sequence;return window.GatewayWorkspace.connections({root,api,esc,num,btn,heading,badge,notice,toast,isCurrent:()=>ticket===sequence&&panelVisible,schedule:fn=>{if(activityTimer)clearTimeout(activityTimer);if(panelVisible)activityTimer=setTimeout(fn,8000)}});}
  async function showIndexActivity(){const ticket=sequence;root.innerHTML=heading('WORKSPACE / JOBS','Your Bitcoin block work.','Review saved block coverage and queued builds.')+'<div id="index-job-summary"></div><section class="panel mt"><h2>Satline journeys deferred</h2><p>Satline is deferred in v0.7.7 while trace progress and cancellation are improved. Saved trace evidence is retained.</p></section>';const load=async()=>{try{const ix=await api('/api/v1/index/progress');if(ticket!==sequence)return;$('index-job-summary').innerHTML=window.GatewayWorkspace.jobCard(window.GatewayWorkspace.visibleIndexStatus(ix).job||{});}catch(e){if(ticket===sequence)notice(e.message,true)}finally{if(ticket===sequence)activityTimer=setTimeout(load,5000)}};await load();}
  async function showBlockStorage(){const ticket=sequence;root.innerHTML=heading('YOUR NODE / STORAGE','Keep only what you need.','Blocks are fetched when you request them. Saved indexes and source blocks have separate lifetimes.')+window.GatewayWorkspace.retentionCards()+'<div id="storage-body"><span class="loader"></span>Loading storage state…</div>';try{const p=await api('/api/v1/settings');if(ticket!==sequence)return;$('storage-body').innerHTML='<section class="panel mb"><h2>Bitcoin Core block files</h2><p>'+num(p.core_store?.indexed_blocks||0)+' block locations</p><p class="mono muted">'+esc(p.core_store?.blocks_dir||'Not configured')+'</p><p>Mounted block files remain available as a source for Blocks on Demand.</p></section><section class="panel"><h2>🔒 Graph and bulk migration</h2><p>'+lockMessage+'</p><p>Bulk migration depends on an additional index. Use mounted block files for this testing build.</p></section>';}catch(e){notice(e.message,true)}}
  async function showStorage(){if(featureLocked('txo-spender'))return showBlockStorage();root.innerHTML=heading('YOUR NODE / STORAGE','Keep only what you need.','Derived indexes, source blocks and external providers have different lifetimes.')+window.GatewayWorkspace.retentionCards()+'<div id="storage-body"><span class="loader"></span>Loading storage state…</div>';const ticket=sequence;try{const [p,m,g]=await Promise.all([api('/api/v1/settings'),api('/api/v1/migration'),api('/api/v1/graph/status')]);if(ticket!==sequence)return;settings=p.settings;const j=m.job||{};$('storage-body').innerHTML=`<div class="grid two mb"><section class="panel"><div class="eyebrow">CORE MOUNT</div><h3>${num(p.core_store?.indexed_blocks||0)} block locations</h3><p class="mono muted">${esc(p.core_store?.blocks_dir||'Not configured')}</p><p class="small muted">${p.core_store?.scan_running?'Inventory is being scanned.':p.core_store?.scan_complete?'Inventory scan complete.':'Inventory not ready.'}</p></section><section class="panel"><div class="eyebrow">PERMANENT ARCHIVE</div><p class="mono">${esc(m.archive_root)}</p><p class="small muted">Not affected by the sparse-cache size limit. Destination bytes are checked, synced, and read back before the ownership receipt commits.</p></section></div><details class="panel mb"><summary>Advanced: copy or move existing block files</summary><h2>Copy or move existing data</h2><form id="migration-form"><div class="form-grid"><div class="field"><label for="migration-mode">Workflow</label><select id="migration-mode"><option value="copy">Copy into Gateway; keep Core source</option><option value="move">Move and reclaim (safety-gated)</option></select></div><div class="field"><label for="migration-scope">Scope</label><select id="migration-scope"><option value="range">Selected canonical block range</option><option value="inventory">Complete mounted-file inventory</option></select></div>${field('migration-from','First block',0,'number')}${field('migration-to','Last block',p.core?.height||0,'number')}</div>${check('migration-reclaim','Reclaim verified source storage',true,'Selected by default inside Move and reclaim only. It is never triggered by installation or mounting.')}${field('migration-confirm','Move authorization','', 'text','For Move and reclaim, type MOVE VERIFIED DATA.')}<div class="hint"><strong>Automatic reclamation is locked in this alpha.</strong> Copy and resume work. The preflight refuses source deletion until Core compatibility, permanent ownership and a coordinated handoff are proven. Gateway does not edit Core’s private indexes or remove blk files.</div><div class="actions"><button class="primary" type="submit">Begin verified copy</button><button type="button" id="resume-migration">Resume saved migration</button><button type="button" id="pause-migration">Pause</button></div></form></details><section class="panel mb"><h2>Migration progress</h2>${kv([['State',j.state||'Not started'],['Committed blocks',num(j.copied||0)],['Bytes processed',bytes(j.bytes||0)],['Next position',j.next],['Last message',j.error||j.reclaim_reason||'No source changes.']])}<button id="refresh-storage">Refresh progress</button></section><section class="panel"><h2>Native graph</h2>${kv([['Enabled',g.native_enabled?'Yes':'No'],['Complete prefix',g.native_complete_through],['Core spender index',g.core_index_synced?'Synced':g.core_index_enabled?'Syncing':'Unavailable']])}<div class="actions"><button id="graph-build">Build native graph</button><button id="graph-stop">Pause graph build</button><a href="/legacy?settings=1">Advanced storage and sync controls ↗</a></div></section>`;
@@ -97,12 +127,12 @@
  const servingToggle=$('serve-data')?.closest('.index-switch')?.parentElement;
  if(servingToggle)servingToggle.insertAdjacentHTML('afterend',window.GatewayWorkspace.servingStatus(p.bitcoin_p2p));
  $('settings-body').insertAdjacentHTML('beforeend','<section id="updates-settings" data-settings-section="updates" class="panel mt"></section>');
- for(const [id,feature]of [['graph-enabled','txo-spender'],['ord-enabled','inscriptions'],['ord-url','inscriptions'],['manual-peer','gateway-peerhood']]){const input=$(id);if(input&&featureLocked(feature)){input.disabled=true;if(input.type==='checkbox')input.checked=false;const group=input.closest('label')||input.closest('.field');if(group){group.title=lockMessage;group.insertAdjacentHTML('beforeend','<small class="block muted">🔒 '+lockMessage+'</small>');}}}window.GatewayWorkspace.organizeSettings(root);window.GatewayUpdates.mount($('updates-settings'));
+ for(const [id,feature]of [['graph-enabled','txo-spender'],['ord-enabled','inscriptions'],['ord-url','inscriptions'],['manual-peer','gateway-peerhood']]){const input=$(id);if(input&&featureLocked(feature)){input.disabled=true;if(input.type==='checkbox')input.checked=false;const group=input.closest('label')||input.closest('.field');if(group){group.title=lockMessage;group.insertAdjacentHTML('beforeend','<small class="block muted">🔒 '+lockMessage+'</small>');}}}window.GatewayWorkspace.organizeSettings(root);window.GatewayUpdates.mount($('updates-settings'));if(panelEmbedded&&panelSection==='updates')document.querySelector('.settings-sections [data-settings-section="updates"]')?.click();
 $('rpc-mode').value=settings.rpc_auth_mode||'auto';$('settings-form').onsubmit=async e=>{e.preventDefault();const s={...settings,core_disabled:$('core-disabled').checked,core_mount_disabled:$('mount-disabled').checked,network_disabled:$('network-disabled').checked,bitcoin_peers:$('bitcoin-peers').value.split(',').map(x=>x.trim()).filter(Boolean),bitcoin_data_dir:$('core-dir').value,bitcoin_blocks_dir:$('blocks-dir').value,rpc_port:Number($('rpc-port').value),rpc_auth_mode:$('rpc-mode').value,rpc_user:$('rpc-user').value,rpc_password:$('rpc-password').value,maintain_header_mirror:$('mirror').checked,graph_index:$('graph-enabled').checked,ord_enabled:$('ord-enabled').checked,ord_url:$('ord-url').value,archive_dir:$('archive-dir').value,storage_cap_mb:Number($('cache-cap').value),manual_peer:$('manual-peer').value,privacy_mode:$('private-mode').checked,share_cache:$('share-cache').checked,serve_data:$('serve-data').checked,onboarded:true};delete s.satline_enabled;try{await api('/api/v1/settings',s);toast('Settings saved.');showSettings()}catch(e){notice(e.message,true)}};
  root.querySelectorAll('[data-system]').forEach(x=>x.onclick=()=>actionError(api('/api/v1/system/'+x.dataset.system,{enabled:x.dataset.enabled==='true'}).then(()=>showSettings())));
 
  }catch(e){notice(e.message,true)}}
- document.addEventListener('click',e=>{const route=e.target.closest('[data-route]');if(route){e.preventDefault();actionError(navigate(route.dataset.route));return}const copy=e.target.closest('[data-copy]');if(copy)navigator.clipboard.writeText(copy.dataset.copy).then(()=>toast('Copied.')).catch(()=>notice('Clipboard unavailable on this origin. Select the displayed identifier to copy.',true));});
+ document.addEventListener('click',e=>{const route=e.target.closest('[data-route]');if(route){e.preventDefault();actionError(navigate(route.dataset.route,true,null,route.hasAttribute('data-updates-open')?'updates':null));return}const copy=e.target.closest('[data-copy]');if(copy)navigator.clipboard.writeText(copy.dataset.copy).then(()=>toast('Copied.')).catch(()=>notice('Clipboard unavailable on this origin. Select the displayed identifier to copy.',true));});
  $('address-form').onsubmit=e=>{e.preventDefault();actionError(navigate($('address').value,true,addressEditRevision))};$('back').onclick=()=>history.back();$('copy-address').onclick=()=>navigator.clipboard.writeText(current).then(()=>toast('Resource address copied.')).catch(()=>notice('Select the address to copy it.',true));window.onpopstate=e=>actionError(navigate(e.state?.address||new URLSearchParams(location.search).get('resolve')||'.gateway',false));
  const locationHint=$('workspace-location-hint');let missingLocationAddress='',missingLocationNavigationId=null;
  $('workspace-hint-close')?.addEventListener('click',()=>{locationHint.hidden=true;$('address').focus();});
@@ -118,6 +148,7 @@ $('rpc-mode').value=settings.rpc_auth_mode||'auto';$('settings-form').onsubmit=a
  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!statusPopover?.hidden){e.preventDefault();closeStatus(true);}});
  window.addEventListener('message',e=>{
   if(e.origin!==location.origin)return;
+  if(panelEmbedded&&e.source===parent&&e.data?.type==='gateway:workspace-service-state'){panelVisible=e.data.visible===true;document.body.dataset.panelVisible=String(panelVisible);panelRevision=e.data.revision;panelSection=e.data.section||null;if(!panelVisible){if(activityTimer)clearTimeout(activityTimer);activityTimer=null;}else{if(panelName==='peers')actionError(showPeers());if(panelName==='settings'&&panelSection==='updates')document.querySelector('.settings-sections [data-settings-section="updates"]')?.click();}return;}
   if(e.data?.type==='gateway:workspace-panel-mode'){const frame=$('indexes-module');if(frame&&e.source===frame.contentWindow&&(!e.data.panel||!frame.hidden&&frame.style.display!=='none')){setWorkspacePanelMode(e.data.panel);frame.contentWindow.postMessage({type:'gateway:workspace-panel-host-state',panel:e.data.panel},location.origin);}return;}
   if(e.data?.type==='gateway:workspace-location-needed'){
    const frame=$('indexes-module'),address=e.data.address;if(!frame||frame.hidden||frame.style.display==='none'||e.source!==frame.contentWindow||!workspaceEchoAllowed||addressEdited||!Number.isSafeInteger(e.data.navigationId)||e.data.navigationId!==workspaceNavigationId||typeof address!=='string'||! /^[0-9a-f]{64}i[0-9]+(?:\.ord)?$/i.test(address))return;
@@ -164,7 +195,8 @@ $('rpc-mode').value=settings.rpc_auth_mode||'auto';$('settings-form').onsubmit=a
    paint=requestAnimationFrame(()=>{try{if(!visible()||obstructed())return dismiss();const rect=$('content').getBoundingClientRect();if(rect.width<100||rect.height<100)return dismiss();Object.assign(node.style,{left:(rect.left+8)+'px',top:(rect.top+6)+'px',width:Math.max(0,rect.width-16)+'px',height:Math.max(0,Math.min(rect.height,innerHeight-rect.top)-12)+'px'});node.hidden=false;node.dataset.active='true';clearTimeout(timer);timer=setTimeout(dismiss,1100);}catch{dismiss();}});
   }catch{dismiss();}
  }
- if(boot.activation)api('/api/v1/activation',{id:boot.activation,stage:'ready',error:''}).catch(()=>{});
+ if(panelEmbedded)document.addEventListener('keydown',event=>{if(event.defaultPrevented||event.isComposing||event.repeat||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey||event.target?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"])')||document.querySelector('dialog[open],[aria-modal="true"]'))return;if(event.code==='Backquote'||event.key==='Escape'){event.preventDefault();serviceMessage({type:'gateway:workspace-service-shortcut',code:event.code,key:event.key});}});
+ if(boot.activation&&!panelEmbedded)api('/api/v1/activation',{id:boot.activation,stage:'ready',error:''}).catch(()=>{});
  actionError(navigate(boot.address,false));
  showArrival();
 })();

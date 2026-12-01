@@ -34,7 +34,7 @@ func TestRecipeTablePointRejectsUnknownContractsAndUnavailableBytes(t *testing.T
 		t.Fatal("missing body became complete context", err)
 	}
 	for _, mutate := range []func(*recipeDefinition){func(d *recipeDefinition) { d.Lookups[0].Revision = testID(669621) }, func(d *recipeDefinition) { d.Lookups[0].Name = "counts" }, func(d *recipeDefinition) { d.Lookups[0].Provider = "unknown" }, func(d *recipeDefinition) { d.Lookups[0].Key = "txid" }} {
-		raw, _ := json.Marshal(p.definition)
+		raw, _ := recipeMarshalDocument(p.definition)
 		d, err := parseRecipe(raw)
 		if err != nil {
 			t.Fatal(err)

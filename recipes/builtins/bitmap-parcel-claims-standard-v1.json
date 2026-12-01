@@ -1,5 +1,4 @@
-{
-  "format": "gateway-recipe",
+{"gateway":{"recipe":{
   "version": 1,
   "id": "bitmap-parcel-claims-standard-v1",
   "name": "Bitmap Parcel Standard V1 candidate grammar",
@@ -778,4 +777,4 @@
       }
     ]
   }
-}
+}}}

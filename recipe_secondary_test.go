@@ -12,7 +12,7 @@ import (
 
 func secondaryFixture(t *testing.T) (*recipeStore, *recipeProgram, map[int64]string, recipeSecondaryGuard) {
 	t.Helper()
-	raw := `{"format":"gateway-recipe","version":1,"id":"generic-secondary","name":"Secondary test","source":"bitcoin.reveal","origin":0,"history":"sparse","tables":[{"name":"items","key":"ref"}],"steps":[{"op":"write","table":"items","row":{"ref":{"field":["ref"]},"group":{"literal":"duplicate"}}}]}`
+	raw := `{"gateway":{"recipe":{"version":1,"id":"generic-secondary","name":"Secondary test","source":"bitcoin.reveal","origin":0,"history":"sparse","tables":[{"name":"items","key":"ref"}],"steps":[{"op":"write","table":"items","row":{"ref":{"field":["ref"]},"group":{"literal":"duplicate"}}}]}}}`
 	d, e := parseRecipe([]byte(raw))
 	if e != nil {
 		t.Fatal(e)

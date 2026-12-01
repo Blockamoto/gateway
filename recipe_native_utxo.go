@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	_ "embed"
-	"encoding/json"
 	"fmt"
 	"sync"
 )
@@ -15,10 +14,7 @@ import (
 var builtinUTXODefinitionJSON []byte
 
 var builtinUTXOProgramJSON = func() []byte {
-	var d struct {
-		Ordered json.RawMessage `json:"ordered"`
-	}
-	_ = json.Unmarshal(builtinUTXODefinitionJSON, &d)
+	d, _ := parseRecipe(builtinUTXODefinitionJSON)
 	return d.Ordered
 }()
 

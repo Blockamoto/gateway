@@ -73,6 +73,15 @@ func olderExplorerFixture064(t *testing.T, id string, count int) (*app, *indexSt
 				ids[i] = tx.TxID
 			}
 			err = s.commitPreparedIndexBatch(indexBatch{PreviousBlockHash: b.PreviousBlockHash, Bitcoin: &bitcoinIndexBlock{VerifierVersion: blockVerifierVersion, TxIDs: ids, Transactions: b.Transactions}}, b.Height, b.Hash, 0, "ephemeral")
+		} else if id == "inscriptions" {
+			// Saved-inventory lookup/repair tests deliberately use decoded-only
+			// synthetic blocks. Supply their frozen inventory explicitly rather
+			// than admitting them through the current owned-raw producer.
+			inventory, e := extractInscriptionOccurrences(b)
+			if e != nil {
+				t.Fatal(h, e)
+			}
+			err = s.appendPreparedBlock(b, start, "ephemeral", &inventory)
 		} else {
 			err = s.appendBlock(b, start, "ephemeral")
 		}

@@ -65,6 +65,10 @@ def main():
         shutil.copy2(ROOT / 'docs' / name, out / name)
     recipe_names = []
     for path in sorted((ROOT / 'recipes').rglob('*.json')):
+        # Private policy candidates deliberately lack public source admission.
+        # Keep them in the development tree, out of the runnable examples.
+        if path.relative_to(ROOT / 'recipes').parts[0] == 'candidates':
+            continue
         name = path.relative_to(ROOT).as_posix()
         (out / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, out / name)

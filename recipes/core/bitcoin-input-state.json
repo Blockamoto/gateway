@@ -1,0 +1,263 @@
+{"gateway":{"recipe":{
+  "version": 1,
+  "id": "bitcoin-input-state",
+  "name": "bitcoin-input-state",
+  "source": "bitcoin.events",
+  "origin": 0,
+  "history": "ordered",
+  "storage": "tables.cow.v1",
+  "dependencies": [],
+  "tables": [
+    {
+      "name": "counts",
+      "key": "name"
+    }
+  ],
+  "ordered": {
+    "steps": [
+      {
+        "op": "for_events",
+        "body": [
+          {
+            "op": "if",
+            "expr": {
+              "call": "eq",
+              "args": [
+                {
+                  "field": "kind"
+                },
+                {
+                  "literal": {
+                    "kind": "text",
+                    "text": "input"
+                  }
+                }
+              ]
+            },
+            "body": [
+              {
+                "op": "read",
+                "table": "counts",
+                "name": "prior",
+                "key": {
+                  "literal": {
+                    "kind": "text",
+                    "text": "inputs"
+                  }
+                }
+              },
+              {
+                "op": "let",
+                "name": "total",
+                "expr": {
+                  "literal": {
+                    "kind": "uint",
+                    "uint": "0"
+                  }
+                }
+              },
+              {
+                "op": "if",
+                "expr": {
+                  "call": "present",
+                  "args": [
+                    {
+                      "var": "prior"
+                    }
+                  ]
+                },
+                "body": [
+                  {
+                    "op": "let",
+                    "name": "total",
+                    "expr": {
+                      "var": "prior"
+                    }
+                  }
+                ]
+              },
+              {
+                "op": "put",
+                "table": "counts",
+                "key": {
+                  "literal": {
+                    "kind": "text",
+                    "text": "inputs"
+                  }
+                },
+                "expr": {
+                  "call": "add_uint",
+                  "args": [
+                    {
+                      "var": "total"
+                    },
+                    {
+                      "literal": {
+                        "kind": "uint",
+                        "uint": "1"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "op": "read",
+                "table": "counts",
+                "name": "prior",
+                "key": {
+                  "literal": {
+                    "kind": "text",
+                    "text": "witness_items"
+                  }
+                }
+              },
+              {
+                "op": "let",
+                "name": "total",
+                "expr": {
+                  "literal": {
+                    "kind": "uint",
+                    "uint": "0"
+                  }
+                }
+              },
+              {
+                "op": "if",
+                "expr": {
+                  "call": "present",
+                  "args": [
+                    {
+                      "var": "prior"
+                    }
+                  ]
+                },
+                "body": [
+                  {
+                    "op": "let",
+                    "name": "total",
+                    "expr": {
+                      "var": "prior"
+                    }
+                  }
+                ]
+              },
+              {
+                "op": "put",
+                "table": "counts",
+                "key": {
+                  "literal": {
+                    "kind": "text",
+                    "text": "witness_items"
+                  }
+                },
+                "expr": {
+                  "call": "add_uint",
+                  "args": [
+                    {
+                      "var": "total"
+                    },
+                    {
+                      "call": "list_length",
+                      "args": [
+                        {
+                          "field": "witness"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "op": "for_each",
+                "name": "entry",
+                "expr": {
+                  "field": "witness"
+                },
+                "body": [
+                  {
+                    "op": "read",
+                    "table": "counts",
+                    "name": "prior",
+                    "key": {
+                      "literal": {
+                        "kind": "text",
+                        "text": "witness_bytes"
+                      }
+                    }
+                  },
+                  {
+                    "op": "let",
+                    "name": "total",
+                    "expr": {
+                      "literal": {
+                        "kind": "uint",
+                        "uint": "0"
+                      }
+                    }
+                  },
+                  {
+                    "op": "if",
+                    "expr": {
+                      "call": "present",
+                      "args": [
+                        {
+                          "var": "prior"
+                        }
+                      ]
+                    },
+                    "body": [
+                      {
+                        "op": "let",
+                        "name": "total",
+                        "expr": {
+                          "var": "prior"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "op": "put",
+                    "table": "counts",
+                    "key": {
+                      "literal": {
+                        "kind": "text",
+                        "text": "witness_bytes"
+                      }
+                    },
+                    "expr": {
+                      "call": "add_uint",
+                      "args": [
+                        {
+                          "var": "total"
+                        },
+                        {
+                          "call": "bytes_length",
+                          "args": [
+                            {
+                              "call": "get",
+                              "args": [
+                                {
+                                  "var": "entry"
+                                },
+                                {
+                                  "literal": {
+                                    "kind": "text",
+                                    "text": "value"
+                                  }
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}}}

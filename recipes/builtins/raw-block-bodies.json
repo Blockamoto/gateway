@@ -1,5 +1,4 @@
-{
-  "format": "gateway-recipe",
+{"gateway":{"recipe":{
   "version": 1,
   "id": "raw-block-bodies",
   "name": "Verified Raw bodies by block hash",
@@ -61,4 +60,4 @@
       }
     ]
   }
-}
+}}}

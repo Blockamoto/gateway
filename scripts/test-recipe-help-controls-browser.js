@@ -1,0 +1,50 @@
+'use strict';
+// GET-only integration: contextual links, tool controls and reading state.
+// The raw draft edit is browser-local. No validation/save/test/index POST occurs.
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+const root=path.resolve(__dirname,'..'),args={};for(let i=2;i<process.argv.length;i+=2)args[process.argv[i].replace(/^--/,'')]=process.argv[i+1];assert(args.profile&&args.out);
+const runtime=JSON.parse(fs.readFileSync(path.resolve(args.profile,'runtime.json'),'utf8').replace(/^\uFEFF/,'')),origin=new URL(runtime.url).origin,out=path.resolve(args.out);assert.equal(new URL(origin).hostname,'127.0.0.1');fs.mkdirSync(out,{recursive:true});
+const pw=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright'));
+const result={passed:false,compiled:!args.source,read_only:true,checks:[],requests:[],blocked:[],errors:[],dialogs:[],screens:[]};
+const reads=new Set(['/','/indexes','/favicon.ico','/api/v1/index/status','/api/v1/index/progress','/api/v1/index/run','/api/v1/index/recipes','/api/v1/index/recipes/catalogue','/api/v1/index/recipes/help-reference','/api/v1/index/layout','/api/v1/index/layout/hierarchy','/api/v1/status','/api/v1/network','/api/v1/peers','/api/v1/setup','/api/v1/settings','/api/v1/appearance','/api/v1/updates/status']);
+(async()=>{const browser=await pw.chromium.launch({headless:true,executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'});let page;
+ try{
+  for(const mode of [{name:'desktop',width:1600,height:1000,touch:false},{name:'touch',width:390,height:844,touch:true}]){
+   const context=await browser.newContext({viewport:{width:mode.width,height:mode.height},hasTouch:mode.touch,isMobile:mode.touch,serviceWorkers:'block',reducedMotion:'reduce',extraHTTPHeaders:{'X-Gateway-Token':runtime.token}});
+   const api=async endpoint=>{const response=await context.request.get(origin+endpoint);assert(response.ok());return response.json();},observe=async()=>({run:await api('/api/v1/index/run'),network:await api('/api/v1/network'),recipes:await api('/api/v1/index/recipes')});
+   const before=await observe();await context.route('**/*',async route=>{
+    const request=route.request(),url=new URL(request.url()),entry={method:request.method(),path:url.pathname};result.requests.push(entry);
+    if(url.origin!==origin||request.method()!=='GET'||!(reads.has(url.pathname)||url.pathname.startsWith('/shell/'))){result.blocked.push(entry);return route.abort();}
+    const name=url.pathname.startsWith('/shell/')?url.pathname.slice(7):'';
+    if(args.source&&/^[a-z0-9-]+\.(?:js|html|css)$/.test(name))return route.fulfill({status:200,contentType:name.endsWith('.js')?'application/javascript':name.endsWith('.html')?'text/html':'text/css',body:fs.readFileSync(path.join(root,'ui/shell',name))});
+    if(args.source&&url.pathname==='/indexes'){const response=await route.fetch(),existing=await response.text(),nonce=existing.match(/nonce="([^"]+)"/)[1],boot=existing.match(/<script[^>]+id="index-bootstrap"[^>]*>([^<]+)<\/script>/)?.[1]||'{}';return route.fulfill({response,body:fs.readFileSync(path.join(root,'ui/shell/indexes.html'),'utf8').replaceAll('__INDEX_NONCE__',nonce).replace('__INDEX_BOOTSTRAP__',boot)});}
+    return route.continue();
+   });
+   page=await context.newPage();page.setDefaultTimeout(20000);page.on('pageerror',e=>result.errors.push(e.message));page.on('dialog',async d=>{result.dialogs.push(d.message());await d.dismiss();});
+   const activate=async locator=>mode.touch?locator.tap():locator.click();
+   await page.goto(origin+'/?resolve=indexes.gateway',{waitUntil:'domcontentloaded'});const frame=page.frameLocator('#indexes-module');await activate(frame.locator('#timeline-recipe-tab'));
+   const help=frame.frameLocator('#recipe-help-frame'),raw=frame.locator('[data-recipe=raw]'),editor=frame.locator('#recipe-editor'),tools=frame.locator('#recipe-tools'),tab=name=>activate(frame.locator('#recipe-tool-tab-'+name));
+   await help.locator('#help-load-status').filter({hasText:'searchable entries'}).waitFor();await help.locator('#help-article[data-help-entry="nav:home"]').waitFor();
+   await tab('json');const original=await raw.inputValue(),dirty=original.replace(/"name"\s*:\s*"[^"]*"/,'"name": "R25 contextual help draft"');assert.notEqual(dirty,original);await raw.fill(dirty);await editor.evaluate(node=>{window.r25HelpEditor=node;window.r25HelpCanvas=node.querySelector('.flow-canvas');});
+   const unchanged=async()=>{assert.equal(await raw.inputValue(),dirty);assert(await editor.evaluate(node=>node===window.r25HelpEditor&&node.querySelector('.flow-canvas')===window.r25HelpCanvas));};
+   await tab('help');await activate(help.locator('#help-home'));await activate(help.getByRole('button',{name:'Build a recipe with the Wizard',exact:true}));await frame.locator('#recipe-tool-panel-wizard').waitFor({state:'visible'});await unchanged();await tab('help');await help.locator('#help-article[data-help-entry="nav:home"]').waitFor();
+   for(const id of ['starter-state','starter-reveals','starter-headers','starter-blocks','starter-bodies']){
+    await tab('file');const starters=frame.locator('.recipe-other-starters');if(!await starters.evaluate(n=>n.open))await activate(starters.locator('>summary'));
+    const question=starters.locator('[data-recipe-help='+JSON.stringify(id)+']');assert.match(await question.getAttribute('href'),new RegExp('#'+id+'$'));assert(await question.getAttribute('aria-describedby'));
+    if(!mode.touch){await question.focus();assert(await frame.locator('#tip-'+id).isVisible());}
+    await activate(question);await help.locator('#help-article[data-help-entry='+JSON.stringify(id)+']').waitFor();await unchanged();
+   }
+   assert.equal(await help.locator('#help-close,#help-maximise').count(),0);assert(await frame.locator('.recipe-tool-heading #recipe-tools-close').isVisible());assert(await frame.locator('.recipe-tool-heading #recipe-tools-maximise').isVisible());
+   if(!mode.touch){await frame.locator('#workspace-viewport-divider').focus();await page.keyboard.press('ArrowLeft');await page.keyboard.press('ArrowLeft');}
+   const widthBefore=(await frame.locator('#recipe-help-frame').boundingBox()).width,savedWidth=await frame.locator('body').evaluate(()=>localStorage.getItem('gateway.workspace.viewport-ratios'));
+   await activate(frame.locator('#recipe-tools-maximise'));await frame.getByRole('button',{name:'Restore tools layout',exact:true}).waitFor();await activate(frame.locator('#recipe-tools-maximise'));await frame.getByRole('button',{name:'Maximise tools',exact:true}).waitFor();assert(Math.abs((await frame.locator('#recipe-help-frame').boundingBox()).width-widthBefore)<2);
+   await help.locator('#help-search').fill('content_type');const scroll=await help.locator('.help-reading').evaluate(n=>{n.scrollTop=100;return n.scrollTop;}),history=await help.locator('body').evaluate(()=>({hash:location.hash,length:history.length}));
+   await activate(frame.locator('#recipe-tools-close'));await frame.locator('#recipe-tools-expand').waitFor({state:'visible'});await unchanged();await activate(frame.locator('#recipe-tools-expand'));assert.equal(await help.locator('#help-search').inputValue(),'content_type');assert.equal(await help.locator('.help-reading').evaluate(n=>n.scrollTop),scroll);assert.deepEqual(await help.locator('body').evaluate(()=>({hash:location.hash,length:history.length})),history);
+   if(mode.touch)await activate(frame.locator('#recipe-tools-close'));await activate(frame.locator('#timeline-tracks-tab'));await activate(frame.locator('#timeline-recipe-tab'));if(mode.touch)await activate(frame.locator('#recipe-tools-expand'));assert.equal(await help.locator('#help-search').inputValue(),'content_type');assert(Math.abs((await frame.locator('#recipe-help-frame').boundingBox()).width-widthBefore)<2);assert.equal(await frame.locator('body').evaluate(()=>localStorage.getItem('gateway.workspace.viewport-ratios')),savedWidth);await unchanged();
+   const geometry=await help.locator('body').evaluate(()=>{const header=document.querySelector('.help-header').getBoundingClientRect(),crumb=document.getElementById('help-breadcrumbs').getBoundingClientRect();return {headerTop:header.top,crumbBottom:crumb.bottom,height:innerHeight,overflow:document.documentElement.scrollWidth>innerWidth+1};});assert(geometry.headerTop>=0&&Math.abs(geometry.crumbBottom-geometry.height)<1&&!geometry.overflow);
+   if(!mode.touch){const second=await context.newPage();await second.goto(origin+'/?resolve=indexes.gateway',{waitUntil:'domcontentloaded'});const other=second.frameLocator('#indexes-module');await other.locator('#timeline-recipe-tab').click();await other.frameLocator('#recipe-help-frame').locator('#help-load-status').filter({hasText:'searchable entries'}).waitFor();assert(Math.abs((await other.locator('#recipe-help-frame').boundingBox()).width-widthBefore)<2,'A new document restores the saved reader width.');await second.close();}
+   const screenshot=mode.name+'-help-controls.png';await page.screenshot({path:path.join(out,screenshot)});result.screens.push(screenshot);const after=await observe();assert.deepEqual(after.run,before.run);assert.deepEqual(after.recipes,before.recipes);assert.deepEqual(after.network.block_download,before.network.block_download);result.checks.push({mode:mode.name,starter_links:5,unchanged_draft:true,shared_toolbar:true,wizard_launch:true,width:widthBefore,savedWidth,run_unchanged:true,network_unchanged:true});await context.close();
+  }
+  assert.deepEqual(result.blocked,[]);assert.deepEqual(result.errors,[]);assert.deepEqual(result.dialogs,[]);result.passed=true;console.log(JSON.stringify({passed:true,compiled:result.compiled,checks:result.checks,out}));
+ }catch(error){result.error=error.stack;await page?.screenshot({path:path.join(out,'failure.png')}).catch(()=>{});throw error;}finally{await browser.close();fs.writeFileSync(path.join(out,'result.json'),JSON.stringify(result,null,2)+'\n');}
+})().catch(error=>{console.error(error);process.exitCode=1;});

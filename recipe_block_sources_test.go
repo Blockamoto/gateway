@@ -242,7 +242,7 @@ func TestRecipeWholeSourcesRegistryRemainsArmable(t *testing.T) {
 			t.Fatal(err)
 		}
 		d.ID = fmt.Sprintf("qa-source-%d", i)
-		draft, err := json.Marshal(d)
+		draft, err := recipeMarshalDocument(d)
 		if err != nil {
 			t.Fatal(err)
 		}

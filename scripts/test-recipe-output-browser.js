@@ -1,0 +1,120 @@
+'use strict';
+// Real, explicitly selected local review runtime. This journey only describes
+// and tests an in-memory draft. It captures every request from the browser.
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
+const args={};
+for(let i=2;i<process.argv.length;i+=2)args[process.argv[i].slice(2)]=process.argv[i+1];
+assert(args.profile&&args.out);
+const root=path.resolve(__dirname,'..'),profile=path.resolve(args.profile),out=path.resolve(args.out);
+fs.mkdirSync(out,{recursive:true});
+const runtime=JSON.parse(fs.readFileSync(path.join(profile,'runtime.json'),'utf8').replace(/^\uFEFF/,''));
+const origin=new URL(runtime.url).origin;
+assert.equal(new URL(origin).hostname,'127.0.0.1');
+const headers={'X-Gateway-Token':runtime.token};
+const playwright=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright'));
+const sha=text=>crypto.createHash('sha256').update(text).digest('hex');
+const result={passed:false,compiled:true,checks:[],requests:[],blocked:[],errors:[],replies:[],screens:[]};
+(async()=>{
+  const browser=await playwright.chromium.launch({headless:true,executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'});
+  const context=await browser.newContext({viewport:{width:1440,height:960},serviceWorkers:'block',reducedMotion:'reduce'});
+  const page=await context.newPage();
+  page.setDefaultTimeout(18000);
+  page.on('pageerror',error=>result.errors.push(error.message));
+  const preview='/api/v1/index/recipes/preview';
+  const get=async route=>{const response=await context.request.get(origin+route,{headers});assert(response.ok(),route);return response.json();};
+  const observe=async()=>({run:await get('/api/v1/index/run'),registry:await get('/api/v1/index/recipes'),download:(await get('/api/v1/network')).block_download||null});
+  const snap=async name=>{await page.screenshot({path:path.join(out,name+'.png')});result.screens.push(name+'.png');};
+  let releaseDelayed;
+  try{
+    result.before=await observe();
+    await context.route('**/*',route=>{
+      const req=route.request(),url=new URL(req.url()),entry={method:req.method(),path:url.pathname};
+      const local=url.origin===origin;
+      if(req.method()==='POST'&&url.pathname===preview)entry.action=req.postDataJSON().action;
+      result.requests.push(entry);
+      if(local&&(req.method()==='GET'||url.pathname===preview&&['test','describe'].includes(entry.action)))return route.continue();
+      result.blocked.push(entry);return route.abort();
+    });
+    await page.goto(origin+'/?resolve=indexes.gateway',{waitUntil:'domcontentloaded'});
+    const frame=page.frameLocator('#indexes-module');
+    await frame.locator('#timeline-recipe-tab').click();
+    const tab=name=>frame.locator('#recipe-tool-tab-'+name).click(),tool=frame.locator('#recipe-tool-panel-output');
+    const raw=frame.locator('[data-recipe=raw]'),run=tool.locator('#recipe-output-run'),input=tool.locator('#recipe-output-input');
+    const setText=async text=>{await tab('json');await raw.fill(text);await tab('output');};
+    const enabled=()=>run.evaluate(n=>new Promise((resolve,reject)=>{const started=Date.now();function poll(){if(!n.disabled)resolve();else if(Date.now()-started>8500)reject(Error('Output not ready: '+n.closest('[role=tabpanel]').innerText));else setTimeout(poll,20);}poll();}));
+    const shape=tool.locator('#recipe-output-shape');
+    const execute=async expected=>{
+      await enabled();
+      const response=page.waitForResponse(r=>r.url()===origin+preview&&r.request().method()==='POST'&&r.request().postDataJSON().action==='test');
+      await run.click();const reply=await (await response).json();
+      assert.equal(reply.status,expected,JSON.stringify(reply.diagnostics));
+      await tool.locator('#recipe-output-result[data-status="'+expected+'"]').waitFor({state:'attached'});
+      assert.equal(reply.json_sha256,sha(await raw.inputValue()));
+      result.replies.push({status:reply.status,source:reply.source,inputs:reply.inputs,stats:reply.stats,diagnostics:reply.diagnostics,sha:reply.json_sha256,rows:reply.rows.slice(0,1)});return reply;
+    };
+    let inventory=await get(preview);
+    assert(Array.isArray(inventory.available_inputs));
+    const block1=inventory.available_inputs.findIndex(item=>item.kind==='sample'&&item.height===1);
+    assert(block1>=0);
+    const manual=JSON.parse(fs.readFileSync(path.join(root,'recipes/tx-id-locator.json'),'utf8'));
+    manual.gateway.recipe.name='My transaction receipt';
+    manual.gateway.recipe.tables[0].name='receipts';
+    const write=manual.gateway.recipe.steps[0];write.table='receipts';write.row.where_seen=write.row.height;delete write.row.height;
+    const exact='{"annotation":9007199254740993999,  '+JSON.stringify(manual).slice(1)+'\n  ';
+    await setText(exact);await enabled();await input.selectOption(String(block1));
+    assert.match(await shape.innerText(),/receipts/);assert.match(await shape.innerText(),/where_seen/);
+    assert.equal(result.requests.filter(req=>req.action==='test').length,0,'Showing Output only describes the draft');
+    const computed=await execute('ok');assert.equal(computed.rows.length,1);
+    assert.equal(JSON.parse(computed.rows[0].value_json).where_seen,1);
+    assert.match(computed.rows[0].key,/^[0-9a-f]{64}$/);
+    await tool.locator('#recipe-output-result tbody tr').first().scrollIntoViewIfNeeded();
+    await snap('manual-block-one');result.checks.push('Hand-edited nested recipe with exact byte identity produces its one actual Block 1 transaction row.');
+    await tab('json');assert.equal(await raw.inputValue(),exact);
+    if(!inventory.available_inputs.some(item=>item.source==='local_retained_body'))inventory=await get(preview);
+    const retainedIndex=inventory.available_inputs.findIndex(item=>item.source==='local_retained_body'&&item.height>1);
+    assert(retainedIndex>=0,'The copied review profile has verified retained bodies.');
+    const retained=inventory.available_inputs[retainedIndex];
+    const localDraft={version:1,id:'qa-retained-block',name:'Retained block transaction count',source:'bitcoin.block',origin:0,history:'sparse',storage:'rows.json.v1',dependencies:[],tables:[{name:'blocks',key:'hash'}],ordered:{steps:[{op:'for_events',body:[{op:'emit',table:'blocks',key:{field:'block'},expr:{object:{hash:{field:'block'},transactions:{field:'transaction_count'}}}}]}]}};
+    await setText(JSON.stringify({gateway:{recipe:localDraft}}));
+    if(!await input.locator('option').filter({hasText:retained.label}).count())await tool.getByRole('button',{name:'Refresh inputs'}).click();
+    await input.selectOption({label:retained.label});
+    const localOutput=await execute('ok');
+    assert.equal(localOutput.inputs[0].hash,retained.hash);assert.equal(localOutput.rows[0].key,retained.hash);
+    assert.equal(localOutput.inputs[0].height,retained.height);assert(Number(JSON.parse(localOutput.rows[0].value_json).transactions)>0);
+    result.checks.push('The engine read a retained verified local body and computed its transaction count and block hash.');
+    const empty={gateway:{recipe:{version:1,id:'qa-preview-reveals',name:'Reveals in input',source:'bitcoin.reveal',origin:0,history:'sparse',dependencies:[],tables:[{name:'reveals',key:'ref'}],steps:[{op:'write',table:'reveals',row:{ref:{field:['ref']}}}]}}};
+    await setText(JSON.stringify(empty));await input.selectOption(String(block1));const zero=await execute('empty');assert.equal(zero.stats.events,0);
+    await input.selectOption('local-height');await tool.getByLabel('Local block height',{exact:true}).fill('2');await execute('missing_input');
+    result.checks.push('A verified block with no reveals returns a valid empty result. Missing verified local bytes produce a distinct diagnostic.');
+    const counter=JSON.parse(fs.readFileSync(path.join(root,'recipes/output-count-state.json'),'utf8'));
+    await setText(JSON.stringify(counter));await input.selectOption(String(block1));const counted=await execute('ok');
+    assert(counted.rows.length>0);await snap('ordered-table');
+    counter.gateway.recipe.origin=0;await setText(JSON.stringify(counter));await execute('prefix_required');
+    result.checks.push('A state table runs locally at its declared origin. A later block without its prefix is identified before any execution.');
+    await setText('{"gateway":');await tool.locator('#recipe-output-description').filter({hasText:/JSON|invalid|unexpected|end of/i}).waitFor();
+    assert(await run.isDisabled());assert.equal(await raw.inputValue(),'{"gateway":');
+    await setText(exact);await input.selectOption(String(block1));await enabled();
+    let markWaiting;const pending=new Promise(resolve=>markWaiting=resolve);
+    const delayed=new Promise(resolve=>releaseDelayed=resolve);
+    await page.route('**/api/v1/index/recipes/preview',async route=>{
+      const req=route.request();
+      if(req.method()!=='POST'||req.postDataJSON().action!=='test')return route.fallback();
+      const response=await route.fetch();markWaiting();await delayed;await route.fulfill({response}).catch(()=>{});
+    });
+    await run.click();await pending;await tool.locator('#recipe-output-cancel').click();releaseDelayed();
+    await tool.locator('#recipe-output-status').filter({hasText:'Test cancelled'}).waitFor();
+    await tab('json');await tab('output');assert.equal(await tool.locator('#recipe-output-result').textContent(),'');
+    result.checks.push('Malformed JSON stays editable. User cancellation discards a held real response and prevents stale rows on reopen.');
+    for(const width of [390,320]){
+      await page.setViewportSize({width,height:780});await tab('output');
+      const bounds=await tool.boundingBox();assert(bounds&&bounds.width<=width);
+      assert(await tool.evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+      await run.focus();assert(await run.evaluate(n=>n===document.activeElement));await snap('output-'+width);
+    }
+    result.after=await observe();
+    assert.deepEqual(result.after,result.before);assert.deepEqual(result.errors,[]);assert.deepEqual(result.blocked,[]);
+    result.checks.push('The run document, registry and block download counters stayed unchanged.');
+    result.passed=true;console.log(JSON.stringify({passed:true,checks:result.checks.length,evidence:out}));
+  }catch(error){result.error=error.stack;await page.screenshot({path:path.join(out,'failure.png')}).catch(()=>{});throw error;}
+  finally{releaseDelayed?.();await browser.close();fs.writeFileSync(path.join(out,'result.json'),JSON.stringify(result,null,2)+'\n');}
+})().catch(error=>{console.error(error);process.exitCode=1;});

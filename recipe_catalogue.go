@@ -73,6 +73,7 @@ func recipeCatalogue() recipeCapabilityCatalogue {
 		fields := recipeBlockSourceFields(source)
 		catalogue.Sources = append(catalogue.Sources, recipeSourceCapability{ID: source, Histories: []string{"sparse"}, Fields: fields, Steps: steps, Functions: recipeOrderedFunctions(), StateContracts: []string{recipeOrderedSparseStorage}, Events: []string{event}, StateSources: []recipeSourceStateCapability{{History: "sparse", Storage: recipeOrderedSparseStorage, Profile: profile, Fields: fields, Functions: recipeOrderedFunctions(), Steps: steps, Events: []string{event}}}})
 	}
+	catalogue.Sources = append(catalogue.Sources, recipeSourceCapability{ID: recipeBitcoinEventsSource, Histories: []string{"sparse", "ordered"}, Fields: recipeBitcoinEventsFields(), Steps: recipeOrderedSteps(), Functions: recipeOrderedFunctions(), StateContracts: []string{recipeOrderedSparseStorage, recipeTablesStorage}, Events: recipeOrderedEvents()})
 	return catalogue
 }
 

@@ -33,9 +33,64 @@ func revealFlowFixture073(t *testing.T) (blockView, transactionView, []flowInput
 	return block, tx, inputs
 }
 
+// The old decoded-only vectors isolate placement policy. They deliberately
+// supply a frozen inventory, while the public entrypoint below requires raw
+// Bitcoin authority and is tested independently.
+func deriveFlowFixtureInscriptionContext(ctx context.Context, block blockView, tx transactionView, inputs []flowInput, enabled bool) (flowInscriptionContext, []flowOutput, error) {
+	return deriveFlowInscriptionContextUsing(ctx, block, tx, inputs, enabled, func(ctx context.Context, block blockView) (inscriptionBlockResult, error) {
+		if err := ctx.Err(); err != nil {
+			return inscriptionBlockResult{}, err
+		}
+		return extractInscriptionOccurrences(block)
+	})
+}
+
+func Test073FlowRevealRequiresOwnedInventory(t *testing.T) {
+	block, tx, inputs := revealFlowFixture073(t)
+	result, _, err := deriveFlowInscriptionContext(context.Background(), block, tx, inputs, true)
+	if err != nil || result.State != "unavailable" || result.Count != 0 || len(result.Entries) != 0 {
+		t.Fatal("decoded-only view acquired raw inventory authority", result, err)
+	}
+	block, _ = recipeDependencyReferenceBlock(t)
+	block.Verification.HeaderChainMatch = true
+	frozen, err := extractInscriptionOccurrences(block)
+	if err != nil || len(frozen.Occurrences) == 0 {
+		t.Fatal(err)
+	}
+	tx = block.Transactions[frozen.Occurrences[0].TxIndex]
+	want := 0
+	for _, occurrence := range frozen.Occurrences {
+		if occurrence.TxIndex == tx.Index {
+			want++
+		}
+	}
+	result, _, err = deriveFlowInscriptionContext(context.Background(), block, tx, nil, true)
+	if err != nil || result.State != "complete" || result.Count != want {
+		t.Fatal("owned raw inventory did not reach placement", result, err)
+	}
+}
+
+func Test073FlowInventoryCancellationPropagates(t *testing.T) {
+	block, tx, inputs := revealFlowFixture073(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	result, outputs, err := deriveFlowInscriptionContextUsing(ctx, block, tx, inputs, true, func(context.Context, blockView) (inscriptionBlockResult, error) {
+		cancel()
+		return inscriptionBlockResult{}, context.Canceled
+	})
+	if !errors.Is(err, context.Canceled) || len(result.Entries) != 0 {
+		t.Fatal("cancelled inventory became a successful unavailable view", result, err)
+	}
+	for _, output := range outputs {
+		if len(output.InscriptionIDs) != 0 {
+			t.Fatal("cancelled inventory assigned an output")
+		}
+	}
+}
+
 func Test073FlowRevealMultipleOutputMarkersAndExplicitPointerZero(t *testing.T) {
 	block, tx, inputs := revealFlowFixture073(t)
-	got, outputs, err := deriveFlowInscriptionContext(context.Background(), block, tx, inputs, true)
+	got, outputs, err := deriveFlowFixtureInscriptionContext(context.Background(), block, tx, inputs, true)
 	if err != nil || got.State != "complete" || got.Count != 4 || len(got.Entries) != 4 {
 		t.Fatal(got, err)
 	}
@@ -58,7 +113,7 @@ func Test073FlowRevealMultipleOutputMarkersAndExplicitPointerZero(t *testing.T) 
 	// The pointer-zero entry needs its own positive input value, but no values
 	// from earlier inputs. An unresolved default FIFO entry remains unassigned.
 	inputs[0].Value = nil
-	got, outputs, err = deriveFlowInscriptionContext(context.Background(), block, tx, inputs, true)
+	got, outputs, err = deriveFlowFixtureInscriptionContext(context.Background(), block, tx, inputs, true)
 	if err != nil || got.Entries[3].State != "unresolved_input_values" || got.Entries[3].OutputIndex != nil || len(outputs[1].InscriptionIDs) != 0 {
 		t.Fatal("missing prefix was invented", got, outputs, err)
 	}
@@ -67,7 +122,7 @@ func Test073FlowRevealMultipleOutputMarkersAndExplicitPointerZero(t *testing.T) 
 func Test073FlowRevealHistoricalUnboundFeeAndUnknownEvidence(t *testing.T) {
 	block, tx, inputs := revealFlowFixture073(t)
 	block.Height = mainnetJubileeHeight - 1
-	got, outputs, err := deriveFlowInscriptionContext(context.Background(), block, tx, inputs, true)
+	got, outputs, err := deriveFlowFixtureInscriptionContext(context.Background(), block, tx, inputs, true)
 	if err != nil || got.Entries[0].State != "verified_reveal_output" {
 		t.Fatal(got, err)
 	}
@@ -85,25 +140,25 @@ func Test073FlowRevealHistoricalUnboundFeeAndUnknownEvidence(t *testing.T) {
 	block.Height = mainnetJubileeHeight
 	tx.Outputs, tx.OutputSats = tx.Outputs[:1], 50
 	block.Transactions[1] = tx
-	got, outputs, err = deriveFlowInscriptionContext(context.Background(), block, tx, inputs, true)
+	got, outputs, err = deriveFlowFixtureInscriptionContext(context.Background(), block, tx, inputs, true)
 	if err != nil || got.Entries[3].State != "fee_to_coinbase" || got.Entries[3].OutputIndex != nil || len(outputs[0].InscriptionIDs) != 3 {
 		t.Fatal("fee inscription falsely assigned to reveal", got, outputs, err)
 	}
 	zero := uint64(0)
 	inputs[0].Value = &zero
-	got, _, err = deriveFlowInscriptionContext(context.Background(), block, tx, inputs, true)
+	got, _, err = deriveFlowFixtureInscriptionContext(context.Background(), block, tx, inputs, true)
 	if err != nil || got.Entries[0].State != "unbound" || got.Entries[0].OutputIndex != nil {
 		t.Fatal("zero-value inscription input was bound", got, err)
 	}
 	block.Verification.HeaderChainMatch = false
 	inputs[0].Value = flowSatsPointer073(100)
-	got, outputs, err = deriveFlowInscriptionContext(context.Background(), block, tx, inputs, true)
+	got, outputs, err = deriveFlowFixtureInscriptionContext(context.Background(), block, tx, inputs, true)
 	if err != nil || got.Entries[0].State != "unresolved_chain_evidence" || len(outputs[0].InscriptionIDs) != 0 {
 		t.Fatal("unanchored reveal assigned", got, outputs, err)
 	}
 	block.Verification.HeaderChainMatch = true
 	inputs[0].VerificationState = "provider_reported"
-	got, _, err = deriveFlowInscriptionContext(context.Background(), block, tx, inputs, true)
+	got, _, err = deriveFlowFixtureInscriptionContext(context.Background(), block, tx, inputs, true)
 	if err != nil || got.Entries[0].State != "unresolved_input_values" || got.Entries[0].OutputIndex != nil {
 		t.Fatal("unverified input value assigned", got, err)
 	}
@@ -135,10 +190,10 @@ func Test073SharedRevealRulesRejectAmbiguityAndCancelWithoutMoreEvidence(t *test
 		t.Fatal(err)
 	}
 	block, tx, inputs := revealFlowFixture073(t)
-	if _, _, err := deriveFlowInscriptionContext(ctx, block, tx, inputs, true); !errors.Is(err, context.Canceled) {
+	if _, _, err := deriveFlowFixtureInscriptionContext(ctx, block, tx, inputs, true); !errors.Is(err, context.Canceled) {
 		t.Fatal("cancelled extraction continued", err)
 	}
-	got, _, err := deriveFlowInscriptionContext(context.Background(), blockView{}, tx, inputs, false)
+	got, _, err := deriveFlowFixtureInscriptionContext(context.Background(), blockView{}, tx, inputs, false)
 	if err != nil || got.State != "disabled" || len(got.Entries) != 0 {
 		t.Fatal("disabled viewing extracted inscriptions", got, err)
 	}
@@ -159,7 +214,7 @@ func Test073FlowSameBlockDirectParentsAndBoundedMissingParents(t *testing.T) {
 	if len(inputs) != 2 || inputs[0].Value == nil || *inputs[0].Value != 100 || inputs[1].Value == nil || *inputs[1].Value != 50 || inputs[0].Source != "verified_same_block" {
 		t.Fatal("complete block parent was not reused", inputs)
 	}
-	got, _, err := deriveFlowInscriptionContext(context.Background(), block, tx, inputs, true)
+	got, _, err := deriveFlowFixtureInscriptionContext(context.Background(), block, tx, inputs, true)
 	if err != nil || got.Count != 4 || got.Entries[3].State != "verified_reveal_output" {
 		t.Fatal(got, err)
 	}
@@ -237,7 +292,7 @@ func Test073FlowRevealBudgetHasNoPartialOutputAssignments(t *testing.T) {
 	block.Height = mainnetJubileeHeight
 	tx = block.Transactions[1]
 	inputs := []flowInput{{Index: 0, Value: flowSatsPointer073(100), VerificationState: "header_anchored"}}
-	got, outputs, err := deriveFlowInscriptionContext(context.Background(), block, tx, inputs, true)
+	got, outputs, err := deriveFlowFixtureInscriptionContext(context.Background(), block, tx, inputs, true)
 	if err != nil || got.State != "unavailable" || got.Count != maxFlowInscriptionPlacements+1 || len(got.Entries) != 0 || len(outputs[0].InscriptionIDs) != 0 {
 		t.Fatal("bounded failure appeared partially complete", got, outputs, err)
 	}

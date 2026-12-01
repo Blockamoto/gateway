@@ -47,6 +47,14 @@ func (m *recipeOrderedMachine) listCall(name string, args []recipeOrderedValue) 
 		if item.Kind != needle.Kind {
 			continue
 		}
+		if m.streamingV2() && (item.Kind == "bytes" || item.Kind == "text") {
+			if err := m.streamScalarWork(item); err != nil {
+				return recipeOrderedValue{}, true, err
+			}
+			if err := m.streamScalarWork(needle); err != nil {
+				return recipeOrderedValue{}, true, err
+			}
+		}
 		equal := false
 		switch needle.Kind {
 		case "text":

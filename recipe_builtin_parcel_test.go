@@ -166,7 +166,7 @@ func TestRecipeParcelCompositionNativeProviderVariantsPhysicalParity(t *testing.
 		if err := district.Apply(ctx, block, nil); err != nil {
 			t.Fatal(err)
 		}
-		parcel := bitmapTestConsumer(t, root, bitmapReplayParcelID)
+		parcel := bitmapTestConsumer(t, root, bitmapReplayParcelLegacyID)
 		parcel.parcelRecipeProvider = provider
 		parcel.SetBlockSource(func(_ context.Context, h int64) (blockView, error) {
 			return utxoFixtureBlock(h, "", utxoFixtureCoinbase(uint64(889102+h), subsidyAtHeight(h))), nil
@@ -233,7 +233,7 @@ func TestRecipeParcelCompositionPublicSavedRealRowsAndCustomGrammar(t *testing.T
 	if err = oldDistrict.applyBitmapOracle(ctx, block, nil); err != nil {
 		t.Fatal(err)
 	}
-	old := bitmapTestConsumer(t, root, bitmapReplayParcelID)
+	old := bitmapTestConsumer(t, root, bitmapReplayParcelLegacyID)
 	old.SetBlockSource(func(_ context.Context, h int64) (blockView, error) {
 		if h == height {
 			return block, nil

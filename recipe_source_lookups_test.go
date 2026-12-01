@@ -48,7 +48,7 @@ func TestRecipeSourceLookupDeclarationAndExistingIdentities(t *testing.T) {
 	for _, mutate := range []func(*recipeDefinition){func(d *recipeDefinition) { d.Lookups[0].Revision = testID(668810) }, func(d *recipeDefinition) { d.Lookups[0].Provider = "guess" }, func(d *recipeDefinition) { d.Lookups[0].Type = "text" }, func(d *recipeDefinition) { d.Lookups = append(d.Lookups, d.Lookups[0]) }, func(d *recipeDefinition) { d.Tables[0].Name = d.Lookups[0].Name }, func(d *recipeDefinition) { d.History = "ordered"; d.Storage = recipeTablesStorage }, func(d *recipeDefinition) {
 		d.Exports = []recipeExport{{Name: "proof", Kind: "same_block", Table: "inputs", Column: "ref", Type: "text"}}
 	}} {
-		raw, _ := json.Marshal(d)
+		raw, _ := recipeMarshalDocument(d)
 		copy, err := parseRecipe(raw)
 		if err != nil {
 			t.Fatal(err)
@@ -195,7 +195,7 @@ func TestRecipeSourceLookupPublicOwnedReferenceAndNoParentWriter(t *testing.T) {
 		return block, nil
 	}
 	d := recipeLookupTestDefinition(t)
-	encoded, _ := json.Marshal(d)
+	encoded, _ := recipeMarshalDocument(d)
 	v := registryView(t, indexInterfaceCall(indexInterfaceHandler(a), "POST", "/api/v1/index/recipes", registryPayload(string(encoded), "")))
 	height := block.Height
 	req := indexRunRequest{In: &height, Out: &height, Consumers: []indexRunSelection{{Index: v.Recipe.ID, Armed: true}}}

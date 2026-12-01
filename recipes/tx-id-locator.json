@@ -1,5 +1,4 @@
-{
-  "format": "gateway-recipe",
+{"gateway":{"recipe":{
   "version": 1,
   "id": "tx-locator-recipe-example",
   "name": "Transaction locator recipe",
@@ -14,4 +13,4 @@
     "height": {"field": ["height"]},
     "tx_index": {"field": ["tx_index"]}
   }}]
-}
+}}}

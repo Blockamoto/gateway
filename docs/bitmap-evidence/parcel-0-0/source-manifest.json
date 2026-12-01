@@ -1,0 +1,356 @@
+{
+  "schema": 1,
+  "scope": "Bounded mainnet positive 0.0.bitmap evidence. Gateway checked replay and exact ordinary/legacy Parcel state parity passed against the actual origin District winner; production complete-prefix coverage remains unavailable in this fixture.",
+  "parent_id": "86539aff946c437af8088955827b7e6ff48fc6192836d4071b697b5359b7a732i0",
+  "child_id": "fc7856f1f55a4451c87a1148400e2e6dae160ef15a590e21b607288721b7c8cbi0",
+  "child_height": 843701,
+  "claim": "0.0.bitmap",
+  "sources": [
+    {
+      "height": 0,
+      "block_hash": "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f",
+      "url": "https://mempool.space/api/block/000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f/raw",
+      "retrieved_utc": "2026-11-04T17:35:16.738130+00:00",
+      "file": "0-000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f.raw",
+      "bytes": 285,
+      "sha256": "5299fac924b5a2fc19a88876a0042c19ac4d11fe69c3f66e47516e26185f9e99",
+      "transaction_count": 1
+    },
+    {
+      "height": 792435,
+      "block_hash": "000000000000000000035d4eee4c3b3864b503ed5c6b35a92de219529b34ca2c",
+      "url": "https://mempool.space/api/block/000000000000000000035d4eee4c3b3864b503ed5c6b35a92de219529b34ca2c/raw",
+      "file": "../genesis-block.raw",
+      "bytes": 1834669,
+      "sha256": "7d43ce185049a994e0e5c1241b13823773a5d9da37679353c596465a472594fa",
+      "origin": "Existing retained District evidence; original retrieval provenance in ../source-manifest.json",
+      "transaction_count": 3139
+    },
+    {
+      "height": 835660,
+      "block_hash": "000000000000000000033e6eaf21a28cafffd89892c62b468ca73b91684690a6",
+      "url": "https://mempool.space/api/block/000000000000000000033e6eaf21a28cafffd89892c62b468ca73b91684690a6/raw",
+      "retrieved_utc": "2026-11-04T17:35:19.273831+00:00",
+      "file": "835660-000000000000000000033e6eaf21a28cafffd89892c62b468ca73b91684690a6.raw",
+      "bytes": 1594816,
+      "sha256": "ae8fdafc9ad19c887f9f003f7d458d4e3437f495bf56b8ff3544a7826e168d03",
+      "transaction_count": 3667
+    },
+    {
+      "height": 835664,
+      "block_hash": "00000000000000000000ae9f46b255dc59fc27f5c4701b90dfe6252314574c85",
+      "url": "https://mempool.space/api/block/00000000000000000000ae9f46b255dc59fc27f5c4701b90dfe6252314574c85/raw",
+      "retrieved_utc": "2026-11-04T17:35:19.976016+00:00",
+      "file": "835664-00000000000000000000ae9f46b255dc59fc27f5c4701b90dfe6252314574c85.raw",
+      "bytes": 1794708,
+      "sha256": "cf54c7224c6b173d4c8101efd47d7bcb1e9c75f3d446794bb1255169d377b3ae",
+      "transaction_count": 4724
+    },
+    {
+      "height": 835677,
+      "block_hash": "0000000000000000000046b61b28d0eb85a90218fffed11faed13d107d166e86",
+      "url": "https://mempool.space/api/block/0000000000000000000046b61b28d0eb85a90218fffed11faed13d107d166e86/raw",
+      "retrieved_utc": "2026-11-04T17:35:21.914996+00:00",
+      "file": "835677-0000000000000000000046b61b28d0eb85a90218fffed11faed13d107d166e86.raw",
+      "bytes": 1585683,
+      "sha256": "57ad72f4285d9cae05dc4a0172b9aacbcf4309734511f3615179bddcba2dac1a",
+      "transaction_count": 3576
+    },
+    {
+      "height": 835678,
+      "block_hash": "000000000000000000025cfe7b5d3b35a969c823dd16f8a3b3b36ad6e6327798",
+      "url": "https://mempool.space/api/block/000000000000000000025cfe7b5d3b35a969c823dd16f8a3b3b36ad6e6327798/raw",
+      "retrieved_utc": "2026-11-04T17:35:22.493538+00:00",
+      "file": "835678-000000000000000000025cfe7b5d3b35a969c823dd16f8a3b3b36ad6e6327798.raw",
+      "bytes": 1551932,
+      "sha256": "4aa6068420a298c1936afac957c6576b13c7faea3b6689e165c3f011a93bf3c6",
+      "transaction_count": 3238
+    },
+    {
+      "height": 835690,
+      "block_hash": "00000000000000000002829be33003a067c19fe3fd7b6d427b9fb2d2dacc73c7",
+      "url": "https://mempool.space/api/block/00000000000000000002829be33003a067c19fe3fd7b6d427b9fb2d2dacc73c7/raw",
+      "retrieved_utc": "2026-11-04T17:35:24.076643+00:00",
+      "file": "835690-00000000000000000002829be33003a067c19fe3fd7b6d427b9fb2d2dacc73c7.raw",
+      "bytes": 2470646,
+      "sha256": "be2735390f71dd89b8cd1a799e67ffb176791f311e854b5dffcbbc1802c4c590",
+      "transaction_count": 2405
+    },
+    {
+      "height": 835702,
+      "block_hash": "000000000000000000010aeca8d76c6112856b807561a31ad87c44d06e50e758",
+      "url": "https://mempool.space/api/block/000000000000000000010aeca8d76c6112856b807561a31ad87c44d06e50e758/raw",
+      "retrieved_utc": "2026-11-04T17:35:24.807194+00:00",
+      "file": "835702-000000000000000000010aeca8d76c6112856b807561a31ad87c44d06e50e758.raw",
+      "bytes": 1667582,
+      "sha256": "ef5814cd2236e0b599de54b700cfb7cdeffa668cd3ad8f9708c0ef7b8e42ea58",
+      "transaction_count": 3388
+    },
+    {
+      "height": 837271,
+      "block_hash": "0000000000000000000259aca52fc139b25aef83c55e93061e8a7e18357471a8",
+      "url": "https://mempool.space/api/block/0000000000000000000259aca52fc139b25aef83c55e93061e8a7e18357471a8/raw",
+      "retrieved_utc": "2026-11-04T17:35:26.470917+00:00",
+      "file": "837271-0000000000000000000259aca52fc139b25aef83c55e93061e8a7e18357471a8.raw",
+      "bytes": 1562007,
+      "sha256": "01d3913273c83070a6cd14812735f8ec359452c973d9ed0ff6151e6e2572265d",
+      "transaction_count": 2955
+    },
+    {
+      "height": 841922,
+      "block_hash": "000000000000000000026973e7ee32a58cb01e6e0f959909f946af1d33264387",
+      "url": "https://mempool.space/api/block/000000000000000000026973e7ee32a58cb01e6e0f959909f946af1d33264387/raw",
+      "retrieved_utc": "2026-11-04T17:35:27.063395+00:00",
+      "file": "841922-000000000000000000026973e7ee32a58cb01e6e0f959909f946af1d33264387.raw",
+      "bytes": 1611886,
+      "sha256": "36f57cdaaffaa6c30295c9c104a631c6fd4403c02dfb9f63c60aad81d04c2c82",
+      "transaction_count": 2987
+    },
+    {
+      "height": 843701,
+      "block_hash": "00000000000000000000f94d8ede4628fbc8b4a5d707e3a6cef09b330b0e0d6b",
+      "url": "https://mempool.space/api/block/00000000000000000000f94d8ede4628fbc8b4a5d707e3a6cef09b330b0e0d6b/raw",
+      "retrieved_utc": "2026-11-04T17:35:29.212520+00:00",
+      "file": "843701-00000000000000000000f94d8ede4628fbc8b4a5d707e3a6cef09b330b0e0d6b.raw",
+      "bytes": 1629375,
+      "sha256": "5f0995e64da6a9648c802f08d268ab4c9be56f8433d3570f7c93d7b5bcfe997c",
+      "transaction_count": 3854
+    }
+  ],
+  "discovery_only": [
+    "https://ordinals.com/r/children/86539aff946c437af8088955827b7e6ff48fc6192836d4071b697b5359b7a732i0",
+    "https://ordinals.com/r/inscription/fc7856f1f55a4451c87a1148400e2e6dae160ef15a590e21b607288721b7c8cbi0",
+    "https://ordinals.com/content/fc7856f1f55a4451c87a1148400e2e6dae160ef15a590e21b607288721b7c8cbi0",
+    "https://mempool.space/api/tx/{txid}",
+    "https://mempool.space/api/tx/{txid}/outspend/{vout}"
+  ],
+  "limitations": [
+    "Explorer children, transaction and outspend responses were used only to discover positive raw block evidence.",
+    "This manifest is not a complete genesis-prefix producer, full Bitcoin UTXO/script validation, or proof of global first District/Parcel winner.",
+    "A locally verified selected-header chain and the exact admitted District checkpoint remain required."
+  ],
+  "raw_byte_checks": {
+    "method": "Python standard-library parser imported from ../verify_bitcoin_evidence.py, plus independent raw-output FIFO traversal. This is evidence preparation, not Gateway Ord replay acceptance.",
+    "passed": [
+      "all file SHA256 digests",
+      "all expected block hashes and header proof of work",
+      "all transaction Merkle roots",
+      "all non-genesis BIP34 heights",
+      "all non-genesis BIP141 witness commitments",
+      "all retained headers byte-equal the referenced local bootstrap at height*80",
+      "parent and child exact payload bytes and child declared parent bytes",
+      "all eleven positive spends and needed preceding input values present in authenticated raw transactions"
+    ],
+    "local_header_baseline": {
+      "file": "C:\\GatewayReleaseBuild\\0.7.9\\candidate-f63ffeb\\build\\bootstrap\\headers-mainnet.bin",
+      "declared_sha256": "64889ec9d2d520cb7e8ffef7c4cd30e07bbeb5f53ead05404fac70e66498d467",
+      "limitation": "Evidence preparation checked header-byte equality only. The separate gateway_acceptance below validates a copied connected prefix. The original baseline was not changed."
+    },
+    "total_raw_bytes": 17303589,
+    "raw_block_count": 11
+  },
+  "parent": {
+    "id": "86539aff946c437af8088955827b7e6ff48fc6192836d4071b697b5359b7a732i0",
+    "height": 792435,
+    "transaction_index": 953,
+    "ref": "953i0.792435",
+    "input": 0,
+    "initial_output": 0,
+    "offset": 0,
+    "body_hex": "302e6269746d6170",
+    "content_type": "text/plain;charset=utf-8",
+    "own_input_value": 8000
+  },
+  "child": {
+    "id": "fc7856f1f55a4451c87a1148400e2e6dae160ef15a590e21b607288721b7c8cbi0",
+    "height": 843701,
+    "transaction_index": 1362,
+    "ref": "1362i0.843701",
+    "input": 1,
+    "body_hex": "302e302e6269746d6170",
+    "content_type": "text/plain;charset=utf-8",
+    "declared_parent": "86539aff946c437af8088955827b7e6ff48fc6192836d4071b697b5359b7a732i0",
+    "pointer": 546,
+    "metaprotocol": "parcel.bitmap"
+  },
+  "parent_movement": [
+    {
+      "txid": "c1a922bf22e6fb2fdeb4509472d1b9bc1422ead546e094041d2bed45df0dddf7",
+      "height": 835660,
+      "transaction_index": 1626,
+      "spending_input": 0,
+      "source_outpoint": "86539aff946c437af8088955827b7e6ff48fc6192836d4071b697b5359b7a732:0",
+      "source_offset": 0,
+      "preceding_input_values": [],
+      "destination_output": 0,
+      "destination_offset": 0
+    },
+    {
+      "txid": "d40a43519af692d753ac1854d92f3678a35139acb86bc742c97de8c2f8e78534",
+      "height": 835664,
+      "transaction_index": 2044,
+      "spending_input": 0,
+      "source_outpoint": "c1a922bf22e6fb2fdeb4509472d1b9bc1422ead546e094041d2bed45df0dddf7:0",
+      "source_offset": 0,
+      "preceding_input_values": [],
+      "destination_output": 0,
+      "destination_offset": 0
+    },
+    {
+      "txid": "996935a232ec7cb3c8ab7f886e7210788c3bb5882f42a2fff774bfa798718fad",
+      "height": 835677,
+      "transaction_index": 95,
+      "spending_input": 1,
+      "source_outpoint": "d40a43519af692d753ac1854d92f3678a35139acb86bc742c97de8c2f8e78534:0",
+      "source_offset": 0,
+      "preceding_input_values": [
+        546
+      ],
+      "destination_output": 0,
+      "destination_offset": 546
+    },
+    {
+      "txid": "cf499b79ab83898fbc64a9df1b801f083f971524723c5631cfa2003aea747fee",
+      "height": 835677,
+      "transaction_index": 96,
+      "spending_input": 0,
+      "source_outpoint": "996935a232ec7cb3c8ab7f886e7210788c3bb5882f42a2fff774bfa798718fad:0",
+      "source_offset": 546,
+      "preceding_input_values": [],
+      "destination_output": 1,
+      "destination_offset": 0
+    },
+    {
+      "txid": "83456eab2464c0b054aa1e3fbab253da4530802596576604e10bd18bb06b5404",
+      "height": 835678,
+      "transaction_index": 1134,
+      "spending_input": 0,
+      "source_outpoint": "cf499b79ab83898fbc64a9df1b801f083f971524723c5631cfa2003aea747fee:1",
+      "source_offset": 0,
+      "preceding_input_values": [],
+      "destination_output": 0,
+      "destination_offset": 0
+    },
+    {
+      "txid": "d19ee4af5c1bd8215a77a2a219e107007669fe365350d4baa0082039bc81d72e",
+      "height": 835690,
+      "transaction_index": 1048,
+      "spending_input": 0,
+      "source_outpoint": "83456eab2464c0b054aa1e3fbab253da4530802596576604e10bd18bb06b5404:0",
+      "source_offset": 0,
+      "preceding_input_values": [],
+      "destination_output": 0,
+      "destination_offset": 0
+    },
+    {
+      "txid": "28fda6e07bc4d7ce2eb700949fe8e557873c8ce13cf5c3af5a6ae24afaabe726",
+      "height": 835702,
+      "transaction_index": 657,
+      "spending_input": 1,
+      "source_outpoint": "d19ee4af5c1bd8215a77a2a219e107007669fe365350d4baa0082039bc81d72e:0",
+      "source_offset": 0,
+      "preceding_input_values": [
+        546
+      ],
+      "destination_output": 0,
+      "destination_offset": 546
+    },
+    {
+      "txid": "cc3cb09c6722b484ad04495c73860e64f817ab58f9ecdae3626ca93f1a83a447",
+      "height": 835702,
+      "transaction_index": 658,
+      "spending_input": 0,
+      "source_outpoint": "28fda6e07bc4d7ce2eb700949fe8e557873c8ce13cf5c3af5a6ae24afaabe726:0",
+      "source_offset": 546,
+      "preceding_input_values": [],
+      "destination_output": 1,
+      "destination_offset": 0
+    },
+    {
+      "txid": "f9f1255e54edc049b78989bccf9ac9b10ef5f0dbe98f6698239dbbcc9a2e8ebe",
+      "height": 837271,
+      "transaction_index": 1564,
+      "spending_input": 0,
+      "source_outpoint": "cc3cb09c6722b484ad04495c73860e64f817ab58f9ecdae3626ca93f1a83a447:1",
+      "source_offset": 0,
+      "preceding_input_values": [],
+      "destination_output": 0,
+      "destination_offset": 0
+    },
+    {
+      "txid": "bf173d6edc74a4e161e4ff07db9548c9222c9f8b9d3a92395b38f49eba9ef831",
+      "height": 841922,
+      "transaction_index": 1754,
+      "spending_input": 0,
+      "source_outpoint": "f9f1255e54edc049b78989bccf9ac9b10ef5f0dbe98f6698239dbbcc9a2e8ebe:0",
+      "source_offset": 0,
+      "preceding_input_values": [],
+      "destination_output": 0,
+      "destination_offset": 0
+    },
+    {
+      "txid": "fc7856f1f55a4451c87a1148400e2e6dae160ef15a590e21b607288721b7c8cb",
+      "height": 843701,
+      "transaction_index": 1362,
+      "spending_input": 0,
+      "source_outpoint": "bf173d6edc74a4e161e4ff07db9548c9222c9f8b9d3a92395b38f49eba9ef831:0",
+      "source_offset": 0,
+      "preceding_input_values": [],
+      "destination_output": 0,
+      "destination_offset": 0
+    }
+  ],
+  "gateway_acceptance": {
+    "verified_utc": "2026-11-04T17:56:59.457370+00:00",
+    "test_file": "../../../recipe_parcel_mainnet_test.go",
+    "test": "TestRecipeParcelMainnetBoundedAncestry",
+    "command": "GO111MODULE=off CGO_ENABLED=0 go test -run ^TestRecipeParcelMainnetBoundedAncestry$ -count=1 -v .",
+    "connected_header_mode": {
+      "environment": "GATEWAY_PARCEL_MAINNET_HEADERS points to a read-only source of consecutive mainnet 80-byte headers; exact required prefix is copied into test temporary storage",
+      "headers": 843702,
+      "through_height": 843701,
+      "sha256": "41ff656f3905c383c2eb2e71c0fedd6ef99c0b53e21c28cadd12295696493fb3",
+      "checks": [
+        "mainnet genesis",
+        "proof of work",
+        "previous-header links",
+        "difficulty transitions",
+        "median time past",
+        "future-time bounds",
+        "all evidence block hashes match selected headers"
+      ],
+      "package_test_seconds": 11.254
+    },
+    "default_offline_mode": {
+      "scope": "Sparse selected-header fixture slots only; no connected-header claim",
+      "package_test_seconds": 9.347
+    },
+    "district_source": "Explicit candidate adapter: openBitmapStoredConsumer plus districtBitcoin=true after nativeDistrictBitcoinCheckEquivalence, with ordinary recipes/protocols/bitmap-districts-from-bitcoin.json at the declared 792435 origin. Public activation remains gated on wider legacy-equivalence cases.",
+    "parcel_programs": [
+      "../../../recipes/builtins/bitmap-parcels-standard-v1-retained-raw.json",
+      "../../../recipes/protocols/bitmap-parcels-from-bitcoin-retained-raw.json"
+    ],
+    "ordinary_source_scope": {
+      "bitcoin_tx_begin_controls": 33934,
+      "ancestry_transactions": 12,
+      "ancestry_input_events": 32,
+      "host_inventory_supplied_to_bitcoin_event_source": false,
+      "note": "Every block tx_begin retained, including coinbase block-counter initialization; all other Bitcoin events restricted to checked ancestry transactions, preserving every input and original indices."
+    },
+    "ancestry_envelopes": 4,
+    "state_comparison": "Exact all typed state and proof bytes match between complete ordinary Bitcoin-source and legacy reveal-source Parcel JSON. Neither selects an earlier qualifying 0.0.bitmap on retained parent ancestry.",
+    "replay_receipt": "b55d472fb602449fecb28c6e175fa38da1b159cf4955e2413e00073bbe14ab87",
+    "replay_blocks": 10,
+    "negative_attestation": false,
+    "negative_checks": [
+      "production child-height District checkpoint unavailable",
+      "all three production proof-prefix providers reject incomplete fixture coverage",
+      "replaced intermediate movement header invalidates receipt replay"
+    ],
+    "boundaries": [
+      "Origin District winner and bounded positive replay source are injected only at the test boundary. No later District checkpoint or complete-prefix coverage is fabricated.",
+      "Full connected-header verification is conditional on opt-in header input and is repeated locally by the test.",
+      "Not full Bitcoin UTXO/script validation, full Ord indexing, all-mainnet Parcel evaluation, or current ownership proof."
+    ]
+  }
+}

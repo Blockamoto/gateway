@@ -20,7 +20,7 @@ func saveTransactionRecipeForRun(t *testing.T, a *app, id string, filter bool) r
 	if filter {
 		d.Steps = append([]recipeStep{{Op: "require", Test: &recipeExpr{Call: "eq", Args: []recipeExpr{{Field: []string{"txid"}}, {Literal: json.RawMessage(`"no-match"`)}}}}}, d.Steps...)
 	}
-	raw, e := json.Marshal(d)
+	raw, e := recipeMarshalDocument(d)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -89,6 +89,9 @@ func TestRecipeTransactionIgnoresRevealExtractionFailure(t *testing.T) {
 	if _, e := extractInscriptionOccurrences(b); e == nil {
 		t.Fatal("fixture does not trigger extraction failure")
 	}
+	// The frozen host extractor observes these poisoned decoded fields. Both
+	// current sources instead reconstruct their facts from the unchanged owned
+	// genesis bytes, so neither should inherit that non-authoritative failure.
 	a.indexRunSourceBlock = func(_ context.Context, _ blockTarget, _ string) (blockView, error) { return b, nil }
 	z := int64(0)
 	req := indexRunRequest{In: &z, Out: &z, Consumers: []indexRunSelection{{Index: tx.Recipe.ID, Armed: true}, {Index: reveal.Recipe.ID, Armed: true}}}
@@ -100,12 +103,16 @@ func TestRecipeTransactionIgnoresRevealExtractionFailure(t *testing.T) {
 		t.Fatal(e)
 	}
 	done := waitRun(t, a)
-	if done.Run.State != "complete_with_errors" {
-		t.Fatalf("expected reveal error: %+v", done.Run)
+	if done.Run.State != "complete" || done.Run.Counts.SourceReads != 1 || done.Run.Counts.OrderedSourceVerifications != 1 || done.Run.Counts.InscriptionExtractions != 0 {
+		t.Fatalf("mutable decoded poisoning affected the shared owned source: %+v", done.Run)
 	}
 	result, _, e := a.readRecipeOutput(ctx, tx.Recipe.ID, tx.Revision, tx.SemanticHash, 0, 0, 50, "")
 	if e != nil || result["row_count"] != 1 {
 		t.Fatalf("transaction blocked by extraction failure: %+v %v", result, e)
+	}
+	result, _, e = a.readRecipeOutput(ctx, reveal.Recipe.ID, reveal.Revision, reveal.SemanticHash, 0, 0, 50, "")
+	if e != nil || result["state"] != "covered" || result["row_count"] != 0 {
+		t.Fatalf("owned genesis inventory did not retain its covered-empty outcome: %+v %v", result, e)
 	}
 }
 func TestRecipeTransactionLiveReorgPauseRestart(t *testing.T) {
@@ -192,7 +199,7 @@ func TestRecipeTransactionLiveReorgPauseRestart(t *testing.T) {
 		t.Fatal(e)
 	}
 	a.setStatus(func(s *appStatus) { s.HeaderCount = 2; s.HeaderHeight = 1; s.TipHash = hash })
-	changed := strings.Replace(stringMustJSON(t, v.Recipe), `"name":"tx-live"`, `"name":"tx-live-updated"`, 1)
+	changed := strings.Replace(stringMustRecipeDocument(t, v.Recipe), `"name":"tx-live"`, `"name":"tx-live-updated"`, 1)
 	registryView(t, indexInterfaceCall(indexInterfaceHandler(a), "POST", "/api/v1/index/recipes", registryPayload(changed, v.SemanticHash, v.Revision)))
 	restarted := &app{dataDir: a.dataDir, headersPath: a.headersPath, settings: a.settings, status: a.getStatus(), cacheIndex: newCacheIndex(), coverage: newCoverageState()}
 	restarted.indexRunSourceBlock = a.indexRunSourceBlock
@@ -216,9 +223,9 @@ func TestRecipeTransactionLiveReorgPauseRestart(t *testing.T) {
 	}
 	waitRun(t, restarted)
 }
-func stringMustJSON(t *testing.T, v any) string {
+func stringMustRecipeDocument(t *testing.T, v recipeDefinition) string {
 	t.Helper()
-	b, e := json.Marshal(v)
+	b, e := recipeMarshalDocument(v)
 	if e != nil {
 		t.Fatal(e)
 	}

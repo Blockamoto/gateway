@@ -283,23 +283,48 @@ func (a *app) bitmapTargetWinner(ctx context.Context, b *bitmapTargetReadBudget,
 		if !validHash(c.Provenance.EvidenceHash) {
 			return 0, fmt.Errorf("Parcel parent receipt unavailable")
 		}
-		if h.Index == bitmapReplayParcelID {
+		if h.Index == bitmapReplayParcelID || h.Index == bitmapReplayParcelLegacyID {
 			path := parcelReplayReceiptPath079(a.dataDir, c.Provenance.EvidenceHash)
+			blockPath := parcelReplayBlockPath079
+			if h.Index == bitmapReplayParcelID {
+				path = parcelReplayReceiptPath080(a.dataDir, c.Provenance.EvidenceHash)
+				blockPath = parcelReplayBlockPath080
+			}
 			if err := b.chargeFile(path); err != nil {
 				return 0, err
 			}
-			var receipt parcelReplayReceipt079
-			if err := readBitmapJSON(ctx, path, &receipt); err != nil {
-				return 0, err
+			var refs []parcelReplayBlock079
+			var negative *parcelReplayNegative079
+			if h.Index == bitmapReplayParcelID {
+				var receipt parcelReplayReceipt080
+				if err := readBitmapJSON(ctx, path, &receipt); err != nil {
+					return 0, err
+				}
+				refs, negative = receipt.Blocks, receipt.Negative
+			} else {
+				var receipt parcelReplayReceipt079
+				if err := readBitmapJSON(ctx, path, &receipt); err != nil {
+					return 0, err
+				}
+				refs, negative = receipt.Blocks, receipt.Negative
 			}
-			if len(receipt.Blocks) == 0 || len(receipt.Blocks) > parcelReplayMaxBlocks079 {
+			if len(refs) == 0 || len(refs) > parcelReplayMaxBlocks079 {
 				return 0, fmt.Errorf("invalid Parcel receipt block count")
 			}
-			for _, ref := range receipt.Blocks {
+			for _, ref := range refs {
 				if !validHash(ref.SHA256) {
 					return 0, fmt.Errorf("invalid Parcel receipt block digest")
 				}
-				if err := b.chargeFile(parcelReplayBlockPath079(a.dataDir, ref.SHA256)); err != nil {
+				if err := b.chargeFile(blockPath(a.dataDir, ref.SHA256)); err != nil {
+					return 0, err
+				}
+			}
+			if negative != nil {
+				path := parcelScanAttestationPath079(a.dataDir, negative.Attestation)
+				if h.Index == bitmapReplayParcelID {
+					path = parcelReplayAttestationPath080(a.dataDir, negative.Attestation)
+				}
+				if err := b.chargeFile(path); err != nil {
 					return 0, err
 				}
 			}

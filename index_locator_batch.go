@@ -186,7 +186,11 @@ func (s *indexStore) stageLocatorBatch(b indexBatch, retention string) error {
 // are unchanged; only shard appends, receipts, active-table and head writes
 // share a physical boundary. Failure retains the stage for explicit retry or
 // Abort. Any pre-head files are filtered orphans under the durable old head.
-func (s *indexStore) FlushLocatorBatch(ctx context.Context) (result error) {
+func (s *indexStore) FlushLocatorBatch(ctx context.Context) error {
+	return s.flushLocatorBatchWorkers(ctx, indexLocatorPersistenceWorkers)
+}
+
+func (s *indexStore) flushLocatorBatchWorkers(ctx context.Context, workers int) (result error) {
 	session := s.locatorBatch
 	if session == nil || len(session.commits) == 0 {
 		return ctx.Err()
@@ -243,20 +247,35 @@ func (s *indexStore) FlushLocatorBatch(ctx context.Context) (result error) {
 		return err
 	}
 	replay := session.retry
-	for _, staged := range session.commits {
-		if err := ctx.Err(); err != nil {
+	// Each immutable commit has a distinct path. Keep its file-level Sync;
+	// join all writes before acknowledging the shared commit directory.
+	written := make([]bool, len(session.commits))
+	existing := make([]bool, len(session.commits))
+	err := runLocatorPersistence(ctx, len(session.commits), workers, func(work context.Context, i int) error {
+		if err := work.Err(); err != nil {
 			return err
 		}
+		staged := session.commits[i]
 		path := filepath.Join(commitDir, staged.checkpoint.Commitment+".json")
 		if _, err := os.Stat(path); err == nil {
-			replay = true
+			existing[i] = true
 		} else if !os.IsNotExist(err) {
 			return err
 		}
 		if err := writeLocatorCommitBytes(path, staged.json); err != nil {
 			return err
 		}
-		s.locatorWriteCounters().CommitWrites++
+		written[i] = true
+		return nil
+	})
+	for i := range written {
+		if written[i] {
+			s.locatorWriteCounters().CommitWrites++
+		}
+		replay = replay || existing[i]
+	}
+	if err != nil {
+		return err
 	}
 	if err := base.syncLocatorDirectory(commitDir); err != nil {
 		return err
@@ -268,7 +287,7 @@ func (s *indexStore) FlushLocatorBatch(ctx context.Context) (result error) {
 	if err := base.requireVisibleLocatorHead(); err != nil {
 		return err
 	}
-	if err := base.appendPackedLocatorGroups(ctx, session.groups, replay); err != nil {
+	if err := base.appendPackedLocatorGroupsWorkers(ctx, session.groups, replay, workers); err != nil {
 		return err
 	}
 	if err := check(); err != nil {

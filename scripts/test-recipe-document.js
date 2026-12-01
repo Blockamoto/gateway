@@ -1,0 +1,10 @@
+const assert=require('node:assert/strict');require('../ui/shell/recipe-document.js');const D=global.GatewayRecipeDocument;
+const model={format:'gateway-recipe',version:1,id:'test',name:'Test',source:'bitcoin.events',flow:{version:2,nodes:[],edges:[]}};
+const fresh=D.write(model);assert(fresh.startsWith('{\n  "gateway"'));assert.deepEqual(D.read(fresh),model);assert(!fresh.includes('"format"'));
+const mixed=' \n{"opaque" : [9007199254740993,-0,1.00,1e0], "gateway" : {"feature": {"x": 18446744073709551616}, "recipe":'+JSON.stringify(Object.fromEntries(Object.entries(model).filter(([k])=>k!=='format')))+'}, "extra":"雪"}\n';
+const prior=D.inspect(mixed),edited=D.write({...model,name:'Changed'},mixed),next=D.inspect(edited);
+assert.equal(edited.slice(0,next.start),mixed.slice(0,prior.start));assert.equal(edited.slice(next.end),mixed.slice(prior.end));assert.equal(D.read(edited).name,'Changed');assert.deepEqual(D.read(mixed).flow.version,2);
+const withinLimit=fresh+' '.repeat(2*1024*1024-Buffer.byteLength(fresh));assert.equal(D.read(withinLimit).id,'test');assert.throws(()=>D.read(withinLimit+' '),/2 MiB/);
+const manyValues=fresh.replace('"gateway": {','"bulk": ['+'0,'.repeat(100000)+'0], "gateway": {');assert.equal(D.read(manyValues).id,'test','primary JSON source does not inherit the separate CBOR node budget');assert.equal(D.write({...model,name:'Many values kept'},manyValues).slice(0,D.inspect(manyValues).start),manyValues.slice(0,D.inspect(manyValues).start));
+for(const bad of ['{"format":"gateway-recipe","version":1}', '{"gateway":{"recipe":{"version":1,"format":"gateway-recipe"}}}', '{"gateway":{"recipe":{"version":1,"Version":1}},"Gateway":{}}','{"gateway":{"recipe":{"version":1}},"gateway":{}}','{"gateway":{"recipe":{"version":1.0}}}','{"gateway":{"recipe":{"version":1}},"opaque":{"x":1,"x":2}}','{"gateway":{"recipe":{"version":1}},"opaque":"\\ud800"}'])assert.throws(()=>D.read(bad),bad);
+console.log('Nested recipe document adapter PASS: direct paths, exact unknown namespace splicing, graph versions, malformed/ambiguous input.');

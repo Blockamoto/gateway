@@ -1,0 +1,221 @@
+{"gateway":{"recipe":{
+  "version": 1,
+  "id": "flow-fanout",
+  "name": "Flow fan-out",
+  "source": "bitcoin.ordered",
+  "origin": 1,
+  "history": "sparse",
+  "dependencies": [],
+  "tables": [
+    {
+      "name": "values",
+      "key": "ref"
+    },
+    {
+      "name": "scripts",
+      "key": "ref"
+    }
+  ],
+  "storage": "rows.json.v1",
+  "ordered": {
+    "steps": [
+      {
+        "op": "for_events",
+        "body": [
+          {
+            "op": "if",
+            "expr": {
+              "call": "eq",
+              "args": [
+                {
+                  "field": "kind"
+                },
+                {
+                  "literal": {
+                    "kind": "text",
+                    "text": "output"
+                  }
+                }
+              ]
+            },
+            "body": [
+              {
+                "op": "emit",
+                "table": "values",
+                "key": {
+                  "call": "output_ref",
+                  "args": [
+                    {
+                      "field": "height"
+                    },
+                    {
+                      "field": "tx_index"
+                    },
+                    {
+                      "field": "vout"
+                    }
+                  ]
+                },
+                "expr": {
+                  "object": {
+                    "ref": {
+                      "call": "output_ref",
+                      "args": [
+                        {
+                          "field": "height"
+                        },
+                        {
+                          "field": "tx_index"
+                        },
+                        {
+                          "field": "vout"
+                        }
+                      ]
+                    },
+                    "block_hash": {
+                      "field": "block"
+                    },
+                    "value_sats": {
+                      "field": "value"
+                    }
+                  }
+                }
+              },
+              {
+                "op": "emit",
+                "table": "scripts",
+                "key": {
+                  "call": "output_ref",
+                  "args": [
+                    {
+                      "field": "height"
+                    },
+                    {
+                      "field": "tx_index"
+                    },
+                    {
+                      "field": "vout"
+                    }
+                  ]
+                },
+                "expr": {
+                  "object": {
+                    "ref": {
+                      "call": "output_ref",
+                      "args": [
+                        {
+                          "field": "height"
+                        },
+                        {
+                          "field": "tx_index"
+                        },
+                        {
+                          "field": "vout"
+                        }
+                      ]
+                    },
+                    "block_hash": {
+                      "field": "block"
+                    },
+                    "script": {
+                      "field": "script"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "flow": {
+    "version": 1,
+    "nodes": [
+      {
+        "id": "source",
+        "kind": "source",
+        "source": "bitcoin.ordered",
+        "x": 35,
+        "y": 75
+      },
+      {
+        "id": "outputs",
+        "kind": "outputs",
+        "x": 295,
+        "y": 75
+      },
+      {
+        "id": "fields-0",
+        "kind": "project",
+        "fields": [
+          "ref",
+          "block_hash",
+          "value_sats"
+        ],
+        "x": 555,
+        "y": 40
+      },
+      {
+        "id": "retain-0",
+        "kind": "retain",
+        "table": "values",
+        "key": "ref",
+        "enabled": true,
+        "x": 815,
+        "y": 40
+      },
+      {
+        "id": "fields-1",
+        "kind": "project",
+        "fields": [
+          "ref",
+          "block_hash",
+          "script"
+        ],
+        "x": 555,
+        "y": 220
+      },
+      {
+        "id": "retain-1",
+        "kind": "retain",
+        "table": "scripts",
+        "key": "ref",
+        "enabled": true,
+        "x": 815,
+        "y": 220
+      },
+      {
+        "id": "unused",
+        "kind": "retain",
+        "table": "unused",
+        "key": "ref",
+        "enabled": false,
+        "x": 815,
+        "y": 400
+      }
+    ],
+    "edges": [
+      {
+        "from": "source",
+        "to": "outputs"
+      },
+      {
+        "from": "outputs",
+        "to": "fields-0"
+      },
+      {
+        "from": "fields-0",
+        "to": "retain-0"
+      },
+      {
+        "from": "outputs",
+        "to": "fields-1"
+      },
+      {
+        "from": "fields-1",
+        "to": "retain-1"
+      }
+    ]
+  }
+}}}

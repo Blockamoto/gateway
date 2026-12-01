@@ -89,6 +89,17 @@ func recipeVerifiedParse(ctx context.Context, height int64, hash string, raw []b
 // builder supplies its private parser result; native ingestion retains its
 // existing source-admission contract. A sink observes one event at a time.
 func recipeVerifiedWalk(ctx context.Context, b blockView, sink func(map[string]recipeOrderedValue) error) error {
+	return recipeVerifiedWalkWithCapacity(ctx, b, recipeVerifiedEventCapacity{}, sink)
+}
+
+// Allocation hints for adapters which add fields before handing an event to
+// their sink. Events remain separate owned maps, with the same values/order.
+type recipeVerifiedEventCapacity struct {
+	Common, Input, Output int
+	fields                recipeEventProjection
+}
+
+func recipeVerifiedWalkWithCapacity(ctx context.Context, b blockView, capacity recipeVerifiedEventCapacity, sink func(map[string]recipeOrderedValue) error) error {
 	if ctx == nil || sink == nil || b.Height < 0 || len(b.Transactions) == 0 || b.TransactionCount != uint64(len(b.Transactions)) || !b.Transactions[0].Coinbase {
 		return fmt.Errorf("invalid verified event input")
 	}
@@ -109,7 +120,21 @@ func recipeVerifiedWalk(ctx context.Context, b blockView, sink func(map[string]r
 			return fmt.Errorf("invalid verified coinbase")
 		}
 		common := func(kind string) map[string]recipeOrderedValue {
-			return map[string]recipeOrderedValue{"kind": rovText(kind), "height": rovUint(uint64(b.Height)), "block": rovText(b.Hash), "txid": rovText(tx.TxID), "tx_index": rovUint(uint64(ti)), "coinbase": rovBool(ti == 0), "output_count": rovUint(uint64(len(tx.Outputs)))}
+			size := capacity.Common
+			if kind == "input" {
+				size = capacity.Input
+			} else if kind == "output" {
+				size = capacity.Output
+			}
+			v := make(map[string]recipeOrderedValue, size)
+			capacity.fields.put(v, "kind", rovText(kind))
+			capacity.fields.put(v, "height", rovUint(uint64(b.Height)))
+			capacity.fields.put(v, "block", rovText(b.Hash))
+			capacity.fields.put(v, "txid", rovText(tx.TxID))
+			capacity.fields.put(v, "tx_index", rovUint(uint64(ti)))
+			capacity.fields.put(v, "coinbase", rovBool(ti == 0))
+			capacity.fields.put(v, "output_count", rovUint(uint64(len(tx.Outputs))))
+			return v
 		}
 		if e := emit(common("tx_begin")); e != nil {
 			return e
@@ -120,8 +145,8 @@ func recipeVerifiedWalk(ctx context.Context, b blockView, sink func(map[string]r
 					return fmt.Errorf("invalid verified input order")
 				}
 				v := common("input")
-				v["prev_txid"] = rovText(in.PrevTxID)
-				v["prev_vout"] = rovUint(uint64(in.PrevVout))
+				capacity.fields.put(v, "prev_txid", rovText(in.PrevTxID))
+				capacity.fields.put(v, "prev_vout", rovUint(uint64(in.PrevVout)))
 				if e := emit(v); e != nil {
 					return e
 				}
@@ -139,9 +164,11 @@ func recipeVerifiedWalk(ctx context.Context, b blockView, sink func(map[string]r
 				return e
 			}
 			v := common("output")
-			v["vout"] = rovUint(uint64(i))
-			v["value"] = rovUint(out.ValueSats)
-			v["script"] = rovBytes(script)
+			capacity.fields.put(v, "vout", rovUint(uint64(i)))
+			capacity.fields.put(v, "value", rovUint(out.ValueSats))
+			if capacity.fields.has("script") {
+				v["script"] = rovBytes(script)
+			}
 			if e = emit(v); e != nil {
 				return e
 			}

@@ -60,12 +60,14 @@ func (m *recipeOrderedMachine) rangeCall(name string, args []recipeOrderedValue)
 	fail := func() (recipeOrderedValue, bool, error) {
 		return recipeOrderedValue{}, true, fmt.Errorf("invalid arguments to ordered function %s", name)
 	}
-	// Charge all interval scans to the current event's structural-work budget.
-	// The streaming host resets this per event, with cancellation throughout.
+	// Old programs charge per event; v2 retains the complete unit's ledger.
 	charge := func(n int) error {
 		n = n/1024 + 1
-		if n > recipeOrderedMaxWork-m.work {
+		if n > m.workLimit()-m.work {
 			return errRecipeStateBudget
+		}
+		if err := m.chargeHostWork(n); err != nil {
+			return err
 		}
 		m.work += n
 		return m.ctx.Err()

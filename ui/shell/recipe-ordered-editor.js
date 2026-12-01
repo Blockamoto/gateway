@@ -12,11 +12,12 @@
   const fifoFields=[...fields,'id','unbound','has_pointer','input_value','input_offset','pointer','outputs_value'];
   const projectionFields=['block','height','tx_index','vout','value','script','add'];
   const tableFields=fields.filter(name=>!['fact_page','fact_row'].includes(name));
+  const coreFields=[...tableFields,'wtxid','input_count','version_bits','lock_time','segwit','sequence','script_sig','witness'];
   const revealFields=['kind','block','txid','ref','content_hash','height','tx_index','reveal_index','input_index','parent_count','parents','body','content_type','has_body','has_content_type','incomplete_fields','duplicate_fields'];
   const lookupProviders=[['cohort','In-run Coin evidence'],['same_block','Earlier transactions in this block'],['stored','Retained TXIO creation evidence'],['provider','Configured parent transaction sources']];
   const arities={eq:2,not:1,present:1,add_uint:2,sub_uint:2,add_money:2,sub_money:2,less_equal:2,outpoint:2,output_ref:3,input_ref:3,destination:1,payment_destination:1,retains:2,bip30_exception:3,get:2,range_empty:0,range_subsidy:1,range_concat:2,range_split:2,range_value:1,range_at:2};
-  Object.assign(arities,{text_concat:2,inscription_ref:3,bytes_length:1,bytes_ascii:1,bytes_slice:3,bytes_concat:2,bytes_equal:2,bytes_find:2,bytes_find_fold_ascii:2,decimal_parse:1,decimal_format:1,media_type:1,list_length:1,list_at:2,list_contains:2});
-  const operations={let:['name','expr'],read:['name','table','key'],put:['table','key','expr'],delete:['table','key'],if:['expr','body','else'],require:['name','expr'],emit:['table','key','expr'],for_range:['name','expr','body'],for_events:['body']};
+  Object.assign(arities,{text_concat:2,inscription_ref:3,bytes_length:1,bytes_ascii:1,bytes_slice:3,bytes_concat:2,bytes_equal:2,bytes_find:2,bytes_find_fold_ascii:2,decimal_parse:1,decimal_format:1,media_type:1,list_length:1,list_at:2,list_contains:2,and:2,or:2,bit_and:2,uint_bytes_le:2,bytes_sha256:1,bytes_reverse:1,bytes_trim_end:2,object_set:3,script_tokens:1,script_token_at:2,bytes_utf8:1,bytes_hex:1,bytes_u64_le:1,list_append:2,list_concat:2,object_find:2,cbor_item:2,bytes_brotli:2,bytes_arc4:2,json_item:2,leb128_u128:2,mul_uint:2});
+  const operations={let:['name','expr'],read:['name','table','key'],put:['table','key','expr'],delete:['table','key'],if:['expr','body','else'],require:['name','expr'],emit:['table','key','expr'],for_each:['name','expr','body'],for_range:['name','expr','body'],for_events:['body']};
   const uint=text=>typeof text==='string'&&/^(0|[1-9][0-9]*)$/.test(text)&&(text.length<20||text.length===20&&text<='18446744073709551615');
   function valueSupported(value,depth=0){
     if(depth>32||!object(value))return false;
@@ -48,22 +49,23 @@
       if(Object.hasOwn(step,'name')&&(typeof step.name!=='string'||!step.name))return false;
       if(Object.hasOwn(step,'table')&&!(step.op==='emit'?(scope?.output?scope.tables:scope?.emitTables||['prevouts']):step.op==='read'?scope?.readTables||scope?.stateTables||['coins','counts']:scope?.stateTables||['coins','counts']).includes(step.table))return false;
       if(scope?.fifo&&step.table==='history'&&step.op!=='put')return false;
-      if(['let','read','for_range'].includes(step.op)&&!step.name)return false;
+      if(['let','read','for_range','for_each'].includes(step.op)&&!step.name)return false;
       if(['read','put','delete','emit'].includes(step.op)&&!expressionSupported(step.key,0,scope?.fields))return false;
-      if(['let','put','if','require','emit','for_range'].includes(step.op)&&!expressionSupported(step.expr,0,scope?.fields))return false;
-      if(['if','for_range','for_events'].includes(step.op)&&!stepsSupported(step.body,depth+1,scope))return false;
+      if(['let','put','if','require','emit','for_range','for_each'].includes(step.op)&&!expressionSupported(step.expr,0,scope?.fields))return false;
+      if(['if','for_range','for_each','for_events'].includes(step.op)&&!stepsSupported(step.body,depth+1,scope))return false;
       if(Object.hasOwn(step,'else')&&!stepsSupported(step.else,depth+1,scope))return false;
       return true;
     });
   }
   function toGuided(definition){
     const d=definition;
-    if(!keys(d,['format','version','id','name','source','origin','history','storage','dependencies','lookups','exports','tables','ordered'])||d.format!=='gateway-recipe'||d.version!==1||typeof d.id!=='string'||typeof d.name!=='string'||!['bitcoin.ordered','bitcoin.reveal','dependency.utxo','bitcoin.fifo','bitcoin.header','bitcoin.block','bitcoin.block_body'].includes(d.source)||!Number.isSafeInteger(d.origin)||d.origin<0)return null;
+    if(!keys(d,['format','version','id','name','source','origin','history','storage','dependencies','lookups','exports','tables','ordered'])||d.format!=='gateway-recipe'||d.version!==1||typeof d.id!=='string'||typeof d.name!=='string'||!['bitcoin.ordered','bitcoin.events','bitcoin.reveal','dependency.utxo','bitcoin.fifo','bitcoin.header','bitcoin.block','bitcoin.block_body'].includes(d.source)||!Number.isSafeInteger(d.origin)||d.origin<0)return null;
     const projection=d.source==='dependency.utxo'&&d.history==='projection'&&d.storage==='bitcoin.address.cow.v1'&&d.origin===0;
     const fifo=d.source==='bitcoin.fifo'&&d.history==='ordered'&&d.storage==='bitcoin.sats.cow.v1'&&d.origin===0;
     const sparse=d.history==='sparse'&&d.storage==='rows.json.v1';
     if(wholeSource(d.source)&&!sparse)return null;
-    const generic=['bitcoin.ordered','bitcoin.reveal'].includes(d.source)&&d.history==='ordered'&&d.storage==='tables.cow.v1';
+    const generic=['bitcoin.ordered','bitcoin.events','bitcoin.reveal'].includes(d.source)&&d.history==='ordered'&&d.storage==='tables.cow.v1';
+    if(d.source==='bitcoin.events'&&!generic&&!sparse)return null;
     if(d.source==='bitcoin.reveal'&&!generic)return null;
     if(d.source==='dependency.utxo'&&!projection||d.source==='bitcoin.fifo'&&!fifo||!generic&&!fifo&&!projection&&!sparse&&(d.origin!==0||d.history!=='ordered'||d.storage!=='bitcoin.utxo.cow.v2'))return null;
     if(projection){
@@ -95,7 +97,7 @@
       if(Object.hasOwn(d,'exports')&&(!Array.isArray(d.exports)||d.exports.length))return null;
       if(d.tables.length!==2||!d.tables.every(t=>keys(t,['name','key'])&&((t.name==='coins'&&t.key==='outpoint')||(t.name==='counts'&&t.key==='txid'))))return null;
     }
-    if(!keys(d.ordered,['steps'])||!stepsSupported(d.ordered.steps,0,{output:sparse||projection,lookups:lookups.length>0,fifo,generic,fields:projection?projectionFields:fifo?fifoFields:generic?(d.source==='bitcoin.reveal'?revealFields:tableFields):wholeSource(d.source)?wholeFields(d.source):fields,tables:d.tables.map(t=>t.name),stateTables:sparse?lookups.map(value=>value.name):fifo||generic?d.tables.map(t=>t.name):undefined,readTables:generic?[...d.tables.map(t=>t.name),...(d.dependencies||[]).map(dep=>dep.name),...lookups.map(value=>value.name)]:undefined,emitTables:fifo?['identities','lost','incarnations']:undefined})||d.ordered.steps.length!==1||d.ordered.steps[0].op!=='for_events')return null;
+    if(!keys(d.ordered,['steps'])||!stepsSupported(d.ordered.steps,0,{output:sparse||projection,lookups:lookups.length>0,fifo,generic,fields:projection?projectionFields:fifo?fifoFields:generic?(d.source==='bitcoin.reveal'?revealFields:d.source==='bitcoin.events'?coreFields:tableFields):wholeSource(d.source)?wholeFields(d.source):d.source==='bitcoin.events'?coreFields:fields,tables:d.tables.map(t=>t.name),stateTables:sparse?lookups.map(value=>value.name):fifo||generic?d.tables.map(t=>t.name):undefined,readTables:generic?[...d.tables.map(t=>t.name),...(d.dependencies||[]).map(dep=>dep.name),...lookups.map(value=>value.name)]:undefined,emitTables:fifo?['identities','lost','incarnations']:undefined})||d.ordered.steps.length!==1||d.ordered.steps[0].op!=='for_events')return null;
     return copy(d);
   }
   function fromGuided(definition){
@@ -119,10 +121,10 @@
   }
   function instruction(op){
     const step={op};
-    if(['let','read','for_range'].includes(op))step.name='value';
+    if(['let','read','for_range','for_each'].includes(op))step.name='value';
     if(['read','put','delete','emit'].includes(op)){step.table=op==='emit'?'prevouts':'coins';step.key={field:'txid'};}
-    if(['let','put','if','require','emit','for_range'].includes(op))step.expr=op==='for_range'?{literal:{kind:'uint',uint:'0'}}:op==='if'||op==='require'?{literal:{kind:'bool',bool:true}}:missing();
-    if(['if','for_range','for_events'].includes(op))step.body=[];
+    if(['let','put','if','require','emit','for_range','for_each'].includes(op))step.expr=op==='for_each'?{literal:{kind:'list',list:[]}}:op==='for_range'?{literal:{kind:'uint',uint:'0'}}:op==='if'||op==='require'?{literal:{kind:'bool',bool:true}}:missing();
+    if(['if','for_range','for_each','for_events'].includes(op))step.body=[];
     if(op==='if')step.else=[];
     return step;
   }
@@ -134,7 +136,7 @@
     const changed=()=>{editEpoch++;for(const check of removalChecks)check();onChange();};
     const outputOnly=()=>['sparse','projection'].includes(model?.history);
     const generic=()=>model?.storage==='tables.cow.v1';
-    const stateFields=()=>model?.source==='bitcoin.reveal'?revealFields:tableFields;
+    const stateFields=()=>model?.source==='bitcoin.reveal'?revealFields:model?.source==='bitcoin.events'?coreFields:tableFields;
     const sourceCapability=()=>getCatalogue()?.sources?.find(source=>source.id===model.source);
     const stateSource=()=>sourceCapability()?.state_sources?.find(source=>source.history===model.history&&source.storage===model.storage);
     const availableOperations=()=>Object.keys(operations).filter(op=>op!=='for_events'&&!(outputOnly()&&(['put','delete'].includes(op)||op==='read'&&!(model.lookups||[]).length))&&!(generic()&&op==='emit'));
@@ -181,7 +183,7 @@
         }));
         if(mode==='field'){
           const declared=stateSource()?.fields||sourceCapability()?.fields;
-          const available=Array.isArray(declared)?declared.filter(f=>Array.isArray(f.path)&&f.path.length===1).map(f=>f.path[0]):model?.history==='projection'?projectionFields:fifo()?fifoFields:generic()?stateFields():wholeSource(model.source)?wholeFields(model.source):fields;
+          const available=Array.isArray(declared)?declared.filter(f=>Array.isArray(f.path)&&f.path.length===1).map(f=>f.path[0]):model?.history==='projection'?projectionFields:fifo()?fifoFields:generic()?stateFields():wholeSource(model.source)?wholeFields(model.source):model.source==='bitcoin.events'?coreFields:fields;
           host.append(select('Source field',generic()?available.filter(name=>stateFields().includes(name)):available,expr.field,value=>{expr.field=value;}));
         }
         if(mode==='var')host.append(textInput('Variable name',expr.var,value=>{expr.var=value;}));
@@ -201,7 +203,7 @@
         const details=lazy((index+1)+'. '+step.op+(step.name?' '+step.name:''),body=>{
           const fields=el('div');fields.className='ordered-editor-fields';
           fields.append(select('Instruction',availableOperations(),step.op,op=>{steps[index]=newInstruction(op);paint();}));
-          if(['let','read','for_range'].includes(step.op))fields.append(textInput('Bind variable',step.name,value=>{step.name=value;}));
+          if(['let','read','for_range','for_each'].includes(step.op))fields.append(textInput('Bind variable',step.name,value=>{step.name=value;}));
           if(step.op==='require')fields.append(textInput('Assertion name',step.name,value=>{if(value)step.name=value;else delete step.name;}));
           if(['read','put','delete','emit'].includes(step.op))fields.append(select('Table',tableChoices(step.op),step.table,value=>{step.table=value;const lookup=step.op==='read'&&generic()&&(model.lookups||[]).find(source=>source.name===value);if(lookup){step.key=lookup.key==='transaction_ref'?{call:'text_concat',args:[{call:'text_concat',args:[{call:'decimal_format',args:[{field:'tx_index'}]},{literal:{kind:'text',text:'.'}}]},{call:'decimal_format',args:[{field:'height'}]}]}:lookup.key==='input_ref'?{field:'input_ref'}:lookup.key==='inscription_pair'?{call:'text_concat',args:[{call:'text_concat',args:[{field:'ref'},{literal:{kind:'text',text:';'}}]},{literal:{kind:'text',text:'0i0.0'}}]}:lookup.key==='height'?{call:'decimal_format',args:[{field:'height'}]}:model.source==='bitcoin.reveal'?{field:'ref'}:{call:'inscription_ref',args:[{field:'height'},{field:'tx_index'},{literal:{kind:'uint',uint:'0'}}]};paint();}}));
           body.append(fields);

@@ -134,11 +134,22 @@ func TestBitmapCanonicalParcelSelectedDistrictAndProvenance(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			appendSatFixture := func(block blockView) {
+				// This frozen canonical-v1 policy fixture uses synthetic
+				// transaction IDs to isolate retained Sat provenance. Supply
+				// its complete oracle inventory explicitly; decoded fields
+				// are not current owned-raw source authority.
+				inventory, e := extractInscriptionOccurrences(block)
+				if e != nil {
+					t.Fatal(e)
+				}
+				if e = sat.appendPreparedBlock(block, 0, "pruned", &inventory); e != nil {
+					t.Fatal(e)
+				}
+			}
 			for _, block := range []blockView{b0, b1, b2} {
 				if tc.sat {
-					if err = sat.appendBlock(block, 0, "pruned"); err != nil {
-						t.Fatal(err)
-					}
+					appendSatFixture(block)
 				}
 				if err = district.Apply(ctx, block, nil); err != nil {
 					t.Fatal(err)
@@ -163,9 +174,7 @@ func TestBitmapCanonicalParcelSelectedDistrictAndProvenance(t *testing.T) {
 			child := utxoFixtureSpend(86004, []inputView{{N: 0, PrevTxID: prev, Witness: ordWitness050(inscriptionTestScript(parts...))}}, 10)
 			b3 := utxoFixtureBlock(3, b2.Hash, utxoFixtureCoinbase(86005, subsidyAtHeight(3)), child)
 			if tc.advanceSat {
-				if err = sat.appendBlock(b3, 0, "pruned"); err != nil {
-					t.Fatal(err)
-				}
+				appendSatFixture(b3)
 				if tc.name == "collected-preblock-is-gap" {
 					// Collection is incremental and may need multiple bounded
 					// mark passes before it can safely sweep the old state.

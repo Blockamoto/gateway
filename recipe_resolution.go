@@ -5,6 +5,7 @@ package main
 // semantic hash, source authority, dependencies and consent through publication.
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 )
 
@@ -29,18 +30,44 @@ func recipeResolveView(view recipeRegistryView) (resolvedSavedRecipe, error) {
 	if !view.Validated {
 		return resolvedSavedRecipe{}, fmt.Errorf("saved recipe cannot be resolved under the current interpreter: %s", view.Note)
 	}
-	d, err := parseRecipe([]byte(view.RecipeJSON))
-	if err != nil {
-		return resolvedSavedRecipe{}, fmt.Errorf("saved recipe cannot be parsed: %w", err)
-	}
-	program, err := compileRecipe(d)
+	current, _, err := recipeRegistryCompile([]byte(view.RecipeJSON))
 	if err != nil {
 		return resolvedSavedRecipe{}, fmt.Errorf("saved recipe cannot be compiled: %w", err)
 	}
-	if program.semanticHash() != view.SemanticHash || program.definition.ID != view.Recipe.ID {
+	if current.SemanticHash != view.SemanticHash || current.Recipe.ID != view.Recipe.ID {
 		return resolvedSavedRecipe{}, fmt.Errorf("saved recipe semantic identity differs from the installed interpreter")
 	}
-	view.Recipe = program.definition
+	view.Recipe = current.Recipe
+	return recipeDescribeResolvedView(view)
+}
+
+// Built-in dependency resolvers call this only after checking their exact
+// installed scope, revision and semantic pins. A built-in is not registered as
+// a user recipe, so it must not enter the public reserved-ID admission path.
+func recipeResolveBuiltinProgram(program *recipeProgram, revision, semantic string) (resolvedSavedRecipe, error) {
+	if program == nil || program.semanticHash() != semantic || !recipeStoreHashValid(revision) {
+		return resolvedSavedRecipe{}, fmt.Errorf("builtin recipe identity is invalid")
+	}
+	canonical, err := json.Marshal(program.definition)
+	if err != nil || recipeRegistryRevisionHash(semantic, canonical) != revision {
+		return resolvedSavedRecipe{}, fmt.Errorf("builtin recipe revision differs from the installed program")
+	}
+	// Own every AST slice/map returned to callers; none may alias a frozen
+	// installed program. Its private AST spelling retains the native identity.
+	definition, err := parseRecipeDefinition(canonical)
+	if err != nil {
+		return resolvedSavedRecipe{}, err
+	}
+	raw, err := recipeMarshalDocument(definition)
+	if err != nil {
+		return resolvedSavedRecipe{}, err
+	}
+	return recipeDescribeResolvedView(recipeRegistryView{Recipe: definition, RecipeJSON: string(raw), JSONSHA256: recipeStoreHash(raw), Revision: revision, SemanticHash: semantic, Validated: true})
+}
+
+// The caller supplies an owned, already checked definition. Description never
+// admits a run, writes a registry entry or substitutes missing source coverage.
+func recipeDescribeResolvedView(view recipeRegistryView) (resolvedSavedRecipe, error) {
 	var source recipeSourceCapability
 	catalogue := recipeCatalogue()
 	for _, candidate := range catalogue.Sources {
@@ -89,8 +116,8 @@ func recipeResolveView(view recipeRegistryView) (resolvedSavedRecipe, error) {
 
 // ResolveSavedRecipe reads current head when revision is empty. For an older
 // revision the caller must provide the semantic hash saved at admission.
-// Per-revision receipts preserve newer historical identities, while older
-// revisions may lack one; a changed or unknown profile cannot resume a run.
+// Every revision requires its retained receipt; a changed or unknown profile
+// cannot resume a run.
 // expectedSemanticHash may also fence a current-head read.
 func (a *app) ResolveSavedRecipe(ctx context.Context, id, revision, expectedSemanticHash string) (resolvedSavedRecipe, error) {
 	if a == nil || a.dataDir == "" || ctx == nil {

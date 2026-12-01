@@ -1,0 +1,113 @@
+'use strict';
+// Pure presentation of authenticated inventories and committed run windows.
+// Checkpoint heights alone never establish aggregate block coverage.
+(function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;if(root)root.GatewayIndexProgress=api;})(typeof window==='object'?window:null,function(){
+  const height=n=>Number.isSafeInteger(n)&&n>=0&&n<Number.MAX_SAFE_INTEGER;
+  const hash=s=>typeof s==='string'&&/^[0-9a-f]{64}$/i.test(s);
+  const invalidChain=s=>/stale|reorg|mismatch|unavailable|invalid|unknown|changed|review_limit/.test(s||'');
+  function unknown(label,state,statusLabel,detail){return {known:false,percent:null,percentageText:'Unknown',completed:null,total:null,from:null,to:null,label,state,statusLabel,detail};}
+  function measured(label,from,to,completed,state,statusLabel,detail){
+    const total=to-from+1;
+    if(!Number.isSafeInteger(total)||total<=0||!Number.isSafeInteger(completed)||completed<0||completed>total)return unknown(label,'unknown','Inventory incomplete','The available counts do not establish an exact block denominator.');
+    let percent=completed/total*100;
+    if(completed<total&&percent>=100)percent=99.99999999999999;
+    const percentageText=completed===0?'0%':completed===total?'100%':percent<.1?'<0.1%':percent>99.9?'>99.9%':Number(percent.toFixed(1))+'%';
+    return {known:true,percent,percentageText,completed,total,from,to,label,state,statusLabel,detail};
+  }
+  function ranges(rows){
+    if(!Array.isArray(rows))return null;
+    const sorted=[];
+    for(const row of rows){if(!row||!height(row.from)||!height(row.to)||row.to<row.from)return null;sorted.push({from:row.from,to:row.to});}
+    sorted.sort((a,b)=>a.from-b.from||a.to-b.to);
+    const out=[];
+    for(const row of sorted){const last=out[out.length-1];if(last&&row.from<=last.to+1)last.to=Math.max(last.to,row.to);else out.push(row);}
+    return out;
+  }
+  function countCovered(rows,gaps,from,to){
+    let count=0,firstGap=0;
+    for(const row of rows){let start=Math.max(row.from,from);const end=Math.min(row.to,to);if(start>end)continue;
+      while(firstGap<gaps.length&&gaps[firstGap].to<start)firstGap++;
+      for(let i=firstGap;i<gaps.length&&gaps[i].from<=end;i++){const gap=gaps[i];if(gap.from>start)count+=gap.from-start;start=Math.max(start,gap.to+1);if(start>end)break;}
+      if(start<=end)count+=end-start+1;
+      if(!Number.isSafeInteger(count))return null;
+    }
+    return count;
+  }
+  function coverage(def,snapshot){
+    const id=def.id,label=id==='headers'?'Local headers':id==='blocks'?'Retained Raw coverage':'Indexed coverage';
+    if(def.locked===true||(def.buildable===false&&id!=='headers'))return unknown(label,'unavailable','Unavailable',def.lock_reason||'This index does not expose an available block inventory.');
+    if(id==='address-state')return unknown(label,'snapshot','Snapshot state','Current UTXOs is a projection of one saved checkpoint, not a block-range scan.');
+    if(id==='sat-state'||id==='txio-sat-ranges')return unknown(label,'partial','Output coverage','Saved Sat ranges describe retained outputs; they do not establish complete coverage of every block.');
+    const timeline=snapshot.timeline,observation=snapshot.observation;
+    if(!timeline||timeline.tip_known!==true||!height(timeline.tip_height)||!hash(timeline.tip_hash))return unknown(label,'unknown','Local tip unknown','A verified selected local-chain tip is needed to define the coverage scope.');
+    if(observation?.details_chain_current!==true)return unknown(label,'stale','Chain changed','The coverage observation has not been verified against the current selected local chain.');
+    const track=(timeline.tracks||[]).find(t=>t.id===id);
+    if(!track)return unknown(label,'unknown','Inventory unavailable','No complete block-range inventory is available for this index.');
+    if(track.locked===true)return unknown(label,'unavailable','Unavailable',track.note||'This index is unavailable.');
+    const from=track.potential_from,to=timeline.tip_height;
+    if(!height(from))return unknown(label,'unknown','Scope unknown','The first applicable local-chain block is not established.');
+    if(from>to)return unknown(label,'not-applicable','No applicable blocks','The observed local chain has not reached this index’s first applicable block.');
+    if((snapshot.instances||[]).some(i=>i.definition===id&&invalidChain(i.verification)))return unknown(label,'stale','Chain changed','Saved index anchors need verification against the selected local chain.');
+    let rows,gaps;
+    if(id==='blocks'){
+      const retained=track.retained_coverage;
+      if(retained?.complete!==true||retained.state!=='complete'||retained.scope!=='gateway_retained_raw')return unknown(label,'unknown','Inventory incomplete','A complete inventory of retained Gateway Raw blocks is required. Provider and temporary-cache ranges do not establish retained coverage.');
+      rows=ranges(retained.ranges);gaps=[];
+      if(rows&&retained.total_blocks!==undefined&&countCovered(rows,[],0,Number.MAX_SAFE_INTEGER-1)!==retained.total_blocks)return unknown(label,'unknown','Inventory inconsistent','The retained Raw ranges and block count disagree.');
+    }else{
+      if(track.coverage_complete!==true)return unknown(label,'unknown','Inventory incomplete','Available ranges are partial, occurrence-only or not fully checked; missing blocks remain unknown.');
+      rows=ranges(track.coverage);gaps=ranges(track.gaps||[]);
+    }
+    if(!rows||!gaps)return unknown(label,'unknown','Inventory incomplete','A complete, valid block-range inventory is required before a percentage can be shown.');
+    const completed=countCovered(rows,gaps,from,to);
+    const detail=id==='headers'?'Headers present in the observed selected local chain. This measures local header coverage, not network synchronization or transaction validation.':id==='blocks'?'Retained Gateway Raw blocks within the observed selected local chain. Other providers and temporary cache contents are excluded.':'Saved whole-block ranges within the observed selected local chain. Gaps are excluded; this is not network catch-up progress.';
+    const age=observation.details_age_milliseconds;
+    const statusLabel='Recorded snapshot'+(Number.isSafeInteger(age)&&age>=0?' · '+Math.floor(age/1000)+' s old':'')+(observation.details_refreshing===true?' · refreshing':'');
+    return measured(label,from,to,completed,'recorded',statusLabel,detail);
+  }
+  function runProgress(def,snapshot){
+    const document=snapshot.run,record=document?.run;
+    if(!document||document.error)return unknown('Run window','unknown','Run status unavailable','No successful current run observation is available.');
+    const consumers=record?.consumers;
+    if(record&&!Array.isArray(consumers))return unknown('Run window','unknown','Run status unavailable','The current run consumer inventory is unavailable.');
+    const consumer=consumers?.find(c=>c.index===def.id);
+    if(!consumer){
+      const legacy=[snapshot.job,...(snapshot.jobs||[])].find(j=>j&&j.index===def.id&&!['complete','cancelled'].includes(j.state));
+      return legacy?unknown('Run window','legacy','Legacy job','This job does not expose the selected-chain anchors needed for a trustworthy run percentage.'):null;
+    }
+    if(consumer.state==='off'||consumer.admission_state==='off')return null;
+    const selection=record.request?.consumers?.find(c=>c.index===def.id),live=selection?.live===true&&record.request?.out==null;
+    const last=['complete','cancelled','failed'].includes(record.state),label=last?'Last run':live?'Live window':'Run window';
+    if(def.savedRecipe===true&&(!def.revision||!hash(def.semantic_hash)||consumer.recipe_revision!==def.revision||consumer.recipe_semantic_hash!==def.semantic_hash))return unknown(label,'stale','Recipe changed','The run does not establish progress for this saved recipe revision and semantic identity.');
+    if(def.locked===true||consumer.admission_state==='blocked'||['blocked','needs_prerequisite','rebuild_required'].includes(consumer.state))return unknown(label,'blocked','Blocked',consumer.reason||'The consumer does not have an admitted processing window.');
+    if(def.id==='address-state'||['snapshot_projection','checkpoint_projection'].includes(consumer.range_mode))return unknown(label,'snapshot','Snapshot state','This consumer projects a checkpoint rather than scanning a block range.');
+    if(!['contiguous_append','complete_prefix','continuous_prefix'].includes(consumer.range_mode))return unknown(label,'sparse','Sparse work','A highest saved height does not establish completed blocks across a sparse processing window.');
+    if(snapshot.observation?.run_chain_current!==true||!hash(record.target_hash)||!height(record.target_height)||invalidChain(consumer.source_chain_state)||invalidChain(consumer.saved_coverage_state))return unknown(label,'stale','Chain changed','The run target and committed anchors must match the selected local chain before progress can be shown.');
+    const tip=snapshot.observation?.details_chain_current===true?snapshot.timeline:null;
+    if((tip?.tip_known===true&&record.target_height===tip.tip_height&&record.target_hash.toLowerCase()!==String(tip.tip_hash).toLowerCase())||(consumer.height===record.target_height&&hash(consumer.block_hash)&&consumer.block_hash.toLowerCase()!==record.target_hash.toLowerCase()))return unknown(label,'stale','Chain changed','The reported hashes disagree at the same selected-chain height.');
+    const from=consumer.from,to=consumer.to;
+    if(!height(from)||!height(to)||to>record.target_height)return unknown(label,'unknown','Scope unknown','The admitted consumer window is unavailable or does not match the run target.');
+    if(from>to)return unknown(label,'not-applicable','No applicable blocks','This consumer has no applicable blocks in the admitted window.');
+    if(live&&!last&&to!==record.target_height)return unknown(label,'waiting','Live target advancing','The live consumer window is being updated to the current run target.');
+    if(!selection||selection.armed!==true&&selection.live!==true||!['ready','running','waiting','waiting_for_consumer','paused','pausing','complete','cancelled','failed'].includes(consumer.state)||!['running','waiting','paused','pausing','complete','cancelled','failed'].includes(record.state))return unknown(label,'unknown','Run status unavailable','An admitted consumer and known run state are required.');
+    const committed=consumer.height;
+    if(!Number.isSafeInteger(committed)||committed<-1||committed>=Number.MAX_SAFE_INTEGER)return unknown(label,'unknown','Commitment unknown','A committed processing boundary is unavailable.');
+    if(height(consumer.next_required_height)&&consumer.next_required_height>=from&&consumer.next_required_height<=Math.min(committed,to))return unknown(label,'partial','Earlier work pending','The next required block is inside the saved prefix. The highest checkpoint does not measure completion of this enrichment or replay window.');
+    if(committed>=from&&(!hash(consumer.block_hash)||!hash(consumer.commitment)))return unknown(label,'unknown','Commitment unknown','The saved block hash and durable commitment are required; staged work is excluded.');
+    if(committed<from&&committed!==-1&&committed!==from-1&&!hash(consumer.block_hash))return unknown(label,'unknown','Commitment unknown','The saved boundary does not establish an empty admitted window.');
+    const completed=Math.max(0,Math.min(committed,to)-from+1);
+    const paused=['paused','pausing'].includes(record.state)||['paused','pausing'].includes(consumer.state);
+    const state=last?record.state:paused?'paused':live?'live':consumer.state;
+    const statusLabel=last?({complete:'Completed',cancelled:'Cancelled',failed:'Failed'})[record.state]:paused?'Paused':live?'Live window':consumer.state==='complete'?'Window complete':consumer.state.startsWith('waiting')?'Waiting':consumer.state==='failed'?'Failed':'Running';
+    return measured(label,from,to,completed,state,statusLabel,last?'Committed blocks in the saved run window. This run is no longer active; staged blocks are excluded.':live?'Committed blocks in this bounded live window. The target can advance; this is not completion of live indexing.':'Committed blocks in the admitted run window. Staged blocks and aggregate index coverage are excluded.');
+  }
+  function describe(definition,snapshot,options={}){
+    const def=definition||{},value=snapshot||{},observation=value.observation;
+    const relevantError=(value.errors||[]).some(error=>typeof error==='string'&&(error.startsWith(def.id+':')||/^(live|run|browse|queue):/i.test(error)||(def.id?.startsWith('bitmap-')&&/^Bitmap profiles:/i.test(error))||(def.id==='blocks'&&/^Blocks migration:/i.test(error))));
+    if(options.healthy===false||!snapshot||value.error||relevantError||observation?.progress_error||observation?.details_error){
+      return {coverage:unknown('Indexed coverage','unavailable','Status unavailable','A successful local status observation is required.'),run:unknown('Run window','unavailable','Status unavailable','Current run status could not be observed.')};
+    }
+    return {coverage:coverage(def,value),run:runProgress(def,value)};
+  }
+  return {describe};
+});

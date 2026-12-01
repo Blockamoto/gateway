@@ -1,0 +1,174 @@
+{"gateway":{"recipe":{
+  "version": 1,
+  "id": "bitcoin-witnesses",
+  "name": "bitcoin-witnesses",
+  "source": "bitcoin.events",
+  "origin": 0,
+  "history": "sparse",
+  "storage": "rows.json.v1",
+  "dependencies": [],
+  "tables": [
+    {
+      "name": "witnesses",
+      "key": "key"
+    }
+  ],
+  "ordered": {
+    "steps": [
+      {
+        "op": "for_events",
+        "body": [
+          {
+            "op": "if",
+            "expr": {
+              "call": "eq",
+              "args": [
+                {
+                  "field": "kind"
+                },
+                {
+                  "literal": {
+                    "kind": "text",
+                    "text": "input"
+                  }
+                }
+              ]
+            },
+            "body": [
+              {
+                "op": "for_each",
+                "name": "entry",
+                "expr": {
+                  "field": "witness"
+                },
+                "body": [
+                  {
+                    "op": "emit",
+                    "table": "witnesses",
+                    "key": {
+                      "call": "text_concat",
+                      "args": [
+                        {
+                          "call": "text_concat",
+                          "args": [
+                            {
+                              "field": "input_ref"
+                            },
+                            {
+                              "literal": {
+                                "kind": "text",
+                                "text": "/w"
+                              }
+                            }
+                          ]
+                        },
+                        {
+                          "call": "decimal_format",
+                          "args": [
+                            {
+                              "call": "get",
+                              "args": [
+                                {
+                                  "var": "entry"
+                                },
+                                {
+                                  "literal": {
+                                    "kind": "text",
+                                    "text": "index"
+                                  }
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "expr": {
+                      "object": {
+                        "key": {
+                          "call": "text_concat",
+                          "args": [
+                            {
+                              "call": "text_concat",
+                              "args": [
+                                {
+                                  "field": "input_ref"
+                                },
+                                {
+                                  "literal": {
+                                    "kind": "text",
+                                    "text": "/w"
+                                  }
+                                }
+                              ]
+                            },
+                            {
+                              "call": "decimal_format",
+                              "args": [
+                                {
+                                  "call": "get",
+                                  "args": [
+                                    {
+                                      "var": "entry"
+                                    },
+                                    {
+                                      "literal": {
+                                        "kind": "text",
+                                        "text": "index"
+                                      }
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        "input_ref": {
+                          "field": "input_ref"
+                        },
+                        "txid": {
+                          "field": "txid"
+                        },
+                        "wtxid": {
+                          "field": "wtxid"
+                        },
+                        "witness_index": {
+                          "call": "get",
+                          "args": [
+                            {
+                              "var": "entry"
+                            },
+                            {
+                              "literal": {
+                                "kind": "text",
+                                "text": "index"
+                              }
+                            }
+                          ]
+                        },
+                        "bytes": {
+                          "call": "get",
+                          "args": [
+                            {
+                              "var": "entry"
+                            },
+                            {
+                              "literal": {
+                                "kind": "text",
+                                "text": "value"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}}}

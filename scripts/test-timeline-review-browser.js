@@ -84,23 +84,24 @@ async function main() {
     await pull.click(); assert.equal(await pull.getAttribute('aria-expanded'), 'false');
     await page.evaluate(()=>timeline.setGlobalRange(20,80));
     await page.getByRole('button',{name:'Start indexing',exact:true}).click();
-    await page.getByRole('dialog',{name:'Review where indexing starts'}).getByRole('button',{name:'Start the reviewed indexing run'}).click();
-    await page.getByRole('button',{name:'Stop indexing',exact:true}).waitFor();
+    await page.getByRole('dialog',{name:'Choose where indexing starts'}).getByRole('button',{name:'Start at Block 20'}).click();
+    await pull.click();await page.getByRole('button',{name:'Stop indexing',exact:true}).waitFor();
     const finite = await page.evaluate(() => fixtureCalls.filter(c=>c.action==='run/start').at(-1).body.request);
     assert.deepEqual(finite.consumers.filter(c=>c.armed).map(c=>[c.index,c.live]), [['blocks',false],['tx-locator',false]], 'Reviewed Start admits a finite pass for the selected consumers');
     assert.equal((await page.evaluate(() => fixtureCalls)).some(c=>c.action==='run/plan'),true,'Reviewed Start obtains current planner facts before admission');
     assert.equal(await page.locator('#timeline-run-review').count(),0,'Status is an inline panel, never an indexing overlay');
     assert.equal(await page.locator('#timeline-run-record').count(),0,'Live is controlled per track, with one shared Play');
     await page.getByRole('button',{name:'Stop indexing',exact:true}).click();
-    await pull.click();await page.locator('.timeline-track[data-index=blocks] [data-control=live]').click();await pull.click();
+    await page.locator('.timeline-track[data-index=blocks] [data-control=live]').click();await pull.click();
     await page.getByRole('button',{name:'Start indexing',exact:true}).click();
-    await page.getByRole('dialog',{name:'Review where indexing starts'}).getByRole('button',{name:'Start the reviewed indexing run'}).click();
-    await page.getByRole('button',{name:'Stop indexing',exact:true}).waitFor();
+    await page.getByRole('dialog',{name:'Choose where indexing starts'}).getByRole('button',{name:'Start at Block 20'}).click();
+    await pull.click();await page.getByRole('button',{name:'Stop indexing',exact:true}).waitFor();
     const mixed = await page.evaluate(() => fixtureCalls.filter(c=>c.action==='run/start').at(-1).body.request);
     assert.deepEqual(mixed.consumers.filter(c=>c.armed).map(c=>[c.index,c.live]), [['blocks',true],['tx-locator',false]], 'Play preserves mixed Live and finite choices');
     assert.equal(mixed.in,20);assert.equal(mixed.out,80,'Live keeps hard Out');
     assert.equal((await page.evaluate(() => fixtureCalls)).filter(c=>c.action==='run/start').length,2);
     await page.getByRole('button',{name:'Stop indexing',exact:true}).click();
+    await pull.click();
     const startsBeforeNavigation = 2;
 
     // Read the actual visible ruler ticks. The expected destination does not
@@ -121,6 +122,7 @@ async function main() {
     // Handles must create useful typed marks without requiring an existing
     // selection. Their exact values vary with the visible parent and zoom.
     async function createMarks(kind) {
+      await pull.click();
       if (!await page.locator('#timeline-clear-range').isDisabled()) await page.locator('#timeline-clear-range').click();
       assert.deepEqual(await page.evaluate(() => timeline.getGlobalMarks()), {in:null, out:null});
       await page.locator('#timeline-range-handles').click();
@@ -133,13 +135,14 @@ async function main() {
       assert(Math.abs((position(value.marks.in)-value.view.from)/span-.2)<=tolerance&&Math.abs((position(value.marks.out)-value.view.from)/span-.8)<=tolerance,kind+' handles leave useful room near each end of the visible range');
       assert.equal(value.marks.in.kind, kind); assert.equal(value.marks.out.kind, kind);
       if (kind !== 'block') { assert.equal(value.marks.in.height, 42); assert.equal(value.marks.out.height, 42); }
-      assert.equal(await page.locator('.timeline-compact .timeline-global-handle').count(), 2, kind + ' exposes two draggable handles');
+      assert.equal(await page.locator('#timeline-ruler .timeline-global-handle').count(), 2, kind + ' exposes two draggable handles');
       assert.equal((await page.evaluate(() => fixtureCalls)).filter(c => c.action === 'run/start').length, startsBeforeNavigation, 'Creating handles starts no indexing');
+      await pull.click();
       return value.marks;
     }
     await createMarks('block');
     await page.evaluate(() => { timeline.returnParent(-1); timeline.focus(42,true); timeline.zoomIntoFocus(); });
-    await page.locator('#timeline-clear-range').click(); await page.locator('#timeline-range-handles').click();
+    await pull.click();await page.locator('#timeline-clear-range').click(); await page.locator('#timeline-range-handles').click();await pull.click();
     assert.deepEqual(await page.evaluate(()=>timeline.getGlobalMarks()),{in:null,out:null},'A single visible position does not fabricate two distinct handles');
     assert.match((await page.evaluate(()=>fixtureNotifications)).at(-1).text,/two separate positions|zoom out/i,'An unavailable handle range is explained');
     await page.evaluate(() => { timeline.returnParent(-1); timeline.focus(42,true); timeline.zoomIntoFocus(); timeline.zoomIntoFocus(); });
@@ -158,7 +161,7 @@ async function main() {
 
     // Contextual Skip is one command: index boundaries outside a selected
     // range, visible ruler notches inside it, with actual block context at depth.
-    const district='bitmap-districts-'+'4'.repeat(32),parcel='bitmap-parcels-standard-v1-replay',future='bitmap-districts-'+'6'.repeat(32);
+    const district='bitmap-districts-'+'4'.repeat(32),parcel='bitmap-parcels-standard-v1-replay-v4',future='bitmap-districts-'+'6'.repeat(32);
     await page.evaluate(({district,parcel,future})=>{const base={buildable:true,start_height:10,dependencies:[],rules:[],version:1,network:'bitcoin-mainnet'};fixtureState.definitions.push({...base,id:district,name:'Saved District'},{...base,id:parcel,name:'Sparse Parcel',kind:'parcel',district_instance:district},{...base,id:future,name:'Future District',start_height:1000005});fixtureState.instances.push({definition:district,checkpoint:{from:120,height:160},coverage:[{from:120,to:125},{from:150,to:160}],verification:'selected_chain',queryable:true});fixtureState.timeline.tracks.push({id:parcel,coverage:[{from:215,to:220},{from:300,to:310}]});timeline.render(fixtureState);timeline.select(district);}, {district,parcel,future});
     const beforeBoundary=await page.evaluate(()=>({marks:timeline.getGlobalMarks(),draft:timeline.getRunDraft(),writes:fixtureCalls.length}));
     const toStart=page.getByRole('button',{name:'Go to index start at block 120',exact:true});
@@ -168,7 +171,7 @@ async function main() {
     assert.deepEqual(await page.evaluate(()=>timeline.getHierarchy()),[],'Boundary navigation exits to block level');
     assert(await page.evaluate(()=>{const v=timeline.getView();return v.from<=120&&v.to>=120;}),'Boundary is panned into view');
     const boundaryRequest=await page.evaluate(()=>fixtureEntities.at(-1));assert.deepEqual({kind:boundaryRequest.kind,height:boundaryRequest.height,address:boundaryRequest.address},{kind:'block',height:120,address:'120.bitcoin'},'Only the focused block is requested');assert.equal(boundaryRequest.block_hash,undefined,'No saved-tip hash is invented for the origin block');
-    await page.evaluate(()=>timeline.focus(140,true));await page.locator('#timeline-fit').click();
+    await page.evaluate(()=>timeline.focus(140,true));await page.locator('#timeline-scrollbar-horizontal .timeline-scroll-thumb').dblclick();
     await page.getByRole('button',{name:'Go to indexed range start at block 150',exact:true}).click();assert.equal(await page.evaluate(()=>timeline.getPlayhead()),150,'Sparse coverage piece boundaries are stops without filling the hole');await page.evaluate(()=>timeline.focus(170,true));
     await page.getByRole('button',{name:'Go to index end at block 160',exact:true}).click();assert.equal(await page.evaluate(()=>timeline.getPlayhead()),160,'Backward Skip after saved coverage mirrors to its known end');for(const boundary of [150,125,120]){await page.locator('#timeline-compact-scrubber').focus();await page.keyboard.press('Shift+ArrowLeft');assert.equal(await page.evaluate(()=>timeline.getPlayhead()),boundary,'Repeated backward skips encounter each local piece edge and the index origin');}
     await page.evaluate(id=>{timeline.select(id);timeline.focus(42,true);},parcel);await page.locator('#timeline-compact-scrubber').focus();await page.keyboard.press('Shift+ArrowRight');assert.equal(await page.evaluate(()=>timeline.getPlayhead()),215,'Keyboard Skip uses the first authenticated sparse block, not a parent or declared minimum');
@@ -181,14 +184,15 @@ async function main() {
 
     await page.evaluate(id=>{timeline.select(id);timeline.focus(42,true);},district);await page.locator('#timeline-compact-scrubber').focus();await page.keyboard.press('ArrowRight');assert.equal(await page.evaluate(()=>timeline.getSkipState(1)),null,'Unmodified compact stepping enters neutral navigation');await page.evaluate(id=>{timeline.select(id);timeline.focus(42,true);},district);await page.locator('#timeline-compact-scrubber').click({position:{x:5,y:5}});assert.equal(await page.evaluate(()=>timeline.getSkipState(1)),null,'Direct compact scrubbing does not inherit a hidden track boundary');await pull.click();await page.evaluate(id=>{timeline.select(id);timeline.focus(42,true);},district);await pull.click();assert.equal(await page.evaluate(()=>timeline.getSkipState(1)),null,'Collapsing tracks returns to the neutral simple timeline');await page.evaluate(id=>{timeline.select(id);timeline.focus(42,true);timeline.render(fixtureState);},district);assert.equal(await page.evaluate(()=>timeline.getSkipState(1).height),120,'Status refresh preserves an explicitly selected index context');await page.evaluate(()=>timeline.select('blocks'));
 
+    await pull.click();
     const help = page.getByLabel('Timeline navigation help', {exact:true});
     await help.click(); assert.equal(await page.locator('.timeline-help').evaluate(n => n.open), true);
     await page.locator('.timeline-inspector-panel').click({position:{x:5,y:5}}); assert.equal(await page.locator('.timeline-help').evaluate(n => n.open), false, 'Clicking outside closes help');
     const hierarchyBeforeHelpEscape=await page.evaluate(()=>timeline.getHierarchy());
     await help.click(); await page.keyboard.press('Escape'); assert.equal(await page.locator('.timeline-help').evaluate(n => n.open), false, 'Escape closes help without changing navigation');
     assert.deepEqual(await page.evaluate(()=>timeline.getHierarchy()),hierarchyBeforeHelpEscape,'Dismissing help does not also ascend the hierarchy');
-    await page.setViewportSize({width:390,height:844}); await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))); await layout('Narrow collapsed');
-    await capture('narrow-collapsed');
+    await page.setViewportSize({width:390,height:844}); await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))); await layout('Narrow expanded');
+    await capture('narrow-expanded-controls');
     await help.click();
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const helpGeometry = await page.locator('.timeline-instructions').evaluate(n => { const r=n.getBoundingClientRect(); return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:innerWidth,height:innerHeight,client:n.clientHeight,scroll:n.scrollHeight,overflow:getComputedStyle(n).overflowY}; });
@@ -205,14 +209,14 @@ async function main() {
     assert(await page.locator('.timeline-instructions').evaluate(n=>n.scrollTop>0),'Wheel input scrolls the help content');
     assert.deepEqual(await page.evaluate(()=>timeline.getView()),beforeHelpScroll,'Scrolling help does not zoom or pan the timeline');
     await capture('narrow-help-long');
-    await page.keyboard.press('Escape'); await pull.click(); await layout('Narrow expanded'); await capture('narrow-expanded'); await pull.click();
+    await page.keyboard.press('Escape'); await layout('Narrow expanded'); await capture('narrow-expanded'); await pull.click();
     const damagedReason='Saved run controls are damaged; review recovery without changing committed indexes.';
     await page.evaluate(reason=>{fixtureState.run.error=reason;timeline.render(fixtureState);},damagedReason);
     for(const id of ['timeline-run-start']){
       const control=page.locator('#'+id);assert.equal(await control.isDisabled(),true,id+' refuses execution with damaged run controls');
       assert((await control.getAttribute('title')).includes(damagedReason),id+' exposes the specific unavailable reason');
     }
-    const statusIcon=page.locator('#timeline-run-status-icon');assert.equal(await statusIcon.isVisible(),true,'Damaged controls have a visible status indicator');
+    const statusIcon=page.locator('#timeline-run-status-icon');assert.equal(await statusIcon.isVisible(),false,'Compact browsing hides indexing status');await pull.click();assert.equal(await statusIcon.isVisible(),true,'Damaged controls have a visible status indicator');
     assert((await statusIcon.getAttribute('title')).includes(damagedReason));assert((await statusIcon.getAttribute('aria-label')).includes(damagedReason));
     await statusIcon.focus();assert.equal(await statusIcon.evaluate(n=>n===n.ownerDocument.activeElement),true,'The status explanation is reachable without a pointer');
     assert(await page.locator('#timeline-run-state').evaluate(n=>n.getBoundingClientRect().height<=2),'The accessible status does not duplicate a visible explanatory row');

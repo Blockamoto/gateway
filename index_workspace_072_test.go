@@ -10,7 +10,7 @@ func TestInscriptionWorkspaceContentOriginIsExact(t *testing.T) {
 	a := &app{contentURL: "http://127.0.0.2:45821"}
 	page := indexInterfaceCall(indexInterfaceHandler(a), "GET", "/indexes?embedded=1", "")
 	csp := page.Header().Get("Content-Security-Policy")
-	if page.Code != 200 || !strings.Contains(csp, "frame-src http://127.0.0.2:45821;") || !strings.Contains(csp, "connect-src 'self';") || strings.Contains(csp, "http://127.0.0.2:*") || strings.Contains(csp, "unsafe-inline") {
+	if page.Code != 200 || !strings.Contains(csp, "frame-src 'self' http://127.0.0.2:45821;") || !strings.Contains(csp, "connect-src 'self';") || strings.Contains(csp, "http://127.0.0.2:*") || strings.Contains(csp, "unsafe-inline") {
 		t.Fatal("content origin must be exact and management fetches same-origin", page.Code, csp)
 	}
 	if !strings.Contains(page.Body.String(), `"content_origin":"http://127.0.0.2:45821"`) || strings.Contains(page.Body.String(), "__INDEX_BOOTSTRAP__") {
@@ -18,8 +18,8 @@ func TestInscriptionWorkspaceContentOriginIsExact(t *testing.T) {
 	}
 	a.contentURL = ""
 	page = indexInterfaceCall(indexInterfaceHandler(a), "GET", "/indexes", "")
-	if !strings.Contains(page.Header().Get("Content-Security-Policy"), "frame-src 'none';") {
-		t.Fatal("an unavailable content service must not enable an arbitrary frame")
+	if !strings.Contains(page.Header().Get("Content-Security-Policy"), "frame-src 'self';") || !strings.Contains(page.Header().Get("Content-Security-Policy"), "media-src 'none';") {
+		t.Fatal("without a content service only local workspace service frames are allowed")
 	}
 }
 

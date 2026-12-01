@@ -41,11 +41,7 @@ func recipeResolveBuiltinCoinDefinition(dep recipeDependency) (resolvedSavedReci
 	if dep.Scope != "builtin" || dep.Instance != "utxo-state" || dep.Revision != revision || dep.SemanticHash != semantic {
 		return resolvedSavedRecipe{}, fmt.Errorf("builtin coin definition identity differs")
 	}
-	raw, err := json.Marshal(builtinUTXORecipeProgram.definition)
-	if err != nil {
-		return resolvedSavedRecipe{}, err
-	}
-	return recipeResolveView(recipeRegistryView{Recipe: builtinUTXORecipeProgram.definition, RecipeJSON: string(raw), Revision: revision, SemanticHash: semantic, Validated: true})
+	return recipeResolveBuiltinProgram(builtinUTXORecipeProgram, revision, semantic)
 }
 func recipeReadNativeUTXOSnapshot(ctx context.Context, root string) (*utxoStore, error) {
 	// Own the decoded header/roots, without taking native writer/state mutexes

@@ -8,7 +8,7 @@ import (
 // This is the exact AST produced by the guided property-trait control. The
 // test exercises evaluator behavior, rather than claiming scheduler execution.
 func TestRecipeGuidedPropertyTraitOutcomes(t *testing.T) {
-	text := `{"format":"gateway-recipe","version":1,"id":"traits","name":"Traits","source":"bitcoin.reveal","origin":0,"history":"sparse","dependencies":[],"tables":[{"name":"reveals","key":"id"}],"steps":[{"op":"require","test":{"call":"and","args":[{"call":"present","args":[{"field":["properties","attributes","traits","rare"]}]},{"call":"eq","args":[{"field":["properties","attributes","traits","rare"]},{"literal":true}]}]}},{"op":"write","table":"reveals","row":{"id":{"field":["ref"]}}}]}`
+	text := `{"gateway":{"recipe":{"version":1,"id":"traits","name":"Traits","source":"bitcoin.reveal","origin":0,"history":"sparse","dependencies":[],"tables":[{"name":"reveals","key":"id"}],"steps":[{"op":"require","test":{"call":"and","args":[{"call":"present","args":[{"field":["properties","attributes","traits","rare"]}]},{"call":"eq","args":[{"field":["properties","attributes","traits","rare"]},{"literal":true}]}]}},{"op":"write","table":"reveals","row":{"id":{"field":["ref"]}}}]}}}`
 	d, err := parseRecipe([]byte(text))
 	if err != nil {
 		t.Fatal(err)

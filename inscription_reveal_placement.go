@@ -135,6 +135,13 @@ func flowOutputs(tx transactionView) []flowOutput {
 }
 
 func deriveFlowInscriptionContext(ctx context.Context, block blockView, tx transactionView, inputs []flowInput, enabled bool) (flowInscriptionContext, []flowOutput, error) {
+	return deriveFlowInscriptionContextUsing(ctx, block, tx, inputs, enabled, extractInscriptionOccurrencesContext)
+}
+
+// Source acquisition and placement are separate boundaries. Production always
+// selects the pinned ordinary inventory above; physical placement fixtures can
+// supply their explicitly controlled inventory without inventing raw authority.
+func deriveFlowInscriptionContextUsing(ctx context.Context, block blockView, tx transactionView, inputs []flowInput, enabled bool, inventory func(context.Context, blockView) (inscriptionBlockResult, error)) (flowInscriptionContext, []flowOutput, error) {
 	result := flowInscriptionContext{State: "complete", Profile: inscriptionParserProfile, Entries: []flowInscriptionPlacement{}, Note: "Initial reveal placement only. Unresolved entries have no assigned output; current ownership is not inferred."}
 	outputs := flowOutputs(tx)
 	if err := ctx.Err(); err != nil {
@@ -152,8 +159,11 @@ func deriveFlowInscriptionContext(ctx context.Context, block blockView, tx trans
 	// output list supplied by a caller or a content provider.
 	tx = block.Transactions[tx.Index]
 	outputs = flowOutputs(tx)
-	extracted, err := extractInscriptionOccurrences(block)
+	extracted, err := inventory(ctx, block)
 	if err != nil {
+		if ctx.Err() != nil {
+			return result, outputs, ctx.Err()
+		}
 		result.State, result.Note = "unavailable", err.Error()
 		return result, outputs, nil
 	}

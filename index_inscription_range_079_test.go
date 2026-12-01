@@ -9,11 +9,15 @@ import (
 
 // A shared verified body owned by the genesis TX Locator must not be offered
 // as an Inscriptions scan merely because Inscriptions is also armed. The
-// fixture uses a real genesis body and synthetic selected protocol-height
-// blocks; no user's profile or live process is involved.
+// fixture uses genuine Bitcoin bodies in explicitly assigned local protocol
+// slots. It does not claim a connected mainnet prefix at those assigned heights.
 func TestInscriptionFanoutRespectsAdmittedStart079(t *testing.T) {
 	origin := firstMainnetInscriptionHeight
 	zero := int64(0)
+	revealRaw, err := os.ReadFile(filepath.Join("docs", "bitmap-evidence", "genesis-block.raw"))
+	if err != nil || len(revealRaw) != 1834669 || recipeStoreHash(revealRaw) != "7d43ce185049a994e0e5c1241b13823773a5d9da37679353c596465a472594fa" {
+		t.Fatal("owned inscription fanout fixture identity", err)
+	}
 	cases := []struct {
 		name     string
 		globalIn *int64
@@ -59,8 +63,7 @@ func TestInscriptionFanoutRespectsAdmittedStart079(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else {
-				early = bitmapDevelopmentFixtureBlock(tc.early, "", "early")
-				installRunProtocolHeader(t, a, &early)
+				early = parcelOwnedProtocolSlot080(t, a, tc.early, 1)
 			}
 			prepareResolvedBlockExtraction(context.Background(), a.dataDir, &early)
 			if early.inscriptionExtraction != nil {
@@ -123,8 +126,25 @@ func TestInscriptionFanoutRespectsAdmittedStart079(t *testing.T) {
 				t.Fatalf("out-of-range sparse record written: %v", err)
 			}
 
-			eligible := bitmapDevelopmentFixtureBlock(tc.from, "", "eligible")
-			installRunProtocolHeader(t, a, &eligible)
+			// Keep the authentic nonempty witness/Merkle/PoW bytes intact while
+			// assigning a local admission slot. No host inventory is supplied.
+			eligible, err := parseBlockDetailed(tc.from, "000000000000000000035d4eee4c3b3864b503ed5c6b35a92de219529b34ca2c", revealRaw[:80], revealRaw, "owned fanout admission slot", false)
+			if err != nil || !integrityVerified(eligible) || eligible.inscriptionExtraction != nil {
+				t.Fatal("owned eligible source", err)
+			}
+			file, err := os.OpenFile(a.headersPath, os.O_WRONLY, 0600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = file.WriteAt(revealRaw[:80], tc.from*80)
+			closeErr := file.Close()
+			if err != nil || closeErr != nil {
+				t.Fatal(err, closeErr)
+			}
+			a.setStatus(func(status *appStatus) {
+				status.HeaderHeight, status.HeaderCount, status.TipHash = tc.from, tc.from+1, eligible.Hash
+				status.Ready, status.Syncing = true, false
+			})
 			eligiblePrepared := &indexRunPrepared{block: eligible}
 			eligibleCtx := context.WithValue(context.Background(), indexRunPreparedKey{}, eligiblePrepared)
 			eligibleCtx = context.WithValue(eligibleCtx, indexRunSourceOwnershipKey{}, indexRunSourceOwnership{RunID: doc.Run.ID, Height: eligible.Height, Hash: eligible.Hash})

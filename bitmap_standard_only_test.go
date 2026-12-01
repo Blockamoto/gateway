@@ -193,8 +193,9 @@ func TestBitmapStandardOnlySavedCustomReadsStopAndExecutionFences(t *testing.T) 
 func TestBitmapCanonicalDistrictFixedRunRemainsAvailable(t *testing.T) {
 	a := runTestApp(t)
 	ctx := context.Background()
-	b := bitmapDevelopmentFixtureBlock(bitmapDevelopmentStart, "", "0.bitmap")
-	installRunProtocolHeader(t, a, &b)
+	// Availability/publication uses a genuine owned empty block at a local
+	// scheduler slot; claim semantics are covered by separate policy fixtures.
+	b := parcelOwnedProtocolSlot080(t, a, bitmapDevelopmentStart, 0)
 	var calls atomic.Int64
 	a.indexRunSourceBlock = func(context.Context, blockTarget, string) (blockView, error) { calls.Add(1); return b, nil }
 	from, to := b.Height, b.Height
@@ -207,7 +208,7 @@ func TestBitmapCanonicalDistrictFixedRunRemainsAvailable(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := waitRun(t, a)
-	if done.Run.State != "complete" || calls.Load() != 1 || done.Run.Counts.ChainSteps != 0 {
+	if done.Run.State != "complete" || calls.Load() != 1 || done.Run.Counts.ChainSteps != 0 || done.Run.Counts.InscriptionExtractions != 0 {
 		t.Fatal("fixed canonical run was blocked or duplicated", done.Run, calls.Load())
 	}
 }

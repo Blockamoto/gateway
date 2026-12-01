@@ -1,0 +1,30 @@
+{
+  "purpose": "Genuine Bitcoin bodies used at explicitly controlled protocol-height scheduler slots. The slots are not authentic mainnet height claims.",
+  "retrieved": "2026-11-04",
+  "blocks": [
+    {
+      "height": 2,
+      "hash": "000000006a625f06636b8bb6ac7b960a8d03705d1ace08b1a19da3fdcc99ddbd",
+      "bytes": 215,
+      "sha256": "f2119730e921db47fcf6c9f5a96b375046025e2c00ef62f0241a4332ca7dfe8a",
+      "source": "https://blockstream.info/api/block/000000006a625f06636b8bb6ac7b960a8d03705d1ace08b1a19da3fdcc99ddbd/raw",
+      "file": "2-000000006a625f06636b8bb6ac7b960a8d03705d1ace08b1a19da3fdcc99ddbd.raw"
+    },
+    {
+      "height": 3,
+      "hash": "0000000082b5015589a3fdf2d4baff403e6f0be035a5d9742c1cae6295464449",
+      "bytes": 215,
+      "sha256": "07fab2dc58ef0f46c0da8770cf97b8953cfeb90daa884290a297cbd1d4d58deb",
+      "source": "https://blockstream.info/api/block/0000000082b5015589a3fdf2d4baff403e6f0be035a5d9742c1cae6295464449/raw",
+      "file": "3-0000000082b5015589a3fdf2d4baff403e6f0be035a5d9742c1cae6295464449.raw"
+    },
+    {
+      "height": 4,
+      "hash": "000000004ebadb55ee9096c9a2f8880e09da59c0d68b1c228da88e48844a1485",
+      "bytes": 215,
+      "sha256": "a9c348a827aea01b3857c87ba70b09bb2a4fc8a6c092afdf48f99db7ba878397",
+      "source": "https://blockstream.info/api/block/000000004ebadb55ee9096c9a2f8880e09da59c0d68b1c228da88e48844a1485/raw",
+      "file": "4-000000004ebadb55ee9096c9a2f8880e09da59c0d68b1c228da88e48844a1485.raw"
+    }
+  ]
+}

@@ -397,7 +397,7 @@ func normalizeIndexRunRequestWithRecipes(req indexRunRequest, execution bool, re
 			// supplied so reconfiguration does not erase saved metadata.
 			legacyBudget := c.ParcelRawScanBudget
 			c.indexRunOptions = *c.Options
-			if c.Index == bitmapReplayParcelID && c.ParcelRawScanBudget == 0 {
+			if bitmapParcelReplayVersion(c.Index) != 0 && c.ParcelRawScanBudget == 0 {
 				c.ParcelRawScanBudget = legacyBudget
 			}
 			c.Options = nil
@@ -455,10 +455,10 @@ func normalizeIndexRunRequestWithRecipes(req indexRunRequest, execution bool, re
 		if c.ConventionalIDs != nil && c.Index != "inscriptions" {
 			return req, fmt.Errorf("related inscription locators belong to Inscriptions")
 		}
-		if c.Index != bitmapReplayParcelID && (c.ParcelEvidenceRoute != "" || c.ParcelRawScanBudget != 0) {
+		if bitmapParcelReplayVersion(c.Index) == 0 && (c.ParcelEvidenceRoute != "" || c.ParcelRawScanBudget != 0) {
 			return req, fmt.Errorf("Parcel evidence options belong to Bitmap Parcels")
 		}
-		if c.Index == bitmapReplayParcelID {
+		if bitmapParcelReplayVersion(c.Index) != 0 {
 			if c.ParcelEvidenceRoute != "" && c.ParcelEvidenceRoute != "retained-raw" && c.ParcelEvidenceRoute != "tx-locators" && c.ParcelEvidenceRoute != "txio-links" {
 				return req, fmt.Errorf("unsupported Parcel evidence route")
 			}
@@ -573,6 +573,13 @@ func indexRunOptionalWorkAllowed(root, id string) bool {
 		return e == nil && !live.Policies[id].Stopped && (id != "address-state" || legacyCurrentUTXOAllowed079(live))
 	}
 	req := indexRunEffectiveRequest(d)
+	// The reveal-scoped locator is a private output of Inscriptions, not an
+	// independently selectable consumer. Its publication needs the same armed
+	// parent and the currently admitted optional-ID choice.
+	if id == inscriptionLocatorIndex {
+		c, ok := runSelection(req, "inscriptions")
+		return ok && c.Armed && inscriptionIDsEnabled(c.ConventionalIDs)
+	}
 	c, ok := runSelection(req, id)
 	return ok && c.Armed && (id != "address-state" || validateCurrentSelection079(req) == nil)
 }
@@ -737,7 +744,7 @@ func (a *app) planIndexRunResolved(ctx context.Context, req indexRunRequest, res
 				if e = a.planProjectionRecipeState(ctx, resolved, c, req, &q); e != nil {
 					return p, e
 				}
-			} else if resolved.Source == "bitcoin.ordered" && resolved.History == "sparse" && len(resolved.Definition.Lookups) > 0 {
+			} else if recipeBitcoinEventSource(resolved.Source) && resolved.History == "sparse" && len(resolved.Definition.Lookups) > 0 {
 				if e = a.planSourceLookupRecipe(ctx, resolved, c, &q); e != nil {
 					return p, e
 				}

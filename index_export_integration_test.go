@@ -20,9 +20,10 @@ import (
 	"time"
 )
 
-// These fixtures use the ordinary index writers and selected-header checks.
+// These fixtures exercise saved physical indexes and selected-header checks.
 // Their decoded blocks have synthetic verification receipts, as in the parser
-// and Bitmap tests; they do not claim independently mined Bitcoin history.
+// and Bitmap tests; they do not claim current raw-source admission or mined
+// Bitcoin history. Authentic retained-Raw export tests use the public writer.
 func exportTestApp(t *testing.T) *app {
 	t.Helper()
 	a := runTestApp(t)
@@ -49,7 +50,7 @@ func exportTestInscriptionFixture(t *testing.T, mode string) (*app, *indexStore,
 		t.Fatal("export fixture unexpectedly requested numbering history")
 		return nil, nil
 	}
-	if err = s.appendBlock(b, b.Height, "ephemeral"); err != nil {
+	if err = exportTestAppendFrozenBlock(s, b, b.Height, "ephemeral"); err != nil {
 		t.Fatal(err)
 	}
 	a.indexRunSourceBlock = func(context.Context, blockTarget, string) (blockView, error) {
@@ -57,6 +58,26 @@ func exportTestInscriptionFixture(t *testing.T, mode string) (*app, *indexStore,
 		return blockView{}, fmt.Errorf("unexpected export acquisition")
 	}
 	return a, s, b
+}
+
+// Supply the frozen inventory explicitly when constructing decoded-only saved
+// codec fixtures. The current ingestion path still requires owned raw bytes.
+func exportTestAppendFrozenBlock(s *indexStore, block blockView, from int64, retention string) error {
+	inventory, err := extractInscriptionOccurrences(block)
+	if err != nil {
+		return err
+	}
+	return s.appendPreparedBlock(block, from, retention, &inventory)
+}
+
+// Export merge/membership tests install saved sparse payloads directly. Preserve
+// that exact writer boundary and requested depth with explicit frozen input.
+func exportTestFrozenBrowseBatch(block blockView, mode string) (indexBatch, error) {
+	inventory, err := extractInscriptionOccurrences(block)
+	if err != nil {
+		return indexBatch{}, err
+	}
+	return singletonBrowseBatchMode(indexRunSelection{Index: "inscriptions", indexRunOptions: indexRunOptions{Mode: mode}}, block, &inventory)
 }
 
 func exportTestFiles(t *testing.T, root string) map[string]string {
@@ -257,7 +278,7 @@ func TestIndexExportIntegrationPinnedProgressRestartAndStagedLookup(t *testing.T
 	next := inscriptionTestBlock()
 	next.Height, next.PreviousBlockHash = block.Height+1, block.Hash
 	installRunProtocolHeader(t, a, &next)
-	if err = inscriptions.appendBlock(next, block.Height, "ephemeral"); err != nil {
+	if err = exportTestAppendFrozenBlock(inscriptions, next, block.Height, "ephemeral"); err != nil {
 		t.Fatal(err)
 	}
 	q.Snapshot = old.Snapshot
@@ -399,7 +420,7 @@ func TestIndexExportPinRejectsRemovedSparseMembership(t *testing.T) {
 	if _, err := a.prepareIndexRun(indexRunRequest{In: &height, Out: &height, Consumers: []indexRunSelection{{Index: "inscriptions", Armed: true}}}); err != nil {
 		t.Fatal(err)
 	}
-	batch, err := singletonBrowseBatch("inscriptions", block, nil)
+	batch, err := exportTestFrozenBrowseBatch(block, "lean")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -450,11 +471,11 @@ func TestIndexExportOmissionRechecksCapturedNonHeadLookup(t *testing.T) {
 				t.Fatal(err)
 			}
 			store.head.Mode = "lean"
-			if err = store.appendBlock(blank, first.Height, "ephemeral"); err != nil {
+			if err = exportTestAppendFrozenBlock(store, blank, first.Height, "ephemeral"); err != nil {
 				t.Fatal(err)
 			}
 			firstCommit := store.head.Commitment
-			if err = store.appendBlock(second, first.Height, "ephemeral"); err != nil {
+			if err = exportTestAppendFrozenBlock(store, second, first.Height, "ephemeral"); err != nil {
 				t.Fatal(err)
 			}
 			if store.head.Commitment == firstCommit {
@@ -540,7 +561,7 @@ func TestIndexExportIntegrationCoherentFullBrowseOverridesLeanRangeOnce(t *testi
 	if _, err := a.prepareIndexRun(indexRunRequest{In: &height, Out: &height, Consumers: []indexRunSelection{{Index: "inscriptions", Armed: true, indexRunOptions: indexRunOptions{Mode: "full"}}}}); err != nil {
 		t.Fatal(err)
 	}
-	full, err := singletonBrowseBatchMode(indexRunSelection{Index: "inscriptions", indexRunOptions: indexRunOptions{Mode: "full"}}, block, nil)
+	full, err := exportTestFrozenBrowseBatch(block, "full")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -580,7 +601,7 @@ func TestIndexExportIntegrationConflictingBrowseOccurrencesFailClosed(t *testing
 	conflict.Transactions = append([]transactionView(nil), block.Transactions...)
 	conflict.Transactions[1] = inscriptionTestTx(inscriptionTestScript(nil, []byte("one conflicting occurrence")))
 	conflict.Transactions[1].Index = 1
-	full, err := singletonBrowseBatchMode(indexRunSelection{Index: "inscriptions", indexRunOptions: indexRunOptions{Mode: "full"}}, conflict, nil)
+	full, err := exportTestFrozenBrowseBatch(conflict, "full")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -610,7 +631,7 @@ func TestIndexExportIntegrationLegacyLookupFallbackReadsPrefixOnce(t *testing.T)
 		block := inscriptionTestBlock(tx)
 		block.Height, block.PreviousBlockHash = first.Height+int64(i), blocks[i-1].Hash
 		installRunProtocolHeader(t, a, &block)
-		if err = inscriptions.appendBlock(block, first.Height, "ephemeral"); err != nil {
+		if err = exportTestAppendFrozenBlock(inscriptions, block, first.Height, "ephemeral"); err != nil {
 			t.Fatal(err)
 		}
 		blocks = append(blocks, block)
@@ -691,13 +712,14 @@ func exportTestBitmapFixture(t *testing.T) (*app, []blockView) {
 	coinbase := utxoFixtureCoinbase(998401, 10, subsidyAtHeight(1)-10)
 	b1 := utxoFixtureBlock(1, b0.Hash, coinbase)
 	for _, block := range []blockView{b0, b1} {
-		if err = sat.appendBlock(block, 0, "pruned"); err != nil {
+		if err = exportTestAppendFrozenBlock(sat, block, 0, "pruned"); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// A bounded structural precondition, as in the target-coverage fixture:
-	// promote this tiny valid Sat state to the pre-origin checkpoint. All reveal
-	// extraction, parent proof receipts and winners below use ordinary writers.
+	// promote this tiny valid Sat state to the pre-origin checkpoint. Explicit
+	// frozen inventory supplies the saved legacy Sat/parent codec fixture;
+	// these synthetic identifiers are not current raw-source authority.
 	seed, err := sat.readBatch(sat.head.Commitment)
 	if err != nil {
 		t.Fatal(err)
@@ -717,7 +739,7 @@ func exportTestBitmapFixture(t *testing.T) (*app, []blockView) {
 	parentTx := utxoFixtureSpend(998402, []inputView{{N: 0, PrevTxID: coinbase.TxID, Witness: ordWitness050(parentScript)}}, 10)
 	parent := utxoFixtureBlock(bitmapDevelopmentStart, seed.Checkpoint.BlockHash, utxoFixtureCoinbase(998403, subsidyAtHeight(bitmapDevelopmentStart)), parentTx)
 	installRunProtocolHeader(t, a, &parent)
-	if err = sat.appendBlock(parent, 0, "pruned"); err != nil {
+	if err = exportTestAppendFrozenBlock(sat, parent, 0, "pruned"); err != nil {
 		t.Fatal(err)
 	}
 	district := bitmapTestConsumer(t, a.dataDir, bitmapStandardDistrictID)

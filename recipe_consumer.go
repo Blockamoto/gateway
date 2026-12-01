@@ -229,7 +229,7 @@ func (c *recipeSparseConsumer) Apply(ctx context.Context, work recipeConsumerWor
 	var sourceLookups *recipeInputCreationLookups
 	if recipeWholeBlockSource(c.program.definition.Source) {
 		err = c.program.evaluateBlockSourceInto(ctx, block, spool.Add)
-	} else if c.program.definition.Source == "bitcoin.ordered" {
+	} else if recipeBitcoinEventSource(c.program.definition.Source) {
 		err = c.program.evaluateOrderedSparseWithLookupsInto(ctx, block, func(owned blockView) (*recipeInputCreationLookups, error) {
 			reader, err := newRecipeInputCreationLookups(ctx, c.a, nil, owned, c.program.definition)
 			if err == nil {

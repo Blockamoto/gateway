@@ -88,7 +88,7 @@ func TestRecipeBrotliProfileChangesOnlyPropertyReaders(t *testing.T) {
 		t.Fatal("updated property profile was not bound")
 	}
 	root := t.TempDir()
-	raw, err := json.Marshal(q.definition)
+	raw, err := recipeMarshalDocument(q.definition)
 	if err != nil {
 		t.Fatal(err)
 	}

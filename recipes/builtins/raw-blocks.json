@@ -1,5 +1,4 @@
-{
-  "format": "gateway-recipe",
+{"gateway":{"recipe":{
   "version": 1,
   "id": "blocks",
   "name": "Verified Raw blocks",
@@ -74,4 +73,4 @@
       }
     ]
   }
-}
+}}}

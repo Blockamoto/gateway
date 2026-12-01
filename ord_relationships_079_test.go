@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -48,16 +49,33 @@ func TestOrdKnownChildrenBoundedRevalidation079(t *testing.T) {
 }
 
 func TestOrdReparseIgnoresCachedIdentity079(t *testing.T) {
-	parent := make([]byte, 32)
-	parent[0] = 1
-	tx := inscriptionTestTx(inscriptionTestScript([]byte{3}, parent, nil, []byte("child")))
-	block := inscriptionTestBlock(tx)
+	// The current authenticated path reparses exact owned mainnet bytes, not
+	// the synthetic decoded envelope accepted by the frozen policy oracle.
+	const hash = "00000000000000000000f94d8ede4628fbc8b4a5d707e3a6cef09b330b0e0d6b"
+	raw, err := os.ReadFile(filepath.Join("docs", "bitmap-evidence", "parcel-0-0", "843701-"+hash+".raw"))
+	if err != nil || len(raw) != 1629375 || recipeStoreHash(raw) != "5f0995e64da6a9648c802f08d268ab4c9be56f8433d3570f7c93d7b5bcfe997c" {
+		t.Fatal("owned reparse fixture identity", err)
+	}
+	block, err := parseBlockDetailed(843701, hash, raw[:80], raw, "authenticated Ord reparse fixture", false)
+	if err != nil || !integrityVerified(block) {
+		t.Fatal("owned reparse fixture integrity", err)
+	}
 	// A saved indexed record's provider and metadata are not proof; extraction
 	// finds the inscription by ID and derives its transaction and fields anew.
-	cached := ordRecord{ID: tx.TxID + "i0", TxID: testID(999), Provider: "local_occurrence_index"}
+	cached := ordRecord{ID: parcelMainnetChild, TxID: testID(999), Provider: "local_occurrence_index"}
 	fresh, err := (&app{}).authenticatedOrdFromBlock(cached.ID, block)
-	if err != nil || fresh.TxID != tx.TxID || len(fresh.Envelope.Parents) != 1 || fresh.Envelope.Parents[0] != decodeInscriptionReference(parent) {
+	if err != nil || fresh.ID != parcelMainnetChild || fresh.TxID != parcelMainnetChild[:64] || fresh.RevealCoordinate != parcelMainnetChildRef || string(fresh.Envelope.Body) != "0.0.bitmap" || len(fresh.Envelope.Parents) != 1 || fresh.Envelope.Parents[0] != parcelMainnetParent || fresh.Envelope.Pointer == nil || *fresh.Envelope.Pointer != 546 {
 		t.Fatalf("authenticated reparse: %+v %v", fresh, err)
+	}
+	if cached.TxID != testID(999) || fresh.Provider == cached.Provider {
+		t.Fatal("cached identity metadata supplied current authority", cached, fresh)
+	}
+	// A decoded-only replacement has no owned witness authority, even if a
+	// caller supplies the desired inscription ID and matching-looking fields.
+	decoded := inscriptionTestBlock(inscriptionTestTx(inscriptionTestScript(nil, []byte("0.0.bitmap"))))
+	decoded.Transactions[1].TxID = parcelMainnetChild[:64]
+	if _, err = (&app{}).authenticatedOrdFromBlock(cached.ID, decoded); err == nil {
+		t.Fatal("decoded-only identity bypassed current raw admission")
 	}
 }
 

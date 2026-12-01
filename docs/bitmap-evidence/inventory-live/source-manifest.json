@@ -1,0 +1,33 @@
+{
+  "kind": "bounded-mainnet-live-inventory-fixture",
+  "source_manifest": "build/flow-native-v4-r10-mainnet-inputs/source-manifest.json",
+  "retrieved": "2026-11-04",
+  "validation": "Header bytes matched the previously app-validated selected header file; new preview must independently validate raw bodies.",
+  "scope": "Authentic contiguous blocks 792436-792438 follow existing docs/bitmap-evidence/genesis-block.raw at 792435. Selected-header transitions are controlled local rollback/restore or bounded branch-replacement tests, not an actual mainnet fork or full-prefix validation.",
+  "blocks": [
+    {
+      "height": 792436,
+      "hash": "000000000000000000034109aaf59bb95ee2a10e384f73979fa1948cce034b24",
+      "bytes": 1398766,
+      "sha256": "c114f0ce20ba78ff2a2e7f1360db14fd9f6adc8a1fefe2a9efa2bc8c0e92965c",
+      "source": "https://blockstream.info/api/block/000000000000000000034109aaf59bb95ee2a10e384f73979fa1948cce034b24/raw",
+      "path": "792436-000000000000000000034109aaf59bb95ee2a10e384f73979fa1948cce034b24.raw"
+    },
+    {
+      "height": 792437,
+      "hash": "000000000000000000013efbdecb1695b77f5b251267beda0b4ddc6523711f60",
+      "bytes": 1972697,
+      "sha256": "f595a7a0463192d440f1867e06ac71fc5c708d436f554fa226922f5a1e4a7c4c",
+      "source": "https://blockstream.info/api/block/000000000000000000013efbdecb1695b77f5b251267beda0b4ddc6523711f60/raw",
+      "path": "792437-000000000000000000013efbdecb1695b77f5b251267beda0b4ddc6523711f60.raw"
+    },
+    {
+      "height": 792438,
+      "hash": "0000000000000000000312c1eadfaa318201f7211346a97bd5abebce3e6f1e04",
+      "bytes": 1798059,
+      "sha256": "e34ee0d62bc47d476f8b007aac474a2ad770af37ecaa6b91f81fed569163ee1c",
+      "source": "https://blockstream.info/api/block/0000000000000000000312c1eadfaa318201f7211346a97bd5abebce3e6f1e04/raw",
+      "path": "792438-0000000000000000000312c1eadfaa318201f7211346a97bd5abebce3e6f1e04.raw"
+    }
+  ]
+}

@@ -1,0 +1,92 @@
+{"gateway":{"recipe":{
+  "version": 1,
+  "id": "flow-transaction",
+  "name": "Flow transaction",
+  "source": "bitcoin.transaction",
+  "origin": 1,
+  "history": "sparse",
+  "dependencies": [],
+  "tables": [
+    {
+      "name": "transactions",
+      "key": "txid"
+    }
+  ],
+  "steps": [
+    {
+      "op": "write",
+      "table": "transactions",
+      "row": {
+        "txid": {
+          "field": [
+            "txid"
+          ]
+        },
+        "ref": {
+          "field": [
+            "ref"
+          ]
+        },
+        "block_hash": {
+          "field": [
+            "block_hash"
+          ]
+        },
+        "height": {
+          "field": [
+            "height"
+          ]
+        },
+        "tx_index": {
+          "field": [
+            "tx_index"
+          ]
+        }
+      }
+    }
+  ],
+  "flow": {
+    "version": 1,
+    "nodes": [
+      {
+        "id": "source",
+        "kind": "source",
+        "source": "bitcoin.transaction",
+        "x": 35,
+        "y": 75
+      },
+      {
+        "id": "fields",
+        "kind": "project",
+        "fields": [
+          "txid",
+          "ref",
+          "block_hash",
+          "height",
+          "tx_index"
+        ],
+        "x": 295,
+        "y": 75
+      },
+      {
+        "id": "retain",
+        "kind": "retain",
+        "table": "transactions",
+        "key": "txid",
+        "enabled": true,
+        "x": 555,
+        "y": 75
+      }
+    ],
+    "edges": [
+      {
+        "from": "source",
+        "to": "fields"
+      },
+      {
+        "from": "fields",
+        "to": "retain"
+      }
+    ]
+  }
+}}}

@@ -37,16 +37,9 @@ func workbenchBuiltInIndexRecipes() ([]workbenchBuiltInIndexRecipe, error) {
 			if err != nil {
 				return nil, err
 			}
-			title := variant.Name
-			switch definition.ID {
-			case "sat-state":
-				title = "Sats · current output ranges"
-			case "sat-ranges":
-				title = "Sats · retain spent output ranges"
-			}
 			start, end := definition.Origin, definition.Origin+1
 			scope := workbenchTextScope{Mode: "range", Start: &start, End: &end}
-			recipes = append(recipes, workbenchBuiltInIndexRecipe{definition.ID, title, source, scope})
+			recipes = append(recipes, workbenchBuiltInIndexRecipe{definition.ID, variant.Name, source, scope})
 			seen[definition.ID] = true
 		}
 	}

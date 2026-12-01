@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-var errNumberNavigationTip077 = errors.New("Selected chain tip is unavailable; use an explicit N.bitcoin or N.sat address.")
+var errNumberNavigationTip077 = errors.New("Selected chain tip is unavailable; use an explicit N.bitcoin address.")
 
 type numberNavigation077 struct {
 	Kind      string `json:"kind"`
@@ -78,11 +78,10 @@ func (a *app) classifyNumberNavigation077(ctx context.Context, input string) (nu
 	if err := ctx.Err(); err != nil {
 		return numberNavigation077{}, err
 	}
-	out := numberNavigation077{Kind: "sat", Address: canonical + ".sat", TipHeight: authority.Height, TipHash: strings.ToLower(authority.Hash)}
-	if n <= uint64(authority.Height) {
-		out.Kind, out.Address = "block", canonical+".bitcoin"
+	if n > uint64(authority.Height) {
+		return numberNavigation077{}, fmt.Errorf("block height exceeds the selected tip at %d", authority.Height)
 	}
-	return out, nil
+	return numberNavigation077{Kind: "block", Address: canonical + ".bitcoin", TipHeight: authority.Height, TipHash: strings.ToLower(authority.Hash)}, nil
 }
 
 // Classification reads only chain authority metadata. It never resolves a

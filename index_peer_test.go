@@ -372,12 +372,13 @@ func TestIndexPeerOversizedWholeBatchFailsWithoutPartialCoverage(t *testing.T) {
 }
 
 func TestIndexPeerBODFrameLockedInTestingRelease(t *testing.T) {
-	a, _ := indexPeerFixture(t, "bitmap", 1)
-	m, err := a.storeIndexPublication("bitmap", true)
+	a := &app{dataDir: t.TempDir(), settings: appSettings{ServeGatewayData: true}}
+	a.source = newOverlayServer(a)
+	d, err := findIndexDefinition("bitmap")
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := indexPeerFirstRequest(m, 1)
+	r := indexPeerRangeRequest{Index: d.ID, RuleHash: d.RuleHash, Checkpoint: strings.Repeat("a", 64), From: d.StartHeight, To: d.StartHeight}
 	payload, _ := json.Marshal(overlayRequest{Type: "index_range", IndexRange: &r})
 	request, _ := json.Marshal(bodEnvelope{Wire: bodWireVersion, Kind: "request", Type: "index_range", ID: "index-test-1", Payload: payload})
 	client, server := net.Pipe()

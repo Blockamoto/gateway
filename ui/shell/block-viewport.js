@@ -149,7 +149,7 @@ function navigation(root, doc) {
   }
   function attach(node,nextKey,moveContent=false){remember();surface=node;key=String(nextKey||'');panMode=moveContent;value={...(saved.get(key)||{zoom:1,x:0,y:0})};paint();}
   function detach(){remember();surface=null;key='';drag=null;pinch=null;panMode=false;space=false;pointers.clear();paint();}
-  const editable=target=>Boolean(target?.closest?.('input,textarea,select,[contenteditable=true],.viewport-navigation,[data-flow-inscription-menu],[role=menuitem]'));
+  const editable=target=>Boolean(target?.closest?.('input,textarea,select,[contenteditable=true],.viewport-navigation,[role=menuitem]'));
   const wheel=event=>{if(!surface||editable(event.target))return;event.preventDefault();const units=event.deltaMode===1?16:event.deltaMode===2?Math.max(1,bounds().height):1,dx=event.deltaX*units,dy=event.deltaY*units;if(!event.ctrlKey&&!event.metaKey&&Math.abs(dx)>Math.abs(dy)){value.x-=dx;paint();remember();}else zoom(Math.exp(-Math.max(-800,Math.min(800,dy))*.002),event.clientX,event.clientY);};
   const down=event=>{if(!surface||event.button!==0||editable(event.target))return;suppressUntil=0;pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});if(pointers.size===2){const [a,b]=[...pointers.values()];pinch={distance:Math.hypot(a.x-b.x,a.y-b.y),x:(a.x+b.x)/2,y:(a.y+b.y)/2};drag=null;root.setPointerCapture?.(event.pointerId);event.preventDefault();}else if(pointers.size===1){drag={id:event.pointerId,x:event.clientX,y:event.clientY,startX:value.x,startY:value.y,moved:false};}paint();};
   const move=event=>{if(!pointers.has(event.pointerId)||!surface)return;pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});if(pinch&&pointers.size===2){const [a,b]=[...pointers.values()],distance=Math.hypot(a.x-b.x,a.y-b.y),x=(a.x+b.x)/2,y=(a.y+b.y)/2;if(pinch.distance>0)zoom(distance/pinch.distance,pinch.x,pinch.y);value.x+=x-pinch.x;value.y+=y-pinch.y;pinch={distance,x,y};paint();remember();event.preventDefault();return;}if(!drag||drag.id!==event.pointerId)return;const dx=event.clientX-drag.x,dy=event.clientY-drag.y;if(!drag.moved&&Math.hypot(dx,dy)<5)return;if(!drag.moved)root.setPointerCapture?.(event.pointerId);drag.moved=true;value.x=drag.startX+dx;value.y=drag.startY+dy;paint();remember();event.preventDefault();};
@@ -165,7 +165,7 @@ function navigation(root, doc) {
 
   const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const number = value => Number.isFinite(value) ? value.toLocaleString('en-GB') : 'Unknown';
-  function mount({root, document:doc, onTransaction, onInput, onOutput, onInscription}) {
+  function mount({root, document:doc, onTransaction, onInput, onOutput}) {
     if(!root)throw Error('A shared viewport is required.');
     const el=(tag,text,cls)=>{const node=doc.createElement(tag);if(text!==undefined)node.textContent=text;if(cls)node.className=cls;return node;};
     let dead=false,kind='empty',selected=null,lastMap=null,lastFlow=null,scene=null,stage=null;
@@ -193,16 +193,7 @@ function navigation(root, doc) {
       for(const tile of layout.tiles) {
         const tx=tile.tx,button=el('button',undefined,'viewport-map-tx'+(tx.coinbase?' coinbase':''));button.type='button';button.dataset.mapTx=tx.index;button.dataset.outputSats=tx.output_sats;button.tabIndex=buttons.length?-1:0;
         const box=tileGeometry(tile,layout);button.style.left=box.x+'%';button.style.top=box.y+'%';button.style.width=box.size+'%';button.style.height=box.size+'%';
-        const label='Transaction '+tx.index+' · '+number(tx.output_sats)+' sats'+(tx.coinbase?' · coinbase':'')+(tx.inscription?' · '+number(tx.inscription_count)+' inscription'+(tx.inscription_count===1?'':'s'):'');button.setAttribute('aria-label',label);
-        const ins=tx.inscription;
-        if(ins) {
-          button.dataset.inscription=ins.coordinate;
-          const preview=ins.preview;
-          if(preview?.kind==='image'&&typeof preview.data_url==='string'&&preview.data_url.length<100000&&/^data:image\/(?:png|jpeg|gif);base64,[A-Za-z0-9+/=]+$/.test(preview.data_url)) {
-            const image=el('img');image.alt='First inscription in transaction '+tx.index;image.src=preview.data_url;image.loading='lazy';image.decoding='async';image.draggable=false;button.append(image);
-          } else if(preview?.kind==='text')button.append(el('span',String(preview.text||'').slice(0,640),'viewport-map-text'));
-          else button.append(el('span','◈','viewport-map-inscription'));
-        }
+        const label='Transaction '+tx.index+' · '+number(tx.output_sats)+' sats'+(tx.coinbase?' · coinbase':'');button.setAttribute('aria-label',label);
         button.addEventListener('pointerenter',()=>{hovered=label;captionSource='hover';updateCaption();});
         button.addEventListener('pointerleave',()=>{if(hovered===label)hovered=null;updateCaption();});
         button.addEventListener('focus',()=>{focused=label;captionSource='focus';updateCaption();});
@@ -221,16 +212,15 @@ function navigation(root, doc) {
     function flow(data,context={}) {
       if(dead)return;clear();kind='transaction-flow';lastFlow={data,context};root.dataset.kind=kind;root.dataset.state='ready';
       const box=el('div',undefined,'viewport-transaction-flow');box.id='viewport-transaction-flow';box.dataset.kind=kind;box.dataset.txIndex=context.index??'';box.dataset.height=context.height??'';
-      function draw(){if(!window.GatewayTransactionFlow)return;const rect=stage?.getBoundingClientRect()||root.getBoundingClientRect();disposeFlow();box.replaceChildren(window.GatewayTransactionFlow.render(doc,data,{width:Math.max(280,rect.width),height:Math.max(180,rect.height),onInput:value=>onInput?.(value,context),onOutput:value=>onOutput?.(value.datum,context),onInscription:entry=>onInscription?.(entry)}));}
+      function draw(){if(!window.GatewayTransactionFlow)return;const rect=stage?.getBoundingClientRect()||root.getBoundingClientRect();disposeFlow();box.replaceChildren(window.GatewayTransactionFlow.render(doc,data,{width:Math.max(280,rect.width),height:Math.max(180,rect.height),onInput:value=>onInput?.(value,context),onOutput:value=>onOutput?.(value.datum,context)}));}
       if(!window.GatewayTransactionFlow){message('The transaction flow renderer is unavailable. Reload Gateway and retry.','error');return;}
       frame(box,'transaction:'+(data.txid||context.height+'.'+context.index),'transaction');
       root.append(el('p',data.note||'Unknown input values are not inferred.','viewport-caption'));
-      const unresolved=(data.inscription_context?.entries||[]).filter(entry=>entry.state!=='verified_reveal_output');if(unresolved.length){const notes=el('div',undefined,'viewport-inscription-unresolved');notes.setAttribute('aria-label','Inscriptions without a verified reveal output');for(const entry of unresolved){const button=el('button','◈ '+(entry.coordinate||'Inscription '+entry.index)+' · '+String(entry.state||'unresolved').replaceAll('_',' '));button.type='button';button.onclick=()=>onInscription?.(entry);notes.append(button);}root.append(notes);}draw();
+      draw();
     }
-    function content(node,context={}){if(dead)return;clear();kind='inscription';root.dataset.kind=kind;root.dataset.state='ready';frame(node,'inscription:'+(context.address||node.querySelector('iframe')?.src||''),'inscription',String(context.contentType||'').startsWith('image/'));}
-    message('Select a block, transaction or inscription.');
-    const win=doc.defaultView||window,Observer=win.ResizeObserver;const observer=Observer?new Observer(()=>{sizeMap();if(kind==='transaction-flow'&&lastFlow&&scene&&window.GatewayTransactionFlow){const rect=stage?.getBoundingClientRect()||root.getBoundingClientRect();disposeFlow();scene.replaceChildren(window.GatewayTransactionFlow.render(doc,lastFlow.data,{width:Math.max(280,rect.width),height:Math.max(180,rect.height),onInput:value=>onInput?.(value,lastFlow.context),onOutput:value=>onOutput?.(value.datum,lastFlow.context),onInscription:entry=>onInscription?.(entry)}));}}):null;observer?.observe(root);
-    return {block,flow,content,message,clear,select,fit:()=>nav.fit(),state:()=>({kind,selected,total:lastMap?.total,height:lastMap?.height,view:nav.state()}),teardown(){observer?.disconnect();clear();nav.teardown();dead=true;}};
+    message('Select a block or transaction.');
+    const win=doc.defaultView||window,Observer=win.ResizeObserver;const observer=Observer?new Observer(()=>{sizeMap();if(kind==='transaction-flow'&&lastFlow&&scene&&window.GatewayTransactionFlow){const rect=stage?.getBoundingClientRect()||root.getBoundingClientRect();disposeFlow();scene.replaceChildren(window.GatewayTransactionFlow.render(doc,lastFlow.data,{width:Math.max(280,rect.width),height:Math.max(180,rect.height),onInput:value=>onInput?.(value,lastFlow.context),onOutput:value=>onOutput?.(value.datum,lastFlow.context)}));}}):null;observer?.observe(root);
+    return {block,flow,message,clear,select,fit:()=>nav.fit(),state:()=>({kind,selected,total:lastMap?.total,height:lastMap?.height,view:nav.state()}),teardown(){observer?.disconnect();clear();nav.teardown();dead=true;}};
   }
   function flowSVG(data) {
     const ins=Array.isArray(data?.inputs)?data.inputs:[],outs=Array.isArray(data?.outputs)?data.outputs:[],count=Math.max(ins.length,outs.length,1),height=Math.min(1800,Math.max(230,count*45+60));

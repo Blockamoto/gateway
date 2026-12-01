@@ -57,9 +57,9 @@ func cloneIndexJob(j indexJob) indexJob {
 }
 
 type indexStatusView struct {
-	ParcelPrerequisites parcelPrerequisiteView079 `json:"parcel_prerequisites"`
+	ParcelPrerequisites parcelPrerequisiteView079 `json:"-"`
 	Observation         *indexStatusObservation   `json:"observation,omitempty"`
-	BitmapCapabilities  bitmapCapabilitiesView    `json:"bitmap_capabilities"`
+	BitmapCapabilities  bitmapCapabilitiesView    `json:"-"`
 	Run                 indexRunDocument          `json:"run"`
 	Sats                *indexSatStatusView077    `json:"sats,omitempty"`
 	Addresses           *indexAddressStatusView   `json:"addresses,omitempty"`
@@ -80,7 +80,7 @@ func (a *app) loadIndexJobLocked() {
 	if a.indexJob.ID != "" {
 		return
 	}
-	b, e := os.ReadFile(filepath.Join(a.dataDir, "indexes", "job.json"))
+	b, e := os.ReadFile(filepath.Join(a.dataDir, "indexes", "baseline-job.json"))
 	if e != nil {
 		return
 	}
@@ -122,20 +122,14 @@ func (a *app) saveIndexJob(j indexJob) error {
 			j.WaitingReason = "Cancelled; committed records are retained."
 		}
 	}
-	if e := atomicWriteJSON(filepath.Join(a.dataDir, "indexes", "job.json"), j); e != nil {
+	if e := atomicWriteJSON(filepath.Join(a.dataDir, "indexes", "baseline-job.json"), j); e != nil {
 		return e
 	}
 	a.indexJob = cloneIndexJob(j)
 	return a.updateQueuedJobLocked(j)
 }
 func (a *app) indexStatus() indexStatusView {
-	out := indexStatusView{Definitions: indexDefinitions(), Providers: a.indexProviderViewsWithBrowse(false), Instances: []indexInstance{}, Live: []indexLiveView{}, Job: a.indexJobSnapshot()}
-	out.BitmapCapabilities = bitmapCapabilities()
-	if custom, err := bitmapRuntimeDefinitions(context.Background(), a.dataDir); err != nil {
-		out.Errors = append(out.Errors, "Bitmap profiles: "+err.Error())
-	} else {
-		out.Definitions = append(out.Definitions, custom...)
-	}
+	out := indexStatusView{Definitions: indexDefinitions(), Providers: a.indexProviderViews(), Instances: []indexInstance{}, Live: []indexLiveView{}, Job: a.indexJobSnapshot()}
 	out.Run = a.indexRunSnapshot()
 	if state, err := readBlocksBodyMigration(a.dataDir); err != nil {
 		out.Errors = append(out.Errors, "Blocks migration: "+err.Error())
@@ -157,92 +151,20 @@ func (a *app) indexStatus() indexStatusView {
 	} else {
 		out.Live = live
 	}
-	inscriptionInventoryUnknown := false
-	for _, id := range []string{"blocks", "tx-locator", "inscriptions", "bitmap", "txo-spender", "sat-state", "utxo-state"} {
-		s, e := indexStoreHead(a.dataDir, id)
-		if e != nil {
-			out.Errors = append(out.Errors, id+": "+e.Error())
-			continue
-		}
-		if s.checkpoint == nil {
-			continue
-		}
-		var retainHistory bool
-		if id == "sat-state" {
-			if batch, err := s.readBatch(s.checkpoint.Commitment); err == nil && batch.Sats != nil {
-				retainHistory = batch.Sats.RetainHistory
-			}
-		}
-		out.Instances = append(out.Instances, indexInstance{Mode: s.head.Mode, Definition: id, Version: s.definition.Version, Network: s.definition.Network, Coverage: []heightInterval{{s.checkpoint.From, s.checkpoint.Height}}, Gaps: []heightInterval{}, Completeness: "recorded_contiguous_range; history_rechecked_on_resume", Verification: "locally_derived; " + a.indexChainState(s.checkpoint), Provenance: "Bitcoin block and witness evidence", Retention: s.head.Retention, Queryable: true, Serveable: a.indexPublicationMatches(id, s.checkpoint), Checkpoint: s.checkpoint, Note: a.indexInstanceNote(s)})
-		out.Instances[len(out.Instances)-1].RetainSatHistory = retainHistory
-		if id == "inscriptions" {
-			// Point-source recipes remain readable, but a native head alone
-			// does not turn their known identities into complete inventory.
-			// A bounded, process-cached ancestry check also excludes a complete
-			// newest batch above older point-only records. Writer admission
-			// independently validates the full prefix before extending it.
-			if !inscriptionInventoryPrefixComplete(context.Background(), s) {
-				instance := &out.Instances[len(out.Instances)-1]
-				instance.Coverage = []heightInterval{}
-				instance.Completeness = "known_occurrences_only; complete_block_inventory_unknown"
-				instance.Serveable = false
-				instance.Note = "Known inscription reveal locations remain readable. Complete block inventory has not been established for this saved source; missing occurrences and empty-block status remain unknown."
-				inscriptionInventoryUnknown = true
-			}
-		}
-		if id == "utxo-state" {
-			instance := &out.Instances[len(out.Instances)-1]
-			instance.Completeness = "complete_genesis_prefix_at_snapshot"
-			instance.Verification = "header_anchored_processing; consensus_validated=false; " + a.indexChainState(s.checkpoint)
-			instance.Note = "Live output facts and 288 reversible transitions are retained locally; source bodies may be pruned. Full consensus validation is deferred."
-			instance.Serveable = false
-			instance.Queryable = a.indexChainState(s.checkpoint) == "selected_chain"
-		}
-		if !releaseFeatureAvailable(id) {
-			instance := &out.Instances[len(out.Instances)-1]
-			instance.Queryable, instance.Serveable = false, false
-			instance.Note = releaseLockReason(id)
-		}
+	s, err := indexStoreHead(a.dataDir, "blocks")
+	if err != nil {
+		out.Errors = append(out.Errors, "blocks: "+err.Error())
+	} else if s.checkpoint != nil {
+		out.Instances = append(out.Instances, indexInstance{
+			Mode: s.head.Mode, Definition: s.definition.ID, Version: s.definition.Version,
+			Network: s.definition.Network, Coverage: []heightInterval{{s.checkpoint.From, s.checkpoint.Height}}, Gaps: []heightInterval{},
+			Completeness: "recorded_contiguous_range; history_rechecked_on_resume",
+			Verification: "locally_derived; " + a.indexChainState(s.checkpoint),
+			Provenance:   "Verified Bitcoin blocks", Retention: s.head.Retention, Queryable: true,
+			Serveable: a.indexPublicationMatches("blocks", s.checkpoint), Checkpoint: s.checkpoint, Note: a.indexInstanceNote(s),
+		})
 	}
-	out.UTXO = a.indexUTXOStatus(out.Jobs)
-	out.Addresses, out.Instances = a.indexAddressStatus(out.Instances)
-	out.Sats = a.indexSatStatus077()
-	if instances, err := a.bitmapDevelopmentInstancesContext(context.Background()); err == nil {
-		out.Instances = append(out.Instances, instances...)
-	}
-	for i := range out.Instances {
-		instance := &out.Instances[i]
-		if instance.Definition != "sat-state" {
-			continue
-		}
-		instance.Coverage = append([]heightInterval{}, out.Sats.OutputCoverage...)
-		instance.Gaps = []heightInterval{}
-		instance.Completeness = "ranges_for_retained_outputs; separate_identity_and_history_coverage"
-		instance.Verification = "header_anchored_processing; consensus_validated=false"
-		instance.Serveable = false
-		instance.Queryable = out.Sats.State == "ready" && instance.Checkpoint.Commitment == out.Sats.ProcessedCommitment
-		instance.Note = out.Sats.Note
-	}
-	browseSources := make(map[string]indexTimelineSource)
-	out.Timeline = a.indexTimelineWithBrowseSources(out.Definitions, out.Providers, out.Instances, browseSources, out.Errors...)
-	applyStatusBrowseSources(out.Providers, browseSources)
-	if inscriptionInventoryUnknown {
-		for i := range out.Timeline.Tracks {
-			track := &out.Timeline.Tracks[i]
-			if track.ID == "inscriptions" {
-				track.CoverageComplete = false
-				track.Gaps = []heightInterval{}
-				track.Note = "Known inscription reveal locations are separate from complete block inventory. Missing occurrences and empty-block status remain unknown outside independently complete inventory coverage."
-				for j := range track.Sources {
-					if track.Sources[j].Kind == "committed_records" {
-						track.Sources[j].Complete = false
-						track.Sources[j].Note = track.Note
-					}
-				}
-			}
-		}
-	}
-	out.ParcelPrerequisites = parcelPrerequisites079(out.Timeline)
+	out.Timeline = a.indexTimeline(out.Definitions, out.Providers, out.Instances, out.Errors...)
 	return out
 }
 
@@ -425,7 +347,7 @@ func (a *app) startIndexBuildID(req indexBuildRequest, live bool, id string) (in
 	if s.checkpoint != nil {
 		j.Height = s.checkpoint.Height
 	}
-	if e = atomicWriteJSON(filepath.Join(a.dataDir, "indexes", "job.json"), j); e != nil {
+	if e = atomicWriteJSON(filepath.Join(a.dataDir, "indexes", "baseline-job.json"), j); e != nil {
 		return j, e
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -484,7 +406,7 @@ func (a *app) pauseIndexBuildFor(index string) (indexJob, error) {
 
 func requestIndexPause(root string) (indexJob, error) {
 	var j indexJob
-	b, e := os.ReadFile(filepath.Join(root, "indexes", "job.json"))
+	b, e := os.ReadFile(filepath.Join(root, "indexes", "baseline-job.json"))
 	if e != nil {
 		return j, e
 	}

@@ -70,7 +70,9 @@ func (a *app) saveCoverage() error {
 func (a *app) markIndexedHeight(h int64) {
 	a.coverageMu.Lock()
 	a.coverage.IndexedBlocks = mergeHeight(a.coverage.IndexedBlocks, h)
-	a.coverage.TxLocation = mergeHeight(a.coverage.TxLocation, h)
+	if releaseFeatureAvailable("tx-locator") {
+		a.coverage.TxLocation = mergeHeight(a.coverage.TxLocation, h)
+	}
 	// Native spender coverage is advanced only after graphIndexBlock commits
 	// the block into the dedicated graph store. Range materialization itself
 	// must not claim negative-proof graph coverage.
@@ -112,8 +114,6 @@ func (a *app) coverageView() map[string]any {
 			return nil
 		}(),
 		"indexed_blocks":    c.IndexedBlocks,
-		"tx_location":       c.TxLocation,
-		"spender":           c.Spender,
 		"raw_cached_blocks": cacheBlocks,
 		"raw_cached_bytes":  cacheBytes,
 		"updated_at":        c.UpdatedAt,

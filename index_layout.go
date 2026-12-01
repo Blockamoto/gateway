@@ -27,27 +27,9 @@ type indexLayoutDocument struct {
 }
 
 func indexLayoutDigest(d indexLayoutDocument) string { d.Checksum = ""; return indexDigest(d) }
-func indexLayoutPath(root string) string             { return filepath.Join(root, "timeline-layout.json") }
+func indexLayoutPath(root string) string             { return filepath.Join(root, "baseline-timeline-layout.json") }
 func indexLayoutParents(ctx context.Context, root string) (map[string]string, error) {
-	parents := map[string]string{
-		"group:blocks": "root", "group:txio": "root", "group:addresses": "root", "group:ordinals": "root", "group:bitmap": "root",
-		"headers": "group:blocks", "blocks": "group:blocks", "tx-locator": "group:txio", "utxo-state": "group:txio", "inscriptions": "group:ordinals",
-		"txio-links": "group:txio", "txio-values": "group:txio", "txio-scripts": "group:txio", "txio-sat-ranges": "group:ordinals",
-		"address-state": "group:addresses", "address-history": "group:addresses",
-	}
-	instances, err := bitmapProfileInstances(ctx, root)
-	if err != nil {
-		return nil, err
-	}
-	for _, i := range instances {
-		if i.Kind == "chain" {
-			// Chain is an attached canvas lane, not a reorderable label row.
-			continue
-		} else {
-			parents[i.ID] = "group:bitmap"
-		}
-	}
-	return parents, nil
+	return map[string]string{"group:blocks": "root", "headers": "group:blocks", "blocks": "group:blocks"}, nil
 }
 func normalizeIndexLayout(ctx context.Context, root string, order map[string][]string) (map[string][]string, error) {
 	return normalizeIndexLayoutVersion(ctx, root, order, false)

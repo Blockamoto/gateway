@@ -111,6 +111,9 @@ func (a *app) searchQueryContext(ctx context.Context, q string) (searchResponse,
 		return resolved.Result, err
 	}
 	if number, ok := parseSatAddress077(q); ok {
+		if err := requireReleaseFeature("sat-state"); err != nil {
+			return searchResponse{}, err
+		}
 		view, err := a.satViewContext077(ctx, number)
 		return searchResponse{Kind: "sat", Module: "satline", Query: q, Sat: &view}, err
 	}
@@ -133,6 +136,9 @@ func (a *app) searchQueryContext(ctx context.Context, q string) (searchResponse,
 		}
 		out.Coordinate, out.FocusKind, out.FocusIndex, out.FocusOffset = r.Coordinate, r.FocusKind, r.FocusIndex, r.FocusOffset
 	} else if looksLikeAddress(q) {
+		if err := requireReleaseFeature("address-state"); err != nil {
+			return searchResponse{}, err
+		}
 		v, err := a.addressViewContext(ctx, q, "current", "", 50)
 		if err != nil {
 			return searchResponse{}, err

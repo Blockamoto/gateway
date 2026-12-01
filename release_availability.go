@@ -5,17 +5,13 @@ import (
 	"net/http"
 )
 
-// Release availability is deliberately independent of user settings and saved
-// state. Upgrading a profile cannot opt a testing build into unreleased work.
-// Experimental Sat state has an explicitly versioned profile for reviewed rebuild.
+// Built-in timeline features are independent of saved profiles and user settings.
 func releaseFeatureAvailable(id string) bool {
-	// Standard Parcel saved results remain readable independently of whether
-	// this build permits new indexing work.
-	return id == "headers" || id == "blocks" || id == "inscriptions" || id == "tx-locator" || id == "txo-spender" || id == "txio" || id == "utxo-state" || id == "address-state" || id == "address-history" || id == "sat-state" || id == bitmapStandardParcelID || bitmapBuiltinExecutionAvailable(id)
+	return id == "headers" || id == "blocks"
 }
 
 func releaseIndexExecutionAvailable(id string) bool {
-	return releaseFeatureAvailable(id) && !bitmapParcelExecutionDeferred(id)
+	return releaseFeatureAvailable(id)
 }
 
 func requireReleaseIndexExecution(id string) error {
@@ -40,22 +36,7 @@ func releaseAvailability() map[string]bool {
 }
 
 func releaseLockReason(id string) string {
-	if bitmapParcelExecutionDeferred(id) {
-		return errBitmapParcelsDeferred.Error()
-	}
-	if bitmapConsumerID(id) {
-		if bitmapConsumerKind(id) == "chain" {
-			return errBitmapChainDeferred.Error()
-		}
-		return errBitmapComparisonDeferred.Error()
-	}
-	if bitmapCustomConsumerID(id) {
-		return errBitmapComparisonDeferred.Error()
-	}
-	if id == "satline" {
-		return "Satline is deferred in v0.7.7; forward and reverse traces and resume are unavailable. Saved trace data is retained. Sats indexing and saved range/location lookups remain available."
-	}
-	return fmt.Sprintf("%s is locked in this testing build. Headers, Bitcoin Blocks, Inscriptions, TX ID Locators, IO Links, UTXO set, Addresses and Sats are available; additional features will be enabled after separate validation. Saved data is retained.", id)
+	return fmt.Sprintf("%s is unavailable in the Headers and Raw Blocks baseline.", id)
 }
 
 func requireReleaseFeature(id string) error {
@@ -66,20 +47,14 @@ func requireReleaseFeature(id string) error {
 }
 
 func requireReleaseIndexRequest(req indexBuildRequest) error {
-	if req.Index == "inscriptions" && req.ConventionalIDs != nil && *req.ConventionalIDs && !releaseInscriptionLocatorsAvailable() {
-		return fmt.Errorf("Related transaction locators are locked until the TX ID Locators stage. Positional inscription indexing remains available.")
+	if req.RetainOutputValues != nil && *req.RetainOutputValues || req.RetainOutputScripts != nil && *req.RetainOutputScripts {
+		return requireReleaseFeature("txo-spender")
+	}
+	if req.ConventionalIDs != nil && *req.ConventionalIDs {
+		return requireReleaseFeature("tx-locator")
 	}
 	if req.RetainSatHistory {
-		if err := requireReleaseFeature("sat-state"); err != nil {
-			return err
-		}
-		hasSats := req.Index == "sat-state"
-		for _, id := range req.Outputs {
-			hasSats = hasSats || id == "sat-state"
-		}
-		if !hasSats {
-			return fmt.Errorf("historical Sat ranges belong to an explicit Sat index build")
-		}
+		return requireReleaseFeature("sat-state")
 	}
 	for _, id := range append([]string{req.Index}, req.Outputs...) {
 		if err := requireReleaseIndexExecution(id); err != nil {

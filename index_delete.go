@@ -145,6 +145,9 @@ func indexDeleteStamp(root, path string) (indexDeletePathStamp, error) {
 
 // Caller owns indexLiveControlMu, indexMu and indexRunMu, in that order.
 func (a *app) indexDeleteReviewLocked(ctx context.Context, id string, rangeScope ...*indexDeleteRange) (indexDeleteReview, error) {
+	if err := requireReleaseFeature(strings.TrimSpace(id)); err != nil {
+		return indexDeleteReview{}, err
+	}
 	id = indexDeleteOwner(strings.TrimSpace(id))
 	r := indexDeleteReview{Index: id, Name: id, Scope: []string{}, Retained: []string{"Track and ruleset definitions", "Shared output facts and independent recovery archives", "Bitcoin headers, settings, source caches and external block files"}, Dependencies: []indexDeleteDependency{}, Blockers: []string{}, Note: "Delete saved index data. The track remains available to rebuild; nothing is reindexed automatically."}
 	if d, e := findIndexDefinition(id); e == nil {
@@ -418,7 +421,7 @@ func (a *app) deleteIndexData(ctx context.Context, id, reviewID string) (map[str
 		if indexJobOwns(a.indexJob, r.Index) {
 			a.indexJob.State = "cancelled"
 			a.indexJob.WaitingReason = "Saved index data deleted; review a new build."
-			if e = atomicWriteJSON(filepath.Join(a.dataDir, "indexes", "job.json"), a.indexJob); e != nil {
+			if e = atomicWriteJSON(filepath.Join(a.dataDir, "indexes", "baseline-job.json"), a.indexJob); e != nil {
 				return nil, e
 			}
 		}

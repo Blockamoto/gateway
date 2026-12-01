@@ -92,10 +92,10 @@
     const result=layout(data,options),ns='http://www.w3.org/2000/svg',prefix='gateway-flow-'+(++nextId)+'-';
     const make=(tag,attributes={})=>{const node=doc.createElementNS(ns,tag);for(const [key,value]of Object.entries(attributes))if(value!==null&&value!==undefined)node.setAttribute(key,String(value));return node;};
     const svg=make('svg',{class:'transaction-flow-svg',viewBox:'0 0 '+result.width+' '+(result.height+10),role:'img','aria-label':'Transaction input and output value flow','data-reference':'mempool-bowtie','data-input-count':result.inputCount,'data-output-count':result.outputCount});
-    const defs=make('defs');svg.append(defs);let closePicker=null;
+    const defs=make('defs');svg.append(defs);
     const tooltip=make('g',{id:prefix+'details',class:'flow-value-tooltip',role:'tooltip','aria-hidden':'true',style:'display:none;pointer-events:none'});
     const hideTooltip=()=>{tooltip.style.display='none';tooltip.setAttribute('aria-hidden','true');};
-    svg.disposeFlow=()=>{closePicker?.();hideTooltip();};
+    svg.disposeFlow=()=>{hideTooltip();};
     const colors=['#9339f4','#007cfa'];
     for(const side of ['input','output','fee'])for(const active of [false,true]){
       const gradient=make('linearGradient',{id:prefix+side+(active?'-active':''),x1:'0%',y1:'0%',x2:'100%',y2:'0%'});
@@ -145,40 +145,6 @@
       group.addEventListener('pointermove',event=>showTooltip(node,side,group,event));
       for(const name of ['pointerleave','blur'])group.addEventListener(name,()=>{path.setAttribute('stroke',node.zeroValue?colors[0]:'url(#'+prefix+type+')');group.removeAttribute('aria-describedby');hideTooltip();});
       svg.append(group);
-      if(side==='output'&&type==='output'&&!node.rest){
-        const entries=(options.placements||data.inscription_context?.entries||[]).filter(entry=>entry.state==='verified_reveal_output'&&Number.isSafeInteger(entry.output_index)&&entry.output_index===index);
-        if(entries.length){
-          const x=result.width-22,y=node.outerY,badge=make('g',{class:'flow-inscription-badge',role:'button',tabindex:0,'aria-label':entries.length+' verified reveal inscription'+(entries.length===1?'':'s')+' in output '+index,'data-flow-inscription-output':index});
-          badge.append(make('circle',{cx:x,cy:y,r:9}));const text=make('text',{x,y:y+3,'text-anchor':'middle'});text.textContent=entries.length>1?String(entries.length):'◈';badge.append(text);
-          let menu=null,chosen=0;
-          const close=()=>{menu?.remove();menu=null;badge.setAttribute('aria-expanded','false');doc.removeEventListener?.('pointerdown',outside,true);doc.removeEventListener?.('keydown',escape,true);doc.defaultView?.removeEventListener?.('blur',close);if(closePicker===close)closePicker=null;};
-          const outside=event=>{const path=event.composedPath?.()||[];if(!path.includes(menu)&&!path.includes(badge))close();};
-          const escape=event=>{if(menu&&event.key==='Escape'){event.preventDefault();event.stopPropagation?.();close();badge.focus?.();}};
-          const choose=(entry,event)=>{event.stopPropagation?.();close();options.onInscription?.(entry,event);};
-          function paintMenu(){
-            const pageSize=8,start=Math.floor(chosen/pageSize)*pageSize,rows=entries.slice(start,start+pageSize),line=28,menuWidth=Math.min(310,result.width-20);
-            if(!menu){menu=make('g',{class:'flow-inscription-menu',role:'menu','aria-label':'Verified inscriptions in output '+index,'data-flow-inscription-menu':index});svg.append(menu);}
-            menu.replaceChildren();const top=clamp(y-16,10,Math.max(10,result.bounds.height-(rows.length+1)*line)),left=result.width-menuWidth-10;
-            menu.append(make('rect',{x:left,y:top,width:menuWidth,height:(rows.length+1)*line,rx:5,class:'flow-picker-background'}));
-            const caption=make('text',{x:left+10,y:top+19,class:'flow-picker-caption'});caption.textContent=(start+1)+'–'+(start+rows.length)+' of '+entries.length+' · arrows / Page Up / Page Down';menu.append(caption);
-            rows.forEach((entry,row)=>{
-              const position=start+row,item=make('g',{role:'menuitem',tabindex:position===chosen?0:-1,'data-flow-inscription-choice':position,'aria-label':String(entry.coordinate||entry.id||'Inscription '+position)});
-              item.append(make('rect',{x:left+3,y:top+(row+1)*line,width:menuWidth-6,height:line-2,rx:3,class:'flow-picker-choice'}));
-              const label=make('text',{x:left+10,y:top+(row+1)*line+19});label.textContent=String(entry.coordinate||entry.id||'Inscription '+position).slice(0,40);item.append(label);
-              const title=make('title');title.textContent=String(entry.coordinate||entry.id||'Inscription '+position);item.append(title);
-              item.addEventListener('click',event=>choose(entry,event));item.addEventListener('keydown',event=>{
-                if(event.key==='Enter'||event.key===' '){event.preventDefault();choose(entry,event);return;}
-                if(event.key==='Escape'){event.preventDefault();event.stopPropagation?.();close();badge.focus?.();return;}
-                if(!['ArrowUp','ArrowDown','Home','End','PageUp','PageDown'].includes(event.key))return;
-                event.preventDefault();event.stopPropagation?.();chosen=clamp(event.key==='Home'?0:event.key==='End'?entries.length-1:chosen+(event.key==='ArrowUp'?-1:event.key==='ArrowDown'?1:event.key==='PageUp'?-pageSize:pageSize),0,entries.length-1);paintMenu();
-              });menu.append(item);if(position===chosen)item.focus?.();
-            });
-          }
-          const open=event=>{event.stopPropagation?.();if(entries.length===1){choose(entries[0],event);return;}if(menu){close();return;}closePicker?.();closePicker=close;badge.setAttribute('aria-expanded','true');chosen=0;paintMenu();doc.addEventListener?.('pointerdown',outside,true);doc.addEventListener?.('keydown',escape,true);doc.defaultView?.addEventListener?.('blur',close);};
-          if(entries.length>1){badge.setAttribute('aria-haspopup','menu');badge.setAttribute('aria-expanded','false');svg.addEventListener('click',close);}
-          badge.addEventListener('click',event=>{if(!event.defaultPrevented)open(event);});badge.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();open(event);}});svg.append(badge);
-        }
-      }
     }
     for(const node of result.inputs)add(node,'input');for(const node of result.outputs)add(node,'output');
     svg.flowLayout=result;

@@ -20,8 +20,6 @@ import (
 
 // Both local interfaces delegate state and work to the same index runtime.
 func (a *app) registerIndexRoutes(mux *http.ServeMux) {
-	a.registerBitmapDevelopmentRoutes(mux)
-	a.registerIndexExportRoutes(mux)
 	mux.HandleFunc("/api/v1/index/raw-coverage", a.handleRawCoverage)
 	mux.HandleFunc("/indexes", a.handleIndexPage)
 	mux.HandleFunc("/api/v1/index/", a.handleIndexAPI)
@@ -110,6 +108,9 @@ func indexRules(id string) (any, error) {
 	if id == "" {
 		return indexDefinitions(), nil
 	}
+	if err := requireReleaseFeature(id); err != nil {
+		return nil, err
+	}
 	return findIndexDefinition(id)
 }
 
@@ -138,20 +139,8 @@ func (a *app) handleIndexAPI(w http.ResponseWriter, r *http.Request) {
 	case "recipes":
 		a.handleRecipeRegistry(w, r, false)
 		return
-	case "recipes/output":
-		a.handleRecipeOutput(w, r)
-		return
-	case "recipes/coverage":
-		a.handleRecipeRangeCoverage(w, r)
-		return
-	case "recipes/export":
-		a.handleRecipeRangeExport(w, r)
-		return
 	case "recipes/validate":
 		a.handleRecipeRegistry(w, r, true)
-		return
-	case "recipes/metadata":
-		a.handleRecipeMetadata(w, r)
 		return
 	case "recipes/catalogue":
 		if !safeLocalRequest(r) {
@@ -169,9 +158,6 @@ func (a *app) handleIndexAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	case "recipes/help-reference":
 		a.handleRecipeHelpReference(w, r)
-		return
-	case "recipes/preview":
-		a.handleRecipePreview(w, r)
 		return
 	case "recipes/text":
 		a.handleRecipeWorkbenchText(w, r)
@@ -191,12 +177,6 @@ func (a *app) handleIndexAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		result, err = a.setIndexBrowsePolicy(r.Context(), req)
-	case "sat":
-		a.handleIndexSat(w, r)
-		return
-	case "discover-sat":
-		a.handleInscriptionDiscoverSat(w, r)
-		return
 	case "rules":
 		if !indexMethod(w, r, http.MethodGet) {
 			return

@@ -268,13 +268,6 @@ func main() {
 	a.cacheIndex = newCacheIndex()
 	a.loadCacheIndex()
 	a.loadCoverage()
-	if releaseFeatureAvailable("txo-spender") {
-		a.initGraphStore()
-	}
-	if releaseFeatureAvailable("satline") {
-		a.initSatlineStore()
-	}
-	a.loadDurableJobs()
 	a.loadMigration()
 	a.loadSyncState()
 	manualGateway := strings.TrimSpace(*gatewayPeerFlag)
@@ -340,17 +333,6 @@ func main() {
 	registerAlias("settings", a.handleSettings)
 	registerAlias("tx/resolve", a.handleResolveTx)
 	registerAlias("prevout/resolve", a.handleResolvePrevout)
-	registerAlias("spender/resolve", a.handleResolveSpender)
-	registerAlias("graph/status", a.handleGraphStatus)
-	registerAlias("graph/spender", a.handleResolveSpender)
-	registerAlias("graph/build", a.handleGraphBuild)
-	registerAlias("graph/stop", a.handleGraphStop)
-	registerAlias("satline/resolve", a.handleSatlineResolve)
-	registerAlias("satline/follow", a.handleSatlineFollow)
-	registerAlias("satline/status", a.handleSatlineStatus)
-	registerAlias("satline/cache/remove", a.handleSatlineCacheRemove)
-	registerAlias("satline/cache/clear", a.handleSatlineCacheClear)
-	registerAlias("address/utxos", a.handleAddressUTXOs)
 	registerAlias("sync/status", a.handleSyncStatus)
 	registerAlias("sync/start", a.handleSyncStart)
 	registerAlias("sync/stop", a.handleSyncStop)
@@ -370,10 +352,8 @@ func main() {
 	registerAlias("browser/companion/heartbeat", a.handleBrowserCompanionHeartbeat)
 	registerAlias("browser/open-setup", a.handleBrowserOpenSetup)
 
-	a.registerSatlineRoutes(mux)
 	a.registerGatewayRoutes(mux)
 	a.registerIndexRoutes(mux)
-	a.registerTXIORoutes(mux)
 	a.closeRecipeWorkbench = a.registerBRecipeRoutes(mux)
 	defer a.closeRecipeWorkbench()
 	executable, exeErr := os.Executable()
@@ -389,9 +369,6 @@ func main() {
 		}
 	}
 	a.registerUpdateRoutes(mux)
-	if err := a.startOrdContent(); err != nil {
-		fmt.Println("Ord content preview unavailable:", err)
-	}
 
 	a.runtimeURL = url
 	fatalIf(writeRuntimeInfo(dataDir, url))
@@ -412,7 +389,6 @@ func main() {
 	fmt.Println()
 
 	a.resumeSyncIfNeeded()
-	a.resumeGraphBuildIfNeeded()
 	go func() {
 		time.Sleep(350 * time.Millisecond)
 		if target := strings.TrimSpace(*handleURI); target != "" {

@@ -225,7 +225,7 @@ type indexRunPlanBlockedError struct{ Plan indexRunPlan }
 
 func (e indexRunPlanBlockedError) Error() string { return e.Plan.Reason }
 
-func indexRunPath(root string) string          { return filepath.Join(root, "indexes", "run.json") }
+func indexRunPath(root string) string          { return filepath.Join(root, "indexes", "baseline-run.json") }
 func indexRunDigest(d indexRunDocument) string { d.Checksum = ""; d.Error = ""; return indexDigest(d) }
 
 // Optional writers inspect the durable policy without the app's indexRunMu.
@@ -264,6 +264,14 @@ func readIndexRunDocument(root string) (indexRunDocument, error) {
 		}
 		if _, err = normalizeStoredIndexRunRequest(d.Run.Request); err != nil {
 			return d, err
+		}
+		for _, p := range d.Run.Consumers {
+			if err := requireReleaseIndexExecution(p.Index); err != nil {
+				return d, err
+			}
+			if _, ok := runSelection(d.Run.Request, p.Index); !ok {
+				return d, fmt.Errorf("run progress has no corresponding track selection")
+			}
 		}
 		if err = validateStoredRecipeRunBindings(d.Run); err != nil {
 			return d, err
@@ -387,6 +395,9 @@ func normalizeIndexRunRequestWithRecipes(req indexRunRequest, execution bool, re
 	for i := range req.Consumers {
 		c := &req.Consumers[i]
 		c.Index = strings.ToLower(strings.TrimSpace(c.Index))
+		if err := requireReleaseIndexExecution(c.Index); err != nil {
+			return req, err
+		}
 		if seen[c.Index] || c.Index == "" {
 			return req, fmt.Errorf("duplicate or missing consumer identity")
 		}
@@ -561,7 +572,7 @@ func runRawRetention(req indexRunRequest) string {
 // A missing new policy preserves legacy explicit consent. Once the transport is
 // configured, Off also governs optional browse/cache/projection writers.
 func indexRunOptionalWorkAllowed(root, id string) bool {
-	if bitmapParcelExecutionDeferred(id) {
+	if !releaseIndexExecutionAvailable(id) {
 		return false
 	}
 	d, err := readIndexRunDocument(root)
@@ -584,6 +595,9 @@ func indexRunOptionalWorkAllowed(root, id string) bool {
 	return ok && c.Armed && (id != "address-state" || validateCurrentSelection079(req) == nil)
 }
 func indexRunProjectionAllowed(root string, height int64) bool {
+	if !releaseIndexExecutionAvailable("address-state") {
+		return false
+	}
 	d, err := readIndexRunDocument(root)
 	if err != nil {
 		return false
@@ -1014,7 +1028,10 @@ func (a *app) planIndexRunResolved(ctx context.Context, req indexRunRequest, res
 				q.Reason = "Project the armed UTXO consumer's committed target; this is not a block-range scan."
 			}
 		}
-		q.Dependencies = []indexRunDependency{{Index: "blocks", Kind: "source", State: "obtainable_on_demand", Reason: "Read verified source blocks locally first; Raw Blocks does not need to be armed.", Action: "inspect_sources"}}
+		q.Dependencies = []indexRunDependency{{Index: "blocks", Kind: "source", State: "obtainable_on_demand", Reason: "Verified source blocks are available from local storage or Bitcoin peers.", Action: "inspect_sources"}}
+		if c.Index == "blocks" {
+			q.Dependencies = []indexRunDependency{{Index: "headers", Kind: "source", State: "selected_chain", Reason: "Raw Blocks verifies each body against its selected-chain header.", Action: "inspect_sources"}}
+		}
 		if c.Index == "address-state" {
 			state := "ready"
 			if q.Source == nil {

@@ -149,7 +149,7 @@ func validIndexRetentionFor(id, retention string) bool {
 
 func readIndexLiveState(root string) (indexLiveState, error) {
 	state := indexLiveState{Schema: indexLiveSchema, Policies: map[string]indexLivePolicy{}}
-	b, err := os.ReadFile(filepath.Join(root, "indexes", "live.json"))
+	b, err := os.ReadFile(filepath.Join(root, "indexes", "baseline-live.json"))
 	if os.IsNotExist(err) {
 		return state, nil
 	}
@@ -206,7 +206,7 @@ func (a *app) writeIndexLivePolicy(policy indexLivePolicy) error {
 		state.Policies = map[string]indexLivePolicy{}
 	}
 	state.Policies[policy.Index] = policy
-	if err := atomicWriteJSON(filepath.Join(a.dataDir, "indexes", "live.json"), state); err != nil {
+	if err := atomicWriteJSON(filepath.Join(a.dataDir, "indexes", "baseline-live.json"), state); err != nil {
 		return err
 	}
 	return syncDirectory(filepath.Join(a.dataDir, "indexes"))
@@ -394,7 +394,7 @@ func (a *app) indexLiveView(id string, policy indexLivePolicy) indexLiveView {
 	view.RetainOutputValues = policy.RetainOutputValues != nil && *policy.RetainOutputValues
 	view.RetainOutputScripts = policy.RetainOutputScripts != nil && *policy.RetainOutputScripts
 	view.ConventionalIDs = policy.ConventionalIDs
-	if !policy.SatHistoryConfigured && (id == "sat-state" || id == "blocks") {
+	if !policy.SatHistoryConfigured && id == "sat-state" {
 		if sat, err := indexStoreHead(a.dataDir, "sat-state"); err == nil && sat.checkpoint != nil {
 			if batch, err := sat.readBatch(sat.checkpoint.Commitment); err == nil && batch.Sats != nil {
 				view.RetainSatHistory = batch.Sats.RetainHistory

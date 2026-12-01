@@ -1018,10 +1018,6 @@ func (a *app) runCoordinatedIndexes(ctx context.Context, id string) {
 		return
 	}
 	record := d.Run
-	pointSession := newIndexRunPointSession(a, ctx, id, d)
-	baseRunCtx := ctx
-	ctx = pointSession.context(baseRunCtx)
-	defer func() { pointSession.session.Abort() }()
 	consumers := []*indexRunConsumer{}
 	counts := record.Counts
 	for _, p := range record.Consumers {
@@ -1059,7 +1055,7 @@ func (a *app) runCoordinatedIndexes(ctx context.Context, id string) {
 			}
 		}
 	}()
-	parcelCtx, cancelParcel := context.WithCancel(baseRunCtx)
+	parcelCtx, cancelParcel := context.WithCancel(ctx)
 	parcelDone := make(chan parcelLaneResult, 1)
 	parcelActive := false
 	defer func() {
@@ -1240,17 +1236,6 @@ func (a *app) runCoordinatedIndexes(ctx context.Context, id string) {
 			return false
 		}
 		stopIntent()
-		var pointFlushErr error
-		if state == "complete" && ctx.Err() == nil {
-			pointFlushErr = pointSession.session.Flush(ctx)
-			if errors.Is(pointFlushErr, errBrowseTXPointInvalidated) || browseTXPointExpectedInvalidation(pointFlushErr) || errors.Is(pointFlushErr, context.Canceled) {
-				pointSession.session.Abort()
-				pointFlushErr = nil
-			}
-			stopIntent()
-		} else {
-			pointSession.session.Abort()
-		}
 		for _, c := range consumers {
 			if c.store == nil || c.selection.Index != "tx-locator" {
 				continue
@@ -1298,19 +1283,6 @@ func (a *app) runCoordinatedIndexes(ctx context.Context, id string) {
 				if err != nil && !errors.Is(err, errOrdinalMaintenancePending) {
 					reason = "Committed state retained; reclamation is deferred: " + err.Error()
 				}
-			}
-			if err := collectSharedOutputFactsContext(ctx, a.dataDir); err != nil {
-				reason = "Committed state retained; shared reclamation is deferred: " + err.Error()
-			}
-		}
-		if pointFlushErr != nil {
-			if state == "complete_with_errors" && reason != "" {
-				reason += "; future TX point batch publication failed: " + pointFlushErr.Error()
-			} else {
-				reason = "Independent native checkpoints are retained; future TX point batch publication failed: " + pointFlushErr.Error()
-			}
-			if state != "paused" {
-				state = "complete_with_errors"
 			}
 		}
 		stopIntent()
@@ -1487,8 +1459,6 @@ func (a *app) runCoordinatedIndexes(ctx context.Context, id string) {
 			finish("paused", record.Reason)
 			return
 		}
-		pointSession.refresh(d)
-		ctx = pointSession.context(baseRunCtx)
 		// Admit new members only between complete cohorts. A later Off/Stop is
 		// still enforced by each consumer's final publication guard.
 		for _, p := range record.Consumers {
@@ -2040,7 +2010,6 @@ func (a *app) runCoordinatedIndexes(ctx context.Context, id string) {
 			if selectErr == nil {
 				lean, release := a.indexRunLocatorBatchGuard(ctx, id, c.selection, c.progress, h, selected, false)
 				promoteCtx := context.WithValue(lean, indexLocatorBatchGuardKey{}, lean)
-				promoteCtx = pointSession.context(promoteCtx)
 				started := time.Now()
 				promoted, promoteErr := a.promoteRunTransactionPoint(promoteCtx, c, h, selected, runRawRetention(record.Request))
 				counts.ApplyMilliseconds += time.Since(started).Milliseconds()
@@ -2340,13 +2309,6 @@ func (a *app) runCoordinatedIndexes(ctx context.Context, id string) {
 				break
 			}
 		}
-		extractionStarted := time.Now()
-		wasAttempted := p.extractionAttempted || p.extraction != nil
-		prepareSharedBlockInventory(ctx, a.dataDir, p, a.indexRunSnapshot())
-		if !wasAttempted && p.extractionAttempted {
-			counts.ExtractionMilliseconds += time.Since(extractionStarted).Milliseconds()
-		}
-		countPreparedExtraction(p, &counts)
 		for _, i := range eligible {
 			if nexts[i] == h {
 				owners[consumers[i].selection.Index] = true
@@ -2364,7 +2326,7 @@ func (a *app) runCoordinatedIndexes(ctx context.Context, id string) {
 				}
 			}
 		}
-		blockCtx := context.WithValue(pointSession.context(ctx), indexRunPreparedKey{}, p)
+		blockCtx := context.WithValue(ctx, indexRunPreparedKey{}, p)
 		blockCtx = preparedSourceContext(blockCtx, p)
 		blockCtx = context.WithValue(blockCtx, indexRunCoordinatorSourceKey{}, true)
 		blockCtx = context.WithValue(blockCtx, indexRunCohortOwnersKey{}, owners)
@@ -2575,7 +2537,6 @@ func (a *app) runCoordinatedIndexes(ctx context.Context, id string) {
 		counts.ProgressMilliseconds += time.Since(started).Milliseconds()
 		processed++
 		if processed%128 == 0 {
-			sharedDue := processed%utxoSharedMaintenanceBlocks == 0
 			for _, c := range consumers {
 				if maintenance, ok := c.recipe.(interface{ Maintain(context.Context) error }); ok {
 					_ = maintenance.Maintain(ctx)
@@ -2585,21 +2546,9 @@ func (a *app) runCoordinatedIndexes(ctx context.Context, id string) {
 				}
 				if c.utxo != nil {
 					_ = c.utxo.CollectPages(ctx)
-					sharedDue = sharedDue || utxoSharedMaintenanceDue(c.utxo)
 				}
 			}
-			// Live runs may never finish. Apply the existing shared-fact
-			// maintenance cadence at a committed boundary rather than retaining
-			// every expired creation page until a future manual pause/restart.
-			if sharedDue && ctx.Err() == nil {
-				if err := collectSharedOutputFactsContext(ctx, a.dataDir); err == nil {
-					for _, c := range consumers {
-						if c.utxo != nil {
-							_ = recordUTXOSharedMaintenance(c.utxo)
-						}
-					}
-				}
-			}
+
 		}
 	}
 }

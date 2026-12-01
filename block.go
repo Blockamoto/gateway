@@ -356,10 +356,6 @@ func (a *app) fetchBlockWithPolicyContext(ctx context.Context, target blockTarge
 	if err = ctx.Err(); err != nil {
 		return blockView{}, err
 	}
-	incidentalStarted := time.Now()
-	prepareResolvedBlockExtraction(ctx, a.dataDir, &view)
-	a.ingestResolvedVerifiedBlock(ctx, view)
-	view.sourceTiming.incidentalNanoseconds = time.Since(incidentalStarted).Nanoseconds()
 	return view, nil
 }
 

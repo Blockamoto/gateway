@@ -455,6 +455,9 @@ func (a *app) browsedBatchContext(ctx context.Context, id string, height int64, 
 	return b, b.Checkpoint.BlockHash == hash, nil
 }
 func (a *app) browsedTransactionLocations(ctx context.Context, txid, hash string, before int64) ([]txLocation, error) {
+	if !releaseFeatureAvailable("tx-locator") {
+		return nil, nil
+	}
 	if !validHash(txid) {
 		return nil, fmt.Errorf("invalid transaction ID")
 	}
@@ -520,6 +523,9 @@ func (a *app) browsedTransactionLocations(ctx context.Context, txid, hash string
 }
 
 func (a *app) browsedInscriptionIDLocations(ctx context.Context, txid, hash string, before int64) ([]txLocation, error) {
+	if !releaseFeatureAvailable("inscriptions") {
+		return nil, nil
+	}
 	s, head, err := a.browseStore("inscriptions")
 	if err != nil {
 		return nil, err

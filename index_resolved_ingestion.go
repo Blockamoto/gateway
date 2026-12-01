@@ -250,255 +250,45 @@ func (a *app) ingestArmedResolvedBlock(ctx context.Context, block blockView) []i
 	if err != nil {
 		return []indexBrowseResult{{Index: "resolved", State: "error", Error: err.Error()}}
 	}
-	if !d.Configured {
+	raw, _ := runSelection(indexRunEffectiveRequest(d), "blocks")
+	if !d.Configured || !raw.Armed {
 		return nil
 	}
 	hashAt := a.addressSelectedHashes(ctx, a.currentChainAuthority())
 	selected, err := hashAt(block.Height)
 	if err != nil || selected != block.Hash {
-		return []indexBrowseResult{{Index: "resolved", State: "unavailable", Error: "selected source anchor unavailable"}}
+		return []indexBrowseResult{{Index: "blocks", State: "unavailable", Error: "selected source anchor unavailable"}}
 	}
-	choices := map[string]indexRunSelection{}
-	for _, c := range indexRunEffectiveRequest(d).Consumers {
-		choices[c.Index] = c
-	}
-	native, _ := ctx.Value(indexRunBlockConsumersKey{}).(map[string]indexRunBlockConsumer)
+
 	prepared := runPrepared(ctx)
-	if prepared == nil || prepared.block.Height != block.Height || prepared.block.Hash != block.Hash {
-		native = nil
-	}
-	if prepared == nil || prepared.block.Hash != block.Hash {
-		prepared = &indexRunPrepared{block: block, extraction: block.inscriptionExtraction, refs: map[string]map[string]outputFactRef{}, prevouts: map[string]utxoCoin{}}
-	}
-	// A queued dependency preserves verified facts, but its new prepared view
-	// has no producer acknowledgement. Re-establish real Raw membership through
-	// the normal idempotent producer before either lane captures that scalar.
-	// A verification receipt alone does not prove durable retention.
-	if !prepared.rawProduced && timelineRawBlocksOn(a.dataDir) {
-		prepared.rawProduced, err = a.rawProducerReceiptContext(ctx, block)
+	owned := prepared != nil && prepared.block.Height == block.Height && prepared.block.Hash == block.Hash
+	if !owned || !prepared.rawProduced {
+		produced, err := a.rawProducerReceiptContext(ctx, block)
 		if err != nil {
-			return []indexBrowseResult{{Index: "resolved", State: "unavailable", Error: err.Error()}}
+			return []indexBrowseResult{{Index: "blocks", State: "unavailable", Error: err.Error()}}
 		}
-	}
-	ctx = context.WithValue(ctx, indexRunPreparedKey{}, prepared)
-	prepareSharedBlockInventory(ctx, a.dataDir, prepared, d)
-
-	out := []indexBrowseResult{}
-	var resultsMu sync.Mutex
-	appendResult := func(row indexBrowseResult) { resultsMu.Lock(); out = append(out, row); resultsMu.Unlock() }
-	apply := func(id string, fn func(context.Context, indexRunSelection) error) {
-		if !releaseIndexExecutionAvailable(resolvedSelectionOwner(id)) && !(native[id] != nil && choices[id].Recipe) {
-			return
-		}
-		// Native cohort callbacks and sparse fallback share the same range
-		// fence; an earlier block belonging to another track is not a scan.
-		if resolvedSelectionOwner(id) == "inscriptions" && resolvedAdmissionAllowedForRoot(a.dataDir, d, id, block.Height) != nil {
-			return
-		}
-		// The actual cohort owns exactly this body. An unrelated admitted future
-		// interval is not ownership and still receives a committed point fact.
-		if operation := native[id]; operation != nil {
-			err := operation(ctx)
-			if errors.Is(err, errIndexRunConsumerStopped) || errors.Is(err, errIndexRunAdmissionChanged) || errors.Is(err, context.Canceled) {
-				appendResult(indexBrowseResult{id, "off", err.Error()})
-			} else if errors.Is(err, errRecipeDependencyUnavailable) {
-				// Missing same-block evidence is retryable unknown, not a
-				// permanent source-fact failure after later backfill succeeds.
-				appendResult(indexBrowseResult{id, "pending", err.Error()})
-			} else if err != nil {
-				appendResult(indexBrowseResult{id, "unavailable", err.Error()})
-			} else {
-				appendResult(indexBrowseResult{Index: id, State: "indexed"})
-			}
-			return
-		}
-		c, ok := choices[resolvedSelectionOwner(id)]
-		if !ok || !resolvedSelectionEnabled(c, id) {
-			return
-		}
-		if resolvedOwnedByCoordinator(ctx, d, id, block) {
-			return
-		}
-		work := resolvedSelectionContext(ctx, a.dataDir, id, c, hashAt, block)
-		if err := checkIndexRunPublication(work); err != nil {
-			state := "error"
-			if errors.Is(err, errIndexRunConsumerStopped) || errors.Is(err, errIndexRunAdmissionChanged) {
-				state = "off"
-			}
-			appendResult(indexBrowseResult{id, state, err.Error()})
-			return
-		}
-		if prepared.extractionErr != nil && resolvedNeedsInventory(id) {
-			appendResult(indexBrowseResult{id, "unavailable", prepared.extractionErr.Error()})
-			return
-		}
-		err := fn(work, c)
-		if errors.Is(err, errBrowseTXPointStaged) {
-			appendResult(indexBrowseResult{Index: id, State: "staged"})
-		} else if errors.Is(err, errResolvedNotApplicable) {
-			appendResult(indexBrowseResult{id, "not_applicable", err.Error()})
-		} else if errors.Is(err, errIndexRunConsumerStopped) || errors.Is(err, errIndexRunAdmissionChanged) || errors.Is(err, context.Canceled) {
-			appendResult(indexBrowseResult{id, "off", err.Error()})
-		} else if errors.Is(err, errResolvedAlreadyIndexed) {
-			appendResult(indexBrowseResult{Index: id, State: "already_indexed"})
-		} else if err != nil {
-			appendResult(indexBrowseResult{id, "unavailable", err.Error()})
-		} else {
-			appendResult(indexBrowseResult{Index: id, State: "indexed"})
-		}
-	}
-	sparse := func(id string) {
-		apply(id, func(work context.Context, c indexRunSelection) error {
-			if err := lockIndexBrowse(work); err != nil {
-				return err
-			}
-			defer indexBrowseMu.Unlock()
-			return a.ingestSparseBatch(work, c, block)
-		})
-	}
-	// A single TX owner overlaps the existing ordered stateful group. Every
-	// worker joins before returning, releasing gates or draining dependencies.
-	txDone := make(chan struct{})
-	go func() { defer close(txDone); sparse("tx-locator") }()
-	if native["blocks"] != nil {
-		apply("blocks", nil)
-	}
-	apply("utxo-state", func(work context.Context, c indexRunSelection) error {
-		s, err := openUTXOStoreContext(work, a.dataDir)
-		if err != nil {
-			return err
-		}
-		next := int64(0)
-		if h := s.Head(); h != nil {
-			if h.Height == block.Height && h.BlockHash == block.Hash {
-				return nil
-			}
-			next = h.Height + 1
-			if block.Height == next && block.PreviousBlockHash != h.BlockHash {
-				return fmt.Errorf("UTXO awaits its exact next selected transition")
-			}
-		}
-		if block.Height != next {
-			return fmt.Errorf("%w: UTXO requires next block %d", errResolvedNotApplicable, next)
-		}
-		return s.ApplyBlock(work, block)
-	})
-
-	sparse("txo-spender")
-	if native["txo-spender"] == nil {
-		for _, id := range []string{"txio-values", "txio-scripts"} {
-			id := id
-			apply(id, func(work context.Context, _ indexRunSelection) error {
-				if err := lockIndexBrowse(work); err != nil {
-					return err
-				}
-				defer indexBrowseMu.Unlock()
-				return a.ingestSparseOutputLayer(work, id, block)
-			})
-		}
-	}
-	sparse("inscriptions")
-	// Recipe execution is coordinated only: there is no incidental browse
-	// writer. The native callback exists only for an explicitly admitted run.
-	if order, ordered := ctx.Value(indexRunRecipeDispatchOrderKey{}).([]string); ordered {
-		seen := map[string]bool{}
-		for _, id := range order {
-			if seen[id] {
-				continue
-			}
-			seen[id] = true
-			if choices[id].Recipe && native[id] != nil {
-				apply(id, nil)
-			}
-		}
-		// A missing ordered member must never fall back to request order.
-		for _, choice := range indexRunEffectiveRequest(d).Consumers {
-			if choice.Recipe && native[choice.Index] != nil && !seen[choice.Index] {
-				appendResult(indexBrowseResult{choice.Index, "unavailable", "recipe is missing from the admitted dependency order"})
-			}
-		}
-	} else {
-		for _, choice := range indexRunEffectiveRequest(d).Consumers {
-			if choice.Recipe && native[choice.Index] != nil {
-				apply(choice.Index, nil)
-			}
-		}
-	}
-	for _, id := range []string{bitmapStandardDistrictID, bitmapReplayParcelID} {
-		id := id
-		if id == bitmapReplayParcelID && native[id] == nil {
-			continue // Only an explicitly admitted coordinated run may do replay work.
-		}
-		apply(id, func(work context.Context, _ indexRunSelection) error {
-			work = context.WithValue(work, bitmapIngestOnlyKey{}, id)
-			return a.ingestArmedBitmapBlock(work, block, prepared.extraction)
-		})
-	}
-	apply("sat-state", func(work context.Context, c indexRunSelection) error {
-		s, err := indexStoreHead(a.dataDir, "sat-state")
-		if err != nil {
-			return err
-		}
-		next := int64(0)
-		if s.checkpoint != nil {
-			if s.checkpoint.Height == block.Height && s.checkpoint.BlockHash == block.Hash {
-				return nil
-			}
-			next = s.checkpoint.Height + 1
-			if block.Height == next && block.PreviousBlockHash != s.checkpoint.BlockHash {
-				return fmt.Errorf("Sats awaits its exact next selected transition")
-			}
-		}
-		if block.Height != next {
-			return fmt.Errorf("%w: Sats requires next block %d", errResolvedNotApplicable, next)
-		}
-		s.locatorContext = work
-		s.head.Mode = "lean"
-		s.retainSatHistory = c.RetainSatHistory
-		return appendSatSelectedBlock077(work, s, block, 0, "ephemeral", prepared.extraction, hashAt)
-	})
-	apply("address-history", func(work context.Context, c indexRunSelection) error {
-		s, err := openAddressHistoryStoreContext(work, a.dataDir)
-		if err != nil {
-			return err
-		}
-		var saved addressHistoryBlock
-		if have, err := s.tree("blocks", s.head.BlocksRoot, work).get(addressHistoryHeightKey(block.Height), &saved); err != nil {
-			return err
-		} else if have && saved.BlockHash == block.Hash && saved.DestinationVersion == 1 {
-			return errResolvedAlreadyIndexed
-		}
-		return s.CommitBlockContext(work, block, hashAt)
-	})
-	apply("address-state", func(work context.Context, c indexRunSelection) error {
-		u, err := utxoStoreHead(a.dataDir)
-		if err != nil {
-			return err
-		}
-		h := u.Head()
-		if h == nil || h.Height != block.Height || h.BlockHash != block.Hash {
-			return fmt.Errorf("%w: Current Addresses requires matching complete UTXO context", errResolvedNotApplicable)
-		}
-		prior, err := readAddressStateContext(work, a.dataDir)
-		if err != nil {
-			if block.Height == 0 {
-				_, err = buildAddressStateContext(work, a.dataDir, nil)
-				return err
-			}
-			return fmt.Errorf("Current Addresses requires its prior complete projection: %v", err)
-		}
-		if prior.Height == block.Height && prior.BlockHash == block.Hash {
+		if !produced {
 			return nil
 		}
-		if prior.Height+1 != block.Height {
-			return fmt.Errorf("%w: Current Addresses requires its exact next projection", errResolvedNotApplicable)
+		if owned {
+			prepared.rawProduced = true
 		}
-		return resumeAddressStateContext(work, a.dataDir)
-	})
-
-	<-txDone
-	sort.Slice(out, func(i, j int) bool { return out[i].Index < out[j].Index })
-	return out
+	}
+	// An incidental block contributes sparse retained coverage. Only the
+	// coordinated worker can advance the reviewed backfill checkpoint.
+	if owned {
+		consumers, _ := ctx.Value(indexRunBlockConsumersKey{}).(map[string]indexRunBlockConsumer)
+		if advance := consumers["blocks"]; advance != nil {
+			if err := advance(ctx); err != nil {
+				state := "unavailable"
+				if errors.Is(err, errIndexRunConsumerStopped) || errors.Is(err, errIndexRunAdmissionChanged) || errors.Is(err, context.Canceled) {
+					state = "off"
+				}
+				return []indexBrowseResult{{Index: "blocks", State: state, Error: err.Error()}}
+			}
+		}
+	}
+	return []indexBrowseResult{{Index: "blocks", State: "indexed"}}
 }
 
 func resolvedNeedsInventory(id string) bool {

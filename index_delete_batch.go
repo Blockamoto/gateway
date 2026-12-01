@@ -74,6 +74,9 @@ func indexDeleteNormalize(q indexDeleteRequest) (indexDeleteRequest, error) {
 			if len(part) > 128 {
 				return q, fmt.Errorf("invalid index identity")
 			}
+			if err := requireReleaseFeature(part); err != nil {
+				return q, err
+			}
 			seen[part] = true
 			ids = append(ids, part)
 		}
@@ -499,7 +502,7 @@ func (a *app) stopIndexDeletionMembersLocked(ids []string) error {
 	for _, id := range ids {
 		if indexJobOwns(a.indexJob, id) {
 			a.indexJob.State, a.indexJob.WaitingReason = "cancelled", "Saved data deleted; review a new build."
-			if err = atomicWriteJSON(filepath.Join(a.dataDir, "indexes", "job.json"), a.indexJob); err != nil {
+			if err = atomicWriteJSON(filepath.Join(a.dataDir, "indexes", "baseline-job.json"), a.indexJob); err != nil {
 				return err
 			}
 			break

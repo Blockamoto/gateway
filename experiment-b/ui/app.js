@@ -476,7 +476,6 @@ async function registerIndexRecipe() {
   try {
     const { entry } = await api(registeredRecipePath, body);
     target.registered = entry;
-    if (parent !== window) parent.postMessage({ type: "gateway:index-recipe-saved" }, location.origin);
     if (draft === target && indexRecipeID() === id) {
       const message = recipe.value === body.recipe ? entry.note || "" : "Your later edits are still in the editor.";
       feedback("registration-feedback", ("Saved " + entry.title + ". " + message).trim());

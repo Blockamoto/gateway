@@ -1,13 +1,11 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"strconv"
 	"strings"
-	"time"
 )
 
 func printCLIJSON(v any) error {
@@ -43,10 +41,7 @@ Indexes:
   gateway-client index live <index-id> <enable|pause|resume|disable> [--retention ephemeral|cache|retain]
   gateway-client index pause              Pause after the current source request
 
-Headers, Bitcoin Blocks, Inscriptions, TX ID Locators, IO Links, UTXO set and
-Addresses are available in this development source. Current addresses builds
-from saved UTXO state; historical addresses use explicit sparse ranges.
-Satline, Bitmap analysis and Gateway peer sharing remain locked.
+Headers and Raw Blocks are the built-in indexes in this version.
 A transaction ID alone may need a block hint when its block is not locally indexed.
 
 Aliases:
@@ -64,18 +59,6 @@ Useful flags:
 
 CLI output is JSON and uses the same verification and feature limits as the UI.
 `)
-}
-
-func cliOutpoint(s string) (string, uint32, error) {
-	parts := strings.Split(strings.TrimSpace(s), ":")
-	if len(parts) != 2 || !validHash(parts[0]) {
-		return "", 0, fmt.Errorf("outpoint must be txid:vout")
-	}
-	n, err := strconv.ParseUint(parts[1], 10, 32)
-	if err != nil {
-		return "", 0, fmt.Errorf("invalid vout")
-	}
-	return strings.ToLower(parts[0]), uint32(n), nil
 }
 
 func (a *app) cliStatus() map[string]any {
@@ -154,11 +137,6 @@ func runCLI(a *app, args []string) (handled bool, exitCode int) {
 		} else {
 			err = fmt.Errorf("transaction expects a txid or a positional/hash-located block coordinate")
 		}
-	case "address", "getaddress":
-		if e := need(1, "address <bitcoin-address>"); e != nil {
-			return fail(e)
-		}
-		out, err = a.resolveAddressUTXOsViaOverlay(args[1])
 	case "getblockhash":
 		if e := need(1, "getblockhash <height>"); e != nil {
 			return fail(e)
@@ -172,200 +150,6 @@ func runCLI(a *app, args []string) (handled bool, exitCode int) {
 		if err == nil {
 			out = map[string]any{"height": t.Height, "block_hash": t.HashDisplay, "locally_header_verified": t.LocalHeader, "locator": t.LocatorPeer}
 		}
-	case "gettxlocation", "txloc":
-		if e := need(1, "gettxlocation <txid>"); e != nil {
-			return fail(e)
-		}
-		if !validHash(args[1]) {
-			return fail(fmt.Errorf("invalid txid"))
-		}
-		var resp overlayResponse
-		var peer overlayPeer
-		resp, peer, err = a.queryPeers(overlayRequest{Type: "txloc", TxID: strings.ToLower(args[1])}, "txloc")
-		if err == nil && resp.TxLocation != nil {
-			out = map[string]any{"status": "hint", "peer": peer.Addr, "location": resp.TxLocation, "warning": "peer location knowledge is a hint until independently verified against Bitcoin"}
-		} else if err == nil {
-			err = fmt.Errorf("peer returned no transaction location")
-		}
-	case "getspender", "spender":
-		if e := need(1, "getspender <txid:vout>"); e != nil {
-			return fail(e)
-		}
-		var txid string
-		var vout uint32
-		txid, vout, err = cliOutpoint(args[1])
-		if err == nil {
-			out, err = a.resolveSpender(txid, vout)
-		}
-	case "graph":
-		if err := requireReleaseFeature("txo-spender"); err != nil {
-			return fail(err)
-		}
-		if len(args) < 2 {
-			out = a.graphStatus()
-			break
-		}
-		sub := strings.ToLower(strings.TrimSpace(args[1]))
-		switch sub {
-		case "status":
-			out = a.graphStatus()
-		case "stop":
-			a.stopGraphBuild()
-			out = a.getGraphBuildState()
-		case "build":
-			req := graphBuildRequest{Mode: "full"}
-			if len(args) >= 4 {
-				from, e1 := strconv.ParseInt(args[2], 10, 64)
-				to, e2 := strconv.ParseInt(args[3], 10, 64)
-				if e1 != nil || e2 != nil || from < 0 || to < from {
-					return fail(fmt.Errorf("usage: graph build [from-height to-height]"))
-				}
-				req = graphBuildRequest{Mode: "range", FromHeight: from, ToHeight: to}
-			}
-			err = a.startGraphBuild(req)
-			if err == nil {
-				out = a.getGraphBuildState()
-			}
-		case "spender":
-			if len(args) < 3 {
-				return fail(fmt.Errorf("usage: graph spender <txid:vout>"))
-			}
-			txid, vout, e := cliOutpoint(args[2])
-			if e != nil {
-				return fail(e)
-			}
-			out, err = a.resolveSpender(txid, vout)
-		default:
-			return fail(fmt.Errorf("graph subcommand must be status, build, stop, or spender"))
-		}
-	case "satline":
-		if err := requireReleaseFeature("satline"); err != nil {
-			return fail(err)
-		}
-		if len(args) < 2 {
-			out = a.satlineStatus()
-			break
-		}
-		sub := strings.ToLower(strings.TrimSpace(args[1]))
-		if sub == "network" {
-			out = a.satlineNetworkStatus()
-			break
-		}
-		if sub == "publish" || sub == "unpublish" {
-			if len(args) < 3 {
-				return fail(fmt.Errorf("usage: satline %s <sat-number|satpoint>", sub))
-			}
-			q, e := parseSatlineQuery(args[2])
-			if e != nil {
-				return fail(e)
-			}
-			err = a.publishSatlineRecord(q, sub == "publish")
-			if err == nil {
-				out = a.satlineNetworkStatus()
-			}
-			break
-		}
-		if sub == "peer" {
-			if len(args) < 3 {
-				return fail(fmt.Errorf("usage: satline peer <sat-number|satpoint> [host:port]"))
-			}
-			q, e := parseSatlineQuery(args[2])
-			if e != nil {
-				return fail(e)
-			}
-			peer := ""
-			if len(args) > 3 {
-				peer = args[3]
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-			defer cancel()
-			out, err = a.importSatlinePeer(ctx, q, peer, nil)
-			break
-		}
-		if sub == "start" || sub == "next" || sub == "recheck" {
-			if len(args) < 3 {
-				return fail(fmt.Errorf("usage: satline %s <sat-number|satpoint>", sub))
-			}
-			q, e := parseSatlineQuery(args[2])
-			if e != nil {
-				return fail(e)
-			}
-			limit := 0
-			if sub == "next" {
-				limit = 1
-			}
-			out = a.runSatlineLocal(context.Background(), q, sub, limit, nil)
-			break
-		}
-		if sub == "status" {
-			out = a.satlineStatus()
-			break
-		}
-		if sub == "cache" {
-			if len(args) < 3 {
-				return fail(fmt.Errorf("usage: satline cache remove <sat-number> | satline cache clear"))
-			}
-			action := strings.ToLower(strings.TrimSpace(args[2]))
-			switch action {
-			case "clear":
-				err = a.clearSatlineStore()
-				if err == nil {
-					out = a.satlineStatus()
-				}
-			case "remove":
-				if len(args) < 4 {
-					return fail(fmt.Errorf("usage: satline cache remove <sat-number>"))
-				}
-				sat, e := strconv.ParseUint(args[3], 10, 64)
-				if e != nil {
-					return fail(fmt.Errorf("sat number must be a non-negative integer"))
-				}
-				err = a.removeSatlineRecord("sat", strconv.FormatUint(sat, 10))
-				if err == nil {
-					out = a.satlineStatus()
-				}
-			default:
-				return fail(fmt.Errorf("satline cache action must be remove or clear"))
-			}
-			break
-		}
-		if len(args) < 3 {
-			return fail(fmt.Errorf("usage: satline resolve <sat-number> [--step] [--rebuild] | satline follow <satpoint> [--step] [--rebuild]"))
-		}
-		step, rebuild := false, false
-		for _, arg := range args[3:] {
-			if strings.EqualFold(arg, "--step") {
-				step = true
-			}
-			if strings.EqualFold(arg, "--rebuild") {
-				rebuild = true
-			}
-		}
-		maxHops := 0
-		if step {
-			maxHops = 1
-		}
-		switch sub {
-		case "resolve":
-			if strings.HasPrefix(args[2], "-") {
-				return fail(fmt.Errorf("sat number must be a non-negative integer"))
-			}
-			sat, e := strconv.ParseUint(args[2], 10, 64)
-			if e != nil {
-				return fail(fmt.Errorf("sat number must be a non-negative integer"))
-			}
-			out = a.resolveSatlineSatPersistent(sat, maxHops, rebuild)
-		case "follow":
-			out = a.followSatlinePersistent(args[2], maxHops, rebuild)
-		default:
-			return fail(fmt.Errorf("satline subcommand must be status, resolve, follow, start, next, recheck, network, publish, unpublish, peer, or cache"))
-		}
-	case "bitcoin":
-		if len(args) < 3 || !strings.EqualFold(args[1], "satline") {
-			return fail(fmt.Errorf("usage: bitcoin satline status | bitcoin satline resolve <sat-number> | bitcoin satline follow <satpoint>"))
-		}
-		forward := append([]string{"satline"}, args[2:]...)
-		return runCLI(a, forward)
 	case "headers":
 		out = a.getStatus()
 	case "peers":

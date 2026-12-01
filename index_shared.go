@@ -82,6 +82,9 @@ func normalizedIndexOutputs(req indexBuildRequest) []string {
 // Planning examines only local manifests and current chain authority. It never
 // downloads a block, enables an index, or repairs incompatible stores.
 func (a *app) planIndexBuild(req indexBuildRequest) (indexPlan, error) {
+	if err := requireReleaseIndexRequest(req); err != nil {
+		return indexPlan{}, err
+	}
 	historyFrom := int64(-1)
 	if req.From != nil {
 		historyFrom = *req.From
@@ -121,9 +124,6 @@ func (a *app) planIndexBuild(req indexBuildRequest) (indexPlan, error) {
 	}
 	if req.Index == inscriptionLocatorIndex {
 		return indexPlan{}, fmt.Errorf("conventional inscription locators are internal inscription outputs")
-	}
-	if err := requireReleaseIndexRequest(req); err != nil {
-		return indexPlan{}, err
 	}
 	if len(req.Outputs) > 0 && req.Index != "blocks" {
 		return indexPlan{}, fmt.Errorf("combined outputs belong to the Bitcoin blocks plan")

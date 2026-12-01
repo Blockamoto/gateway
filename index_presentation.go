@@ -66,6 +66,9 @@ func validateIndexPresentation(nodes []indexPresentationNode) error {
 				return fmt.Errorf("category %q cannot reference an index", n.ID)
 			}
 		case "track":
+			if err := requireReleaseFeature(n.Index); err != nil {
+				return err
+			}
 			if !indexPresentationText(n.Index, 256) {
 				return fmt.Errorf("track %q needs an index reference", n.ID)
 			}

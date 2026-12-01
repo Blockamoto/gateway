@@ -35,7 +35,7 @@ func mountedPreparationInfo(s appSettings) map[string]any {
 	enabled := !s.CoreMountDisabled && readable && found
 	note := "Select readable Bitcoin block files to prepare local block locators. Core RPC is not required."
 	if enabled {
-		note = "Build Gateway-owned block locators without copying block bodies. Core can remain stopped. Transaction, spender and Ord indexes are separate."
+		note = "Build Gateway-owned block locators without copying block bodies. Core can remain stopped."
 	}
 	return map[string]any{"directory": dir, "readable": readable, "block_files_found": found, "selected": !s.CoreMountDisabled, "available": enabled, "record_bytes": coreIndexRecordSize, "note": note}
 }
@@ -64,21 +64,28 @@ func (a *app) handleDataCoverage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	a.cacheMu.RUnlock()
-	// This is possession metadata. Rendering it does not freshly re-read or
-	// revalidate every cached block. Serving retains its normal integrity gates.
-	a.coverageMu.RLock()
-	tx := append([]heightInterval(nil), a.coverage.TxLocation...)
-	spend := append([]heightInterval(nil), a.coverage.Spender...)
-	a.coverageMu.RUnlock()
+	// This is possession metadata. Serving retains its own integrity gates.
 	cached, truncated := limitRanges(cacheRanges)
 	shared, sharedTruncated := limitRanges(publicRanges)
-	tx, txTruncated := limitRanges(tx)
-	spend, spendTruncated := limitRanges(spend)
 	sidecarBytes := int64(0)
 	// Count only Gateway's own locator sidecar, never the Core block bodies.
 	store := a.coreStoreStatusView()
 	if st, e := os.Stat(a.coreStoreIndexPath()); e == nil {
 		sidecarBytes = st.Size()
 	}
-	writeJSON(w, map[string]any{"headers": a.getStatus(), "core": inspectCore(settings), "mounted": store, "mounted_preparation": mountedPreparationInfo(settings), "mounted_locator_bytes": sidecarBytes, "cache": map[string]any{"blocks": cacheCount, "private_blocks": privateCount, "ranges": cached, "truncated": truncated, "sharing_eligible_ranges": shared, "sharing_ranges_truncated": sharedTruncated}, "transaction_locations": map[string]any{"ranges": tx, "truncated": txTruncated}, "spender_knowledge": map[string]any{"ranges": spend, "truncated": spendTruncated, "note": "Positive observed spends. Partial coverage does not prove an output unspent."}, "serving": map[string]any{"enabled": false, "locked": true, "reason": releaseLockReason("gateway-peerhood")}, "settings": settings.public(), "data_directory": filepath.Clean(a.dataDir), "notes": []string{"Local cache ranges describe retained metadata, not a fresh audit of every block file.", "Header coverage is not block-body possession or full consensus validation.", "Mounted locator counts are separate from downloaded cache coverage. The native archive and mounted height ranges remain detailed in Storage.", "Satline stores resumable lineage jobs; it is not a global sat-location index. Derived indexes are locked in this testing build."}})
+	writeJSON(w, map[string]any{
+		"headers": a.getStatus(), "core": inspectCore(settings), "mounted": store,
+		"mounted_preparation": mountedPreparationInfo(settings), "mounted_locator_bytes": sidecarBytes,
+		"cache": map[string]any{
+			"blocks": cacheCount, "private_blocks": privateCount, "ranges": cached, "truncated": truncated,
+			"sharing_eligible_ranges": shared, "sharing_ranges_truncated": sharedTruncated,
+		},
+		"serving":  map[string]any{"enabled": false, "locked": true, "reason": releaseLockReason("gateway-peerhood")},
+		"settings": settings.public(), "data_directory": filepath.Clean(a.dataDir),
+		"notes": []string{
+			"Local cache ranges describe retained metadata, not a fresh audit of every block file.",
+			"Header coverage, retained block bodies and full consensus validation are separate.",
+			"Storage shows mounted locator and downloaded cache coverage separately.",
+		},
+	})
 }

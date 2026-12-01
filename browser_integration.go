@@ -57,7 +57,7 @@ type browserValidation struct {
 func gatewayBrowserNamespaces() []browserNamespace {
 	// The companion and optional Windows namespace routing share this registry.
 	// Resource parsing still validates each namespace's exact address grammar.
-	return []browserNamespace{{Suffix: ".bitmap", Module: "Bitmap"}, {Suffix: ".bitcoin", Module: "Bitcoin on Demand"}, {Suffix: ".gateway", Module: "Gateway Client"}, {Suffix: ".sat", Module: "Sats"}}
+	return []browserNamespace{{Suffix: ".bitcoin", Module: "Bitcoin on Demand"}, {Suffix: ".gateway", Module: "Gateway Client"}}
 }
 
 func browserCompanionDir(exe string) string {

@@ -121,6 +121,9 @@ func transactionFitsHeightContext(height int64, coinbase bool, beforeHeight int6
 // to the latest canonical incarnation at or before that block, whereas a public
 // txid-only lookup has no such context and must preserve historical ambiguity.
 func (a *app) indexedTransactionBeforeContext(ctx context.Context, txid string, beforeHeight int64) (txResolutionView, bool, error) {
+	if !releaseFeatureAvailable("tx-locator") {
+		return txResolutionView{}, false, nil
+	}
 	ctx, done := a.indexLookupContext(ctx)
 	defer done()
 	txid = strings.ToLower(strings.TrimSpace(txid))
@@ -335,6 +338,9 @@ func (a *app) validatedLocatorBatch(ctx context.Context, s *indexStore, record i
 }
 
 func (a *app) indexedInscription(ctx context.Context, id string) (ordRecord, bool, error) {
+	if !releaseFeatureAvailable("inscriptions") {
+		return ordRecord{}, false, nil
+	}
 	ctx, done := a.indexLookupContext(ctx)
 	defer done()
 	if err := ctx.Err(); err != nil {

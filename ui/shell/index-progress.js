@@ -36,8 +36,6 @@
   function coverage(def,snapshot){
     const id=def.id,label=id==='headers'?'Local headers':id==='blocks'?'Retained Raw coverage':'Indexed coverage';
     if(def.locked===true||(def.buildable===false&&id!=='headers'))return unknown(label,'unavailable','Unavailable',def.lock_reason||'This index does not expose an available block inventory.');
-    if(id==='address-state')return unknown(label,'snapshot','Snapshot state','Current UTXOs is a projection of one saved checkpoint, not a block-range scan.');
-    if(id==='sat-state'||id==='txio-sat-ranges')return unknown(label,'partial','Output coverage','Saved Sat ranges describe retained outputs; they do not establish complete coverage of every block.');
     const timeline=snapshot.timeline,observation=snapshot.observation;
     if(!timeline||timeline.tip_known!==true||!height(timeline.tip_height)||!hash(timeline.tip_hash))return unknown(label,'unknown','Local tip unknown','A verified selected local-chain tip is needed to define the coverage scope.');
     if(observation?.details_chain_current!==true)return unknown(label,'stale','Chain changed','The coverage observation has not been verified against the current selected local chain.');

@@ -144,6 +144,12 @@ func outputHistoryOption(index string, value bool) *bool {
 }
 
 func indexDefinitions() []indexDefinition {
+	return matchingIndexDefinitions(releaseFeatureAvailable)
+}
+
+// Old native formats still need their frozen identities when inspected by
+// offline compatibility tools. Build metadata only for the requested definitions.
+func matchingIndexDefinitions(include func(string) bool) []indexDefinition {
 	defs := []indexDefinition{
 		{ID: "headers", Name: "Bitcoin headers", Theory: "Validated selected-chain headers; not full transaction consensus.", ArbitraryStart: false},
 		{ID: "blocks", Name: "Bitcoin blocks", Buildable: true, Dependencies: []string{"headers"}, Theory: "Sparse verified blocks from interchangeable providers.", ArbitraryStart: true},
@@ -161,6 +167,13 @@ func indexDefinitions() []indexDefinition {
 		{ID: "bitmap", Name: "Bitmap districts", Dependencies: []string{"inscriptions"}, StartHeight: 792435, Buildable: true, Theory: "First valid district claim in Bitcoin reveal order. Ownership is a separate optional dependency.", Rules: []string{"Mainnet; start at block 792435 or a locally validated prior checkpoint.", "Apply blocks, transactions, inputs and recognized envelopes in Bitcoin order.", "Gateway district profile: direct raw body must be canonical ASCII decimal followed by .bitmap, with no leading zero except 0; no decompression or delegate lookup.", "MIME and parser flags do not exclude a recognized occurrence; global curse, boundness and numbering are not assumed. This is not an OPI-equivalence claim.", "The target Bitcoin block must exist at the reveal height.", "First valid claim wins; preserve subsequent candidates with rejection reasons.", "Do not use canonical inscription numbering to reorder claims.", "Ownership is unknown without separately resolved sat/inscription evidence.", "Compatibility results never mutate the base index."}},
 		{ID: "bitmap-compatibility", Name: "Bitmap: Terrain Claim Chains", Dependencies: []string{"bitmap"}, Theory: "Named evidence-backed interpretations alongside immutable base results; unsupported profiles are not guessed."},
 	}
+	selected := defs[:0]
+	for _, d := range defs {
+		if include(d.ID) {
+			selected = append(selected, d)
+		}
+	}
+	defs = selected
 	for i := range defs {
 		d := &defs[i]
 		d.Version = 1
@@ -195,6 +208,10 @@ func indexDefinitions() []indexDefinition {
 			Parser, Reference string
 		}{semanticDefinition, inscriptionParserProfile, inscriptionReferenceCommit})
 		if d.ID == "headers" || d.ID == "blocks" {
+			d.Name = "Headers"
+			if d.ID == "blocks" {
+				d.Name = "Raw Blocks"
+			}
 			sources := []string{recipeHeaderSource}
 			if d.ID == "blocks" {
 				sources = []string{recipeBlockSource, recipeBlockBodySource}
@@ -314,7 +331,7 @@ func indexDefinitions() []indexDefinition {
 				d.ExecutableRecipeVariants = append(d.ExecutableRecipeVariants, indexExecutableRecipe{Name: "Spending input outpoints", Definition: append(json.RawMessage(nil), builtinTXIOInputsJSON...), SemanticHash: p.semanticHash()})
 			}
 		}
-		if d.ID == "txo-spender" || d.ID == "blocks" {
+		if d.ID == "txo-spender" {
 			// Retained output layers have independent executable documents. They
 			// are display metadata added after the frozen native rule identity.
 			if programs, err := builtinOutputFactRecipes(); err == nil {
@@ -343,6 +360,9 @@ func indexDefinitions() []indexDefinition {
 		}
 	}
 	for _, id := range []string{bitmapStandardDistrictID, bitmapStandardParcelID, bitmapReplayParcelID, bitmapReplayParcelLegacyID, bitmapCanonicalV2DistrictID, bitmapCanonicalV2ParcelID, bitmapCanonicalV1DistrictID, bitmapCanonicalV1ParcelID, "bitmap-district-chain-dev-v1", "bitmap-parcel-chain-dev-v1"} {
+		if !include(id) {
+			continue
+		}
 		if d, ok := bitmapFixedIndexDefinition(id); ok {
 			defs = append(defs, d)
 		}
@@ -495,7 +515,7 @@ func findIndexDefinition(id string) (indexDefinition, error) {
 		d.Locked, d.LockReason = true, releaseLockReason(id)
 		return d, nil
 	}
-	for _, d := range indexDefinitions() {
+	for _, d := range matchingIndexDefinitions(func(candidate string) bool { return candidate == id }) {
 		if d.ID == id {
 			return d, nil
 		}

@@ -27,8 +27,15 @@ func TestIndexPlanBoundaries(t *testing.T) {
 	}
 }
 func TestIndexDefinitionsSeparateKnowledge(t *testing.T) {
+	active := indexDefinitions()
+	if len(active) != 2 || active[0].ID != "headers" || active[1].ID != "blocks" {
+		t.Fatalf("clean catalogue must contain exactly Headers and Raw Blocks: %+v", active)
+	}
+	if len(active[1].Dependencies) != 1 || active[1].Dependencies[0] != "headers" {
+		t.Fatalf("Raw Blocks lost its Headers dependency: %v", active[1].Dependencies)
+	}
 	ids := map[string]bool{}
-	for _, d := range indexDefinitions() {
+	for _, d := range matchingIndexDefinitions(func(string) bool { return true }) {
 		if ids[d.ID] || d.RuleHash == "" {
 			t.Fatal(d)
 		}

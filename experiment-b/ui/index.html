@@ -69,7 +69,7 @@
               <textarea id="block-hex" rows="3" placeholder="Paste a serialized block in hex" spellcheck="false" autocapitalize="off"></textarea>
             </div>
             <datalist id="catalog-heights"></datalist>
-            <p id="index-scope-hint" class="hint" hidden>Preview one or two consecutive blocks retained locally. Sats uses verified samples at block 0 or blocks 0–1. Choose the indexing range in Tracks.</p>
+            <p id="index-scope-hint" class="hint" hidden>Preview one or two consecutive blocks retained locally.</p>
             <div id="node-catalog">
               <p id="source-node" class="hint" hidden></p>
               <details id="available-blocks" class="disclosure"><summary id="catalog-summary">Available local blocks</summary><div id="block-list"></div></details>
@@ -168,7 +168,7 @@
     <div class="dialog-body">
       <p class="dialog-intro">For a block query, start with a source and add one instruction per line. Validate to inspect its output fields.</p>
       <h3>Index recipes</h3>
-      <p>Open <strong>Index recipes</strong> to edit a built-in or saved recipe. <strong>Validate</strong> checks the instructions. <strong>Run recipe</strong> previews the selected blocks. To index a range, give your recipe a unique ID, register it, then add it in <strong>Tracks</strong>.</p>
+      <p>Open <strong>Index recipes</strong> to edit a built-in or saved recipe. <strong>Validate</strong> checks the instructions. <strong>Run recipe</strong> previews the selected blocks. Give a recipe a unique ID to save it for reuse.</p>
       <h3>Sources</h3>
       <dl class="grammar">
         <dt><code>blocks</code></dt><dd>Read the blocks in the selected scope. The <code>raw</code> field holds each block’s serialized bytes.</dd>

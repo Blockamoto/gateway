@@ -66,16 +66,20 @@ func TestLegacyRawBuildRequiresTimelineArmAtAdmissionAndLive(t *testing.T) {
 			}
 			zero := int64(0)
 			for _, req := range []indexBuildRequest{{Index: "blocks", From: &zero, To: &zero}, {Index: "tx-locator", From: &zero, To: &zero, Outputs: []string{"blocks"}}} {
+				want := "arm Raw Blocks in the timeline"
+				if req.Index == "tx-locator" {
+					want = "tx-locator is unavailable"
+				}
 				for _, live := range []bool{false, true} {
-					if _, e := a.startIndexBuildInternal(req, live); e == nil || !strings.Contains(e.Error(), "arm Raw Blocks in the timeline") {
+					if _, e := a.startIndexBuildInternal(req, live); e == nil || !strings.Contains(e.Error(), want) {
 						t.Fatal("legacy admission bypass", state, req.Index, live, e)
 					}
 				}
-				if _, e := a.startIndexBuild(req); e == nil || !strings.Contains(e.Error(), "arm Raw Blocks in the timeline") {
+				if _, e := a.startIndexBuild(req); e == nil || !strings.Contains(e.Error(), want) {
 					t.Fatal("user admission bypass", e)
 				}
 			}
-			for _, rel := range []string{"indexes/job.json", "indexes/blocks/head.json", "indexes/blocks/segments-v3"} {
+			for _, rel := range []string{"indexes/baseline-job.json", "indexes/blocks/head.json", "indexes/blocks/segments-v3"} {
 				if _, e := os.Stat(filepath.Join(a.dataDir, filepath.FromSlash(rel))); !os.IsNotExist(e) {
 					t.Fatal("rejected route created work or Raw storage", rel, e)
 				}

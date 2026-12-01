@@ -31,6 +31,20 @@ func TestTimelineRawPolicyRequiresItsExplicitTrack(t *testing.T) {
 		t.Fatal("Raw Off did not revoke source retention")
 	}
 	set(true)
+	legacy := t.TempDir()
+	if err := os.Mkdir(filepath.Join(legacy, "indexes"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	armed, err := os.ReadFile(indexRunPath(a.dataDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacy, "indexes", "run.json"), armed, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if timelineRawBlocksOn(legacy) {
+		t.Fatal("a previous version's saved run armed Raw Blocks in the baseline")
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if !errors.Is(checkTimelineRawBlocksOn(ctx, a.dataDir), context.Canceled) {
@@ -40,7 +54,7 @@ func TestTimelineRawPolicyRequiresItsExplicitTrack(t *testing.T) {
 	if !errors.Is(checkTimelineRawBlocksOn(guarded, a.dataDir), errIndexRunAdmissionChanged) {
 		t.Fatal("obsolete consumer bypassed its publication guard")
 	}
-	if err := os.WriteFile(filepath.Join(a.dataDir, "indexes", "run.json"), []byte("damaged"), 0600); err != nil {
+	if err := os.WriteFile(indexRunPath(a.dataDir), []byte("damaged"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if timelineRawBlocksOn(a.dataDir) || checkTimelineRawBlocksOn(context.Background(), a.dataDir) == nil {

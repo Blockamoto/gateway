@@ -145,33 +145,8 @@ func (a *app) handleMeta(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) bundledModuleManifests() []moduleManifest {
-	satStatus := "bundled_active"
-	if !a.satlineEnabled() {
-		satStatus = "disabled"
-	}
-	a.satlineMu.Lock()
-	satErr := a.satlineInitErr
-	a.satlineMu.Unlock()
-	if satErr != "" {
-		satStatus = "error"
-	}
-	a.settingsMu.RLock()
-	ordEnabled := a.settings.OrdEnabled
-	a.settingsMu.RUnlock()
-	ordStatus := "bundled_active"
-	if !ordEnabled {
-		ordStatus = "disabled"
-	}
-	if !releaseFeatureAvailable("satline") {
-		satStatus = "locked"
-	}
-	if !releaseFeatureAvailable("inscriptions") {
-		ordStatus = "locked"
-	}
 	return []moduleManifest{
-		{ID: "bitcoin-on-demand", Name: "Bitcoin on Demand", Version: appVersion, HostAPI: moduleHostAPIVersion, Description: "Bitcoin headers, blocks and block-scoped positional resolution. Additional indexes are locked for later testing.", ProtocolID: bodProtocolID, ProtocolVersion: fmt.Sprintf("%d", bodWireVersion), Status: "bundled_active", CLINamespace: "bitcoin", APIPrefix: "/api/v1", NetworkAdvertised: releaseFeatureAvailable("gateway-peerhood")},
-		{ID: satlineModuleID, Name: "Satline", Version: appVersion, HostAPI: moduleHostAPIVersion, Description: "On-demand ordinal sat lineage with restart-safe local checkpoints.", ProtocolID: satlineProtocolID, ProtocolVersion: "1", Status: satStatus, RequiredCapabilities: []string{"block_retrieval", "transaction_retrieval", "prevout_value_resolution", "spender_lookup", "chain_authority"}, CLINamespace: "satline", APIPrefix: "/api/satline", FrontendEntrypoint: "/satline", StorageSchema: satlineStorageSchema, NetworkAdvertised: a.satlineNetworkingEnabled()},
-		{ID: ordModuleID, Name: "Inscriptions", Version: appVersion, HostAPI: moduleHostAPIVersion, Description: "Known inscription IDs, witness-authenticated reveal data and isolated content. Optional local ord adapter.", Status: ordStatus, RequiredCapabilities: []string{"block_retrieval", "transaction_retrieval"}, APIPrefix: "/api/v1/ord", FrontendEntrypoint: "/?resolve=ord.gateway", StorageSchema: 1},
+		{ID: "bitcoin-on-demand", Name: "Bitcoin on Demand", Version: appVersion, HostAPI: moduleHostAPIVersion, Description: "Bitcoin headers, raw blocks and positional lookup within a block.", ProtocolID: bodProtocolID, ProtocolVersion: fmt.Sprintf("%d", bodWireVersion), Status: "bundled_active", CLINamespace: "bitcoin", APIPrefix: "/api/v1", NetworkAdvertised: releaseFeatureAvailable("gateway-peerhood")},
 	}
 }
 
@@ -181,7 +156,7 @@ func (a *app) handleModules(w http.ResponseWriter, r *http.Request) {
 	mods = append(mods, a.discoverModuleManifests()...)
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"client": "Gateway Client", "host_api": moduleHostAPIVersion,
-		"status":  "Headers, Bitcoin Blocks and Inscriptions are available for testing. Related transaction locators, additional indexes, Satline and Gateway peerhood remain locked until separately validated.",
+		"status":  "The built-in indexes are Bitcoin Headers and Raw Blocks.",
 		"modules": mods,
 	})
 }

@@ -105,22 +105,9 @@ assert.deepEqual(plain(trackModel(blocks,snapshot).coverage),[{from:10,to:13},{f
 const derived={id:'test-derived',name:'Derived test',buildable:true,start_height:0};
 assert.deepEqual(plain(trackModel(derived,{instances:[{definition:derived.id,coverage:[{from:10,to:20}],gaps:[{from:11,to:15}]}]}).coverage),[{from:10,to:10},{from:16,to:20}],'Derived committed coverage retains its own explicit gaps');
 assert.deepEqual(plain(trackModel(derived,{instances:[{definition:derived.id,checkpoint:{from:0,height:999999}}]}).coverage),[],'A checkpoint height alone never establishes an entire range');
-const txioLayer={id:'txio-values',owner:'txo-spender',name:'Values',buildable:true,start_height:0};
-assert.deepEqual(plain(trackModel(txioLayer,{instances:[{definition:'txo-spender',coverage:[{from:0,to:999999}],checkpoint:{height:999999}}]}).coverage),[],'An existing TXIO instance never supplies inferred Values coverage');
-assert.equal(trackModel(txioLayer,{}).complete,false,'Unreported layer coverage remains unknown');
-assert.deepEqual(plain(trackModel(txioLayer,{timeline:{tracks:[{id:'txio-values',coverage:[{from:150,to:170}],gaps:[{from:160,to:165}]}]}}).coverage),[{from:150,to:159},{from:166,to:170}],'TXIO output facts use independently reported exact coverage and gaps');
 for(const verification of ['stale_reorg','anchor_unavailable'])assert.deepEqual(plain(trackModel(derived,{instances:[{definition:derived.id,coverage:[{from:0,to:10}],verification}]}).coverage),[],'Unverified chain evidence cannot establish current fallback coverage');
 
-const inscriptions={id:'inscriptions',network:'bitcoin-mainnet',start_height:0,buildable:true};
-assert.equal(trackModel(inscriptions,{}).potentialFrom,767430,'An empty inscription track uses the same suggested start as a fresh scan');
-const earlyInscriptions={instances:[{definition:'inscriptions',checkpoint:{from:0,height:10},coverage:[{from:0,to:10}],gaps:[{from:4,to:6}]}],live:[{index:'inscriptions',initial_from:0}]};
-const earlyModel=trackModel(inscriptions,earlyInscriptions);
-assert.equal(earlyModel.initialFrom,0,'A saved genesis scan keeps its own live origin');
-assert.equal(earlyModel.potentialFrom,767430,'A saved live origin does not change the ghost presentation boundary');
-assert.deepEqual(plain(earlyModel.coverage),[{from:0,to:3},{from:7,to:10}],'Actual early coverage stays independent of the potential range');
-assert.equal(trackModel({...inscriptions,network:'bitcoin-testnet',start_height:123},{}).potentialFrom,123,'Other networks use their catalog start rather than a mainnet constant');
-assert.equal(trackModel(inscriptions,{timeline:{tracks:[{id:'inscriptions',potential_from:-1}]}}).potentialFrom,767430,'Invalid projected starts use the shared suggested-start fallback');
-assert.equal(trackModel(inscriptions,{timeline:{tracks:[{id:'inscriptions',potential_from:800000}]}}).potentialFrom,800000,'Valid projected catalog boundaries take precedence over the fallback');
+assert.equal(trackModel(blocks,{timeline:{tracks:[{id:'blocks',potential_from:800000}]}}).potentialFrom,800000,'A valid projected boundary takes precedence over the definition start');
 assert.equal(trackModel(blocks,{}).potentialFrom,0,'The whole-chain Blocks ghost still begins at genesis');
 
 assert.equal(established({id:'headers'},{}),true,'Headers is always the foundational track');
@@ -156,13 +143,3 @@ assert.equal(indexBounds({...startDef,id:'txio-values',owner:'range-index'},{ins
 console.log('Contextual index bounds PASS: saved origins, sparse local coverage, provider exclusion, declared fallback, genesis and exact owner.');
 
 for(const state of [{queryable:false,verification:'selected_chain'},{queryable:true,verification:'unavailable'},{queryable:true,verification:'stale_reorg'},{queryable:true,verification:'anchor_unavailable'}])for(const projected of [false,true])assert.deepEqual(plain(indexBounds(startDef,{instances:[{definition:'range-index',coverage:[{from:900000,to:900100}],checkpoint:{from:900000,height:900100},...state}],...(projected?{timeline:{tracks:[{id:'range-index',coverage:[{from:900000,to:900100}]}]}}:{})})),{from:10,to:null,source:'definition start',ranges:[]},'Unavailable instance coverage cannot establish local boundaries');
-
-const parcelDefinition={id:'bitmap-parcels-standard-v1',kind:'parcel',buildable:false};
-assert.equal(sandbox.window.GatewayIndexTimeline.parcelVisible(parcelDefinition,{live:[{index:parcelDefinition.id,on:true,enabled:true}]}),false,'Old active policy never restores an empty disabled Parcel track');
-assert.equal(sandbox.window.GatewayIndexTimeline.parcelVisible(parcelDefinition,{jobs:[{id:'old',index:parcelDefinition.id,state:'paused'}]}),false,'Old work never restores an empty disabled Parcel track');
-assert.equal(sandbox.window.GatewayIndexTimeline.parcelVisible(parcelDefinition,{instances:[{definition:parcelDefinition.id,checkpoint:{height:792435}}]}),false,'Saved Parcel records remain absent from the timeline');
-const disabledParcelModel=trackModel(parcelDefinition,{live:[{index:parcelDefinition.id,on:true,enabled:true}]});
-assert.equal(disabledParcelModel.on,false);assert.equal(disabledParcelModel.live,false);assert.equal(disabledParcelModel.state,'Processing disabled');
-console.log('Parcel timeline availability PASS: empty policies/jobs hidden; saved data hidden from timeline; stale active status remains disabled.');
-
-assert.equal(sandbox.window.GatewayIndexTimeline.parcelVisible({id:'bitmap-parcels-standard-v1-replay-v4',kind:'parcel',buildable:true}),true,'Replay-backed Parcel track is visible');

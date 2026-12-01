@@ -95,7 +95,7 @@ func (a *app) loadIndexQueueLocked() error {
 		return a.indexQueueError
 	}
 	a.indexQueueLoaded = true
-	b, err := os.ReadFile(filepath.Join(a.dataDir, "indexes", "queue.json"))
+	b, err := os.ReadFile(filepath.Join(a.dataDir, "indexes", "baseline-queue.json"))
 	if os.IsNotExist(err) {
 		return nil
 	}
@@ -151,7 +151,7 @@ func (a *app) persistIndexQueueLocked() error {
 			}
 		}
 	}
-	if err := atomicWriteJSON(filepath.Join(a.dataDir, "indexes", "queue.json"), indexQueueState{1, a.indexQueue}); err != nil {
+	if err := atomicWriteJSON(filepath.Join(a.dataDir, "indexes", "baseline-queue.json"), indexQueueState{1, a.indexQueue}); err != nil {
 		return err
 	}
 	return syncDirectory(filepath.Join(a.dataDir, "indexes"))
@@ -433,7 +433,7 @@ func (a *app) indexBuildFinished() {
 				j := cloneIndexJob(a.indexJob)
 				j.State = "yielded"
 				j.WaitingReason = "Live will retry through its saved policy: " + j.Error
-				if err := atomicWriteJSON(filepath.Join(a.dataDir, "indexes", "job.json"), j); err == nil {
+				if err := atomicWriteJSON(filepath.Join(a.dataDir, "indexes", "baseline-job.json"), j); err == nil {
 					a.indexJob = cloneIndexJob(j)
 					_ = a.updateQueuedJobLocked(j)
 				}

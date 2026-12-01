@@ -293,7 +293,11 @@ func TestTimelineRunMixedLiveStopsNonLiveAtAdmittedTarget(t *testing.T) {
 func TestTimelineRunRawBlocksOwnRetentionAndOutCapsLive(t *testing.T) {
 	a := runTestApp(t)
 	zero := int64(0)
-	req := indexRunRequest{In: &zero, Out: &zero, Consumers: []indexRunSelection{{Index: "blocks", Armed: true, Live: true}, {Index: "utxo-state", Armed: true, Live: true}}}
+	retired := indexRunRequest{In: &zero, Out: &zero, Consumers: []indexRunSelection{{Index: "utxo-state", Armed: true, Live: true}}}
+	if _, err := a.planIndexRun(context.Background(), retired); err == nil {
+		t.Fatal("retired UTXO track was admitted")
+	}
+	req := indexRunRequest{In: &zero, Out: &zero, Consumers: []indexRunSelection{{Index: "blocks", Armed: true, Live: true}}}
 	p, err := a.planIndexRun(context.Background(), req)
 	if err != nil || !p.Ready || p.RawRetention != "retain" {
 		t.Fatal(p, err)

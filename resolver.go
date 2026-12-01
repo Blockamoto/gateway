@@ -227,7 +227,7 @@ func parseResourceAddress(raw string) (resolverTarget, error) {
 	if low == ".gateway" || low == "home.gateway" || low == "gateway.gateway" {
 		return resolverTarget{Namespace: "gateway", Kind: "home", Input: raw, Friendly: ".gateway", CanonicalURI: "god://.gateway"}, nil
 	}
-	for _, name := range []string{"bitcoin", "satline", "ord", "peers", "storage", "activity", "settings", "discovery", "sync"} {
+	for _, name := range []string{"bitcoin", "peers", "storage", "activity", "settings", "discovery", "sync"} {
 		if low == name+".gateway" {
 			return resolverTarget{Namespace: "gateway", Kind: name, Input: raw, Friendly: low, CanonicalURI: godURI(low)}, nil
 		}
@@ -321,6 +321,9 @@ func (a *app) resolveLocalTargetContext(ctx context.Context, input string) (loca
 	case t.Namespace == "gateway":
 		result = searchResponse{Kind: "module", Module: t.Kind, Query: t.Friendly}
 	case t.Namespace == "bitmap":
+		if err := requireReleaseFeature("bitmap"); err != nil {
+			return localResolveResponse{}, err
+		}
 		if t.Kind == "parcel" {
 			return localResolveResponse{}, fmt.Errorf("open %s in the Bitmap Standard workspace to inspect its parcel mapping", t.Friendly)
 		}

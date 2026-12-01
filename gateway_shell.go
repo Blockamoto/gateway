@@ -24,29 +24,15 @@ func (a *app) registerGatewayRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/index/layout", a.handleIndexLayout)
 
 	mux.HandleFunc("/shell/", a.handleShellAsset)
-	mux.HandleFunc("/legacy", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, indexHTML)
-	})
 	mux.HandleFunc("/api/v1/activation", a.handleActivation)
 	mux.HandleFunc("/api/v1/native", a.handleNativeControl)
-	mux.HandleFunc("/api/v1/jobs", a.handleJobs)
 	mux.HandleFunc("/api/v1/navigate", a.handleNavigate)
 	mux.HandleFunc("/api/v1/navigate/number", a.handleNumberNavigation077)
 	mux.HandleFunc("/api/v1/block/transactions", a.handleBlockPage)
 	mux.HandleFunc("/api/v1/flow", a.handleFlow)
 	mux.HandleFunc("/api/v1/peers", a.handlePeers)
 	mux.HandleFunc("/api/v1/migration", a.handleMigration)
-	mux.HandleFunc("/api/v1/address/view", a.handleAddressView)
-	mux.HandleFunc("/api/v1/sats/view", a.handleSatView077)
-	mux.HandleFunc("/api/v1/sats/output", a.handleSatOutput077)
-	mux.HandleFunc("/api/v1/sats/point", a.handleSatPoint077)
-	mux.HandleFunc("/api/v1/sats/address", a.handleSatAddress077)
-	mux.HandleFunc("/api/v1/sats/reverse", a.handleSatReverse077)
-	mux.HandleFunc("/api/v1/ord/status", a.handleOrdStatus)
-	mux.HandleFunc("/api/v1/ord/resolve", a.handleOrdResolve)
-	mux.HandleFunc("/api/v1/ord/follow", a.handleOrdFollow)
-	mux.HandleFunc("/api/v1/ord/dependencies", a.handleOrdDependencies)
+
 }
 func (a *app) serveGatewayShell(w http.ResponseWriter, r *http.Request) {
 	address := r.URL.Query().Get("resolve")
@@ -103,7 +89,22 @@ func (a *app) serveGatewayShell(w http.ResponseWriter, r *http.Request) {
 }
 func (a *app) handleShellAsset(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(r.URL.Path, "/shell/")
-	if name != "recipe-wizard.js" && name != "recipe-wizard.css" && name != "recipe-output-values.js" && name != "recipe-output-metadata.js" && name != "recipe-output-metadata.css" && name != "recipe-output.js" && name != "recipe-help.html" && name != "recipe-help.js" && name != "recipe-help.css" && name != "recipe-help-host.js" && name != "recipe-help-content.js" && name != "recipe-ai-tools.js" && name != "index-progress.js" && name != "recipe-document.js" && name != "recipe-ordered-editor.js" && name != "recipe-flow-editor.js" && name != "recipe-flow-program.js" && name != "recipe-flow-starters.js" && name != "recipe-ord-flow.js" && name != "recipe-ord-properties-flow.js" && name != "recipe-flow-program-editor.js" && name != "recipe-flow-editor.css" && name != "index-recipe-tracks.js" && name != "index-presentation.js" && name != "index-presentation.css" && name != "recipe-editor.js" && name != "recipe-editor.css" && name != "index-export.js" && name != "explorer-features.js" && name != "explorer-features.css" && name != "index-help.js" && name != "index-help-content.js" && name != "index-help.css" && name != "index-scrollbar-geometry.js" && name != "bitmap-workspace.js" && name != "bitmap-workspace.css" && name != "index-transport.js" && name != "bitmap-view.js" && name != "workspace-resources.js" && name != "sat-view.js" && name != "sat-panel.js" && name != "address-view.js" && name != "address-panel.js" && name != "utxo-panel.js" && name != "theme.js" && name != "theme.css" && name != "navigation.css" && name != "app.js" && name != "workspace.js" && name != "style.css" && name != "sparse.css" && name != "updates.js" && name != "updates.css" && name != "index-cards.js" && name != "index-cards.css" && name != "index-timeline.js" && name != "index-timeline.css" && name != "index-workspace.js" && name != "timeline-explorer.js" && name != "block-viewport.css" && name != "block-viewport.js" && name != "transaction-flow-layout.css" && name != "transaction-flow-layout.js" && name != "inscription-viewport.js" && name != "index-semantic.js" && name != "network.js" && name != "network.css" && name != "gateway-mark.svg" && name != "gateway.ico" {
+	switch name {
+	case "app.js", "block-viewport.css", "block-viewport.js", "explorer-features.css",
+		"explorer-features.js", "gateway-mark.svg", "gateway.ico", "index-cards.css",
+		"index-cards.js", "index-help-content.js", "index-help.css", "index-help.js",
+		"index-progress.js", "index-scrollbar-geometry.js", "index-timeline.css", "index-timeline.js",
+		"index-transport.js", "index-workspace.js", "navigation.css", "network.css",
+		"network.js", "recipe-ai-tools.js", "recipe-document.js", "recipe-editor.css",
+		"recipe-editor.js", "recipe-flow-editor.css", "recipe-flow-editor.js", "recipe-flow-program-editor.js",
+		"recipe-flow-program.js", "recipe-flow-starters.js", "recipe-help-content.js", "recipe-help-host.js",
+		"recipe-help.css", "recipe-help.html", "recipe-help.js", "recipe-ord-flow.js",
+		"recipe-ord-properties-flow.js", "recipe-ordered-editor.js", "recipe-output-metadata.css", "recipe-output-metadata.js",
+		"recipe-output-values.js", "recipe-output.js", "recipe-wizard.css", "recipe-wizard.js",
+		"sparse.css", "style.css", "theme.css", "theme.js",
+		"timeline-explorer.js", "transaction-flow-layout.css", "transaction-flow-layout.js", "updates.css",
+		"updates.js", "workspace-resources.js", "workspace.js":
+	default:
 		http.NotFound(w, r)
 		return
 	}

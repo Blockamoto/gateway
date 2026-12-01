@@ -37,7 +37,7 @@ type blockMapTransaction struct {
 	Weight           int                  `json:"weight"`
 	Coinbase         bool                 `json:"coinbase"`
 	Coordinate       string               `json:"coordinate"`
-	InscriptionCount int                  `json:"inscription_count"`
+	InscriptionCount int                  `json:"inscription_count,omitempty"`
 	Inscription      *blockMapInscription `json:"inscription,omitempty"`
 }
 type blockMapView struct {
@@ -88,18 +88,12 @@ func safeBlockMapPreview(o inscriptionOccurrence, remaining *int) *blockMapPrevi
 	return &blockMapPreview{Kind: "image", DataURL: dataURL}
 }
 func makeBlockMap(block blockView, extracted inscriptionBlockResult) (blockMapView, error) {
-	if !integrityVerified(block) || len(block.Transactions) == 0 || uint64(len(block.Transactions)) != block.TransactionCount {
-		return blockMapView{}, fmt.Errorf("block map requires complete verified transactions")
+	out, err := makeRawBlockMap(block)
+	if err != nil {
+		return out, err
 	}
 	if err := validateCompleteInscriptionInventory(block, &extracted); err != nil {
 		return blockMapView{}, err
-	}
-	out := blockMapView{Height: block.Height, Hash: block.Hash, Total: len(block.Transactions), TransactionCount: len(block.Transactions), Transactions: make([]blockMapTransaction, 0, len(block.Transactions)), Indexing: []indexBrowseResult{}, Verification: block.Verification, VerificationState: block.VerificationState}
-	for i, tx := range block.Transactions {
-		if tx.Index != i || !validHash(tx.TxID) {
-			return out, fmt.Errorf("block map transaction order mismatch")
-		}
-		out.Transactions = append(out.Transactions, blockMapTransaction{Index: i, TxID: tx.TxID, OutputSats: tx.OutputSats, VSize: tx.VSize, Weight: tx.Weight, Coinbase: tx.Coinbase, Coordinate: fmt.Sprintf("%d.%d.bitcoin", i, block.Height)})
 	}
 	remaining := 4 << 20
 	for _, o := range extracted.Occurrences {
@@ -114,6 +108,20 @@ func makeBlockMap(block blockView, extracted inscriptionBlockResult) (blockMapVi
 	}
 	return out, nil
 }
+func makeRawBlockMap(block blockView) (blockMapView, error) {
+	if !integrityVerified(block) || len(block.Transactions) == 0 || uint64(len(block.Transactions)) != block.TransactionCount {
+		return blockMapView{}, fmt.Errorf("block map requires complete verified transactions")
+	}
+	out := blockMapView{Height: block.Height, Hash: block.Hash, Total: len(block.Transactions), TransactionCount: len(block.Transactions), Transactions: make([]blockMapTransaction, 0, len(block.Transactions)), Indexing: []indexBrowseResult{}, Verification: block.Verification, VerificationState: block.VerificationState}
+	for i, tx := range block.Transactions {
+		if tx.Index != i || !validHash(tx.TxID) {
+			return out, fmt.Errorf("block map transaction order mismatch")
+		}
+		out.Transactions = append(out.Transactions, blockMapTransaction{Index: i, TxID: tx.TxID, OutputSats: tx.OutputSats, VSize: tx.VSize, Weight: tx.Weight, Coinbase: tx.Coinbase, Coordinate: fmt.Sprintf("%d.%d.bitcoin", i, block.Height)})
+	}
+	return out, nil
+}
+
 func (a *app) handleIndexBlockMap(w http.ResponseWriter, r *http.Request) {
 	if !indexMethod(w, r, http.MethodGet) {
 		return
@@ -123,21 +131,11 @@ func (a *app) handleIndexBlockMap(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, 400, err)
 		return
 	}
-	extracted := block.inscriptionExtraction
-	if extracted == nil {
-		complete, extractErr := extractInscriptionOccurrencesContext(r.Context(), block)
-		if extractErr != nil {
-			jsonError(w, 400, extractErr)
-			return
-		}
-		extracted = &complete
-	}
-	result, err := makeBlockMap(block, *extracted)
+	result, err := makeRawBlockMap(block)
 	if err != nil {
 		jsonError(w, 400, err)
 		return
 	}
-	result.Indexing = a.indexBrowsedBlock(r.Context(), block, extracted)
 	encoded, err := json.Marshal(result)
 	if err != nil || len(encoded) > 16<<20 {
 		jsonError(w, 400, fmt.Errorf("block map exceeds the bounded summary budget"))

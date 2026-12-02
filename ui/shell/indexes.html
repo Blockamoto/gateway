@@ -53,7 +53,13 @@ if (new URLSearchParams(location.search).get('embedded') === '1') document.body.
 let selectedIndex='', definitions=[], status=null, timeline, explorer, resources;
 let fetching=false, refreshAgain=false, fullRefreshPending=false, statusRevision=0, refreshPromise, progressTimer=null;
 const terminalObservations=new Map();
-function message(text, error = false) { $('message').textContent = text; $('message').dataset.error = String(error); $('message').hidden = !text; }
+function message(text, error = false, source = 'action') {
+  const banner = $('message');
+  banner.textContent = text;
+  banner.dataset.error = String(error);
+  banner.dataset.source = source;
+  banner.hidden = !text;
+}
 async function api(action, body, requestOptions={}) {
   if (body !== undefined && action !== 'plan') statusRevision++;
   const options = body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)};
@@ -111,8 +117,9 @@ async function refresh({progressOnly=false}={}) {
       if (!selectedIndex && definitions.length) selectIndex((definitions.find(item=>item.id==='headers')||definitions[0]).id,'advanced',false);
       showTrackDetails();
       if(document.body.classList.contains('embedded'))parent.postMessage({type:'gateway:index-status',localIndexes:status.instances.length,following:status.live.filter(row=>row.enabled&&row.on).length,sharingLocked:true},location.origin);
-      if (status.errors?.length) message(status.errors.join('\n'), true);
-    } catch (error) { timeline.health(false);resources?.health?.(false);explorer?.health(false);message('Status unavailable: '+error.message,true); }
+      if (status.errors?.length) message(status.errors.join('\n'), true, 'status');
+      else if ($('message').dataset.source === 'status') message('');
+    } catch (error) { timeline.health(false);resources?.health?.(false);explorer?.health(false);message('Status unavailable: '+error.message,true,'status'); }
     } while(refreshAgain); } finally {fetching=false;scheduleProgressPoll();}
   })();
   return refreshPromise;

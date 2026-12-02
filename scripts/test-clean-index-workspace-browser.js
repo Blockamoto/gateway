@@ -105,6 +105,20 @@ async function run(){
     }
     assert.equal(await page.locator('#timeline-tracks-tab,#timeline-block-bitmap-tab').count(),0);
     await page.locator('#timeline-add-index').waitFor();
+    await page.locator('[data-index-inspect="headers"]').click();
+    await page.getByRole('tab',{name:'Index settings',exact:true}).click();
+    await page.route('**/api/v1/index/progress',route=>route.abort('connectionrefused'),{times:1});
+    await page.evaluate(()=>refresh({progressOnly:true}));
+    const banner=page.locator('#message');
+    assert.match(await banner.innerText(),/Status unavailable: Failed to fetch/i);
+    await page.evaluate(()=>refresh({progressOnly:true}));
+    assert.equal(await page.locator('#index-timeline').getAttribute('data-healthy'),'true');
+    assert.equal(await banner.isHidden(),true,'Recovery clears the status error');
+    await page.evaluate(()=>message('Could not open the requested index',true));
+    await page.evaluate(()=>refresh({progressOnly:true}));
+    assert.equal(await banner.innerText(),'Could not open the requested index','Healthy polling preserves unrelated errors');
+    await page.evaluate(()=>message(''));
+    await page.getByRole('tab',{name:'Indexes',exact:true}).click();
     for(const kind of ['purpose','dependencies']){
       await page.locator('[data-help-id=blocks][data-help-kind='+kind+']').click();
       await page.getByRole('dialog').filter({hasText:'Raw Blocks'}).waitFor();
@@ -171,7 +185,7 @@ async function run(){
     assert.equal(repairAttempts,2);
     await page.reload();await page.locator('.presentation-row[data-index="'+recipe.id+'"]').waitFor();
     assert.deepEqual(errors,[]);assert.deepEqual(unexpected,[]);
-    console.log('PASS clean workspace browser: exact tracks, help and dependency controls, Arm/Live, block and transaction browsing, recipe creation and placement, saved field and checked-empty browsing with Raw off.');
+    console.log('PASS clean workspace browser: exact tracks, status recovery, help and dependency controls, Arm/Live, block and transaction browsing, recipe creation and placement, saved field and checked-empty browsing with Raw off.');
   }finally{await browser.close();}
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});

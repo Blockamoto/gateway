@@ -149,6 +149,25 @@ func (a *app) recipeLocalPublicationGuard(ctx context.Context, b recipeRunBindin
 		// may advance the head but cannot remove or alter this saved revision.
 		recipeRegistryMu.Lock()
 		defer recipeRegistryMu.Unlock()
+		if progress, ok := indexRunProgressFor(a.indexRunState.Run, b.Index); ok && progress.Recipe != nil && progress.Recipe.Source == bTrackSource {
+			e, err := readBTrackFile(a.dataDir, b.Index, b.Revision)
+			if err != nil {
+				return err
+			}
+			if !e.canRun() || e.SemanticHash != b.Fingerprint {
+				return fmt.Errorf("Workbench revision mismatch")
+			}
+			if err = recipeCheckRunBinding(a.indexRunState.Run, b, height, 0); err != nil {
+				return err
+			}
+			if err = a.recipeLocalMarksLocked(a.indexRunState.Run.Request); err != nil {
+				return err
+			}
+			if err = ctx.Err(); err != nil {
+				return err
+			}
+			return publish()
+		}
 		view, err := recipeRegistryRead(a.dataDir, b.Index, b.Revision)
 		if err != nil {
 			return fmt.Errorf("admitted recipe revision unavailable: %w", err)

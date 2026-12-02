@@ -66,9 +66,6 @@ func validateIndexPresentation(nodes []indexPresentationNode) error {
 				return fmt.Errorf("category %q cannot reference an index", n.ID)
 			}
 		case "track":
-			if err := requireReleaseFeature(n.Index); err != nil {
-				return err
-			}
 			if !indexPresentationText(n.Index, 256) {
 				return fmt.Errorf("track %q needs an index reference", n.ID)
 			}
@@ -165,6 +162,24 @@ func (a *app) handleIndexPresentation(w http.ResponseWriter, r *http.Request) {
 	if *q.ExpectedRevision != d.Revision {
 		jsonError(w, 409, fmt.Errorf("timeline layout changed; reload before saving the hierarchy"))
 		return
+	}
+	// A saved hierarchy is presentation data. A later definition edit can
+	// remove run eligibility; existing placements remain readable/removable.
+	existing := make(map[string]string, len(d.Hierarchy))
+	for _, n := range d.Hierarchy {
+		if n.Kind == "track" {
+			existing[n.ID] = n.Index
+		}
+	}
+	for _, n := range *q.Nodes {
+		if n.Kind != "track" || releaseFeatureAvailable(n.Index) || existing[n.ID] == n.Index {
+			continue
+		}
+		entry, readErr := readBTrackFile(a.dataDir, n.Index, "")
+		if readErr != nil || !entry.canRun() {
+			jsonError(w, 400, fmt.Errorf("unknown or unavailable track %q", n.Index))
+			return
+		}
 	}
 	if d.Revision == ^uint64(0) {
 		jsonError(w, 409, fmt.Errorf("timeline layout revision exhausted"))

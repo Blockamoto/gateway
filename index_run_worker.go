@@ -426,7 +426,7 @@ func (a *app) openRunConsumer(ctx context.Context, r *indexRunRecord, p indexRun
 			return v, fmt.Errorf("recipe track lacks its admitted binding")
 		}
 		plan := p.Recipe.expand(r.Request)
-		resolved, err := a.ResolveSavedRecipe(ctx, c.Index, plan.Revision, plan.SemanticHash)
+		resolved, err := a.resolveBTrack(ctx, c.Index, plan.Revision, plan.SemanticHash)
 		if err != nil {
 			return v, err
 		}
@@ -434,7 +434,10 @@ func (a *app) openRunConsumer(ctx context.Context, r *indexRunRecord, p indexRun
 		if err != nil {
 			return v, err
 		}
-		if recipePrefixSource(resolved.Source) && resolved.History == "ordered" {
+		if resolved.Source == bTrackSource {
+			v.recipe, err = a.openBTrackConsumer(ctx, plan, binding)
+			return v, err
+		} else if recipePrefixSource(resolved.Source) && resolved.History == "ordered" {
 			if !recipeOrderedPublicEnabled {
 				return v, fmt.Errorf("ordered recipe execution is not yet enabled")
 			}
@@ -2434,6 +2437,16 @@ func (a *app) runCoordinatedIndexes(ctx context.Context, id string) {
 		var offered []indexBrowseResult
 		if rawErr == nil {
 			offered = a.ingestArmedResolvedBlock(blockCtx, p.block)
+			// Only this reviewed cohort can run Workbench consumers. Incidental Explorer
+			// reads and raw retention have independent consent and publication paths.
+			for _, i := range eligible {
+				c := consumers[i]
+				if nexts[i] == h && c.progress.Recipe != nil && c.progress.Recipe.Source == bTrackSource {
+					if run := operations[c.selection.Index]; run != nil {
+						_ = run(blockCtx)
+					}
+				}
+			}
 		}
 		// Every native/point writer has joined and released its store gates.
 		// Only now may dependency bodies enter their own all-armed plans.

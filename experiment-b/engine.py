@@ -146,6 +146,7 @@ class Result:
     payload: dict
     metrics: dict
     id: str
+    positions: list | None = None
 
     @property
     def kind(self): return self.payload["kind"]
@@ -155,6 +156,12 @@ class Result:
     def schema(self): return dict(self.payload["schema"])
     @property
     def anchors(self): return self.payload["anchors"]
+
+
+def source_positions(rows):
+    """Record decoder-owned ordinals before recipe-defined columns can use similar names."""
+    return [dict(row, _position={key:row[key] for key in ("tx_index","input_index","output_index") if key in row})
+            for row in rows]
 
 
 def framed_rows(block):
@@ -245,7 +252,7 @@ class Engine:
             schemas.append(schema)
         return lines, parent, kind, schemas
 
-    def run(self, recipe, source):
+    def run(self, recipe, source, *, track_positions=False, verified_block=None):
         lines, parent, kind, schemas = self.plan(recipe,source)
         metrics = {"blocks_decoded":0, "saved_rows_read":0, "header_reads":0}
         slice_budget = 8_000_000
@@ -275,6 +282,8 @@ class Engine:
             receipts = list(parent.get("source_receipts", []))
             rows, anchors = parent["rows"], parent["anchors"]
             metrics["saved_rows_read"] = len(rows)
+        if track_positions:
+            rows = [dict(row, _position={}) for row in rows]
         for n, (op,*args) in enumerate(lines[1:]):
             if op == "transactions":
                 parsed = []
@@ -283,16 +292,20 @@ class Engine:
                 for r in rows:
                     raw = bytes.fromhex(r["raw"])
                     block_hash = bitcoin.display_hash(bitcoin.hash256(raw[:80]))
-                    block = bitcoin.parse_block(raw, selected_mainnet_height=mainnet_heights.get(block_hash))
+                    block = verified_block if verified_block is not None else bitcoin.parse_block(raw, selected_mainnet_height=mainnet_heights.get(block_hash))
                     checks.append({"block_hash":block.header["block_hash"], **block.checks})
                     metrics["blocks_decoded"] += 1
                     parsed.extend(framed_rows(block))
-                rows = parsed
+                rows = source_positions(parsed) if track_positions else parsed
             elif op == "headers":
                 rows = [bitcoin.header_row(bytes.fromhex(r["raw"])) for r in rows]
+                if track_positions:
+                    rows = source_positions(rows)
                 metrics["header_reads"] += len(rows)
             elif op in VIEWS:
                 rows = [child for r in rows for child in r[VIEWS[op]]]
+                if track_positions:
+                    rows = source_positions(rows)
             elif op == "tapscripts":
                 rows = [r for r in rows if r["script_candidate"]]
             elif op == "match":
@@ -310,7 +323,7 @@ class Engine:
                                      "span":script[start:end].hex()})
                         if len(hits) > MAX_ROWS:
                             raise ValueError("Match count exceeds bounded row budget")
-                rows = hits
+                rows = source_positions(hits) if track_positions else hits
             elif op == "tokens":
                 found = []
                 for row in rows:
@@ -321,13 +334,15 @@ class Engine:
                         found.append({**coords,"offset":row["offset"]+start,"length":end-start,
                                       "token_index":i,"opcode":opcode,"is_push":data is not None,
                                       "data":(data or b"").hex()})
-                rows = found
+                rows = source_positions(found) if track_positions else found
             elif op == "where":
                 field, value = args
                 expected = literal(value, schemas[n][field])
                 rows = [r for r in rows if r[field] == expected]
             elif op == "select":
-                rows = [{k:r[k] for k in args} for r in rows]
+                # The track browser retains source coordinates independently of the projection.
+                rows = [dict({k:r[k] for k in args}, **({"_position": r["_position"]} if track_positions else {}))
+                        for r in rows]
             elif op == "number":
                 group, start, column = args[1], int(args[3]), args[5]
                 counters = {}
@@ -378,6 +393,10 @@ class Engine:
                 rows = transformed
             if len(rows) > MAX_ROWS:
                 raise ValueError("Output exceeds bounded row budget")
+        positions = None
+        if track_positions:
+            positions = [row["_position"] for row in rows]
+            rows = [{field:row[field] for field in schemas[-1]} for row in rows]
         payload = {"version":VERSION,"instructions":lines,"kind":kind,"schema":list(schemas[-1].items()),
                    "definitions":DEFINITIONS,"anchors":anchors,"checks":checks,"rows":rows}
         if receipts:
@@ -386,4 +405,4 @@ class Engine:
             for anchor in anchors:
                 self.provider.check_anchor(anchor)
         data = encoded(payload)
-        return Result(payload,metrics,digest(data))
+        return Result(payload,metrics,digest(data),positions)

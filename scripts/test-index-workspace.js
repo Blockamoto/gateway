@@ -18,6 +18,7 @@ const window={
   addEventListener(type,fn){if(!listeners.has(type))listeners.set(type,[]);listeners.get(type).push(fn);},
   GatewayIndexTimeline:{mount(options){timelineOptions=options;return {health(){},render(status){received=status;},select:id=>selections.push(id),cancelPendingNavigation(){},acceptGlobalResource(){}};}},
   GatewayTimelineExplorer:{mount(){return {focus:value=>focus.push(value),navigate:address=>focus.push(address),health(){},setTab:name=>tabs.push(name),addToolPane:name=>panes.push(name)};}},
+  GatewayIndexBrowser:{mount(){return {activate(){},refreshRecipes(){},suspend(){}};}},
   GatewayIndexWorkspace:{mountLayout(){}},
   GatewayWorkspaceResources:{mount(options){return {overview:address=>options.onResolved(address),health(){},updateStatus(){},showIndexDelete(){},suspend(){}};}}
 };
@@ -34,9 +35,9 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
   await flush();
   assert.deepEqual(Array.from(received.definitions,d=>d.id),['blocks','headers']);
   assert.equal(selections.at(-1),'headers','Default selection is independent of catalogue ordering');
-  assert.equal(received.run.prepared.consumers.length,0);
+  assert.equal(received.run.prepared.consumers[0].index,'saved-recipe');
   assert.equal(messages.find(value=>value.type==='gateway:index-status').localIndexes,1);
-  assert.deepEqual(panes,['recipe']);
+  assert.deepEqual(panes,['recipe','index']);
   assert(!html.includes('/shell/index-recipe-tracks.js'));
   timelineOptions.select('blocks','advanced');
   assert.equal(selections.at(-1),'blocks');

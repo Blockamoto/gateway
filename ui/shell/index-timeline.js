@@ -86,14 +86,14 @@ window.GatewayIndexTimeline = (() => {
     const instances=(snapshot.instances||[]).filter(i=>i.definition===(definition.owner||definition.id));
     const invalid=instances.some(i=>/stale_reorg|anchor_unavailable/.test(i.verification||''));
     // Checkpoints prove processing, not the continued presence of source bytes.
-    const coverage=projected ? subtractRanges(projected.coverage,projected.gaps) : ['headers','blocks'].includes(definition.id) || invalid ? [] : subtractRanges(instances.flatMap(i=>i.coverage||[]),instances.flatMap(i=>i.gaps||[]));
+    const coverage=definition.savedRecipe?normalizeRanges((definition.coverage||[]).map(r=>({from:r.start_height,to:r.end_height}))):projected ? subtractRanges(projected.coverage,projected.gaps) : ['headers','blocks'].includes(definition.id) || invalid ? [] : subtractRanges(instances.flatMap(i=>i.coverage||[]),instances.flatMap(i=>i.gaps||[]));
     // A saved live origin is a build choice, not the catalog's potential span.
     const suggestedFrom=['headers','blocks'].includes(definition.id)?window.GatewayIndexCards.model(definition,{}).initialFrom:null;
     const potentialFrom=height(projected?.potential_from)?projected.potential_from:height(suggestedFrom)?suggestedFrom:null;
     const state=base.state;
     const run=snapshot.run?.run,progress=run?.consumers?.find(c=>c.index===(definition.owner||definition.id)),armed=snapshot.run?.prepared?.consumers?.find(c=>c.index===(definition.owner||definition.id))?.armed,savedProgress=height(progress?.height)&&/^[0-9a-f]{64}$/i.test(progress?.commitment||'')&&/^[0-9a-f]{64}$/i.test(progress?.block_hash||'');
     const staged=armed===true&&['running','waiting','pausing'].includes(run?.state)&&!['off','blocked'].includes(progress?.admission_state)&&!['off','failed','rebuild_required'].includes(progress?.state)&&height(progress?.staged_height)&&height(progress?.staged_blocks)&&progress.staged_blocks>0&&progress.staged_height>(height(progress.height)?progress.height:-1)?{saved:savedProgress?'Block '+format(progress.height):'No blocks saved in this run',processed:'Block '+format(progress.staged_height),awaiting:blockCount(progress.staged_blocks)+' · '+format(progress.staged_records)+' records · '+format(progress.staged_bytes)+' bytes',note:(savedProgress?'Saved through block '+format(progress.height)+'. ':'No blocks saved in this run. ')+'Processed through block '+format(progress.staged_height)+'; '+blockCount(progress.staged_blocks)+' awaiting batch save. These processed blocks are not saved yet. Pause or Off can discard them.'}:null;
-    return {...base,state,definition,coverage,total:count(coverage),complete:projected ? projected.coverage_complete !== false : !['headers','blocks'].includes(definition.id),potentialFrom,note:projected?.note||'',sources:projected?.sources||[],stale:invalid,projection:projected,staged};
+    return {...base,state,definition,coverage,total:count(coverage),complete:definition.savedRecipe?Array.isArray(definition.coverage)&&!definition.coverage_truncated&&!definition.coverage_error:projected ? projected.coverage_complete !== false : !['headers','blocks'].includes(definition.id),potentialFrom,note:projected?.note||'',sources:projected?.sources||[],stale:invalid,projection:projected,staged};
   }
   // Saved processing origins outrank catalog defaults. Provider and reported
   // ranges never establish a local index boundary.
@@ -164,7 +164,10 @@ window.GatewayIndexTimeline = (() => {
     function loadProfileLayout(){if(layoutLoaded||!(snapshot.definitions||[]).length)return;layoutLoaded=true;const editing=layoutEdits;Promise.resolve().then(()=>api('layout')).then(value=>{if(layoutEdits!==editing||![1,2,3].includes(value?.schema)||!value.order||typeof value.order!=='object'||Array.isArray(value.order))return;if((value.revision===0||value.revision===undefined)&&!Object.values(value.order).some(ids=>Array.isArray(ids)&&ids.length)&&Object.values(siblingOrder).some(ids=>ids.length)){saveProfileLayout();return;}for(const key of Object.keys(siblingOrder))delete siblingOrder[key];for(const [parent,ids]of Object.entries(value.order))if(Array.isArray(ids)&&['root','group:blocks'].includes(parent))siblingOrder[parent]=ids.filter(id=>typeof id==='string').slice(0,2000);render();save();}).catch(()=>{/* Local preferences remain usable while profile storage is unavailable. */});}
     const groupName=id=>id==='blocks'?'Blocks':id;
     const trackName=d=>d.id==='blocks'?'Raw Blocks':d.id==='headers'?'Headers':d.name;
-    const definitionFor=id=>(snapshot.definitions||[]).find(d=>d.id===id);
+    const recipes=new Map();
+    const getRecipes=()=>[...recipes.values()];
+    let presentation=null,registrySerial=0,registryReady=false,registryError='';
+    const definitionFor=id=>(snapshot.definitions||[]).find(d=>d.id===id)||recipes.get(id);
     function select(id,nextView){skipContext=id;const d=definitionFor(id);selectIndex(d?.owner||id,nextView);if(d?.owner){selected=id;skipContext=id;selection={id,kind:'track'};render();}}
     let trackHeight=Math.max(24,Math.min(220,Number(preferences.trackZoomHeight)||24)),spaceHeld=false,spaceDragged=false,drag=null,suppressClick=false,hovering=false;
     const pointers=new Map();let pinch=null;
@@ -206,6 +209,47 @@ window.GatewayIndexTimeline = (() => {
     ruler.tabIndex=0;ruler.setAttribute('role','slider');ruler.setAttribute('aria-label','Timeline playhead');ruler.setAttribute('aria-orientation','horizontal');ruler.addEventListener('keydown',positionKey);
     rulerRow.append(rulerLabel,ruler);
     const trackArea=el('div',undefined,'timeline-track-area'),trackViewport=el('div',undefined,'timeline-track-viewport'),tracks=el('div',undefined,'timeline-tracks'),empty=el('p','Reading local coverage…','timeline-empty');trackViewport.id='timeline-track-viewport';trackViewport.append(tracks,empty);const playheadOverlay=el('div',undefined,'timeline-playhead-overlay'),playheadLine=el('div',undefined,'timeline-playhead-line'),hoverOverlay=el('div',undefined,'timeline-playhead-overlay'),hoverLine=el('div',undefined,'timeline-hover-line');playheadOverlay.setAttribute('aria-hidden','true');playheadOverlay.hidden=true;playheadOverlay.append(playheadLine);hoverOverlay.setAttribute('aria-hidden','true');hoverOverlay.hidden=true;hoverOverlay.append(hoverLine);let hoverPoint=null,shiftHeld=false;
+    const recipeRows=el('div',undefined,'presentation-rows');recipeRows.hidden=true;
+    const addRow=el('div',undefined,'timeline-add-track-row');
+    const addButton=button('+','timeline-add-index','Add to timeline',()=>openAddDialog());
+    addButton.className='timeline-add-circle';addButton.setAttribute('aria-haspopup','dialog');
+    addRow.append(addButton,el('span','Add to timeline','timeline-add-label'));trackViewport.append(recipeRows,addRow);
+    const dialog=el('dialog',undefined,'timeline-add-dialog'),dialogTitle=el('h2','Add to timeline');
+    dialogTitle.id='timeline-add-title';dialog.setAttribute('aria-labelledby',dialogTitle.id);
+    const choices=el('div',undefined,'presentation-actions'),formHost=el('div',undefined,'timeline-tracks-panel');
+    const registryStatus=el('p','','presentation-status');registryStatus.setAttribute('role','status');
+    const pickRecipe=button('Use saved recipe',null,null,()=>{presentation.begin('track');formHost.hidden=false;formHost.querySelector('[aria-label="Recipe to add"]')?.focus();});
+    const createRecipe=button('Create recipe',null,null,()=>{dialog.close();doc.dispatchEvent(new doc.defaultView.CustomEvent('gateway:recipe-editor'));});
+    const category=button('Add category',null,null,()=>{presentation.begin('category');formHost.hidden=false;formHost.querySelector('input')?.focus();});
+    const close=button('Close',null,null,()=>dialog.close());
+    choices.append(pickRecipe,createRecipe,category);dialog.append(dialogTitle,choices,registryStatus,formHost,close);doc.body.append(dialog);
+    function openAddDialog(editing=false){
+      dialogTitle.textContent=editing?'Timeline row settings':'Add to timeline';formHost.hidden=!editing;choices.hidden=editing;
+      if(!dialog.open)dialog.showModal();
+      if(!editing){refreshRecipes();pickRecipe.focus();}
+    }
+    async function refreshRecipes(){
+      const serial=++registrySerial;
+      try{
+        const value=await api('recipe-tracks');
+        if(serial!==registrySerial)return;
+        if(!Array.isArray(value?.recipes))throw Error('The recipe registry returned an unreadable list.');
+        recipes.clear();
+        for(const item of value.recipes){
+          if(!item.id||!item.revision||['headers','blocks'].includes(item.id))continue;
+          recipes.set(item.id,{...item,name:item.title||item.id,savedRecipe:true,buildable:item.runnable===true});
+        }
+        registryReady=true;registryError='';
+        registryStatus.textContent=recipes.size?'':'No saved recipes. Choose Create recipe to write one.';
+        presentation?.refresh();transport?.update(snapshot);
+        doc.dispatchEvent(new doc.defaultView.CustomEvent('gateway:recipe-registry'));
+      }catch(error){
+        if(serial===registrySerial){
+          registryReady=false;registryError='Could not read saved recipes. '+error.message;registryStatus.textContent=registryError;
+          transport?.update(snapshot);doc.dispatchEvent(new doc.defaultView.CustomEvent('gateway:recipe-registry'));
+        }
+      }
+    }
     const reorderStatus=el('span','','timeline-reorder-status');reorderStatus.id='timeline-reorder-status';reorderStatus.setAttribute('role','status');tracks.append(reorderStatus);
     function reorderParent(key){return key==='group:blocks'?'root':groupOf(key)?'group:blocks':null;}
     function reorderIDs(parent){return orderIDs(parent,parent==='root'?['group:blocks']:allDefinitions().map(d=>d.id));}
@@ -298,7 +342,7 @@ window.GatewayIndexTimeline = (() => {
     function dimensions(){const values=[snapshot.timeline?.tip_height,snapshot.timeline?.target_height];for(const d of snapshot.definitions||[])for(const r of trackModel(d,snapshot).coverage)values.push(r.to);for(const job of snapshot.jobs||[])if(!(snapshot.definitions||[]).find(d=>d.id===job.index)?.locked)values.push(job.to);extent=Math.max(0,...values.filter(height));view=fit?{from:0,to:extent}:clampView(view,extent);root.dataset.from=String(view.from);root.dataset.to=String(view.to);root.dataset.fit=String(fit);}
     const laneHeight=e=>Math.max(1,e.canvas.getBoundingClientRect().height||trackHeight);
     const laneAxis=()=>({block:'transactions',transaction:'outputs',output:'sats'})[frame()?.kind]||'blocks';
-    function laneProjection(d){const model=trackModel(d,snapshot),p=frame(),currentView=navView();if(!p){const potential=model.potentialFrom===null||extent<model.potentialFrom?[]:intersect([{from:model.potentialFrom,to:extent}],view);return {kind:'blocks',model,view,coverage:model.coverage,potential};}if(['headers','blocks'].includes(d.id))return {kind:'containing-block',model,view:currentView,coverage:[],potential:[],local:model.coverage.some(r=>r.from<=p.height&&r.to>=p.height),height:p.height};return {kind:'unsupported',model,view:currentView,coverage:[],potential:[]};}
+    function laneProjection(d){const model=trackModel(d,snapshot),p=frame(),currentView=navView();if(!p){const potential=model.potentialFrom===null||extent<model.potentialFrom?[]:intersect([{from:model.potentialFrom,to:extent}],view);return {kind:'blocks',model,view,coverage:model.coverage,potential};}if(d.savedRecipe||['headers','blocks'].includes(d.id))return {kind:'containing-block',model,view:currentView,coverage:[],potential:[],local:model.coverage.some(r=>r.from<=p.height&&r.to>=p.height),height:p.height};return {kind:'unsupported',model,view:currentView,coverage:[],potential:[]};}
     function syncGroupSummaries(g,children){g.children=children;const ids=new Set(children.map(d=>d.id));for(const[id,canvas]of g.summaries)if(!ids.has(id)){canvas.remove();g.summaries.delete(id);}const available=26,gap=Math.min(1,available/Math.max(1,children.length*3)),stripe=Math.min(5,(available-gap*Math.max(0,children.length-1))/Math.max(1,children.length));g.summary.style.gap=gap+'px';for(const d of children){let canvas=g.summaries.get(d.id);if(!canvas){canvas=el('canvas',undefined,'timeline-parent-summary');canvas.dataset.index=d.id;canvas.setAttribute('role','img');g.summaries.set(d.id,canvas);}canvas.style.height=stripe+'px';g.summary.append(canvas);}g.summary.hidden=categoryOpen[g.id];}
     function drawParentSummary(canvas,d){const projection=laneProjection(d),{model:m,view:v}=projection,w=Math.max(1,canvas.getBoundingClientRect().width),h=Math.max(.25,canvas.getBoundingClientRect().height),dpr=Math.min(2,doc.defaultView.devicePixelRatio||1),dark=doc.documentElement.dataset.theme==='dark',span=v.to-v.from+1;canvas.width=Math.max(1,Math.round(w*dpr));canvas.height=Math.max(1,Math.round(h*dpr));canvas.dataset.kind=projection.kind;canvas.dataset.axis=laneAxis();canvas.dataset.parentKind=frame()?.kind||'chain';canvas.dataset.from=String(v.from);canvas.dataset.to=String(v.to);canvas.dataset.coverage=JSON.stringify(projection.coverage);canvas.dataset.potential=JSON.stringify(projection.potential);delete canvas.dataset.containingHeight;delete canvas.dataset.local;const context=canvas.getContext('2d');if(!context)return;context.scale(dpr,dpr);context.globalAlpha=healthy?1:.45;const ghost=dark?'#26332f':'#e9ebe3';let description=d.name+' · '+blockCount(m.total)+' saved';if(projection.kind==='blocks'){context.fillStyle=ghost;for(const range of projection.potential)context.fillRect((range.from-v.from)/span*w,0,(range.to-range.from+1)/span*w,h);if(!m.locked)for(const bin of coverageBins(projection.coverage,v,w)){context.fillStyle=bin.count===bin.total?trackColor(d.id,dark):(dark?'#dcb97c':'#86682d');context.fillRect(bin.x,0,Math.max(.8,bin.width),h);if(bin.count<bin.total){context.clearRect(bin.x,h*.4,Math.max(.8,bin.width),Math.max(.3,h*.2));}}description+='; block-height axis '+labelRange(v)+(projection.potential.length?'; pale potential is not saved coverage':'');}else if(projection.kind==='containing-block'){canvas.dataset.containingHeight=String(projection.height);canvas.dataset.local=String(projection.local);context.fillStyle=projection.local?trackColor(d.id,dark):ghost;context.fillRect(0,0,w,h);description='Containing block '+format(projection.height)+' · '+d.name+(projection.local?' saved locally':' not established locally');}else if(projection.kind==='positions'){context.fillStyle=dark?'#375044':'#d6ddd2';context.fillRect(0,0,w,h);const focused=frame()?.focused;if(height(focused)&&focused>=v.from&&focused<=v.to){context.fillStyle=dark?'#80baff':'#235fa1';context.fillRect((focused-v.from)/span*w,0,Math.max(1,w/span),h);}description=d.name+' · '+positionLabel(v.from)+' to '+positionLabel(v.to)+'; position axis, not block coverage';}else{context.fillStyle=ghost;context.fillRect(0,0,w,h);context.globalAlpha=.35;context.fillStyle=dark?'#71847a':'#a9b2a3';for(let x=0;x<w;x+=7)context.fillRect(x,0,1,h);description=d.name+' · no track projection at this '+(frame()?.kind||'unknown')+' depth';}canvas.title=description+(m.staged?'. '+m.staged.note:'');canvas.setAttribute('aria-label',canvas.title);}
     function drawHoverPlayhead(){
@@ -594,7 +638,7 @@ window.GatewayIndexTimeline = (() => {
         const picks=selectedRanges(e.d.id);canvas.dataset.selection=JSON.stringify(picks);e.markers.replaceChildren();
         for(const pick of picks){if(pick.from>view.to||pick.to<view.from)continue;const x=(Math.max(view.from,pick.from)-view.from)/span*w,end=(Math.min(view.to,pick.to)+1-view.from)/span*w;ctx.strokeStyle=colors.selection;ctx.lineWidth=1;ctx.globalAlpha=.65;ctx.strokeRect(x+1,8,Math.max(1,end-x-2),h-16);ctx.globalAlpha=1;}
       }
-      drawGroups();drawSharedPlayhead();renderInspector();updateScrollbars();transport?.paint();
+      drawGroups();presentation?.draw();drawSharedPlayhead();renderInspector();updateScrollbars();transport?.paint();
       if(globalFocus)root.querySelector((globalFocus.ruler?'#timeline-ruler':'.timeline-compact')+' .timeline-global-handle.'+globalFocus.edge)?.focus({preventScroll:true});
       if(restore){const entry=entries.get(restore.id),reference=nearestMarker(selectedRanges(restore.id),restore),next=reference&&entry?.markers.querySelector('[data-height="'+reference.height+'"][data-edge="'+reference.edge+'"]');(next||entry?.canvas)?.focus({preventScroll:true});}
     }
@@ -625,8 +669,17 @@ window.GatewayIndexTimeline = (() => {
       getNavigationState:()=>({parent:frame()?{kind:frame().kind,height:frame().height,txIndex:frame().txIndex,outputIndex:frame().outputIndex}:null,known:healthy&&(!frame()||height(frame().count)),maximum:navExtent(),position:frame()?(frame().focused??navView().from):(playhead??navView().from),unit:frame()?(frame().kind==='block'?'transaction':frame().kind==='transaction'?'output':'sat offset'):'block'}),
       step:amount=>{if(!healthy||frame()&&!height(frame().count))return;const focused=frame()?(frame().focused??navView().from):(playhead??navView().from);focusPosition(clamp(focused+amount,0,navExtent()),true);},ascend,fitCurrentLevel
     };
+    result.getRecipes=getRecipes;result.refreshRecipes=refreshRecipes;
+    result.getRecipe=id=>recipes.get(id);result.registryReady=()=>registryReady;result.getRegistryError=()=>registryError;
+    if(window.GatewayIndexPresentation){
+      presentation=window.GatewayIndexPresentation.mount({document:doc,controls:formHost,container:recipeRows,api,definitionFor,getRecipes,
+        drawLane:drawParentSummary,select:()=>openAddDialog(true),onSaved:()=>dialog.close(),
+        onBrowse:id=>doc.dispatchEvent(new doc.defaultView.CustomEvent('gateway:inspect-recipe-output',{detail:{id}})),
+        afterLayout:()=>{draw();transport?.update(snapshot);}});
+    }
+    refreshRecipes();
     if(window.GatewayIndexTransport){
-      transport=window.GatewayIndexTransport.mount({document:doc,root,timeline:result,api,refresh,notify,getSnapshot:()=>snapshot,inspect:(id,options)=>{selectIndex(id,'advanced');if(options)doc.dispatchEvent(new doc.defaultView.CustomEvent('gateway:timeline-inspect-index',{detail:{id,options}}));}});
+      transport=window.GatewayIndexTransport.mount({document:doc,root,timeline:result,api,refresh,notify,getSnapshot:()=>snapshot,inspect:(id,options)=>{if(recipes.has(id)){doc.dispatchEvent(new doc.defaultView.CustomEvent('gateway:inspect-recipe-output',{detail:{id}}));return;}selectIndex(id,'advanced');if(options)doc.dispatchEvent(new doc.defaultView.CustomEvent('gateway:timeline-inspect-index',{detail:{id,options}}));}});
       Object.assign(result,transport);
     }
     return result;

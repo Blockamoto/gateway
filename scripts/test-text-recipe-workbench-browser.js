@@ -23,7 +23,7 @@ async function main() {
     const code = workbench.locator('#recipe');
     const numbered = 'blocks\ntransactions\nnumber by txid from 1 as position\nselect txid position';
     await code.fill(numbered);
-    await page.locator('#timeline-tracks-tab').click();
+    await page.getByRole('tab', {name: 'Index', exact: true}).click();
     await tab.click();
     assert.equal(await code.inputValue(), numbered);
 
@@ -36,29 +36,39 @@ async function main() {
     await workbench.locator('#block-hex').fill(raw.toString('hex'));
     await workbench.locator('#validate').click();
     await workbench.locator('#editor-feedback .schema-summary').waitFor();
-    await workbench.locator('#run').click();
+    await workbench.getByRole('heading', {name: 'Test scope'}).waitFor();
+    await workbench.getByRole('button', {name: 'Run test', exact: true}).click();
     await workbench.locator('#result-count').filter({hasText: '1 row'}).waitFor();
+    await workbench.getByRole('heading', {name: /Test results/}).waitFor();
     assert.equal(await workbench.locator('#result-rows tbody tr').count(), 1);
     const cells = await workbench.locator('#result-rows tbody tr td').allTextContents();
     assert.equal(cells.at(-1), '1');
     assert(cells.includes('4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b'));
     assert(await workbench.locator('#save-button').isVisible());
 
-    await workbench.locator('#index-recipes-button').click();
-    await workbench.locator('#index-recipe-list').getByRole('button', {name: 'Sats · current output ranges', exact: true}).click();
-    assert.match(await code.inputValue(), /^\s*recipe\s/m);
-    assert.equal(await workbench.locator('#range-start').inputValue(), '0');
-    assert.equal(await workbench.locator('#range-end').inputValue(), '1');
-    await workbench.locator('#range-start').fill('');
-    await workbench.locator('#validate').click();
-    await workbench.locator('#editor-feedback .schema-summary').waitFor();
-    await workbench.locator('#range-start').fill('0');
-    await workbench.locator('#run').click();
-    await workbench.locator('#result-actions').waitFor({state: 'hidden'});
-    assert(await workbench.locator('#pagination').isHidden());
-    assert(await workbench.locator('#result-rows tbody tr').count() > 0);
     await workbench.locator('[data-view=evidence]').click();
     assert(await workbench.locator('#result-evidence').isVisible());
+
+    const source = '\n' + numbered + '  \n';
+    const title = 'Numbering test ' + require('node:crypto').randomUUID().slice(0, 8);
+    await code.fill(source);
+    const before = await (await page.request.get(new URL('/api/v1/index/run', base).href)).json();
+    await workbench.getByRole('button', {name: 'Save recipe', exact: true}).click();
+    const dialog = workbench.getByRole('dialog', {name: 'Save recipe'});
+    await dialog.getByLabel('Recipe name').fill(title);
+    const saved = page.waitForResponse(r => new URL(r.url()).pathname === '/api/v1/index/recipe-tracks' && r.request().method() === 'POST');
+    await dialog.getByRole('button', {name: 'Save recipe', exact: true}).click();
+    const saveResponse = await saved;
+    assert(saveResponse.ok(), await saveResponse.text());
+    const {entry} = await saveResponse.json();
+    assert.equal(entry.recipe, source);
+    await workbench.locator('#registration-feedback').filter({hasText: title}).waitFor();
+    const after = await (await page.request.get(new URL('/api/v1/index/run', base).href)).json();
+    assert.deepEqual(after, before, 'Saving a draft leaves the timeline run unchanged');
+    await code.fill('blocks\nselect height');
+    await workbench.locator('#index-recipes-button').click();
+    await workbench.locator('#registered-recipe-list').getByRole('button', {name: new RegExp(title)}).click();
+    assert.equal(await code.inputValue(), source);
 
     const maximize = page.locator('#workspace-inspector-fullscreen');
     await maximize.click();
@@ -67,7 +77,7 @@ async function main() {
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => document.getElementById('workspace-inspector-fullscreen').getAttribute('aria-pressed') === 'false');
     assert.deepEqual(errors, []);
-    console.log('Passed Recipe tab navigation, tutorials, genesis transaction numbering, Sats trial results, and pane restoration.');
+    console.log('Passed Recipe tab navigation, tutorials, test controls, genesis numbering, saved recipe reopening, and pane restoration.');
   } finally {
     await browser.close();
   }

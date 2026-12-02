@@ -43,8 +43,13 @@ assert.deepEqual(visible.definitions,definitions);
 assert.deepEqual(visible.providers,[{id:'blocks'}]);
 assert.deepEqual(visible.instances,[]);
 assert.deepEqual(visible.timeline.tracks,[{id:'headers'},{id:'blocks'}]);
-assert.deepEqual(visible.run.prepared.consumers,[]);
-assert.deepEqual(visible.run.run.consumers,[]);
+assert.deepEqual(visible.run.prepared.consumers,[old[1]]);
+assert.deepEqual(visible.run.run.consumers,[old[1]]);
+const registry=[{id:'draft',runnable:true}];
+const staged={...prepared,consumers:[old[1]]};
+assert.deepEqual(plain(executionRequest(staged,'play',definitions,registry)),staged);
+assert(!transport.includeConsumer(old[1],definitions,[{id:'draft',runnable:false}]));
+assert(!transport.includeConsumer({index:'blocks',recipe:true},definitions,[{id:'blocks',runnable:true}]));
 assert(visible.run.run.hidden_processing_unavailable,'An old run with removed consumers cannot be resumed from the timeline');
 
 const waiting=context.window.GatewayIndexTransport.visibleSnapshot({jobs:[{id:'waiting',index:'blocks',state:'waiting',error:'Missing authenticated source bytes.',progress:[{index:'blocks',state:'running'}]}]});

@@ -79,8 +79,12 @@ func indexMethod(w http.ResponseWriter, r *http.Request, method string) bool {
 }
 
 func indexRequestBody(w http.ResponseWriter, r *http.Request, value any) bool {
+	return boundedIndexRequestBody(w, r, value, 16<<10)
+}
+
+func boundedIndexRequestBody(w http.ResponseWriter, r *http.Request, value any, limit int64) bool {
 	// Also bound requests when a handler is embedded without the outer guard.
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	var raw json.RawMessage
 	if err := decoder.Decode(&raw); err != nil {
 		jsonError(w, 400, fmt.Errorf("invalid index request: %w", err))
@@ -133,6 +137,12 @@ func (a *app) handleIndexAPI(w http.ResponseWriter, r *http.Request) {
 	var result any
 	var err error
 	switch strings.TrimPrefix(r.URL.Path, "/api/v1/index/") {
+	case "browser", "browser/repair":
+		a.handleBTrackBrowser(w, r)
+		return
+	case "recipe-tracks":
+		a.handleBTracks(w, r)
+		return
 	case "layout/hierarchy":
 		a.handleIndexPresentation(w, r)
 		return

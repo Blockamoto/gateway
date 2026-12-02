@@ -278,20 +278,21 @@
     }
   },
   {
-    "title": "Choose which output facts to retain",
-    "catalog": "Bitcoin blocks / TXIO index · Retained output values / Retained exact scripts / Retained values and scripts",
+    "title": "Save output amounts and scripts",
+    "catalog": "Bitcoin outputs",
     "source": {
       "mode": "single",
       "height": 1
     },
-    "recipe": "blocks\ntransactions\noutputs\nselect txid output_index value_sats script_pubkey",
-    "observation": "The only row holds 5,000,000,000 sats. Its locking script begins 4104 and ends ac. Run again with script_pubkey removed from select to inspect just the identified amount, then replace value_sats with script_pubkey to inspect just the identified script.",
+    "recipe": "blocks\ntransactions\noutputs\nselect tx_index txid output_index value_sats script_pubkey",
+    "observation": "Run the test on block 1. The row holds 5,000,000,000 sats and its locking script begins 4104 and ends ac. Save the recipe, then choose Use saved recipe from the timeline’s Add menu. Run the track and open block 1 in the Index.",
     "history": "Creation amounts and scripts can be retained from any selected block, beginning at genesis. The example covers block 1 only. Tracking an output after creation also needs spending evidence.",
-    "concepts": "The amount is expressed in integer satoshis. The exact locking script is the serialized condition for spending it. Keep txid and output_index in each version so that separately retained facts can be compared for the same output.",
-    "reference": "recipes/builtins/output-values.json, recipes/builtins/output-scripts.json, recipes/builtins/output-values-scripts.json",
+    "concepts": "The amount is expressed in whole satoshis. The exact locking script is the condition for spending the output. The Index uses the transaction and output positions to show these fields under the right output.",
+    "reference": "Bitcoin transaction outputs in the Gateway Index.",
     "expect": {
       "count": 1,
       "first": {
+        "tx_index": 0,
         "txid": "0e3e2357e806b6cdb1f70b54c3a3a17b6714ee1f0e68bebb44a74b1efd512098",
         "output_index": 0,
         "value_sats": 5000000000,

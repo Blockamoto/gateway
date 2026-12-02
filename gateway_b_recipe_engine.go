@@ -225,6 +225,7 @@ func (a *app) registerBRecipeRoutes(mux *http.ServeMux) func() {
 		app: a, profile: filepath.Join(a.dataDir, "recipe-workbench", "results"),
 		lifetime: lifetime, gate: make(chan struct{}, 1),
 	}
+	a.bTrackEngine = worker
 	for _, path := range []string{"/api/catalog", "/api/tutorials", "/api/result/", "/api/cell/", "/api/export/"} {
 		mux.Handle(path, bLocalInterface(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { worker.serve(w, r, http.MethodGet) })))
 	}

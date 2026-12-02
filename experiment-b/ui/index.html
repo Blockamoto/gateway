@@ -15,7 +15,7 @@
       <h1>Recipe editor</h1>
       <div class="editor-guides">
         <button id="index-recipes-button" class="button outline" aria-haspopup="dialog">Index recipes</button>
-        <button id="library-button" class="button outline" aria-haspopup="dialog">Saved results <span id="library-count" class="counter" hidden></span></button>
+        <button id="library-button" class="button outline" aria-haspopup="dialog">Saved test results <span id="library-count" class="counter" hidden></span></button>
         <button id="tutorials-button" class="button outline" aria-haspopup="dialog">Tutorials</button>
         <button id="reference-button" class="button outline reference-button" aria-haspopup="dialog"><span class="code-symbol" aria-hidden="true">&lt;/&gt;</span> Language reference</button>
       </div>
@@ -32,9 +32,9 @@
         </div>
         <div class="editor-bottom">
           <div class="editor-actions">
-            <button id="run" class="button primary"><span class="play-icon" aria-hidden="true"></span>Run recipe</button>
+            <button id="run" class="button primary"><span class="play-icon" aria-hidden="true"></span>Run test</button>
             <button id="validate" class="button validate">Validate</button>
-            <button id="register-index-recipe" class="button outline" hidden>Register recipe</button>
+            <button id="register-index-recipe" class="button outline" aria-haspopup="dialog" disabled>Save recipe</button>
           </div>
           <span id="cursor" class="cursor">Ln 1, Col 1</span>
         </div>
@@ -42,7 +42,7 @@
         <p id="registration-feedback" class="feedback" role="status" hidden></p>
       </section>
       <section class="panel scope" aria-labelledby="scope-title">
-        <div class="panel-heading"><h2 id="scope-title"><span class="scope-icon" aria-hidden="true"></span> Source scope</h2></div>
+        <div class="panel-heading"><h2 id="scope-title"><span class="scope-icon" aria-hidden="true"></span> Test scope</h2></div>
         <div class="scope-body">
           <div id="block-scope">
             <div id="mode-buttons" class="scope-switch" role="group" aria-label="Block source mode">
@@ -86,15 +86,15 @@
     </div>
     <section id="results" tabindex="-1" class="panel results" aria-labelledby="results-title">
       <div class="panel-heading results-heading">
-        <h2 id="results-title"><span class="table-icon" aria-hidden="true"></span> Results <span id="result-count" class="counter" hidden></span></h2>
+        <h2 id="results-title"><span class="table-icon" aria-hidden="true"></span> Test results <span id="result-count" class="counter" hidden></span></h2>
         <div id="result-actions" class="editor-actions" hidden>
           <a class="button outline small" id="download-result" download>Download JSON</a>
-          <button class="button outline small" id="save-button">Save result</button>
+          <button class="button outline small" id="save-button">Save test result</button>
         </div>
       </div>
       <div id="empty-results" class="empty-results">
         <span class="empty-grid" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
-        <div><h3>No results yet</h3><p>Run a recipe to inspect its rows, schema and evidence.</p></div>
+        <div><h3>No test results yet</h3><p>Run a test to inspect its rows, schema and evidence.</p></div>
       </div>
       <div id="result-content" hidden>
         <div class="view-switch" role="group" aria-label="Result view">
@@ -133,7 +133,7 @@
     <article id="tutorial-detail" class="dialog-body tutorial-detail" hidden>
       <h2 id="tutorial-title" tabindex="-1"></h2>
       <p id="tutorial-catalog"></p>
-      <h3>Source scope</h3>
+      <h3>Test scope</h3>
       <p id="tutorial-source"></p>
       <div id="tutorial-concepts-section" hidden><h3>Concepts</h3><p id="tutorial-concepts"></p></div>
       <div class="tutorial-recipe-heading">
@@ -142,7 +142,7 @@
       </div>
       <pre class="tutorial-recipe" tabindex="0" aria-label="Recipe to copy"><code id="tutorial-code"></code></pre>
       <p id="tutorial-copy-feedback" class="feedback" role="status" hidden></p>
-      <p class="hint">Set the source scope in the editor, paste the recipe and choose Run recipe.</p>
+      <p class="hint">Set the test scope in the editor, paste the recipe and choose Run test.</p>
       <h3>What to look for</h3>
       <p id="tutorial-observation"></p>
       <h3>Historical context</h3>
@@ -158,17 +158,25 @@
       <h3>Built-in recipes</h3>
       <div id="index-recipe-list" class="index-recipe-list"></div>
       <p id="index-recipes-feedback" class="feedback" role="status" hidden></p>
-      <h3>Saved index recipes</h3>
+      <h3>Saved recipes</h3>
       <div id="registered-recipe-list" class="index-recipe-list"></div>
       <p id="registered-recipes-feedback" class="feedback" role="status" hidden></p>
     </div>
+  </dialog>
+  <dialog id="save-recipe-dialog" aria-labelledby="save-recipe-title">
+    <div class="dialog-heading"><h2 id="save-recipe-title">Save recipe</h2><button class="close" data-close aria-label="Close save recipe dialog">×</button></div>
+    <form id="save-recipe-form" class="dialog-body">
+      <label for="recipe-name">Recipe name</label><input id="recipe-name" required maxlength="80" autocomplete="off" placeholder="Name this recipe">
+      <p id="save-recipe-feedback" class="feedback inset" role="status" hidden></p>
+      <div class="dialog-actions"><button type="button" class="button outline" data-close>Cancel</button><button id="save-recipe-submit" class="button primary" type="submit">Save recipe</button></div>
+    </form>
   </dialog>
   <dialog id="reference" aria-labelledby="reference-title">
     <div class="dialog-heading"><h2 id="reference-title">Language reference</h2><button class="close" data-close aria-label="Close language reference">×</button></div>
     <div class="dialog-body">
       <p class="dialog-intro">For a block query, start with a source and add one instruction per line. Validate to inspect its output fields.</p>
       <h3>Index recipes</h3>
-      <p>Open <strong>Index recipes</strong> to edit a built-in or saved recipe. <strong>Validate</strong> checks the instructions. <strong>Run recipe</strong> previews the selected blocks. Give a recipe a unique ID to save it for reuse.</p>
+      <p>Open <strong>Index recipes</strong> to edit a built-in or saved recipe. <strong>Validate</strong> checks the instructions. <strong>Run test</strong> previews the selected blocks.</p>
       <h3>Sources</h3>
       <dl class="grammar">
         <dt><code>blocks</code></dt><dd>Read the blocks in the selected scope. The <code>raw</code> field holds each block’s serialized bytes.</dd>
@@ -210,16 +218,16 @@
     </div>
   </dialog>
   <dialog id="library" aria-labelledby="library-title">
-    <div class="dialog-heading"><h2 id="library-title">Saved results</h2><button class="close" data-close aria-label="Close saved results">×</button></div>
+    <div class="dialog-heading"><h2 id="library-title">Saved test results</h2><button class="close" data-close aria-label="Close saved test results">×</button></div>
     <div class="dialog-body"><p class="dialog-intro">Choose a result to start a new recipe with its rows and block scope.</p><div id="producers"></div><p id="library-feedback" class="feedback inset" role="status" hidden></p></div>
   </dialog>
   <dialog id="save-dialog" aria-labelledby="save-title">
-    <div class="dialog-heading"><h2 id="save-title">Save result</h2><button class="close" data-close aria-label="Close save dialog">×</button></div>
+    <div class="dialog-heading"><h2 id="save-title">Save test result</h2><button class="close" data-close aria-label="Close save dialog">×</button></div>
     <form id="save-form" class="dialog-body">
       <label for="result-name">Result name</label><input id="result-name" required maxlength="80" autocomplete="off" placeholder="Name this result">
       <p id="save-details" class="hint"></p>
       <div id="save-feedback" class="feedback inset" role="status" hidden></div>
-      <div class="dialog-actions"><button type="button" class="button outline" data-close>Cancel</button><button id="save-submit" class="button primary" type="submit">Save result</button></div>
+      <div class="dialog-actions"><button type="button" class="button outline" data-close>Cancel</button><button id="save-submit" class="button primary" type="submit">Save test result</button></div>
     </form>
   </dialog>
   <noscript>JavaScript is required to edit and run recipes in this workbench.</noscript>

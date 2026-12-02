@@ -21,6 +21,7 @@ import (
 )
 
 type app struct {
+	bTrackEngine           *bRecipeWorker
 	closeRecipeWorkbench   func()
 	updater                *desktopUpdater
 	updateAPIWork          sync.WaitGroup

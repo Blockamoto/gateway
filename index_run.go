@@ -266,7 +266,7 @@ func readIndexRunDocument(root string) (indexRunDocument, error) {
 			return d, err
 		}
 		for _, p := range d.Run.Consumers {
-			if err := requireReleaseIndexExecution(p.Index); err != nil {
+			if err := requireReleaseIndexExecution(p.Index); err != nil && !(p.Recipe != nil && p.Recipe.Source == bTrackSource && validBTrackID(p.Index)) {
 				return d, err
 			}
 			if _, ok := runSelection(d.Run.Request, p.Index); !ok {
@@ -395,7 +395,7 @@ func normalizeIndexRunRequestWithRecipes(req indexRunRequest, execution bool, re
 	for i := range req.Consumers {
 		c := &req.Consumers[i]
 		c.Index = strings.ToLower(strings.TrimSpace(c.Index))
-		if err := requireReleaseIndexExecution(c.Index); err != nil {
+		if err := requireReleaseIndexExecution(c.Index); err != nil && !(c.Recipe && validBTrackID(c.Index)) {
 			return req, err
 		}
 		if seen[c.Index] || c.Index == "" {
@@ -426,13 +426,13 @@ func normalizeIndexRunRequestWithRecipes(req indexRunRequest, execution bool, re
 		if err == nil && c.Recipe {
 			return req, fmt.Errorf("built-in consumer cannot be a saved recipe")
 		}
-		if err != nil && resolve != nil {
+		if err != nil && c.Recipe && resolve != nil {
 			resolved, lookupErr := resolve(c.Index)
 			if lookupErr == nil {
 				c.Recipe = true
 				d = indexDefinition{ID: resolved.ID, Buildable: true, StartHeight: resolved.Origin}
 				err = nil
-			} else if indexRunSelectionEnabled(*c) {
+			} else {
 				return req, fmt.Errorf("saved recipe %q unavailable: %w", c.Index, lookupErr)
 			}
 		}
@@ -505,7 +505,7 @@ func normalizeIndexRunRequestWithRecipes(req indexRunRequest, execution bool, re
 
 func (a *app) normalizeIndexRunRequestScoped(ctx context.Context, req indexRunRequest, execution bool) (indexRunRequest, error) {
 	return normalizeIndexRunRequestWithRecipes(req, execution, func(id string) (resolvedSavedRecipe, error) {
-		return a.ResolveSavedRecipe(ctx, id, "", "")
+		return a.resolveBTrack(ctx, id, "", "")
 	})
 }
 
@@ -658,7 +658,7 @@ func (a *app) prepareIndexRun(req indexRunRequest) (indexRunDocument, error) {
 
 func (a *app) planIndexRun(ctx context.Context, req indexRunRequest) (indexRunPlan, error) {
 	return a.planIndexRunResolved(ctx, req, func(id string) (resolvedSavedRecipe, error) {
-		return a.ResolveSavedRecipe(ctx, id, "", "")
+		return a.resolveBTrack(ctx, id, "", "")
 	})
 }
 
@@ -1300,7 +1300,7 @@ func (a *app) startIndexRunWithAdmissionBoundary(ctx context.Context, req indexR
 		if progress.Recipe == nil || len(progress.Dependencies) == 0 {
 			continue
 		}
-		root, e := a.ResolveSavedRecipe(ctx, progress.Index, progress.Recipe.Revision, progress.Recipe.SemanticHash)
+		root, e := a.resolveBTrack(ctx, progress.Index, progress.Recipe.Revision, progress.Recipe.SemanticHash)
 		if e != nil {
 			return indexRunDocument{}, fmt.Errorf("saved recipe graph changed since review: %w", e)
 		}
@@ -1346,8 +1346,8 @@ func (a *app) startIndexRunWithAdmissionBoundary(ctx context.Context, req indexR
 			if progress.Recipe == nil {
 				continue
 			}
-			view, readErr := recipeRegistryRead(a.dataDir, progress.Index, "")
-			if readErr != nil || !view.Validated || view.Revision != progress.Recipe.Revision || view.SemanticHash != progress.Recipe.SemanticHash {
+			view, readErr := readBTrackFile(a.dataDir, progress.Index, "")
+			if readErr != nil || !view.canRun() || view.Revision != progress.Recipe.Revision || view.SemanticHash != progress.Recipe.SemanticHash {
 				return indexRunDocument{}, fmt.Errorf("saved recipe changed since review; review the plan again")
 			}
 		}
@@ -1462,9 +1462,9 @@ func (a *app) resumeIndexRun(ctx context.Context, r *indexRunRecord) (indexRunDo
 	}
 	plan, err := a.planIndexRunResolved(ctx, resumeRequest, func(id string) (resolvedSavedRecipe, error) {
 		if progress, ok := indexRunProgressFor(r, id); ok && progress.Recipe != nil {
-			return a.ResolveSavedRecipe(ctx, id, progress.Recipe.Revision, progress.Recipe.SemanticHash)
+			return a.resolveBTrack(ctx, id, progress.Recipe.Revision, progress.Recipe.SemanticHash)
 		}
-		return a.ResolveSavedRecipe(ctx, id, "", "")
+		return a.resolveBTrack(ctx, id, "", "")
 	})
 	if err != nil {
 		return indexRunDocument{}, err

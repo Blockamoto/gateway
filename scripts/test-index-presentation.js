@@ -21,13 +21,12 @@ const doc={createElement:t=>new Node(t)}, controls=new Node('div'),container=new
  assert.equal(calls.length,1);assert.equal(calls[0].body,undefined,'initial load is read only');
  assert.equal(container.children.length,4);assert.equal(container.children[2].children[1].children[0].textContent,'Unavailable reference: missing');
  assert(painted.includes('blocks'),'known reference uses actual track renderer');
- const detail=controls.children[0],fields=detail.children[2],actions=detail.children[3],status=detail.children[4];
+ const detail=controls.children[0],fields=detail.children[1],actions=detail.children[2],status=detail.children[3];
  const name=fields.children[0].children[0],kind=fields.children[1].children[0],parent=fields.children[2].children[0],index=fields.children[3].children[0];
- assert.match(detail.children[1].textContent,/0\.7\.9 cannot read/);
- name.value='Nested';kind.value='track';kind.events.change();parent.value='p';index.value='future-index';await actions.children[0].events.click();
- const save=calls.at(-1);assert.equal(save.action,'layout/hierarchy');assert.equal(save.body.expected_revision,4);assert.deepEqual(save.body.nodes.at(-1),{id:save.body.nodes.at(-1).id,kind:'track',name:'Nested',parent:'p',index:'future-index'});assert(!('dependencies' in save.body.nodes.at(-1)));
+ name.value='Nested';kind.value='track';kind.events.change();parent.value='c';index.value='future-index';await actions.children[0].events.click();
+ const save=calls.at(-1);assert.equal(save.action,'layout/hierarchy');assert.equal(save.body.expected_revision,4);assert.deepEqual(save.body.nodes.at(-1),{id:save.body.nodes.at(-1).id,kind:'track',name:'Nested',parent:'c',index:'future-index'});assert(!('dependencies' in save.body.nodes.at(-1)));
  assert.equal(container.children.length,5);assert.match(status.textContent,/does not start indexing/);
- const toggle=container.children[1].children[0].children[0];toggle.events.click();assert.deepEqual(container.children.map(x=>x.dataset.presentationId),['c','p','next']);
+ const toggle=container.children[1].children[0].children[0];toggle.events.click();assert.deepEqual(container.children.map(x=>x.dataset.presentationId),['c','p',save.body.nodes.at(-1).id,'next']);
  p.draw();p.refresh();assert.equal(calls.length,2,'redraw does not save or start a run');
  let finishSave;saveWait=new Promise(resolve=>finishSave=resolve);name.value='Earlier';kind.value='category';kind.events.change();parent.value='';const pending=actions.children[0].events.click();
  name.value='Newer entry';name.events.input();finishSave();await pending;saveWait=null;

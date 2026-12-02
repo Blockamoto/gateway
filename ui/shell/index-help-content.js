@@ -17,11 +17,13 @@
   };
   function get(id, definition) {
     const card=cards[id];
+    if(definition?.savedRecipe)return {title:definition.name||id,paragraphs:['Runs the saved recipe on each verified block in the selected range. Open Browse saved fields to inspect its output.', 'Arm this track and press Play to review the block range. Live follows new blocks after catch-up.']};
     if(card)return {...card,paragraphs:[...card.paragraphs]};
     return (definition && {title:definition.name||id,paragraphs:[definition.theory||'Inspect this track to see its current local coverage.']});
   }
   function dependencies(id, definition) {
     const rows=(sources[id]||[]).map(row=>({...row}));
+    if(definition?.savedRecipe)rows.push({name:'Verified block source',requirement:'input',why:'Supplies a block body checked against the selected header. The recipe can save its fields while Raw Blocks is off.'});
     for(const requirement of definition?.dependencies||[]){
       if(typeof requirement==='string'&&cards[requirement]) rows.push({name:cards[requirement].title,otherTrack:true,requirement:'hard',why:'Required by the track definition.'});
     }

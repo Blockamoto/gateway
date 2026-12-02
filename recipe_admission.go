@@ -77,7 +77,7 @@ func recipeAdmissionBuild(resolved resolvedSavedRecipe, req indexRunRequest, tar
 // every reopened consumer use recipeAdmissionBuild with the exact definition.
 func recipeAdmissionBuildIdentity(resolved resolvedSavedRecipe, req indexRunRequest, targetHeight int64, targetHash string) (recipeAdmissionPlan, error) {
 	var p recipeAdmissionPlan
-	sparse := recipeSparseSource(resolved.Source) && resolved.History == "sparse"
+	sparse := (resolved.Source == bTrackSource || recipeSparseSource(resolved.Source)) && resolved.History == "sparse"
 	ordered := recipePrefixSource(resolved.Source) && resolved.History == "ordered"
 	projection := resolved.Source == recipeUTXOProjectionSource && resolved.History == "projection" && resolved.Origin == 0
 	sourceEvidence := recipeBitcoinEventSource(resolved.Source) && resolved.History == "sparse"

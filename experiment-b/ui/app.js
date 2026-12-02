@@ -4,6 +4,7 @@ const byId = id => document.getElementById(id);
 const recipe = byId("recipe");
 const indexRecipePath = "/api/v1/index/recipes/text";
 const registeredRecipePath = indexRecipePath + "/registered";
+const trackRecipePath = "/api/v1/index/recipe-tracks";
 let draft = { registered: null };
 let registering = false;
 let pickerRequest = 0;
@@ -91,9 +92,11 @@ function updateScope() {
   const native = Boolean(nativeID);
   const mode = sourceMode(native);
   const save = byId("register-index-recipe");
-  save.hidden = !native;
-  save.disabled = registering;
-  save.textContent = editingRegisteredRecipe(nativeID) ? "Save changes" : "Register recipe";
+  save.disabled = registering || !recipe.value.trim();
+  save.textContent = editingRegisteredRecipe(nativeID) || (!native && draft.registered?.path === trackRecipePath)
+    ? "Save changes" : "Save recipe";
+  if (native) save.removeAttribute("aria-haspopup");
+  else save.setAttribute("aria-haspopup", "dialog");
   byId("index-scope-hint").hidden = !native;
   byId("node-catalog").hidden = native;
   byId("block-range-hint").hidden = native;
@@ -337,8 +340,8 @@ function renderLibrary() {
   const list = byId("producers");
   list.replaceChildren();
   if (!state.catalog.producers.length) {
-    const message = state.catalogStatus === "error" ? "Saved results could not be loaded."
-      : state.catalogStatus === "loading" ? "Loading saved results…" : "No saved results yet.";
+    const message = state.catalogStatus === "error" ? "Saved test results could not be loaded."
+      : state.catalogStatus === "loading" ? "Loading saved test results…" : "No saved test results yet.";
     list.append(element("p", "pane-note", message));
     return;
   }
@@ -393,20 +396,28 @@ async function listIndexRecipes(registered, request) {
   list.replaceChildren();
   feedback(status, "Loading recipes…");
   try {
-    const { recipes } = await api(registered ? registeredRecipePath : indexRecipePath);
+    const paths = registered ? [trackRecipePath, registeredRecipePath] : [indexRecipePath];
+    const results = await Promise.allSettled(paths.map(path => api(path)));
     if (request !== pickerRequest) return;
+    const recipes = results.flatMap((result, index) => result.status === "fulfilled"
+      ? result.value.recipes.map(entry => ({ ...entry, path: paths[index] })) : []);
+    if (!recipes.length && results.every(result => result.status === "rejected")) throw results[0].reason;
     list.replaceChildren(...recipes.map(entry => {
       const button = element("button", "button outline", entry.title);
       button.type = "button";
       if (registered) {
         button.append(element("span", "registered-recipe-id", entry.id));
-        button.addEventListener("click", () => loadRegisteredRecipe(entry.id));
+        button.addEventListener("click", () => loadRegisteredRecipe(entry));
       } else {
         button.addEventListener("click", () => useIndexRecipe(entry, false));
       }
       return button;
     }));
-    feedback(status, recipes.length ? "" : registered ? "No saved index recipes yet." : "No built-in recipes available.");
+    if (results.some(result => result.status === "rejected")) {
+      feedback(status, "Some saved recipes could not be loaded.", "error");
+    } else {
+      feedback(status, recipes.length ? "" : registered ? "No saved recipes yet." : "No built-in recipes available.");
+    }
   } catch (error) {
     if (request === pickerRequest) feedback(status, error.message, "error");
   }
@@ -420,12 +431,12 @@ function openIndexRecipes() {
   listIndexRecipes(true, request);
 }
 
-async function loadRegisteredRecipe(id) {
+async function loadRegisteredRecipe({ id, path }) {
   const request = ++detailRequest;
   feedback("registered-recipes-feedback", "Opening saved recipe…");
   try {
-    const { entry } = await api(registeredRecipePath + "?id=" + encodeURIComponent(id));
-    if (request === detailRequest && byId("index-recipes").open) useIndexRecipe(entry, true);
+    const { entry } = await api(path + "?id=" + encodeURIComponent(id));
+    if (request === detailRequest && byId("index-recipes").open) useIndexRecipe({ ...entry, path }, true);
   } catch (error) {
     if (request === detailRequest && byId("index-recipes").open) feedback("registered-recipes-feedback", error.message, "error");
   }
@@ -437,12 +448,14 @@ function useIndexRecipe(entry, registered) {
   const previous = { text: recipe.value, mode: state.mode, start: first.value, end: last.value, draft };
   draft = { registered: registered ? entry : null };
   recipe.value = entry.recipe;
-  state.mode = "range";
-  first.value = entry.source?.start ?? 0;
-  last.value = entry.source?.end ?? 1;
+  if (indexRecipeID(entry.recipe)) {
+    state.mode = "range";
+    first.value = entry.source?.start ?? 0;
+    last.value = entry.source?.end ?? 1;
+  }
   byId("index-recipes").close();
   updateCode();
-  feedback("registration-feedback", registered ? entry.note : "To register a copy, give it a unique ID on the first line.");
+  feedback("registration-feedback", registered ? entry.note : "");
   recipe.focus();
   recipe.setSelectionRange(0, 0);
   if (previous.text) {
@@ -463,7 +476,15 @@ function useIndexRecipe(entry, registered) {
 
 async function registerIndexRecipe() {
   const id = indexRecipeID();
-  if (!id || registering) return;
+  if (registering || !recipe.value.trim()) return;
+  if (!id) {
+    const name = byId("recipe-name");
+    name.value = draft.registered?.path === trackRecipePath ? draft.registered.title : "";
+    feedback("save-recipe-feedback");
+    byId("save-recipe-dialog").showModal();
+    name.focus();
+    return;
+  }
   const target = draft;
   const body = { recipe: recipe.value };
   if (editingRegisteredRecipe(id)) {
@@ -475,7 +496,7 @@ async function registerIndexRecipe() {
   feedback("registration-feedback", "Saving index recipe…");
   try {
     const { entry } = await api(registeredRecipePath, body);
-    target.registered = entry;
+    target.registered = { ...entry, path: registeredRecipePath };
     if (draft === target && indexRecipeID() === id) {
       const message = recipe.value === body.recipe ? entry.note || "" : "Your later edits are still in the editor.";
       feedback("registration-feedback", ("Saved " + entry.title + ". " + message).trim());
@@ -484,6 +505,37 @@ async function registerIndexRecipe() {
     if (draft === target && indexRecipeID() === id) feedback("registration-feedback", error.message, "error");
   } finally {
     registering = false;
+    updateScope();
+  }
+}
+
+async function saveTrackRecipe(event) {
+  event.preventDefault();
+  if (registering) return;
+  const title = byId("recipe-name").value.trim();
+  if (!title) {
+    feedback("save-recipe-feedback", "Enter a recipe name.", "error");
+    return;
+  }
+  const target = draft;
+  const previous = target.registered?.path === trackRecipePath ? target.registered : null;
+  const body = { id: previous?.id ?? "recipe-" + crypto.randomUUID(), title, recipe: recipe.value };
+  if (previous) body.previous_revision = previous.revision;
+  registering = true;
+  updateScope();
+  byId("save-recipe-submit").disabled = true;
+  feedback("save-recipe-feedback", "Saving recipe…");
+  try {
+    const { entry } = await api(trackRecipePath, body);
+    target.registered = { ...entry, path: trackRecipePath };
+    byId("save-recipe-dialog").close();
+    if (draft === target) feedback("registration-feedback", "Saved " + entry.title + ".");
+    if (parent !== window) parent.postMessage({ type: "gateway:index-recipe-saved" }, location.origin);
+  } catch (error) {
+    feedback("save-recipe-feedback", error.message, "error");
+  } finally {
+    registering = false;
+    byId("save-recipe-submit").disabled = false;
     updateScope();
   }
 }
@@ -764,7 +816,7 @@ async function applyRecipe(action) {
   const revision = state.revision;
   const running = action === "run";
   try {
-    if (!recipe.value.trim()) throw new Error("Enter a recipe before choosing " + (running ? "Run recipe." : "Validate."));
+    if (!recipe.value.trim()) throw new Error("Enter a recipe before choosing " + (running ? "Run test." : "Validate."));
     const native = isIndexRecipe();
     const source = native && !running ? { mode: sourceMode(true) } : getSource();
     const payload = { recipe: recipe.value, source };
@@ -772,13 +824,13 @@ async function applyRecipe(action) {
     byId("run").disabled = byId("validate").disabled = true;
     const fromNode = running && !native && state.catalog.node && !["paste","saved"].includes(payload.source.mode);
     feedback("editor-feedback", fromNode ? "Acquiring and checking selected Bitcoin blocks…" :
-      (running ? "Running recipe…" : "Validating recipe…"));
+      (running ? "Running test…" : "Validating recipe…"));
     const result = native ? await api(indexRecipePath, { ...payload, action }) : await api("/api/" + action, payload);
     if (running) {
       presentRun(result, revision);
       if (fromNode) refreshCatalog();
-      feedback("editor-feedback", "Run finished with " + formatCount(result.count) + (result.count === 1 ? " row." : " rows."));
-      const link = element("a", "", "View results");
+      feedback("editor-feedback", "Test finished with " + formatCount(result.count) + (result.count === 1 ? " row." : " rows."));
+      const link = element("a", "", "View test results");
       link.href = "#results";
       byId("editor-feedback").append(" ", link);
     } else if (revision === state.revision) {
@@ -868,10 +920,11 @@ recipe.addEventListener("keydown", event => {
     applyRecipe("run");
   }
 });
-byId("run").title = "Run recipe (Ctrl or Command + Enter)";
+byId("run").title = "Run test (Ctrl or Command + Enter)";
 byId("run").addEventListener("click", () => applyRecipe("run"));
 byId("validate").addEventListener("click", () => applyRecipe("validate"));
 byId("register-index-recipe").addEventListener("click", registerIndexRecipe);
+byId("save-recipe-form").addEventListener("submit", saveTrackRecipe);
 document.querySelectorAll("[data-mode]").forEach(button => button.addEventListener("click", () => {
   if (state.mode === button.dataset.mode) return;
   state.mode = button.dataset.mode;

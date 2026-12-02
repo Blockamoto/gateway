@@ -6,8 +6,8 @@ import sys
 # -I isolates the interpreter; only the Go binary's extracted engine is added.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import json
-from engine import encoded, digest
-from bitcoin import header_row, MAX_BLOCK_BYTES
+from engine import Engine, VERSION, encoded, digest, instructions
+from bitcoin import header_row, MAX_BLOCK_BYTES, parse_block
 from recipe_api import RecipeAPI
 import sources
 
@@ -61,6 +61,43 @@ class GatewaySource:
             raise sources.EvidenceError(f"Saved block at height {anchor['height']} conflicts with the selected chain")
 
 
+class SelectedBlockSource:
+    """Only the single verified body already owned by the admitted Go cohort."""
+    def __init__(self, frame):
+        self.raw = base64.b64decode(frame["raw"], validate=True)
+        self.anchor = frame["anchor"]
+        if (len(self.raw) != self.anchor["size"] or digest(self.raw) != self.anchor["sha256"]
+                or header_row(self.raw)["block_hash"] != self.anchor["block_hash"]):
+            raise ValueError("Supplied block differs from the admitted receipt")
+
+    def load_height(self, height):
+        if height != self.anchor["height"]:
+            raise ValueError("Unadmitted source height")
+        return self.raw, self.anchor, {}
+
+    def check_anchor(self, anchor):
+        if anchor != self.anchor:
+            raise ValueError("Unadmitted source anchor")
+
+
+def track_operation(api, path, body):
+    recipe = body["recipe"]
+    lines = instructions(recipe)
+    is_blocks = lines[0] == ["blocks"]
+    if path == "/internal/track/plan":
+        source = {"mode":"single","height":0} if is_blocks else {"mode":"saved"}
+        _, _, kind, schemas = api.engine.plan(recipe, source)
+        return 200, {"version":VERSION,"lines":lines,"kind":kind,"schema":schemas[-1],"runnable":is_blocks}, None
+    if path != "/internal/track/run" or not is_blocks:
+        raise ValueError("Recipe does not accept selected blocks")
+    provider = SelectedBlockSource(body)
+    block = parse_block(provider.raw, selected_mainnet_height=provider.anchor["height"])
+    result = Engine(api.engine.profile, provider).run(recipe, {"mode":"single","height":provider.anchor["height"]},
+                                                     track_positions=True, verified_block=block)
+    inventory = [{k:tx[k] for k in ("tx_index","txid","input_count","output_count")} for tx in block.transactions]
+    return 200, {"kind":result.kind,"schema":result.schema,"transactions":inventory,"rows":[{**p,"fields":r} for p,r in zip(result.positions,result.rows)]}, None
+
+
 def main():
     if sys.version_info < (3, 10):
         raise SystemExit("Recipe Workbench requires Python 3.10 or newer")
@@ -69,7 +106,10 @@ def main():
     for line in sys.stdin.buffer:
         try:
             request = json.loads(line)
-            status, value, filename = api.handle(request["method"], request["path"], request.get("body") or {})
+            if request["method"] == "INTERNAL":
+                status, value, filename = track_operation(api,request["path"],request["body"])
+            else:
+                status, value, filename = api.handle(request["method"], request["path"], request.get("body") or {})
             write_frame({"status":status, "body":value, "filename":filename})
         except (ValueError, OSError) as exc:
             write_frame({"status":422, "body":{"status":"unavailable_or_incomplete", "error":str(exc)}})

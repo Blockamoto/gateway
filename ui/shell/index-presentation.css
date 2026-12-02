@@ -36,3 +36,9 @@
 .timeline-add-track-row .timeline-add-circle{position:absolute;left:50%;transform:translateX(-50%);margin:0}
 .timeline-add-label{position:absolute;left:calc(50% + 22px);padding:0;max-width:calc(50% - 30px);line-height:1.4}
 .presentation-actions[hidden]{display:none}
+
+.timeline-add-dialog{width:min(510px,calc(100vw - 38px));box-sizing:border-box;border:1px solid var(--line);border-radius:12px;padding:20px;background:var(--panel);color:var(--text)}
+.timeline-add-dialog::backdrop{background:#16231b66}
+.timeline-add-dialog h2{margin-top:0}.timeline-add-dialog .presentation-editor>summary{display:none}
+
+.presentation-lane canvas{flex:1;min-width:0}.presentation-lane .text-button{flex:none;margin-left:8px;font-size:11px;white-space:nowrap}

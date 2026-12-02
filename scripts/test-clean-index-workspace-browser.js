@@ -20,17 +20,31 @@ const snapshot={
   timeline:{tip_height:10,tracks:[{id:'headers',coverage:[{from:0,to:10}]},{id:'blocks',coverage:[{from:1,to:1}]}]},
   run:{prepared:{consumers:[{index:'old-recipe',recipe:true,armed:true}]}},providers:[],instances:[],live:[],jobs:[]
 };
+const recipe={id:'fixture-field',title:'Saved script fields',recipe:'fixture',revision:'a'.repeat(64),semantic_hash:'b'.repeat(64),runnable:true,kind:'facts',coverage:[{start_height:1,end_height:2}]};
+const txInfo={tx_index:0,txid:hash,input_count:1,output_count:1};
+function indexedPage(q){
+  assert.equal(q.get('index'),recipe.id);assert.equal(q.get('revision'),recipe.revision);
+  const height=Number(q.get('height'));
+  const data={index:recipe.id,revision:recipe.revision,height,block_hash:hash,source:'workbench.block',raw_availability:'not_checked',
+    state:height===2?'checked_empty':height===1?'covered':'not_run',schema:{script:'bytes',ordinal:'uint'},rows:[],offset:0,total:1};
+  if(data.state==='not_run')return data;
+  if(q.has('io_index'))return {...data,rows:q.get('direction')==='output'?[{fields:{script:'00ff',ordinal:'18446744073709551615'}}]:[]};
+  if(q.has('tx_index'))return {...data,transaction:txInfo,inputs:[{index:0,rows:[]}],outputs:[{index:0,rows:[]}]};
+  return {...data,transaction_count:1,transactions:[txInfo]};
+}
 const block={height:1,hash,transaction_count:1,transactions:[{index:0,txid:hash,coinbase:true}]};
 const transaction={height:1,block_hash:hash,tx_index:0,transaction:{index:0,txid:hash,coinbase:true,inputs:[],outputs:[]}};
 async function run(){
   const browser=await playwright.chromium.launch({headless:true,executablePath:executable,args:['--disable-background-networking']});
   try{
     const context=await browser.newContext({viewport:{width:1440,height:1000},serviceWorkers:'block'});
-    const page=await context.newPage(),errors=[],unexpected=[],writes=[];
+    const page=await context.newPage(),errors=[],unexpected=[],writes=[],reads=[];
+    let hierarchy={revision:0,nodes:[]},repairAttempts=0;
     page.setDefaultTimeout(8000);page.on('pageerror',error=>errors.push(error.message));
     await context.route('**/*',route=>{
       const request=route.request(),url=new URL(request.url()),pathname=url.pathname;
       const json=body=>route.fulfill({json:body});
+      if(pathname.startsWith('/api/'))reads.push(pathname);
       if(url.origin!=='http://gateway.test'){unexpected.push(request.url());return route.abort();}
       if(pathname==='/indexes'){
         const html=fs.readFileSync(path.join(root,'ui','shell','indexes.html'),'utf8');
@@ -43,9 +57,29 @@ async function run(){
       }
       if(pathname==='/api/v1/appearance')return json({});
       if(['/api/v1/index/status','/api/v1/index/progress'].includes(pathname))return json(snapshot);
+      if(pathname==='/api/v1/index/recipe-tracks')return json({recipes:[recipe]});
+      if(pathname==='/api/v1/index/browser/repair'){
+        const payload=request.postDataJSON();
+        assert.deepEqual(payload,{index:recipe.id,revision:recipe.revision,height:4,block_hash:hash,unit:'e'.repeat(64)});
+        if(++repairAttempts===1)return route.fulfill({status:409,json:{error:'Authenticated block is unavailable.'}});
+        return json({...payload,state:'repaired'});
+      }
+      if(pathname==='/api/v1/index/browser'){
+        const result=indexedPage(url.searchParams);
+        if(result.height===4)Object.assign(result,{state:repairAttempts===2?'checked_empty':'corrupt',unit:'e'.repeat(64)});
+        // Return an exact JSON integer beyond JavaScript's safe integer range.
+        return route.fulfill({contentType:'application/json',body:JSON.stringify(result).replace('"18446744073709551615"','18446744073709551615')});
+      }
+      if(pathname==='/api/v1/index/layout/hierarchy'){
+        if(request.method()==='POST'){
+          const body=request.postDataJSON();assert.equal(body.expected_revision,hierarchy.revision);
+          hierarchy={revision:hierarchy.revision+1,nodes:body.nodes};
+        }
+        return json(hierarchy);
+      }
       if(pathname==='/api/v1/index/layout')return json({schema:3,order:{}});
       if(pathname==='/api/v1/index/run/prepare'){
-        const prepared=request.postDataJSON();writes.push(prepared);return json({prepared,revision:writes.length});
+        const prepared=request.postDataJSON();writes.push(prepared);snapshot.run.prepared=prepared;return json({prepared,revision:writes.length});
       }
       if(pathname==='/api/v1/navigate'){
         const address=request.postDataJSON().address;
@@ -64,7 +98,8 @@ async function run(){
       const ids=await page.locator(selector).evaluateAll((nodes,k)=>nodes.map(node=>node.dataset[k]).sort(),key);
       assert.deepEqual(ids,['blocks','headers']);
     }
-    assert.equal(await page.locator('#timeline-add-index,#timeline-tracks-tab,#timeline-block-bitmap-tab').count(),0);
+    assert.equal(await page.locator('#timeline-tracks-tab,#timeline-block-bitmap-tab').count(),0);
+    await page.locator('#timeline-add-index').waitFor();
     for(const kind of ['purpose','dependencies']){
       await page.locator('[data-help-id=blocks][data-help-kind='+kind+']').click();
       await page.getByRole('dialog').filter({hasText:'Raw Blocks'}).waitFor();
@@ -81,10 +116,52 @@ async function run(){
     await page.evaluate(()=>navigateWorkspace('1.bitcoin'));
     await page.locator('#timeline-explorer-tx-table [data-explorer-tx]').click();
     await page.locator('#timeline-explorer-tx-detail [data-explorer-copy]').first().waitFor();
-    await page.locator('#timeline-recipe-tab').click();
+    const add=page.locator('#timeline-add-index'),dialog=page.getByRole('dialog',{name:'Add to timeline',exact:true});
+    await add.click();
+    for(const name of ['Use saved recipe','Create recipe','Add category'])await dialog.getByRole('button',{name,exact:true}).waitFor();
+    await dialog.getByRole('button',{name:'Create recipe'}).click();
+    assert.equal(await page.getByRole('tab',{name:'Recipe',exact:true}).getAttribute('aria-selected'),'true');
     await page.waitForFunction(()=>document.querySelector('#recipe-workbench').src.endsWith('/recipe-workbench/'));
+    const beforePlacement=writes.length;
+    await add.click();await dialog.getByRole('button',{name:'Add category'}).click();
+    await dialog.getByLabel('Name',{exact:true}).fill('Analysis');
+    await dialog.getByRole('button',{name:'Add to timeline',exact:true}).click();
+    await dialog.waitFor({state:'hidden'});assert.equal(hierarchy.nodes[0].kind,'category');
+    await add.click();await dialog.getByRole('button',{name:'Use saved recipe'}).click();
+    await dialog.getByLabel('Recipe to add').selectOption(recipe.id);
+    await dialog.getByLabel('Display parent').selectOption(hierarchy.nodes[0].id);
+    await dialog.getByRole('button',{name:'Add to timeline',exact:true}).click();
+    await dialog.waitFor({state:'hidden'});assert.equal(hierarchy.nodes[1].parent,hierarchy.nodes[0].id);assert.equal(hierarchy.nodes[1].index,recipe.id);
+    assert.equal(writes.length,beforePlacement,'Display placement never stages work');
+    await page.locator('#timeline-track-blocks [data-control=arm]').click();
+    const track=page.locator('.presentation-row[data-index="'+recipe.id+'"]');
+    for(const control of ['arm','live'])await track.locator('[data-control='+control+']').click();
+    await page.waitForFunction(()=>timeline.getRunDraft().consumers.some(c=>c.index==='fixture-field'&&c.recipe&&c.armed&&c.live));
+    assert(!(await page.evaluate(()=>timeline.getRunDraft().consumers)).some(c=>c.index==='blocks'&&c.armed));
+    assert.deepEqual(JSON.parse(await track.locator('canvas').getAttribute('data-coverage')),[{from:1,to:2}]);
+    const beforeBrowse=reads.length;
+    const tab=page.getByRole('tab',{name:'Index',exact:true});await tab.click();
+    const panel=page.getByRole('tabpanel',{name:'Index',exact:true}),table=panel.getByRole('table',{name:'Saved Bitcoin index fields'});
+    await table.waitFor();
+    const choose=async h=>{await panel.getByLabel('Block height').fill(String(h));await panel.getByRole('button',{name:'Show block'}).click();};
+    await choose(1);await table.getByText('Availability not checked').waitFor();
+    const expand=k=>table.locator('[data-index-node="'+k+'"]').click();
+    await expand('tx/0');await expand('tx/0/inputs');await expand('tx/0/inputs/0');
+    await table.getByText('No matching fields at this position.').waitFor();
+    await expand('tx/0/outputs');await expand('tx/0/outputs/0');
+    await table.getByRole('row').filter({hasText:'00ff'}).filter({hasText:'bytes'}).waitFor();
+    await table.getByText('18446744073709551615',{exact:true}).waitFor();
+    await choose(2);await table.getByText('This recipe checked the block and saved zero matching rows.').waitFor();
+    await choose(3);await table.getByText('This recipe has no checked result for this block and revision.').waitFor();
+    assert(!reads.slice(beforeBrowse).some(url=>['/api/v1/navigate','/api/v1/index/block-map','/api/v1/flow','/api/v1/index/run/start'].includes(url)),'Index browsing reads only saved data');
+    await choose(4);const repair=table.getByRole('button',{name:'Repair result'});
+    await repair.waitFor();assert.equal(repairAttempts,0);
+    await repair.click();await panel.getByRole('status').filter({hasText:'Repair failed. Authenticated block is unavailable.'}).waitFor();
+    await repair.click();await table.getByText('This recipe checked the block and saved zero matching rows.').waitFor();
+    assert.equal(repairAttempts,2);
+    await page.reload();await page.locator('.presentation-row[data-index="'+recipe.id+'"]').waitFor();
     assert.deepEqual(errors,[]);assert.deepEqual(unexpected,[]);
-    console.log('PASS clean workspace browser: exact tracks, help and dependency controls, Arm/Live, block and transaction browsing, separate recipe editor.');
+    console.log('PASS clean workspace browser: exact tracks, help and dependency controls, Arm/Live, block and transaction browsing, recipe creation and placement, saved field and checked-empty browsing with Raw off.');
   }finally{await browser.close();}
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});

@@ -54,7 +54,7 @@ func indexRunProgressFor(r *indexRunRecord, id string) (indexRunProgress, bool) 
 // changes the run's accepted global interval, finite target, or existing mode.
 // A missing prefix is saved as an armed blocker, rather than secretly replayed.
 func (a *app) amendIndexRun(ctx context.Context, change indexRunAmendment) (indexRunDocument, error) {
-	delta, err := normalizeIndexRunRequest(indexRunRequest{Consumers: change.Consumers})
+	delta, err := a.normalizeIndexRunRequestScoped(ctx, indexRunRequest{Consumers: change.Consumers}, true)
 	if err != nil {
 		return indexRunDocument{}, err
 	}
@@ -142,9 +142,9 @@ func (a *app) amendIndexRun(ctx context.Context, change indexRunAmendment) (inde
 	}
 	plan, err := a.planIndexRunResolved(ctx, projection, func(id string) (resolvedSavedRecipe, error) {
 		if progress, ok := indexRunProgressFor(r, id); ok && progress.Recipe != nil {
-			return a.ResolveSavedRecipe(ctx, id, progress.Recipe.Revision, progress.Recipe.SemanticHash)
+			return a.resolveBTrack(ctx, id, progress.Recipe.Revision, progress.Recipe.SemanticHash)
 		}
-		return a.ResolveSavedRecipe(ctx, id, "", "")
+		return a.resolveBTrack(ctx, id, "", "")
 	})
 	if err != nil {
 		return d, err

@@ -8,6 +8,8 @@
 <link rel="stylesheet" href="/shell/style.css">
 <link rel="stylesheet" href="/shell/index-timeline.css">
 <link rel="stylesheet" href="/shell/index-help.css">
+<link rel="stylesheet" href="/shell/index-presentation.css">
+<link rel="stylesheet" href="/shell/index-browser.css">
 <link rel="stylesheet" href="/shell/explorer-features.css">
 <link rel="stylesheet" href="/shell/transaction-flow-layout.css">
 <link rel="stylesheet" href="/shell/block-viewport.css">
@@ -33,6 +35,8 @@ main{max-width:1440px;margin:auto;padding:32px;min-width:0}.embedded main{paddin
 <script src="/shell/index-help-content.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/index-help.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/index-scrollbar-geometry.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/index-presentation.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/index-browser.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/index-timeline.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/index-workspace.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/transaction-flow-layout.js" nonce="__INDEX_NONCE__"></script>
@@ -54,7 +58,9 @@ async function api(action, body, requestOptions={}) {
   if (body !== undefined && action !== 'plan') statusRevision++;
   const options = body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)};
   const response = await fetch('/api/v1/index/' + action, {...options,...requestOptions});
-  const result = await response.json();
+  // Preserve exact saved integer fields beyond JavaScript's safe numeric range.
+  const result=action.startsWith('browser?')?JSON.parse(await response.text(),(key,value,context)=>
+    typeof value==='number'&&Number.isInteger(value)&&!Number.isSafeInteger(value)&&context?.source?context.source:value):await response.json();
   if (!response.ok) {const error=new Error(result.error || 'Request failed (' + response.status + ')');error.details=result;error.status=response.status;throw error;}
   return result;
 }
@@ -92,7 +98,7 @@ async function refresh({progressOnly=false}={}) {
       if (revision !== statusRevision) { refreshAgain=true; fullRefreshPending=true; continue; } // A pending control superseded this status read.
       const terminalRefresh=observeTerminalWork(status,result,action==='progress');
       status = window.GatewayIndexTransport.visibleSnapshot(result); definitions = status.definitions || [];
-      if(terminalRefresh){fullRefreshPending=true;refreshAgain=true;}
+      if(terminalRefresh){fullRefreshPending=true;refreshAgain=true;timeline.refreshRecipes?.();}
       const healthy=!(status.errors || []).some(x => String(x).startsWith('live:'));
       const recovering=$('index-timeline').dataset.healthy==='false';
       timeline.health(healthy,{render:false}); timeline.render(status);
@@ -130,6 +136,10 @@ document.addEventListener('gateway:workspace-tab-intent',()=>{publishWorkspaceIn
 function publishAddress(address,resolved=true){if(!['.gateway','home.gateway','gateway.gateway','indexes.gateway','peers.gateway','settings.gateway'].includes(address))lastResourceAddress=address;if(parent!==window){parent.postMessage({type:'gateway:workspace-focused',address,resolved,historyMode:navigationContext.published?'replace':navigationContext.historyMode,...(Number.isSafeInteger(navigationContext.id)?{navigationId:navigationContext.id}:{})},location.origin);}navigationContext.published=true;if(navigationContext.focus){navigationContext.focus=false;requestAnimationFrame(()=>{const panel=document.querySelector('#timeline-inspector [role="tabpanel"]:not([hidden])'),heading=panel?.querySelector('h1,h2');if(heading){heading.tabIndex=-1;heading.focus({preventScroll:true});}});}}
 function publishFocus(value){if(Number.isSafeInteger(value.height)&&value.height>=0)publishAddress(focusedAddress(value),value.resolved===true);}
 function syncFocusedEntity(value){if(!value||!Number.isSafeInteger(value.height)||value.height<0)return;movingEntity=true;try{timeline.syncResource(value,value.metadata);timeline.acceptGlobalResource?.(value);}finally{movingEntity=false;}publishFocus(value);}
+document.addEventListener('gateway:recipe-editor',()=>{
+  explorer.setTab('recipe');
+  $('recipe-workbench').focus();
+});
 function resourceIntent(){
   publishWorkspaceIntent();
   timeline.cancelPendingNavigation();
@@ -184,12 +194,23 @@ window.addEventListener('gateway:workspace-tab',event=>{
 });
 window.addEventListener('message',event=>{
   if(event.origin!==location.origin||event.source!==$('recipe-workbench').contentWindow)return;
+  if(event.data?.type==='gateway:index-recipe-saved'){timeline.refreshRecipes();return;}
   if(recipePane.hidden||event.data?.type!=='gateway:recipe-panel-shortcut')return;
   const layout=$('index-timeline').gatewayPanelLayout;
   if(event.data.key==='Escape')layout?.restore();
   else if(event.data.code==='Backquote')layout?.toggle('inspector');
 });
 resources=window.GatewayWorkspaceResources.mount({document,explorer,timeline,status:()=>status,inspect:selectIndex,onNavigate:navigateWorkspace,onResolved:address=>publishAddress(address,true),refresh,notify:message});
+const browserPanel=document.createElement('section');
+browserPanel.id='indexed-fields-panel';
+const indexBrowser=window.GatewayIndexBrowser.mount({document,root:browserPanel,api,getRecipes:timeline.getRecipes,getRegistryError:timeline.getRegistryError,getHeight:timeline.getPlayhead});
+explorer.addToolPane('index','Index',browserPanel,{onSelect:()=>{indexBrowser.activate();timeline.refreshRecipes();}});
+document.addEventListener('gateway:inspect-recipe-output',event=>{
+  explorer.setTab('index');
+  indexBrowser.activate(event.detail?.id);
+});
+document.addEventListener('gateway:recipe-registry',()=>indexBrowser.refreshRecipes());
+window.addEventListener('gateway:workspace-tab',event=>{if(event.detail.active!=='index')indexBrowser.suspend();});
 refresh().then(()=>{workspaceReady=true;if(pendingIndex){selectIndex(pendingIndex);pendingIndex=null;}const params=new URLSearchParams(location.search),request=pendingAddress||(initialNavigationSuperseded?null:{address:params.get('focus')||'.gateway',options:{navigationId:params.has('navigationId')?Number(params.get('navigationId')):null,historyMode:'replace',focus:params.get('focusPanel')==='1',serviceSection:params.get('serviceSection')}});pendingAddress=null;if(request)return navigateWorkspace(request.address,request.options);}).catch(error=>message(error.message,true));
 window.addEventListener('pagehide',()=>{cancelProgressPoll();resources?.teardown();explorer?.teardown();});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)cancelProgressPoll();else if(workspaceVisible)refresh({progressOnly:true});});

@@ -12,7 +12,7 @@ import (
 )
 
 func TestRecipeSourceRetentionSemanticBinding(t *testing.T) {
-	for _, source := range []string{recipeHeaderSource, recipeBlockSource, recipeBlockBodySource} {
+	for _, source := range []string{recipeHeaderSource, blockHeightIndex, recipeBlockBodySource} {
 		p, semantic, err := builtinSourceRetentionRecipe(source)
 		if err != nil {
 			t.Fatal(err)
@@ -72,7 +72,7 @@ func TestRecipeNativeHeaderAppendPhysicalParity(t *testing.T) {
 func TestRecipeNativeRawFullPhysicalParityAndReferenceCost(t *testing.T) {
 	ctx := context.Background()
 	block, _ := recipeDependencyReferenceBlock(t)
-	if _, _, err := builtinSourceRetentionRecipe(recipeBlockSource); err != nil {
+	if _, _, err := builtinSourceRetentionRecipe(recipeBlockBodySource); err != nil {
 		t.Fatal(err)
 	}
 	roots := []string{t.TempDir(), t.TempDir()}

@@ -30,7 +30,7 @@ func TestWorkbenchTextCatalogueAndDormantSatDraft(t *testing.T) {
 	}
 	for _, recipe := range entries.Recipes {
 		switch recipe.ID {
-		case "headers", "blocks", "raw-block-bodies":
+		case "headers", "blocks", blockHeightIndex:
 		default:
 			t.Errorf("retired recipe listed: %s", recipe.ID)
 		}

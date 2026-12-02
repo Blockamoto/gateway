@@ -59,7 +59,9 @@ async function api(path, data) {
     throw new Error("The local server returned an unreadable response (HTTP " + response.status + ").");
   }
   if (!response.ok || body?.error) {
-    throw new Error(body?.error || "The request failed (HTTP " + response.status + ").");
+    const error = new Error(body?.error || "The request failed (HTTP " + response.status + ").");
+    error.canFetch = body?.can_fetch === true;
+    throw error;
   }
   return body;
 }
@@ -739,7 +741,7 @@ function renderRows() {
   const types = new Map((run.schema || []).map(field => [field.name, field.type]));
   const columns = types.size ? [...types.keys()] : fieldsFor(rows);
   byId("result-rows").replaceChildren(rows.length
-    ? makeTable(columns, rows, state.offset, types) : element("p", "pane-note", "No matching rows."));
+    ? makeTable(columns, rows, state.offset, types) : element("p", "pane-note", run.status === "bounded" ? "The preview reached its limit before displaying a row." : "No matching rows."));
 }
 
 function renderEvidence() {
@@ -749,7 +751,7 @@ function renderEvidence() {
   const anchors = run.anchors || [];
   if (anchors.length) {
     pane.append(element("h3", "evidence-heading", "Block anchors"), makeTable(fieldsFor(anchors), anchors));
-  } else {
+  } else if (!run.source_receipts?.length) {
     pane.append(element("p", "pane-note", "No block anchors returned."));
   }
   if (run.source_receipts?.length) {
@@ -807,11 +809,11 @@ function presentRun(run, revision) {
     ? makeTable(["name", "type"], schema) : element("p", "pane-note", "No schema fields returned."));
   renderRows();
   renderEvidence();
-  setView("rows");
+  setView(run.status === "bounded" && !run.count ? "evidence" : "rows");
   feedback("result-feedback");
 }
 
-async function applyRecipe(action) {
+async function applyRecipe(action, fetchMissing = false) {
   if (state.busy) return;
   const revision = state.revision;
   const running = action === "run";
@@ -820,16 +822,19 @@ async function applyRecipe(action) {
     const native = isIndexRecipe();
     const source = native && !running ? { mode: sourceMode(true) } : getSource();
     const payload = { recipe: recipe.value, source };
+    if (native && running && fetchMissing) payload.fetch_missing = true;
     state.busy = true;
     byId("run").disabled = byId("validate").disabled = true;
     const fromNode = running && !native && state.catalog.node && !["paste","saved"].includes(payload.source.mode);
-    feedback("editor-feedback", fromNode ? "Acquiring and checking selected Bitcoin blocks…" :
+    feedback("editor-feedback", fromNode || fetchMissing ? "Acquiring and checking selected Bitcoin blocks…" :
       (running ? "Running test…" : "Validating recipe…"));
     const result = native ? await api(indexRecipePath, { ...payload, action }) : await api("/api/" + action, payload);
     if (running) {
       presentRun(result, revision);
       if (fromNode) refreshCatalog();
-      feedback("editor-feedback", "Test finished with " + formatCount(result.count) + (result.count === 1 ? " row." : " rows."));
+      feedback("editor-feedback", result.status === "bounded"
+        ? "Preview limit reached. See the test evidence for details."
+        : "Test finished with " + formatCount(result.count) + (result.count === 1 ? " row." : " rows."));
       const link = element("a", "", "View test results");
       link.href = "#results";
       byId("editor-feedback").append(" ", link);
@@ -842,7 +847,15 @@ async function applyRecipe(action) {
       }
     }
   } catch (error) {
-    if (revision === state.revision) feedback("editor-feedback", error.message, "error");
+    if (revision === state.revision) {
+      feedback("editor-feedback", error.message, "error");
+      if (running && !fetchMissing && error.canFetch) {
+        const retry = element("button", "button outline", "Fetch and run test");
+        retry.type = "button";
+        retry.addEventListener("click", () => applyRecipe("run", true));
+        byId("editor-feedback").append(" ", retry);
+      }
+    }
   } finally {
     state.busy = false;
     byId("run").disabled = byId("validate").disabled = false;

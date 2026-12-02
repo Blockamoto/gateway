@@ -28,8 +28,8 @@ func TestIndexPlanBoundaries(t *testing.T) {
 }
 func TestIndexDefinitionsSeparateKnowledge(t *testing.T) {
 	active := indexDefinitions()
-	if len(active) != 2 || active[0].ID != "headers" || active[1].ID != "blocks" {
-		t.Fatalf("clean catalogue must contain exactly Headers and Raw Blocks: %+v", active)
+	if len(active) != 3 || active[0].ID != "headers" || active[1].ID != "blocks" || active[2].ID != blockHeightIndex {
+		t.Fatalf("clean catalogue must contain exactly Headers, Raw Blocks and Block Height: %+v", active)
 	}
 	if len(active[1].Dependencies) != 1 || active[1].Dependencies[0] != "headers" {
 		t.Fatalf("Raw Blocks lost its Headers dependency: %v", active[1].Dependencies)

@@ -86,14 +86,14 @@ window.GatewayIndexTimeline = (() => {
     const instances=(snapshot.instances||[]).filter(i=>i.definition===(definition.owner||definition.id));
     const invalid=instances.some(i=>/stale_reorg|anchor_unavailable/.test(i.verification||''));
     // Checkpoints prove processing, not the continued presence of source bytes.
-    const coverage=definition.savedRecipe?normalizeRanges((definition.coverage||[]).map(r=>({from:r.start_height,to:r.end_height}))):projected ? subtractRanges(projected.coverage,projected.gaps) : ['headers','blocks'].includes(definition.id) || invalid ? [] : subtractRanges(instances.flatMap(i=>i.coverage||[]),instances.flatMap(i=>i.gaps||[]));
+    const coverage=definition.savedRecipe?normalizeRanges((definition.coverage||[]).map(r=>({from:r.start_height,to:r.end_height}))):projected ? subtractRanges(projected.coverage,projected.gaps) : ['headers','blocks','block-height'].includes(definition.id) || invalid ? [] : subtractRanges(instances.flatMap(i=>i.coverage||[]),instances.flatMap(i=>i.gaps||[]));
     // A saved live origin is a build choice, not the catalog's potential span.
-    const suggestedFrom=['headers','blocks'].includes(definition.id)?window.GatewayIndexCards.model(definition,{}).initialFrom:null;
+    const suggestedFrom=['headers','blocks','block-height'].includes(definition.id)?window.GatewayIndexCards.model(definition,{}).initialFrom:null;
     const potentialFrom=height(projected?.potential_from)?projected.potential_from:height(suggestedFrom)?suggestedFrom:null;
-    const state=base.state;
+    const state=definition.id==='block-height'?(coverage.length?'Mapped':'Waiting for headers'):base.state;
     const run=snapshot.run?.run,progress=run?.consumers?.find(c=>c.index===(definition.owner||definition.id)),armed=snapshot.run?.prepared?.consumers?.find(c=>c.index===(definition.owner||definition.id))?.armed,savedProgress=height(progress?.height)&&/^[0-9a-f]{64}$/i.test(progress?.commitment||'')&&/^[0-9a-f]{64}$/i.test(progress?.block_hash||'');
     const staged=armed===true&&['running','waiting','pausing'].includes(run?.state)&&!['off','blocked'].includes(progress?.admission_state)&&!['off','failed','rebuild_required'].includes(progress?.state)&&height(progress?.staged_height)&&height(progress?.staged_blocks)&&progress.staged_blocks>0&&progress.staged_height>(height(progress.height)?progress.height:-1)?{saved:savedProgress?'Block '+format(progress.height):'No blocks saved in this run',processed:'Block '+format(progress.staged_height),awaiting:blockCount(progress.staged_blocks)+' · '+format(progress.staged_records)+' records · '+format(progress.staged_bytes)+' bytes',note:(savedProgress?'Saved through block '+format(progress.height)+'. ':'No blocks saved in this run. ')+'Processed through block '+format(progress.staged_height)+'; '+blockCount(progress.staged_blocks)+' awaiting batch save. These processed blocks are not saved yet. Pause or Off can discard them.'}:null;
-    return {...base,state,definition,coverage,total:count(coverage),complete:definition.savedRecipe?Array.isArray(definition.coverage)&&!definition.coverage_truncated&&!definition.coverage_error:projected ? projected.coverage_complete !== false : !['headers','blocks'].includes(definition.id),potentialFrom,note:projected?.note||'',sources:projected?.sources||[],stale:invalid,projection:projected,staged};
+    return {...base,state,definition,coverage,total:count(coverage),complete:definition.savedRecipe?Array.isArray(definition.coverage)&&!definition.coverage_truncated&&!definition.coverage_error:projected ? projected.coverage_complete !== false : !['headers','blocks','block-height'].includes(definition.id),potentialFrom,note:projected?.note||'',sources:projected?.sources||[],stale:invalid,projection:projected,staged};
   }
   // Saved processing origins outrank catalog defaults. Provider and reported
   // ranges never establish a local index boundary.
@@ -123,7 +123,7 @@ window.GatewayIndexTimeline = (() => {
   const trackColor=(id,dark)=> (trackColors[id]||trackColors.blocks)[dark?1:0];
   function established(definition,snapshot) {
     const id=definition.id;
-    if(id==='headers')return true;
+    if(id==='headers'||id==='block-height')return true;
     if(definition.locked)return false;
     return trackModel(definition,snapshot).total>0 || (snapshot.instances||[]).some(i=>i.definition===id&&(i.checkpoint||i.coverage?.length)) || [...(snapshot.jobs||[]),snapshot.job].some(j=>j?.id&&(j.index===id||j.outputs?.includes(id))) || (snapshot.live||[]).some(p=>p.index===id&&(p.enabled||p.updated||p.on||p.stopped||p.paused));
   }
@@ -158,7 +158,7 @@ window.GatewayIndexTimeline = (() => {
     const entries=new Map(),indexSelections=new Map(),selectedTracks=new Set();let trackSelectionAnchor=null,selectingLabels=false,transport=null,snapshot={},selected='',skipContext=null,selection=null,playhead=null,healthy=false,busy=false,view={from:0,to:0},extent=0,fit=true,drawing=false,selectionChanging=false;
     const storageKey='gateway.timeline.workspace.v1';let preferences={};try{preferences=JSON.parse(doc.defaultView.localStorage.getItem(storageKey)||'{}')||{};}catch{}
     const groups=new Map(),categoryOpen={blocks:preferences.categoryOpen?.blocks!==false};
-    const groupOf=id=>['headers','blocks'].includes(id)?'blocks':null;
+    const groupOf=id=>['headers','blocks','block-height'].includes(id)?'blocks':null;
     const savedOrder=preferences.order&&typeof preferences.order==='object'?preferences.order:{},siblingOrder=Object.create(null);for(const [parent,ids]of Object.entries(savedOrder))if(Array.isArray(ids)&&['root','group:blocks'].includes(parent))siblingOrder[parent]=ids.filter(id=>typeof id==='string').slice(0,2000);let trackDrag=null,layoutLoaded=false,layoutEdits=0,layoutSaveVersion=0,layoutSaveTail=Promise.resolve();
     function saveProfileLayout(){const version=++layoutSaveVersion;layoutSaveTail=layoutSaveTail.catch(()=>{}).then(async()=>{if(version!==layoutSaveVersion)return;try{await api('layout',{order:JSON.parse(JSON.stringify(siblingOrder))});}catch(error){notify?.('Track order is saved in this browser; the profile copy could not be saved: '+error.message,true);}});}
     function loadProfileLayout(){if(layoutLoaded||!(snapshot.definitions||[]).length)return;layoutLoaded=true;const editing=layoutEdits;Promise.resolve().then(()=>api('layout')).then(value=>{if(layoutEdits!==editing||![1,2,3].includes(value?.schema)||!value.order||typeof value.order!=='object'||Array.isArray(value.order))return;if((value.revision===0||value.revision===undefined)&&!Object.values(value.order).some(ids=>Array.isArray(ids)&&ids.length)&&Object.values(siblingOrder).some(ids=>ids.length)){saveProfileLayout();return;}for(const key of Object.keys(siblingOrder))delete siblingOrder[key];for(const [parent,ids]of Object.entries(value.order))if(Array.isArray(ids)&&['root','group:blocks'].includes(parent))siblingOrder[parent]=ids.filter(id=>typeof id==='string').slice(0,2000);render();save();}).catch(()=>{/* Local preferences remain usable while profile storage is unavailable. */});}
@@ -196,7 +196,24 @@ window.GatewayIndexTimeline = (() => {
     const notice=el('p','','timeline-note');notice.id='timeline-selection-note';
     const selectionList=el('div',undefined,'timeline-selected-ranges');selectionList.id='timeline-selected-ranges';
     const advanced=el('details',undefined,'timeline-details');advanced.id='timeline-details';const summary=el('summary','Settings, jobs & records');advanced.append(summary);if(workspace)advanced.append(workspace);
-    inspector.append(inspectorTop,meta,controls,selectionList,notice,advanced);
+    const heightForm=el('form',undefined,'timeline-selection-actions'),heightLabel=el('label','Look up block height '),heightInput=el('input'),heightSubmit=el('button','Look up hash'),hashOutput=el('output');
+    heightInput.type='number';heightInput.min='0';heightInput.step='1';heightInput.required=true;heightSubmit.type='submit';
+    heightLabel.append(heightInput);heightForm.append(heightLabel,heightSubmit,hashOutput);
+    let lookupVersion=0,lookupTip;
+    function clearHeightLookup(){lookupVersion++;hashOutput.textContent='';}
+    heightInput.addEventListener('input',clearHeightLookup);
+    heightForm.addEventListener('submit',async event=>{
+      event.preventDefault();
+      const h=heightInput.valueAsNumber;
+      if(!height(h))return;
+      const version=++lookupVersion;
+      hashOutput.textContent='Reading header…';
+      try{
+        const result=await api('lookup?index=block-height&key='+h);
+        if(version===lookupVersion)hashOutput.textContent=result.rows?.[0]?.block||'Outside the selected local header chain.';
+      }catch(error){if(version===lookupVersion)hashOutput.textContent=error.message;}
+    });
+    inspector.append(inspectorTop,meta,controls,heightForm,selectionList,notice,advanced);
     const editor=el('section',undefined,'timeline-editor');editor.setAttribute('aria-label','Index timeline');
     const icon=(paths)=>{const svg=doc.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');for(const d of paths){const path=doc.createElementNS(svg.namespaceURI,'path');path.setAttribute('d',d);svg.append(path);}return svg;};
     const controlBar=el('div',undefined,'timeline-control-bar'),transportSlot=el('div',undefined,'timeline-transport-slot');transportSlot.id='timeline-transport-slot';
@@ -236,7 +253,7 @@ window.GatewayIndexTimeline = (() => {
         if(!Array.isArray(value?.recipes))throw Error('The recipe registry returned an unreadable list.');
         recipes.clear();
         for(const item of value.recipes){
-          if(!item.id||!item.revision||['headers','blocks'].includes(item.id))continue;
+          if(!item.id||!item.revision||['headers','blocks','block-height'].includes(item.id))continue;
           recipes.set(item.id,{...item,name:item.title||item.id,savedRecipe:true,buildable:item.runnable===true});
         }
         registryReady=true;registryError='';
@@ -342,7 +359,7 @@ window.GatewayIndexTimeline = (() => {
     function dimensions(){const values=[snapshot.timeline?.tip_height,snapshot.timeline?.target_height];for(const d of snapshot.definitions||[])for(const r of trackModel(d,snapshot).coverage)values.push(r.to);for(const job of snapshot.jobs||[])if(!(snapshot.definitions||[]).find(d=>d.id===job.index)?.locked)values.push(job.to);extent=Math.max(0,...values.filter(height));view=fit?{from:0,to:extent}:clampView(view,extent);root.dataset.from=String(view.from);root.dataset.to=String(view.to);root.dataset.fit=String(fit);}
     const laneHeight=e=>Math.max(1,e.canvas.getBoundingClientRect().height||trackHeight);
     const laneAxis=()=>({block:'transactions',transaction:'outputs',output:'sats'})[frame()?.kind]||'blocks';
-    function laneProjection(d){const model=trackModel(d,snapshot),p=frame(),currentView=navView();if(!p){const potential=model.potentialFrom===null||extent<model.potentialFrom?[]:intersect([{from:model.potentialFrom,to:extent}],view);return {kind:'blocks',model,view,coverage:model.coverage,potential};}if(d.savedRecipe||['headers','blocks'].includes(d.id))return {kind:'containing-block',model,view:currentView,coverage:[],potential:[],local:model.coverage.some(r=>r.from<=p.height&&r.to>=p.height),height:p.height};return {kind:'unsupported',model,view:currentView,coverage:[],potential:[]};}
+    function laneProjection(d){const model=trackModel(d,snapshot),p=frame(),currentView=navView();if(!p){const potential=model.potentialFrom===null||extent<model.potentialFrom?[]:intersect([{from:model.potentialFrom,to:extent}],view);return {kind:'blocks',model,view,coverage:model.coverage,potential};}if(d.savedRecipe||['headers','blocks','block-height'].includes(d.id))return {kind:'containing-block',model,view:currentView,coverage:[],potential:[],local:model.coverage.some(r=>r.from<=p.height&&r.to>=p.height),height:p.height};return {kind:'unsupported',model,view:currentView,coverage:[],potential:[]};}
     function syncGroupSummaries(g,children){g.children=children;const ids=new Set(children.map(d=>d.id));for(const[id,canvas]of g.summaries)if(!ids.has(id)){canvas.remove();g.summaries.delete(id);}const available=26,gap=Math.min(1,available/Math.max(1,children.length*3)),stripe=Math.min(5,(available-gap*Math.max(0,children.length-1))/Math.max(1,children.length));g.summary.style.gap=gap+'px';for(const d of children){let canvas=g.summaries.get(d.id);if(!canvas){canvas=el('canvas',undefined,'timeline-parent-summary');canvas.dataset.index=d.id;canvas.setAttribute('role','img');g.summaries.set(d.id,canvas);}canvas.style.height=stripe+'px';g.summary.append(canvas);}g.summary.hidden=categoryOpen[g.id];}
     function drawParentSummary(canvas,d){const projection=laneProjection(d),{model:m,view:v}=projection,w=Math.max(1,canvas.getBoundingClientRect().width),h=Math.max(.25,canvas.getBoundingClientRect().height),dpr=Math.min(2,doc.defaultView.devicePixelRatio||1),dark=doc.documentElement.dataset.theme==='dark',span=v.to-v.from+1;canvas.width=Math.max(1,Math.round(w*dpr));canvas.height=Math.max(1,Math.round(h*dpr));canvas.dataset.kind=projection.kind;canvas.dataset.axis=laneAxis();canvas.dataset.parentKind=frame()?.kind||'chain';canvas.dataset.from=String(v.from);canvas.dataset.to=String(v.to);canvas.dataset.coverage=JSON.stringify(projection.coverage);canvas.dataset.potential=JSON.stringify(projection.potential);delete canvas.dataset.containingHeight;delete canvas.dataset.local;const context=canvas.getContext('2d');if(!context)return;context.scale(dpr,dpr);context.globalAlpha=healthy?1:.45;const ghost=dark?'#26332f':'#e9ebe3';let description=d.name+' · '+blockCount(m.total)+' saved';if(projection.kind==='blocks'){context.fillStyle=ghost;for(const range of projection.potential)context.fillRect((range.from-v.from)/span*w,0,(range.to-range.from+1)/span*w,h);if(!m.locked)for(const bin of coverageBins(projection.coverage,v,w)){context.fillStyle=bin.count===bin.total?trackColor(d.id,dark):(dark?'#dcb97c':'#86682d');context.fillRect(bin.x,0,Math.max(.8,bin.width),h);if(bin.count<bin.total){context.clearRect(bin.x,h*.4,Math.max(.8,bin.width),Math.max(.3,h*.2));}}description+='; block-height axis '+labelRange(v)+(projection.potential.length?'; pale potential is not saved coverage':'');}else if(projection.kind==='containing-block'){canvas.dataset.containingHeight=String(projection.height);canvas.dataset.local=String(projection.local);context.fillStyle=projection.local?trackColor(d.id,dark):ghost;context.fillRect(0,0,w,h);description='Containing block '+format(projection.height)+' · '+d.name+(projection.local?' saved locally':' not established locally');}else if(projection.kind==='positions'){context.fillStyle=dark?'#375044':'#d6ddd2';context.fillRect(0,0,w,h);const focused=frame()?.focused;if(height(focused)&&focused>=v.from&&focused<=v.to){context.fillStyle=dark?'#80baff':'#235fa1';context.fillRect((focused-v.from)/span*w,0,Math.max(1,w/span),h);}description=d.name+' · '+positionLabel(v.from)+' to '+positionLabel(v.to)+'; position axis, not block coverage';}else{context.fillStyle=ghost;context.fillRect(0,0,w,h);context.globalAlpha=.35;context.fillStyle=dark?'#71847a':'#a9b2a3';for(let x=0;x<w;x+=7)context.fillRect(x,0,1,h);description=d.name+' · no track projection at this '+(frame()?.kind||'unknown')+' depth';}canvas.title=description+(m.staged?'. '+m.staged.note:'');canvas.setAttribute('aria-label',canvas.title);}
     function drawHoverPlayhead(){
@@ -412,7 +429,7 @@ window.GatewayIndexTimeline = (() => {
     function prepareRange(r){advanced.open=true;buildRange?.(definitionFor(selected)?.owner||selected,r.from,r.to);}
     function focusBlock(block,immediate=true){if(!height(block))return;if(hierarchyBusy)cancelHierarchy();if(frame()&&frame().height!==block){cancelHierarchy();hierarchy=[];}if(!selected){const d=ordered()[0];if(d)select(d.id,'providers');}playhead=clamp(block,0,extent);root.dataset.playhead=String(playhead);transport?.acceptGlobalResource({kind:'block',height:playhead,address:playhead+'.bitcoin',block_hash:resourceAnchors.get(playhead)});if(selected&&healthy&&!current()?.locked)onFocus?.({index:definitionFor(selected)?.owner||selected,height:playhead,immediate});draw();}
     function removeTrack(){return false;}
-    function hit(e,event){if(suppressClick||spaceHeld)return;if(trackModel(e.d,snapshot).locked){select(e.d.id,'catalog');const block=heightAt(event.clientX);focusPosition(!frame()&&event.shiftKey?Math.min(extent,previewBoundary(e.d,snapshot,block)):block,true);return;}if(frame()){if(e.d.id!==selected)select(e.d.id,'providers');if(['headers','blocks'].includes(e.d.id)){focusBlock(frame().height,true);return;}focusPosition(heightAt(event.clientX),true);return;}const block=heightAt(event.clientX);if(e.d.id!==selected)select(e.d.id,e.d.buildable?'build':'providers');focusBlock(event.shiftKey?Math.min(extent,previewBoundary(e.d,snapshot,block)):block,true);}
+    function hit(e,event){if(suppressClick||spaceHeld)return;if(trackModel(e.d,snapshot).locked){select(e.d.id,'catalog');const block=heightAt(event.clientX);focusPosition(!frame()&&event.shiftKey?Math.min(extent,previewBoundary(e.d,snapshot,block)):block,true);return;}if(frame()){if(e.d.id!==selected)select(e.d.id,'providers');if(['headers','blocks','block-height'].includes(e.d.id)){focusBlock(frame().height,true);return;}focusPosition(heightAt(event.clientX),true);return;}const block=heightAt(event.clientX);if(e.d.id!==selected)select(e.d.id,e.d.buildable?'build':'providers');focusBlock(event.shiftKey?Math.min(extent,previewBoundary(e.d,snapshot,block)):block,true);}
     function activateLane(e){if(!e)return;if(view.to-view.from<64){const n=Math.floor((view.from+view.to)/2);choose({id:e.d.id,kind:'block',from:n,to:n});focusBlock(n,true);}else select(e.d.id,e.d.buildable?'build':'providers');}
     function chooseSet(id,ranges,anchor){if(!id)return;const rs=normalizeRanges(ranges);if(transport){if(rs.length>1){notify?.('Use one shared In/Out interval; separate track ranges are reserved for a future update.',true);return;}if(rs.length)transport.setGlobalRange(rs[0].from,rs[0].to);return;}indexSelections.set(id,{ranges:rs,anchor:height(anchor)?anchor:null});}
     function choose(value){if(!value.id)return;chooseSet(value.id,[{from:value.from,to:value.to}],value.from);}
@@ -566,6 +583,10 @@ window.GatewayIndexTimeline = (() => {
     function focusSelection(){returnParent(-1);const m=current();if(!m)return;const rs=selectedRanges(),r=rs.length?{from:rs[0].from,to:rs.at(-1).to}:m.coverage.length?{from:m.coverage[0].from,to:m.coverage.at(-1).to}:null;if(!r)return;const padding=r.to===r.from?4:Math.max(1,Math.round((r.to-r.from+1)*.04));view=clampView({from:Math.max(0,r.from-padding),to:Math.min(extent,r.to+padding)},extent);fit=false;redraw();}
     function setMeta(values){meta.replaceChildren();for(const [label,value] of values){const cell=el('div',undefined,'timeline-stat');cell.append(el('span',label),el('strong',value));meta.append(cell);}}
     function renderInspector() {
+      heightForm.hidden=selected!=='block-height';
+      if(lookupTip!==snapshot.timeline?.tip_hash||heightForm.hidden&&hashOutput.textContent){
+        lookupTip=snapshot.timeline?.tip_hash;clearHeightLookup();
+      }
       const m=current();if(!m){title.textContent='Select an index';advanced.hidden=true;controls.hidden=true;selectionList.hidden=true;return;}
       const s=selection||{id:selected,kind:'track'},d=m.definition,isTrack=s.kind==='track';
       inspector.dataset.index=selected;inspector.dataset.kind=s.kind;eyebrow.textContent=isTrack?'TRACK INSPECTOR':s.kind==='block'?'BLOCK INSPECTOR':'RANGE INSPECTOR';

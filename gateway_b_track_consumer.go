@@ -28,9 +28,14 @@ type bTrackResult struct {
 	Schema       map[string]string   `json:"schema"`
 	Transactions []bTrackTransaction `json:"transactions"`
 	Rows         []bTrackRow         `json:"rows"`
+	Checkpoint   *bTrackCheckpoint   `json:"checkpoint,omitempty"`
 }
 
 func (a *app) evaluateBTrack(ctx context.Context, e bTrackEntry, b blockView) (json.RawMessage, error) {
+	return a.evaluateBTrackFrom(ctx, e, b, bTrackPrior{})
+}
+
+func (a *app) evaluateBTrackFrom(ctx context.Context, e bTrackEntry, b blockView, prior bTrackPrior) (json.RawMessage, error) {
 	if !e.canRun() {
 		return nil, fmt.Errorf("recipe revision requires a different Workbench interpreter")
 	}
@@ -42,9 +47,22 @@ func (a *app) evaluateBTrack(ctx context.Context, e bTrackEntry, b blockView) (j
 		return nil, err
 	}
 	anchor := map[string]any{"kind": "gateway", "network": "mainnet", "evidence": "gateway-selected-header", "height": b.Height, "block_hash": b.Hash, "size": len(raw), "sha256": hex.EncodeToString(proof.SHA[:])}
+	request := map[string]any{"recipe": e.Recipe, "raw": raw, "anchor": anchor}
+	if e.State != nil && b.Height != e.State.Origin {
+		if b.Height < e.State.Origin || len(raw) < 80 || reverseHex(raw[4:36]) != prior.Hash || !recipeStoreHashValid(prior.Unit) || prior.Values == nil {
+			return nil, fmt.Errorf("state requires the checkpoint of this block's selected predecessor")
+		}
+		request["previous"] = prior.Values
+	}
 	var result bTrackResult
-	if err = a.bTrackCall(ctx, "run", map[string]any{"recipe": e.Recipe, "raw": raw, "anchor": anchor}, &result); err != nil {
+	if err = a.bTrackCall(ctx, "run", request, &result); err != nil {
 		return nil, err
+	}
+	if err = e.checkState(result.Checkpoint); err != nil {
+		return nil, err
+	}
+	if result.Checkpoint != nil {
+		result.Checkpoint.ParentHash, result.Checkpoint.ParentUnit = prior.Hash, prior.Unit
 	}
 	if result.Kind != e.Kind || indexDigest(result.Schema) != indexDigest(e.Schema) || result.Rows == nil {
 		return nil, fmt.Errorf("Workbench returned an incompatible result schema")
@@ -91,9 +109,11 @@ type bTrackConsumer struct {
 	binding              recipeRunBinding
 	next, target         int64
 	lastHash, targetHash string
+	lastUnit, startUnit  string
+	pending              bTrackPrior
 }
 
-func (a *app) openBTrackConsumer(ctx context.Context, p recipeAdmissionPlan, b recipeRunBinding) (*bTrackConsumer, error) {
+func (a *app) openBTrackConsumer(ctx context.Context, p recipeAdmissionPlan, b recipeRunBinding, saved indexRunProgress) (*bTrackConsumer, error) {
 	if p.Index != b.Index || p.Revision != b.Revision || p.SemanticHash != b.Fingerprint || recipeAdmissionDigest(p) != p.PlanID {
 		return nil, fmt.Errorf("invalid Workbench binding")
 	}
@@ -108,7 +128,25 @@ func (a *app) openBTrackConsumer(ctx context.Context, p recipeAdmissionPlan, b r
 	if err != nil {
 		return nil, err
 	}
-	return &bTrackConsumer{a: a, e: e, store: s, plan: p, binding: b, next: p.EffectiveFrom, target: p.TargetHeight, targetHash: p.TargetHash}, ctx.Err()
+	c := &bTrackConsumer{a: a, e: e, store: s, plan: p, binding: b, next: p.EffectiveFrom, target: p.TargetHeight, targetHash: p.TargetHash, startUnit: saved.RecipeStateToken}
+	if e.State != nil && saved.Height >= c.next && recipeStoreHashValid(saved.Commitment) {
+		// The run cursor is advisory. A matching selected unit can restore
+		// the prefix without reopening every earlier result after restart.
+		hash, err := a.bTrackHeader(saved.Height)
+		if err == nil && hash == saved.BlockHash {
+			raw, unit, found, err := s.Read(ctx, saved.Height, hash)
+			if err != nil {
+				return nil, err
+			}
+			if found && unit == saved.Commitment {
+				if _, err = e.checkpoint(raw, saved.Height, hash); err != nil {
+					return nil, err
+				}
+				c.next, c.lastHash, c.lastUnit = saved.Height+1, hash, unit
+			}
+		}
+	}
+	return c, ctx.Err()
 }
 
 func (c *bTrackConsumer) Rebind(ctx context.Context, height int64, hash string) error {
@@ -130,9 +168,10 @@ func (c *bTrackConsumer) Rebind(ctx context.Context, height int64, hash string) 
 	}
 	if c.next > c.plan.EffectiveFrom {
 		predecessor, err := c.a.bTrackHeader(c.next - 1)
-		if err != nil || predecessor != c.lastHash {
+		if err != nil || predecessor != c.lastHash || c.next > height+1 {
 			c.next = c.plan.EffectiveFrom
-			c.lastHash = ""
+			c.lastHash, c.lastUnit = "", ""
+			c.pending = bTrackPrior{}
 		}
 	}
 	c.target, c.targetHash = height, hash
@@ -141,6 +180,20 @@ func (c *bTrackConsumer) Rebind(ctx context.Context, height int64, hash string) 
 
 func (c *bTrackConsumer) Next(ctx context.Context) (recipeConsumerProgress, error) {
 	p := recipeConsumerProgress{State: "range_complete", ChainSnapshot: c.targetHash, Evidence: "selected_header_and_workbench_result"}
+	var prior bTrackPrior
+	if c.e.State != nil && c.next <= c.target {
+		var err error
+		prior, err = c.a.bTrackPrior(ctx, c.store, c.e, c.next)
+		if err != nil {
+			return p, err
+		}
+		if c.next == c.plan.EffectiveFrom && prior.Unit != c.startUnit {
+			return p, fmt.Errorf("the reviewed starting checkpoint changed; review the selected interval again")
+		}
+		if c.next > c.plan.EffectiveFrom && (prior.Unit != c.lastUnit || prior.Hash != c.lastHash) {
+			return p, fmt.Errorf("selected predecessor changed during Workbench checkpoint read")
+		}
+	}
 	for c.next <= c.target {
 		if err := ctx.Err(); err != nil {
 			return p, err
@@ -149,14 +202,26 @@ func (c *bTrackConsumer) Next(ctx context.Context) (recipeConsumerProgress, erro
 		if err != nil {
 			return p, err
 		}
-		_, _, found, err := c.store.Read(ctx, c.next, hash)
+		raw, unit, found, err := c.store.Read(ctx, c.next, hash)
 		if err != nil {
 			return p, err
 		}
 		if !found {
 			p.State = "ready"
-			p.Work = &recipeConsumerWork{Height: c.next, PlanID: c.plan.PlanID, ChainSnapshot: c.targetHash}
+			c.pending = prior
+			p.Work = &recipeConsumerWork{Height: c.next, PlanID: c.plan.PlanID, ChainSnapshot: c.targetHash, StateCommitment: prior.Unit}
 			break
+		}
+		if c.e.State != nil {
+			cp, err := c.e.checkpoint(raw, c.next, hash)
+			if err != nil {
+				return p, err
+			}
+			if cp.ParentUnit != prior.Unit || cp.ParentHash != prior.Hash {
+				return p, fmt.Errorf("saved Workbench checkpoint has a different predecessor at height %d", c.next)
+			}
+			prior = bTrackPrior{hash, unit, cp.Values}
+			c.lastUnit = unit
 		}
 		c.next++
 		c.lastHash = hash
@@ -165,6 +230,13 @@ func (c *bTrackConsumer) Next(ctx context.Context) (recipeConsumerProgress, erro
 		h := c.next - 1
 		p.VerifiedThrough = &h
 		p.VerifiedHash = c.lastHash
+		p.StateCommitment = c.lastUnit
+	}
+	if c.e.State != nil {
+		target, err := c.a.bTrackHeader(c.target)
+		if err != nil || target != c.targetHash {
+			return p, fmt.Errorf("selected target changed during Workbench checkpoint read")
+		}
 	}
 	return p, nil
 }
@@ -176,15 +248,40 @@ func (c *bTrackConsumer) Apply(ctx context.Context, w recipeConsumerWork, b bloc
 	if err := checkIndexRunPublication(ctx); err != nil {
 		return err
 	}
-	payload, err := c.a.evaluateBTrack(ctx, c.e, b)
+	prior := c.pending
+	if prior.Unit != w.StateCommitment || (c.e.State != nil && w.Height == c.plan.EffectiveFrom && prior.Unit != c.startUnit) {
+		return fmt.Errorf("Workbench work predecessor changed")
+	}
+	payload, err := c.a.evaluateBTrackFrom(ctx, c.e, b, prior)
 	if err != nil {
 		return err
 	}
-	_, err = c.store.Publish(ctx, b.Height, b.Hash, payload, c.a.recipeLocalPublicationGuard(ctx, c.binding, b.Height, b.Hash))
+	guard := c.a.recipeLocalPublicationGuard(ctx, c.binding, b.Height, b.Hash)
+	if c.e.State != nil {
+		outer := guard
+		guard = func(publish func() error) error {
+			return outer(func() error {
+				header, err := readHeaderAt(c.a.headersPath, c.target)
+				if err != nil {
+					return err
+				}
+				hash := hash256(header)
+				if reverseHex(hash[:]) != w.ChainSnapshot {
+					return fmt.Errorf("selected Workbench run target changed before checkpoint publication")
+				}
+				return publish()
+			})
+		}
+	}
+	unit, err := c.store.Publish(ctx, b.Height, b.Hash, payload, prior.guard(ctx, c.store, b.Height, guard))
 	if err != nil {
 		return err
 	}
 	c.next++
 	c.lastHash = b.Hash
+	c.pending = bTrackPrior{}
+	if c.e.State != nil {
+		c.lastUnit = unit
+	}
 	return nil
 }

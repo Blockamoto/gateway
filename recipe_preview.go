@@ -28,16 +28,18 @@ const recipePreviewWork = 100000
 const recipePreviewDuration = 2 * time.Second
 const recipePreviewInventoryDuration = 8 * time.Second
 
+var errRecipePreviewMissingBody = errors.New("no supported retained local block body")
 var errRecipePreviewBound = errors.New("preview resource limit reached")
 var recipePreviewExecutionGate = make(chan struct{}, 1)
 
 type recipePreviewInput struct {
-	Kind   string `json:"kind"`
-	ID     string `json:"id,omitempty"`
-	Height int64  `json:"height"`
-	Label  string `json:"label,omitempty"`
-	Hash   string `json:"hash,omitempty"`
-	Source string `json:"source,omitempty"`
+	Kind            string `json:"kind"`
+	ID              string `json:"id,omitempty"`
+	Height          int64  `json:"height"`
+	Label           string `json:"label,omitempty"`
+	Hash            string `json:"hash,omitempty"`
+	Source          string `json:"source,omitempty"`
+	SerializedBytes int    `json:"serialized_bytes,omitempty"`
 }
 type recipePreviewRequest struct {
 	Action     string             `json:"action"`
@@ -59,6 +61,7 @@ type recipePreviewStats struct {
 	ElapsedMS int64 `json:"elapsed_ms"`
 }
 type recipePreviewResponse struct {
+	missingBody     *recipePreviewInput
 	Version         int                  `json:"version"`
 	Action          string               `json:"action"`
 	Status          string               `json:"status"`
@@ -161,7 +164,11 @@ func (a *app) handleRecipePreview(w http.ResponseWriter, r *http.Request) {
 	w.Write(encoded)
 }
 
-func (a *app) recipePreview(ctx context.Context, req recipePreviewRequest) (out recipePreviewResponse) {
+func (a *app) recipePreview(ctx context.Context, req recipePreviewRequest) recipePreviewResponse {
+	return recipePreviewWithInput(ctx, req, a.recipePreviewBlock)
+}
+
+func recipePreviewWithInput(ctx context.Context, req recipePreviewRequest, readBlock func(context.Context, recipePreviewInput, bool) (blockView, recipePreviewInput, error)) (out recipePreviewResponse) {
 	ctx, cancel := context.WithTimeout(ctx, recipePreviewDuration)
 	defer cancel()
 	started := time.Now()
@@ -283,9 +290,12 @@ func (a *app) recipePreview(ctx context.Context, req recipePreviewRequest) (out 
 		if input.Kind == "sample" {
 			input.ID = recipePreviewSampleID(input.Height)
 		}
-		block, provenance, e := a.recipePreviewBlock(ctx, input, d.Source == recipeHeaderSource)
+		block, provenance, e := readBlock(ctx, input, d.Source == recipeHeaderSource)
 		if e != nil {
 			fail("missing_input", e)
+			if errors.Is(e, errRecipePreviewMissingBody) {
+				out.missingBody = &provenance
+			}
 			if len(out.Rows) > 0 {
 				out.Truncated = true
 				out.Explanation = "The requested inputs were not all available. Displayed rows are partial proposals from earlier inputs only."
@@ -298,6 +308,7 @@ func (a *app) recipePreview(ctx context.Context, req recipePreviewRequest) (out 
 			}
 			return
 		}
+		provenance.SerializedBytes = len(block.verifiedRaw)
 		out.Inputs = append(out.Inputs, provenance)
 		if d.History == "ordered" && previousHash != "" && block.PreviousBlockHash != previousHash {
 			fail("prefix_required", fmt.Errorf("selected local inputs do not form a continuous prefix; nothing was saved"))
@@ -592,7 +603,7 @@ func recipePreviewEvaluate(ctx context.Context, p *recipeProgram, block blockVie
 	m.emit = func(table, key string, value recipeOrderedValue) error {
 		remaining := recipePreviewRowBytes
 		if err := recipeResumeValueBudget(value, 0, &remaining); err != nil {
-			return errRecipePreviewBound
+			return fmt.Errorf("%w: a row exceeds the %d KiB preview budget", errRecipePreviewBound, recipePreviewRowBytes/1024)
 		}
 		plain, err := recipeOrderedRowValue(value)
 		if err != nil {

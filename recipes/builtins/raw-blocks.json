@@ -1,15 +1,15 @@
 {"gateway":{"recipe":{
   "version": 1,
   "id": "blocks",
-  "name": "Verified Raw blocks",
-  "source": "bitcoin.block",
+  "name": "Raw Blocks",
+  "source": "bitcoin.block_body",
   "origin": 0,
   "history": "sparse",
   "storage": "rows.json.v1",
   "dependencies": [],
   "tables": [
     {
-      "name": "blocks",
+      "name": "bodies",
       "key": "ref"
     }
   ],
@@ -20,27 +20,14 @@
         "body": [
           {
             "op": "emit",
-            "table": "blocks",
+            "table": "bodies",
             "key": {
-              "call": "decimal_format",
-              "args": [
-                {
-                  "field": "height"
-                }
-              ]
+              "field": "block"
             },
             "expr": {
               "object": {
                 "ref": {
-                  "call": "decimal_format",
-                  "args": [
-                    {
-                      "field": "height"
-                    }
-                  ]
-                },
-                "height": {
-                  "field": "height"
+                  "field": "block"
                 },
                 "block": {
                   "field": "block"

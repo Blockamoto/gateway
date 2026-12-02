@@ -21,7 +21,7 @@ async function run(){
    const request=route.request(),url=new URL(request.url()),method=request.method(),body=method==='POST'?request.postDataJSON():null;
    if(url.origin!==origin)throw Error('External request '+url);
    const reply=(value,status=200,type='application/json')=>route.fulfill({status,contentType:type,body:type==='application/json'?JSON.stringify(value):value});
-   if(url.pathname==='/')return reply(fs.readFileSync(path.join(root,'ui/shell/index.html'),'utf8').replace('__GATEWAY_BOOTSTRAP__',JSON.stringify({version:'0.6.5-test',address:'.gateway'})),200,'text/html');
+   if(url.pathname==='/')return reply(fs.readFileSync(path.join(root,'ui/shell/index.html'),'utf8').replace('__GATEWAY_BOOTSTRAP__',JSON.stringify({version:'0.6.5-test',address:url.searchParams.get('resolve')||'.gateway'})),200,'text/html');
    if(url.pathname.startsWith('/shell/')){const file=path.join(root,'ui',url.pathname);return route.fulfill({status:200,contentType:url.pathname.endsWith('.js')?'application/javascript':url.pathname.endsWith('.css')?'text/css':'image/svg+xml',body:fs.readFileSync(file)})}
    if(method==='POST')mutations.push({path:url.pathname,body});
    if(measurePolling&&method==='GET'){if(url.pathname==='/api/v1/network')pollTimes.network.push(performance.now());if(url.pathname==='/api/v1/setup')pollTimes.readiness.push(performance.now())}
@@ -31,7 +31,7 @@ async function run(){
     if(body?.action==='complete'){progress.completed=true;settings.onboarded=true}
     return reply(snapshot());
    }
-   if(url.pathname==='/api/v1/settings'){if(body){if(settingsFailure)return reply({error:'Settings could not be saved'},500);settings={...settings,...body}}return reply({settings,core:{connected:false},core_store:{},bitcoin_p2p:{enabled:settings.serve_data,requested:settings.serve_data,listen_port:settings.serve_data?48444:0,automatic_port:settings.serve_data}})}
+   if(url.pathname==='/api/v1/settings'){if(body){if(settingsFailure)return reply({error:'Settings could not be saved'},500);settings={...settings,...body}}return reply({settings,core:{connected:false},core_store:{},bitcoin_p2p:{locked:!!settings.bitcoin_serving_locked,enabled:settings.serve_data,requested:settings.serve_data,listen_port:settings.serve_data?48444:0,automatic_port:settings.serve_data}})}
    if(url.pathname==='/api/v1/system/status')return reply(system);
    if(url.pathname==='/api/v1/browser/status')return reply(browserState());
    if(url.pathname==='/api/v1/browser/open-setup')return launchFailure?reply({error:'Selected browser launch unavailable'},404):reply({state:'manual_navigation_required',manual_url:'edge://extensions/'});
@@ -67,10 +67,41 @@ async function run(){
   await page.locator('#setup-private').check();await page.locator('#setup-serve').check();assert.equal(await page.locator('#setup-gateway-serve').isChecked(),false);if(out)await page.screenshot({path:path.join(out,'setup-serving-narrow.png'),fullPage:true});
   settingsFailure=true;await page.locator('#setup-next').click();await page.locator('#setup-error').getByText('Settings could not be saved',{exact:true}).waitFor();assert.equal(progress.completed,false);assert.equal(await page.locator('#gateway-setup').isVisible(),true);
   settingsFailure=false;await page.locator('#setup-next').click();await page.locator('#gateway-setup').waitFor({state:'hidden'});assert.equal(progress.completed,true);assert.equal(progress.profile,'Profile 2');assert.equal(settings.privacy_mode,true);assert.equal(settings.serve_data,true);assert.equal(system.run_on_startup,false);
-  await page.locator('#settings-button').click();await page.locator('#settings-form').waitFor();assert.equal(await page.locator('#cache-blocks').count(),0,'Settings has no second raw-body storage switch');assert.equal(await page.locator('#browse-settings, #browse-tx-locator, #browse-inscriptions').count(),0,'Timeline Arm owns optional writes without independent Settings controls');assert.match(await page.locator('#timeline-derived-authority').innerText(),/Arm TX ID Locators or Inscriptions/);assert.match(await page.locator('#raw-storage-authority').innerText(),/Explorer and index requests/);assert.equal(await page.locator('#private-mode').getAttribute('role'),'switch');assert.equal(await page.locator('#serve-gateway-data').isDisabled(),true);assert.equal(await page.locator('#serve-data').isChecked(),true);
-  await page.getByRole('button',{name:'Privacy & storage',exact:true}).click();if(out)await page.screenshot({path:path.join(out,'settings-privacy-narrow.png'),fullPage:true});await page.locator('#private-mode').uncheck();await page.locator('#serve-data').uncheck();await page.locator('#settings-form button[type="submit"]').click();await page.locator('#settings-form').waitFor();assert.equal(settings.privacy_mode,false);assert.equal(settings.serve_data,false);assert.equal(settings.share_cache,false,'privacy toggle preserves public-cache opt-out');assert.equal(settings.cache_blocks,false,'Setup and Settings preserve the legacy cache value rather than silently enabling it');
-  await page.getByRole('button',{name:'Privacy & storage',exact:true}).click();
-  assert.equal(await page.locator('[data-bitcoin-serving-status]').innerText(),'Bitcoin serving is off','Settings reports the saved off state without a fictitious listening port');
+  async function mountSettings(){
+   await page.evaluate(()=>{
+    document.querySelector('#fixture-settings-frame')?.remove();
+    const frame=document.createElement('iframe');
+    frame.id='fixture-settings-frame';
+    frame.src='/?resolve=settings.gateway&workspace-panel=settings';
+    Object.assign(frame.style,{position:'fixed',inset:0,width:'100vw',height:'100vh',zIndex:10000});
+    document.body.append(frame);
+   });
+   await page.frameLocator('#fixture-settings-frame').locator('#settings-form').waitFor();
+   return page.frameLocator('#fixture-settings-frame');
+  }
+  let panel=await mountSettings();
+  assert.equal(await panel.locator('#cache-blocks').count(),0,'Settings has no second raw-body storage switch');
+  assert.equal(await panel.locator('#browse-settings, #browse-tx-locator, #browse-inscriptions').count(),0,'Timeline Arm owns optional writes without independent Settings controls');
+  await panel.getByRole('button',{name:'Privacy & storage',exact:true}).click();
+  assert.match(await panel.locator('#raw-storage-authority').innerText(),/Explorer and index requests/);
+  assert.equal(await panel.locator('#private-mode').getAttribute('role'),'switch');
+  assert.equal(await panel.locator('#serve-gateway-data').isDisabled(),true);
+  assert.equal(await panel.locator('#serve-data').isChecked(),true);
+  if(out)await page.screenshot({path:path.join(out,'settings-privacy-narrow.png'),fullPage:true});
+  await panel.locator('#private-mode').uncheck();
+  await panel.locator('#serve-data').uncheck();
+  await panel.locator('#settings-form button[type="submit"]').click();
+  await panel.locator('#settings-form').waitFor();
+  assert.equal(settings.privacy_mode,false);assert.equal(settings.serve_data,false);assert.equal(settings.share_cache,false,'privacy toggle preserves public-cache opt-out');assert.equal(settings.cache_blocks,false,'Setup and Settings preserve the legacy cache value rather than silently enabling it');
+  await panel.getByRole('button',{name:'Privacy & storage',exact:true}).click();
+  assert.equal(await panel.locator('[data-bitcoin-serving-status]').innerText(),'Bitcoin serving is off','Settings reports the saved off state without a fictitious listening port');
+  settings.bitcoin_serving_locked=true;
+  panel=await mountSettings();
+  await panel.getByRole('button',{name:'Privacy & storage',exact:true}).click();
+  assert.equal(await panel.locator('#serve-data').isDisabled(),true);
+  assert.equal(await panel.locator('#serve-data').isChecked(),false);
+  assert.equal(await panel.locator('[data-bitcoin-serving-status]').innerText(),'Bitcoin serving is off in this version');
+  assert.equal(await panel.locator('#network-disabled').isEnabled(),true,'The serving lock does not lock outbound connections');
   assert.equal(mutations.filter(x=>x.path==='/api/v1/system/startup').length,0);assert.deepEqual(errors,[]);
   console.log('Gateway setup browser: PASS (3 steps, Core-only reuse, explicit routing consent, browser-specific partial failure/retry, read-only polling, launch copy/fallback, independent Bitcoin serving, private switches, preserved choices, cancellation/save failure, reduced motion, narrow scroll containment, direct entry).');
  }finally{await browser.close();await new Promise(r=>server.close(r))}

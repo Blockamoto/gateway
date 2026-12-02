@@ -6,7 +6,7 @@ import sys
 # -I isolates the interpreter; only the Go binary's extracted engine is added.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import json
-from engine import Engine, VERSION, encoded, digest, instructions
+from engine import Engine, VERSION, encoded, digest, instructions, state_definition
 from bitcoin import header_row, MAX_BLOCK_BYTES, parse_block
 from recipe_api import RecipeAPI
 import sources
@@ -87,15 +87,21 @@ def track_operation(api, path, body):
     if path == "/internal/track/plan":
         source = {"mode":"single","height":0} if is_blocks else {"mode":"saved"}
         _, _, kind, schemas = api.engine.plan(recipe, source)
-        return 200, {"version":VERSION,"lines":lines,"kind":kind,"schema":schemas[-1],"runnable":is_blocks}, None
+        return 200, {"version":VERSION,"lines":lines,"kind":kind,"schema":schemas[-1],"runnable":is_blocks,
+                     "state":state_definition(lines)}, None
     if path != "/internal/track/run" or not is_blocks:
         raise ValueError("Recipe does not accept selected blocks")
     provider = SelectedBlockSource(body)
     block = parse_block(provider.raw, selected_mainnet_height=provider.anchor["height"])
     result = Engine(api.engine.profile, provider).run(recipe, {"mode":"single","height":provider.anchor["height"]},
-                                                     track_positions=True, verified_block=block)
+                                                     track_positions=True, verified_block=block,
+                                                     prior_state=body.get("previous"))
     inventory = [{k:tx[k] for k in ("tx_index","txid","input_count","output_count")} for tx in block.transactions]
-    return 200, {"kind":result.kind,"schema":result.schema,"transactions":inventory,"rows":[{**p,"fields":r} for p,r in zip(result.positions,result.rows)]}, None
+    reply = {"kind":result.kind,"schema":result.schema,"transactions":inventory,
+             "rows":[{**p,"fields":r} for p,r in zip(result.positions,result.rows)]}
+    if "state" in result.payload:
+        reply["checkpoint"] = {"values":result.payload["state"]}
+    return 200, reply, None
 
 
 def main():

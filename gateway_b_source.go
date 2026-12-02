@@ -37,46 +37,14 @@ func (a *app) bSourceRequest(ctx context.Context, op string, height int64) (any,
 	// releases the request when the last waiter leaves. Never open a window.
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	view, storage, err := a.bRetainedBlock(ctx, target)
-	if storage == "" {
-		// Core RPC and its read-only block mount are also primary Gateway
-		// sources. Always verify the original serialization against the selected header.
-		if hit, localErr := a.localStorageBlockProvidersContext(ctx, target, false); localErr == nil {
-			if decoded, parseErr := parseBlockDetailed(height, target.HashDisplay, target.ExpectedHeader, hit.Raw, hit.Source, hit.FromCache); parseErr == nil {
-				view, storage, err = decoded, hit.Network, nil
-			} else if err == nil {
-				err = parseErr
-			}
-		}
+	acquired, err := a.acquireWorkbenchSourceBlock(ctx, target)
+	if err != nil {
+		return nil, err
 	}
-	source, peer := "retained", ""
+	view, storage, peer := acquired.view, acquired.storage, acquired.peer
+	source := "retained"
 	if storage == "" {
-		localErr := err
 		source = "bitcoin-peer"
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if a.network == nil || !a.network.enabled() {
-			err = fmt.Errorf("Bitcoin peer networking is unavailable")
-		} else {
-			var raw []byte
-			raw, peer, err = a.network.fetchTargetBlockContext(ctx, target)
-			if err == nil {
-				view, err = parseBlockDetailed(height, target.HashDisplay, target.ExpectedHeader, raw, peer, false)
-				if err != nil {
-					a.network.rejectBlockPayload(target, peer, err)
-				}
-			}
-		}
-		if err != nil {
-			if localErr != nil {
-				return nil, fmt.Errorf("retained block failed verification (%v); peer acquisition failed: %w", localErr, err)
-			}
-			return nil, fmt.Errorf("block %d could not be acquired from Bitcoin peers: %w", height, err)
-		}
-	}
-	if view.verifiedRawProof == nil || !view.Verification.HeaderChainMatch {
-		return nil, fmt.Errorf("selected header and original verified bytes required")
 	}
 	raw, proof, err := exactVerifiedBlockPayload(view)
 	if err != nil {
@@ -84,19 +52,7 @@ func (a *app) bSourceRequest(ctx context.Context, op string, height int64) (any,
 	}
 	// A reorg while waiting for the peer or reading storage must invalidate
 	// this read. The same check guards segment/catalog publication.
-	checkSelected := func() error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		current, err := a.bSelectedTarget(ctx, height)
-		if err != nil {
-			return fmt.Errorf("selected header no longer available at height %d: %w", height, err)
-		}
-		if !bytes.Equal(current.ExpectedHeader, target.ExpectedHeader) {
-			return fmt.Errorf("selected header changed at height %d from %s to %s", height, target.HashDisplay, current.HashDisplay)
-		}
-		return nil
-	}
+	checkSelected := func() error { return a.checkWorkbenchSelectedTarget(ctx, target) }
 	retained := storage != ""
 	if source == "bitcoin-peer" {
 		guarded := context.WithValue(ctx, indexRunPublicationKey{}, checkSelected)
@@ -124,6 +80,71 @@ func (a *app) bSourceRequest(ctx context.Context, op string, height int64) (any,
 		"anchor":      map[string]any{"kind": "gateway", "network": "mainnet", "height": height, "block_hash": target.HashDisplay, "sha256": hex.EncodeToString(proof.SHA[:]), "size": len(raw), "evidence": "gateway-selected-header"},
 		"acquisition": acquisition,
 	}, nil
+}
+
+type workbenchSourceBlock struct {
+	view          blockView
+	storage, peer string
+}
+
+// Acquire the exact selected body. Retention, when requested by the caller,
+// happens separately after verification.
+func (a *app) acquireWorkbenchSourceBlock(ctx context.Context, target blockTarget) (workbenchSourceBlock, error) {
+	view, storage, err := a.bRetainedBlock(ctx, target)
+	if storage == "" {
+		// Core RPC and its read-only block mount are also primary Gateway
+		// sources. Always verify the original serialization against the selected header.
+		if hit, localErr := a.localStorageBlockProvidersContext(ctx, target, false); localErr == nil {
+			if decoded, parseErr := parseBlockDetailed(target.Height, target.HashDisplay, target.ExpectedHeader, hit.Raw, hit.Source, hit.FromCache); parseErr == nil {
+				view, storage, err = decoded, hit.Network, nil
+			} else if err == nil {
+				err = parseErr
+			}
+		}
+	}
+	peer := ""
+	if storage == "" {
+		localErr := err
+		if err := ctx.Err(); err != nil {
+			return workbenchSourceBlock{}, err
+		}
+		if a.network == nil || !a.network.enabled() {
+			err = fmt.Errorf("Bitcoin peer networking is unavailable")
+		} else {
+			var raw []byte
+			raw, peer, err = a.network.fetchTargetBlockContext(ctx, target)
+			if err == nil {
+				view, err = parseBlockDetailed(target.Height, target.HashDisplay, target.ExpectedHeader, raw, peer, false)
+				if err != nil {
+					a.network.rejectBlockPayload(target, peer, err)
+				}
+			}
+		}
+		if err != nil {
+			if localErr != nil {
+				return workbenchSourceBlock{}, fmt.Errorf("retained block failed verification (%v); peer acquisition failed: %w", localErr, err)
+			}
+			return workbenchSourceBlock{}, fmt.Errorf("block %d could not be acquired from Bitcoin peers: %w", target.Height, err)
+		}
+	}
+	if view.verifiedRawProof == nil || !view.Verification.HeaderChainMatch || !integrityVerified(view) {
+		return workbenchSourceBlock{}, fmt.Errorf("selected header and original verified bytes required")
+	}
+	return workbenchSourceBlock{view: view, storage: storage, peer: peer}, nil
+}
+
+func (a *app) checkWorkbenchSelectedTarget(ctx context.Context, target blockTarget) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	current, err := a.bSelectedTarget(ctx, target.Height)
+	if err != nil {
+		return fmt.Errorf("selected header no longer available at height %d: %w", target.Height, err)
+	}
+	if !bytes.Equal(current.ExpectedHeader, target.ExpectedHeader) {
+		return fmt.Errorf("selected header changed at height %d from %s to %s", target.Height, target.HashDisplay, current.HashDisplay)
+	}
+	return nil
 }
 
 // Select the same height authority as the primary indexes. When Core is ahead

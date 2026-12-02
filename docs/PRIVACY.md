@@ -6,7 +6,7 @@ Gateway retrieves public Bitcoin data, but the blocks you request and the source
 
 Direct Bitcoin peers see your network IP address and protocol requests. Header synchronization, block retrieval and serving use ordinary Bitcoin connections. Peer aliases only conceal addresses on screen until you reveal them; they do not anonymize the network connection. Expanded diagnostics and logs may contain addresses.
 
-Bitcoin serving is enabled for new profiles and can be disabled independently of outbound networking. For a completely disconnected test, disable both outbound networking and serving. Serving permission alone does not establish Internet reachability, complete history or a fully validating node.
+Bitcoin serving is disabled in this preview. Outbound networking is a separate setting. Disable outbound networking for a completely disconnected test. Serving permission alone does not establish Internet reachability, complete history or a fully validating node.
 
 ## Local data and private cache
 

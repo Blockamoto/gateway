@@ -15,8 +15,8 @@ var builtinHeaderJSON []byte
 //go:embed recipes/builtins/raw-blocks.json
 var builtinRawBlockJSON []byte
 
-//go:embed recipes/builtins/raw-block-bodies.json
-var builtinRawBodyJSON []byte
+//go:embed recipes/builtins/block-height.json
+var builtinBlockHeightJSON []byte
 
 var builtinSourceRetentionOnce [3]sync.Once
 var builtinSourceRetentionPrograms [3]*recipeProgram
@@ -27,7 +27,7 @@ func recipeSourceRetentionSlot(source string) int {
 	switch source {
 	case recipeHeaderSource:
 		return 0
-	case recipeBlockSource:
+	case blockHeightIndex:
 		return 1
 	case recipeBlockBodySource:
 		return 2
@@ -38,10 +38,10 @@ func builtinSourceRetentionBytes(source string) []byte {
 	switch source {
 	case recipeHeaderSource:
 		return builtinHeaderJSON
-	case recipeBlockSource:
-		return builtinRawBlockJSON
+	case blockHeightIndex:
+		return builtinBlockHeightJSON
 	case recipeBlockBodySource:
-		return builtinRawBodyJSON
+		return builtinRawBlockJSON
 	}
 	return nil
 }
@@ -60,7 +60,7 @@ func builtinSourceRetentionRecipe(source string) (*recipeProgram, string, error)
 			return
 		}
 		physical := "gateway-raw-body-segment-catalog-v3"
-		if source == recipeHeaderSource {
+		if source == recipeHeaderSource || source == blockHeightIndex {
 			physical = "bitcoin-mainnet-selected-headers-80-byte-file-v1"
 		}
 		builtinSourceRetentionSemantics[slot] = indexDigest(struct {
@@ -71,7 +71,7 @@ func builtinSourceRetentionRecipe(source string) (*recipeProgram, string, error)
 	return builtinSourceRetentionPrograms[slot], builtinSourceRetentionSemantics[slot], builtinSourceRetentionErrors[slot]
 }
 
-var recipeSourceRetentionEquivalent = [3]string{"fdd3a9afb329f21925bf99f0ba93560d729d8528244d1789a3aee70bb80db2bb", "d8ec591a631997771fa2610ad01a119e514af2ab2a3b15019b29f09ee2a92f7a", "8bd115523fdc96ef079180deb7c5847ce2f7051d554682ca562fbc7673f2418e"}
+var recipeSourceRetentionEquivalent = [3]string{"fdd3a9afb329f21925bf99f0ba93560d729d8528244d1789a3aee70bb80db2bb", "502e083156352bb63fdb7d682ae599c676a59268b403b6dfb85ee60c9d19198c", "8bd115523fdc96ef079180deb7c5847ce2f7051d554682ca562fbc7673f2418e"}
 
 func recipeSourceRetentionCheck(source, semantic string) error {
 	slot := recipeSourceRetentionSlot(source)
@@ -108,9 +108,9 @@ func recipeNativeSourceProposal(ctx context.Context, source string, event map[st
 	}
 	table, key := "headers", strconv.FormatUint(event["height"].Uint, 10)
 	names := []string{"height", "block", "previous_block", "merkle_root", "version", "time", "bits", "nonce", "raw_header"}
-	if source != recipeHeaderSource {
-		table = "blocks"
-		names = []string{"height", "block", "raw_header", "raw_block", "body_sha256", "transaction_count", "serialized_bytes", "stripped_bytes", "weight"}
+	if source == blockHeightIndex {
+		table = "heights"
+		names = []string{"height", "block"}
 	}
 	if source == recipeBlockBodySource {
 		table, key = "bodies", event["block"].Text
@@ -159,19 +159,11 @@ type recipeNativeRawProposal struct {
 }
 
 func recipeNativeRawBytes(ctx context.Context, block blockView) (recipeNativeRawProposal, error) {
-	source := recipeBlockSource
-	var event map[string]recipeOrderedValue
-	var err error
-	if block.Height < 0 {
-		source = recipeBlockBodySource
-		event, err = recipeBlockBodySourceEvent(ctx, block)
-	} else {
-		event, err = recipeBlockSourceEvent(ctx, block)
-	}
+	event, err := recipeBlockBodySourceEvent(ctx, block)
 	if err != nil {
 		return recipeNativeRawProposal{}, err
 	}
-	proposal, err := recipeNativeSourceProposal(ctx, source, event)
+	proposal, err := recipeNativeSourceProposal(ctx, recipeBlockBodySource, event)
 	if err != nil {
 		return recipeNativeRawProposal{}, err
 	}

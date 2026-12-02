@@ -124,11 +124,7 @@ func TestRecipeHeaderPublicRunUsesOnlySelectedHeaders(t *testing.T) {
 }
 
 func TestRecipeRawPublicSavedOwnsCompleteBytes(t *testing.T) {
-	for _, file := range []string{"raw-blocks.json", "raw-block-bodies.json"} {
-		t.Run(file, func(t *testing.T) { recipeTestRawPublicSavedBytes(t, file) })
-	}
-}
-func recipeTestRawPublicSavedBytes(t *testing.T, file string) {
+	const file = "raw-blocks.json"
 	ctx := context.Background()
 	a, blocks := transactionRunFixture(t)
 	data, err := os.ReadFile(filepath.Join("recipes", "builtins", file))
@@ -176,7 +172,7 @@ func recipeTestRawPublicSavedBytes(t *testing.T, file string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(row["raw_block"], []byte(hex.EncodeToString(raw))) {
+	if rows[0].Key != blocks[0].Hash || !bytes.Contains(row["raw_block"], []byte(hex.EncodeToString(raw))) {
 		t.Fatal("saved body differs from verified bytes")
 	}
 }
@@ -188,7 +184,7 @@ func TestRecipeHeaderAndBlockDocumentsUseCommonInterpreter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"headers.json", "raw-blocks.json"} {
+	for _, name := range []string{"headers.json", "block-height.json", "raw-blocks.json"} {
 		t.Run(name, func(t *testing.T) {
 			data, err := os.ReadFile(filepath.Join("recipes", "builtins", name))
 			if err != nil {
@@ -203,8 +199,8 @@ func TestRecipeHeaderAndBlockDocumentsUseCommonInterpreter(t *testing.T) {
 				t.Fatal(err)
 			}
 			event, err := recipeHeaderSourceEvent(ctx, 0, genesisHashDisplay, raw[:80])
-			if d.Source == recipeBlockSource {
-				event, err = recipeBlockSourceEvent(ctx, block)
+			if d.Source == recipeBlockBodySource {
+				event, err = recipeBlockBodySourceEvent(ctx, block)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -225,7 +221,7 @@ func TestRecipeHeaderAndBlockDocumentsUseCommonInterpreter(t *testing.T) {
 				t.Fatal(err)
 			}
 			// A header-only program cannot silently request an unauthenticated body.
-			if d.Source == recipeBlockSource {
+			if d.Source == recipeBlockBodySource {
 				d.Source = recipeHeaderSource
 				if _, err = compileRecipe(d); err == nil {
 					t.Fatal("header contract exposed raw body fields")
@@ -236,7 +232,7 @@ func TestRecipeHeaderAndBlockDocumentsUseCommonInterpreter(t *testing.T) {
 }
 
 func TestRecipeWholeSourcesRegistryRemainsArmable(t *testing.T) {
-	for i, source := range []string{recipeHeaderSource, recipeBlockSource, recipeBlockBodySource} {
+	for i, source := range []string{recipeHeaderSource, blockHeightIndex, recipeBlockBodySource} {
 		d, err := parseRecipe(builtinSourceRetentionBytes(source))
 		if err != nil {
 			t.Fatal(err)

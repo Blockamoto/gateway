@@ -132,6 +132,10 @@ func (a *app) handleRuntimeToggleServing(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "POST required", 405)
 		return
 	}
+	if !bitcoinServingAvailable {
+		jsonError(w, http.StatusForbidden, fmt.Errorf("Bitcoin serving is disabled in this version"))
+		return
+	}
 	a.settingsMu.RLock()
 	s := a.settings
 	a.settingsMu.RUnlock()

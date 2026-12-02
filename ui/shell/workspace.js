@@ -5,7 +5,7 @@ window.GatewayWorkspace = (() => {
  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const num=v=>typeof v==='number'?v.toLocaleString('en-GB'):String(v??'unknown');
  const route=(address,label,primary=false)=>`<button class="${primary?'primary':'quiet'}" data-route="${esc(address)}">${esc(label)}</button>`;
- const hiddenIndex=value=>!['headers','blocks'].includes(typeof value==='string'?value:value?.index||value?.definition||value?.id);
+ const hiddenIndex=value=>!['headers','blocks','block-height'].includes(typeof value==='string'?value:value?.index||value?.definition||value?.id);
  const visibleIndexText=value=>value;
  function visibleIndexStatus(value={}){
   const definitions=value.definitions||[],visible=row=>!hiddenIndex(row,definitions),job=row=>!row||!visible(row)?{}:{...row,error:visibleIndexText(row.error),waiting_reason:visibleIndexText(row.waiting_reason)};
@@ -13,6 +13,7 @@ window.GatewayWorkspace = (() => {
  }
  function servingStatus(view){
   if(!view)return '';
+  if(view.locked)return '<p class="small muted" data-bitcoin-serving-status><strong>Bitcoin serving is off in this version</strong></p>';
   const port=Number.isSafeInteger(view.listen_port)&&view.listen_port>0?view.listen_port:0;
   const text=view.enabled?'Bitcoin serving is on'+(port?' · port '+port:''):(view.error||view.requested)?'Bitcoin serving is unavailable':'Bitcoin serving is off';
   const note=view.enabled&&view.automatic_port?'The default port is busy, so Gateway chose an available port.':!view.enabled?String(view.error||''):'';

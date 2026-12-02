@@ -29,7 +29,7 @@ type indexLayoutDocument struct {
 func indexLayoutDigest(d indexLayoutDocument) string { d.Checksum = ""; return indexDigest(d) }
 func indexLayoutPath(root string) string             { return filepath.Join(root, "baseline-timeline-layout.json") }
 func indexLayoutParents(ctx context.Context, root string) (map[string]string, error) {
-	return map[string]string{"group:blocks": "root", "headers": "group:blocks", "blocks": "group:blocks"}, nil
+	return map[string]string{"group:blocks": "root", "headers": "group:blocks", "blocks": "group:blocks", blockHeightIndex: "group:blocks"}, nil
 }
 func normalizeIndexLayout(ctx context.Context, root string, order map[string][]string) (map[string][]string, error) {
 	return normalizeIndexLayoutVersion(ctx, root, order, false)

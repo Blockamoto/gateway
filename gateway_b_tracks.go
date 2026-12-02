@@ -44,6 +44,7 @@ type bTrackEntry struct {
 	Kind         string            `json:"kind"`
 	Schema       map[string]string `json:"schema"`
 	Interpreter  string            `json:"interpreter,omitempty"`
+	State        *bTrackStateSpec  `json:"state,omitempty"`
 }
 type bTrackRange struct {
 	Start int64 `json:"start_height"`
@@ -65,7 +66,7 @@ func validBTrackID(id string) bool {
 }
 
 func (e bTrackEntry) canRun() bool {
-	return e.Runnable && e.Interpreter != "" && e.Interpreter == bTrackInterpreter()
+	return e.ID != blockHeightIndex && e.Runnable && e.Interpreter != "" && e.Interpreter == bTrackInterpreter()
 }
 
 func bTrackRevision(e bTrackEntry) string { e.Revision = ""; return indexDigest(e) }
@@ -78,7 +79,9 @@ func bTrackDefinitionDir(root, id string) string {
 
 func readBTrackFile(root, id, revision string) (bTrackEntry, error) {
 	var e bTrackEntry
-	if !validBTrackID(id) || revision != "" && !recipeStoreHashValid(revision) {
+	// An earlier release allowed users to save this now-reserved ID.
+	// Its authenticated revisions and rows remain available for reading.
+	if (!validBTrackID(id) && id != blockHeightIndex) || revision != "" && !recipeStoreHashValid(revision) {
 		return e, fmt.Errorf("invalid Workbench recipe identity")
 	}
 	name := "head"
@@ -118,7 +121,11 @@ func (a *app) resolveBTrack(ctx context.Context, id, revision, semantic string) 
 	if !e.canRun() || semantic != "" && e.SemanticHash != semantic {
 		return v, fmt.Errorf("recipe cannot run in this selected-block scope or its revision differs")
 	}
-	return resolvedSavedRecipe{ID: id, Revision: e.Revision, SemanticHash: e.SemanticHash, Source: bTrackSource, History: "sparse", Execution: "independent_finite_and_live"}, nil
+	v = resolvedSavedRecipe{ID: id, Revision: e.Revision, SemanticHash: e.SemanticHash, Source: bTrackSource, History: "sparse", Execution: "independent_finite_and_live"}
+	if e.State != nil {
+		v.Origin, v.History, v.Execution = e.State.Origin, "ordered", "ordered_finite_and_live"
+	}
+	return v, nil
 }
 
 func (a *app) bTrackCall(ctx context.Context, path string, q any, reply any) error {
@@ -156,11 +163,12 @@ func (a *app) saveBTrack(ctx context.Context, e bTrackEntry, previous string) (b
 		Kind     string
 		Schema   map[string]string
 		Runnable bool
+		State    *bTrackStateSpec
 	}
 	if err := a.bTrackCall(ctx, "plan", map[string]string{"recipe": e.Recipe}, &plan); err != nil {
 		return e, err
 	}
-	e.Schema, e.Kind, e.Runnable = plan.Schema, plan.Kind, plan.Runnable
+	e.Schema, e.Kind, e.Runnable, e.State = plan.Schema, plan.Kind, plan.Runnable, plan.State
 	e.Interpreter = bTrackInterpreter()
 	if e.Interpreter == "" {
 		return e, fmt.Errorf("could not identify the Workbench interpreter")

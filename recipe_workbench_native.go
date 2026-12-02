@@ -17,9 +17,10 @@ type workbenchTextScope struct {
 }
 
 type workbenchTextRequest struct {
-	Action string             `json:"action"`
-	Recipe string             `json:"recipe"`
-	Source workbenchTextScope `json:"source"`
+	FetchMissing bool               `json:"fetch_missing,omitempty"`
+	Action       string             `json:"action"`
+	Recipe       string             `json:"recipe"`
+	Source       workbenchTextScope `json:"source"`
 }
 
 type workbenchTextField struct {
@@ -95,5 +96,5 @@ func (a *app) handleRecipeWorkbenchTextRun(w http.ResponseWriter, r *http.Reques
 		jsonError(w, http.StatusForbidden, fmt.Errorf("native Sat trials are unavailable in this baseline"))
 		return
 	}
-	a.runWorkbenchTextPreview(w, r, p, req.Source)
+	a.runWorkbenchTextPreview(w, r, p, req)
 }

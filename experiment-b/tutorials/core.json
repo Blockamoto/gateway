@@ -1,7 +1,7 @@
 [
   {
     "title": "Read the transaction count and header hash",
-    "catalog": "Bitcoin blocks · Located verified Raw blocks",
+    "catalog": "Raw Blocks",
     "source": {
       "mode": "single",
       "height": 908657
@@ -90,7 +90,7 @@
   },
   {
     "title": "Follow the first header link",
-    "catalog": "Bitcoin headers · Selected header retention",
+    "catalog": "Headers",
     "source": {
       "mode": "range",
       "start": 0,
@@ -112,7 +112,7 @@
   },
   {
     "title": "Look up a raw body by its block hash",
-    "catalog": "Bitcoin blocks · Located verified Raw blocks / Verified Raw bodies by hash",
+    "catalog": "Raw Blocks",
     "source": {
       "mode": "range",
       "start": 0,
@@ -122,7 +122,7 @@
     "observation": "The block-hash filter selects one 215-byte body. The raw field begins 01000000. In Evidence, the matching block hash is anchored at height 1. The height-0 anchor also appears because it belonged to the input range.",
     "history": "Raw retention is sparse. The selected body and its header evidence suffice for a lookup starting at any retained height, including 0. An inventory of every block requires every height in the claimed interval.",
     "concepts": "Primary's located variant records the body at a selected height. Its by-hash variant can identify the same bytes independently of that position. B demonstrates the lookup with a filter over the chosen source rows. Hex uses two characters per byte.",
-    "reference": "recipes/builtins/raw-blocks.json, recipes/builtins/raw-block-bodies.json",
+    "reference": "recipes/builtins/raw-blocks.json",
     "expect": {
       "count": 1,
       "first": {

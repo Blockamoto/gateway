@@ -69,7 +69,7 @@
               <textarea id="block-hex" rows="3" placeholder="Paste a serialized block in hex" spellcheck="false" autocapitalize="off"></textarea>
             </div>
             <datalist id="catalog-heights"></datalist>
-            <p id="index-scope-hint" class="hint" hidden>Preview one or two consecutive blocks retained locally.</p>
+            <p id="index-scope-hint" class="hint" hidden>Test one or two consecutive blocks. If a body is missing locally, you can fetch it from Bitcoin peers for this test.</p>
             <div id="node-catalog">
               <p id="source-node" class="hint" hidden></p>
               <details id="available-blocks" class="disclosure"><summary id="catalog-summary">Available local blocks</summary><div id="block-list"></div></details>
@@ -177,7 +177,14 @@
       <p class="dialog-intro">For a block query, start with a source and add one instruction per line. Validate to inspect its output fields.</p>
       <h3>Index recipes</h3>
       <p>Open <strong>Index recipes</strong> to edit a built-in or saved recipe. <strong>Validate</strong> checks the instructions. <strong>Run test</strong> previews the selected blocks.</p>
-      <h3>Sources</h3>
+        <h3>State across blocks</h3>
+        <dl class="grammar">
+          <dt><code>state from &lt;height&gt;</code></dt><dd>Place immediately below <code>blocks</code>. State starts at zero at this height. Test a consecutive range beginning here. In Index, each block saves a checkpoint for the next block.</dd>
+          <dt><code>previous &lt;slot&gt; as &lt;column&gt;</code></dt><dd>Read the slot's value at the end of the preceding block.</dd>
+          <dt><code>accumulate &lt;field&gt; as &lt;slot&gt;</code></dt><dd>Add each row's unsigned value to the running total. The slot also names the output column. Use <code>1</code> in place of a field to count rows.</dd>
+          <dt><code>remember &lt;field&gt; as &lt;slot&gt;</code></dt><dd>Keep the last row's unsigned value for the next block. Each slot has one writer. When no rows reach a writer, its saved value carries forward.</dd>
+        </dl>
+        <h3>Sources</h3>
       <dl class="grammar">
         <dt><code>blocks</code></dt><dd>Read the blocks in the selected scope. The <code>raw</code> field holds each block’s serialized bytes.</dd>
         <dt><code>saved &lt;result-id&gt;</code></dt><dd>Read a saved result by its 64-character ID.</dd>

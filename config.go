@@ -61,9 +61,10 @@ type publicSettings struct {
 	OrdURL                string `json:"ord_url,omitempty"`
 	ArchiveDir            string `json:"archive_dir,omitempty"`
 	CacheBlocks           bool   `json:"cache_blocks"`
-	ShareCache            bool   `json:"share_cache"`        // advertise/serve public BOD cache objects
-	PrivacyMode           bool   `json:"privacy_mode"`       // newly fetched cache objects remain private
-	ServeData             bool   `json:"serve_data"`         // ordinary Bitcoin serving
+	ShareCache            bool   `json:"share_cache"`  // advertise/serve public BOD cache objects
+	PrivacyMode           bool   `json:"privacy_mode"` // newly fetched cache objects remain private
+	ServeData             bool   `json:"serve_data"`   // ordinary Bitcoin serving
+	BitcoinServingLocked  bool   `json:"bitcoin_serving_locked"`
 	ServeGatewayData      bool   `json:"serve_gateway_data"` // separate Gateway protocol serving
 	Onboarded             bool   `json:"onboarded"`
 	StorageCapMB          int64  `json:"storage_cap_mb"`
@@ -88,7 +89,7 @@ func (s appSettings) public() publicSettings {
 	s.OrdEnabled = s.OrdEnabled && releaseFeatureAvailable("inscriptions")
 	s.ServeGatewayData = s.ServeGatewayData && releaseFeatureAvailable("gateway-peerhood")
 	return publicSettings{LANDiscovery: s.LANDiscovery, CoreDisabled: s.CoreDisabled, CoreMountDisabled: s.CoreMountDisabled, PrepareMountedFiles: s.PrepareMountedFiles, NetworkDisabled: s.NetworkDisabled, HeadersPaused: s.HeadersPaused, BitcoinPeers: append([]string(nil), s.BitcoinPeers...), OrdEnabled: s.OrdEnabled, OrdURL: s.OrdURL, ArchiveDir: s.ArchiveDir,
-		CacheBlocks: s.CacheBlocks, ShareCache: s.ShareCache, PrivacyMode: s.PrivacyMode, ServeData: s.ServeData, ServeGatewayData: s.ServeGatewayData, Onboarded: s.Onboarded,
+		CacheBlocks: s.CacheBlocks, ShareCache: s.ShareCache, PrivacyMode: s.PrivacyMode, ServeData: s.ServeData && bitcoinServingAvailable, BitcoinServingLocked: !bitcoinServingAvailable, ServeGatewayData: s.ServeGatewayData, Onboarded: s.Onboarded,
 		StorageCapMB: s.StorageCapMB, BitcoinDataDir: s.BitcoinDataDir, BitcoinBlocksDir: s.BitcoinBlocksDir,
 		ManualPeer: s.ManualPeer, GatewayBootstrapPeers: append([]string(nil), s.GatewayBootstrapPeers...), AdvertiseAddr: s.AdvertiseAddr, RPCAuthMode: s.RPCAuthMode, RPCUser: s.RPCUser,
 		RPCPasswordSet: strings.TrimSpace(s.RPCPassword) != "", RPCPort: s.RPCPort, MaintainHeaderMirror: s.MaintainHeaderMirror, GraphIndex: s.GraphIndex, SatlineEnabled: s.SatlineEnabled, SatlineUsePeers: s.SatlineUsePeers, SatlineServePublished: s.SatlineServePublished,
@@ -96,7 +97,7 @@ func (s appSettings) public() publicSettings {
 }
 
 func defaultSettings() appSettings {
-	return appSettings{CacheBlocks: true, ShareCache: true, ServeData: true, OrdEnabled: true, SatlineEnabled: releaseFeatureAvailable("satline"), StorageCapMB: 1024, BitcoinDataDir: detectBitcoinDataDir(), RPCAuthMode: "auto"}
+	return appSettings{CacheBlocks: true, ShareCache: true, ServeData: bitcoinServingAvailable, OrdEnabled: true, SatlineEnabled: releaseFeatureAvailable("satline"), StorageCapMB: 1024, BitcoinDataDir: detectBitcoinDataDir(), RPCAuthMode: "auto"}
 }
 
 func (a *app) settingsPath() string { return filepath.Join(a.dataDir, "settings.json") }
@@ -116,6 +117,7 @@ func (a *app) loadSettings() appSettings {
 	if s.ShareCore && !s.ServeData && !servingChosen {
 		s.ServeData = true
 	}
+	s.ServeData = s.ServeData && bitcoinServingAvailable
 	// Onboarding is for genuinely new installs; upgrades retain their existing behaviour.
 	if hadSettings && !s.Onboarded {
 		// Keep an interrupted v0.5.1 setup resumable; older upgrades stay quiet.

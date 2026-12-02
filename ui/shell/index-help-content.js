@@ -7,8 +7,9 @@
   if (root) root.GatewayIndexHelpContent = api;
 })(typeof window === 'object' ? window : null, function () {
   const cards = {
-    'group:blocks': { title:'Blocks', paragraphs:['Headers identify the selected Bitcoin chain. Raw Blocks retains verified block bodies, including their transactions.', 'Expand the group to see each track’s saved coverage and controls.'] },
+    'group:blocks': { title:'Blocks', paragraphs:['Headers identify the selected Bitcoin chain. Raw Blocks retains verified bodies by hash. Block Height maps each selected height to its block hash.', 'Expand the group to see each track’s saved coverage and controls.'] },
     headers: { title:'Headers', paragraphs:['Headers identify each Bitcoin block and link it to the previous block. Gateway checks this chain when it verifies the body of a block.', 'Use Live to control independent header synchronization. Saved headers remain available when synchronization is paused.'] },
+    'block-height': { title:'Block Height', paragraphs:['Look up the block hash at a given height in the selected local header chain.', 'Coverage follows Headers automatically. A chain reorganization changes the hashes at the affected heights.'] },
     blocks: { title:'Raw Blocks', paragraphs:['Raw Blocks keeps complete verified Bitcoin block bodies so you can reopen their transactions locally.', 'Arm this track and press Play to retain blocks in the selected interval. Live follows new blocks. The saved-body coverage and backfill cursor are shown separately.'] }
   };
   const sources = {

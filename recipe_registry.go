@@ -298,6 +298,12 @@ func recipeRegistryRead(root, id, revision string) (recipeRegistryView, error) {
 	switch {
 	case semantic == "":
 		out.Note = "Historical recipe is preserved, but its original semantic fingerprint was not retained; compatibility is unknown."
+	case id == blockHeightIndex && compileErr != nil:
+		// This ID used to be available to custom recipes. Preserve access to
+		// the authenticated source for cloning under another ID.
+		program, err := compileRecipe(d)
+		out.Validated = err == nil && program.semanticHash() == semantic
+		out.Note = "Block Height is now a built-in track. The original revision is archived. Save a copy with another ID to run it."
 	case compileErr != nil:
 		out.Note = "Saved recipe is preserved, but the current interpreter does not validate it; compatibility is unknown."
 	case current.SemanticHash != semantic:

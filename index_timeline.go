@@ -170,8 +170,11 @@ func (a *app) indexTimelineWithBrowseSources(defs []indexDefinition, providers [
 			}
 		}
 		switch def.ID {
-		case "headers":
+		case "headers", blockHeightIndex:
 			track.Note = "Selected local header prefix. Header timestamps and sync state describe freshness; this is not full transaction validation."
+			if def.ID == blockHeightIndex {
+				track.Note = "Each height resolves to the hash of its selected local header. Coverage follows the header chain through reorganizations."
+			}
 			if out.TipKnown {
 				track.Coverage = []heightInterval{{From: 0, To: out.TipHeight}}
 			}
@@ -210,7 +213,7 @@ func (a *app) indexTimelineWithBrowseSources(defs []indexDefinition, providers [
 			recorded := timelineRecordedCoverage(instance.Coverage, instance.Gaps)
 			track.RecordedCoverage = append(track.RecordedCoverage, recorded...)
 			track.Sources = append(track.Sources, indexTimelineSource{ID: "gateway_committed_index", Kind: "committed_records", Ranges: recorded, Complete: true, Verification: instance.Verification, Note: "Committed decoded records; the checkpoint is anchored, explicit gaps are excluded, and history is rechecked on resume. This is not a raw-block inventory."})
-			if def.ID != "blocks" && def.ID != "headers" {
+			if def.ID != "blocks" && def.ID != "headers" && def.ID != blockHeightIndex {
 				track.Coverage = append(track.Coverage, recorded...)
 			}
 		}

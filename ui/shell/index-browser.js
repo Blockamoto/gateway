@@ -98,6 +98,10 @@ window.GatewayIndexBrowser=(()=>{
         return;
       }
       if(data.state==='not_run'){messageRow('This recipe has no checked result for this block and revision.',depth);return;}
+      if(node.kind==='block'&&data.checkpoint){
+        row('Saved state','','',depth);
+        for(const [name,value] of Object.entries(data.checkpoint.values))row(name,value,'uint',depth+1);
+      }
       if(node.kind==='block'&&data.state==='checked_empty')messageRow('This recipe checked the block and saved zero matching rows.',depth);
       fields(data.rows,depth,data.schema||block?.data?.schema);
       if(node.kind==='block'){

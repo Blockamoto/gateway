@@ -16,8 +16,8 @@ assert(executable,'Set GATEWAY_TEST_BROWSER to an installed Chromium executable'
 const hash='4'.repeat(64);
 const snapshot={
   definitions:[{id:'blocks',name:'Raw Blocks',buildable:true,dependencies:['headers'],start_height:0},
-    {id:'headers',name:'Headers',start_height:0},{id:'inscriptions',name:'Historical fixture',buildable:true}],
-  timeline:{tip_height:10,tracks:[{id:'headers',coverage:[{from:0,to:10}]},{id:'blocks',coverage:[{from:1,to:1}]}]},
+    {id:'headers',name:'Headers',start_height:0},{id:'block-height',name:'Block Height',buildable:false,dependencies:['headers'],start_height:0},{id:'inscriptions',name:'Historical fixture',buildable:true}],
+  timeline:{tip_height:10,tracks:[{id:'headers',coverage:[{from:0,to:10}]},{id:'block-height',coverage:[{from:0,to:10}]},{id:'blocks',coverage:[{from:1,to:1}]}]},
   run:{prepared:{consumers:[{index:'old-recipe',recipe:true,armed:true}]}},providers:[],instances:[],live:[],jobs:[]
 };
 const recipe={id:'fixture-field',title:'Saved script fields',recipe:'fixture',revision:'a'.repeat(64),semantic_hash:'b'.repeat(64),runnable:true,kind:'facts',coverage:[{start_height:1,end_height:2}]};
@@ -57,6 +57,11 @@ async function run(){
       }
       if(pathname==='/api/v1/appearance')return json({});
       if(['/api/v1/index/status','/api/v1/index/progress'].includes(pathname))return json(snapshot);
+      if(pathname==='/api/v1/index/lookup'){
+        assert.equal(url.searchParams.get('index'),'block-height');
+        assert.equal(url.searchParams.get('key'),'1');
+        return json({rows:[{height:1,block:hash}],chain_state:'selected_chain'});
+      }
       if(pathname==='/api/v1/index/recipe-tracks')return json({recipes:[recipe]});
       if(pathname==='/api/v1/index/browser/repair'){
         const payload=request.postDataJSON();
@@ -96,7 +101,7 @@ async function run(){
     await page.waitForFunction(()=>document.querySelector('#workspace-indexes-panel h1')?.textContent==='Indexes');
     for(const [selector,key] of [['.timeline-track[data-index]','index'],['[data-index-progress]','indexProgress']]){
       const ids=await page.locator(selector).evaluateAll((nodes,k)=>nodes.map(node=>node.dataset[k]).sort(),key);
-      assert.deepEqual(ids,['blocks','headers']);
+      assert.deepEqual(ids,['block-height','blocks','headers']);
     }
     assert.equal(await page.locator('#timeline-tracks-tab,#timeline-block-bitmap-tab').count(),0);
     await page.locator('#timeline-add-index').waitFor();
@@ -105,6 +110,11 @@ async function run(){
       await page.getByRole('dialog').filter({hasText:'Raw Blocks'}).waitFor();
       await page.keyboard.press('Escape');
     }
+    await page.locator('[data-index-inspect="block-height"]').click();
+    await page.getByLabel('Look up block height').fill('1');
+    await page.getByRole('button',{name:'Look up hash'}).click();
+    await page.getByText(hash,{exact:true}).first().waitFor();
+    assert.equal(await page.locator('#timeline-track-block-height [data-control=arm]').count(),0);
     assert.equal(writes.length,0);
     for(const control of ['arm','live']){
       const toggle=page.locator('#timeline-track-blocks [data-control='+control+']');

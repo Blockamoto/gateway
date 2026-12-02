@@ -7,7 +7,7 @@ import (
 
 // Built-in timeline features are independent of saved profiles and user settings.
 func releaseFeatureAvailable(id string) bool {
-	return id == "headers" || id == "blocks"
+	return id == "headers" || id == "blocks" || id == blockHeightIndex
 }
 
 func releaseIndexExecutionAvailable(id string) bool {
@@ -36,7 +36,7 @@ func releaseAvailability() map[string]bool {
 }
 
 func releaseLockReason(id string) string {
-	return fmt.Sprintf("%s is unavailable in the Headers and Raw Blocks baseline.", id)
+	return fmt.Sprintf("%s is unavailable in the Headers, Raw Blocks and Block Height baseline.", id)
 }
 
 func requireReleaseFeature(id string) error {

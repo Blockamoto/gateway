@@ -98,6 +98,20 @@ func (a *app) recipePreviewBlock(ctx context.Context, input recipePreviewInput, 
 		return blockView{Height: input.Height, Hash: input.Hash, verifiedHeader: header}, input, nil
 	}
 	if input.Kind == "local" {
+		target := blockTarget{Height: input.Height, HashDisplay: input.Hash, ExpectedHeader: header}
+		receipt, err := rawSegmentReceiptAt(ctx, a.dataDir, target)
+		if err != nil {
+			return blockView{}, input, err
+		}
+		if receipt != nil {
+			if receipt.Bytes > recipePreviewBlockBytes {
+				return blockView{}, input, fmt.Errorf("retained body exceeds preview size limit")
+			}
+			_, block, err := readRawSegment(a.dataDir, target, receipt)
+			input.Source = "local_retained_body"
+			input.Label = fmt.Sprintf("Retained Raw Blocks body at selected height %d", input.Height)
+			return block, input, err
+		}
 		paths := []string{filepath.Join(a.dataDir, "indexes", "sources", input.Hash+".block"), filepath.Join(a.dataDir, "blocks", "raw", fmt.Sprintf("%d-%s.block", input.Height, input.Hash)), filepath.Join(a.dataDir, "archive", "blocks", input.Hash+".block")}
 		for _, path := range paths {
 			if err = ctx.Err(); err != nil {
@@ -121,7 +135,7 @@ func (a *app) recipePreviewBlock(ctx context.Context, input recipePreviewInput, 
 			raw = nil
 		}
 		if raw == nil {
-			return blockView{}, input, fmt.Errorf("no supported retained local block body at height %d; header possession is not body possession, and preview does not download", input.Height)
+			return blockView{}, input, fmt.Errorf("%w at height %d; header possession is not body possession, and preview does not download", errRecipePreviewMissingBody, input.Height)
 		}
 		input.Source = "local_retained_body"
 		input.Label = fmt.Sprintf("Retained local body at selected height %d", input.Height)

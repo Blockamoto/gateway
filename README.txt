@@ -22,7 +22,7 @@ The schema, explorer, bounded Blocks jobs, source retention, peer controls and o
 
 ## Connections and privacy
 
-Ordinary Bitcoin serving is separate from Gateway-to-Gateway sharing. Bitcoin serving is enabled for new profiles; advertised coverage depends on the actual ready provider. Gateway sharing remains locked. Private cached objects are not made public by turning Private cache off later.
+Ordinary Bitcoin serving is separate from Gateway-to-Gateway sharing. Bitcoin serving is disabled in this preview pending separate validation. Outbound Bitcoin peers can still supply headers and blocks. Gateway sharing remains locked. Private cached objects are not made public by turning Private cache off later.
 
 The Peers page uses aliases until you reveal an address. Aliases are a display convenience: direct peers can still see your IP address and requests. Browser search providers can receive bare `.bitcoin` text before the companion redirects it. See [Privacy](docs/PRIVACY.md).
 

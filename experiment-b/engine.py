@@ -19,6 +19,7 @@ MAX_ROWS = 100_000
 BLOCK = {"block_hash": "hash256?", "offset": "uint", "length": "uint", "raw": "bytes"}
 ID = re.compile(r"[a-f0-9]{64}")
 FIELD = re.compile(r"[a-z][a-z0-9_]{0,47}")
+MAX_STATE_UINT = 2**64 - 1
 BYTE_TRANSFORMS = {"slice":"bytes", "uintle":"uint", "hash256":"hash256",
                    "compactsize":"uint", "utf8":"text", "cbor":"cbor"}
 VIEWS = {"inputs": "input_rows", "outputs": "output_rows", "witnesses": "witness_rows"}
@@ -103,6 +104,19 @@ def literal(value, typ):
 
 def step_schema(kind, fields, words):
     op, *args = words
+    if op == "state":
+        return kind, fields  # state_definition checks the declaration and its position.
+    if op in ("previous", "remember", "accumulate"):
+        if len(args) != 3 or args[1] != "as" or not FIELD.fullmatch(args[2]):
+            raise ValueError(f"Use {op} <source> as <name>")
+        source, name = args[0], args[2]
+        if op != "previous" and fields.get(source) != "uint" and not (op == "accumulate" and source == "1"):
+            raise ValueError(f"{op} requires an unsigned integer field")
+        if op == "remember":
+            return kind, fields
+        if name in fields or name in NATIVE_FIELDS[kind]:
+            raise ValueError(f"Choose a new result column: {name}")
+        return kind, {**fields, name:"uint"}
     if op in ("headers","transactions") and not args and kind == "blocks" and "raw" in fields:
         return op, dict(bitcoin.SCHEMAS["headers"] if op == "headers" else TX)
     if op in VIEWS and not args and fields.get(VIEWS[op]) == f"list<{op}>":
@@ -139,6 +153,28 @@ def step_schema(kind, fields, words):
                 raise ValueError("compactsize needs a non-negative byte offset")
             return kind, {**fields, args[-1]: BYTE_TRANSFORMS[op]}
     raise ValueError(f"Invalid instruction for {kind}: {' '.join(words)}")
+
+
+def state_definition(lines):
+    uses = [line for line in lines if line[0] in ("state", "previous", "remember", "accumulate")]
+    if not uses:
+        return None
+    if (lines[0] != ["blocks"] or len(lines) < 2 or lines[1][:2] != ["state", "from"]
+            or len(lines[1]) != 3 or not re.fullmatch(r"0|[1-9][0-9]{0,9}", lines[1][2])
+            or int(lines[1][2]) > 2_147_483_647 or any(line[0] == "state" for line in lines[2:])):
+        raise ValueError("Place state from <first block height> immediately after blocks")
+    slots = []
+    for line in uses:
+        if line[0] in ("remember", "accumulate"):
+            if len(line) != 4 or line[2] != "as" or not FIELD.fullmatch(line[3]) or line[3] in slots:
+                raise ValueError("Each state slot needs one named remember or accumulate writer")
+            slots.append(line[3])
+    if not 1 <= len(slots) <= 16:
+        raise ValueError("Declare 1–16 state slots with remember or accumulate")
+    for line in uses:
+        if line[0] == "previous" and (len(line) != 4 or line[1] not in slots):
+            raise ValueError("previous requires a slot written by this recipe")
+    return {"origin":int(lines[1][2]), "slots":slots}
 
 
 @dataclass
@@ -232,6 +268,7 @@ class Engine:
 
     def plan(self, recipe, source):
         lines = instructions(recipe)
+        state_definition(lines)
         parent = None
         if lines[0] == ["blocks"]:
             scope(source)
@@ -252,13 +289,28 @@ class Engine:
             schemas.append(schema)
         return lines, parent, kind, schemas
 
-    def run(self, recipe, source, *, track_positions=False, verified_block=None):
+    def run(self, recipe, source, *, track_positions=False, verified_block=None, prior_state=None):
         lines, parent, kind, schemas = self.plan(recipe,source)
         metrics = {"blocks_decoded":0, "saved_rows_read":0, "header_reads":0}
-        slice_budget = 8_000_000
-        utf8_budget = 8_000_000
-        cbor_budget = CBORBudget()
+        budgets = {"slice":8_000_000, "utf8":8_000_000, "cbor":CBORBudget(),
+                   "stage_rows":[0]*len(lines), "match_bytes":[0]*len(lines)}
         receipts = []
+        definition = state_definition(lines)
+        state = None
+        if definition:
+            mode, heights = scope(source)
+            if mode == "paste" or heights[-1]-heights[0]+1 != len(heights):
+                raise ValueError("State needs consecutive selected block heights")
+            if prior_state is None:
+                if heights[0] != definition["origin"]:
+                    raise ValueError(f"Start this stateful test at its declared height {definition['origin']}")
+                state = dict.fromkeys(definition["slots"], 0)
+            else:
+                if (not isinstance(prior_state, dict) or set(prior_state) != set(definition["slots"]) or len(heights) != 1
+                        or heights[0] <= definition["origin"] or any(
+                            type(v) is not int or not 0 <= v <= MAX_STATE_UINT for v in prior_state.values())):
+                    raise ValueError("Invalid previous state for this block and recipe")
+                state = prior_state.copy()
         if parent is None:
             checks = []
             mode, selection = scope(source)
@@ -282,10 +334,57 @@ class Engine:
             receipts = list(parent.get("source_receipts", []))
             rows, anchors = parent["rows"], parent["anchors"]
             metrics["saved_rows_read"] = len(rows)
+        if definition:
+            output = []
+            for i, (row, anchor) in enumerate(zip(rows, anchors)):
+                if i and bitcoin.header_row(bytes.fromhex(row["raw"][:160]))["previous_hash"] != anchors[i-1]["block_hash"]:
+                    raise ValueError("Selected stateful test blocks have different ancestry")
+                output.extend(self._pipeline(lines, schemas, [row], [anchor], checks, metrics, budgets,
+                                             track_positions, verified_block, state))
+            rows = output
+        else:
+            rows = self._pipeline(lines, schemas, rows, anchors, checks, metrics, budgets,
+                                  track_positions, verified_block, None)
+        positions = None
+        if track_positions:
+            positions = [row["_position"] for row in rows]
+            rows = [{field:row[field] for field in schemas[-1]} for row in rows]
+        payload = {"version":VERSION,"instructions":lines,"kind":kind,"schema":list(schemas[-1].items()),
+                   "definitions":DEFINITIONS,"anchors":anchors,"checks":checks,"rows":rows}
+        if state is not None:
+            payload["state"] = state
+        if receipts:
+            payload["source_receipts"] = receipts
+        if self.provider is not sources:
+            for anchor in anchors:
+                self.provider.check_anchor(anchor)
+        data = encoded(payload)
+        return Result(payload,metrics,digest(data),positions)
+
+    def _pipeline(self, lines, schemas, rows, anchors, checks, metrics, budgets, track_positions, verified_block, state):
+        previous = state.copy() if state is not None else None
         if track_positions:
             rows = [dict(row, _position={}) for row in rows]
         for n, (op,*args) in enumerate(lines[1:]):
-            if op == "transactions":
+            if op == "state":
+                continue
+            elif op == "previous":
+                rows = [{**row, args[2]:previous[args[0]]} for row in rows]
+            elif op == "remember":
+                if rows:
+                    state[args[2]] = rows[-1][args[0]]
+            elif op == "accumulate":
+                source, slot = args[0], args[2]
+                total = previous[slot]
+                accumulated = []
+                for row in rows:
+                    total += 1 if source == "1" else row[source]
+                    if total > MAX_STATE_UINT:
+                        raise ValueError(f"Line {n+2}: unsigned 64-bit state overflow for {slot}")
+                    accumulated.append({**row,slot:total})
+                state[slot] = total
+                rows = accumulated
+            elif op == "transactions":
                 parsed = []
                 mainnet_heights = {a["block_hash"]: a["height"] for a in anchors
                                    if a["network"] == "mainnet" and a["kind"] in ("retained", "gateway")}
@@ -311,12 +410,11 @@ class Engine:
             elif op == "match":
                 pattern = compile_pattern(args)
                 hits = []
-                total_bytes = 0
                 for row in rows:
                     script = bytes.fromhex(row["data"])
                     for start,end in matches(script,pattern):
-                        total_bytes += end-start
-                        if total_bytes > 4_000_000:
+                        budgets["match_bytes"][n] += end-start
+                        if budgets["match_bytes"][n] > 4_000_000:
                             raise ValueError("Matched bytes exceed output budget")
                         hit = {k: row[k] for k in MATCH if k not in ("offset","length","span")}
                         hits.append({**hit,"offset":row["data_offset"]+start,"length":end-start,
@@ -361,8 +459,8 @@ class Engine:
                         off, length = map(int,args[1:3])
                         if off+length > len(raw):
                             raise ValueError("slice exceeds field bounds")
-                        slice_budget -= length
-                        if slice_budget < 0:
+                        budgets["slice"] -= length
+                        if budgets["slice"] < 0:
                             raise ValueError("Sliced fields exceed the byte budget for this run")
                         value = raw[off:off+length].hex()
                     elif op == "compactsize":
@@ -375,12 +473,12 @@ class Engine:
                         value = int.from_bytes(raw, "little")
                     elif op == "cbor":
                         try:
-                            value = decode_cbor(raw, budget=cbor_budget)
+                            value = decode_cbor(raw, budget=budgets["cbor"])
                         except CBORDecodeError as exc:
                             raise ValueError(f"Line {n+2}, row {row_index+1}, field {args[0]}: {exc}") from exc
                     elif op == "utf8":
-                        utf8_budget -= len(raw)
-                        if utf8_budget < 0:
+                        budgets["utf8"] -= len(raw)
+                        if budgets["utf8"] < 0:
                             raise ValueError("UTF-8 fields exceed the byte budget for this run")
                         try:
                             value = raw.decode("utf-8", errors="strict")
@@ -391,18 +489,7 @@ class Engine:
                         value = bitcoin.display_hash(bitcoin.hash256(raw))
                     transformed.append({**row,args[-1]:value})
                 rows = transformed
-            if len(rows) > MAX_ROWS:
+            budgets["stage_rows"][n] += len(rows)
+            if budgets["stage_rows"][n] > MAX_ROWS:
                 raise ValueError("Output exceeds bounded row budget")
-        positions = None
-        if track_positions:
-            positions = [row["_position"] for row in rows]
-            rows = [{field:row[field] for field in schemas[-1]} for row in rows]
-        payload = {"version":VERSION,"instructions":lines,"kind":kind,"schema":list(schemas[-1].items()),
-                   "definitions":DEFINITIONS,"anchors":anchors,"checks":checks,"rows":rows}
-        if receipts:
-            payload["source_receipts"] = receipts
-        if self.provider is not sources:
-            for anchor in anchors:
-                self.provider.check_anchor(anchor)
-        data = encoded(payload)
-        return Result(payload,metrics,digest(data),positions)
+        return rows

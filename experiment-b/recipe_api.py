@@ -67,7 +67,8 @@ class RecipeAPI:
             if url.path == "/api/tutorials":
                 tutorials = []
                 for filename, group in (("core.json","Foundations and indexes"),
-                                        ("advanced.json","Sats and protocol indexes")):
+                                        ("advanced.json","Sats and protocol indexes"),
+                                        ("stateful.json","Stateful indexes")):
                     entries = json.loads((HERE/"tutorials"/filename).read_text(encoding="utf-8"))
                     tutorials.extend({**entry, "group":group} for entry in entries)
                 return respond(200,{"tutorials":tutorials})

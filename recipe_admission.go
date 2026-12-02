@@ -79,9 +79,10 @@ func recipeAdmissionBuildIdentity(resolved resolvedSavedRecipe, req indexRunRequ
 	var p recipeAdmissionPlan
 	sparse := (resolved.Source == bTrackSource || recipeSparseSource(resolved.Source)) && resolved.History == "sparse"
 	ordered := recipePrefixSource(resolved.Source) && resolved.History == "ordered"
+	statefulTrack := resolved.Source == bTrackSource && resolved.History == "ordered"
 	projection := resolved.Source == recipeUTXOProjectionSource && resolved.History == "projection" && resolved.Origin == 0
 	sourceEvidence := recipeBitcoinEventSource(resolved.Source) && resolved.History == "sparse"
-	if resolved.ID == "" || !recipeStoreHashValid(resolved.Revision) || !recipeStoreHashValid(resolved.SemanticHash) || (!sparse && !ordered && !projection) || resolved.Origin < 0 {
+	if resolved.ID == "" || !recipeStoreHashValid(resolved.Revision) || !recipeStoreHashValid(resolved.SemanticHash) || (!sparse && !ordered && !projection && !statefulTrack) || resolved.Origin < 0 {
 		return p, fmt.Errorf("unsupported recipe admission identity or capability")
 	}
 	req, err := recipeAdmissionCloneRequest(req)

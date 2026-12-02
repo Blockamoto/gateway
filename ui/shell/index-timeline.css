@@ -24,7 +24,7 @@
 .timeline-stat{display:flex;flex-direction:column;gap:5px}.timeline-stat span{font-size:11px;color:var(--muted)}.timeline-stat strong{font-size:16px;font-weight:550;font-variant-numeric:tabular-nums}
 .timeline-inspector-controls{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;align-items:center}
 .timeline-switches,.timeline-selection-actions{display:flex;gap:22px;align-items:center;flex-wrap:wrap}.timeline-selection-actions{gap:8px}
-.timeline-selection-actions button{font-size:12px;min-height:36px;padding:8px 12px;border-radius:7px}
+.timeline-selection-actions output{overflow-wrap:anywhere;min-width:0}.timeline-selection-actions button{font-size:12px;min-height:36px;padding:8px 12px;border-radius:7px}
 .timeline-note{font-size:12px;color:var(--muted);line-height:1.65;margin:14px 0 0;max-width:950px}
 .timeline-details{margin-top:20px;padding-top:16px;border-top:1px solid var(--line)}.timeline-details>summary{font-size:12px;letter-spacing:.1px;color:var(--text);width:max-content;max-width:100%}.timeline-details[open]>summary{margin-bottom:20px}
 .timeline-details .selected-index-label{display:none!important}.timeline-details .panel{box-shadow:none;border-radius:10px;padding:20px;background:var(--bg)}.timeline-details .workspace-tabs{margin-bottom:16px}.timeline-details .index-meta{font-size:12px!important}

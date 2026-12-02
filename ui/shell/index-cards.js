@@ -77,7 +77,7 @@ window.GatewayIndexCards = (() => {
       const entry = {article, title, state, summary, meta, detail, help, on:on.input, onText:on.text, live:live.input, open, error, progress, progressText, expansion};
       on.input.addEventListener('change', () => change(definition, 'on', on.input.checked));
       live.input.addEventListener('change', () => change(definition, 'live', live.input.checked));
-      ((!definition.locked && (definition.buildable || definition.id === 'headers')) ? primary : other).append(article);
+      ((!definition.locked && (definition.buildable || definition.id === 'headers' || definition.id === 'block-height')) ? primary : other).append(article);
       entries.set(definition.id, entry);
       return entry;
     }

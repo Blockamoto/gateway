@@ -267,6 +267,7 @@ func (a *app) handleSettings(w http.ResponseWriter, r *http.Request) {
 	if !releaseFeatureAvailable("gateway-peerhood") {
 		s.ServeGatewayData = old.ServeGatewayData
 	}
+	s.ServeData = s.ServeData && bitcoinServingAvailable
 	s.SatlineUsePeers = old.SatlineUsePeers
 	s.SatlineServePublished = old.SatlineServePublished
 	s.BitcoinDataDir = strings.TrimSpace(s.BitcoinDataDir)

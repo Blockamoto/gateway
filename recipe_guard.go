@@ -157,7 +157,11 @@ func (a *app) recipeLocalPublicationGuard(ctx context.Context, b recipeRunBindin
 			if !e.canRun() || e.SemanticHash != b.Fingerprint {
 				return fmt.Errorf("Workbench revision mismatch")
 			}
-			if err = recipeCheckRunBinding(a.indexRunState.Run, b, height, 0); err != nil {
+			var origin int64
+			if e.State != nil {
+				origin = e.State.Origin
+			}
+			if err = recipeCheckRunBinding(a.indexRunState.Run, b, height, origin); err != nil {
 				return err
 			}
 			if err = a.recipeLocalMarksLocked(a.indexRunState.Run.Request); err != nil {

@@ -139,6 +139,8 @@ func buildIndexProviderViews(s appSettings, core coreStatus, local indexProvider
 	}
 	add("headers", "gateway_headers", "selected_chain_prefix", "header_anchored", local.Headers != nil, s.ServeData && local.Headers != nil, headerRanges, headerRanges, local.Headers,
 		"Selected proof-of-work header chain. Headers locate blocks; they do not establish block possession or full script validation.")
+	add(blockHeightIndex, "gateway_headers", "selected_chain_prefix", "selected_chain", local.Headers != nil, false, headerRanges, nil, local.Headers,
+		"Maps selected-chain heights to block hashes from local verified headers.")
 	add("blocks", "gateway_cache", "sparse", "rechecked_on_read", len(local.Blocks) > 0, s.ServeData && len(local.PublicBlocks) > 0, local.Blocks, local.PublicBlocks, nil,
 		"Present raw cache files anchored to local headers; block bytes are verified on read. Private blocks remain local and sharing requires ShareCache.")
 	add("blocks", "core_mount", "recorded_ranges", "rechecked_on_read", len(local.Mounted) > 0, s.ServeData && len(local.Mounted) > 0, local.Mounted, local.Mounted, nil,

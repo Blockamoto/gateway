@@ -15,7 +15,7 @@ func Test074IndexReleaseAvailability(t *testing.T) {
 	for _, d := range indexDefinitions() {
 		// Only the current canonical Bitmap generation can execute. Previous
 		// generations and every Chain keep their saved identities inspectable.
-		available := d.ID == "headers" || d.ID == "blocks" || d.ID == "inscriptions" || d.ID == "tx-locator" || d.ID == "txo-spender" || d.ID == "utxo-state" || d.ID == "address-state" || d.ID == "address-history" || d.ID == "sat-state" || d.ID == bitmapCanonicalDistrictID || d.ID == bitmapCanonicalParcelID || d.ID == bitmapReplayParcelID
+		available := d.ID == blockHeightIndex || d.ID == "headers" || d.ID == "blocks" || d.ID == "inscriptions" || d.ID == "tx-locator" || d.ID == "txo-spender" || d.ID == "utxo-state" || d.ID == "address-state" || d.ID == "address-history" || d.ID == "sat-state" || d.ID == bitmapCanonicalDistrictID || d.ID == bitmapCanonicalParcelID || d.ID == bitmapReplayParcelID
 		if d.Locked == available || releaseFeatureAvailable(d.ID) != available {
 			t.Fatalf("wrong release availability: %+v", d)
 		}

@@ -749,7 +749,11 @@ func (a *app) planIndexRunResolved(ctx context.Context, req indexRunRequest, res
 				q.From = *req.In
 			}
 			q.State, q.AdmissionState = "ready", "admitted"
-			if recipePrefixSource(resolved.Source) && resolved.History == "ordered" {
+			if resolved.Source == bTrackSource && resolved.History == "ordered" {
+				if e = a.planBTrackState(ctx, resolved, &q); e != nil {
+					return p, e
+				}
+			} else if recipePrefixSource(resolved.Source) && resolved.History == "ordered" {
 				if e = a.planOrderedRecipeState(ctx, resolved, c, &q); e != nil {
 					return p, e
 				}

@@ -1,5 +1,15 @@
 # Indexing and positional inscriptions
 
+The current workspace shows three built-in block tracks.
+
+- **Headers** maintains the verified selected proof-of-work header chain.
+- **Raw Blocks** retains the complete verified serialized body by block hash, including witness data. Its Arm and Live controls govern retention. Explorer can resolve positions within a known block using these same bytes.
+- **Block Height** maps a height to the hash of the selected local header. Its inspector accepts a height even when the body is unavailable. A reorganization updates the affected heights as soon as the selected headers change. The track needs no separate build.
+
+Custom recipes previously saved as `block-height` retain their original definitions and output. Open the archived definition and save a copy with a new ID to run it.
+
+The Block Height recipe can also be opened and tested in the Workbench. The local API exposes an exact lookup at `GET /api/v1/index/lookup?index=block-height&key=1` and a recent page at `GET /api/v1/index/query?index=block-height&limit=10`.
+
 The 0.7.9 development preview adds bounded parent relationship inspection,
 Bitmap address badges backed by selected saved evidence, and a fresh Parcel
 track. Child lists reflect locally observed declarations, not complete global

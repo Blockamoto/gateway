@@ -153,6 +153,7 @@ func matchingIndexDefinitions(include func(string) bool) []indexDefinition {
 	defs := []indexDefinition{
 		{ID: "headers", Name: "Bitcoin headers", Theory: "Validated selected-chain headers; not full transaction consensus.", ArbitraryStart: false},
 		{ID: "blocks", Name: "Bitcoin blocks", Buildable: true, Dependencies: []string{"headers"}, Theory: "Sparse verified blocks from interchangeable providers.", ArbitraryStart: true},
+		{ID: blockHeightIndex, Name: "Block Height", Dependencies: []string{"headers"}, Theory: "Maps each selected-chain height to its block hash using the verified header at that position.", ArbitraryStart: true},
 		{ID: "tx-locator", Name: "Transaction locator", Buildable: true, Dependencies: []string{"blocks"}, Theory: "Transaction ID to block location. Verify membership against the block.", ArbitraryStart: true},
 		{ID: "txo-spender", Name: "TXO spender", Buildable: true, Dependencies: []string{"blocks"}, Theory: "Outpoint to spender; absent knowledge is not proof of unspent.", ArbitraryStart: true},
 		{ID: "utxo-state", Name: "UTXO set", Buildable: true, Dependencies: []string{"blocks"}, Theory: "One complete live unspent-output state at an explicit processed chain tip; consensus validation is a later stage.", Rules: []string{"Process every block from genesis in Bitcoin transaction order; isolated ranges cannot establish a complete UTXO set.", "Retain the exact amount and scriptPubKey of every live output with its creation position and block identity.", "Commit live state, native-outpoint translation and self-contained undo together.", "Keep 288 reversible block transitions locally; raw block retention remains an independent policy.", "Reconcile disconnected blocks to the common ancestor; deeper reorgs require an explicit rebuild.", "Header-anchored processing does not assert complete consensus or script validation."}},
@@ -207,29 +208,21 @@ func matchingIndexDefinitions(include func(string) bool) []indexDefinition {
 			Definition        indexDefinition
 			Parser, Reference string
 		}{semanticDefinition, inscriptionParserProfile, inscriptionReferenceCommit})
-		if d.ID == "headers" || d.ID == "blocks" {
-			d.Name = "Headers"
-			if d.ID == "blocks" {
-				d.Name = "Raw Blocks"
-			}
-			sources := []string{recipeHeaderSource}
-			if d.ID == "blocks" {
-				sources = []string{recipeBlockSource, recipeBlockBodySource}
-			}
-			for _, source := range sources {
-				if p, _, err := builtinSourceRetentionRecipe(source); err == nil {
-					raw := append(json.RawMessage(nil), builtinSourceRetentionBytes(source)...)
-					if d.ExecutableRecipe == nil {
-						d.ExecutableRecipe, d.ExecutableRecipeHash = raw, p.semanticHash()
-					}
-					name := "Selected header retention"
-					if source == recipeBlockSource {
-						name = "Located verified Raw blocks"
-					} else if source == recipeBlockBodySource {
-						name = "Verified Raw bodies by hash"
-					}
-					d.ExecutableRecipeVariants = append(d.ExecutableRecipeVariants, indexExecutableRecipe{Name: name, Definition: raw, SemanticHash: p.semanticHash()})
-				}
+		// Keep native checkpoint identities above stable across display changes.
+		var contract string
+		switch d.ID {
+		case "headers":
+			d.Name, contract = "Headers", recipeHeaderSource
+		case "blocks":
+			d.Name, contract = "Raw Blocks", recipeBlockBodySource
+			d.Theory = "Retains complete verified block bodies by block hash, including transaction and witness bytes."
+		case blockHeightIndex:
+			contract = blockHeightIndex
+		}
+		if contract != "" {
+			if p, _, err := builtinSourceRetentionRecipe(contract); err == nil {
+				d.ExecutableRecipe = append(json.RawMessage(nil), builtinSourceRetentionBytes(contract)...)
+				d.ExecutableRecipeHash = p.semanticHash()
 			}
 		}
 		if d.ID == "inscriptions" {

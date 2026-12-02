@@ -658,6 +658,9 @@ func (a *app) indexQuery(id string, limit int) (any, error) {
 	if limit <= 0 || limit > 1000 {
 		limit = 100
 	}
+	if id == blockHeightIndex {
+		return a.queryBlockHeights(context.Background(), nil, limit)
+	}
 	if id == "utxo-state" {
 		return a.queryUTXOIndex(context.Background(), limit)
 	}
@@ -789,6 +792,13 @@ type indexLookupResult struct {
 func (a *app) indexLookup(id, key string) (any, error) {
 	if err := requireReleaseFeature(id); err != nil {
 		return nil, err
+	}
+	if id == blockHeightIndex {
+		height, err := strconv.ParseInt(key, 10, 64)
+		if err != nil || height < 0 || strconv.FormatInt(height, 10) != key {
+			return nil, fmt.Errorf("height must be canonical unsigned decimal")
+		}
+		return a.queryBlockHeights(context.Background(), &height, 1)
 	}
 	if id == "txo-spender" {
 		return a.lookupIndexSpender(context.Background(), key)

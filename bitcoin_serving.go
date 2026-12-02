@@ -8,10 +8,13 @@ import (
 	"strconv"
 )
 
+const bitcoinServingAvailable = false
+
 // bitcoinP2PServingView describes the deliberately narrow ordinary-Bitcoin
 // service exposed on the same listener as Gateway On Demand. It is not a claim
 // that Gateway Client is a full validating Bitcoin node.
 type bitcoinP2PServingView struct {
+	Locked               bool     `json:"locked"`
 	Enabled              bool     `json:"enabled"`
 	Requested            bool     `json:"requested"`
 	ListenPort           int      `json:"listen_port"`
@@ -79,6 +82,7 @@ func (s *overlayServer) bitcoinServingStatus() bitcoinP2PServingView {
 		services = append(services, "NODE_WITNESS")
 	}
 	return bitcoinP2PServingView{
+		Locked:               !bitcoinServingAvailable,
 		Enabled:              allowed && s.tcp != nil,
 		Requested:            allowed,
 		ListenPort:           port,

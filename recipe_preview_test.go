@@ -177,7 +177,7 @@ func TestRecipePreviewContractsAndLocalHeaderOnly(t *testing.T) {
 	if after := recipePreviewFiles(t, a.dataDir); !reflect.DeepEqual(before, after) {
 		t.Fatal("header-only preview changed profile")
 	}
-	for _, raw := range [][]byte{builtinRawBlockJSON, builtinRawBodyJSON} {
+	for _, raw := range [][]byte{builtinRawBlockJSON, builtinBlockHeightJSON} {
 		out = a.recipePreview(context.Background(), recipePreviewTestRequest(string(raw)))
 		if out.Status != "ok" || len(out.Rows) != 1 {
 			t.Fatal(out)
@@ -488,7 +488,13 @@ func TestRecipePreviewLimitsCancellationInvalidAndHTTP(t *testing.T) {
 	}
 	req = recipePreviewTestRequest(string(recipeHelpTransactions))
 	raw, _ := json.Marshal(req)
-	h := indexInterfaceHandler(a)
+	public := indexInterfaceHandler(a)
+	if res := indexInterfaceCall(public, "GET", "/api/v1/index/recipes/preview", ""); res.Code != http.StatusNotFound {
+		t.Fatal("legacy standalone recipe preview route must remain unavailable", res.Code)
+	}
+	h := http.NewServeMux()
+	h.Handle("/api/v1/index/recipes/help-reference", public)
+	h.HandleFunc("/api/v1/index/recipes/preview", a.handleRecipePreview)
 	for _, path := range []string{"/api/v1/index/recipes/help-reference", "/api/v1/index/recipes/preview"} {
 		response := indexInterfaceCall(h, "GET", path, "")
 		if response.Code != 200 {

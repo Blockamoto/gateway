@@ -55,7 +55,7 @@ window.GatewayIndexTransport = (() => {
   const owner = id=>id;
   const processingAvailable=definition=>!!definition?.buildable&&!definition.locked;
   const safeReason=value=>value;
-  const baseTrack=id=>id==='headers'||id==='blocks';
+  const baseTrack=id=>id==='headers'||id==='blocks'||id==='block-height';
   function visibleSnapshot(value={}) {
     const id=row=>row?.index||row?.definition||row?.id;
     const rows=list=>(list||[]).filter(row=>baseTrack(id(row))&&!row.recipe);

@@ -18,32 +18,28 @@ import (
 	"time"
 )
 
-func Test068ServingDefaultsAndIndependentGatewayLock(t *testing.T) {
+func TestBitcoinServingReleaseLock(t *testing.T) {
 	s := defaultSettings()
-	if !s.ServeData || s.ServeGatewayData || !bitcoinListenerEnabled(s) {
-		t.Fatal("fresh installs must enable ordinary Bitcoin serving only")
-	}
-	s.ServeData, s.ServeGatewayData, s.SatlineEnabled, s.SatlineServePublished = false, true, true, true
-	if bitcoinListenerEnabled(s) || s.public().ServeGatewayData {
-		t.Fatal("saved Gateway sharing preference bypasses the release lock")
+	if s.ServeData || s.ServeGatewayData || bitcoinListenerEnabled(s) || s.NetworkDisabled || !s.public().BitcoinServingLocked {
+		t.Fatal("fresh profiles should allow outbound networking and lock Bitcoin serving")
 	}
 	a := independentTestApp(t)
 	a.gatewayListen = "127.0.0.1:0"
+	s.ServeData, s.ServeGatewayData, s.SatlineEnabled, s.SatlineServePublished = true, true, true, true
 	body, _ := json.Marshal(s)
 	w := httptest.NewRecorder()
 	a.handleSettings(w, httptest.NewRequest("POST", "/api/v1/settings", bytes.NewReader(body)))
-	if w.Code != http.StatusOK || a.settings.ServeGatewayData || a.source.running() {
-		t.Fatalf("crafted Gateway setting activated sharing: %d %s", w.Code, w.Body.String())
+	if w.Code != http.StatusOK || a.settings.ServeData || a.settings.ServeGatewayData || a.settings.NetworkDisabled || a.source.running() {
+		t.Fatalf("settings changed locked serving or disabled outbound: %d %s", w.Code, w.Body.String())
+	}
+	status := a.source.bitcoinServingStatus()
+	if !status.Locked || status.Enabled || status.Requested || status.ListenPort != 0 || status.NODE_WITNESS {
+		t.Fatalf("locked Bitcoin serving advertised a listener or services: %+v", status)
 	}
 	w = httptest.NewRecorder()
 	a.handleRuntimeToggleServing(w, httptest.NewRequest("POST", "/api/v1/runtime/toggle-serving", nil))
-	if w.Code != http.StatusOK || !a.settings.ServeData || !a.source.running() || a.settings.ServeGatewayData {
-		t.Fatalf("tray toggle must enable only Bitcoin serving: %d %s", w.Code, w.Body.String())
-	}
-	w = httptest.NewRecorder()
-	a.handleRuntimeToggleServing(w, httptest.NewRequest("POST", "/api/v1/runtime/toggle-serving", nil))
-	if w.Code != http.StatusOK || a.settings.ServeData || a.source.running() {
-		t.Fatal("tray toggle did not stop Bitcoin listener")
+	if w.Code != http.StatusForbidden || a.settings.ServeData || a.source.running() {
+		t.Fatal("runtime toggle bypassed the release lock")
 	}
 }
 

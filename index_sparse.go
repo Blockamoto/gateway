@@ -307,6 +307,9 @@ func (a *app) indexQueryBlock(ctx context.Context, id string, height int64, limi
 	if err := requireReleaseFeature(id); err != nil {
 		return nil, err
 	}
+	if id == blockHeightIndex {
+		return a.queryBlockHeights(ctx, &height, limit)
+	}
 	if id != "inscriptions" || height < 0 || limit < 1 || limit > 1000 {
 		return nil, fmt.Errorf("invalid inscription block query")
 	}

@@ -435,7 +435,7 @@ func (a *app) openRunConsumer(ctx context.Context, r *indexRunRecord, p indexRun
 			return v, err
 		}
 		if resolved.Source == bTrackSource {
-			v.recipe, err = a.openBTrackConsumer(ctx, plan, binding)
+			v.recipe, err = a.openBTrackConsumer(ctx, plan, binding, p)
 			return v, err
 		} else if recipePrefixSource(resolved.Source) && resolved.History == "ordered" {
 			if !recipeOrderedPublicEnabled {
@@ -2527,6 +2527,9 @@ func (a *app) runCoordinatedIndexes(ctx context.Context, id string) {
 				c.progress.Height = h
 				if c.recipe != nil {
 					c.progress.BlockHash = p.block.Hash
+					if track, ok := c.recipe.(*bTrackConsumer); ok && track.e.State != nil {
+						c.progress.Commitment = track.lastUnit
+					}
 				}
 				next := h + 1
 				c.progress.NextRequiredHeight = &next

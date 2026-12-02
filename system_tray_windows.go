@@ -223,6 +223,9 @@ func (t *windowsTray) popup() {
 		{trayOpen, "Open Gateway Client"}, {traySettings, "Status / Settings"},
 		{trayServing, "Toggle Bitcoin serving"}, {0, ""}, {trayQuit, "Quit"},
 	} {
+		if row.id == trayServing && !bitcoinServingAvailable {
+			continue
+		}
 		if row.id == 0 {
 			trayAppendMenu.Call(menu, 0x800, 0, 0)
 			continue

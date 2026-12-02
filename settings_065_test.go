@@ -6,14 +6,13 @@ import (
 	"testing"
 )
 
-func Test065UpgradePreservesExplicitSharingAndPrivateChoices(t *testing.T) {
+func TestUpgradeLocksServingAndPreservesPrivateChoices(t *testing.T) {
 	for _, tc := range []struct {
 		name, settings string
-		serve          bool
 	}{
-		{"explicit-off", `{"serve_data":false,"share_core":true,"share_cache":false,"privacy_mode":true}`, false},
-		{"explicit-on", `{"serve_data":true,"share_core":false,"share_cache":false,"privacy_mode":true}`, true},
-		{"legacy-sharing", `{"share_core":true,"share_cache":false,"privacy_mode":true}`, true},
+		{"explicit-off", `{"serve_data":false,"share_core":true,"share_cache":false,"privacy_mode":true}`},
+		{"explicit-on", `{"serve_data":true,"share_core":false,"share_cache":false,"privacy_mode":true}`},
+		{"legacy-sharing", `{"share_core":true,"share_cache":false,"privacy_mode":true}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := &app{dataDir: t.TempDir()}
@@ -25,8 +24,8 @@ func Test065UpgradePreservesExplicitSharingAndPrivateChoices(t *testing.T) {
 				t.Fatal(err)
 			}
 			s := a.loadSettings()
-			if s.ServeData != tc.serve || s.ShareCache || !s.PrivacyMode {
-				t.Fatalf("upgrade changed deliberate choices %+v", s)
+			if s.ServeData || s.ShareCache || !s.PrivacyMode {
+				t.Fatalf("upgrade enabled serving or changed private choices %+v", s)
 			}
 			if got, err := os.ReadFile(a.settingsPath()); err != nil || string(got) != tc.settings {
 				t.Fatal("inspection rewrote saved choices", err)

@@ -128,6 +128,31 @@ func (a *app) handleBTrackBrowser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply["unit"], reply["state"], reply["transaction_count"], reply["row_count"] = unit, "covered", len(result.Transactions), len(result.Rows)
+	if entry.State != nil {
+		if err := entry.validateCheckpoint(result.Checkpoint, h); err != nil {
+			reply["state"], reply["error"] = "corrupt", err.Error()
+			respond()
+			return
+		}
+		if tx < 0 {
+			values := make(map[string]string, len(result.Checkpoint.Values))
+			for name, value := range result.Checkpoint.Values {
+				values[name] = strconv.FormatUint(value, 10)
+			}
+			reply["checkpoint"] = map[string]any{"parent_hash": result.Checkpoint.ParentHash, "parent_unit": result.Checkpoint.ParentUnit, "values": values}
+		}
+		// Browsers parse JSON numbers as floats. Preserve exact large unsigned
+		// values in the display response, including projected previous slots.
+		for _, row := range result.Rows {
+			for name, value := range row.Fields {
+				if result.Schema[name] == "uint" && len(value) >= 16 {
+					if n, err := strconv.ParseUint(string(value), 10, 64); err == nil && n >= 1<<53 {
+						row.Fields[name] = json.RawMessage(strconv.Quote(string(value)))
+					}
+				}
+			}
+		}
+	}
 	if len(result.Rows) == 0 {
 		reply["state"] = "checked_empty"
 	}
@@ -259,6 +284,11 @@ func (a *app) repairBTrack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	prior, err := a.bTrackPrior(ctx, store, e, h)
+	if err != nil {
+		jsonError(w, 409, err)
+		return
+	}
 	source := a.indexSourceBlock
 	if a.indexRunSourceBlock != nil {
 		source = a.indexRunSourceBlock
@@ -272,7 +302,7 @@ func (a *app) repairBTrack(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, 409, fmt.Errorf("repair source identity differs"))
 		return
 	}
-	payload, err := a.evaluateBTrack(ctx, e, b)
+	payload, err := a.evaluateBTrackFrom(ctx, e, b, prior)
 	if err != nil {
 		jsonError(w, 409, err)
 		return
@@ -300,7 +330,7 @@ func (a *app) repairBTrack(w http.ResponseWriter, r *http.Request) {
 		}
 		return publish()
 	}
-	if err = store.Repair(ctx, h, q.BlockHash, q.Unit, payload, guard); err != nil {
+	if err = store.Repair(ctx, h, q.BlockHash, q.Unit, payload, prior.guard(ctx, store, h, guard)); err != nil {
 		jsonError(w, 409, err)
 		return
 	}

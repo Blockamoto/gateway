@@ -34,8 +34,8 @@
     return count;
   }
   function coverage(def,snapshot){
-    const id=def.id,label=id==='headers'?'Local headers':id==='blocks'?'Retained Raw coverage':'Indexed coverage';
-    if(def.locked===true||(def.buildable===false&&id!=='headers'))return unknown(label,'unavailable','Unavailable',def.lock_reason||'This index does not expose an available block inventory.');
+    const id=def.id,label=id==='headers'?'Local headers':id==='block-height'?'Mapped heights':id==='blocks'?'Retained Raw coverage':'Indexed coverage';
+    if(def.locked===true||(def.buildable===false&&id!=='headers'&&id!=='block-height'))return unknown(label,'unavailable','Unavailable',def.lock_reason||'This index does not expose an available block inventory.');
     const timeline=snapshot.timeline,observation=snapshot.observation;
     if(!timeline||timeline.tip_known!==true||!height(timeline.tip_height)||!hash(timeline.tip_hash))return unknown(label,'unknown','Local tip unknown','A verified selected local-chain tip is needed to define the coverage scope.');
     if(observation?.details_chain_current!==true)return unknown(label,'stale','Chain changed','The coverage observation has not been verified against the current selected local chain.');
@@ -58,7 +58,7 @@
     }
     if(!rows||!gaps)return unknown(label,'unknown','Inventory incomplete','A complete, valid block-range inventory is required before a percentage can be shown.');
     const completed=countCovered(rows,gaps,from,to);
-    const detail=id==='headers'?'Headers present in the observed selected local chain. This measures local header coverage, not network synchronization or transaction validation.':id==='blocks'?'Retained Gateway Raw blocks within the observed selected local chain. Other providers and temporary cache contents are excluded.':'Saved whole-block ranges within the observed selected local chain. Gaps are excluded; this is not network catch-up progress.';
+    const detail=id==='block-height'?'Heights mapped to block hashes by the selected local header chain.':id==='headers'?'Headers present in the observed selected local chain. This measures local header coverage, not network synchronization or transaction validation.':id==='blocks'?'Retained Gateway Raw blocks within the observed selected local chain. Other providers and temporary cache contents are excluded.':'Saved whole-block ranges within the observed selected local chain. Gaps are excluded; this is not network catch-up progress.';
     const age=observation.details_age_milliseconds;
     const statusLabel='Recorded snapshot'+(Number.isSafeInteger(age)&&age>=0?' · '+Math.floor(age/1000)+' s old':'')+(observation.details_refreshing===true?' · refreshing':'');
     return measured(label,from,to,completed,'recorded',statusLabel,detail);

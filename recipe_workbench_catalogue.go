@@ -17,7 +17,7 @@ func workbenchBuiltInIndexRecipes() ([]workbenchBuiltInIndexRecipe, error) {
 	seen := make(map[string]bool)
 	recipes := []workbenchBuiltInIndexRecipe{}
 	for _, index := range indexDefinitions() {
-		if index.Locked || (!index.Buildable && index.ID != "headers") {
+		if index.Locked || (!index.Buildable && index.ID != "headers" && index.ID != blockHeightIndex) {
 			continue
 		}
 		variants := []indexExecutableRecipe{{Name: index.Name, Definition: index.ExecutableRecipe}}
@@ -54,12 +54,12 @@ func workbenchTextPreviewRange(scope workbenchTextScope) (height int64, count in
 		*scope.End >= *scope.Start && *scope.End-*scope.Start <= 1:
 		return *scope.Start, int(*scope.End-*scope.Start) + 1, nil
 	default:
-		return 0, 0, fmt.Errorf("choose one local block or two consecutive local blocks for the trial")
+		return 0, 0, fmt.Errorf("choose one height or two consecutive heights for the trial")
 	}
 }
 
-func (a *app) runWorkbenchTextPreview(w http.ResponseWriter, r *http.Request, program *recipeProgram, scope workbenchTextScope) {
-	height, count, err := workbenchTextPreviewRange(scope)
+func (a *app) runWorkbenchTextPreview(w http.ResponseWriter, r *http.Request, program *recipeProgram, req workbenchTextRequest) {
+	height, count, err := workbenchTextPreviewRange(req.Source)
 	if err != nil {
 		jsonError(w, http.StatusBadRequest, err)
 		return
@@ -69,10 +69,27 @@ func (a *app) runWorkbenchTextPreview(w http.ResponseWriter, r *http.Request, pr
 		jsonError(w, http.StatusInternalServerError, err)
 		return
 	}
-	result := a.recipePreview(r.Context(), recipePreviewRequest{
+	preview := recipePreviewRequest{
 		Action: "test", RecipeJSON: string(document), Count: count,
 		Input: recipePreviewInput{Kind: "local", Height: height},
-	})
+	}
+	result := a.recipePreview(r.Context(), preview)
+	if result.Status == "missing_input" && result.missingBody != nil {
+		if !req.FetchMissing {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			writeJSON(w, map[string]any{
+				"error":     fmt.Sprintf("The local preview has no block body at height %d.", result.missingBody.Height),
+				"can_fetch": true,
+			})
+			return
+		}
+		result, err = a.fetchWorkbenchPreview(r.Context(), preview, *result.missingBody)
+		if err != nil {
+			jsonError(w, http.StatusUnprocessableEntity, err)
+			return
+		}
+	}
 	switch result.Status {
 	case "ok", "empty", "bounded":
 	default:

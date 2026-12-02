@@ -165,6 +165,27 @@ func recipeRegistryCompile(raw []byte) (recipeRegistryView, []byte, error) {
 	return out, canonical, nil
 }
 
+// A read of an authenticated archived revision can use its former custom ID.
+// New saves always use recipeRegistryCompile and its reserved-ID checks.
+func recipeRegistryCompileForRead(raw []byte, id string) (recipeRegistryView, error) {
+	if id != blockHeightIndex {
+		view, _, err := recipeRegistryCompile(raw)
+		return view, err
+	}
+	d, err := parseRecipe(raw)
+	if err != nil {
+		return recipeRegistryView{}, err
+	}
+	if d.ID != id {
+		return recipeRegistryView{}, fmt.Errorf("saved recipe revision identity differs")
+	}
+	p, err := compileRecipe(d)
+	if err != nil {
+		return recipeRegistryView{}, err
+	}
+	return recipeRegistryView{Recipe: p.definition, SemanticHash: p.semanticHash()}, nil
+}
+
 func recipeRegistryRunnable(d recipeDefinition) bool {
 	return recipeWholeBlockSource(d.Source) || d.Source == "bitcoin.reveal" || d.Source == "bitcoin.transaction" || recipeOrderedPublicEnabled && recipePrefixSource(d.Source) || recipeProjectionPublicEnabled && d.Source == recipeUTXOProjectionSource
 }
@@ -278,7 +299,7 @@ func recipeRegistryRead(root, id, revision string) (recipeRegistryView, error) {
 	}
 	// Reading must remain possible when the installed interpreter no longer
 	// validates this document or has a different profile/fingerprint.
-	current, _, compileErr := recipeRegistryCompile(b)
+	current, compileErr := recipeRegistryCompileForRead(b, id)
 	var d recipeDefinition
 	var parseErr error
 	if compileErr == nil {
@@ -298,16 +319,13 @@ func recipeRegistryRead(root, id, revision string) (recipeRegistryView, error) {
 	switch {
 	case semantic == "":
 		out.Note = "Historical recipe is preserved, but its original semantic fingerprint was not retained; compatibility is unknown."
-	case id == blockHeightIndex && compileErr != nil:
-		// This ID used to be available to custom recipes. Preserve access to
-		// the authenticated source for cloning under another ID.
-		program, err := compileRecipe(d)
-		out.Validated = err == nil && program.semanticHash() == semantic
-		out.Note = "Block Height is now a built-in track. The original revision is archived. Save a copy with another ID to run it."
 	case compileErr != nil:
 		out.Note = "Saved recipe is preserved, but the current interpreter does not validate it; compatibility is unknown."
 	case current.SemanticHash != semantic:
 		out.Note = "Saved recipe belongs to a different interpreter profile; compatibility with the current interpreter is not established."
+	case id == blockHeightIndex:
+		out.Validated = true
+		out.Note = "Block Height is now a built-in track. The original revision is archived. Save a copy with another ID to run it."
 	default:
 		out.Validated = true
 		out.Runnable = recipeRegistryRunnable(d)

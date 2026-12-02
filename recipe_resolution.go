@@ -30,7 +30,7 @@ func recipeResolveView(view recipeRegistryView) (resolvedSavedRecipe, error) {
 	if !view.Validated {
 		return resolvedSavedRecipe{}, fmt.Errorf("saved recipe cannot be resolved under the current interpreter: %s", view.Note)
 	}
-	current, _, err := recipeRegistryCompile([]byte(view.RecipeJSON))
+	current, err := recipeRegistryCompileForRead([]byte(view.RecipeJSON), view.Recipe.ID)
 	if err != nil {
 		return resolvedSavedRecipe{}, fmt.Errorf("saved recipe cannot be compiled: %w", err)
 	}
@@ -38,7 +38,11 @@ func recipeResolveView(view recipeRegistryView) (resolvedSavedRecipe, error) {
 		return resolvedSavedRecipe{}, fmt.Errorf("saved recipe semantic identity differs from the installed interpreter")
 	}
 	view.Recipe = current.Recipe
-	return recipeDescribeResolvedView(view)
+	resolved, err := recipeDescribeResolvedView(view)
+	if view.Recipe.ID == blockHeightIndex && err == nil {
+		resolved.Execution = "archived"
+	}
+	return resolved, err
 }
 
 // Built-in dependency resolvers call this only after checking their exact

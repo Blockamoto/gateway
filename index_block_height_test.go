@@ -186,6 +186,10 @@ func TestBlockHeightPreservesEarlierCustomRecipe(t *testing.T) {
 	if _, err = workbenchDocumentSource(saved); err != nil {
 		t.Fatal(err)
 	}
+	resolved, err := a.ListSavedRecipes(ctx)
+	if err != nil || len(resolved) != 1 || resolved[0].Revision != view.Revision || resolved[0].Execution != "archived" {
+		t.Fatal("legacy saved recipe blocked the registry", resolved, err)
+	}
 	if _, _, err = recipeRegistryCompile(raw); err == nil {
 		t.Fatal("reserved ID accepted for a new save")
 	}

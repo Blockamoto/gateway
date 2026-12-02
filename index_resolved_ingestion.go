@@ -254,7 +254,7 @@ func (a *app) ingestArmedResolvedBlock(ctx context.Context, block blockView) []i
 	if !d.Configured || !raw.Armed {
 		return nil
 	}
-	hashAt := a.addressSelectedHashes(ctx, a.currentChainAuthority())
+	hashAt := a.addressSelectedHashes(ctx, a.indexRunSourceAuthority(indexRunEffectiveRequest(d)))
 	selected, err := hashAt(block.Height)
 	if err != nil || selected != block.Hash {
 		return []indexBrowseResult{{Index: "blocks", State: "unavailable", Error: "selected source anchor unavailable"}}

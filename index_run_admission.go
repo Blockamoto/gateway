@@ -130,7 +130,7 @@ func (a *app) amendIndexRun(ctx context.Context, change indexRunAmendment) (inde
 	} else {
 		for _, c := range delta.Consumers {
 			if c.Armed && c.Live {
-				cap = max(cap, a.currentChainAuthority().Height)
+				cap = max(cap, a.indexRunSourceAuthority(merged).Height)
 			}
 		}
 	}

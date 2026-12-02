@@ -46,7 +46,7 @@ class PackagingTests(unittest.TestCase):
         for name in ('TestStandalone.cmd', 'TestFreshStandalone.cmd'):
             (self.root / name).write_text('fixture launcher\n')
         shutil.copy2(ROOT / 'packaging/windows-installer/main.go.txt', self.root / 'packaging/windows-installer/main.go.txt')
-        for script in ('build-release.py', 'package-release.py', 'audit-release.py'):
+        for script in ('build-release.py', 'package-release.py', 'audit-release.py','hash_snapshot.py'):
             shutil.copy2(ROOT / 'scripts' / script, self.root / 'scripts' / script)
 
     def tearDown(self):
@@ -115,14 +115,14 @@ class PackagingTests(unittest.TestCase):
                     self.assertEqual((payload / name).read_bytes(), (out / name).read_bytes())
                 self.assertIn('payload/GatewayUpdateHelper.exe', (Path(options['cwd']) / 'main.go').read_text())
                 self.assertIn('payload/COMPATIBILITY.json', (Path(options['cwd']) / 'main.go').read_text())
-                self.assertTrue((payload / 'bootstrap/headers-mainnet.json').is_file())
+                self.assertTrue((payload / 'bootstrap/hashes-mainnet.json').is_file())
             target.write_bytes(('synthetic:' + target.name).encode())
 
         module = self.namespace('build-release.py')
         with patch.object(sys, 'argv', ['build-release.py', '--out', str(out), '--without-header-baseline']), patch('subprocess.run', side_effect=run), patch('subprocess.check_output', return_value='No release header baseline bundled.\n') as verify, contextlib.redirect_stdout(io.StringIO()):
             module['main']()
         self.assertEqual(verify.call_args.args[0][-1], '-verify-release-bootstrap')
-        self.assertEqual(json.loads((out/'release-bootstrap.json').read_text())['headers']['count'], 0)
+        self.assertEqual(json.loads((out/'release-bootstrap.json').read_text())['block_hashes']['count'], 0)
         self.assertIn(('gateway-update-helper', 'linux', '-s -w'), calls)
         self.assertIn(('GatewayUpdateHelper.exe', 'windows', '-s -w -H windowsgui'), calls)
         self.assertEqual(len(calls), 7)
@@ -167,8 +167,8 @@ class PackagingTests(unittest.TestCase):
         (build / 'binary-audit.json').write_text('{"fixture":true}')
         (build / 'bootstrap').mkdir()
         header_payload = b'HEADER-SNAPSHOT-MUST-NOT-ENTER-APP-UPDATES' * 100
-        (build / 'bootstrap/headers-mainnet.bin').write_bytes(header_payload)
-        (build / 'bootstrap/headers-mainnet.json').write_text('{"schema":1,"network":"mainnet","count":0}')
+        (build / 'bootstrap/hashes-mainnet.bin').write_bytes(header_payload)
+        (build / 'bootstrap/hashes-mainnet.json').write_text('{"schema":1,"network":"mainnet","count":0}')
         (self.root / 'data').mkdir()
         (self.root / 'data/private-signing-key').write_text('DO-NOT-PACKAGE-THIS-SECRET')
         out = self.root / 'packages'
@@ -219,15 +219,15 @@ class PackagingTests(unittest.TestCase):
             with zipfile.ZipFile(out / (package_root + '-fresh.zip')) as archive:
                 companion = {name.removeprefix(package_root+'/browser-companion/') for name in archive.namelist() if name.startswith(package_root+'/browser-companion/')}
                 self.assertEqual(companion, set(COMPANION) if platform == 'windows-amd64' else set())
-                self.assertEqual(archive.read(package_root + '/bootstrap/headers-mainnet.bin'), header_payload)
+                self.assertEqual(archive.read(package_root + '/bootstrap/hashes-mainnet.bin'), header_payload)
                 self.assertEqual(archive.read(package_root + '/STATUS.md').decode('utf-8'), expected_status)
                 for document in supplemental:
                     self.assertNotIn(package_root + '/' + document, archive.namelist())
                 for notice in NOTICES:
                     self.assertEqual(archive.read(package_root + '/' + notice), (self.root / notice).read_bytes())
-        with zipfile.ZipFile(out / 'gateway-headers-v0.6.4.zip') as archive:
-            self.assertEqual(set(archive.namelist()), {'headers-mainnet.bin', 'headers-mainnet.json'})
-            self.assertEqual(archive.read('headers-mainnet.bin'), header_payload)
+        with zipfile.ZipFile(out / 'gateway-hashes-v0.6.4.zip') as archive:
+            self.assertEqual(set(archive.namelist()), {'hashes-mainnet.bin', 'hashes-mainnet.json'})
+            self.assertEqual(archive.read('hashes-mainnet.bin'), header_payload)
         manifest = json.loads((out / 'artifact-manifest.json').read_text())
         self.assertEqual((self.root / 'docs/STATUS.md').read_text(), source_status)
         self.assertEqual(len(manifest['artifacts']), 6)

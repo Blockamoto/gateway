@@ -2,11 +2,15 @@
 window.GatewayIndexBrowser=(()=>{
   const count=n=>Number.isSafeInteger(n)&&n>=0;
   const stateText={covered:'Checked',checked_empty:'Checked · no matching rows',not_run:'Not checked',corrupt:'Saved data needs attention'};
-  function mount({document:doc,root,api,getRecipes,getRegistryError,getHeight}){
+  function mount({document:doc,root,api,getRecipes,getRegistryError,getHeight,refreshRegistry}){
     const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
     const button=(text,fn)=>{const n=el('button',text);n.type='button';n.onclick=fn;return n;};
     const field=(label,control)=>{const wrapper=el('label',label);wrapper.append(control);return wrapper;};
-    const title=el('h1','Index');
+    const inspector=window.GatewayTableFields.mount({document:doc,root,getHeight,onSaved:async(id,h,show)=>{
+      await refreshRegistry?.();
+      if(show&&active){autoHeight=false;height.value=String(h);reset();refreshRecipes(id);form.scrollIntoView({block:'nearest'});}
+    }});
+    const title=el('h2','Browse one saved recipe');
     const form=el('form',undefined,'index-browser-controls'),producer=el('select'),height=el('input');
     producer.id='index-browser-producer';height.id='index-browser-height';height.type='number';height.min='0';height.step='1';height.required=true;
     const show=el('button','Show block');show.type='submit';
@@ -34,7 +38,7 @@ window.GatewayIndexBrowser=(()=>{
         reset();selectedID=entry?.id||'';revision=entry?.revision||'';
         if(autoHeight){const focus=getHeight?.();height.value=String(count(focus)?focus:ranges[0]?.start_height??0);}
       }
-      if(active&&!block){if(entry)openBlock();else{status.textContent=registryError?'Use the Index tab again to reload saved recipes.':'Save a recipe to browse its indexed fields.';render();}}
+      if(active&&!block){if(entry)openBlock();else{status.textContent=registryError?'Reopen Table to reload saved recipes.':'Choose fields in a block above, or save a recipe in the Recipe editor.';render();}}
     }
     function treeNode(key,kind,label,params={},initial=null){
       let node=items.get(key);
@@ -55,7 +59,8 @@ window.GatewayIndexBrowser=(()=>{
     }
     function fields(rows,depth,schema){
       for(const [i,record] of (rows||[]).entries()){
-        if(rows.length>1)row('Record '+(i+1),'','',depth);
+        if(count(record.item_index))row('Witness item '+record.item_index,'','',depth);
+        else if(rows.length>1)row('Record '+(i+1),'','',depth);
         for(const [name,value] of Object.entries(record.fields||{})){
           const declared=schema?.[name],type=typeof declared==='string'?declared:declared?.type||'';
           const printable=typeof value==='string'?value:JSON.stringify(value);
@@ -85,6 +90,8 @@ window.GatewayIndexBrowser=(()=>{
       if(!data){messageRow(node.busy?'Reading saved fields…':'No saved fields loaded.',depth);return;}
       if(node.kind==='block'){
         row('Block hash',data.block_hash||'Unavailable','',depth);
+        row('Recipe revision',data.revision,'',depth);
+        if(data.unit)row('Saved result ID',data.unit,'',depth);
         row('Field source','Saved recipe output','',depth);
         row('Raw block bytes',data.raw_availability==='not_checked'?'Availability not checked':data.raw_availability||'Unknown','',depth);
       }
@@ -169,7 +176,7 @@ window.GatewayIndexBrowser=(()=>{
     producer.onchange=()=>refreshRecipes(producer.value);
     height.oninput=()=>{autoHeight=false;};
     render();
-    return {activate(id){active=true;refreshRecipes(id);},refreshRecipes,suspend(){active=false;reset();}};
+    return {activate(id,h){active=true;inspector.activate(h);refreshRecipes(id);},refreshRecipes,suspend(){active=false;reset();}};
   }
   return {mount};
 })();

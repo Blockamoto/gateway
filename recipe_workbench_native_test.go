@@ -25,12 +25,12 @@ func TestWorkbenchTextCatalogueAndDormantSatDraft(t *testing.T) {
 	var entries struct {
 		Recipes []workbenchBuiltInIndexRecipe `json:"recipes"`
 	}
-	if catalog.Code != http.StatusOK || json.Unmarshal(catalog.Body.Bytes(), &entries) != nil || len(entries.Recipes) != 3 {
+	if catalog.Code != http.StatusOK || json.Unmarshal(catalog.Body.Bytes(), &entries) != nil || len(entries.Recipes) != 2 {
 		t.Fatalf("text catalog: %d %s", catalog.Code, catalog.Body)
 	}
 	for _, recipe := range entries.Recipes {
 		switch recipe.ID {
-		case "headers", "blocks", blockHeightIndex:
+		case "headers", "blocks":
 		default:
 			t.Errorf("retired recipe listed: %s", recipe.ID)
 		}

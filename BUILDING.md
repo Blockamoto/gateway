@@ -18,7 +18,7 @@ In PowerShell, set `$env:GO111MODULE='off'` and `$env:CGO_ENABLED='0'`, then run
 
 Build the exact approved source commit from a neutral workspace outside personal home directories and outside `GOPATH`, for example `C:\GatewayReleaseBuild\0.7.0\source` on Windows or `/opt/gateway-release/0.7.0/source` on Linux. Restrict that workspace to the release operator. Gateway's relative imports retain an absolute package identity when `GO111MODULE=off`; `-trimpath` alone does not remove a username from that identity. Moving the source into `GOPATH/src` is not supported by these relative imports.
 
-Use `--headers-baseline PATH` pointing to a completed genesis-first mainnet header file. `--update-channels PATH` supplies a reviewed public channel descriptor containing the publisher URL and public verification key. It must contain no private key or service credential. From the neutral source workspace, for example:
+Use `--headers-baseline PATH` pointing to a completed genesis-first mainnet header file. The builder derives one 32-byte hash per height, checks the source with the native client, and includes only the hash snapshot and metadata in the fresh package. `--update-channels PATH` supplies a reviewed public channel descriptor containing the publisher URL and public verification key. It must contain no private key or service credential. From the neutral source workspace, for example:
 
 ```powershell
 python scripts/build-release.py --out build/release-0.7.0 --headers-baseline C:/GatewayReleaseBuild/0.7.0/headers.bin --update-channels assets/bootstrap/update-channels.json

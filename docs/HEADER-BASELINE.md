@@ -1,29 +1,25 @@
-# Header snapshots and incremental delivery
+# Mainnet hash snapshot and optional Bitcoin headers
 
-Headers are Gateway's foundational index. Fresh-install packages carry a validated mainnet snapshot at `bootstrap/headers-mainnet.bin`, with adjacent metadata. The Windows installer writes the same external files. The application executable and application-update ZIP do not contain the full snapshot.
+Fresh packages include `bootstrap/hashes-mainnet.bin` and `bootstrap/hashes-mainnet.json`. Each height occupies 32 bytes at offset `height * 32`, beginning with mainnet genesis. Records use the raw double-SHA-256 digest of each serialized header in Bitcoin wire order. Reverse the 32 bytes to display a conventional block hash.
 
-## Building a snapshot
+## Build and verification
 
-Supply a completed genesis-first mainnet header file with `scripts/build-release.py --headers-baseline PATH`. Tooling captures exact bytes, count, tip hash, SHA-256 and capture time. A pending append marker rejects an incomplete source. `SOURCE_DATE_EPOCH` can fix capture metadata for reproducible input handling.
+Supply a completed genesis-first mainnet header file using `--headers-baseline PATH` with `scripts/build-release.py` or `scripts/build-portable-preview.py`. Both builders derive the ordered records and pin their SHA-256 in the client. The native build check compares every record to the source while applying Gateway's normal linkage, proof-of-work, difficulty, retarget, median-time-past and future-time rules. An incomplete append or invalid record fails the build. The original header file stays in the build workspace. For a development build without the snapshot, pass `--without-header-baseline`.
 
-The built runtime's `-verify-release-bootstrap` checks linkage, proof of work, difficulty/retarget, median-time-past and future-time rules in a disposable directory without opening a user profile or starting networking. Malformed snapshots fail the build. Development builds must explicitly use `--without-header-baseline`.
+Run `GatewayClient.exe -verify-release-bootstrap` (Linux: `./gateway-client -verify-release-bootstrap`) to check an installed payload without opening a profile. To repeat all source checks, supply `-verify-hash-source PATH`. The metadata gives the exact record count, tip and digest. The executable checks the digest against its build pin or a recognized earlier release pin. When advancing the public snapshot, retain the previous published digest in the runtime's trusted pins for app-only upgrades.
 
-Package roles are separate:
+## Runtime
 
-| Package | Purpose |
+A new profile can immediately resolve covered heights and hashes using the shipped snapshot. It starts with zero retained headers. In Network, resume Headers to build an independently checked header chain. Existing selected headers and explicit synchronization preferences are reused. A selected header takes precedence at its height. Gateway uses the shipped suffix only when the selected prefix agrees at the boundary.
+
+`GET /api/v1/status` reports `hash_snapshot_count`, `hash_snapshot_height` and `hash_snapshot_tip_hash` alongside the independent header count, height and tip. `GET /api/v1/hashes?height=N` and `?hash=HEX` look up the immutable shipped identity in either direction. A block body is fetched separately on demand. Its verification records which checks completed.
+
+| Package | Contents |
 | --- | --- |
-| Application-only ZIP | Signed app update; no full snapshot |
-| Fresh ZIP | Portable first installation, including external snapshot |
-| Windows installer | Managed first installation, including external snapshot |
-| Header ZIP | Snapshot and metadata for publisher-side chunk generation |
-
-A snapshot's exact tip and capture time belong in its metadata and release evidence. Its inclusion does not claim it is the current Bitcoin tip.
-
-## Import and catch-up
-
-Packaged data only extends matching local history. It never replaces an ahead or divergent saved chain. Recoverable append batches preserve a validated resume boundary after interruption. A checksum identifies bytes; it is not an independent consensus trust anchor.
-
-Ordinary Bitcoin peers provide the remaining tail and inform chain selection. Headers do not contain transactions and do not mean block bodies have been downloaded.
+| Fresh ZIP, Windows installer and portable preview | Ordered block hashes and metadata beside the application |
+| App update ZIP | Application files. An installed snapshot and profile survive the update |
+| Block hashes ZIP | The same 32-byte records and metadata |
+| Legacy header feed | Separately provisioned signed chunks of 80-byte headers for optional verification |
 
 ## Signed header feed
 

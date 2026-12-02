@@ -196,7 +196,7 @@ class Result:
 
 def source_positions(rows):
     """Record decoder-owned ordinals before recipe-defined columns can use similar names."""
-    return [dict(row, _position={key:row[key] for key in ("tx_index","input_index","output_index") if key in row})
+    return [dict(row, _position={key:row[key] for key in ("tx_index","input_index","output_index","item_index") if key in row})
             for row in rows]
 
 

@@ -3,9 +3,11 @@
 Requires Python 3 and Go 1.23+; dependencies are local and no network fetches are needed.
 """
 from __future__ import annotations
-import argparse, base64, datetime, hashlib, json, os, re, shutil, subprocess, sys, tempfile
+import argparse, base64, hashlib, json, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
+
+from hash_snapshot import capture, FILES as HASH_FILES
 
 # Keep the production payload compatible with already released updater helpers.
 # Preview registration tools and identities remain available in source only.
@@ -53,7 +55,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--headers-baseline', type=Path, help='explicit mainnet headers.bin input; validated by the built runtime before delivery')
-    parser.add_argument('--without-header-baseline', action='store_true', help='explicit development build without bundled headers')
+    parser.add_argument('--without-header-baseline', action='store_true', help='explicit development build without a block hash snapshot')
     parser.add_argument('--update-channels', type=Path, help='independently approved public channel descriptor; contains no secrets')
     parser.add_argument('--work-dir', type=Path, help='installer staging parent; defaults to build/release-work inside the source workspace')
     args = parser.parse_args()
@@ -64,26 +66,7 @@ def main() -> None:
     out = args.out.resolve(); out.mkdir(parents=True, exist_ok=True)
     bootstrap = out/'bootstrap'; bootstrap.mkdir(exist_ok=True)
     replacements = {}
-    header_metadata = {'schema':1,'network':'mainnet','count':0}
-    if args.headers_baseline:
-        source = args.headers_baseline.resolve()
-        if Path(str(source)+'.append-pending').exists():
-            raise SystemExit('Header source has an unfinished append; use a completed snapshot.')
-        with source.open('rb') as stream:
-            length = os.fstat(stream.fileno()).st_size
-            if length < 80 or length % 80 or length > 2_000_000*80:
-                raise SystemExit('Header baseline must contain 1–2,000,000 complete mainnet headers.')
-            raw = stream.read(length)
-        if len(raw) != length or Path(str(source)+'.append-pending').exists():
-            raise SystemExit('Header source changed during capture; retry from a completed snapshot.')
-        copied = bootstrap/'headers-mainnet.bin'; copied.write_bytes(raw)
-        tip = hashlib.sha256(hashlib.sha256(raw[-80:]).digest()).digest()[::-1].hex()
-        captured = datetime.datetime.fromtimestamp(int(os.environ['SOURCE_DATE_EPOCH']),datetime.timezone.utc) if 'SOURCE_DATE_EPOCH' in os.environ else datetime.datetime.now(datetime.timezone.utc)
-        header_metadata = {'schema':1,'network':'mainnet','count':length//80,'sha256':hashlib.sha256(raw).hexdigest(),'tip_hash':tip,'created_at':captured.isoformat(timespec='seconds').replace('+00:00','Z')}
-        metadata = bootstrap/'headers-mainnet.json'; metadata.write_text(json.dumps(header_metadata)+'\n')
-    else:
-        (bootstrap/'headers-mainnet.bin').write_bytes(b'')
-        (bootstrap/'headers-mainnet.json').write_text(json.dumps(header_metadata)+'\n')
+    hash_metadata = capture(args.headers_baseline, bootstrap)
     if args.update_channels:
         channels = args.update_channels.read_bytes()
         if len(channels) > 64*1024:
@@ -123,7 +106,11 @@ def main() -> None:
     def build(cwd: Path, target: str, name: str, gui: bool=False) -> None:
         env = dict(base, GOOS=target)
         overlay_args = ['-overlay', str(overlay)] if cwd == root else []
-        subprocess.run(['go', 'build', *overlay_args, '-trimpath', '-ldflags', '-s -w' + (' -H windowsgui' if gui else ''), '-o', str(out/name), '.'], cwd=cwd, env=env, check=True)
+        flags = '-s -w' + (' -H windowsgui' if gui else '')
+        if cwd == root and args.headers_baseline:
+            flags += ' -X main.releaseHashSnapshotSHA256=' + hash_metadata['sha256']
+        subprocess.run(['go', 'build', *overlay_args, '-trimpath', '-ldflags', flags,
+                        '-o', str(out/name), '.'], cwd=cwd, env=env, check=True)
         if args.headers_baseline:
             info = subprocess.check_output(['go', 'version', '-m', str(out/name)], env=base, text=True)
             validate_release_build_info(info)
@@ -131,9 +118,10 @@ def main() -> None:
     build(root/'packaging/update-helper', 'linux', 'gateway-update-helper')
     build(root, 'windows', 'GatewayClient.exe')
     native = out/('GatewayClient.exe' if sys.platform == 'win32' else 'gateway-client')
-    verification = subprocess.check_output([str(native), '-verify-release-bootstrap'], text=True)
+    verify_args = ['-verify-hash-source', str(args.headers_baseline.resolve())] if args.headers_baseline else ['-verify-release-bootstrap']
+    verification = subprocess.check_output([str(native), *verify_args], text=True)
     print(verification.strip())
-    (out/'release-bootstrap.json').write_text(json.dumps({'headers':header_metadata,'update_channels_supplied':bool(args.update_channels),'validation':verification.strip()},indent=2)+'\n')
+    (out/'release-bootstrap.json').write_text(json.dumps({'block_hashes':hash_metadata,'update_channels_supplied':bool(args.update_channels),'validation':verification.strip()},indent=2)+'\n')
     build(root/'packaging/update-helper', 'windows', 'GatewayUpdateHelper.exe', True)
     build(root/'packaging/gateway-launcher', 'windows', 'GatewayOnDemand.exe', True)
     build(root/'packaging/native-host', 'windows', 'GatewayNativeHost.exe')
@@ -145,7 +133,9 @@ def main() -> None:
         for notice in ('LICENSE', 'THIRD-PARTY-NOTICES.txt', 'GO-LICENSE.txt'):
             shutil.copy2(root/notice, payload/notice)
         shutil.copy2(root/'docs'/f'TESTING-{version}.md', payload/f'TESTING-{version}.md')
-        shutil.copytree(bootstrap, payload/'bootstrap', ignore=shutil.ignore_patterns('overlay.json', 'update-channels.json'))
+        (payload/'bootstrap').mkdir()
+        for name in HASH_FILES:
+            shutil.copy2(bootstrap/name, payload/'bootstrap'/name)
         copy_production_companion(root/'browser-companion', payload/'browser-companion')
         (temp/'main.go').write_text((root/'packaging/windows-installer/main.go.txt').read_text(encoding='utf-8').replace('__GATEWAY_VERSION__', version), encoding='utf-8')
         shutil.copytree(root/'internal', temp/'internal')

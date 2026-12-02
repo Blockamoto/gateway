@@ -70,6 +70,7 @@ type rawBackfillView struct {
 	State  string `json:"state"`
 }
 type rawCoverageState struct {
+	openHashes                 func() (blockHashLookup, error)
 	mu                         sync.Mutex
 	root, headers              string
 	d                          rawCoverageDocument
@@ -124,6 +125,7 @@ func (a *app) rawCoverageState() *rawCoverageState {
 	m := rawCoverageFor(a.dataDir, a.headersPath)
 	m.mu.Lock()
 	m.headerMu = &a.headerChainMu
+	m.openHashes = a.openBlockHashesLocked
 	m.mu.Unlock()
 	return m
 }
@@ -305,34 +307,41 @@ func (m *rawCoverageState) saveLocked() error {
 	m.changes = 0
 	return nil
 }
+func (m *rawCoverageState) blockHashes() (blockHashLookup, error) {
+	if m.openHashes != nil {
+		return m.openHashes()
+	}
+	return (&app{headersPath: m.headers}).openBlockHashesLocked()
+}
+
+func (m *rawCoverageState) hashAt(height int64) (string, int64, string) {
+	v, err := m.blockHashes()
+	if err != nil {
+		return "", -1, ""
+	}
+	defer v.close()
+	if v.count == 0 {
+		return "", -1, ""
+	}
+	point, err := v.at(height)
+	if err != nil {
+		return "", v.count - 1, ""
+	}
+	tip, err := v.at(v.count - 1)
+	if err != nil {
+		return "", -1, ""
+	}
+	return point.HashDisplay, tip.Height, tip.HashDisplay
+}
+
 func rawCoverageHeader(path string, height int64) (string, int64, string) {
-	if _, err := os.Stat(headerAppendMarkerPath051(path)); !os.IsNotExist(err) {
-		return "", -1, ""
-	}
-	f, e := os.Open(path)
-	if e != nil {
-		return "", -1, ""
-	}
-	defer f.Close()
-	s, e := f.Stat()
-	if e != nil || s.Size()%80 != 0 || s.Size() < 80 {
-		return "", -1, ""
-	}
-	tip := s.Size()/80 - 1
-	var head, tail [80]byte
-	if height < 0 || height > tip {
-		return "", tip, ""
-	}
-	if _, e = f.ReadAt(head[:], height*80); e != nil {
-		return "", -1, ""
-	}
-	if _, e = f.ReadAt(tail[:], tip*80); e != nil {
-		return "", -1, ""
-	}
-	h, t := hash256(head[:]), hash256(tail[:])
-	return reverseHex(h[:]), tip, reverseHex(t[:])
+	return (&rawCoverageState{headers: path}).hashAt(height)
 }
 func rawCoverageSelectedHash(reader *timelineLocalReader, height int64) (string, error) {
+	if reader != nil && reader.lookup != nil && height >= 0 && height < reader.count {
+		t, err := reader.lookup.at(height)
+		return t.HashDisplay, err
+	}
 	if reader == nil || reader.file == nil || height < 0 || height >= reader.count {
 		return "", nil
 	}
@@ -373,8 +382,8 @@ func rawCoverageMembershipPublished(root string, height int64, hash string, segm
 	if m.headers == "" {
 		m.headers = filepath.Join(root, "headers", "headers.bin")
 	}
-	selected, tip, tipHash := rawCoverageHeader(m.headers, height)
-	oldAnchor, _, _ := rawCoverageHeader(m.headers, m.d.AnchorHeight)
+	selected, tip, tipHash := m.hashAt(height)
+	oldAnchor, _, _ := m.hashAt(m.d.AnchorHeight)
 	if m.validated && m.d.AnchorHeight >= 0 && oldAnchor != m.d.AnchorHash {
 		m.resetMappingLocked()
 		m.reason = "Selected chain changed; retained-body mapping is rebuilding."
@@ -460,6 +469,15 @@ func waitRawCoverageStopped(root string) {
 
 func (a *app) rawCoverageSnapshot(headers *timelineLocalReader, from, to *int64) rawCoverageView {
 	m := a.rawCoverageState()
+	if a.shippedHashHeight() >= 0 {
+		v, err := a.openBlockHashesLocked()
+		if err != nil {
+			headers = nil
+		} else {
+			defer v.close()
+			headers = &timelineLocalReader{lookup: &v, count: v.count}
+		}
+	}
 	m.mu.Lock()
 	if m.knownEmpty {
 		m.validated, m.d.Complete = true, true
@@ -472,7 +490,7 @@ func (a *app) rawCoverageSnapshot(headers *timelineLocalReader, from, to *int64)
 		m.d.Revision++
 		m.reason = "Selected chain changed; retained-body mapping is rebuilding."
 	}
-	start := !m.running && (!m.validated || !m.d.Complete) && headers != nil && headers.file != nil
+	start := !m.running && (!m.validated || !m.d.Complete) && headers != nil && (headers.file != nil || headers.lookup != nil && headers.count > 0)
 	if start {
 		m.running = true
 		m.done = make(chan struct{})
@@ -561,9 +579,9 @@ func (a *app) rebuildRawCoverage(m *rawCoverageState) {
 		}
 	}
 	a.headerChainMu.RLock()
-	_, tip, tipHash := rawCoverageHeader(a.headersPath, 0)
 	m.mu.Lock()
-	anchor, _, _ := rawCoverageHeader(a.headersPath, m.d.AnchorHeight)
+	_, tip, tipHash := m.hashAt(0)
+	anchor, _, _ := m.hashAt(m.d.AnchorHeight)
 	if tip >= 0 && m.d.Complete && anchor == m.d.AnchorHash && indexDigest(manifest) == indexDigest(m.d.Manifest) {
 		m.validated = true
 		m.reason = ""
@@ -599,10 +617,10 @@ func (a *app) rebuildRawCoverage(m *rawCoverageState) {
 		}
 		a.headerChainMu.RLock()
 		m.mu.Lock()
-		anchor, _, _ := rawCoverageHeader(a.headersPath, m.d.AnchorHeight)
+		anchor, _, _ := m.hashAt(m.d.AnchorHeight)
 		if anchor != m.d.AnchorHash {
 			m.resetMappingLocked()
-			_, m.d.AnchorHeight, m.d.AnchorHash = rawCoverageHeader(a.headersPath, 0)
+			_, m.d.AnchorHeight, m.d.AnchorHash = m.hashAt(0)
 			m.validated = m.d.AnchorHeight >= 0
 		}
 		var done bool
@@ -688,12 +706,12 @@ func (m *rawCoverageState) scanRawPageLocked(ctx context.Context) error {
 	for _, p := range prunes.Locations {
 		pruned[p] = true
 	}
-	headers, e := os.Open(m.headers)
+	hashes, e := m.blockHashes()
 	if e != nil {
 		return e
 	}
-	defer headers.Close()
-	selectedReader := &timelineLocalReader{file: headers, count: m.d.AnchorHeight + 1, hashes: map[int64]string{}}
+	defer hashes.close()
+	selectedReader := &timelineLocalReader{lookup: &hashes, count: hashes.count}
 	for i := int64(0); i < n/rawSegmentMapBytes; i++ {
 		if e = ctx.Err(); e != nil {
 			return e
@@ -767,14 +785,14 @@ func (m *rawCoverageState) scanLegacyRawLocked(ctx context.Context) error {
 		}
 		m.legacyRead += len(entries)
 		if !skipping {
-			headers, e := os.Open(m.headers)
+			hashes, e := m.blockHashes()
 			if e != nil {
 				return e
 			}
-			selected := &timelineLocalReader{file: headers, count: m.d.AnchorHeight + 1, hashes: map[int64]string{}}
+			selected := &timelineLocalReader{lookup: &hashes, count: hashes.count}
 			for _, entry := range entries {
 				if e = ctx.Err(); e != nil {
-					headers.Close()
+					hashes.close()
 					return e
 				}
 				if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".block.receipt.json") {
@@ -787,7 +805,7 @@ func (m *rawCoverageState) scanLegacyRawLocked(ctx context.Context) error {
 				p := filepath.Join(path, entry.Name())
 				var receipt indexedRawInventory
 				if e = utxoReadJSON(ctx, p, 16<<10, &receipt); e != nil {
-					headers.Close()
+					hashes.close()
 					return e
 				}
 				if receipt.Schema != 2 || receipt.Hash != hash || receipt.Body == nil {
@@ -795,14 +813,14 @@ func (m *rawCoverageState) scanLegacyRawLocked(ctx context.Context) error {
 				}
 				selectedHash, er := rawCoverageSelectedHash(selected, receipt.Height)
 				if er != nil {
-					headers.Close()
+					hashes.close()
 					return er
 				}
 				if selectedHash == hash && timelineRawPresent(filepath.Join(path, hash+".block"), hash, 0, int64(receipt.Body.Bytes), [8]byte{}) {
 					m.d.Ranges = rawCoverageSet(m.d.Ranges, receipt.Height, true)
 				}
 			}
-			headers.Close()
+			hashes.close()
 			m.d.LegacyOffset += len(entries)
 		}
 		if er == io.EOF {
@@ -844,18 +862,13 @@ func (a *app) handleRawCoverage(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, 503, fmt.Errorf("selected header snapshot is unavailable while an append needs recovery"))
 		return
 	}
-	f, e := os.Open(a.headersPath)
+	v, e := a.openBlockHashesLocked()
 	if e != nil {
 		jsonError(w, 503, e)
 		return
 	}
-	defer f.Close()
-	st, e := f.Stat()
-	if e != nil || st.Size()%80 != 0 {
-		jsonError(w, 503, fmt.Errorf("selected headers unavailable"))
-		return
-	}
-	h := &timelineLocalReader{file: f, count: st.Size() / 80, hashes: map[int64]string{}}
+	defer v.close()
+	h := &timelineLocalReader{lookup: &v, count: v.count}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, a.rawCoverageSnapshot(h, from, to))
 }

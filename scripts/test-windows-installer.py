@@ -22,7 +22,7 @@ PAYLOAD_FILES = (
     'GatewayClient.exe', 'GatewayOnDemand.exe', 'GatewayNativeHost.exe',
     'GatewayUpdateHelper.exe', 'COMPATIBILITY.json', 'TESTING-__GATEWAY_VERSION__.md',
     'LICENSE', 'THIRD-PARTY-NOTICES.txt', 'GO-LICENSE.txt',
-    'bootstrap/headers-mainnet.bin', 'bootstrap/headers-mainnet.json',
+    'bootstrap/hashes-mainnet.bin', 'bootstrap/hashes-mainnet.json',
 )
 
 MODE_STUBS = r'''
@@ -94,8 +94,8 @@ var fixtureManaged = []string{
     "GatewayClient.exe", "GatewayOnDemand.exe", "GatewayNativeHost.exe",
     "GatewayUpdateHelper.exe", "COMPATIBILITY.json", "TESTING-__GATEWAY_VERSION__.md", "LICENSE", "THIRD-PARTY-NOTICES.txt", "GO-LICENSE.txt", "installed.marker", "update-defaults.json",
     filepath.Join("browser-companion", "manifest.json"),
-    filepath.Join("bootstrap", "headers-mainnet.bin"),
-    filepath.Join("bootstrap", "headers-mainnet.json"),
+    filepath.Join("bootstrap", "hashes-mainnet.bin"),
+    filepath.Join("bootstrap", "hashes-mainnet.json"),
 }
 
 func fixtureInstallation(t *testing.T) string {
@@ -181,7 +181,7 @@ func TestInstallerUpdateChoicesReachFirstLaunchPreference(t *testing.T) {
 }
 
 func TestInstallerLockedPayloadRollsBackEveryReplacedFile(t *testing.T) {
-    for _, name := range []string{"GatewayUpdateHelper.exe", "COMPATIBILITY.json", "GO-LICENSE.txt", "update-defaults.json", filepath.Join("bootstrap", "headers-mainnet.bin"), filepath.Join("bootstrap", "headers-mainnet.json")} {
+    for _, name := range []string{"GatewayUpdateHelper.exe", "COMPATIBILITY.json", "GO-LICENSE.txt", "update-defaults.json", filepath.Join("bootstrap", "hashes-mainnet.bin"), filepath.Join("bootstrap", "hashes-mainnet.json")} {
         t.Run(name, func(t *testing.T) {
             root := fixtureInstallation(t)
             path, err := syscall.UTF16PtrFromString(filepath.Join(root, name))

@@ -16,7 +16,7 @@ assert(executable,'Set GATEWAY_TEST_BROWSER to an installed Chromium executable'
 const hash='4'.repeat(64);
 const snapshot={
   definitions:[{id:'blocks',name:'Raw Blocks',buildable:true,dependencies:['headers'],start_height:0},
-    {id:'headers',name:'Headers',start_height:0},{id:'block-height',name:'Block Height',buildable:false,dependencies:['headers'],start_height:0},{id:'inscriptions',name:'Historical fixture',buildable:true}],
+    {id:'headers',name:'Headers',start_height:0},{id:'block-height',name:'Block Hashes',default_track:true,buildable:false,dependencies:[],start_height:0},{id:'inscriptions',name:'Historical fixture',buildable:true}],
   timeline:{tip_height:10,tracks:[{id:'headers',coverage:[{from:0,to:10}]},{id:'block-height',coverage:[{from:0,to:10}]},{id:'blocks',coverage:[{from:1,to:1}]}]},
   run:{prepared:{consumers:[{index:'old-recipe',recipe:true,armed:true}]}},providers:[],instances:[],live:[],jobs:[]
 };
@@ -56,6 +56,8 @@ async function run(){
         return route.fulfill({body:fs.readFileSync(file),contentType:file.endsWith('.css')?'text/css':'text/javascript'});
       }
       if(pathname==='/api/v1/appearance')return json({});
+      if(pathname==='/api/v1/table/block')return json({height:Number(url.searchParams.get('height')),block_hash:hash,state:'missing_body',rows:[],total:0});
+      if(pathname==='/api/v1/table/saved')return json({height:Number(url.searchParams.get('height')),block_hash:hash,coverage:[],rows:[],total:0});
       if(['/api/v1/index/status','/api/v1/index/progress'].includes(pathname))return json(snapshot);
       if(pathname==='/api/v1/index/lookup'){
         assert.equal(url.searchParams.get('index'),'block-height');
@@ -101,10 +103,21 @@ async function run(){
     await page.waitForFunction(()=>document.querySelector('#workspace-indexes-panel h1')?.textContent==='Indexes');
     for(const [selector,key] of [['.timeline-track[data-index]','index'],['[data-index-progress]','indexProgress']]){
       const ids=await page.locator(selector).evaluateAll((nodes,k)=>nodes.map(node=>node.dataset[k]).sort(),key);
-      assert.deepEqual(ids,['block-height','blocks','headers']);
+      assert.deepEqual(ids,key==='index'?['block-height']:['block-height','blocks','headers']);
     }
     assert.equal(await page.locator('#timeline-tracks-tab,#timeline-block-bitmap-tab').count(),0);
     await page.locator('#timeline-add-index').waitFor();
+    for(const id of ['headers','blocks']){
+      await page.locator('#timeline-add-index').click();
+      const sourceDialog=page.getByRole('dialog',{name:'Add to timeline',exact:true});
+      await sourceDialog.getByRole('button',{name:'Add source track'}).click();
+      await sourceDialog.getByLabel('Recipe to add').selectOption(id);
+      await sourceDialog.getByRole('button',{name:'Add to timeline',exact:true}).click();
+      await sourceDialog.waitFor({state:'hidden'});
+      await page.locator('.presentation-row[data-index="'+id+'"] [data-control=live]').waitFor();
+    }
+    assert.deepEqual(hierarchy.nodes.map(n=>n.index),['headers','blocks']);
+    assert.equal(writes.length,0,'Placing a source track does not enable it');
     await page.locator('[data-index-inspect="headers"]').click();
     await page.getByRole('tab',{name:'Index settings',exact:true}).click();
     await page.route('**/api/v1/index/progress',route=>route.abort('connectionrefused'),{times:1});
@@ -131,7 +144,7 @@ async function run(){
     assert.equal(await page.locator('#timeline-track-block-height [data-control=arm]').count(),0);
     assert.equal(writes.length,0);
     for(const control of ['arm','live']){
-      const toggle=page.locator('#timeline-track-blocks [data-control='+control+']');
+      const toggle=page.locator('.presentation-row[data-index=blocks] [data-control='+control+']');
       await toggle.click();assert.equal(await toggle.getAttribute('aria-pressed'),'true');
     }
     await page.waitForFunction(()=>timeline.getRunDraft().consumers.some(row=>row.index==='blocks'&&row.armed&&row.live));
@@ -150,24 +163,24 @@ async function run(){
     await add.click();await dialog.getByRole('button',{name:'Add category'}).click();
     await dialog.getByLabel('Name',{exact:true}).fill('Analysis');
     await dialog.getByRole('button',{name:'Add to timeline',exact:true}).click();
-    await dialog.waitFor({state:'hidden'});assert.equal(hierarchy.nodes[0].kind,'category');
+    await dialog.waitFor({state:'hidden'});assert.equal(hierarchy.nodes[2].kind,'category');
     await add.click();await dialog.getByRole('button',{name:'Use saved recipe'}).click();
     await dialog.getByLabel('Recipe to add').selectOption(recipe.id);
-    await dialog.getByLabel('Display parent').selectOption(hierarchy.nodes[0].id);
+    await dialog.getByLabel('Display parent').selectOption(hierarchy.nodes[2].id);
     await dialog.getByRole('button',{name:'Add to timeline',exact:true}).click();
-    await dialog.waitFor({state:'hidden'});assert.equal(hierarchy.nodes[1].parent,hierarchy.nodes[0].id);assert.equal(hierarchy.nodes[1].index,recipe.id);
+    await dialog.waitFor({state:'hidden'});assert.equal(hierarchy.nodes[3].parent,hierarchy.nodes[2].id);assert.equal(hierarchy.nodes[3].index,recipe.id);
     assert.equal(writes.length,beforePlacement,'Display placement never stages work');
-    await page.locator('#timeline-track-blocks [data-control=arm]').click();
+    await page.locator('.presentation-row[data-index=blocks] [data-control=arm]').click();
     const track=page.locator('.presentation-row[data-index="'+recipe.id+'"]');
     for(const control of ['arm','live'])await track.locator('[data-control='+control+']').click();
     await page.waitForFunction(()=>timeline.getRunDraft().consumers.some(c=>c.index==='fixture-field'&&c.recipe&&c.armed&&c.live));
     assert(!(await page.evaluate(()=>timeline.getRunDraft().consumers)).some(c=>c.index==='blocks'&&c.armed));
     assert.deepEqual(JSON.parse(await track.locator('canvas').getAttribute('data-coverage')),[{from:1,to:2}]);
     const beforeBrowse=reads.length;
-    const tab=page.getByRole('tab',{name:'Index',exact:true});await tab.click();
-    const panel=page.getByRole('tabpanel',{name:'Index',exact:true}),table=panel.getByRole('table',{name:'Saved Bitcoin index fields'});
+    const tab=page.getByRole('tab',{name:'Table',exact:true});await tab.click();
+    const panel=page.getByRole('tabpanel',{name:'Table',exact:true}),table=panel.getByRole('table',{name:'Saved Bitcoin index fields'});
     await table.waitFor();
-    const choose=async h=>{await panel.getByLabel('Block height').fill(String(h));await panel.getByRole('button',{name:'Show block'}).click();};
+    const choose=async h=>{await panel.getByLabel('Block height',{exact:true}).fill(String(h));await panel.getByRole('button',{name:'Show block'}).click();};
     await choose(1);await table.getByText('Availability not checked').waitFor();
     const expand=k=>table.locator('[data-index-node="'+k+'"]').click();
     await expand('tx/0');await expand('tx/0/inputs');await expand('tx/0/inputs/0');

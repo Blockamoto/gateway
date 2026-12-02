@@ -37,6 +37,7 @@ main{max-width:1440px;margin:auto;padding:32px;min-width:0}.embedded main{paddin
 <script src="/shell/index-scrollbar-geometry.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/index-presentation.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/index-browser.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/table-fields.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/index-timeline.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/index-workspace.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/transaction-flow-layout.js" nonce="__INDEX_NONCE__"></script>
@@ -114,7 +115,7 @@ async function refresh({progressOnly=false}={}) {
       // playhead rather than the block that was focused before status loss.
       if(recovering && healthy && explorer?.state().resource==='block' && selectedIndex && !definitions.find(item=>item.id===selectedIndex)?.locked && timeline.getPlayhead()!==null) explorer?.focus({index:selectedIndex,height:timeline.getPlayhead(),immediate:false});
       explorer?.health(healthy);
-      if (!selectedIndex && definitions.length) selectIndex((definitions.find(item=>item.id==='headers')||definitions[0]).id,'advanced',false);
+      if (!selectedIndex && definitions.length) selectIndex((definitions.find(item=>item.id==='block-height')||definitions[0]).id,'advanced',false);
       showTrackDetails();
       if(document.body.classList.contains('embedded'))parent.postMessage({type:'gateway:index-status',localIndexes:status.instances.length,following:status.live.filter(row=>row.enabled&&row.on).length,sharingLocked:true},location.origin);
       if (status.errors?.length) message(status.errors.join('\n'), true, 'status');
@@ -195,12 +196,16 @@ window.GatewayIndexWorkspace.mountLayout($('index-timeline'),$('message'));
 explorer=window.GatewayTimelineExplorer.mount({root:$('timeline-inspector'),document,notify:message,viewport:$('workspace-viewport-body'),onEntity:syncFocusedEntity,onNavigate:navigateWorkspace,onNavigateIntent:resourceIntent,onResourceActivate:()=>navigateWorkspace(lastResourceAddress||'bitcoin.gateway')});
 const recipePane=$('recipe-editor');
 explorer.addToolPane('recipe','Recipe',recipePane);
+let tableEditorReady=false,pendingTableRecipe=null;
+function sendTableRecipe(){if(tableEditorReady&&pendingTableRecipe){$('recipe-workbench').contentWindow.postMessage({type:'gateway:table-recipe',...pendingTableRecipe},location.origin);pendingTableRecipe=null;}}
+document.addEventListener('gateway:table-recipe',event=>{pendingTableRecipe=event.detail;explorer.setTab('recipe');sendTableRecipe();});
 window.addEventListener('gateway:workspace-tab',event=>{
   const frame=$('recipe-workbench');
   if(event.detail?.active==='recipe'&&!frame.hasAttribute('src'))frame.src='/recipe-workbench/';
 });
 window.addEventListener('message',event=>{
   if(event.origin!==location.origin||event.source!==$('recipe-workbench').contentWindow)return;
+  if(event.data?.type==='gateway:recipe-editor-ready'){tableEditorReady=true;sendTableRecipe();return;}
   if(event.data?.type==='gateway:index-recipe-saved'){timeline.refreshRecipes();return;}
   if(recipePane.hidden||event.data?.type!=='gateway:recipe-panel-shortcut')return;
   const layout=$('index-timeline').gatewayPanelLayout;
@@ -210,15 +215,26 @@ window.addEventListener('message',event=>{
 resources=window.GatewayWorkspaceResources.mount({document,explorer,timeline,status:()=>status,inspect:selectIndex,onNavigate:navigateWorkspace,onResolved:address=>publishAddress(address,true),refresh,notify:message});
 const browserPanel=document.createElement('section');
 browserPanel.id='indexed-fields-panel';
-const indexBrowser=window.GatewayIndexBrowser.mount({document,root:browserPanel,api,getRecipes:timeline.getRecipes,getRegistryError:timeline.getRegistryError,getHeight:timeline.getPlayhead});
-explorer.addToolPane('index','Index',browserPanel,{onSelect:()=>{indexBrowser.activate();timeline.refreshRecipes();}});
+const indexBrowser=window.GatewayIndexBrowser.mount({document,root:browserPanel,api,getRecipes:timeline.getRecipes,getRegistryError:timeline.getRegistryError,getHeight:timeline.getPlayhead,refreshRegistry:timeline.refreshRecipes});
+explorer.addToolPane('index','Table',browserPanel,{onSelect:()=>{indexBrowser.activate();timeline.refreshRecipes();}});
 document.addEventListener('gateway:inspect-recipe-output',event=>{
   explorer.setTab('index');
   indexBrowser.activate(event.detail?.id);
 });
 document.addEventListener('gateway:recipe-registry',()=>indexBrowser.refreshRecipes());
 window.addEventListener('gateway:workspace-tab',event=>{if(event.detail.active!=='index')indexBrowser.suspend();});
-refresh().then(()=>{workspaceReady=true;if(pendingIndex){selectIndex(pendingIndex);pendingIndex=null;}const params=new URLSearchParams(location.search),request=pendingAddress||(initialNavigationSuperseded?null:{address:params.get('focus')||'.gateway',options:{navigationId:params.has('navigationId')?Number(params.get('navigationId')):null,historyMode:'replace',focus:params.get('focusPanel')==='1',serviceSection:params.get('serviceSection')}});pendingAddress=null;if(request)return navigateWorkspace(request.address,request.options);}).catch(error=>message(error.message,true));
+function openLinkedTable(){
+ const raw=new URLSearchParams(location.search).get('height'),h=raw!==null&&/^\d+$/.test(raw)&&Number(raw)<=2147483647?Number(raw):undefined;
+ explorer.setTab('index');indexBrowser.activate(undefined,h);timeline.refreshRecipes();
+}
+window.addEventListener('hashchange',()=>{if(workspaceReady&&location.hash==='#table')openLinkedTable();});
+refresh().then(()=>{
+ workspaceReady=true;
+ if(pendingIndex){selectIndex(pendingIndex);pendingIndex=null;}
+ if(!pendingAddress&&!initialNavigationSuperseded&&location.hash==='#table'){openLinkedTable();return;}
+ const params=new URLSearchParams(location.search),request=pendingAddress||(initialNavigationSuperseded?null:{address:params.get('focus')||'.gateway',options:{navigationId:params.has('navigationId')?Number(params.get('navigationId')):null,historyMode:'replace',focus:params.get('focusPanel')==='1',serviceSection:params.get('serviceSection')}});
+ pendingAddress=null;if(request)return navigateWorkspace(request.address,request.options);
+}).catch(error=>message(error.message,true));
 window.addEventListener('pagehide',()=>{cancelProgressPoll();resources?.teardown();explorer?.teardown();});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)cancelProgressPoll();else if(workspaceVisible)refresh({progressOnly:true});});
 </script>

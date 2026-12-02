@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 )
 
@@ -85,7 +86,8 @@ func (a *app) handleBTrackBrowser(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, 404, err)
 		return
 	}
-	hash, err := a.bTrackHeader(h)
+	selected, err := a.blockHashTarget(h)
+	hash := selected.HashDisplay
 	if err != nil {
 		jsonError(w, 404, fmt.Errorf("selected header unavailable: %w", err))
 		return
@@ -97,7 +99,7 @@ func (a *app) handleBTrackBrowser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	raw, unit, found, readErr := s.Read(ctx, h, hash)
-	reply := map[string]any{"state": "not_run", "height": h, "block_hash": hash, "index": entry.ID, "revision": entry.Revision, "semantic_hash": entry.SemanticHash, "kind": entry.Kind, "schema": entry.Schema, "source": bTrackSource, "raw_availability": "not_checked", "offset": offset, "limit": limit}
+	reply := map[string]any{"state": "not_run", "height": h, "block_hash": hash, "index": entry.ID, "revision": entry.Revision, "semantic_hash": entry.SemanticHash, "kind": entry.Kind, "schema": entry.Schema, "source": bTrackSource, "hash_source": selected.ChainAuthority, "raw_availability": "not_checked", "offset": offset, "limit": limit}
 	respond := func() {
 		// A reorg during the pack read must not present old-chain rows as current.
 		if current, err := a.bTrackHeader(h); err != nil || current != hash {
@@ -127,7 +129,7 @@ func (a *app) handleBTrackBrowser(w http.ResponseWriter, r *http.Request) {
 		respond()
 		return
 	}
-	reply["unit"], reply["state"], reply["transaction_count"], reply["row_count"] = unit, "covered", len(result.Transactions), len(result.Rows)
+	reply["unit"], reply["state"], reply["transaction_count"], reply["row_count"] = unit, "covered", max(result.TransactionCount, len(result.Transactions)), len(result.Rows)
 	if entry.State != nil {
 		if err := entry.validateCheckpoint(result.Checkpoint, h); err != nil {
 			reply["state"], reply["error"] = "corrupt", err.Error()
@@ -174,11 +176,12 @@ func (a *app) handleBTrackBrowser(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	} else {
-		if tx >= int64(len(result.Transactions)) {
-			jsonError(w, 404, fmt.Errorf("transaction is outside this verified block"))
+		at := sort.Search(len(result.Transactions), func(i int) bool { return int64(result.Transactions[i].Index) >= tx })
+		if at == len(result.Transactions) || int64(result.Transactions[at].Index) != tx {
+			jsonError(w, 404, fmt.Errorf("no saved transaction at this position"))
 			return
 		}
-		t := result.Transactions[tx]
+		t := result.Transactions[at]
 		reply["transaction"] = t
 		if io >= 0 && (direction == "input" && io >= int64(t.Inputs) || direction == "output" && io >= int64(t.Outputs)) {
 			jsonError(w, 404, fmt.Errorf("coordinate is outside this verified transaction"))
@@ -312,12 +315,11 @@ func (a *app) repairBTrack(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		defer a.headerChainMu.RUnlock()
-		header, err := readHeaderAt(a.headersPath, h)
+		target, err := a.blockHashTargetLocked(h)
 		if err != nil {
 			return err
 		}
-		sum := hash256(header)
-		if reverseHex(sum[:]) != q.BlockHash {
+		if target.HashDisplay != q.BlockHash {
 			return fmt.Errorf("selected block changed")
 		}
 		recipeRegistryMu.Lock()

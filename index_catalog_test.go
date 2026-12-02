@@ -31,8 +31,8 @@ func TestIndexDefinitionsSeparateKnowledge(t *testing.T) {
 	if len(active) != 3 || active[0].ID != "headers" || active[1].ID != "blocks" || active[2].ID != blockHeightIndex {
 		t.Fatalf("clean catalogue must contain exactly Headers, Raw Blocks and Block Height: %+v", active)
 	}
-	if len(active[1].Dependencies) != 1 || active[1].Dependencies[0] != "headers" {
-		t.Fatalf("Raw Blocks lost its Headers dependency: %v", active[1].Dependencies)
+	if active[0].DefaultTrack || active[1].DefaultTrack || !active[2].DefaultTrack || active[2].Name != "Block Hashes" || len(active[1].Dependencies) != 0 {
+		t.Fatalf("source tracks or default hash locator misclassified: %+v", active)
 	}
 	ids := map[string]bool{}
 	for _, d := range matchingIndexDefinitions(func(string) bool { return true }) {

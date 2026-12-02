@@ -108,9 +108,9 @@ def main():
         (folder / 'README.txt').write_text(f'''Gateway Client {version}
 
 Extract the whole archive. On Windows, GatewayOnDemand.exe is the portable
-launcher. The separate fresh-install archive and installer include a validated
-header snapshot; this application-only update archive preserves your existing
-header store without downloading that snapshot again.
+launcher. The separate fresh-install archive and installer include an ordered
+mainnet block hash snapshot; this application-only update archive preserves your existing
+hashes and header store without downloading that snapshot again.
 On Linux, chmod +x gateway-client gateway-update-helper, then run ./gateway-client.
 Keep the bundled update helper beside the client executable. This release
 configures the bundled Render publisher and public verification key on first
@@ -205,7 +205,7 @@ contain the accompanying software notices.
                     continue
                 z.write(path, path.relative_to(out).as_posix())
                 fresh_hashes.append(f'{digest(path)}  {path.relative_to(folder).as_posix()}\n')
-            for item in ('headers-mainnet.bin', 'headers-mainnet.json'):
+            for item in ('hashes-mainnet.bin', 'hashes-mainnet.json'):
                 z.write(build/'bootstrap'/item, name+'/bootstrap/'+item)
                 fresh_hashes.append(f'{digest(build/"bootstrap"/item)}  bootstrap/{item}\n')
             z.writestr(name+'/SHA256SUMS.txt', ''.join(fresh_hashes))
@@ -213,11 +213,11 @@ contain the accompanying software notices.
     # The installer is also a direct GitHub asset, avoiding source-ZIP confusion.
     shutil.copy2(build / installer, out / installer)
     artifacts.append(out / installer)
-    headers = out / f'gateway-headers-v{version}.zip'
-    with zipfile.ZipFile(headers, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
-        for item in ('headers-mainnet.bin', 'headers-mainnet.json'):
+    hashes = out / f'gateway-hashes-v{version}.zip'
+    with zipfile.ZipFile(hashes, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        for item in ('hashes-mainnet.bin', 'hashes-mainnet.json'):
             z.write(build/'bootstrap'/item, item)
-    artifacts.append(headers)
+    artifacts.append(hashes)
     manifest = {'version': version, 'source_revision': revision, 'verification': 'zip_crc_and_all_file_hashes_pass', 'artifacts': [{'file': p.name, 'bytes': p.stat().st_size, 'sha256': digest(p)} for p in artifacts]}
     (out / 'SHA256SUMS.txt').write_text(''.join(f"{r['sha256']}  {r['file']}\n" for r in manifest['artifacts']))
     (out / 'artifact-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')

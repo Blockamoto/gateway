@@ -23,7 +23,7 @@ if (-not $running) {
     New-Item -ItemType Directory -Path $ProfilePath -Force | Out-Null
     $settingsPath = Join-Path $ProfilePath 'settings.json'
     if (-not (Test-Path -LiteralPath $settingsPath)) {
-        $initialSettings = @{network_disabled=[bool]$Offline; headers_paused=[bool]$Offline; core_disabled=$true; core_mount_disabled=$true; serve_data=$false; serve_gateway_data=$false; share_cache=$false; onboarded=$true; lan_discovery=$false; graph_index=$false; cache_blocks=$false; privacy_mode=$true} | ConvertTo-Json
+        $initialSettings = @{network_disabled=[bool]$Offline; headers_paused=$true; core_disabled=$true; core_mount_disabled=$true; serve_data=$false; serve_gateway_data=$false; share_cache=$false; onboarded=$true; lan_discovery=$false; graph_index=$false; cache_blocks=$false; privacy_mode=$true} | ConvertTo-Json
         [IO.File]::WriteAllText($settingsPath, $initialSettings, (New-Object Text.UTF8Encoding($false)))
     }
     $binary = Join-Path $PSScriptRoot 'GatewayClient.exe'

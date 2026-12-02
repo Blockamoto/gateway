@@ -444,16 +444,20 @@ async function loadRegisteredRecipe({ id, path }) {
   }
 }
 
-function useIndexRecipe(entry, registered) {
+function useIndexRecipe(entry, registered, testHeight) {
   const first = byId("range-start");
   const last = byId("range-end");
-  const previous = { text: recipe.value, mode: state.mode, start: first.value, end: last.value, draft };
+  const previous = { text: recipe.value, mode: state.mode, start: first.value, end: last.value, height: byId("height").value, draft };
   draft = { registered: registered ? entry : null };
   recipe.value = entry.recipe;
   if (indexRecipeID(entry.recipe)) {
     state.mode = "range";
     first.value = entry.source?.start ?? 0;
     last.value = entry.source?.end ?? 1;
+  } else if (Number.isSafeInteger(testHeight)) {
+    state.mode = "single";
+    state.needsDefaultHeight = false;
+    byId("height").value = String(testHeight);
   }
   byId("index-recipes").close();
   updateCode();
@@ -467,6 +471,7 @@ function useIndexRecipe(entry, registered) {
       draft = previous.draft;
       recipe.value = previous.text;
       state.mode = previous.mode;
+      byId("height").value = previous.height;
       first.value = previous.start;
       last.value = previous.end;
       updateCode();
@@ -979,3 +984,11 @@ document.addEventListener("keydown", event => {
 updateScope();
 updateLineNumbers();
 refreshCatalog();
+window.addEventListener("message",event=>{
+  if (event.source !== parent || event.origin !== location.origin || event.data?.type !== "gateway:table-recipe") return;
+  const {recipe: text,title,height} = event.data;
+  if(typeof text === "string" && text.length <= 16384 && typeof title === "string" && Number.isSafeInteger(height) && height>=0) {
+    useIndexRecipe({recipe:text,title},false,height);
+  }
+});
+if(parent!==window)parent.postMessage({type:"gateway:recipe-editor-ready"},location.origin);

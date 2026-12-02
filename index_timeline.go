@@ -71,12 +71,17 @@ type timelineHeaderHint struct {
 }
 
 type timelineLocalReader struct {
+	lookup *blockHashLookup // Raw inventory also accepts a shipped hash at a known position.
 	file   *os.File
 	count  int64
 	hashes map[int64]string
 }
 
 func (h *timelineLocalReader) matches(height int64, hash string) bool {
+	if h != nil && h.lookup != nil {
+		t, err := h.lookup.at(height)
+		return err == nil && t.HashDisplay == strings.ToLower(hash)
+	}
 	if h == nil || h.file == nil || height < 0 || height >= h.count || !validHash(hash) {
 		return false
 	}
@@ -170,13 +175,29 @@ func (a *app) indexTimelineWithBrowseSources(defs []indexDefinition, providers [
 			}
 		}
 		switch def.ID {
-		case "headers", blockHeightIndex:
-			track.Note = "Selected local header prefix. Header timestamps and sync state describe freshness; this is not full transaction validation."
-			if def.ID == blockHeightIndex {
-				track.Note = "Each height resolves to the hash of its selected local header. Coverage follows the header chain through reorganizations."
+		case blockHeightIndex:
+			track.Note = "Each list position is its block height. Bundled hashes can locate blocks before independent header synchronization."
+			v, err := a.openBlockHashesLocked()
+			if err != nil {
+				track.CoverageComplete = false
+				out.Errors = append(out.Errors, "Block Hashes: "+err.Error())
+				break
 			}
+			track.CoverageComplete = true
+			if v.count > 0 {
+				track.Coverage = []heightInterval{{0, v.count - 1}}
+			}
+			if v.headerCount > 0 {
+				track.Sources = append(track.Sources, indexTimelineSource{ID: "gateway_headers", Kind: "local_headers", Ranges: []heightInterval{{0, v.headerCount - 1}}, Complete: true, Verification: "selected_chain", Note: "Hash computed from an independently selected local header."})
+			}
+			if v.count > v.headerCount {
+				track.Sources = append(track.Sources, indexTimelineSource{ID: shippedHashAuthority, Kind: "shipped_hash_list", Ranges: []heightInterval{{v.headerCount, v.count - 1}}, Complete: true, Verification: "shipped_snapshot", Note: "Hash supplied by the release snapshot. Independent header-chain verification is optional."})
+			}
+			v.close()
+		case "headers":
+			track.Note = "Selected local header prefix. Header timestamps and synchronization state describe freshness."
 			if out.TipKnown {
-				track.Coverage = []heightInterval{{From: 0, To: out.TipHeight}}
+				track.Coverage = []heightInterval{{0, out.TipHeight}}
 			}
 			track.Sources = append(track.Sources, indexTimelineSource{ID: "gateway_headers", Kind: "local_headers", Ranges: track.Coverage, Complete: out.TipKnown, Verification: "selected_chain", Note: track.Note})
 		case "blocks":
@@ -191,7 +212,7 @@ func (a *app) indexTimelineWithBrowseSources(defs []indexDefinition, providers [
 					track.Backfill = &rawBackfillView{From: progress.From, Height: progress.Height, Next: next, Target: progress.To, State: progress.State}
 				}
 			}
-			track.Note = "Present raw block files anchored to the selected local headers. File headers and extents are checked here; full block integrity is checked when opened. Committed decoded records and Core claims are separate."
+			track.Note = "Present block files are checked against expected hashes and file extents. Gateway checks the complete serialized block when opened."
 			track.Sources = append(track.Sources, localSources...)
 			for _, source := range localSources {
 				track.Coverage = append(track.Coverage, source.Ranges...)
@@ -205,7 +226,12 @@ func (a *app) indexTimelineWithBrowseSources(defs []indexDefinition, providers [
 				continue
 			}
 			cp := instance.Checkpoint
-			if !h.matches(cp.Height, cp.BlockHash) {
+			matches := h.matches(cp.Height, cp.BlockHash)
+			if !matches && def.ID == "blocks" && a.shippedHashHeight() >= cp.Height {
+				t, err := a.blockHashTargetLocked(cp.Height)
+				matches = err == nil && t.HashDisplay == cp.BlockHash
+			}
+			if !matches {
 				track.CoverageComplete = false
 				out.Errors = append(out.Errors, def.ID+": committed checkpoint is not anchored to this selected header snapshot.")
 				continue

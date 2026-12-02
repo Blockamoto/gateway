@@ -21,6 +21,8 @@ import (
 )
 
 type app struct {
+	shippedHashes          []byte // immutable before workers start
+	tableBlockCache        tableBlockCache
 	bTrackEngine           *bRecipeWorker
 	closeRecipeWorkbench   func()
 	updater                *desktopUpdater
@@ -134,7 +136,8 @@ type app struct {
 }
 
 func main() {
-	verifyBootstrap := flag.Bool("verify-release-bootstrap", false, "validate embedded release headers and update provisioning without opening a profile")
+	verifyBootstrap := flag.Bool("verify-release-bootstrap", false, "check the packaged hash snapshot and update provisioning without opening a profile")
+	verifyHashSource := flag.String("verify-hash-source", "", "validate release hash records against this genesis-first mainnet header source")
 	dataFlag := flag.String("data", "", "Gateway data directory (optional custom profile)")
 	peerFlag := flag.String("peer", "", "optional Bitcoin peer host:port to try first")
 	gatewayPeerFlag := flag.String("gateway-peer", "", "optional manual Gateway peer host:port")
@@ -154,8 +157,8 @@ func main() {
 	skinFlag := flag.String("skin", "", "optional custom skin directory or index.html")
 	flag.Usage = cliHelp
 	flag.Parse()
-	if *verifyBootstrap {
-		fatalIf(verifyReleaseBootstrap())
+	if *verifyBootstrap || *verifyHashSource != "" {
+		fatalIf(verifyReleaseBootstrap(*verifyHashSource))
 		return
 	}
 
@@ -264,6 +267,18 @@ func main() {
 		preferred:   preferred,
 		status:      appStatus{Message: "Preparing Bitcoin header cache…"},
 	}
+	exePath, err := os.Executable()
+	fatalIf(err)
+	hashes, snapshot, err := readShippedHashes(filepath.Dir(exePath))
+	if err != nil {
+		a.status.HashSnapshotError = err.Error()
+	}
+	a.shippedHashes = hashes
+	a.status.HashSnapshotCount = int64(len(hashes) / 32)
+	a.status.HashSnapshotHeight = a.shippedHashHeight()
+	if len(hashes) > 0 {
+		a.status.HashSnapshotTipHash = snapshot.TipHash
+	}
 	a.settings = a.loadSettings()
 	a.initCoreBlockStore()
 	a.cacheIndex = newCacheIndex()
@@ -326,6 +341,7 @@ func main() {
 		mux.HandleFunc("/api/v1/"+path, handler)
 	}
 	registerAlias("status", a.handleStatus)
+	registerAlias("hashes", a.handleShippedHashes)
 	registerAlias("meta", a.handleMeta)
 	registerAlias("modules", a.handleModules)
 	registerAlias("fetch", a.handleFetch)
@@ -433,6 +449,19 @@ func (a *app) getStatus() appStatus { a.mu.RLock(); defer a.mu.RUnlock(); return
 // It does no network I/O. This is what lets both the CLI and the UI answer
 // queries while a full header refresh continues independently.
 func (a *app) primeHeaderStatus() {
+	if a.hasHashPackage() {
+		if _, err := os.Stat(a.headersPath); os.IsNotExist(err) {
+			a.setStatus(func(s *appStatus) {
+				s.HeaderHeight, s.HeaderCount, s.TipHash = -1, 0, ""
+				s.Ready = len(a.shippedHashes) > 0
+				s.Message = "Shipped Bitcoin hashes ready. Header synchronization is optional."
+				if !s.Ready {
+					s.Message = s.HashSnapshotError
+				}
+			})
+			return
+		}
+	}
 	count, err := ensureHeaderFile(a.headersPath)
 	if err != nil {
 		a.setStatus(func(s *appStatus) {

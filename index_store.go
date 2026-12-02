@@ -511,7 +511,8 @@ func (s *indexStore) appendPreparedBlock(block blockView, from int64, retention 
 	if s.definition.ID == "sat-state" {
 		return s.appendSat077Block(block, from, retention, prepared)
 	}
-	if !block.Verification.HeaderChainMatch && !block.Verification.ConsensusValidated {
+	shippedRaw := s.definition.ID == "blocks" && block.VerificationState == shippedHashAuthority && block.verifiedRawProof != nil && block.Evidence != nil && block.Evidence.ChainAuthority == shippedHashAuthority && block.Evidence.SnapshotHash == block.Hash && block.Evidence.SnapshotHeight == block.Height
+	if !block.Verification.HeaderChainMatch && !block.Verification.ConsensusValidated && !shippedRaw {
 		return fmt.Errorf("index requires a selected-chain anchor")
 	}
 	if s.definition.ID == "blocks" || s.definition.ID == "tx-locator" || s.definition.ID == "txo-spender" {

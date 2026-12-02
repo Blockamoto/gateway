@@ -1338,7 +1338,7 @@ func (a *app) runCoordinatedIndexes(ctx context.Context, id string) {
 	load = func(callCtx context.Context, h int64) (*indexRunPrepared, error) {
 		loadMu.Lock()
 		defer loadMu.Unlock()
-		authority := a.currentChainAuthority()
+		authority := a.indexRunSourceAuthority(record.Request)
 		t, err := a.utxoSelectedTarget(callCtx, authority, h)
 		if err != nil {
 			return nil, err
@@ -1528,7 +1528,7 @@ func (a *app) runCoordinatedIndexes(ctx context.Context, id string) {
 				consumers[j], consumers[j-1] = consumers[j-1], consumers[j]
 			}
 		}
-		authority := a.currentChainAuthority()
+		authority := a.indexRunSourceAuthority(record.Request)
 		hashAt := a.addressSelectedHashes(ctx, authority)
 		anyLive := false
 		for _, s := range record.Request.Consumers {
@@ -1703,7 +1703,7 @@ func (a *app) runCoordinatedIndexes(ctx context.Context, id string) {
 					if err := checkIndexRunPublication(consumerCtx); err != nil {
 						return err
 					}
-					current, e := a.utxoSelectedTarget(ctx, a.currentChainAuthority(), u.Head().Height)
+					current, e := a.utxoSelectedTarget(ctx, a.indexRunSourceAuthority(record.Request), u.Head().Height)
 					if e != nil {
 						return e
 					}
@@ -1743,14 +1743,13 @@ func (a *app) runCoordinatedIndexes(ctx context.Context, id string) {
 				recipeTarget, recipeHash := record.TargetHeight, record.TargetHash
 				if !selection.Live || record.Request.Out != nil {
 					recipeTarget = record.InitialTargetHeight
-					header, e := a.readSelectedHeader(recipeTarget)
+					resolved, e := a.utxoSelectedTarget(ctx, authority, recipeTarget)
 					if e != nil {
 						c.progress.State, c.progress.Reason = "waiting", e.Error()
 						waiting = true
 						continue
 					}
-					digest := hash256(header)
-					recipeHash = reverseHex(digest[:])
+					recipeHash = resolved.HashDisplay
 				}
 				if e := c.recipe.Rebind(consumerCtx, recipeTarget, recipeHash); e != nil {
 					c.recipeWork = nil
@@ -2084,7 +2083,7 @@ func (a *app) runCoordinatedIndexes(ctx context.Context, id string) {
 					if err := checkIndexRunPublication(consumerCtx); err != nil {
 						return err
 					}
-					current, e := a.utxoSelectedTarget(ctx, a.currentChainAuthority(), h)
+					current, e := a.utxoSelectedTarget(ctx, a.indexRunSourceAuthority(record.Request), h)
 					if e != nil {
 						return e
 					}
@@ -2174,7 +2173,7 @@ func (a *app) runCoordinatedIndexes(ctx context.Context, id string) {
 				initialRanges = append(initialRanges, indexRunDownloadRange{nexts[i], cap})
 			}
 		}
-		peerWindow.Update(a.currentChainAuthority(), initialRanges)
+		peerWindow.Update(a.indexRunSourceAuthority(record.Request), initialRanges)
 		p, err := load(ctx, h)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -2239,9 +2238,9 @@ func (a *app) runCoordinatedIndexes(ctx context.Context, id string) {
 				peerRanges = append(peerRanges, indexRunDownloadRange{candidate, cap})
 			}
 		}
-		peerWindow.Update(a.currentChainAuthority(), peerRanges)
+		peerWindow.Update(a.indexRunSourceAuthority(record.Request), peerRanges)
 		if upcoming >= 0 {
-			if candidate, e := a.utxoSelectedTarget(ctx, a.currentChainAuthority(), upcoming); e == nil && cache[candidate.HashDisplay] == nil {
+			if candidate, e := a.utxoSelectedTarget(ctx, a.indexRunSourceAuthority(record.Request), upcoming); e == nil && cache[candidate.HashDisplay] == nil {
 				// A known TX point can satisfy this upcoming step without a body.
 				// Do not let speculation defeat its zero-acquisition promotion.
 				bodyNeeded := timelineRawBlocksOn(a.dataDir)
@@ -2402,7 +2401,7 @@ func (a *app) runCoordinatedIndexes(ctx context.Context, id string) {
 					if err := a.checkPreparedRawProducer(consumerCtx, p); err != nil {
 						return err
 					}
-					current, err := a.utxoSelectedTarget(ctx, a.currentChainAuthority(), h)
+					current, err := a.utxoSelectedTarget(ctx, a.indexRunSourceAuthority(record.Request), h)
 					if err != nil {
 						return err
 					}

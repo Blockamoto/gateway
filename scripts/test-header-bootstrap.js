@@ -21,11 +21,10 @@ const binary = path.resolve(options.binary), out = path.resolve(options.out);
 const timeout = Number(options['timeout-ms'] || 600000);
 assert(Number.isSafeInteger(timeout) && timeout > 0, 'timeout must be positive milliseconds');
 const expectedVersion = fs.readFileSync(path.join(__dirname, '..', 'VERSION.txt'), 'utf8').trim();
-const sidecar = path.join(path.dirname(binary), 'bootstrap', 'headers-mainnet.bin');
-const metadataPath = path.join(path.dirname(binary), 'bootstrap', 'headers-mainnet.json');
+const sidecar = path.join(path.dirname(binary), 'bootstrap', 'hashes-mainnet.bin');
+const metadataPath = path.join(path.dirname(binary), 'bootstrap', 'hashes-mainnet.json');
 fs.mkdirSync(out, {recursive: true});
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-const sha = bytes => createHash('sha256').update(bytes).digest();
 const roundMS = start => Math.round(performance.now() - start);
 
 async function digest(file) {
@@ -36,11 +35,11 @@ async function digest(file) {
 
 function diskTip(file) {
   const size = fs.statSync(file).size;
-  assert(size >= 80 && size % 80 === 0, 'header file has complete records');
-  const fd = fs.openSync(file, 'r'), last = Buffer.alloc(80);
-  try { assert.equal(fs.readSync(fd, last, 0, 80, size - 80), 80); }
+  assert(size >= 32 && size % 32 === 0, 'hash snapshot has complete records');
+  const fd = fs.openSync(file, 'r'), last = Buffer.alloc(32);
+  try { assert.equal(fs.readSync(fd, last, 0, 32, size - 32), 32); }
   finally { fs.closeSync(fd); }
-  return {count: size / 80, bytes: size, tip_hash: Buffer.from(sha(sha(last))).reverse().toString('hex')};
+  return {count: size / 32, bytes: size, tip_hash: last.reverse().toString('hex')};
 }
 
 function loopbackURL(record, child) {
@@ -81,7 +80,7 @@ async function run() {
   fs.mkdirSync(profile);
   const result = {status: 'running', started_at: new Date().toISOString(), binary, version: expectedVersion,
     sidecar, fixture, profile, profile_retained: true, runs: [],
-    policy: {network_disabled: true, core_disabled: true, core_mount_disabled: true, headers_paused: false, loopback_requests_only: true}};
+    policy: {network_disabled: true, core_disabled: true, core_mount_disabled: true, headers_default_paused: true, loopback_requests_only: true}};
   const saveResult = () => fs.writeFileSync(path.join(out, 'result.json'), JSON.stringify(result, null, 2) + '\n');
   let current = null, interrupted = false, failure;
   const onSignal = () => { interrupted = true; };
@@ -143,13 +142,13 @@ async function run() {
     assert.equal(result.expected.sha256, meta.sha256);
     assert.equal(result.expected.tip_hash, meta.tip_hash);
     fs.writeFileSync(path.join(profile, 'settings.json'), JSON.stringify({
-      network_disabled: true, headers_paused: false, core_disabled: true, core_mount_disabled: true,
+      network_disabled: true, core_disabled: true, core_mount_disabled: true,
       bitcoin_data_dir: path.join(fixture, 'unused-core'), bitcoin_blocks_dir: path.join(fixture, 'unused-core', 'blocks'),
       serve_data: false, share_cache: false, onboarded: true, lan_discovery: false, satline_enabled: false, ord_enabled: false
     }));
     const env = childEnvironment(fixture);
     saveResult();
-    for (const phase of ['import', 'restart']) {
+    for (const phase of ['first-start', 'restart']) {
       const runStart = performance.now();
       const run = {phase, log: path.join(out, phase + '.log')};
       result.runs.push(run);
@@ -177,42 +176,42 @@ async function run() {
         return base;
       }, 'isolated runtime startup', state, 30000);
       run.startup_ms = roundMS(runStart);
-      let progressAt = 0;
-      const status = await waitFor(async () => {
-        const status = await jsonAt(base, '/api/v1/status');
-        run.last_status = status;
-        if (status.header_bootstrap_error) throw Error('Baseline validation: ' + status.header_bootstrap_error);
-        if (performance.now() - progressAt >= 10000) {
-          console.log(phase + ': ' + status.header_count + '/' + meta.count + ' headers (' + status.header_bootstrap_state + ')');
-          progressAt = performance.now();
-          saveResult();
-        }
-        const expectedState = phase === 'import' ? 'ready' : 'skipped';
-        return status.header_count === meta.count && status.header_bootstrap_state === expectedState ? status : false;
-      }, 'complete ' + phase + ' baseline', state);
+      const status = await jsonAt(base, '/api/v1/status');
       run.ready_ms = roundMS(runStart);
-      assert.equal(status.header_height, meta.count - 1);
-      assert.equal(status.tip_hash, meta.tip_hash);
+      assert.equal(status.ready, true);
+      assert.equal(status.hash_snapshot_error, undefined);
+      assert.equal(status.hash_snapshot_count, meta.count);
+      assert.equal(status.hash_snapshot_height, meta.count-1);
+      assert.equal(status.hash_snapshot_tip_hash, meta.tip_hash);
+      assert.equal(status.header_count, 0);
+      assert.equal(status.header_height, -1);
+      for (const height of [0,1,meta.count-1]) {
+        const entry = await jsonAt(base, '/api/v1/hashes?height='+height);
+        assert.equal(entry.height,height);
+        assert.equal(entry.source, 'shipped_block_hashes');
+        const reverse = await jsonAt(base, '/api/v1/hashes?hash='+entry.hash);
+        assert.deepEqual(reverse, entry);
+        if (height===meta.count-1) assert.equal(entry.hash,meta.tip_hash);
+      }
+      run.last_status = status;
       const network = await jsonAt(base, '/api/v1/network');
       assert.equal(network.enabled, false);
       assert.equal(network.core_enabled, false);
       assert.equal(network.core_mount_enabled, false);
-      assert.equal(network.headers_user_paused, false);
+      assert.equal(network.headers_user_paused, true);
       assert.equal(network.connected, 0);
       assert.equal(network.gateway_connected, 0);
       assert.equal(network.bootstrap_running, false);
       run.network = {enabled: network.enabled, connected: network.connected, gateway_connected: network.gateway_connected,
         core_enabled: network.core_enabled, core_mount_enabled: network.core_mount_enabled};
-      run.headers = {...diskTip(headers), sha256: await digest(headers)};
-      assert.deepEqual(run.headers, result.expected, phase + ' on-disk baseline exactly matches the release sidecar');
+      assert.equal(fs.existsSync(headers), false, 'hash-only startup created a header store');
       await stop(state);
       current = null;
       assert.equal(fs.existsSync(runtimePath), false, 'graceful quit removes its runtime record');
-      assert.equal(await digest(headers), meta.sha256, 'shutdown preserves the full baseline');
+      assert.equal(fs.existsSync(headers), false, 'shutdown created a header store');
       run.total_ms = roundMS(runStart);
       saveResult();
     }
-    assert.deepEqual(result.runs[1].headers, result.runs[0].headers, 'restart retains identical count, digest and selected tip');
     assert.equal(await digest(binary), result.binary_sha256, 'tested executable was not replaced during acceptance');
     assert.equal(await digest(sidecar), result.expected.sha256, 'release sidecar was not modified');
     result.status = 'passed';
@@ -240,7 +239,7 @@ async function run() {
     saveResult();
   }
   if (failure) throw failure;
-  console.log('Header bootstrap/restart: PASS (' + result.expected.count + ' headers, import ' + result.runs[0].ready_ms + 'ms, restart ' + result.runs[1].ready_ms + 'ms).');
+  console.log('Hash-only startup/restart: PASS (' + result.expected.count + ' block hashes, initial ' + result.runs[0].ready_ms + 'ms, restart ' + result.runs[1].ready_ms + 'ms).');
   console.log(path.join(out, 'result.json'));
 }
 

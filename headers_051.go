@@ -121,10 +121,13 @@ func (a *app) syncIndependentHeaders(ctx context.Context) error {
 	a.headerSyncMu.Lock()
 	defer a.headerSyncMu.Unlock()
 	a.headerChainMu.Lock()
-	_, e := ensureHeaderFile(a.headersPath)
+	count, e := ensureHeaderFile(a.headersPath)
 	a.headerChainMu.Unlock()
 	if e != nil {
 		return e
+	}
+	if count == 1 && a.getStatus().HeaderCount == 0 {
+		a.setStatus(func(s *appStatus) { s.HeaderCount, s.HeaderHeight, s.TipHash, s.Ready = 1, 0, genesisHashDisplay, true })
 	}
 	s, e := a.network.headerSession(ctx)
 	if e != nil {
@@ -260,7 +263,7 @@ func (a *app) syncIndependentHeaders(ctx context.Context) error {
 	return nil
 }
 func (a *app) superviseIndependentHeaders() {
-	baselineDone := false
+	baselineDone := a.hasHashPackage()
 	var lastHeaderFeed time.Time
 	for {
 		if a.network.ctx.Err() != nil {

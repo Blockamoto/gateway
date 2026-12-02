@@ -105,7 +105,17 @@ func (a *app) indexProviderViews() []indexProviderView {
 			local.PublicBlocks = append(local.PublicBlocks, heightInterval{From: b.Height, To: b.Height})
 		}
 	}
-	return buildIndexProviderViews(s, core, local)
+	rows := buildIndexProviderViews(s, core, local)
+	if end := a.shippedHashHeight(); end >= 0 {
+		if t, err := a.blockHashTarget(end); err == nil && t.ChainAuthority == shippedHashAuthority {
+			from := int64(0)
+			if local.Headers != nil {
+				from = local.Headers.Height + 1
+			}
+			rows = append(rows, indexProviderView{ID: blockHeightIndex, Provider: shippedHashAuthority, Coverage: []heightInterval{{from, end}}, Completeness: "shipped_prefix", Verification: "shipped_snapshot", Queryable: true, Note: "Release-supplied block hashes, ordered by height."})
+		}
+	}
+	return rows
 }
 
 func applyStatusBrowseSources(rows []indexProviderView, sources map[string]indexTimelineSource) {

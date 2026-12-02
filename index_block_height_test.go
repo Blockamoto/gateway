@@ -49,11 +49,11 @@ func TestBlockHeightFollowsSelectedHeadersWithoutBodies(t *testing.T) {
 		t.Fatalf("negative lookup: %d %s", w.Code, w.Body)
 	}
 	result, err := a.queryBlockHeights(ctx, nil, 1)
-	if err != nil || !result.Truncated || result.Total != 2 || result.Rows[0] != (blockHeightRow{1, expected}) {
+	if err != nil || !result.Truncated || result.Total != 2 || result.Rows[0] != (blockHeightRow{1, expected, "bod_headers"}) {
 		t.Fatal(result, err)
 	}
 	def, err := findIndexDefinition(blockHeightIndex)
-	if err != nil || def.Buildable || len(def.Dependencies) != 1 || def.Dependencies[0] != "headers" {
+	if err != nil || def.Buildable || len(def.Dependencies) != 0 || !def.DefaultTrack || def.Name != "Block Hashes" {
 		t.Fatal(def, err)
 	}
 	timeline := a.indexTimeline([]indexDefinition{def}, nil, nil)

@@ -682,8 +682,11 @@ func (a *app) planIndexRunResolved(ctx context.Context, req indexRunRequest, res
 	if err != nil {
 		return indexRunPlan{}, err
 	}
-	authority := a.currentChainAuthority()
+	authority := a.indexRunSourceAuthority(req)
 	p := indexRunPlan{Ready: true, In: req.In, Out: req.Out, Request: req, TargetHeight: authority.Height, TargetHash: authority.Hash, RawRetention: runRawRetention(req), Consumers: []indexRunProgress{}, Notes: []string{"Each consumer publishes its own checkpoint. Blocks On is the only raw retention choice for this run."}}
+	if authority.Source == shippedHashAuthority {
+		p.Notes = append(p.Notes, "Block heights beyond the local header chain use shipped hashes. Each acquired body must match its expected hash and commitments.")
+	}
 	if parcel, ok := runSelection(req, bitmapReplayParcelID); ok && indexRunSelectionEnabled(parcel) && (req.In == nil || *req.In != 0) {
 		p.Ready = false
 		p.Notes = append(p.Notes, "Bitmap Parcels requires In at block zero for its selected proof prefix.")
@@ -1034,7 +1037,7 @@ func (a *app) planIndexRunResolved(ctx context.Context, req indexRunRequest, res
 		}
 		q.Dependencies = []indexRunDependency{{Index: "blocks", Kind: "source", State: "obtainable_on_demand", Reason: "Verified source blocks are available from local storage or Bitcoin peers.", Action: "inspect_sources"}}
 		if c.Index == "blocks" {
-			q.Dependencies = []indexRunDependency{{Index: "headers", Kind: "source", State: "selected_chain", Reason: "Raw Blocks verifies each body against its selected-chain header.", Action: "inspect_sources"}}
+			q.Dependencies = []indexRunDependency{{Index: blockHeightIndex, Kind: "source", State: authority.Source, Reason: "Raw Blocks checks each body against the expected hash at its height, including its transaction and applicable witness commitments.", Action: "inspect_sources"}}
 		}
 		if c.Index == "address-state" {
 			state := "ready"

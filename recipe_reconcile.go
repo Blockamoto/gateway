@@ -9,6 +9,9 @@ import (
 // Caller holds the local selected-header lock. Explicit marks are consent to
 // specific blocks and must not silently follow a reorg.
 func (a *app) recipeLocalMarksLocked(req indexRunRequest) error {
+	return a.recipeMarksLocked(req, false)
+}
+func (a *app) recipeMarksLocked(req indexRunRequest, allowShipped bool) error {
 	for _, mark := range []struct {
 		height *int64
 		hash   string
@@ -19,12 +22,14 @@ func (a *app) recipeLocalMarksLocked(req indexRunRequest) error {
 		if mark.height == nil {
 			return fmt.Errorf("invalid marked recipe boundary")
 		}
-		header, err := readHeaderAt(a.headersPath, *mark.height)
+		target, err := a.blockHashTargetLocked(*mark.height)
+		if err == nil && !allowShipped && !target.LocalHeader {
+			return fmt.Errorf("marked recipe boundary requires a selected local header")
+		}
 		if err != nil {
 			return fmt.Errorf("marked recipe boundary unavailable: %w", err)
 		}
-		digest := hash256(header)
-		if !strings.EqualFold(reverseHex(digest[:]), mark.hash) {
+		if !strings.EqualFold(target.HashDisplay, mark.hash) {
 			return fmt.Errorf("marked recipe boundary changed; review the global window")
 		}
 	}

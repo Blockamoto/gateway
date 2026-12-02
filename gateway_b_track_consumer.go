@@ -11,6 +11,7 @@ type bTrackRow struct {
 	Tx     *int                       `json:"tx_index,omitempty"`
 	Input  *int                       `json:"input_index,omitempty"`
 	Output *int                       `json:"output_index,omitempty"`
+	Item   *int                       `json:"item_index,omitempty"`
 	Fields map[string]json.RawMessage `json:"fields"`
 }
 type bTrackTransaction struct {
@@ -20,15 +21,16 @@ type bTrackTransaction struct {
 	Outputs int    `json:"output_count"`
 }
 type bTrackResult struct {
-	Height       int64               `json:"height"`
-	Hash         string              `json:"block_hash"`
-	Index        string              `json:"index"`
-	Revision     string              `json:"revision"`
-	Kind         string              `json:"kind"`
-	Schema       map[string]string   `json:"schema"`
-	Transactions []bTrackTransaction `json:"transactions"`
-	Rows         []bTrackRow         `json:"rows"`
-	Checkpoint   *bTrackCheckpoint   `json:"checkpoint,omitempty"`
+	Height           int64               `json:"height"`
+	Hash             string              `json:"block_hash"`
+	Index            string              `json:"index"`
+	Revision         string              `json:"revision"`
+	Kind             string              `json:"kind"`
+	Schema           map[string]string   `json:"schema"`
+	Transactions     []bTrackTransaction `json:"transactions"`
+	TransactionCount int                 `json:"transaction_count,omitempty"`
+	Rows             []bTrackRow         `json:"rows"`
+	Checkpoint       *bTrackCheckpoint   `json:"checkpoint,omitempty"`
 }
 
 func (a *app) evaluateBTrack(ctx context.Context, e bTrackEntry, b blockView) (json.RawMessage, error) {
@@ -39,14 +41,21 @@ func (a *app) evaluateBTrackFrom(ctx context.Context, e bTrackEntry, b blockView
 	if !e.canRun() {
 		return nil, fmt.Errorf("recipe revision requires a different Workbench interpreter")
 	}
-	if !b.Verification.HeaderChainMatch || !integrityVerified(b) || uint64(len(b.Transactions)) != b.TransactionCount {
+	evidence := "gateway-selected-header"
+	if !b.Verification.HeaderChainMatch {
+		if hash, ok := a.shippedHashAt(b.Height); !ok || hash != b.Hash || b.VerificationState != shippedHashAuthority {
+			return nil, fmt.Errorf("Workbench track requires an expected block hash")
+		}
+		evidence = shippedHashEvidence
+	}
+	if !integrityVerified(b) || uint64(len(b.Transactions)) != b.TransactionCount {
 		return nil, fmt.Errorf("Workbench track requires a complete selected, verified block")
 	}
 	raw, proof, err := exactVerifiedBlockPayload(b)
 	if err != nil {
 		return nil, err
 	}
-	anchor := map[string]any{"kind": "gateway", "network": "mainnet", "evidence": "gateway-selected-header", "height": b.Height, "block_hash": b.Hash, "size": len(raw), "sha256": hex.EncodeToString(proof.SHA[:])}
+	anchor := map[string]any{"kind": "gateway", "network": "mainnet", "evidence": evidence, "height": b.Height, "block_hash": b.Hash, "size": len(raw), "sha256": hex.EncodeToString(proof.SHA[:])}
 	request := map[string]any{"recipe": e.Recipe, "raw": raw, "anchor": anchor}
 	if e.State != nil && b.Height != e.State.Origin {
 		if b.Height < e.State.Origin || len(raw) < 80 || reverseHex(raw[4:36]) != prior.Hash || !recipeStoreHashValid(prior.Unit) || prior.Values == nil {
@@ -76,8 +85,9 @@ func (a *app) evaluateBTrackFrom(ctx context.Context, e bTrackEntry, b blockView
 			return nil, fmt.Errorf("invalid serialized transaction inventory")
 		}
 	}
+	referenced := make([]bool, len(result.Transactions))
 	for _, r := range result.Rows {
-		if r.Input != nil && r.Output != nil || r.Tx == nil && (r.Input != nil || r.Output != nil) {
+		if r.Input != nil && r.Output != nil || r.Tx == nil && (r.Input != nil || r.Output != nil) || r.Item != nil && r.Input == nil {
 			return nil, fmt.Errorf("invalid source coordinate")
 		}
 		if r.Tx != nil {
@@ -85,8 +95,12 @@ func (a *app) evaluateBTrackFrom(ctx context.Context, e bTrackEntry, b blockView
 				return nil, fmt.Errorf("transaction coordinate outside verified block")
 			}
 			tx := result.Transactions[*r.Tx]
+			referenced[*r.Tx] = true
 			if r.Input != nil && (*r.Input < 0 || *r.Input >= tx.Inputs) || r.Output != nil && (*r.Output < 0 || *r.Output >= tx.Outputs) {
 				return nil, fmt.Errorf("input/output coordinate outside verified transaction")
+			}
+			if r.Item != nil && (*r.Item < 0 || *r.Item >= len(b.Transactions[*r.Tx].Inputs[*r.Input].Witness)) {
+				return nil, fmt.Errorf("witness item outside verified input")
 			}
 		}
 		if len(r.Fields) != len(e.Schema) {
@@ -97,6 +111,24 @@ func (a *app) evaluateBTrackFrom(ctx context.Context, e bTrackEntry, b blockView
 				return nil, fmt.Errorf("missing result field %q", k)
 			}
 		}
+	}
+	if e.Interpreter == priorTableInterpreter {
+		for i := range result.Rows {
+			result.Rows[i].Item = nil
+		}
+		return json.Marshal(result)
+	}
+	// Keep the original block positions for sparse results. Other transactions
+	// can be unfolded again from the block and need no entry in this pack.
+	all := result.Transactions
+	result.Transactions = all[:0]
+	for i, tx := range all {
+		if referenced[i] {
+			result.Transactions = append(result.Transactions, tx)
+		}
+	}
+	if len(result.Transactions) != len(all) {
+		result.TransactionCount = len(all)
 	}
 	return json.Marshal(result)
 }
@@ -179,7 +211,7 @@ func (c *bTrackConsumer) Rebind(ctx context.Context, height int64, hash string) 
 }
 
 func (c *bTrackConsumer) Next(ctx context.Context) (recipeConsumerProgress, error) {
-	p := recipeConsumerProgress{State: "range_complete", ChainSnapshot: c.targetHash, Evidence: "selected_header_and_workbench_result"}
+	p := recipeConsumerProgress{State: "range_complete", ChainSnapshot: c.targetHash, Evidence: "expected_block_hash_and_workbench_result"}
 	var prior bTrackPrior
 	if c.e.State != nil && c.next <= c.target {
 		var err error
@@ -261,12 +293,11 @@ func (c *bTrackConsumer) Apply(ctx context.Context, w recipeConsumerWork, b bloc
 		outer := guard
 		guard = func(publish func() error) error {
 			return outer(func() error {
-				header, err := readHeaderAt(c.a.headersPath, c.target)
+				target, err := c.a.blockHashTargetLocked(c.target)
 				if err != nil {
 					return err
 				}
-				hash := hash256(header)
-				if reverseHex(hash[:]) != w.ChainSnapshot {
+				if target.HashDisplay != w.ChainSnapshot {
 					return fmt.Errorf("selected Workbench run target changed before checkpoint publication")
 				}
 				return publish()

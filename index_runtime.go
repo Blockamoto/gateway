@@ -858,11 +858,17 @@ func (a *app) indexChainState(c *indexCheckpoint) string {
 	if e != nil {
 		t, e = a.localBlockTarget(c.Height)
 	}
+	if e != nil && c.Definition == "blocks" && a.shippedHashHeight() >= c.Height {
+		t, e = a.blockHashTarget(c.Height)
+	}
 	if e != nil {
 		return "anchor_unavailable"
 	}
 	if t.HashDisplay != c.BlockHash {
 		return "stale_reorg_resume_required"
+	}
+	if t.ChainAuthority == shippedHashAuthority {
+		return shippedHashAuthority
 	}
 	return "selected_chain"
 }

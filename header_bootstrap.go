@@ -14,9 +14,8 @@ import (
 	"time"
 )
 
-// Only empty development placeholders are embedded. Fresh-install packages
-// supply bootstrap/headers-mainnet.{bin,json} beside the executable; application
-// update archives never carry the historical snapshot in any executable.
+// Legacy fresh packages carried 80-byte headers. Preserve that import path
+// when upgrading one of those installations. New packages ship ordered hashes.
 //
 //go:embed assets/bootstrap/headers-mainnet.bin
 var releaseHeaderBytes []byte
@@ -207,9 +206,26 @@ func (a *app) importHeaderBaseline(ctx context.Context, raw, metadata []byte) er
 }
 
 // Build-time verification runs without opening a profile or starting networking.
-func verifyReleaseBootstrap() error {
+func verifyReleaseBootstrap(source string) error {
 	if _, e := bundledUpdateChannels(); e != nil {
 		return e
+	}
+	exePath, e := os.Executable()
+	if e != nil {
+		return e
+	}
+	hashes, snapshot, e := readShippedHashes(filepath.Dir(exePath))
+	if e != nil {
+		return e
+	}
+	if source != "" {
+		if e = verifyHashSnapshotSource(source, hashes); e != nil {
+			return e
+		}
+	}
+	if len(hashes) > 0 {
+		fmt.Printf("Checked %d mainnet block hashes through height %d, tip %s, SHA-256 %s\n", snapshot.Count, snapshot.Count-1, snapshot.TipHash, snapshot.SHA256)
+		return nil
 	}
 	raw, metadata, e := packagedHeaderBaseline()
 	if e != nil {

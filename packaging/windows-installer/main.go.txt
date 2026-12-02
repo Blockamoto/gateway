@@ -171,7 +171,7 @@ func writePayload(installDir string) error {
 	if err := os.MkdirAll(bootstrapDir, 0755); err != nil {
 		return err
 	}
-	for _, name := range []string{"headers-mainnet.bin", "headers-mainnet.json"} {
+	for _, name := range []string{"hashes-mainnet.bin", "hashes-mainnet.json"} {
 		b, err := payload.ReadFile("payload/bootstrap/" + name)
 		if err != nil {
 			return err
@@ -503,7 +503,7 @@ func install(installDir string, startup, god, bitcoin, browserSetup, launch bool
 	// Stage each file before replacing it. Existing processes can refuse the rename;
 	// in that case keep their binary and ask the user to close Gateway and retry.
 	files := []string{"GatewayClient.exe", "GatewayOnDemand.exe", "GatewayNativeHost.exe", "GatewayUpdateHelper.exe", "COMPATIBILITY.json", "TESTING-__GATEWAY_VERSION__.md", "LICENSE", "THIRD-PARTY-NOTICES.txt", "GO-LICENSE.txt", "installed.marker", "update-defaults.json"}
-	files = append(files, filepath.Join("bootstrap", "headers-mainnet.bin"), filepath.Join("bootstrap", "headers-mainnet.json"))
+	files = append(files, filepath.Join("bootstrap", "hashes-mainnet.bin"), filepath.Join("bootstrap", "hashes-mainnet.json"))
 	entries, err := os.ReadDir(filepath.Join(staging, "browser-companion"))
 	if err != nil {
 		return err
@@ -840,7 +840,7 @@ func uninstall(quiet, purge, confirmed bool, extra []string) error {
 		}
 	}
 	_ = os.Remove(filepath.Join(installDir, "browser-companion"))
-	for _, name := range []string{"headers-mainnet.bin", "headers-mainnet.json"} {
+	for _, name := range []string{"hashes-mainnet.bin", "hashes-mainnet.json"} {
 		_ = os.Remove(filepath.Join(installDir, "bootstrap", name))
 	}
 	// Remove only an empty package directory; preserve any unrelated files.

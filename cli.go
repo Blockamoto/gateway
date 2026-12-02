@@ -23,7 +23,7 @@ Usage:
   gateway-client resolve <query>          Resolve .bitcoin, positional or god:// addresses
   gateway-client block <height|hash|tip>   Fetch and verify a Bitcoin block
   gateway-client transaction <txid|coord>  View a transaction from a known block
-  gateway-client getblockhash <height>    Resolve a selected-chain height to its block hash
+  gateway-client getblockhash <height>    Resolve a height to its block hash and source
   gateway-client headers                 Inspect local header coverage
   gateway-client peers                   Inspect ordinary Bitcoin peer connections
   gateway-client status                  Inspect Gateway and optional Core status
@@ -41,7 +41,7 @@ Indexes:
   gateway-client index live <index-id> <enable|pause|resume|disable> [--retention ephemeral|cache|retain]
   gateway-client index pause              Pause after the current source request
 
-Headers and Raw Blocks are the built-in indexes in this version.
+Block Hashes supplies the packaged height map. Headers and Raw Blocks can be retained independently.
 A transaction ID alone may need a block hint when its block is not locally indexed.
 
 Aliases:

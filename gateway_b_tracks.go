@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -66,8 +65,15 @@ func validBTrackID(id string) bool {
 }
 
 func (e bTrackEntry) canRun() bool {
-	return e.ID != blockHeightIndex && e.Runnable && e.Interpreter != "" && e.Interpreter == bTrackInterpreter()
+	current := bTrackInterpreter()
+	return e.ID != blockHeightIndex && e.Runnable && e.Interpreter != "" && (e.Interpreter == current ||
+		(current == sparseTableInterpreter && e.Interpreter == priorTableInterpreter))
 }
+
+// Only this audited transition shares evaluation semantics. Old revisions
+// retain their serialized inventory and omit the new witness-item coordinate.
+const priorTableInterpreter = "4f49c2798dc0d182349cd1cea1b5931e8f30f85992083e43d49b3679f9e7f122"
+const sparseTableInterpreter = "fa88484d1f4cd22eb30a92fc62edb3b398efaec8e116ce3a81c3d07922e20e9c"
 
 func bTrackRevision(e bTrackEntry) string { e.Revision = ""; return indexDigest(e) }
 func bTrackDefinitions(root string) string {
@@ -219,8 +225,8 @@ func (a *app) saveBTrack(ctx context.Context, e bTrackEntry, previous string) (b
 	return e, nil
 }
 
-func (a *app) listBTracks(ctx context.Context) ([]bTrackListing, error) {
-	out := []bTrackListing{}
+func (a *app) bTrackHeads(ctx context.Context) ([]bTrackEntry, error) {
+	out := []bTrackEntry{}
 	dir := bTrackDefinitions(a.dataDir)
 	if err := updateapply.CheckPath(dir); err != nil {
 		return nil, err
@@ -233,6 +239,9 @@ func (a *app) listBTracks(ctx context.Context) ([]bTrackListing, error) {
 		return nil, err
 	}
 	for _, d := range dirs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if !d.IsDir() || !recipeStoreHashValid(d.Name()) {
 			continue
 		}
@@ -255,6 +264,19 @@ func (a *app) listBTracks(ctx context.Context) ([]bTrackListing, error) {
 			return nil, err
 		}
 		e.Runnable = e.canRun()
+		out = append(out, e)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
+func (a *app) listBTracks(ctx context.Context) ([]bTrackListing, error) {
+	heads, err := a.bTrackHeads(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]bTrackListing, 0, len(heads))
+	for _, e := range heads {
 		list := bTrackListing{bTrackEntry: e, Coverage: []bTrackRange{}}
 		store, err := openBTrackStore(a.dataDir, e.ID, e.Revision)
 		if err != nil {
@@ -277,7 +299,6 @@ func (a *app) listBTracks(ctx context.Context) ([]bTrackListing, error) {
 		}
 		out = append(out, list)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
 }
 
@@ -327,12 +348,8 @@ func (a *app) handleBTracks(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) bTrackHeader(height int64) (string, error) {
-	header, err := a.readSelectedHeader(height)
-	if err != nil {
-		return "", err
-	}
-	hash := hash256(header)
-	return reverseHex(hash[:]), nil
+	target, err := a.blockHashTarget(height)
+	return target.HashDisplay, err
 }
 
 func (a *app) bTrackSelectedRanges(ctx context.Context, anchors []recipeCoverageAnchor) ([]bTrackRange, error) {
@@ -341,12 +358,11 @@ func (a *app) bTrackSelectedRanges(ctx context.Context, anchors []recipeCoverage
 		return ranges, err
 	}
 	defer a.headerChainMu.RUnlock()
-	f, err := os.Open(a.headersPath)
+	v, err := a.openBlockHashesLocked()
 	if err != nil {
 		return ranges, err
 	}
-	defer f.Close()
-	var header [80]byte
+	defer v.close()
 	for _, anchor := range anchors {
 		if err = ctx.Err(); err != nil {
 			return ranges, err
@@ -354,14 +370,14 @@ func (a *app) bTrackSelectedRanges(ctx context.Context, anchors []recipeCoverage
 		if anchor.Height < 0 || anchor.Height > 2147483647 {
 			return ranges, fmt.Errorf("invalid saved block height")
 		}
-		if _, err = f.ReadAt(header[:], anchor.Height*80); err != nil {
-			if errors.Is(err, io.EOF) {
-				break
-			}
+		if anchor.Height >= v.count {
+			break
+		}
+		target, err := v.at(anchor.Height)
+		if err != nil {
 			return ranges, err
 		}
-		h := hash256(header[:])
-		if reverseHex(h[:]) != anchor.BlockHash {
+		if target.HashDisplay != anchor.BlockHash {
 			continue
 		}
 		n := len(ranges)

@@ -36,7 +36,7 @@ func releaseAvailability() map[string]bool {
 }
 
 func releaseLockReason(id string) string {
-	return fmt.Sprintf("%s is unavailable in the Headers, Raw Blocks and Block Height baseline.", id)
+	return fmt.Sprintf("%s is unavailable in the Block Hashes, Headers and Raw Blocks catalogue.", id)
 }
 
 func requireReleaseFeature(id string) error {

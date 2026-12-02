@@ -58,6 +58,12 @@ def inputs():
     return result
 
 
+def baseline_format(version):
+    if tuple(map(int, version.split('.'))) < (0, 8, 0):
+        return 'headers-mainnet', 80
+    return 'hashes-mainnet', 32
+
+
 def expected_members(version, fresh):
     names = {'gateway-client', 'gateway-update-helper', 'BINARY-AUDIT.json',
              'COMPATIBILITY.json', 'SOURCE-REVISION.txt', 'SHA256SUMS.txt', 'README.txt',
@@ -66,7 +72,8 @@ def expected_members(version, fresh):
              'UPDATES.md', 'GATEWAY-ROADMAP.md', 'INDEXING.md', 'STATUS.md',
              'RELEASE-ACCEPTANCE.json'}
     if fresh:
-        names.update({'bootstrap/headers-mainnet.bin', 'bootstrap/headers-mainnet.json'})
+        name, _ = baseline_format(version)
+        names.update('bootstrap/' + name + ext for ext in ('.bin', '.json'))
     return names
 
 
@@ -152,19 +159,23 @@ def audit_package(package, data, source_compatibility, fresh):
                 and audit[field]['sha256'] == expected and audit[field]['bytes'] == binary.stat().st_size,
                 'Embedded binary audit mismatch: ' + name)
     if fresh:
-        baseline = package / 'bootstrap/headers-mainnet.bin'
-        meta = load_json(package / 'bootstrap/headers-mainnet.json')
+        name, width = baseline_format(data['version'])
+        baseline = package/'bootstrap'/(name+'.bin')
+        meta = load_json(package/'bootstrap'/(name+'.json'))
         require(meta['schema'] == 1 and meta['network'] == 'mainnet'
                 and type(meta['count']) is int and 1 < meta['count'] <= 2_000_000
-                and baseline.stat().st_size == 80 * meta['count'] and sha(baseline) == meta['sha256'],
-                'Fresh header sidecar metadata/hash mismatch')
+                and baseline.stat().st_size == width * meta['count'] and sha(baseline) == meta['sha256'],
+                'Fresh hash snapshot metadata/hash mismatch')
         with baseline.open('rb') as stream:
-            first = stream.read(80)
-            stream.seek(-80, 2)
-            last = stream.read(80)
-        display = lambda raw: hashlib.sha256(hashlib.sha256(raw).digest()).digest()[::-1].hex()
+            first = stream.read(width)
+            stream.seek(-width, 2)
+            last = stream.read(width)
+        def display(raw):
+            if width == 80:
+                raw = hashlib.sha256(hashlib.sha256(raw).digest()).digest()
+            return raw[::-1].hex()
         require(display(first) == '000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f'
-                and display(last) == meta['tip_hash'], 'Header endpoint identity mismatch')
+                and display(last) == meta['tip_hash'], 'Hash snapshot endpoint identity mismatch')
 
 
 def main():

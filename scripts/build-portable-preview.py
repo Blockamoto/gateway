@@ -10,6 +10,8 @@ import subprocess
 import sys
 import zipfile
 
+from hash_snapshot import capture, FILES as HASH_FILES
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -20,7 +22,12 @@ def main():
     version = (ROOT / 'VERSION.txt').read_text(encoding='utf-8').strip()
     parser.add_argument('--out', type=Path, default=ROOT / 'build' / ('portable-v' + version + '-reviewed'))
     parser.add_argument('--archive', type=Path, help='separate ZIP destination; existing archives are preserved')
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument('--headers-baseline', type=Path, help='genesis-first mainnet headers used to generate and check the shipped hashes')
+    source.add_argument('--without-header-baseline', action='store_true', help='explicit development package without shipped hashes')
     args = parser.parse_args()
+    if Path(args.go).is_file():
+        args.go = str(Path(args.go).resolve())
     out = args.out.resolve()
     archive = (args.archive or out.parent / ('Gateway-v' + version + '-reviewed-portable-preview-windows-amd64.zip')).resolve()
     if archive.exists():
@@ -30,9 +37,29 @@ def main():
                     '--out', str(ROOT / 'gateway_windows_amd64.syso')], cwd=ROOT, check=True,
                    stdout=subprocess.DEVNULL)
     env = dict(os.environ, GO111MODULE='off', CGO_ENABLED='0', GOOS='windows', GOARCH='amd64')
-    subprocess.run([args.go, 'build', '-trimpath', '-ldflags',
-                    '-s -w -X main.portablePreviewBuild=' + version,
+    meta = capture(args.headers_baseline, out/'bootstrap')
+    flags = '-s -w -X main.portablePreviewBuild=' + version
+    if args.headers_baseline:
+        flags += ' -X main.releaseHashSnapshotSHA256=' + meta['sha256']
+    subprocess.run([args.go, 'build', '-trimpath', '-ldflags', flags,
                     '-o', str(out / 'GatewayClient.exe'), '.'], cwd=ROOT, env=env, check=True)
+    if args.headers_baseline:
+        check = ['-verify-hash-source', str(args.headers_baseline.resolve())]
+        if sys.platform == 'win32':
+            subprocess.run([str(out/'GatewayClient.exe'), *check], check=True)
+        else:
+            # Validate with a native client reading the same external payload.
+            import tempfile
+            with tempfile.TemporaryDirectory() as temp:
+                verifier = Path(temp)/'gateway-client'
+                (Path(temp)/'bootstrap').mkdir()
+                for name in HASH_FILES:
+                    shutil.copy2(out/'bootstrap'/name, Path(temp)/'bootstrap'/name)
+                host = dict(os.environ, GO111MODULE='off', CGO_ENABLED='0')
+                host.pop('GOOS',None)
+                host.pop('GOARCH',None)
+                subprocess.run([args.go,'build','-trimpath','-ldflags',flags,'-o',str(verifier),'.'], cwd=ROOT, env=host, check=True)
+                subprocess.run([str(verifier),*check], check=True)
     identity = json.loads((ROOT / 'browser-companion' / 'PREVIEW-IDENTITY.json').read_text(encoding='utf-8'))
     subprocess.run([args.go, 'build', '-trimpath', '-ldflags',
                     '-s -w -X main.extensionID=' + identity['extension_id'],
@@ -80,12 +107,13 @@ def main():
     dirty = bool(subprocess.check_output(['git', 'status', '--porcelain', '--untracked-files=normal'], cwd=ROOT, text=True))
     names = ['GatewayClient.exe', 'LICENSE', 'THIRD-PARTY-NOTICES.txt', 'GO-LICENSE.txt',
              'COMPATIBILITY.json', 'Preview.ps1', 'Start-Preview.cmd', 'Stop-Preview.cmd']
+    names.extend('bootstrap/' + name for name in HASH_FILES)
     names.extend(review_docs)
     names.extend(recipe_names)
     names.extend(['GatewayPreviewNativeHost.exe', 'portable.marker', 'Test-PreviewCompanion.js'])
     names.extend('browser-companion/' + name for name in companion_names)
     manifest = dict(version=version, kind='local-portable-development-preview', source_revision=revision,
-                    source_dirty=dirty, updates='disabled at build time', installers=False,
+                    source_dirty=dirty, block_hashes=meta, updates='disabled at build time', installers=False,
                     files={name: hashlib.sha256((out / name).read_bytes()).hexdigest() for name in names})
     (out / 'artifact-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
     with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED) as package:

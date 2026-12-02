@@ -5,7 +5,7 @@
     const byParent=new Map();for(const n of nodes){const key=n.parent||'';if(!byParent.has(key))byParent.set(key,[]);byParent.get(key).push(n);}
     const rows=[],seen=new Set();function visit(parent,depth){for(const node of byParent.get(parent)||[]){if(seen.has(node.id))continue;seen.add(node.id);const children=byParent.get(node.id)||[];rows.push({node,depth,hasChildren:children.length>0});if(expanded[node.id]!==false)visit(node.id,depth+1);}}visit('',0);return rows;
   }
-  function mount({document:doc,controls,container,api,definitionFor,drawLane,select,afterLayout,getRecipes,navigate,onSaved,onBrowse}){
+  function mount({document:doc,controls,container,api,definitionFor,drawLane,select,afterLayout,getRecipes,getSources,navigate,onSaved,onBrowse}){
     const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
     const label=(text,input)=>{const x=el('label',text);x.append(input);return x;};
     const button=(text,fn)=>{const x=el('button',text);x.type='button';x.addEventListener('click',fn);return x;};
@@ -23,25 +23,27 @@
     parent.addEventListener('change',()=>{formRevision++;});
     function setKind(){index.disabled=kind.value!=='track';if(getRecipes)index.parentElement.hidden=index.disabled;}
     kind.addEventListener('change',()=>{formRevision++;setKind();});
+    let sourceMode=false;
+    const availableChoices=()=>sourceMode?(getSources?.()||[]):(getRecipes?.()||[]);
     function recipeOptions(){
       if(!getRecipes)return;
-      const previous=index.value,choices=getRecipes(),key=JSON.stringify(choices.map(r=>[r.id,r.name,r.runnable]));
+      const previous=index.value,choices=availableChoices(),key=JSON.stringify(choices.map(r=>[r.id,r.name,r.runnable]));
       if(index.dataset.options===key)return;
       index.dataset.options=key;
-      const placeholder=el('option','Choose a saved recipe');placeholder.value='';
+      const placeholder=el('option',sourceMode?'Choose a source track':'Choose a saved recipe');placeholder.value='';
       const options=choices.map(r=>{
         const option=el('option',r.name+' ('+r.id+')'+(r.runnable===false?' · unavailable for block indexing':''));
         option.value=r.id;option.disabled=r.runnable===false;return option;
       });
       index.replaceChildren(placeholder,...options);index.value=choices.some(r=>r.id===previous)?previous:'';
     }
-    if(getRecipes){recipeOptions();setKind();index.addEventListener('change',()=>{formRevision++;const recipe=getRecipes().find(r=>r.id===index.value);if(recipe)name.value=recipe.name;});}
+    if(getRecipes){recipeOptions();setKind();index.addEventListener('change',()=>{formRevision++;const recipe=availableChoices().find(r=>r.id===index.value);if(recipe)name.value=recipe.name;});}
     function parentOptions(){const previous=parent.value||'',choices=[['','Root']];for(const row of flatten(nodes,{}).filter(row=>row.node.kind==='category'))choices.push([row.node.id,'— '.repeat(Math.min(row.depth,8))+row.node.name+' ('+row.node.kind+')']);
       if(previous&&!choices.some(([id])=>id===previous))choices.push([previous,'Previous parent unavailable: '+previous]);
       parent.replaceChildren(...choices.map(([id,title])=>{const o=el('option',title);o.value=id;return o;}));parent.value=previous;}
     function paint(){for(const entry of lanes){const d=definitionFor(entry.node.index);if(d&&!d.locked)drawLane(entry.canvas,d);}}
     function availabilityKey(){return JSON.stringify(nodes.filter(n=>n.kind==='track').map(n=>{const d=definitionFor(n.index);return [n.index,!!d,!!d?.locked,d?.validated,d?.runnable,d?.revision];}));}
-    function openNode(node){editing=selected=node.id;formRevision++;name.value=node.name;kind.value=node.kind;kind.disabled=true;setKind();recipeOptions();if(getRecipes&&node.index&&![...index.children].some(option=>option.value===node.index)){const option=el('option',node.index+' (existing reference)');option.value=node.index;index.append(option);}index.value=node.index||'';parent.value=node.parent||'';summary.textContent='Timeline row settings';add.textContent='Save row';details.open=true;for(const row of container.children){row.dataset.selected=String(row.dataset.presentationId===selected);row.querySelector?.('.presentation-select')?.setAttribute('aria-pressed',row.dataset.selected);}select?.(node.index,node);}
+    function openNode(node){sourceMode=!!getSources?.().some(d=>d.id===node.index);editing=selected=node.id;formRevision++;name.value=node.name;kind.value=node.kind;kind.disabled=true;setKind();recipeOptions();if(getRecipes&&node.index&&![...index.children].some(option=>option.value===node.index)){const option=el('option',node.index+' (existing reference)');option.value=node.index;index.append(option);}index.value=node.index||'';parent.value=node.parent||'';summary.textContent='Timeline row settings';add.textContent='Save row';details.open=true;for(const row of container.children){row.dataset.selected=String(row.dataset.presentationId===selected);row.querySelector?.('.presentation-select')?.setAttribute('aria-pressed',row.dataset.selected);}select?.(node.index,node);}
     async function move(id,target,after){if(busy||id===target)return false;const source=nodes.find(n=>n.id===id),destination=nodes.find(n=>n.id===target);if(!source||!destination||(source.parent||'')!==(destination.parent||''))return false;const requested=nodes.filter(n=>n.id!==id),at=requested.findIndex(n=>n.id===target);requested.splice(at+(after?1:0),0,source);return commit(requested,'Row order saved.');}
     function render(){availability=availabilityKey();lanes=[];const rows=flatten(nodes,expanded),items=[];
       for(const {node,depth,hasChildren} of rows){const row=el('div',undefined,'presentation-row');row.dataset.presentationId=node.id;row.dataset.presentationKind=node.kind;
@@ -54,7 +56,7 @@
         row.addEventListener('dragover',event=>{const source=nodes.find(n=>n.id===dragging);if(!source||source.id===node.id||(source.parent||'')!==(node.parent||''))return;event.preventDefault();event.stopPropagation();row.dataset.reorderDrop='true';event.dataTransfer.dropEffect='move';});row.addEventListener('dragleave',()=>delete row.dataset.reorderDrop);row.addEventListener('drop',event=>{if(!dragging)return;event.preventDefault();event.stopPropagation();const source=dragging;dragging=null;delete row.dataset.reorderDrop;move(source,node.id,event.clientY>row.getBoundingClientRect().top+row.getBoundingClientRect().height/2);});
         const d=node.kind==='track'?definitionFor(node.index):null;
         const go=button(node.name,()=>openNode(node));go.className='presentation-select';go.setAttribute('aria-pressed',String(selected===node.id));go.title='Open '+node.name;const actions=el('div',undefined,'timeline-track-actions');
-        if(d?.savedRecipe&&doc.defaultView?.GatewayIndexHelp)actions.append(doc.defaultView.GatewayIndexHelp.controls({document:doc,id:d.id,definition:()=>definitionFor(d.id)}));
+        if(d&&doc.defaultView?.GatewayIndexHelp)actions.append(doc.defaultView.GatewayIndexHelp.controls({document:doc,id:d.id,definition:()=>definitionFor(d.id)}));
         head.append(go,actions);
         row.append(head);
         const lane=el('div',undefined,'presentation-lane');
@@ -78,7 +80,7 @@
     async function save(){if(busy||revision===null)return;const text=name.value.trim(),type=kind.value,ref=index.value.trim(),parentID=parent.value;
       if(!text || (type==='track'&&!ref)){status.textContent='Enter a name and, for a track, its index ID.';return;}
       if(parentID&&!nodes.some(n=>n.id===parentID&&(n.kind==='category'||n.id===nodes.find(n=>n.id===editing)?.parent))){status.textContent='The selected parent is unavailable; reload or choose another parent.';return;}
-      if(type==='track'&&getRecipes&&!getRecipes().some(r=>r.id===ref&&r.runnable!==false)){status.textContent='Choose a registered recipe.';return;}
+      if(type==='track'&&getRecipes&&!availableChoices().some(r=>r.id===ref&&r.runnable!==false)){status.textContent='Choose a registered recipe.';return;}
       if(type==='track'&&nodes.some(n=>n.kind==='track'&&n.index===ref&&n.id!==editing)){status.textContent='This recipe already has a timeline track.';return;}
       if(editing&&!nodes.some(n=>n.id===editing)){status.textContent='This row no longer exists. Select an existing row or add a new one.';return;}
       if(editing&&parentID){let ancestor=parentID;const seen=new Set();while(ancestor){if(ancestor===editing||seen.has(ancestor)){status.textContent='Choose a parent outside this row’s descendants.';return;}seen.add(ancestor);ancestor=nodes.find(n=>n.id===ancestor)?.parent;}}
@@ -92,7 +94,7 @@
       catch(e){if(ticket===epoch)status.textContent='Could not save: '+e.message+' Reload the hierarchy if the layout changed.';}
       finally{if(ticket===epoch){busy=false;add.disabled=revision===null;reload.disabled=false;afterLayout?.();}}
     }
-    function begin(mode){editing=null;formRevision++;kind.disabled=true;kind.value=mode;name.value='';index.value='';parent.value='';summary.textContent=mode==='category'?'Add category':'Add saved recipe track';add.textContent='Add to timeline';setKind();recipeOptions();details.open=true;}
+    function begin(mode){sourceMode=mode==='source';if(sourceMode)mode='track';editing=null;formRevision++;kind.disabled=true;kind.value=mode;name.value='';index.value='';parent.value='';summary.textContent=mode==='category'?'Add category':sourceMode?'Add source track':'Add saved recipe track';add.textContent='Add to timeline';setKind();recipeOptions();details.open=true;}
     load();return {begin,clearSelection:()=>{selected=null;for(const row of container.children){row.dataset.selected='false';row.querySelector?.('.presentation-select')?.setAttribute('aria-pressed','false');}},prepareTrack:recipe=>{begin('track');index.value=recipe.id;name.value=recipe.name;},draw:paint,refresh:()=>{recipeOptions();if(availability!==availabilityKey())render();else paint();}};
   }
   global.GatewayIndexPresentation={flatten,mount};

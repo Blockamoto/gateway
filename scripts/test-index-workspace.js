@@ -9,7 +9,7 @@ doc.addEventListener=()=>{};
 const listeners=new Map(),messages=[],calls=[],tabs=[],focus=[],selections=[],panes=[];
 let received,delay,timer,timelineOptions;
 const snapshot={
-  definitions:[{id:'blocks',name:'Raw Blocks',buildable:true,dependencies:['headers']},{id:'headers',name:'Headers'},{id:'inscriptions',name:'Retired'}],
+  definitions:[{id:'blocks',name:'Raw Blocks',buildable:true,dependencies:['headers']},{id:'headers',name:'Headers'},{id:'block-height',name:'Block Hashes',default_track:true},{id:'inscriptions',name:'Retired'}],
   providers:[{id:'headers',provider:'Bitcoin fixture'},{id:'blocks',provider:'Raw fixture'}],
   instances:[{definition:'blocks'},{definition:'inscriptions'}],
   live:[],timeline:{tracks:[]},run:{prepared:{consumers:[{index:'saved-recipe',recipe:true,armed:true}]}}
@@ -33,8 +33,8 @@ vm.runInContext(script,context);
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 (async()=>{
   await flush();
-  assert.deepEqual(Array.from(received.definitions,d=>d.id),['blocks','headers']);
-  assert.equal(selections.at(-1),'headers','Default selection is independent of catalogue ordering');
+  assert.deepEqual(Array.from(received.definitions,d=>d.id),['blocks','headers','block-height']);
+  assert.equal(selections.at(-1),'block-height','Default selection is independent of catalogue ordering');
   assert.equal(received.run.prepared.consumers[0].index,'saved-recipe');
   assert.equal(messages.find(value=>value.type==='gateway:index-status').localIndexes,1);
   assert.deepEqual(panes,['recipe','index']);
@@ -59,5 +59,5 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
   snapshot.run.run.state='complete';
   await vm.runInContext('refresh({progressOnly:true})',context);
   assert.deepEqual(calls.slice(-2).map(call=>call[0]),['/api/v1/index/progress','/api/v1/index/status'],'A terminal progress observation refreshes detailed coverage');
-  console.log('PASS two-track workspace, independent recipe authoring, read-only selection and progress polling.');
+  console.log('PASS Block Hashes workspace, independent recipe authoring, read-only selection and progress polling.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

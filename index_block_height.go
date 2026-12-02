@@ -12,8 +12,9 @@ import (
 const blockHeightIndex = "block-height"
 
 type blockHeightRow struct {
-	Height int64  `json:"height"`
-	Block  string `json:"block"`
+	Height     int64  `json:"height"`
+	Block      string `json:"block"`
+	HashSource string `json:"hash_source"`
 }
 
 type blockHeightResult struct {
@@ -23,8 +24,98 @@ type blockHeightResult struct {
 	ChainState string           `json:"chain_state"`
 }
 
-// One reader lock pins the selected branch for the entire page. A projection
-// never repairs a partial append or creates its own branch-membership records.
+const shippedHashAuthority = "shipped_block_hashes"
+const shippedHashEvidence = "gateway-shipped-block-hash"
+
+// The caller holds headerChainMu for the lifetime of this view. A selected
+// local prefix takes priority. The bundle extends it only across a matching
+// boundary, so a known competing branch never inherits a shipped suffix.
+type blockHashLookup struct {
+	a                  *app
+	headers            *os.File
+	headerCount, count int64
+}
+
+func (a *app) openBlockHashesLocked() (blockHashLookup, error) {
+	view := blockHashLookup{a: a, count: a.shippedHashHeight() + 1}
+	if _, err := os.Stat(headerAppendMarkerPath051(a.headersPath)); !errors.Is(err, os.ErrNotExist) {
+		return view, fmt.Errorf("selected headers need recovery")
+	}
+	if err := updateapply.CheckPath(a.headersPath); err != nil {
+		return view, err
+	}
+	file, err := os.Open(a.headersPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return view, nil
+	}
+	if err != nil {
+		return view, err
+	}
+	info, err := file.Stat()
+	if err != nil {
+		file.Close()
+		return view, err
+	}
+	if !info.Mode().IsRegular() || info.Size()%80 != 0 {
+		file.Close()
+		return view, fmt.Errorf("incomplete selected header file")
+	}
+	view.headers, view.headerCount = file, info.Size()/80
+	if view.headerCount >= view.count {
+		view.count = view.headerCount
+	} else if view.headerCount > 0 {
+		boundary, err := view.at(view.headerCount - 1)
+		if err != nil {
+			file.Close()
+			return view, err
+		}
+		if hash, _ := a.shippedHashAt(boundary.Height); hash != boundary.HashDisplay {
+			view.count = view.headerCount
+		}
+	}
+	return view, nil
+}
+
+func (v blockHashLookup) close() {
+	if v.headers != nil {
+		v.headers.Close()
+	}
+}
+func (v blockHashLookup) at(height int64) (blockTarget, error) {
+	if height < 0 || height >= v.count {
+		return blockTarget{}, fmt.Errorf("block hash unavailable at height %d", height)
+	}
+	if height < v.headerCount {
+		header := make([]byte, 80)
+		if _, err := v.headers.ReadAt(header, height*80); err != nil {
+			return blockTarget{}, err
+		}
+		h := hash256(header)
+		return blockTarget{Height: height, HashDisplay: reverseHex(h[:]), HashRaw: h, ExpectedHeader: header, LocalHeader: true, LocatorPeer: "local headers", ChainAuthority: "bod_headers"}, nil
+	}
+	hash, ok := v.a.shippedHashAt(height)
+	if !ok {
+		return blockTarget{}, fmt.Errorf("missing shipped hash at height %d", height)
+	}
+	raw, err := displayHashRaw(hash)
+	return blockTarget{Height: height, HashDisplay: hash, HashRaw: raw, LocatorPeer: "shipped Block Hashes", ChainAuthority: shippedHashAuthority}, err
+}
+
+func (a *app) blockHashTargetLocked(height int64) (blockTarget, error) {
+	v, err := a.openBlockHashesLocked()
+	if err != nil {
+		return blockTarget{}, err
+	}
+	defer v.close()
+	return v.at(height)
+}
+
+func (a *app) blockHashTarget(height int64) (blockTarget, error) {
+	a.headerChainMu.RLock()
+	defer a.headerChainMu.RUnlock()
+	return a.blockHashTargetLocked(height)
+}
+
 func (a *app) queryBlockHeights(ctx context.Context, at *int64, limit int) (blockHeightResult, error) {
 	out := blockHeightResult{Rows: []blockHeightRow{}, ChainState: "unavailable"}
 	if at != nil && *at < 0 || limit <= 0 || limit > 1000 {
@@ -32,60 +123,56 @@ func (a *app) queryBlockHeights(ctx context.Context, at *int64, limit int) (bloc
 	}
 	a.headerChainMu.RLock()
 	defer a.headerChainMu.RUnlock()
-	if _, err := os.Stat(headerAppendMarkerPath051(a.headersPath)); !errors.Is(err, os.ErrNotExist) {
-		return out, fmt.Errorf("selected headers need recovery")
-	}
-	if err := updateapply.CheckPath(a.headersPath); err != nil {
-		return out, err
-	}
-	f, err := os.Open(a.headersPath)
-	if errors.Is(err, os.ErrNotExist) {
-		return out, nil
-	}
+	v, err := a.openBlockHashesLocked()
 	if err != nil {
 		return out, err
 	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return out, err
-	}
-	if !info.Mode().IsRegular() || info.Size()%80 != 0 {
-		return out, fmt.Errorf("incomplete selected header file")
-	}
-	count := info.Size() / 80
-	if count == 0 {
+	defer v.close()
+	if v.count == 0 {
 		return out, nil
 	}
-	out.ChainState = "selected_chain"
-	top := count - 1
-	out.Total = count
+	top := v.count - 1
+	out.Total = v.count
 	if at != nil {
-		if *at >= count {
+		if *at >= v.count {
 			out.Total = 0
 			return out, nil
 		}
 		top, limit, out.Total = *at, 1, 1
 	}
-	var header [80]byte
-	for h := top; h >= 0 && len(out.Rows) < limit; h-- {
+	out.ChainState = "selected_chain"
+	if top >= v.headerCount {
+		out.ChainState = shippedHashAuthority
+	}
+	for height := top; height >= 0 && len(out.Rows) < limit; height-- {
 		if err := ctx.Err(); err != nil {
 			return out, err
 		}
-		if _, err = f.ReadAt(header[:], h*80); err != nil {
-			return out, err
-		}
-		hash := hash256(header[:])
-		event, err := recipeHeaderSourceEvent(ctx, h, reverseHex(hash[:]), header[:])
+		target, err := v.at(height)
 		if err != nil {
 			return out, err
 		}
-		proposal, err := recipeNativeSourceProposal(ctx, blockHeightIndex, event)
-		if err != nil {
-			return out, err
-		}
-		out.Rows = append(out.Rows, blockHeightRow{int64(proposal.Object["height"].Uint), proposal.Object["block"].Text})
+		out.Rows = append(out.Rows, blockHeightRow{height, target.HashDisplay, target.ChainAuthority})
 	}
 	out.Truncated = int64(len(out.Rows)) < out.Total
 	return out, nil
+}
+
+// Only source and Workbench runs opt in to the shipped height locator.
+// Consensus-dependent indexes continue to use their own selected-chain provider.
+func (a *app) indexRunSourceAuthority(req indexRunRequest) chainAuthorityView {
+	authority := a.currentChainAuthority()
+	if authority.CoreConnected || a.shippedHashHeight() <= authority.Height {
+		return authority
+	}
+	for _, s := range req.Consumers {
+		if indexRunSelectionEnabled(s) && !s.Recipe && s.Index != "blocks" {
+			return authority
+		}
+	}
+	t, err := a.blockHashTarget(a.shippedHashHeight())
+	if err != nil || t.ChainAuthority != shippedHashAuthority {
+		return authority
+	}
+	return chainAuthorityView{Source: shippedHashAuthority, Label: "Shipped Block Hashes", Height: t.Height, Hash: t.HashDisplay, HeaderMirrorHeight: authority.HeaderMirrorHeight}
 }

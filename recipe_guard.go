@@ -129,12 +129,11 @@ func (a *app) recipeLocalPublicationGuard(ctx context.Context, b recipeRunBindin
 			return fmt.Errorf("selected local headers unavailable: %w", err)
 		}
 		defer a.headerChainMu.RUnlock()
-		header, err := readHeaderAt(a.headersPath, height)
+		target, err := a.blockHashTargetLocked(height)
 		if err != nil {
 			return fmt.Errorf("selected local header unavailable at %d: %w", height, err)
 		}
-		hash := hash256(header)
-		if reverseHex(hash[:]) != blockHash {
+		if target.HashDisplay != blockHash {
 			return fmt.Errorf("recipe block does not match the selected local header")
 		}
 		a.indexRunMu.Lock()
@@ -164,13 +163,16 @@ func (a *app) recipeLocalPublicationGuard(ctx context.Context, b recipeRunBindin
 			if err = recipeCheckRunBinding(a.indexRunState.Run, b, height, origin); err != nil {
 				return err
 			}
-			if err = a.recipeLocalMarksLocked(a.indexRunState.Run.Request); err != nil {
+			if err = a.recipeMarksLocked(a.indexRunState.Run.Request, true); err != nil {
 				return err
 			}
 			if err = ctx.Err(); err != nil {
 				return err
 			}
 			return publish()
+		}
+		if !target.LocalHeader {
+			return fmt.Errorf("this recipe requires a selected local header")
 		}
 		view, err := recipeRegistryRead(a.dataDir, b.Index, b.Revision)
 		if err != nil {

@@ -154,6 +154,13 @@ func (a *app) addressViewContext(ctx context.Context, input, mode, cursor string
 func (a *app) addressSelectedHashes(ctx context.Context, authority chainAuthorityView) func(int64) (string, error) {
 	return func(height int64) (string, error) {
 		current := a.currentChainAuthority()
+		if authority.Source == shippedHashAuthority && !current.CoreConnected {
+			// The captured bundle height remains usable while the matching header mirror grows.
+			if t, err := a.blockHashTarget(authority.Height); err != nil || t.HashDisplay != authority.Hash {
+				return "", selectedAuthorityRetry(fmt.Errorf("Block Hashes target changed"))
+			}
+			current = authority
+		}
 		if current.Source != authority.Source || current.Height < authority.Height {
 			return "", selectedAuthorityRetry(fmt.Errorf("selected chain provider or height changed; retry against its current authority"))
 		}

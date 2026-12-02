@@ -23,7 +23,7 @@ async function main() {
     const code = workbench.locator('#recipe');
     const numbered = 'blocks\ntransactions\nnumber by txid from 1 as position\nselect txid position';
     await code.fill(numbered);
-    await page.getByRole('tab', {name: 'Index', exact: true}).click();
+    await page.getByRole('tab', {name: 'Table', exact: true}).click();
     await tab.click();
     assert.equal(await code.inputValue(), numbered);
 

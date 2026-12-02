@@ -242,7 +242,7 @@ func readRawSegment(root string, target blockTarget, receipt *indexedRawBody) ([
 	if hex.EncodeToString(sum[:]) != receipt.SHA256 || hex.EncodeToString(raw[:80]) != receipt.Header {
 		return nil, blockView{}, fmt.Errorf("raw segment digest differs")
 	}
-	view, e := parseBlockDetailed(target.Height, target.HashDisplay, target.ExpectedHeader, raw, "Gateway raw segment", false)
+	view, e := parseBlockAtTarget(target, raw, "Gateway raw segment", false)
 	if e == nil && receipt.transactionCount > 0 && view.TransactionCount != receipt.transactionCount {
 		e = fmt.Errorf("Raw catalog transaction denominator differs from verified body")
 	}

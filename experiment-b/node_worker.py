@@ -52,7 +52,7 @@ class GatewaySource:
             sources.check_anchor(anchor)
             if anchor["kind"] == "paste":
                 return
-        elif (anchor.get("network") != "mainnet" or anchor.get("evidence") != "gateway-selected-header"
+        elif (anchor.get("network") != "mainnet" or anchor.get("evidence") not in ("gateway-selected-header", "gateway-shipped-block-hash")
               or not sources.DIGEST.fullmatch(anchor.get("sha256",""))
               or not 80 <= anchor.get("size",0) <= MAX_BLOCK_BYTES):
             raise sources.EvidenceError("Invalid Gateway source anchor")

@@ -51,12 +51,14 @@ async function run(){
  for(const name of ['LICENSE','THIRD-PARTY-NOTICES.txt','GO-LICENSE.txt'])fs.copyFileSync(path.join(root,name),path.join(install,name));
  fs.cpSync(path.join(root,'browser-companion'),path.join(install,'browser-companion'),{recursive:true});fs.writeFileSync(path.join(install,'portable.marker'),'Isolated updater acceptance installation.\n');fs.copyFileSync(path.join(root,'COMPATIBILITY.json'),path.join(install,'COMPATIBILITY.json'));
  fs.mkdirSync(path.join(install,'bootstrap'));
- for(const name of ['headers-mainnet.bin','headers-mainnet.json'])fs.copyFileSync(path.join(build,'bootstrap',name),path.join(install,'bootstrap',name));
- const installedHeaders=new Map(['headers-mainnet.bin','headers-mainnet.json'].map(name=>[name,digest(path.join(install,'bootstrap',name))]));
+ const snapshotName=fs.existsSync(path.join(build,'bootstrap','hashes-mainnet.json'))?'hashes-mainnet':'headers-mainnet';
+ const snapshotFiles=[snapshotName+'.bin',snapshotName+'.json'];
+ for(const name of snapshotFiles)fs.copyFileSync(path.join(build,'bootstrap',name),path.join(install,'bootstrap',name));
+ const installedSnapshot=new Map(snapshotFiles.map(name=>[name,digest(path.join(install,'bootstrap',name))]));
  const settings={network_disabled:false,headers_paused:true,core_disabled:true,core_mount_disabled:true,serve_data:false,share_cache:false,onboarded:true,bitcoin_peers:['127.0.0.1:1'],satline_enabled:false,ord_enabled:false};
  fs.writeFileSync(path.join(profile,'settings.json'),JSON.stringify(settings));fs.writeFileSync(path.join(profile,'keep-user-data.txt'),'profile-preservation-sentinel\n');fs.mkdirSync(path.join(profile,'indexes'));fs.writeFileSync(path.join(profile,'indexes','live.json'),JSON.stringify({schema:1,policies:{bitmap:{index:'bitmap',enabled:false,paused:false,stopped:true,retention:'ephemeral',updated:'2026-10-01T00:00:00Z'}}}));
  fs.writeFileSync(path.join(profile,'appearance.json'),JSON.stringify({theme:'dark',default:'light'}));
- fs.mkdirSync(path.join(profile,'headers'));fs.writeFileSync(path.join(profile,'headers','headers.bin'),fs.readFileSync(path.join(install,'bootstrap','headers-mainnet.bin')).subarray(0,80));
+ fs.mkdirSync(path.join(profile,'headers'));fs.writeFileSync(path.join(profile,'headers','headers.bin'),Buffer.from('01000000'+'00'.repeat(32)+'3ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a29ab5f49ffff001d1dac2b7c','hex'));
  let browser,page,client,publisher,relay,logFD,publisherLogFD,tamper=true;const errors=[],external=[],relayRequests=[];
  try{
   // Seed a local-only manual publisher before startup. A fresh real release
@@ -100,7 +102,7 @@ async function run(){
   const replacement=await runtimeFor(profile,futureVersion,originalPID);assert.notEqual(replacement.ping.pid,originalPID,'New executable must be a new process');
   await until(()=>{const apply=path.join(profile,'updates','apply');if(!fs.existsSync(apply))return false;for(const entry of fs.readdirSync(apply)){try{const result=JSON.parse(fs.readFileSync(path.join(apply,entry,'result.json'),'utf8'));if(result.state==='installed')return result}catch{}}return false},'helper installed outcome',30000);
   for(const name of ['GatewayClient.exe','GatewayUpdateHelper.exe'])assert.equal(digest(path.join(install,name)),digest(path.join(candidate,name)),name+' replaced with exact signed package payload');
-  for(const [name,hash] of installedHeaders)assert.equal(digest(path.join(install,'bootstrap',name)),hash,'App-only update preserves installed header sidecar '+name);
+  for(const [name,hash] of installedSnapshot)assert.equal(digest(path.join(install,'bootstrap',name)),hash,'App-only update preserves installed bootstrap sidecar '+name);
   for(const [name,hash]of preserved)assert.equal(digest(path.join(profile,name)),hash,name+' preserved across restart');
   assert.equal(fs.existsSync(path.join(profile,'private.json')),false);assert.equal(fs.existsSync(path.join(install,'private.json')),false);
   assert.equal(replacement.record.url,initial.record.url,'Approved update preserves the running local management origin');

@@ -106,7 +106,7 @@ async function runFromTimeline(page, entry, starts) {
 }
 
 async function verifyIndex(page, entry, rawRequests) {
-  await page.getByRole('tab', {name: 'Index', exact: true}).click();
+  await page.getByRole('tab', {name: 'Table', exact: true}).click();
   const table = page.getByRole('table', {name: 'Saved Bitcoin index fields'});
   await table.waitFor();
   await page.locator('#index-browser-producer').selectOption(entry.id);
@@ -145,7 +145,7 @@ async function verifyRepair(page, entry) {
   const neighbor = await readResponse(await page.request.get(api + 'browser?' + params));
   assert.equal(neighbor.state, 'covered');
 
-  await page.getByRole('tab', {name: 'Index', exact: true}).click();
+  await page.getByRole('tab', {name: 'Table', exact: true}).click();
   await page.locator('#index-browser-producer').selectOption(entry.id);
   await page.getByLabel('Block height', {exact: true}).fill('0');
   await page.getByRole('button', {name: 'Show block', exact: true}).click();

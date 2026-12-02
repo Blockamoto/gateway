@@ -133,23 +133,23 @@ def main() -> None:
         companion.append({'file':path.name,'sha256':sha(payload),'exact_match':True})
     linux=(args.build/'gateway-client').read_bytes();assert linux[:4]==b'\x7fELF'
     linux_helper=(args.build/'gateway-update-helper').read_bytes();assert linux_helper[:4]==b'\x7fELF'
-    baseline=(args.build/'bootstrap/headers-mainnet.bin').read_bytes()
-    baseline_metadata=(args.build/'bootstrap/headers-mainnet.json').read_bytes()
+    baseline=(args.build/'bootstrap/hashes-mainnet.bin').read_bytes()
+    baseline_metadata=(args.build/'bootstrap/hashes-mainnet.json').read_bytes()
     metadata=json.loads(baseline_metadata)
-    assert len(baseline)%80==0 and metadata['count']==len(baseline)//80
+    assert len(baseline)%32==0 and metadata['count']==len(baseline)//32
     if baseline:
-        assert metadata['sha256']==sha(baseline), 'Header sidecar digest mismatch'
-        assert installer.find(baseline)>=0, 'Fresh installer missing exact header sidecar'
-        assert installer.find(baseline_metadata)>=0, 'Fresh installer missing header metadata'
+        assert metadata['sha256']==sha(baseline), 'Block hash snapshot digest mismatch'
+        assert installer.find(baseline)>=0, 'Fresh installer missing exact block hash snapshot'
+        assert installer.find(baseline_metadata)>=0, 'Fresh installer missing hash metadata'
         for name in ('GatewayClient.exe','gateway-client'):
             assert (args.build/name).read_bytes().find(baseline)<0, (name,'snapshot must remain external')
-    headers={'bytes':len(baseline),'count':metadata['count'],'sha256':sha(baseline),
+    hashes={'bytes':len(baseline),'count':metadata['count'],'sha256':sha(baseline),
              'fresh_installer_payload_verified':bool(baseline),'external_to_client':bool(baseline)}
     result={'status':'PASS','kind':'Binary structure and exact payload audit. Not native Windows runtime verification.',
             'windows':results,'installer_payloads':exact,'installer_companion_files':companion,
             'linux':{'file':'gateway-client','bytes':len(linux),'sha256':sha(linux),'format':'ELF'},
             'linux_helper':{'file':'gateway-update-helper','bytes':len(linux_helper),'sha256':sha(linux_helper),'format':'ELF'},
-            'headers':headers,'windows_runtime_tested':False,'authenticode_signed':False}
+            'block_hashes':hashes,'windows_runtime_tested':False,'authenticode_signed':False}
     args.out.parent.mkdir(parents=True,exist_ok=True);args.out.write_text(json.dumps(result,indent=2)+'\n')
     print('PASS: five Windows PE icon and version resources, exact installer executable/compatibility/companion payloads; client and helper ELF present.')
 if __name__=='__main__':main()

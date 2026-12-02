@@ -164,6 +164,11 @@ func (a *app) resolveBlockTargetContext(ctx context.Context, query string) (bloc
 		if err := ctx.Err(); err != nil {
 			return blockTarget{}, err
 		}
+		if h := a.shippedHashHeight(); h > st.HeaderHeight {
+			if t, err := a.blockHashTarget(h); err == nil {
+				return t, nil
+			}
+		}
 		if st.Syncing && !st.Ready {
 			return blockTarget{}, fmt.Errorf("Bitcoin headers are still syncing; use a known block hash or a height already covered by local headers")
 		}
@@ -184,6 +189,9 @@ func (a *app) resolveBlockTargetContext(ctx context.Context, query string) (bloc
 		}
 		if n < st.HeaderCount {
 			return a.localBlockTarget(n)
+		}
+		if target, err := a.blockHashTarget(n); err == nil {
+			return target, nil
 		}
 		a.needHeaders(n)
 		resp, peer, err := a.queryBlockLocationContext(ctx, overlayRequest{Version: overlayProtocolVersion, Type: "blockloc", Height: n})
@@ -206,6 +214,11 @@ func (a *app) resolveBlockTargetContext(ctx context.Context, query string) (bloc
 			}
 			if err := ctx.Err(); err != nil {
 				return blockTarget{}, err
+			}
+			if height, ok := a.shippedHashPosition(wanted); ok {
+				if target, err := a.blockHashTarget(height); err == nil && target.HashDisplay == wanted {
+					return target, nil
+				}
 			}
 			if st.HeaderCount > 0 {
 				if height, h, err := a.findSelectedHeaderContext(ctx, wanted); err == nil {
@@ -311,6 +324,11 @@ func (a *app) fetchBlockWithPolicyContext(ctx context.Context, target blockTarge
 	if target.Height < 0 && view.Height >= 0 {
 		target.Height = view.Height
 	}
+	if target.ChainAuthority == shippedHashAuthority {
+		if err := a.checkWorkbenchSelectedTarget(ctx, target); err != nil {
+			return blockView{}, err
+		}
+	}
 	view.LocatorPeer = target.LocatorPeer
 	view.Evidence = a.blockEvidence(target, view.SourceNetwork, view.SourcePeer, view.FromCache)
 	if view.SourceNetwork == "cache" || view.FromCache {
@@ -339,6 +357,11 @@ func (a *app) fetchBlockWithPolicyContext(ctx context.Context, target blockTarge
 		view.VerificationState = "consensus_validated"
 		view.Verification.ConsensusValidated = true
 		view.Note = "Bitcoin Core confirmed this exact block at the requested active-chain height; Gateway independently verified the serialized body."
+	}
+	if target.ChainAuthority == shippedHashAuthority && view.Verification.HeaderChainMatch {
+		// A retained decoder's own header receipt is not a selected-header anchor.
+		view.Verification.HeaderChainMatch = false
+		view.VerificationState = shippedHashAuthority
 	}
 	if view.CoinbaseMessage == nil {
 		view.CoinbaseMessage = coinbaseMessageForTransactions(view.Transactions)
@@ -465,7 +488,7 @@ func (a *app) acquireBlockBaseContext(ctx context.Context, target blockTarget, s
 		view = *retainedView
 	} else {
 		var err error
-		view, err = parseBlockDetailed(target.Height, target.HashDisplay, target.ExpectedHeader, payload, source, fromCache)
+		view, err = parseBlockAtTarget(target, payload, source, fromCache)
 		if err != nil {
 			if sourceNetwork == "bitcoin" && a.network != nil {
 				a.network.rejectBlockPayload(target, source, err)
@@ -475,6 +498,7 @@ func (a *app) acquireBlockBaseContext(ctx context.Context, target blockTarget, s
 		}
 	}
 	view.SourceNetwork = sourceNetwork
+	view.Verification.P2PChecksum = sourceNetwork == "bitcoin"
 	return view, nil
 }
 
@@ -502,7 +526,7 @@ func readRetainedIndexBlock(path string, target blockTarget) ([]byte, blockView,
 	if len(raw) > maxMessageSize {
 		return nil, blockView{}, fmt.Errorf("retained block exceeds Bitcoin block size limit")
 	}
-	view, err := parseBlockDetailed(target.Height, target.HashDisplay, target.ExpectedHeader, raw, "Gateway retained index source", false)
+	view, err := parseBlockAtTarget(target, raw, "Gateway retained index source", false)
 	if err != nil {
 		return nil, blockView{}, err
 	}
@@ -510,6 +534,11 @@ func readRetainedIndexBlock(path string, target blockTarget) ([]byte, blockView,
 }
 
 func parseBlockDetailed(height int64, hashDisplay string, expectedHeader, payload []byte, source string, fromCache bool) (result blockView, resultErr error) {
+	return parseBlockAtTarget(blockTarget{Height: height, HashDisplay: hashDisplay, ExpectedHeader: expectedHeader}, payload, source, fromCache)
+}
+
+func parseBlockAtTarget(target blockTarget, payload []byte, source string, fromCache bool) (result blockView, resultErr error) {
+	height, hashDisplay, expectedHeader := target.Height, target.HashDisplay, target.ExpectedHeader
 	started := time.Now()
 	defer func() { result.sourceTiming.decodeNanoseconds = time.Since(started).Nanoseconds() }()
 	if len(payload) < 81 {
@@ -586,7 +615,7 @@ func parseBlockDetailed(height int64, hashDisplay string, expectedHeader, payloa
 	witnessOK := false
 	// Before mainnet SegWit activation a commitment-looking OP_RETURN is just
 	// script data. Apply this exception only with a known local chain anchor.
-	if localHeaderMatch && height >= 0 && height < 481824 {
+	if (localHeaderMatch || target.ChainAuthority == shippedHashAuthority) && height >= 0 && height < 481824 {
 		if segwitCount != 0 {
 			return blockView{}, fmt.Errorf("unexpected witness before mainnet SegWit activation")
 		}
@@ -602,6 +631,10 @@ func parseBlockDetailed(height int64, hashDisplay string, expectedHeader, payloa
 	if height >= 0 {
 		state = "pending_header_validation"
 		note = "Block hash, proof-of-work and transaction Merkle root are checked. Local header-chain anchoring is pending until this client has headers through this height."
+	}
+	if target.ChainAuthority == shippedHashAuthority {
+		state = shippedHashAuthority
+		note = "Block header hash matched the shipped hash at this height. Proof of work and transaction and applicable witness commitments were checked."
 	}
 	if localHeaderMatch {
 		state = "header_anchored"
@@ -715,7 +748,8 @@ func parseTransaction(p *byteParser, index int) (transactionView, error) {
 		sequence := binary.LittleEndian.Uint32(seqBytes)
 		stripped.Write(p.b[inStart:p.off])
 		coinbase := isZero(prevHash) && vout == 0xffffffff
-		iv := inputView{N: int(i), ScriptSig: hex.EncodeToString(script), Sequence: sequence, Coinbase: coinbase}
+		iv := inputView{N: int(i), ScriptSig: hex.EncodeToString(script), Sequence: sequence, Coinbase: coinbase,
+			wireOffset: inStart, scriptOffset: p.off - 4 - len(script)}
 		if !coinbase {
 			iv.PrevTxID = reverseHex(prevHash)
 			iv.PrevVout = vout
@@ -756,7 +790,8 @@ func parseTransaction(p *byteParser, index int) (transactionView, error) {
 		if typ == "p2pk" {
 			_, destination = describeDestinationScript(script)
 		}
-		outputs = append(outputs, outputView{N: int(i), ValueSats: value, ScriptPubKey: hex.EncodeToString(script), Type: typ, Address: address, Destination: destination})
+		outputs = append(outputs, outputView{N: int(i), ValueSats: value, ScriptPubKey: hex.EncodeToString(script), Type: typ, Address: address, Destination: destination,
+			wireOffset: outStart, scriptOffset: p.off - len(script)})
 		if value > 2100000000000000 || outputSats > 2100000000000000-value {
 			return transactionView{}, fmt.Errorf("output value outside Bitcoin money range")
 		}
@@ -765,6 +800,7 @@ func parseTransaction(p *byteParser, index int) (transactionView, error) {
 
 	if segwit {
 		for i := range inputs {
+			inputs[i].witnessOffset = p.off
 			items, _, err := p.varIntRaw()
 			if err != nil {
 				return transactionView{}, err
@@ -818,6 +854,7 @@ func parseTransaction(p *byteParser, index int) (transactionView, error) {
 	weight := len(strippedTx)*3 + len(rawTx)
 	coinbase := len(inputs) == 1 && inputs[0].Coinbase
 	return transactionView{
+		wireOffset:   start,
 		Index:        index,
 		TxID:         reverseHex(txHash[:]),
 		WTxID:        reverseHex(wtxHash[:]),

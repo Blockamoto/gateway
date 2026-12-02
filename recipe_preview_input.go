@@ -51,30 +51,35 @@ func recipePreviewSample(height int64) ([]byte, error) {
 
 // Unlike readSelectedHeader, this path never repairs an interrupted append.
 func (a *app) recipePreviewHeader(ctx context.Context, height int64) ([]byte, error) {
+	target, err := a.recipePreviewTarget(ctx, height)
+	if err != nil {
+		return nil, err
+	}
+	if len(target.ExpectedHeader) != 80 {
+		return nil, fmt.Errorf("selected header unavailable at height %d", height)
+	}
+	return target.ExpectedHeader, nil
+}
+func (a *app) recipePreviewTarget(ctx context.Context, height int64) (blockTarget, error) {
 	for !a.headerChainMu.TryRLock() {
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return blockTarget{}, ctx.Err()
 		case <-time.After(5 * time.Millisecond):
 		}
 	}
 	defer a.headerChainMu.RUnlock()
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return blockTarget{}, err
 	}
-	if _, err := os.Stat(headerAppendMarkerPath051(a.headersPath)); !os.IsNotExist(err) {
-		return nil, fmt.Errorf("selected headers need recovery; preview will not modify them")
-	}
-	if err := updateapply.CheckPath(a.headersPath); err != nil {
-		return nil, err
-	}
-	return readHeaderAt(a.headersPath, height)
+	return a.blockHashTargetLocked(height)
 }
 func (a *app) recipePreviewBlock(ctx context.Context, input recipePreviewInput, headerOnly bool) (blockView, recipePreviewInput, error) {
 	if err := ctx.Err(); err != nil {
 		return blockView{}, input, err
 	}
 	var raw, header []byte
+	target := blockTarget{Height: input.Height}
 	var err error
 	if input.Kind == "sample" {
 		raw, err = recipePreviewSample(input.Height)
@@ -82,23 +87,29 @@ func (a *app) recipePreviewBlock(ctx context.Context, input recipePreviewInput, 
 			return blockView{}, input, err
 		}
 		header = raw[:80]
+		hash := hash256(header)
+		target.HashDisplay, target.ExpectedHeader = reverseHex(hash[:]), header
 		input.Label = fmt.Sprintf("Bundled verified Bitcoin mainnet sample: block %d", input.Height)
 		input.Source = "bundled_sample"
 	} else {
-		header, err = a.recipePreviewHeader(ctx, input.Height)
+		target, err = a.recipePreviewTarget(ctx, input.Height)
 		if err != nil {
-			return blockView{}, input, fmt.Errorf("local header at height %d unavailable: %w", input.Height, err)
+			return blockView{}, input, fmt.Errorf("local block hash at height %d unavailable: %w", input.Height, err)
 		}
+		header = target.ExpectedHeader
 		input.Source = "local_selected_header"
+		input.HashSource = target.ChainAuthority
 		input.Label = fmt.Sprintf("Local selected header at height %d", input.Height)
+		if target.ChainAuthority == shippedHashAuthority {
+			input.Source = shippedHashAuthority
+			input.Label = fmt.Sprintf("Shipped block hash at height %d", input.Height)
+		}
 	}
-	digest := hash256(header)
-	input.Hash = reverseHex(digest[:])
-	if headerOnly {
+	input.Hash = target.HashDisplay
+	if headerOnly && len(header) == 80 {
 		return blockView{Height: input.Height, Hash: input.Hash, verifiedHeader: header}, input, nil
 	}
 	if input.Kind == "local" {
-		target := blockTarget{Height: input.Height, HashDisplay: input.Hash, ExpectedHeader: header}
 		receipt, err := rawSegmentReceiptAt(ctx, a.dataDir, target)
 		if err != nil {
 			return blockView{}, input, err
@@ -143,7 +154,7 @@ func (a *app) recipePreviewBlock(ctx context.Context, input recipePreviewInput, 
 	if err = ctx.Err(); err != nil {
 		return blockView{}, input, err
 	}
-	block, err := parseBlockDetailed(input.Height, input.Hash, header, raw, input.Label, false)
+	block, err := parseBlockAtTarget(target, raw, input.Label, false)
 	if err != nil || !integrityVerified(block) {
 		return blockView{}, input, fmt.Errorf("input failed complete block integrity verification: %v", err)
 	}

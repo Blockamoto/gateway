@@ -35,9 +35,6 @@ func (a *app) fetchWorkbenchPreview(ctx context.Context, req recipePreviewReques
 		if height == missing.Height && target.HashDisplay != missing.Hash {
 			return recipePreviewResponse{}, fmt.Errorf("selected header changed at height %d; run the test again", height)
 		}
-		if i > 0 && reverseHex(target.ExpectedHeader[4:36]) != blocks[height-1].target.HashDisplay {
-			return recipePreviewResponse{}, fmt.Errorf("selected blocks changed during this trial; run the test again")
-		}
 		// Another height in the range may already be readable by the local
 		// preview, including its legacy archive layout.
 		if height != missing.Height {
@@ -51,12 +48,20 @@ func (a *app) fetchWorkbenchPreview(ctx context.Context, req recipePreviewReques
 		if err != nil {
 			return recipePreviewResponse{}, err
 		}
-		input := recipePreviewInput{Kind: "selected", Height: height, Hash: target.HashDisplay, Source: body.storage, Label: "Verified selected block from " + body.storage}
+		input := recipePreviewInput{Kind: "selected", Height: height, Hash: target.HashDisplay, Source: body.storage, HashSource: target.ChainAuthority, Label: "Verified selected block from " + body.storage}
 		if body.storage == "" {
 			input.Source = "bitcoin-peer"
 			input.Label = "Verified selected block from a Bitcoin peer (in memory)"
 		}
+		if target.ChainAuthority == shippedHashAuthority {
+			input.Label += "; matched shipped block hash"
+		}
 		blocks[height] = trialBlock{target, body.view, input}
+	}
+	for h := req.Input.Height + 1; h < req.Input.Height+int64(req.Count); h++ {
+		if blocks[h].view.PreviousBlockHash != blocks[h-1].target.HashDisplay {
+			return recipePreviewResponse{}, fmt.Errorf("selected blocks changed during this trial; run the test again")
+		}
 	}
 	readBlock := func(_ context.Context, input recipePreviewInput, _ bool) (blockView, recipePreviewInput, error) {
 		block, ok := blocks[input.Height]

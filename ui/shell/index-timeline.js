@@ -90,7 +90,7 @@ window.GatewayIndexTimeline = (() => {
     // A saved live origin is a build choice, not the catalog's potential span.
     const suggestedFrom=['headers','blocks','block-height'].includes(definition.id)?window.GatewayIndexCards.model(definition,{}).initialFrom:null;
     const potentialFrom=height(projected?.potential_from)?projected.potential_from:height(suggestedFrom)?suggestedFrom:null;
-    const state=definition.id==='block-height'?(coverage.length?'Mapped':'Waiting for headers'):base.state;
+    const state=definition.id==='block-height'?(coverage.length?(projected?.sources||[]).some(s=>s.kind==='shipped_hash_list')?'Shipped hashes':'Mapped':'No hashes available'):base.state;
     const run=snapshot.run?.run,progress=run?.consumers?.find(c=>c.index===(definition.owner||definition.id)),armed=snapshot.run?.prepared?.consumers?.find(c=>c.index===(definition.owner||definition.id))?.armed,savedProgress=height(progress?.height)&&/^[0-9a-f]{64}$/i.test(progress?.commitment||'')&&/^[0-9a-f]{64}$/i.test(progress?.block_hash||'');
     const staged=armed===true&&['running','waiting','pausing'].includes(run?.state)&&!['off','blocked'].includes(progress?.admission_state)&&!['off','failed','rebuild_required'].includes(progress?.state)&&height(progress?.staged_height)&&height(progress?.staged_blocks)&&progress.staged_blocks>0&&progress.staged_height>(height(progress.height)?progress.height:-1)?{saved:savedProgress?'Block '+format(progress.height):'No blocks saved in this run',processed:'Block '+format(progress.staged_height),awaiting:blockCount(progress.staged_blocks)+' · '+format(progress.staged_records)+' records · '+format(progress.staged_bytes)+' bytes',note:(savedProgress?'Saved through block '+format(progress.height)+'. ':'No blocks saved in this run. ')+'Processed through block '+format(progress.staged_height)+'; '+blockCount(progress.staged_blocks)+' awaiting batch save. These processed blocks are not saved yet. Pause or Off can discard them.'}:null;
     return {...base,state,definition,coverage,total:count(coverage),complete:definition.savedRecipe?Array.isArray(definition.coverage)&&!definition.coverage_truncated&&!definition.coverage_error:projected ? projected.coverage_complete !== false : !['headers','blocks','block-height'].includes(definition.id),potentialFrom,note:projected?.note||'',sources:projected?.sources||[],stale:invalid,projection:projected,staged};
@@ -158,7 +158,7 @@ window.GatewayIndexTimeline = (() => {
     const entries=new Map(),indexSelections=new Map(),selectedTracks=new Set();let trackSelectionAnchor=null,selectingLabels=false,transport=null,snapshot={},selected='',skipContext=null,selection=null,playhead=null,healthy=false,busy=false,view={from:0,to:0},extent=0,fit=true,drawing=false,selectionChanging=false;
     const storageKey='gateway.timeline.workspace.v1';let preferences={};try{preferences=JSON.parse(doc.defaultView.localStorage.getItem(storageKey)||'{}')||{};}catch{}
     const groups=new Map(),categoryOpen={blocks:preferences.categoryOpen?.blocks!==false};
-    const groupOf=id=>['headers','blocks','block-height'].includes(id)?'blocks':null;
+    const groupOf=id=>['headers','blocks'].includes(id)?'blocks':null;
     const savedOrder=preferences.order&&typeof preferences.order==='object'?preferences.order:{},siblingOrder=Object.create(null);for(const [parent,ids]of Object.entries(savedOrder))if(Array.isArray(ids)&&['root','group:blocks'].includes(parent))siblingOrder[parent]=ids.filter(id=>typeof id==='string').slice(0,2000);let trackDrag=null,layoutLoaded=false,layoutEdits=0,layoutSaveVersion=0,layoutSaveTail=Promise.resolve();
     function saveProfileLayout(){const version=++layoutSaveVersion;layoutSaveTail=layoutSaveTail.catch(()=>{}).then(async()=>{if(version!==layoutSaveVersion)return;try{await api('layout',{order:JSON.parse(JSON.stringify(siblingOrder))});}catch(error){notify?.('Track order is saved in this browser; the profile copy could not be saved: '+error.message,true);}});}
     function loadProfileLayout(){if(layoutLoaded||!(snapshot.definitions||[]).length)return;layoutLoaded=true;const editing=layoutEdits;Promise.resolve().then(()=>api('layout')).then(value=>{if(layoutEdits!==editing||![1,2,3].includes(value?.schema)||!value.order||typeof value.order!=='object'||Array.isArray(value.order))return;if((value.revision===0||value.revision===undefined)&&!Object.values(value.order).some(ids=>Array.isArray(ids)&&ids.length)&&Object.values(siblingOrder).some(ids=>ids.length)){saveProfileLayout();return;}for(const key of Object.keys(siblingOrder))delete siblingOrder[key];for(const [parent,ids]of Object.entries(value.order))if(Array.isArray(ids)&&['root','group:blocks'].includes(parent))siblingOrder[parent]=ids.filter(id=>typeof id==='string').slice(0,2000);render();save();}).catch(()=>{/* Local preferences remain usable while profile storage is unavailable. */});}
@@ -207,10 +207,10 @@ window.GatewayIndexTimeline = (() => {
       const h=heightInput.valueAsNumber;
       if(!height(h))return;
       const version=++lookupVersion;
-      hashOutput.textContent='Reading header…';
+      hashOutput.textContent='Reading hash…';
       try{
         const result=await api('lookup?index=block-height&key='+h);
-        if(version===lookupVersion)hashOutput.textContent=result.rows?.[0]?.block||'Outside the selected local header chain.';
+        if(version===lookupVersion)hashOutput.textContent=result.rows?.[0]?.block||'Outside available block hash coverage.';
       }catch(error){if(version===lookupVersion)hashOutput.textContent=error.message;}
     });
     inspector.append(inspectorTop,meta,controls,heightForm,selectionList,notice,advanced);
@@ -235,11 +235,13 @@ window.GatewayIndexTimeline = (() => {
     dialogTitle.id='timeline-add-title';dialog.setAttribute('aria-labelledby',dialogTitle.id);
     const choices=el('div',undefined,'presentation-actions'),formHost=el('div',undefined,'timeline-tracks-panel');
     const registryStatus=el('p','','presentation-status');registryStatus.setAttribute('role','status');
+    const sourceTracks=()=> (snapshot.definitions||[]).filter(d=>d.id==='headers'||d.id==='blocks');
+    const addSource=button('Add source track',null,null,()=>{presentation.begin('source');formHost.hidden=false;formHost.querySelector('[aria-label="Recipe to add"]')?.focus();});
     const pickRecipe=button('Use saved recipe',null,null,()=>{presentation.begin('track');formHost.hidden=false;formHost.querySelector('[aria-label="Recipe to add"]')?.focus();});
     const createRecipe=button('Create recipe',null,null,()=>{dialog.close();doc.dispatchEvent(new doc.defaultView.CustomEvent('gateway:recipe-editor'));});
     const category=button('Add category',null,null,()=>{presentation.begin('category');formHost.hidden=false;formHost.querySelector('input')?.focus();});
     const close=button('Close',null,null,()=>dialog.close());
-    choices.append(pickRecipe,createRecipe,category);dialog.append(dialogTitle,choices,registryStatus,formHost,close);doc.body.append(dialog);
+    choices.append(addSource,pickRecipe,createRecipe,category);dialog.append(dialogTitle,choices,registryStatus,formHost,close);doc.body.append(dialog);
     function openAddDialog(editing=false){
       dialogTitle.textContent=editing?'Timeline row settings':'Add to timeline';formHost.hidden=!editing;choices.hidden=editing;
       if(!dialog.open)dialog.showModal();
@@ -311,8 +313,8 @@ window.GatewayIndexTimeline = (() => {
     viewport.append(fullscreen,viewportBody);upper.append(inspector,viewport);
     editor.append(controlBar,rulerRow,compact,trackArea,scrollbarRow,footer,tooltip);root.append(upper,editor);
     function setCollapsed(value,focusControl=true){help.open=false;value=Boolean(value);if(value&&focusControl){skipContext=null;selectedTracks.clear();trackSelectionAnchor=null;paintTrackSelection();}preferences.collapsed=value;save();root.dataset.timelineCollapsed=String(value);compact.hidden=!value;trackArea.hidden=footer.hidden=value;collapse.title=value?'Expand index tracks':'Collapse index tracks';collapse.setAttribute('aria-label',collapse.title);collapse.setAttribute('aria-expanded',String(!value));doc.defaultView.dispatchEvent(new doc.defaultView.Event('gateway:timeline-layout'));draw();if(focusControl)collapse.focus({preventScroll:true});}
-    function allDefinitions(){return (snapshot.definitions||[]).filter(d=>groupOf(d.id)).sort((a,b)=>a.id==='headers'?-1:b.id==='headers'?1:0);}
-    function ordered(){const defs=allDefinitions();return orderIDs('group:blocks',defs.map(d=>d.id)).map(id=>defs.find(d=>d.id===id));}
+    function allDefinitions(){return (snapshot.definitions||[]).filter(d=>d.id==='block-height'||d.default_track===true);}
+    function ordered(){return allDefinitions();}
     function current(){const d=definitionFor(selected);return d?trackModel(d,snapshot):null;}
     function parentKey(value){return [value.kind,value.height,value.txIndex??'',value.outputIndex??''].join(':');}
     function coordinate(value){if(value.kind==='block')return value.height+'.bitcoin';if(value.kind==='transaction')return value.txIndex+'.'+value.height+'.bitcoin';if(value.kind==='input')return 'i'+value.inputIndex+'.'+value.txIndex+'.'+value.height+'.bitcoin';if(value.kind==='output')return value.outputIndex+'.'+value.txIndex+'.'+value.height+'.bitcoin';return value.satOffset+'.'+value.outputIndex+'.'+value.txIndex+'.'+value.height+'.bitcoin';}
@@ -447,7 +449,9 @@ window.GatewayIndexTimeline = (() => {
         if(height(nearest)&&(direction>0?nearest<=notch:nearest>=notch)){target=nearest;edge=nearest===bounds.from?'start':nearest===bounds.to?'end':bounds.ranges.some(r=>r.from===nearest)?'range start':'range end';}
       }
       if(!edge)return null;
-      const tip=snapshot.timeline?.tip_height,reason=!healthy?'Index status is unavailable.':snapshot.timeline?.tip_known===false||!height(tip)?'Selected-chain tip authority is unavailable.':target>tip?'The index '+edge+' is beyond the selected-chain tip.':'';
+      const hashes=snapshot.timeline?.tracks?.find(t=>t.id==='block-height'),hashEnd=hashes?.coverage_complete===true?hashes.coverage?.at(-1)?.to:null;
+      const tip=Math.max(height(hashEnd)?hashEnd:-1,snapshot.timeline?.tip_known===false?-1:(snapshot.timeline?.tip_height??-1));
+      const reason=!healthy?'Index status is unavailable.':!height(tip)?'Block hash coverage is unavailable.':target>tip?'The index '+edge+' is beyond available block hash coverage.':'';
       const titleEdge=edge.startsWith('range ')?'indexed '+edge:'index '+edge;
       return {edge,height:target,disabled:!!reason,label:'Go to '+titleEdge+' at block '+format(target),title:'Go to '+titleEdge+': '+d.name+', block '+format(target)+' ('+bounds.source+'). Shift + '+(direction>0?'Right':'Left')+'. Navigation starts no indexing.'+(reason?' '+reason:'')};
     }
@@ -693,8 +697,8 @@ window.GatewayIndexTimeline = (() => {
     result.getRecipes=getRecipes;result.refreshRecipes=refreshRecipes;
     result.getRecipe=id=>recipes.get(id);result.registryReady=()=>registryReady;result.getRegistryError=()=>registryError;
     if(window.GatewayIndexPresentation){
-      presentation=window.GatewayIndexPresentation.mount({document:doc,controls:formHost,container:recipeRows,api,definitionFor,getRecipes,
-        drawLane:drawParentSummary,select:()=>openAddDialog(true),onSaved:()=>dialog.close(),
+      presentation=window.GatewayIndexPresentation.mount({document:doc,controls:formHost,container:recipeRows,api,definitionFor,getRecipes,getSources:sourceTracks,
+        drawLane:drawParentSummary,select:(id)=>sourceTracks().some(d=>d.id===id)?select(id,'advanced'):openAddDialog(true),onSaved:()=>dialog.close(),
         onBrowse:id=>doc.dispatchEvent(new doc.defaultView.CustomEvent('gateway:inspect-recipe-output',{detail:{id}})),
         afterLayout:()=>{draw();transport?.update(snapshot);}});
     }

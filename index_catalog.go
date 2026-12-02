@@ -10,6 +10,7 @@ import (
 
 // Definitions describe recipes. They never assert that this node holds their data.
 type indexDefinition struct {
+	DefaultTrack             bool                        `json:"default_track,omitempty"`
 	ExecutableEquivalence    *indexExecutableEquivalence `json:"executable_equivalence,omitempty"`
 	ExecutableRecipeVariants []indexExecutableRecipe     `json:"executable_recipe_variants,omitempty"`
 	ExecutableRecipe         json.RawMessage             `json:"executable_recipe,omitempty"`
@@ -215,9 +216,13 @@ func matchingIndexDefinitions(include func(string) bool) []indexDefinition {
 			d.Name, contract = "Headers", recipeHeaderSource
 		case "blocks":
 			d.Name, contract = "Raw Blocks", recipeBlockBodySource
+			d.Dependencies = []string{}
 			d.Theory = "Retains complete verified block bodies by block hash, including transaction and witness bytes."
 		case blockHeightIndex:
-			contract = blockHeightIndex
+			d.Name, d.DefaultTrack = "Block Hashes", true
+			d.Dependencies = []string{}
+			d.Theory = "Each position in the ordered hash list is its block height, starting at zero. Selected local headers take precedence where available."
+			d.Rules = []string{d.Theory}
 		}
 		if contract != "" {
 			if p, _, err := builtinSourceRetentionRecipe(contract); err == nil {

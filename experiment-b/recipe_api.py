@@ -36,6 +36,8 @@ def page(result, offset):
     evidence = {"paste":"Pasted bytes · no selected-chain authority",
                 "retained":"Retained bytes · pinned body digest and archived selected-header snapshot",
                 "gateway":"Gateway node · block integrity checked against the selected Bitcoin header"}
+    if any(a.get("evidence") == "gateway-shipped-block-hash" for a in result.anchors):
+        evidence["gateway"] = "Gateway node · block integrity checked against an expected hash. Source receipts identify shipped hashes and selected headers."
     return {"run_id": result.id, "kind":result.kind, "status":"complete", "count":len(result.rows),
             "schema":fields(result.schema), "rows":rows, "offset":offset, "page_size":PAGE,
             "anchors":[{**a,"hash":a["block_hash"]} for a in result.anchors],

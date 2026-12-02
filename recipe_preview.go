@@ -39,6 +39,7 @@ type recipePreviewInput struct {
 	Label           string `json:"label,omitempty"`
 	Hash            string `json:"hash,omitempty"`
 	Source          string `json:"source,omitempty"`
+	HashSource      string `json:"hash_source,omitempty"`
 	SerializedBytes int    `json:"serialized_bytes,omitempty"`
 }
 type recipePreviewRequest struct {

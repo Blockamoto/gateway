@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -30,7 +29,7 @@ func (a *app) bSourceRequest(ctx context.Context, op string, height int64) (any,
 		return nil, err
 	}
 	if op == "anchor" {
-		return map[string]any{"height": height, "block_hash": target.HashDisplay, "header_hex": hex.EncodeToString(target.ExpectedHeader)}, nil
+		return map[string]any{"height": height, "block_hash": target.HashDisplay, "header_hex": hex.EncodeToString(target.ExpectedHeader), "evidence": target.workbenchEvidence()}, nil
 	}
 
 	// The shared downloader coalesces this exact hash with other waiters and
@@ -69,17 +68,22 @@ func (a *app) bSourceRequest(ctx context.Context, op string, height int64) (any,
 		return nil, err
 	}
 	verification := view.Verification
-	verification.P2PChecksum = source == "bitcoin-peer"
-	verification.ConsensusValidated = target.ConsensusAuthority
-	acquisition := map[string]any{"source": source, "provider": storage, "storage": storage, "retained": retained, "header_anchored": true, "verification": verification, "transaction_count": proof.Transactions}
+	acquisition := map[string]any{"source": source, "provider": storage, "storage": storage, "retained": retained, "header_anchored": verification.HeaderChainMatch, "hash_source": target.ChainAuthority, "verification": verification, "transaction_count": proof.Transactions}
 	if source == "bitcoin-peer" {
 		acquisition["provider"], acquisition["peer"] = peer, peer
 	}
 	return map[string]any{
 		"raw":         raw,
-		"anchor":      map[string]any{"kind": "gateway", "network": "mainnet", "height": height, "block_hash": target.HashDisplay, "sha256": hex.EncodeToString(proof.SHA[:]), "size": len(raw), "evidence": "gateway-selected-header"},
+		"anchor":      map[string]any{"kind": "gateway", "network": "mainnet", "height": height, "block_hash": target.HashDisplay, "sha256": hex.EncodeToString(proof.SHA[:]), "size": len(raw), "evidence": target.workbenchEvidence()},
 		"acquisition": acquisition,
 	}, nil
+}
+
+func (t blockTarget) workbenchEvidence() string {
+	if t.ChainAuthority == shippedHashAuthority {
+		return shippedHashEvidence
+	}
+	return "gateway-selected-header"
 }
 
 type workbenchSourceBlock struct {
@@ -95,7 +99,7 @@ func (a *app) acquireWorkbenchSourceBlock(ctx context.Context, target blockTarge
 		// Core RPC and its read-only block mount are also primary Gateway
 		// sources. Always verify the original serialization against the selected header.
 		if hit, localErr := a.localStorageBlockProvidersContext(ctx, target, false); localErr == nil {
-			if decoded, parseErr := parseBlockDetailed(target.Height, target.HashDisplay, target.ExpectedHeader, hit.Raw, hit.Source, hit.FromCache); parseErr == nil {
+			if decoded, parseErr := parseBlockAtTarget(target, hit.Raw, hit.Source, hit.FromCache); parseErr == nil {
 				view, storage, err = decoded, hit.Network, nil
 			} else if err == nil {
 				err = parseErr
@@ -114,7 +118,7 @@ func (a *app) acquireWorkbenchSourceBlock(ctx context.Context, target blockTarge
 			var raw []byte
 			raw, peer, err = a.network.fetchTargetBlockContext(ctx, target)
 			if err == nil {
-				view, err = parseBlockDetailed(target.Height, target.HashDisplay, target.ExpectedHeader, raw, peer, false)
+				view, err = parseBlockAtTarget(target, raw, peer, false)
 				if err != nil {
 					a.network.rejectBlockPayload(target, peer, err)
 				}
@@ -127,9 +131,11 @@ func (a *app) acquireWorkbenchSourceBlock(ctx context.Context, target blockTarge
 			return workbenchSourceBlock{}, fmt.Errorf("block %d could not be acquired from Bitcoin peers: %w", target.Height, err)
 		}
 	}
-	if view.verifiedRawProof == nil || !view.Verification.HeaderChainMatch || !integrityVerified(view) {
+	if view.verifiedRawProof == nil || (!view.Verification.HeaderChainMatch && (target.ChainAuthority != shippedHashAuthority || view.VerificationState != shippedHashAuthority)) || !integrityVerified(view) {
 		return workbenchSourceBlock{}, fmt.Errorf("selected header and original verified bytes required")
 	}
+	view.Verification.P2PChecksum = storage == ""
+	view.Verification.ConsensusValidated = target.ConsensusAuthority
 	return workbenchSourceBlock{view: view, storage: storage, peer: peer}, nil
 }
 
@@ -141,7 +147,7 @@ func (a *app) checkWorkbenchSelectedTarget(ctx context.Context, target blockTarg
 	if err != nil {
 		return fmt.Errorf("selected header no longer available at height %d: %w", target.Height, err)
 	}
-	if !bytes.Equal(current.ExpectedHeader, target.ExpectedHeader) {
+	if current.HashDisplay != target.HashDisplay || (target.ChainAuthority != shippedHashAuthority && current.ChainAuthority == shippedHashAuthority) {
 		return fmt.Errorf("selected header changed at height %d from %s to %s", target.Height, target.HashDisplay, current.HashDisplay)
 	}
 	return nil
@@ -151,6 +157,9 @@ func (a *app) checkWorkbenchSelectedTarget(ctx context.Context, target blockTarg
 // of the local header mirror, obtain its selected header without fetching a body.
 func (a *app) bSelectedTarget(ctx context.Context, height int64) (blockTarget, error) {
 	authority := a.currentChainAuthority()
+	if !authority.CoreConnected && height >= 0 && (authority.Height < height || authority.Height < 0) {
+		return a.blockHashTarget(height)
+	}
 	if height > authority.Height && authority.Height >= 0 {
 		return blockTarget{}, fmt.Errorf("selected mainnet chain reaches height %d; retry height %d after synchronization", authority.Height, height)
 	}
@@ -205,6 +214,11 @@ func (a *app) bSourceStatus() map[string]any {
 	}
 	authority := a.currentChainAuthority()
 	height := authority.Height
+	if !authority.CoreConnected && a.shippedHashHeight() > height {
+		if t, err := a.blockHashTarget(a.shippedHashHeight()); err == nil {
+			height = t.Height
+		}
+	}
 	if authority.CoreConnected {
 		state = "Bitcoin Core active chain"
 	}

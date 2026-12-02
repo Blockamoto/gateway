@@ -70,6 +70,8 @@ func (a *app) utxoSelectedTarget(ctx context.Context, authority chainAuthorityVi
 	var target blockTarget
 	var err error
 	switch authority.Source {
+	case shippedHashAuthority:
+		target, err = a.blockHashTarget(height)
 	case "bitcoin_core":
 		// The captured tip may now be an ancestor of a newer tip. Query this
 		// exact height rather than comparing it with Core's latest tip.

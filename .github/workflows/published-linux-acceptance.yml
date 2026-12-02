@@ -113,7 +113,7 @@ jobs:
               assert result['package_unchanged'] and result['sandbox_empty'], result
           print('Both exact published helpers executed and rejected missing plans without package/profile writes.')
           PY
-      - name: Verify fresh header import and restart offline
+      - name: Verify fresh bootstrap and restart offline
         shell: bash
         run: |
           set -euo pipefail

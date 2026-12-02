@@ -37,6 +37,13 @@
     const id=def.id,label=id==='headers'?'Local headers':id==='block-height'?'Mapped heights':id==='blocks'?'Retained Raw coverage':'Indexed coverage';
     if(def.locked===true||(def.buildable===false&&id!=='headers'&&id!=='block-height'))return unknown(label,'unavailable','Unavailable',def.lock_reason||'This index does not expose an available block inventory.');
     const timeline=snapshot.timeline,observation=snapshot.observation;
+    if(id==='block-height'){
+      const t=timeline?.tracks?.find(t=>t.id===id), spans=ranges(t?.coverage);
+      if(t?.coverage_complete && spans?.length===1 && spans[0].from===0) {
+        const shipped=t.sources?.some(s=>s.kind==='shipped_hash_list');
+        return measured('Block hashes',0,spans[0].to,spans[0].to+1,'mapped',shipped?'Shipped hash coverage':'Local header coverage',t.note||'Positions in the list are block heights.');
+      }
+    }
     if(!timeline||timeline.tip_known!==true||!height(timeline.tip_height)||!hash(timeline.tip_hash))return unknown(label,'unknown','Local tip unknown','A verified selected local-chain tip is needed to define the coverage scope.');
     if(observation?.details_chain_current!==true)return unknown(label,'stale','Chain changed','The coverage observation has not been verified against the current selected local chain.');
     const track=(timeline.tracks||[]).find(t=>t.id===id);

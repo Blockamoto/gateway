@@ -1,6 +1,10 @@
 package main
 
 type appStatus struct {
+	HashSnapshotCount     int64   `json:"hash_snapshot_count"`
+	HashSnapshotHeight    int64   `json:"hash_snapshot_height"`
+	HashSnapshotTipHash   string  `json:"hash_snapshot_tip_hash,omitempty"`
+	HashSnapshotError     string  `json:"hash_snapshot_error,omitempty"`
 	HeaderBootstrapState  string  `json:"header_bootstrap_state,omitempty"`
 	HeaderBootstrapHeight int64   `json:"header_bootstrap_height,omitempty"`
 	HeaderBootstrapError  string  `json:"header_bootstrap_error,omitempty"`
@@ -86,6 +90,7 @@ type blockView struct {
 }
 
 type transactionView struct {
+	wireOffset   int
 	Coordinate   string       `json:"coordinate,omitempty"`
 	Index        int          `json:"index"`
 	TxID         string       `json:"txid"`
@@ -107,24 +112,26 @@ type transactionView struct {
 }
 
 type inputView struct {
-	Coordinate string   `json:"coordinate,omitempty"`
-	N          int      `json:"n"`
-	PrevTxID   string   `json:"prev_txid,omitempty"`
-	PrevVout   uint32   `json:"prev_vout"`
-	ScriptSig  string   `json:"script_sig"`
-	Sequence   uint32   `json:"sequence"`
-	Witness    []string `json:"witness,omitempty"`
-	Coinbase   bool     `json:"coinbase"`
+	wireOffset, scriptOffset, witnessOffset int
+	Coordinate                              string   `json:"coordinate,omitempty"`
+	N                                       int      `json:"n"`
+	PrevTxID                                string   `json:"prev_txid,omitempty"`
+	PrevVout                                uint32   `json:"prev_vout"`
+	ScriptSig                               string   `json:"script_sig"`
+	Sequence                                uint32   `json:"sequence"`
+	Witness                                 []string `json:"witness,omitempty"`
+	Coinbase                                bool     `json:"coinbase"`
 }
 
 type outputView struct {
-	Coordinate   string `json:"coordinate,omitempty"`
-	N            int    `json:"n"`
-	ValueSats    uint64 `json:"value_sats"`
-	ScriptPubKey string `json:"script_pub_key"`
-	Type         string `json:"type"`
-	Address      string `json:"address,omitempty"`
-	Destination  string `json:"destination,omitempty"`
+	wireOffset, scriptOffset int
+	Coordinate               string `json:"coordinate,omitempty"`
+	N                        int    `json:"n"`
+	ValueSats                uint64 `json:"value_sats"`
+	ScriptPubKey             string `json:"script_pub_key"`
+	Type                     string `json:"type"`
+	Address                  string `json:"address,omitempty"`
+	Destination              string `json:"destination,omitempty"`
 }
 
 type p2pStatusView struct {

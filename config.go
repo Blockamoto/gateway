@@ -111,6 +111,11 @@ func (a *app) loadSettings() appSettings {
 		_ = json.Unmarshal(b, &s)
 		_ = json.Unmarshal(b, &savedFields)
 	}
+	if _, explicit := savedFields["headers_paused"]; !explicit && a.hasHashPackage() {
+		if _, err := os.Stat(a.headersPath); os.IsNotExist(err) {
+			s.HeadersPaused = true
+		}
+	}
 	// Upgrade v0.3.x settings: sharing the Core index meant participating as a server.
 	// An explicit modern false always wins over a stale legacy alias.
 	_, servingChosen := savedFields["serve_data"]

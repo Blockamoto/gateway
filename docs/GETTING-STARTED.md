@@ -8,7 +8,7 @@ Gateway lets you inspect Bitcoin blocks on demand. You do not need a wallet, Bit
 - **Windows portable:** extract the entire Windows **fresh** ZIP and run `GatewayOnDemand.exe`. Keep the extracted files together. `GatewayClient.exe` runs the application; `GatewayNativeHost.exe` is used by the browser companion.
 - **Linux:** extract the Linux **fresh** ZIP, make `gateway-client` and `gateway-update-helper` executable, and run `./gateway-client`.
 
-An application-only ZIP is intended for updating an existing installation and does not include the initial header snapshot. Use a fresh package for your first run. See the [release downloads](https://github.com/Blockamoto/gateway/releases) and [known issues](KNOWN-ISSUES.md).
+An application-only ZIP is intended for updating an existing installation and preserves the existing bootstrap snapshot. Use a fresh package for your first run. See the [release downloads](https://github.com/Blockamoto/gateway/releases) and [known issues](KNOWN-ISSUES.md).
 
 The Windows installer stores application data under `%LOCALAPPDATA%\Gateway\data`. A portable Windows copy uses its own local data. Gateway shows the actual path in Setup and Settings; use that displayed path when backing up or diagnosing a profile. Close Gateway before copying a profile.
 
@@ -16,9 +16,9 @@ The Windows installer stores application data under `%LOCALAPPDATA%\Gateway\data
 
 Keep the default update mode if you want automatic checks while choosing when to download and install. Automatic installation and manual checks are alternatives. The expandable source section is only needed to deliberately change publisher trust; ordinary setup needs no key, token or account.
 
-Core is optional. Start with ordinary Bitcoin peers, allow the bundled headers to validate and let catch-up continue. Headers describe the chain; they do not mean every block has been downloaded. You can reopen guided setup later.
+Core is optional. In the 0.8 preview, the packaged Block Hashes give each covered height a block identity immediately. Enable Headers in Network when you want an independently checked header chain. Gateway fetches block bodies on demand. You can reopen guided setup later.
 
-Review **Private cache** and **Serve Bitcoin data to Bitcoin peers**. Serving is enabled for fresh profiles and is separate from the locked Gateway sharing option. Private cache controls newly cached objects; switching it off later does not publish older private objects. See [Privacy](PRIVACY.md).
+The 0.8 preview can request blocks from outbound Bitcoin peers while inbound Bitcoin serving is off. Review **Private cache** when choosing how to keep downloaded data. See [Privacy](PRIVACY.md).
 
 ## 3. Open your first block
 
@@ -46,7 +46,7 @@ Approval applies to the browser profile you use. A search provider may receive a
 
 ## 5. Explore further
 
-Open **Indexes** to inspect Headers and Blocks. Merely viewing a card does not start a build. Use a small range such as blocks 0–2 before experimenting with Live catch-up, which can begin from the saved/default start and do substantial work.
+In the 0.8 preview, open **Indexes** and select **Table**. Enter a covered height, open the block, and choose **Fetch block bytes** if needed. Expand a transaction and one of its outputs, tick the fields you want, then choose **Save fields for this block**. Saved rows include the transaction ID and original positions. The timeline starts with the Block Hashes track. You can add Headers, Raw Blocks, or a saved recipe as you need them.
 
 Use **Settings → Updates** for the configured source, mode and a manual check. App updates preserve the profile and do not download the full header snapshot again. [Updates](UPDATES.md) explains trust and recovery.
 

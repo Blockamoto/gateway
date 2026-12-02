@@ -120,10 +120,15 @@ func (a *app) refineRunCoverage079(ctx context.Context, q *indexRunProgress, cho
 	if choice.Rebuild {
 		head = nil
 	}
-	q.SavedCoverageState = indexRunSavedAnchorState079(head, a.addressSelectedHashes(ctx, a.currentChainAuthority()))
+	authority := a.currentChainAuthority()
+	if choice.Index == "blocks" {
+		authority = a.indexRunSourceAuthority(indexRunRequest{Consumers: []indexRunSelection{choice}})
+	}
+	selectedHashes := a.addressSelectedHashes(ctx, authority)
+	q.SavedCoverageState = indexRunSavedAnchorState079(head, selectedHashes)
 	if head != nil && q.SavedCoverageState != "selected_chain" {
 		if q.Index == "blocks" && q.SavedCoverageState == "changed" && (q.State == "ready" || q.State == "complete") {
-			next, err := a.reviewRawReorg079(ctx, head, a.addressSelectedHashes(ctx, a.currentChainAuthority()))
+			next, err := a.reviewRawReorg079(ctx, head, selectedHashes)
 			if err == nil && next >= q.From {
 				q.State = "ready"
 				q.ReusedBlocks = 0

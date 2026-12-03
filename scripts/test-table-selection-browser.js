@@ -19,7 +19,8 @@ async function main(){
     page.on('pageerror',e=>errors.push(e.message));
     page.on('request',r=>{if(r.method()==='POST')writes.push(new URL(r.url()).pathname);});
     await page.goto('/indexes#table');
-    const expand = name => page.getByRole('button',{name,exact:true}).click();
+    const blocks=page.getByRole('table',{name:'Blocks',exact:true});
+    const expand = name => blocks.getByRole('button',{name,exact:true}).click();
     await expand('Block 0');
     const all=page.getByRole('table',{name:'Fields from all saved recipes'});
     if(pruned){

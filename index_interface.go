@@ -21,6 +21,7 @@ import (
 // Both local interfaces delegate state and work to the same index runtime.
 func (a *app) registerIndexRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/table/block", a.handleTableBlock)
+	mux.HandleFunc("/api/v1/table/blocks", a.handleTableBlocks)
 	mux.HandleFunc("/api/v1/table/saved", a.handleTableSaved)
 	mux.HandleFunc("/api/v1/table/block/fetch", a.handleTableBlock)
 	mux.HandleFunc("/api/v1/table/result", a.handleTableResult)

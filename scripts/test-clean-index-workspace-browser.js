@@ -56,6 +56,7 @@ async function run(){
         return route.fulfill({body:fs.readFileSync(file),contentType:file.endsWith('.css')?'text/css':'text/javascript'});
       }
       if(pathname==='/api/v1/appearance')return json({});
+      if(pathname==='/api/v1/table/blocks')return json({rows:[{height:0,block_hash:hash}],total:1,tip_height:0});
       if(pathname==='/api/v1/table/block')return json({height:Number(url.searchParams.get('height')),block_hash:hash,state:'missing_body',rows:[],total:0});
       if(pathname==='/api/v1/table/saved')return json({height:Number(url.searchParams.get('height')),block_hash:hash,coverage:[],rows:[],total:0});
       if(['/api/v1/index/status','/api/v1/index/progress'].includes(pathname))return json(snapshot);

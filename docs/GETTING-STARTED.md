@@ -46,7 +46,7 @@ Approval applies to the browser profile you use. A search provider may receive a
 
 ## 5. Explore further
 
-In the 0.8 preview, open **Indexes** and select **Table**. Enter a covered height, open the block, and choose **Fetch block bytes** if needed. Expand a transaction and one of its outputs, tick the fields you want, then choose **Save fields for this block**. Saved rows include the transaction ID and original positions. The timeline starts with the Block Hashes track. You can add Headers, Raw Blocks, or a saved recipe as you need them.
+In the 0.8 preview, open **Indexes** and select **Table**. Enter a height range, choose **Apply**, expand a block and choose **Fetch block bytes** if needed. Expand a transaction, tick the output fields you want, then choose **Save fields for this block**. Saved rows include the transaction ID and original positions. The timeline starts with the Block Hashes track. You can add Headers, Raw Blocks, or a saved recipe as you need them.
 
 Use **Settings → Updates** for the configured source, mode and a manual check. App updates preserve the profile and do not download the full header snapshot again. [Updates](UPDATES.md) explains trust and recovery.
 

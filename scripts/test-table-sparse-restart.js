@@ -62,22 +62,100 @@ async function main() {
     assert.equal(src.verification.header_chain_match,false);
     const expected=src.rows[1];
     assert.equal(expected.output_index,1);
-    await page.goto(runtime.url+'/indexes?height='+height+'#table');
-    const open = page.getByRole('button',{name:'Open block',exact:true});
-    if (!await open.isVisible()) await page.getByRole('tab',{name:'Table',exact:true}).click();
-    await page.getByLabel('Source block height',{exact:true}).fill(String(height));
-    await open.click();
-    // Match the summary itself so no duplicate nested row label can steal a click.
-    const disclose = async (root,name) => {
-      const item=root.getByText(name,{exact:true}).and(root.locator('summary')).first();
-      await item.click(); return item.locator('..');
-    };
-    const transactions=await disclose(page,'Transactions (3113)');
-    const tx=await disclose(transactions,'Transaction 2');
-    const outputs=await disclose(tx,'Outputs');
-    const output=await disclose(outputs,'Output 1 · transaction 2');
-    await output.getByRole('checkbox',{name:/Keep value_sats/}).check();
-    await output.getByRole('checkbox',{name:/Keep script_pubkey/}).check();
+    const timingsMs={};
+    async function timed(name,action) {
+      const start=performance.now();
+      await action();
+      timingsMs[name]=Math.round(performance.now()-start);
+    }
+    const click=name=>page.getByRole('button',{name,exact:true}).click();
+    const rows=name=>page.getByRole('table',{name,exact:true}).locator('tr[data-position]');
+    const positions=name=>rows(name).evaluateAll(list=>list.map(tr=>Number(tr.dataset.position)));
+    const first=(name,n)=>rows(name).first().and(page.locator('tr[data-position="'+n+'"]')).waitFor();
+    async function apply(name,label,from,to) {
+      await page.getByLabel(label+' from',{exact:true}).fill(String(from));
+      await page.getByLabel(label+' to',{exact:true}).fill(String(to));
+      await click('Apply '+name);
+    }
+    const hashes=await fs.readFile(path.join(folder,'bootstrap','hashes-mainnet.bin'));
+    const count=hashes.length/32;
+    assert(Number.isInteger(count) && count>height);
+    const hashAt=i=>Buffer.from(hashes.subarray(i*32,i*32+32)).reverse().toString('hex');
+    // Compare the global sort against the packaged wire-order records, independent of the API.
+    let min=0,max=0;
+    for(let i=1;i<count;i++) {
+      for(let j=31;j>=0;j--) {
+        const d=hashes[i*32+j]-hashes[min*32+j];
+        if(d<0) min=i;
+        if(d) break;
+      }
+      for(let j=31;j>=0;j--) {
+        const d=hashes[i*32+j]-hashes[max*32+j];
+        if(d>0) max=i;
+        if(d) break;
+      }
+    }
+    const total=n=>page.locator('.sheet-page-status').filter({hasText:'of '+n.toLocaleString('en-US')}).waitFor();
+    await timed('openBlocks',async()=>{
+      await page.goto(runtime.url+'/indexes#table');
+      await first('Blocks',0);
+      await total(count);
+    });
+    assert((await rows('Blocks').count())<count);
+    await timed('blockRange',async()=>{
+      await apply('Blocks','Block height',height-1,height+1);
+      await first('Blocks',height-1);
+    });
+    assert.deepEqual(await positions('Blocks'),[height-1,height,height+1]);
+    assert((await rows('Blocks').nth(1).innerText()).includes(hash));
+    await timed('resetBlocks',async()=>{
+      await click('Reset Blocks');
+      await first('Blocks',0);
+      await total(count);
+    });
+    const sortHashes=()=>click('Sort Blocks by Block hash');
+    await timed('hashAscending',async()=>{await sortHashes();await first('Blocks',min);});
+    await timed('hashDescending',async()=>{await sortHashes();await first('Blocks',max);});
+    const sorted=await positions('Blocks');
+    assert(sorted.length>1);
+    for(let i=1;i<sorted.length;i++) assert(hashAt(sorted[i-1])>hashAt(sorted[i]));
+    assert((await rows('Blocks').first().innerText()).includes(hashAt(max)));
+    await timed('openDenseBlock',async()=>{
+      await page.goto(runtime.url+'/indexes?height='+height+'#table');
+      await first('Transactions',0);
+      await total(3113);
+    });
+    await timed('transactionRange',async()=>{
+      await apply('Transactions','Transaction',1,3);
+      await first('Transactions',1);
+    });
+    assert.deepEqual(await positions('Transactions'),[1,2,3]);
+    await timed('transactionDescending',async()=>{
+      await click('Sort Transactions by Transaction');
+      await first('Transactions',3);
+    });
+    assert.deepEqual(await positions('Transactions'),[3,2,1]);
+    await page.getByLabel('Filter Transactions by',{exact:true}).selectOption('output_count');
+    await page.getByLabel('Transactions minimum',{exact:true}).fill('2');
+    await page.getByLabel('Transactions maximum',{exact:true}).fill('2');
+    await timed('filterOutputCount',async()=>{
+      await click('Apply Transactions');
+      await first('Transactions',2);
+    });
+    assert.deepEqual(await positions('Transactions'),[2]);
+    await timed('resetTransactions',async()=>{
+      await click('Reset Transactions');
+      await first('Transactions',0);
+      await total(3113);
+    });
+    await timed('openOutputs',async()=>{
+      await click('Transaction 2');
+      await page.getByRole('button',{name:'Output 1 · transaction 2',exact:true}).waitFor();
+    });
+    const output=page.getByRole('table',{name:'Outputs',exact:true});
+    for(const field of ['value_sats','script_pubkey']) {
+      await output.getByRole('checkbox',{name:'Keep '+field+' from Output 1 · transaction 2',exact:true}).check();
+    }
     const savedPromise=page.waitForResponse(r=>r.url().endsWith('/api/v1/table/result') && r.request().method()==='POST');
     await page.getByRole('button',{name:'Save fields for this block',exact:true}).click();
     const saved=await savedPromise;assert.equal(saved.status(),200,await saved.text());
@@ -98,7 +176,7 @@ async function main() {
     await page.getByRole('table',{name:'Fields from all saved recipes'}).getByText(/script_pubkey/).first().waitFor();
     assert.deepEqual(errors,[]);
     console.log(JSON.stringify({height,transaction:row.tx_index,output:row.output_index,amount:row.fields.value_sats,
-      savedRows:1,headerCount:before.header_count,reopenedOffline:true}));
+      savedRows:1,headerCount:before.header_count,reopenedOffline:true,hashCount:count,timingsMs}));
   } finally {
     if (browser) await browser.close();
     await stop();

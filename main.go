@@ -23,6 +23,7 @@ import (
 type app struct {
 	shippedHashes          []byte // immutable before workers start
 	tableBlockCache        tableBlockCache
+	sheetBlocks            sheetBlocksCache
 	bTrackEngine           *bRecipeWorker
 	closeRecipeWorkbench   func()
 	updater                *desktopUpdater

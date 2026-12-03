@@ -4,9 +4,9 @@
 
 Extract the complete Windows archive into a new folder and run `Start-Preview.cmd`. Keep the bootstrap folder beside `GatewayClient.exe`. The Recipe editor and **Save fields for this block** use Python 3.10 or newer. Gateway uses the `python` executable on Windows, or the executable named by `GATEWAY_B_PYTHON`.
 
-1. Open **Indexes → Table**. Enter block height **908657** and choose **Open block**.
+1. Open **Indexes → Table**. Enter **908657** in **From**, choose **Apply**, and expand the row at that height. The endpoints of each range are inclusive. A blank end leaves the range open. The timing beside each grid covers the request through the next browser frame.
 2. If the block bytes are missing, choose **Fetch block bytes**. Gateway gets the block from an available source, checks its header hash against the selected hash, and verifies the transaction and witness commitments as applicable.
-3. Expand **Transactions → Transaction 2 → Outputs → Output 1**. Tick **value_sats** and **script_pubkey**.
+3. Set the transaction range to **1** through **3**. Click the Transaction heading to reverse their order. Expand transaction **2**. On output **1**, tick **Value (sats)** and **Locking script**. The recipe appears beneath that row.
 4. Choose **Save fields for this block**. Under **Saved fields at block 908657** you should see one row worth **100,000,000 sats**, the locking script, the transaction ID and the original output number. The same recipe can be opened in the editor.
 5. Stop the preview with `Stop-Preview.cmd`, then launch it again. Open the same height to see the saved fields even when the full block is unavailable. **Recipe coverage** shows which recipes checked the block, including those with zero matches.
 

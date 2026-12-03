@@ -72,6 +72,7 @@ func (a *app) tableOpenBlock(ctx context.Context, target blockTarget, fetch bool
 }
 
 type tableBlockQuery struct {
+	tableSelection
 	height                                 int64
 	hash, view                             string
 	tx, input, output, item, offset, limit int
@@ -83,11 +84,16 @@ func parseTableBlockQuery(r *http.Request) (tableBlockQuery, error) {
 	if !values.Has("height") || q.hash != "" && !validHash(q.hash) {
 		return q, fmt.Errorf("provide a block height and optionally an exact block hash")
 	}
+	selectRows := false
 	for name, v := range values {
 		if len(v) != 1 {
 			return q, fmt.Errorf("one %s required", name)
 		}
-		if name == "view" || name == "block_hash" {
+		switch name {
+		case "from", "to", "sort", "order", "field", "q", "min", "max":
+			selectRows = true
+			continue
+		case "view", "block_hash":
 			continue
 		}
 		n, err := bBrowserNumber(values, name, 0)
@@ -111,6 +117,11 @@ func parseTableBlockQuery(r *http.Request) (tableBlockQuery, error) {
 			q.limit = int(n)
 		default:
 			return q, fmt.Errorf("unknown table parameter %s", name)
+		}
+	}
+	if selectRows {
+		if err := q.parseSelection(values); err != nil {
+			return q, err
 		}
 	}
 	if q.limit < 1 || q.limit > 200 {
@@ -212,32 +223,12 @@ func (a *app) handleTableBlock(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, reply)
 }
 
-func (q tableBlockQuery) page(reply map[string]any, count int, get func(int) map[string]any) {
-	first, end := min(q.offset, count), min(q.offset+q.limit, count)
-	rows := make([]map[string]any, 0, end-first)
-	for i := first; i < end; i++ {
-		rows = append(rows, get(i))
-	}
-	reply["rows"], reply["total"] = rows, count
-	if end < count {
-		reply["next_offset"] = end
-	}
-}
-
 func (q tableBlockQuery) populate(ctx context.Context, b *blockView, reply map[string]any) error {
 	if q.view == "overview" || q.view == "" {
 		return nil
 	}
 	if q.view == "transactions" {
-		q.page(reply, len(b.Transactions), func(i int) map[string]any {
-			t := &b.Transactions[i]
-			row := map[string]any{"tx_index": i, "txid": t.TxID, "wtxid": t.WTxID, "version": t.Version, "offset": t.wireOffset, "length": t.Size, "input_count": t.InputCount, "output_count": t.OutputCount, "locktime": t.LockTime, "has_witness": t.Segwit, "coinbase": t.Coinbase, "stripped_size": t.StrippedSize, "weight": t.Weight}
-			if t.Segwit {
-				row["marker"], row["flag"] = 0, 1
-			}
-			return row
-		})
-		return nil
+		return q.page(ctx, reply, len(b.Transactions), &tableSheet{block: b})
 	}
 	if q.tx < 0 || q.tx >= len(b.Transactions) {
 		return fmt.Errorf("transaction is outside this block")
@@ -249,17 +240,9 @@ func (q tableBlockQuery) populate(ctx context.Context, b *blockView, reply map[s
 	}
 	switch q.view {
 	case "inputs":
-		q.page(reply, len(t.Inputs), func(i int) map[string]any {
-			v := &t.Inputs[i]
-			end := v.scriptOffset + len(v.ScriptSig)/2 + 4
-			return map[string]any{"input_index": i, "offset": v.wireOffset, "length": end - v.wireOffset, "prev_txid": reverseHex(b.verifiedRaw[v.wireOffset : v.wireOffset+32]), "prev_vout": binary.LittleEndian.Uint32(b.verifiedRaw[v.wireOffset+32:]), "script_offset": v.scriptOffset, "script_length": len(v.ScriptSig) / 2, "script_sig": v.ScriptSig, "sequence": v.Sequence, "coinbase": v.Coinbase, "item_count": len(v.Witness)}
-		})
+		return q.page(ctx, reply, len(t.Inputs), &tableSheet{tx: t, block: b})
 	case "outputs":
-		q.page(reply, len(t.Outputs), func(i int) map[string]any {
-			v := &t.Outputs[i]
-			n := len(v.ScriptPubKey) / 2
-			return map[string]any{"output_index": i, "offset": v.wireOffset, "length": v.scriptOffset + n - v.wireOffset, "value_sats": v.ValueSats, "script_offset": v.scriptOffset, "script_length": n, "script_pubkey": v.ScriptPubKey}
-		})
+		return q.page(ctx, reply, len(t.Outputs), &tableSheet{tx: t})
 	case "witnesses", "script":
 		return q.bytesView(ctx, b, t, reply)
 	}
@@ -272,6 +255,9 @@ func (q tableBlockQuery) bytesView(ctx context.Context, b *blockView, t *transac
 		in := &t.Inputs[q.input]
 		reply["item_count"] = len(in.Witness)
 		if !t.Segwit {
+			if q.view == "witnesses" {
+				return q.page(ctx, reply, 0, &tableSheet{})
+			}
 			if q.item >= 0 {
 				return fmt.Errorf("transaction has no witness")
 			}
@@ -286,30 +272,30 @@ func (q tableBlockQuery) bytesView(ctx context.Context, b *blockView, t *transac
 			return fmt.Errorf("inconsistent witness stack")
 		}
 		reply["count_offset"], reply["count_length"] = in.witnessOffset, len(prefix)
-		candidate := tableWitnessScriptCandidate(in.Witness)
-		rows := []map[string]any{}
-		end := min(q.offset+q.limit, len(in.Witness))
-		if q.item >= 0 {
-			end = q.item + 1
+		sheet := tableSheet{in: in, inputIndex: q.input}
+		end := q.item + 1
+		if q.view == "witnesses" {
+			sheet.candidate = tableWitnessScriptCandidate(in.Witness)
+			sheet.witnessBase, end, _ = q.scanWindow(len(in.Witness))
+			sheet.witness = make([]tableWitnessPosition, 0, end-sheet.witnessBase)
 		}
 		for i := 0; i < end; i++ {
+			if i%4096 == 0 && ctx.Err() != nil {
+				return ctx.Err()
+			}
 			off := p.off
 			n, _, err := p.varIntRaw()
-			if err != nil || n > uint64(p.remaining()) {
+			if err != nil || n > uint64(p.remaining()) || int(n) != len(in.Witness[i])/2 {
 				return fmt.Errorf("inconsistent witness item")
 			}
 			start, size = p.off, int(n)
 			p.off += size
-			if q.view == "witnesses" && i >= q.offset {
-				rows = append(rows, map[string]any{"input_index": q.input, "item_index": i, "item_count": len(in.Witness), "offset": off, "length": p.off - off, "data_offset": start, "data_length": size, "data": in.Witness[i], "script_candidate": i == candidate})
+			if q.view == "witnesses" && i >= sheet.witnessBase {
+				sheet.witness = append(sheet.witness, tableWitnessPosition{off, start})
 			}
 		}
 		if q.view == "witnesses" {
-			reply["rows"], reply["total"] = rows, len(in.Witness)
-			if end < len(in.Witness) {
-				reply["next_offset"] = end
-			}
-			return nil
+			return q.page(ctx, reply, len(in.Witness), &sheet)
 		}
 	} else if q.output >= 0 {
 		out := &t.Outputs[q.output]

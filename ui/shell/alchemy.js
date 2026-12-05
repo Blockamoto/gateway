@@ -750,10 +750,50 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     return bottles.some(needsState)||tips.some(path=>needsState({path}));
   }
   const within=(g,p)=>p.length&&lineage(groupFor(field(p[0]))).includes(g);
-  // Browsing through an ancestor is different from explicitly selecting its
-  // entire record. Keep an explicit record alongside its scalar descendants.
-  const explicitRecords=new Set();
-  const leadsTo=(p,q)=>p.length===1&&owner.has(p[0])&&!explicitRecords.has(p[0])?within(owner.get(p[0]),q):prefix(p,q);
+  // Whole records are temporary endpoints. Choosing a descendant narrows
+  // that branch, while unrelated inputs keep their original ordering.
+  function leadsTo(p,q){
+    if(prefix(p,q))return true;
+    if(p.length!==1||!owner.has(p[0]))return false;
+    if(['raw_block','stored_block'].includes(p[0]))return true;
+    return within(owner.get(p[0]),q);
+  }
+  function restoreParent(p){
+    const g=owner.get(p[0]);
+    const parent=g?parentOf[g]:groupFor(field(p[0]));
+    const prev=p.length>1?p.slice(0,-1):whole[parent]?[whole[parent]]:null;
+    if(!prev||['raw_block','stored_block','derived_block'].includes(prev[0])&&prev.length===1)return;
+    if(!stageModel().sources.some(s=>leadsTo(prev,s)))keepTip(prev);
+  }
+  function removeSource(p,label){
+    const affected=bottles.filter(b=>dependsOn(visualPath(b),p));
+    const branches=tips.filter(t=>dependsOn(t,p)&&!equal(t,p));
+    if((affected.length||branches.length)&&!global.confirm('Remove '+label+' and its connected branches? '+(affected.length?'This removes '+affected.map(b=>b.name).join(', ')+' from your draft. ':'')+'Untick the input in Extract instead to pause it.'))return;
+    bottles=bottles.filter(b=>!affected.includes(b));
+    tips=tips.filter(t=>!dependsOn(t,p));
+    paused.delete(JSON.stringify(p));pending.clear();picked=-1;path=[];panel='rest';
+    restoreParent(p);
+    unpackAt='';group='Block';fieldSearch='';
+    if(affected.length)change();else clearTest();
+    render();
+  }
+  // Changing an input must never drop a saved output or an operation silently.
+  // Existing recipes can still load with their original branches untouched.
+  function canNarrow(next){
+    const conflict=p=>{
+      const src=nativeInput(p)||sourcePath(p);
+      return !equal(src,next)&&leadsTo(src,next);
+    };
+    const affected=bottles.filter(b=>conflict(visualPath(b)));
+    const steps=tips.filter(t=>conflict(t)&&t.length>sourcePath(t).length);
+    if(!affected.length&&!steps.length)return true;
+    const detail=affected.length?'collections '+affected.map(b=>b.name).join(', '):'connected calculations';
+    if(!global.confirm('Extracting this field replaces the whole input and removes its '+detail+' from this draft. Continue?'))return false;
+    bottles=bottles.filter(b=>!affected.includes(b));
+    tips=tips.filter(t=>!steps.includes(t));
+    if(affected.length)change();
+    return true;
+  }
   function keepTip(p){
     if(!p.length||tips.some(t=>leadsTo(p,t)))return;
     tips=tips.filter(t=>!leadsTo(t,p));tips.push(p.slice());
@@ -806,7 +846,9 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       const input=nativeInput(p);
       if(input)sources.set(JSON.stringify(input),input);
       const n=sourcePath(p).length;
-      for(let i=1;i<=p.length;i++){
+      // Slices and instructions keep their provenance in the drawing. Only
+      // the actual endpoint feeds Process and the collection rack.
+      for(let i=n;i<=p.length;i++){
         const part=p.slice(0,i);
         (derived(f)||i>n?steps:sources).set(JSON.stringify(part),part);
       }
@@ -835,7 +877,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     if(drawerOpen){drawerOpen=false;syncDrawer()}
     pending.clear();picked=-1;panel='rest';path=[];group='Block';
     closeReview();reviewIndex=index;
-    unpackAt=index===0?'Block':'';
+    unpackAt=index===0&&!stageModel().sources.length?'Block':'';
     viewport.scrollTo(0,0);stage.classList.remove('al-pan-room');
     render();
     if(index===0&&panel==='source')workspace.classList.add('al-editing');
@@ -912,16 +954,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
           render();review.querySelectorAll('input[type=checkbox]')[model.sources.indexOf(p)]?.focus({preventScroll:true});
         };
         const b=item(p,caption(p),p.at(-1).startsWith('opcodes ')?'edit-opcodes':instructionPath(p)?'extract':null,kept(p)>=0?'Collected':'Temporary');row.append(b);
-        const remove=button(row,'×',()=>{
-          const affected=bottles.filter(b=>dependsOn(visualPath(b),p));
-          const branches=tips.filter(t=>dependsOn(t,p)&&!equal(t,p));
-          if((affected.length||branches.length)&&!global.confirm('Remove '+caption(p)+' and its connected branches? '+(affected.length?'This removes '+affected.map(b=>b.name).join(', ')+' from your draft. ':'')+'Untick the input instead to pause it.'))return;
-          bottles=bottles.filter(b=>!affected.includes(b));tips=tips.filter(t=>!dependsOn(t,p));
-          if(p.length===1)explicitRecords.delete(p[0]);
-          paused.delete(key);pending.clear();picked=-1;path=[];panel='rest';
-          if(affected.length)change();else clearTest();
-          render();
-        },'al-drop-input');
+        const remove=button(row,'×',()=>removeSource(p,caption(p)),'al-drop-input');
         remove.setAttribute('aria-label','Remove '+caption(p)+' from Extract');
         if(p.length===1)labels.set(p[0],add(b,'small',valid&&coverage?'Checking saved results…':'Coverage unknown','al-coverage'));
       }
@@ -1000,6 +1033,9 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
   }
   review.addEventListener('click',e=>e.stopPropagation());
   el.addEventListener('keydown',e=>{
+    if(e.key==='Escape'&&unpackAt&&stage.classList.contains('ab-bench')&&!fieldSearch&&!drawerOpen){
+      e.preventDefault();e.stopImmediatePropagation();dismissBubble(true);return;
+    }
     if(reviewIndex>=0&&e.key==='Escape'&&panel==='rest'&&!drawerOpen){
       e.preventDefault();e.stopImmediatePropagation();chooseStage(-1);
       stageBar.querySelector('[data-stage="-1"]')?.focus();
@@ -1156,15 +1192,17 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       return n;
     }
     const leaf=f=>owner.has(f.id)?record(owner.get(f.id)):ensure(record(groupFor(f)),'f'+f.id,{f});
+    const groups=g=>Object.keys(parentOf).filter(k=>parentOf[k]===g&&!['Decoded','Derived','Raw'].includes(k));
+    const parts=g=>fields().filter(f=>!owner.has(f.id)&&!f.hidden&&f.id!=='decoded_block'&&!derived(f)&&groupFor(f)===g&&(g!=='Block'||f.id==='transaction_count'));
     if(scope){
-      for(const g of Object.keys(parentOf).filter(k=>parentOf[k]===scope&&!['Decoded','Derived','Raw'].includes(k)))record(g).choice=true;
-      for(const f of fields())if(!owner.has(f.id)&&!f.hidden&&f.id!=='decoded_block'&&!derived(f)&&groupFor(f)===scope&&(scope!=='Block'||f.id==='transaction_count'))leaf(f).choice=true;
+      for(const g of groups(scope))record(g).choice=true;
+      for(const f of parts(scope))leaf(f).choice=true;
     }
     const lookup=new Map();
     for(const p of model.sources){
       const f=field(p[0]);
       let n=leaf(f);
-      if(p.length>1)n=ensure(lookup.get(JSON.stringify(p.slice(0,-1)))||n,'s'+p.at(-1),{step:p.at(-1)});
+      for(const step of p.slice(1))n=ensure(n,'s'+step,{step});
       n.path=p;lookup.set(JSON.stringify(p),n);
     }
     if(overview){
@@ -1179,6 +1217,16 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
         if(n)(n.outputs??=[]).push(i);
       });
     }
+    // Choices, calculations and collection bottles do not count as extractions.
+    function mark(n){
+      const children=n.children.filter(mark);
+      n.parent=children.length>0;
+      n.terminal=!n.parent&&!!n.path&&!blocked(n.path);
+      const total=n.g?groups(n.g).length+parts(n.g).length:0;
+      n.share=n.parent&&total?Math.min(1,children.length/total):1;
+      return n.parent||!!n.path;
+    }
+    mark(root);
     let id=0;
     function draw(n,parent='',side=false){
       const key=++id,g=n.g,p=n.path,f=n.f||field(whole[g]),block=g==='Block',active=!!p&&!blocked(p);
@@ -1188,24 +1236,21 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       const kind=g?.includes('script')?'Script':g|| (f?.id==='transaction_count'?'count':'field');
       const action=g?'browse:'+g:n.step?'flow:'+idx:'take:'+f.id;
       const guide=block&&!scope&&!opened&&!model.sources.length;
-      const picture=block?art.box(opened,opened&&!lastLid):side?'<canvas data-kind="'+esc(n.derived?fieldCategory(field(p[0])):words(n.step)[0])+'" aria-hidden="true"></canvas>':art.vessel(kind,active);
+      const picture=block?art.box(opened,opened&&!lastLid):side?'<canvas data-kind="'+esc(n.derived?fieldCategory(field(p[0])):words(n.step)[0])+'" aria-hidden="true"></canvas>':art.vessel(kind,n.terminal||n.parent);
       const large=block||g&&g!=='Raw'||n.f?.id==='transaction_count';
       const name=esc(label);
       const options=[];
-      if(g&&g!=='Block'&&whole[g]&&scope===g){
-        const pinned=explicitRecords.has(whole[g])||bottles.some(b=>b.path[0]===whole[g]);
-        options.push(btn('take:'+whole[g],pinned?'Whole ✓':'Keep whole','ab-pin','aria-pressed="'+pinned+'" title="Keep this input alongside individual fields"'));
-      }
       if(n.f?.sourceBytes&&!/^(input|output|witness)_opcode$/.test(n.f.id))options.push(btn('inspect:'+n.f.id,'Bytes','ab-byte','aria-label="Original bytes and offset for '+name+'"'));
-      if(p&&!side&&!n.step)options.push(btn('flow:'+idx,blocked(p)?'Paused':'Process ›','ab-proceed'));
+      if(p&&!side&&!n.step&&!n.parent)options.push(btn('flow:'+idx,blocked(p)?'Paused':'Process ›','ab-proceed'));
       if(p&&n.step&&!side&&instructionPath(p))options.push(btn('parts:'+idx,'Fields','ab-byte'));
       if(p?.at(-1).startsWith('opcodes '))options.push(btn('repick:'+idx,'Edit opcodes','ab-byte'));
       const interactive='<button type="button" class="ab-glass" data-al-action="'+esc(action)+'" '+(block?'data-open="'+opened+'" data-ajar="'+(!opened&&scope==='Block')+'" ':'')+
-        (g?'aria-expanded="'+(scope===g||n.children.length>0)+'"'+(!block&&scope!==g&&!n.children.length?' title="Open '+name+' to reveal fields"':''):'aria-pressed="'+active+'"')+' aria-label="'+esc((overview&&n.choice&&!p?'Extract ':'')+label+(detail?' · '+detail:''))+'">'+
-        '<span class="ab-art">'+picture+'</span><span class="ab-name">'+(overview&&n.choice&&!p?'<small>Extract</small>':'')+name+(g&&!block&&active&&scope!==g&&!n.children.length?'<i class="ab-unfold" aria-hidden="true">⌄</i>':'')+'</span>'+
+        (g?'aria-expanded="'+(scope===g||n.children.length>0)+'"'+(!block&&scope!==g&&!n.children.length?' title="Open '+name+' to reveal fields"':''):'aria-pressed="'+active+'"')+' aria-label="'+esc((overview&&n.choice&&!p&&!n.parent?'Extract ':'')+label+(detail?' · '+detail:''))+'">'+
+        '<span class="ab-art">'+picture+'</span><span class="ab-name">'+(overview&&n.choice&&!p&&!n.parent?'<small>Extract</small>':'')+name+(g&&!block&&active&&scope!==g&&!n.children.length?'<i class="ab-unfold" aria-hidden="true">⌄</i>':'')+'</span>'+
         (detail?'<span class="ab-detail">'+esc(detail)+'</span>':'')+'</button>';
-      const item='<div class="ab-item'+(large?' ab-large':'')+(block?' ab-box':'')+(active?' ab-active':'')+(p&&!active?' ab-muted':'')+(n.choice&&!active?' ab-choice':'')+(focusGlass===action?' ab-arrive':'')+
-        '" data-port="'+key+'" data-feed="'+parent+'" data-axis="'+(side?'across':'down')+'">'+interactive+
+      const item='<div class="ab-item'+(large?' ab-large':'')+(block?' ab-box':'')+(n.terminal?' ab-active ab-terminal':n.parent?' ab-parent':'')+(p&&!active?' ab-muted':'')+(n.choice&&!p&&!n.parent?' ab-choice':'')+(focusGlass===action?' ab-arrive':'')+
+        '" style="--ab-share:'+(n.share??1)+'" data-port="'+key+'" data-feed="'+parent+'" data-axis="'+(side?'across':'down')+'">'+interactive+
+        (n.terminal?btn('drop-source:'+idx,'×','ab-drop','aria-label="Remove '+name+' from the bench"'):'')+
         (options.length?'<div class="ab-options">'+options.join('')+'</div>':'')+
         (guide?'<div class="ab-guide">Open the block to explore its fields</div>':'')+'</div>';
       const outs=(n.outputs||[]).map(i=>'<button class="ab-result" type="button" data-feed="'+key+'" data-axis="down" data-al-action="bottle:'+i+'"><span class="ab-art">'+global.GatewayAlchemyRack.vial(true)+'</span><span>'+esc(bottles[i].name)+'</span></button>').join('');
@@ -1256,7 +1301,8 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
         d='M'+x+' '+y+' V'+(h-r)+' Q'+x+' '+h+' '+(x+sign*r)+' '+h+' H'+(X-sign*r)+' Q'+X+' '+h+' '+X+' '+(h+r)+' V'+Y;
       }
       const path=k=>'<path class="al-tube-'+k+'" d="'+d+'" pathLength="100"/>';
-      lines.push('<g class="al-tube'+(e.classList.contains('ab-choice')?' ab-idle':'')+'">'+['rim','glass','liquid','glint'].map(path).join('')+'<g class="al-stream">'+path('drop')+'</g></g>');
+      const share=Number(source.style.getPropertyValue('--ab-share'))||1;
+      lines.push('<g style="--ab-stream:'+share+'" class="al-tube'+(e.classList.contains('ab-choice')?' ab-idle':'')+'">'+['rim','glass','liquid','glint'].map(path).join('')+'<g class="al-stream">'+path('drop')+'</g></g>');
     }
     const markup=lines.join('');if(layer._routeMarkup!==markup){layer.innerHTML=markup;layer._routeMarkup=markup}
   }
@@ -2199,7 +2245,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     stage.classList.remove('al-pan-room');
     viewport.scrollTo(0,0);
     pending.clear();
-    tips=[];explicitRecords.clear();tipNames.clear();bottles=recipe.bottles;path=bottles.length?visualPath(bottles.at(-1)):[];clearTest();
+    tips=[];tipNames.clear();bottles=recipe.bottles;path=bottles.length?visualPath(bottles.at(-1)):[];clearTest();
     id('title').value=entry?.title||'';
     const stateful=bottles.some(needsState);
     id('origin').value=stateful?recipe.origin:0;
@@ -2306,13 +2352,19 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       if(cmd==='parts')return handle('extract');
       render();return
     }
+    if(cmd==='drop-source'){
+      const input=flowPaths[Number(arg)];
+      if(input)removeSource(input,pauseLabel(input));
+      return
+    }
     if(cmd==='browse'||cmd==='fold'){
       fieldSearch='';pending.clear();picked=-1;panel='rest';path=[];
       unpackAt=cmd==='fold'?'':arg;group=unpackAt||'Block';
       if(unpackAt&&whole[group]&&!['Raw','Decoded','Derived'].includes(group)){
         // Selecting a record gives a temporary input. Drilling through it
-        // replaces it with its children unless Keep whole was requested.
+        // replaces it with the selected children.
         if(!stageModel().sources.some(p=>within(group,p))){
+          if(!canNarrow([whole[group]])){unpackAt='';render();return}
           path=[whole[group]];keepTip(path);clearTest();
           unpackAt=''; // A new vessel stays sealed until the next click.
         }
@@ -2329,15 +2381,17 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       if(cmd==='inspect'){path=[arg];panel='origin';render();return}
       if(/^(input|output|witness)_opcode$/.test(arg)){path=[];panel='source';openOpcodes(arg);return}
       const p=[arg],key=JSON.stringify(p);
-      if(owner.has(arg)&&arg!=='raw_block'&&!explicitRecords.has(arg)&&tips.some(t=>equal(t,p))){
-        explicitRecords.add(arg);path=p;panel='rest';render();return
-      }
-      if(owner.has(arg))explicitRecords.add(arg);
       if(stageModel().sources.some(t=>equal(t,p))&&!blocked(p)){
         if(bottles.some(b=>dependsOn(visualPath(b),p))||tips.some(t=>!equal(t,p)&&dependsOn(t,p)))paused.set(key,p);
-        else{tips=tips.filter(t=>!equal(t,p));explicitRecords.delete(arg)}
+        else{tips=tips.filter(t=>!equal(t,p));restoreParent(p)}
         path=[];
-      }else{paused.delete(key);keepTip(p);path=p}
+      }else{
+        if(owner.has(arg)&&stageModel().sources.some(t=>!equal(t,p)&&leadsTo(p,t))){
+          message('Remove the selected fields inside this record to use it whole.');return
+        }
+        if(!canNarrow(p))return;
+        paused.delete(key);keepTip(p);path=p
+      }
       clearTest();panel='rest';render();if(!stage.classList.contains('ab-bench'))viewport.scrollTop=oldScroll;action(a)?.focus({preventScroll:true});return
     }
     if(cmd==='rack'){
@@ -2355,6 +2409,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
         if(!field(key))throw new Error('That ingredient is unavailable.');
         return panel==='opcodes'&&key===opcodeDraft.key?[whole[group],opcodeStep()]:[key];
       });
+      if(!collect&&sources.length===1&&!canNarrow(sources[0]))return;
       for(const source of sources)paused.delete(JSON.stringify(source));
       if(collect){
         const next=bottles.slice();
@@ -2864,7 +2919,14 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     if(saved&&exact())q('.al-views').insertAdjacentHTML('beforeend',tool('saved','Saved results','Saved','class="al-saved"'));
   }
   function dismissBubble(restoreFocus=false){
-    if(busy||drawerOpen||panel==='rest'||stage.classList.contains('al-station-flat'))return;
+    if(busy||drawerOpen||stage.classList.contains('al-station-flat'))return;
+    if(stage.classList.contains('ab-bench')&&unpackAt&&!fieldSearch){
+      const previous=unpackAt;
+      unpackAt='';panel='rest';graph();
+      if(restoreFocus)action('browse:'+previous)?.focus({preventScroll:true});
+      return
+    }
+    if(panel==='rest')return;
     const selected=stage.querySelector('.al-vessel[aria-pressed=true]')?.dataset.alAction;
     if(path.length)group=groupFor(field(path[0]));
     pending.clear();picked=-1;panel='rest';

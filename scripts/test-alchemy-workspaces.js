@@ -5,6 +5,24 @@ const {withEditor}=require('./test-alchemy-stages');
 
 async function verify({page,stage,act,click,review,code,tab,collect,open}){
   const checkbox=name=>review.getByRole('checkbox',{name:'Use '+name,exact:true});
+  const remove=name=>review.getByRole('button',{name:'Remove '+name+' from Extract',exact:true}).click();
+  const role=async(key,expected)=>{
+    const actual=await act(key).evaluate(e=>[...e.closest('.ab-item').classList].filter(c=>c==='ab-terminal'||c==='ab-parent'));
+    assert.deepEqual(actual,['ab-'+expected],key+' should be a '+expected);
+  };
+  const blank=async(drag=false)=>{
+    const pos=await page.locator('.al-scroll').evaluate(e=>{
+      const r=e.getBoundingClientRect();
+      for(let y=r.bottom-22;y>r.top+30;y-=16)for(let x=r.left+14;x<r.right-50;x+=16){
+        const t=document.elementFromPoint(x,y);
+        if(e.contains(t)&&!t.closest('button,.ab-item,input,.al-controls,.al-outlet,.ab-result'))return {x,y};
+      }
+    });
+    assert(pos,'Expected an empty part of the workbench');
+    if(!drag)return page.mouse.click(pos.x,pos.y);
+    await page.mouse.move(pos.x,pos.y);await page.mouse.down();
+    await page.mouse.move(pos.x+30,pos.y-20,{steps:6});await page.mouse.up();
+  };
   const fit=async()=>{
     for(const node of [review,page.locator('.al-stages')]){
       const {left,right,overflow}=await node.evaluate(e=>{
@@ -27,6 +45,13 @@ async function verify({page,stage,act,click,review,code,tab,collect,open}){
   await lid(false);
   await click('browse:Block');await choices();
   assert.equal(await act('browse:Block').getAttribute('data-ajar'),'true');
+  await act('browse:Block').hover();
+  const tilted=await act('browse:Block').locator('.al-unpack-lid').evaluate(el=>new DOMMatrix(getComputedStyle(el).transform).b);
+  assert(Math.abs(tilted)>.01,'A hovered lid must still be tipped while the block choices are visible');
+  await blank(true);await choices();
+  await blank();assert(!await act('browse:Header').isVisible());
+  assert.equal(await act('browse:Block').getAttribute('data-ajar'),'false');
+  await click('browse:Block');await choices();
   assert.equal(await tab(0).locator('.al-apparatus-count').textContent(),'0');
   await click('browse:Header');await lid(true);
   assert(!await act('take:nonce').isVisible());
@@ -66,6 +91,7 @@ async function verify({page,stage,act,click,review,code,tab,collect,open}){
   // temporary source, with neither a required Add nor an automatic save.
   await stage(0);await choices();
   await click('browse:Transaction');await lid(true);
+  await role('browse:Transaction','terminal');
   assert(await checkbox('Transactions').isChecked());
   assert(!await act('browse:Input').isVisible());
   assert(!await act('browse:Output').isVisible());
@@ -73,6 +99,8 @@ async function verify({page,stage,act,click,review,code,tab,collect,open}){
   assert(await act('browse:Input').isVisible());
   await click('browse:Output');
   assert(await checkbox('Outputs').isChecked());
+  await role('browse:Transaction','parent');
+  await role('browse:Output','terminal');
   assert.equal(await checkbox('Transactions').count(),0);
   assert(!await act('take:value_sats').isVisible());
   await click('browse:Output');
@@ -110,17 +138,43 @@ async function verify({page,stage,act,click,review,code,tab,collect,open}){
   assert.deepEqual(await page.evaluate(()=>window.calls),[]);
 
   await click('new');await stage(0);
-  await click('browse:Transaction','browse:Transaction','browse:Output','browse:Output','take:decoded_output','take:value_sats');
-  assert.equal(await review.getByRole('checkbox').count(),2,'Explicit whole record coexists with a leaf');
+  await click('browse:Transaction','browse:Transaction','browse:Output','browse:Output');
+  assert.equal(await page.locator('.ab-pin').count(),0);
+  assert(!await act('take:decoded_output').isVisible());
+  await blank(true);assert(await act('take:value_sats').isVisible(),'Dragging the bench keeps the choices');
+  await blank();
+  assert(!await act('take:value_sats').isVisible(),'Clicking blank bench folds the choices');
   assert(await checkbox('Outputs').isChecked());
+  await role('browse:Output','terminal');
+  await click('browse:Output','take:value_sats');
+  assert.equal(await review.getByRole('checkbox').count(),1,'Only the selected leaf is extracted');
   assert(await checkbox('Amount').isChecked());
+  await role('browse:Transaction','parent');
+  await role('browse:Output','parent');
+  await role('take:value_sats','terminal');
   await stage(-1);await lid(true);
   await stage(0);await lid(true);
-  assert.equal(await review.getByRole('checkbox').count(),2,'Changing stations preserves the pinned record');
+  assert.equal(await review.getByRole('checkbox').count(),1,'Changing stations preserves the selected leaf');
   await stage(1);await click('rail');assert(!await review.isVisible());await click('rail');assert(await review.isVisible());
-  await stage(0);await review.getByRole('button',{name:'Remove Amount from Extract'}).click();
+  await stage(0);await click('browse:Output','take:script_pubkey');
+  assert.equal(await review.getByRole('checkbox').count(),2);
+  await remove('Locking script');
+  assert.equal(await review.getByRole('checkbox').count(),1,'A remaining sibling prevents parent restoration');
+  assert(await checkbox('Amount').isChecked());
+  await role('browse:Output','parent');
+  await remove('Amount');
   assert.equal(await review.getByRole('checkbox').count(),1);
-  await click('browse:Transaction','browse:Output','inspect:value_sats');
+  assert(await checkbox('Outputs').isChecked());
+  await role('browse:Output','terminal');
+  await remove('Outputs');
+  assert.equal(await review.getByRole('checkbox').count(),1);
+  assert(await checkbox('Transactions').isChecked());
+  await role('browse:Transaction','terminal');
+  await remove('Transactions');await lid(false);
+  assert.equal(await review.getByRole('checkbox').count(),0);
+  assert.equal(await tab(2).locator('.al-apparatus-count').textContent(),'0');
+  await click('new');await stage(0);
+  await click('browse:Transaction','browse:Transaction','browse:Output','browse:Output','inspect:value_sats');
   assert(await act('field:source_offset_value_sats').isVisible());
   await page.keyboard.press('Escape');
   await click('browse:Output script');
@@ -189,6 +243,20 @@ async function verify({page,stage,act,click,review,code,tab,collect,open}){
 }
 
 (async()=>{
+  // A narrower selection cannot quietly invalidate an existing collection.
+  await withEditor(async({page,stage,click,collect,code,review})=>{
+    await stage(0);await click('browse:Transaction');await stage(2);
+    await click('rack:0');await collect('fulltx');
+    const before=await code();assert.match(before,/collect fulltx/);
+    await stage(0);await click('browse:Transaction');
+    page.removeAllListeners('dialog');let seen=0;
+    page.on('dialog',d=>{seen++;return d.dismiss()});
+    await click('browse:Output');assert.equal(seen,1);assert.equal(await code(),before);
+    page.removeAllListeners('dialog');page.on('dialog',d=>d.accept());
+    await click('browse:Transaction','browse:Output');
+    assert(await review.getByRole('checkbox',{name:'Use Outputs',exact:true}).isChecked());
+    assert.equal(await review.getByRole('checkbox',{name:'Use Transactions',exact:true}).count(),0);
+  });
   for(const width of [1230,390])await withEditor(verify,{width,height:820});
-  console.log('PASS lid preview, two-click unpacking, whole-record pinning, hierarchical search, vial naming, editing, missing sources, revision-safe restore and narrow-screen containment');
+  console.log('PASS ajar lid, drag vs click, branch roles, last-child restoration, two-click unpacking, hierarchical search, vial naming, editing, missing sources, revision-safe restore and narrow-screen containment');
 })().catch(error=>{console.error(error);process.exitCode=1});

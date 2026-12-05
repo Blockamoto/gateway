@@ -130,7 +130,12 @@
         <rect x="33" y="6" width="22" height="7" rx="2.4"/>
         <rect x="34" y="81" width="20" height="6" rx="2"/>
       </g>
-      <path d="M36 8H50M36 83H49" stroke="#fff0c3"/>`;
+      <path d="M36 8H50M36 83H49" stroke="#fff0c3"/>
+      <g class="al-unpack-mark">
+        <path d="M51 10L63 19" stroke="#ecd096" stroke-width="1.5"/>
+        <path d="M65 13L72 21L65 29L58 21Z" fill="#174045" stroke="#ffe4a6" stroke-width="1.6"/>
+        <path d="M62 21L64 23L68 19" stroke="#b4fff1" stroke-width="1.8"/>
+      </g>`;
     return art('vessel', active ? 'is-active' : 'is-idle', 88, 94, defs, body);
   }
   global.GatewayAlchemyUnpack = { box, vessel };

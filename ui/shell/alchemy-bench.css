@@ -103,3 +103,15 @@
  .alchemy-lab .al-zoom{margin-block:1px}
  #workspace-alchemy-panel .al-zoom button{min-height:32px}
 }
+
+/* Each branch carries a fraction of its direct parent's available fields. */
+.ab-bench .al-tube:not(.ab-idle) .al-tube-liquid{stroke-width:calc(1.15px + 1.55px * var(--ab-stream,1))}
+.ab-bench .al-tube:not(.ab-idle) .al-tube-drop{stroke-width:calc(1px + 1.3px * var(--ab-stream,1))}
+#workspace-alchemy-panel .ab-bench button.ab-drop{
+ position:absolute;right:0;top:0;z-index:3;display:grid;place-items:center;border-radius:50%;padding:0;
+ min-width:24px;min-height:24px;color:var(--text);background:var(--glass-base);border:1px solid var(--line);
+ font:17px/1 system-ui;cursor:pointer;opacity:0;pointer-events:none
+}
+#workspace-alchemy-panel .ab-bench .ab-item:is(:hover,:focus-within) button.ab-drop{opacity:1;pointer-events:auto}
+#workspace-alchemy-panel .ab-bench button.ab-drop:is(:hover,:focus-visible){color:var(--brass);border-color:currentColor}
+@media(hover:none){#workspace-alchemy-panel .ab-bench button.ab-drop{opacity:1;pointer-events:auto}}

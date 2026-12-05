@@ -10,7 +10,7 @@
 .al-unpack-box.is-unpacking.is-open .al-unpack-layers { animation: al-raise-wafers .46s .08s ease-out both; }
 .al-unpack-box .al-unpack-ledger { animation: al-ledger-light 7s linear infinite; }
 .al-unpack-box.is-closed .al-unpack-lid { transition: transform .25s ease-out; }
-button:is(:hover,:focus-visible) .al-unpack-box.is-closed .al-unpack-lid { transform: translateY(-2px); }
+
 .al-unpack-vessel .al-unpack-fluid { transition: opacity .22s; }
 .al-unpack-vessel.is-idle .al-unpack-fluid { opacity: .45; }
 button:is(:hover,:focus-visible) .al-unpack-vessel .al-unpack-fluid { opacity: 1; }
@@ -34,19 +34,44 @@ button:is(:hover,:focus-visible) .al-unpack-vessel .al-unpack-foam { animation-p
 }
 @media (prefers-reduced-motion: reduce) {
   :is(.al-unpack-box,.al-unpack-vessel) * { animation: none !important; transition: none !important; }
-  button:is(:hover,:focus-visible) .al-unpack-box.is-closed .al-unpack-lid { transform: none; }
 }
 
-/* A lifted edge previews the contents without signalling a selection. */
-.ab-box .ab-glass[data-ajar=true] .al-unpack-lid {
+/* Ajar is a stationary preview state even while the trigger has focus. */
+.ab-box .ab-glass[data-ajar=true] .al-unpack-box.is-closed .al-unpack-lid {
   transform-origin: 16px 56px;
-  transform: translateY(-2px) rotate(-4deg);
+  transform: translateY(-3px) rotate(-8deg);
   filter: drop-shadow(0 3px 2px #70ead985);
 }
 .ab-unfold { display:inline-block; margin-left:5px; color:var(--aqua); font:16px/1 system-ui; }
-@media(prefers-reduced-motion:no-preference){
-  .ab-box .ab-glass[data-ajar=true] .al-unpack-lid {animation:al-lid-preview .34s ease-out both}
-  @keyframes al-lid-preview {from{transform:none} 65%{transform:translateY(-3px) rotate(-5deg)}}
-  .ab-glass:is(:hover,:focus-visible) .ab-unfold {animation:al-unfold-nudge .6s ease-in-out}
-  @keyframes al-unfold-nudge {50%{transform:translateY(3px)}}
+
+/* Only the liquid moves. The drain, glass, and its connecting tubes stay fixed. */
+.al-unpack-mark { display: none; }
+.ab-item.ab-terminal .al-unpack-vessel {
+  filter: drop-shadow(0 0 4px #71edda55);
+}
+.ab-item.ab-terminal .al-unpack-fluid {
+  opacity: 1;
+  transform: translateY(-3px);
+  filter: saturate(1.32) brightness(1.12);
+}
+.ab-item.ab-terminal .al-unpack-mark { display: inline; }
+.ab-item.ab-parent .al-unpack-vessel { filter: saturate(.5) brightness(.87); }
+.ab-item.ab-parent .al-unpack-vessel .al-unpack-fluid {
+  opacity: calc(.58 + .24 * var(--ab-share, 0));
+  transform: translateY(calc(12px - 8px * var(--ab-share, 0)));
+}
+.ab-item.ab-parent .al-unpack-foam { animation-play-state: paused; }
+@media (prefers-reduced-motion:no-preference) {
+  .ab-box .ab-glass:not([data-ajar=true]):is(:hover,:focus-visible) .al-unpack-box.is-closed .al-unpack-lid {
+    transform: translateY(-2px);
+  }
+  .ab-box .ab-glass[data-ajar=true] .al-unpack-box.is-closed .al-unpack-lid {
+    animation: al-lid-preview .34s ease-out both;
+  }
+  @keyframes al-lid-preview {
+    from { transform: none; }
+    65% { transform: translateY(-4px) rotate(-9deg); }
+  }
+  .ab-glass:is(:hover,:focus-visible) .ab-unfold { animation: al-unfold-nudge .6s ease-in-out; }
+  @keyframes al-unfold-nudge { 50% { transform: translateY(3px); } }
 }

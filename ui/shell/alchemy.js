@@ -470,6 +470,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
   function pipework(){
     const bounds=stage.getBoundingClientRect();
     if(!bounds.width||!bounds.height)return;
+    if(stage.classList.contains('ab-bench'))return benchPipes(bounds);
     const routes=[],streams=[],joints=[];
     function port(branch,out){
       const owner=branch.firstElementChild;
@@ -537,7 +538,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     stage.querySelectorAll('.al-arriving,.al-pouring').forEach(e=>e.classList.remove('al-arriving','al-pouring'));
     stage.classList.remove('al-pulse');void stage.offsetWidth;stage.classList.add('al-pulse');
     const start=performance.now(),ticket=++pulseTicket;
-    const vessels=Array.from(stage.querySelectorAll('.al-vessel canvas'));
+    const vessels=Array.from(stage.querySelectorAll('.al-vessel canvas,.ab-art canvas'));
     function bubble(now){
       if(ticket!==pulseTicket||!visible)return;
       let unfinished=false;
@@ -830,7 +831,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     if(drawerOpen){drawerOpen=false;syncDrawer()}
     pending.clear();picked=-1;panel='rest';path=[];group='Block';
     closeReview();reviewIndex=index;
-    if(index===0&&!stageModel().sources.length){panel='source'}
+    unpackAt=index===0?'Block':'';
     viewport.scrollTo(0,0);stage.classList.remove('al-pan-room');
     render();
     if(index===0&&panel==='source')workspace.classList.add('al-editing');
@@ -889,9 +890,9 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       if(index!==0)button(note,'Review inputs',()=>chooseStage(0));
     }
     if(index===0){
-      button(review,'Choose Bitcoin fields',()=>open([],'extract'),'primary');
+      button(review,'Choose Bitcoin fields',()=>handle('browse:Block'),'primary');
       button(review,'Saved fields',()=>open([],'fields'),'al-reuse');
-      if(!model.sources.length){add(review,'p','Select a field with + to use it in Process.');return}
+      if(!model.sources.length){add(review,'p','Open a vessel to unpack its fields. A whole record stays available until you choose a field inside it.');return}
       const from=Number(id('from').value),to=Number(id('to').value);
       const valid=Number.isInteger(from)&&Number.isInteger(to)&&from>=0&&from<=to;
       add(review,'h3',valid?'Saved field coverage · '+from.toLocaleString('en-US')+'–'+to.toLocaleString('en-US'):'Saved field coverage');
@@ -1033,12 +1034,165 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
   }
   const viewInTable=i=>i>=0&&exact()?btn('table:'+i,'View in Table','al-table-link','title="Open the saved results for '+esc(bottles[i].name)+' in Table"'):'';
   let fieldSearch='',shelfPaths=[];
-  function browseFields(){
-    const scope=group==='Decoded'||group==='Derived'?'Block':group;
-    const crumbs=lineage(scope).map(g=>btn('browse:'+g,titles[g],'al-crumb')).join(' <span>›</span> ');
-    q('.al-route').innerHTML=crumbs;
-    stage.innerHTML='<div class="al-catalog"><div class="al-find"><input id="al-field-search" type="search" autocomplete="off" aria-label="Search Bitcoin fields" placeholder="Search all Bitcoin fields" value="'+esc(fieldSearch)+'">'+
-      btn('slice','Custom byte range')+'</div><div class="al-catalog-body"></div></div>';
+  // The overview and extractor are two projections of the same ingredient tree.
+  // Opening the box exposes choices. Only an actual field changes the lid.
+  let unpackAt='',lastLid=false,focusGlass='',flowPaths=[],fitOverview=true;
+  function sizeBench(){
+    const layout=stage.querySelector('.ab-layout');
+    if(!layout||!stage.classList.contains('ab-bench'))return;
+    // Align each junction over the inputs it feeds, excluding the width
+    // of any processing equipment extending off to the right.
+    layout.style.zoom='1';
+    layout.style.removeProperty('--ab-label');
+    for(const joint of [...layout.querySelectorAll('.ab-assembly')].reverse()){
+      const down=joint.querySelector(':scope > .ab-down');
+      const row=joint.firstElementChild;
+      if(!down||row.children.length!==1)continue;
+      const mids=[...down.children].map(child=>{
+        const r=child.querySelector('.ab-art').getBoundingClientRect();
+        return r.left+r.width/2;
+      });
+      const r=joint.getBoundingClientRect();
+      row.style.transform='translateX('+((mids[0]+mids.at(-1)-r.width)/2-r.left)+'px)';
+    }
+    const fit=reviewIndex<0&&!unpackAt&&fitOverview&&layout.classList.contains('ab-summary');
+    const ratio=fit?Math.min(1,Math.max(.48,Math.min((viewport.clientWidth-32)/layout.offsetWidth,(viewport.clientHeight-20)/layout.offsetHeight))):1;
+    layout.style.setProperty('--ab-label',Math.min(21,15/ratio)+'px');
+    layout.style.zoom=String(fit?Math.max(.48,Math.min(ratio,(viewport.clientHeight-20)/layout.offsetHeight,(viewport.clientWidth-32)/layout.offsetWidth)):1);
+    pipework();
+  }
+  const benchObserver=new ResizeObserver(sizeBench);
+  function benchView(){
+    const model=stageModel(),overview=reviewIndex<0;
+    const opened=model.sources.some(p=>p[0]!=='raw_block'||p.length>1);
+    const scope=unpackAt;
+    const art=global.GatewayAlchemyUnpack;
+    const toolbar=q('.al-route');
+    toolbar.innerHTML='<div class="ab-tools"><input id="al-field-search" type="search" autocomplete="off" aria-label="Search Bitcoin fields" placeholder="Find a field…" value="'+esc(fieldSearch)+'">'+
+      btn('slice','Byte range')+btn('take:raw_block','Raw block','','aria-pressed="'+model.sources.some(p=>p[0]==='raw_block'&&p.length===1&&!blocked(p))+'" title="Select original Bitcoin bytes as a temporary input"')+
+      (scope?btn('fold','Fold choices'):overview&&model.sources.length?btn('zoom-bench',fitOverview?'Actual size':'Fit bench'):'')+'</div><small>'+(opened?'Fields':'Whole block')+' · '+bottles.length+' collected</small>';
+    if(fieldSearch.trim()){searchBench();return}
+    tips=unfinishedPaths();
+    flowPaths=[];
+    const root={g:'Block',children:[],flow:[]};
+    const ensure=(parent,key,data)=>{
+      let entry=parent.children.find(n=>n.key===key);
+      if(!entry){entry={key,children:[],flow:[],...data};parent.children.push(entry)}
+      return entry;
+    };
+    function record(g){
+      let n=root;
+      for(const k of lineage(g).slice(1))n=ensure(n,'g'+k,{g:k});
+      return n;
+    }
+    const leaf=f=>owner.has(f.id)?record(owner.get(f.id)):ensure(record(groupFor(f)),'f'+f.id,{f});
+    if(scope){
+      for(const g of Object.keys(parentOf).filter(k=>parentOf[k]===scope&&!['Decoded','Derived','Raw'].includes(k)))record(g).choice=true;
+      for(const f of fields())if(!owner.has(f.id)&&!f.hidden&&f.id!=='decoded_block'&&!derived(f)&&groupFor(f)===scope&&(scope!=='Block'||f.id==='transaction_count'))leaf(f).choice=true;
+    }
+    const lookup=new Map();
+    for(const p of model.sources){
+      const f=field(p[0]);
+      let n=leaf(f);
+      if(p.length>1)n=ensure(lookup.get(JSON.stringify(p.slice(0,-1)))||n,'s'+p.at(-1),{step:p.at(-1)});
+      n.path=p;lookup.set(JSON.stringify(p),n);
+    }
+    if(overview){
+      for(const p of model.steps){
+        const prev=p.length===1?nativeInput(p):p.slice(0,-1);
+        const n={path:p,step:p.at(-1),flow:[],children:[],derived:p.length===1};
+        (lookup.get(JSON.stringify(prev))||root).flow.push(n);
+        lookup.set(JSON.stringify(p),n);
+      }
+      bottles.forEach((b,i)=>{
+        const n=lookup.get(JSON.stringify(visualPath(b)));
+        if(n)(n.outputs??=[]).push(i);
+      });
+    }
+    let id=0;
+    function draw(n,parent='',side=false){
+      const key=++id,g=n.g,p=n.path,f=n.f||field(whole[g]),block=g==='Block',active=!!p&&!blocked(p);
+      const idx=p?flowPaths.push(p)-1:-1;
+      const label=block?'Block':g?titles[g]:n.derived?fieldLabel(field(p[0])):n.step?processes[words(n.step)[0]]||friendly(words(n.step)[0]):fieldLabel(f);
+      const detail=n.step&&!n.derived?describe(n.step):'';
+      const kind=g?.includes('script')?'Script':g|| (f?.id==='transaction_count'?'count':'field');
+      const action=g?'browse:'+g:n.step?'flow:'+idx:'take:'+f.id;
+      const guide=block&&!scope&&!opened&&!model.sources.length;
+      const picture=block?art.box(opened,opened&&!lastLid):side?'<canvas data-kind="'+esc(n.derived?fieldCategory(field(p[0])):words(n.step)[0])+'" aria-hidden="true"></canvas>':art.vessel(kind,active);
+      const large=block||g&&g!=='Raw'||n.f?.id==='transaction_count';
+      const name=esc(label);
+      const options=[];
+      if(g&&g!=='Block'&&whole[g]&&scope===g){
+        const pinned=explicitRecords.has(whole[g])||bottles.some(b=>b.path[0]===whole[g]);
+        options.push(btn('take:'+whole[g],pinned?'Whole ✓':'Keep whole','ab-pin','aria-pressed="'+pinned+'" title="Keep this input alongside individual fields"'));
+      }
+      if(n.f?.sourceBytes&&!/^(input|output|witness)_opcode$/.test(n.f.id))options.push(btn('inspect:'+n.f.id,'Bytes','ab-byte','aria-label="Original bytes and offset for '+name+'"'));
+      if(p&&!side&&!n.step)options.push(btn('flow:'+idx,blocked(p)?'Paused':'Process ›','ab-proceed'));
+      if(p&&n.step&&!side&&instructionPath(p))options.push(btn('parts:'+idx,'Fields','ab-byte'));
+      if(p?.at(-1).startsWith('opcodes '))options.push(btn('repick:'+idx,'Edit opcodes','ab-byte'));
+      const interactive='<button type="button" class="ab-glass" data-al-action="'+esc(action)+'" '+(block?'data-open="'+opened+'" ':'')+
+        (g?'aria-expanded="'+(scope===g||n.children.length>0)+'"':'aria-pressed="'+active+'"')+' aria-label="'+esc((overview&&n.choice&&!p?'Extract ':'')+label+(detail?' · '+detail:''))+'">'+
+        '<span class="ab-art">'+picture+'</span><span class="ab-name">'+(overview&&n.choice&&!p?'<small>Extract</small>':'')+name+'</span>'+
+        (detail?'<span class="ab-detail">'+esc(detail)+'</span>':'')+'</button>';
+      const item='<div class="ab-item'+(large?' ab-large':'')+(block?' ab-box':'')+(active?' ab-active':'')+(p&&!active?' ab-muted':'')+(n.choice&&!active?' ab-choice':'')+(focusGlass===action?' ab-arrive':'')+
+        '" data-port="'+key+'" data-feed="'+parent+'" data-axis="'+(side?'across':'down')+'">'+interactive+
+        (options.length?'<div class="ab-options">'+options.join('')+'</div>':'')+
+        (guide?'<div class="ab-guide">Open the block to explore its fields</div>':'')+'</div>';
+      const outs=(n.outputs||[]).map(i=>'<button class="ab-result" type="button" data-feed="'+key+'" data-axis="down" data-al-action="bottle:'+i+'"><span class="ab-art">'+global.GatewayAlchemyRack.vial(true)+'</span><span>'+esc(bottles[i].name)+'</span></button>').join('');
+      return '<div class="ab-assembly"><div class="ab-row"><div class="ab-stack">'+item+(outs?'<div class="ab-outputs">'+outs+'</div>':'')+'</div>'+
+        (n.flow.length?'<div class="ab-across">'+n.flow.map(ch=>draw(ch,key,true)).join('')+'</div>':'')+'</div>'+
+        (n.children.length?'<div class="ab-down">'+n.children.map(ch=>draw(ch,key)).join('')+'</div>':'')+'</div>';
+    }
+    stage.innerHTML='<div class="ab-layout'+(overview&&!scope&&model.sources.length?' ab-summary':'')+'">'+draw(root)+'</div><svg class="al-pipework" aria-hidden="true"></svg>';
+    lastLid=opened;
+    stage.querySelectorAll('.ab-art canvas').forEach(c=>glass(c,c.dataset.kind,true,false));
+    sizeBench();
+    const target=focusGlass;
+    focusGlass='';
+    if(target){
+      const node=Array.from(stage.querySelectorAll('.ab-glass')).find(e=>e.dataset.alAction===target);
+      const row=node?.closest('.ab-assembly')?.querySelector(':scope > .ab-down');
+      const area=viewport.getBoundingClientRect();
+      if(node){
+        const box=node.getBoundingClientRect(),end=row?.getBoundingClientRect();
+        const center=end&&end.width>viewport.clientWidth?end.left+Math.min(160,viewport.clientWidth/2):box.left+box.width/2;
+        const bottom=Math.min(end?.bottom||box.bottom+30,box.top+viewport.clientHeight-12);
+        viewport.scrollBy(center-area.left-viewport.clientWidth/2,Math.max(bottom-area.bottom+14,Math.min(0,box.top-area.top-10)));
+      }
+    }
+  }
+  function benchPipes(bounds){
+    const layer=stage.querySelector('.al-pipework');if(!layer)return;
+    const ports=new Map(),lines=[];
+    for(const e of stage.querySelectorAll('[data-port]'))ports.set(e.dataset.port,e);
+    for(const e of stage.querySelectorAll('[data-feed]')){
+      const source=ports.get(e.dataset.feed);if(!source)continue;
+      const a=source.querySelector('.ab-art').getBoundingClientRect(),b=e.querySelector('.ab-art').getBoundingClientRect();
+      const x=a.left+a.width/2-bounds.left,y=a.bottom-bounds.top-2,X=b.left+b.width/2-bounds.left,Y=b.top-bounds.top+2;
+      let d;
+      if(e.dataset.axis==='across'){
+        const rim=node=>['filter','first'].includes(node.querySelector('canvas')?.dataset.kind) ? .26 : .22;
+        const scale=b.height/92,r=8*scale;
+        const u=a.top-bounds.top+(source.dataset.axis==='across'?a.height*rim(source):2);
+        const v=b.top-bounds.top+b.height*rim(e);
+        const start=a.top-bounds.top-13*scale,end=b.top-bounds.top-13*scale;
+        const turn=source.getBoundingClientRect().right-bounds.left+15*scale;
+        d='M'+(x+3*scale)+' '+u+' V'+(start+r)+' q0 '+(-r)+' '+r+' '+(-r);
+        if(end>start+2*r)d+=' H'+(turn-r)+' q'+r+' 0 '+r+' '+r+' V'+(end-r)+' q0 '+r+' '+r+' '+r;
+        d+=' H'+(X-r-3*scale)+' q'+r+' 0 '+r+' '+r+' V'+v;
+      }else{
+        const row=e.closest('.ab-down,.ab-outputs').getBoundingClientRect();
+        const h=row.top-bounds.top-14*(parseFloat(stage.querySelector('.ab-layout').style.zoom)||1),r=Math.min(9,Math.abs(x-X)/2),sign=Math.sign(X-x);
+        d='M'+x+' '+y+' V'+(h-r)+' Q'+x+' '+h+' '+(x+sign*r)+' '+h+' H'+(X-sign*r)+' Q'+X+' '+h+' '+X+' '+(h+r)+' V'+Y;
+      }
+      const path=k=>'<path class="al-tube-'+k+'" d="'+d+'" pathLength="100"/>';
+      lines.push('<g class="al-tube'+(e.classList.contains('ab-choice')?' ab-idle':'')+'">'+['rim','glass','liquid','glint'].map(path).join('')+'<g class="al-stream">'+path('drop')+'</g></g>');
+    }
+    const markup=lines.join('');if(layer._routeMarkup!==markup){layer.innerHTML=markup;layer._routeMarkup=markup}
+  }
+
+  function searchBench(){
+    stage.innerHTML='<div class="al-catalog"><div class="al-catalog-body"></div></div>';
     drawFields();
   }
   function drawFields(){
@@ -1096,14 +1250,20 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
   }
   function graph(){
     const roots=[];nodes=[];
-    const browser=reviewIndex===0&&['rest','source','continue'].includes(panel);
+    const browser=reviewIndex<=0&&global.GatewayAlchemyUnpack&&['rest','source','continue'].includes(panel);
+    stage.classList.toggle('ab-bench',!!browser);
+    if(browser){
+      stage.classList.remove('al-station-flat','al-pulse','al-compact','al-empty');
+      controls.hidden=true;controls.replaceChildren();q('.al-scene').append(controls);
+      arrival='';benchView();return;
+    }
     const rack=reviewIndex===2&&panel!=='bottle'&&global.GatewayAlchemyRack;
-    stage.classList.toggle('al-station-flat',!!(browser||rack));
-    if(browser||rack){
+    stage.classList.toggle('al-station-flat',!!rack);
+    if(rack){
       stage.classList.remove('al-pan-room','al-pulse','al-compact');
       controls.hidden=true;controls.replaceChildren();q('.al-scene').append(controls);
       arrival='';
-      if(browser)browseFields();else showRack();
+      showRack();
       return;
     }
     const picking=(panel==='category'&&!path.length)||(panel==='opcodes'&&!opcodeDraft.editing)||['source','branch','replace','fields','block-filter','block-collect','block-range'].includes(panel)||(!path.length&&panel==='continue');
@@ -1158,7 +1318,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
         if(n.outlet){
           const outlet=html=>'<div class="al-branch"><div class="al-outlet">'+html+'</div></div>';
           if(reviewIndex===-1&&apparatus){
-            if(!path.length)return outlet(btn('station:0','Extract')+btn('presets','Presets'));
+            if(!path.length)return outlet(btn('station:0','Extract'));
             const options=stageModel();
             const input=options.sources.some(p=>equal(p,path));
             const ready=options.steps.some(p=>equal(p,path))||input;
@@ -1963,7 +2123,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     actions();results();refreshReview();
   }
   function reset(entry=null){
-    closeReview();paused.clear();
+    closeReview();paused.clear();unpackAt='';lastLid=false;focusGlass='';
     const recipe=entry?parse(entry.recipe):{bottles:[],origin:0};
     stage.classList.remove('al-pan-room');
     viewport.scrollTo(0,0);
@@ -2065,25 +2225,51 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       return
     }
     if(cmd==='library'||cmd==='presets'){closeReview();updateStages()}
-    if(cmd==='browse'){
-      fieldSearch='';pending.clear();group=arg;path=[];picked=-1;panel='rest';render();
-      viewport.scrollTo(0,0);return
+    if(cmd==='zoom-bench'){
+      fitOverview=!fitOverview;stage.classList.remove('al-pan-room');render();viewport.scrollTo(0,0);return
+    }
+    if(cmd==='flow'||cmd==='parts'||cmd==='repick'){
+      const selected=flowPaths[Number(arg)];
+      if(!selected)return;
+      if(blocked(selected)){chooseStage(0);return}
+      chooseStage(cmd==='flow'?1:0);
+      path=selected.slice();group=groupFor(field(path[0]));panel='continue';
+      if(cmd==='repick')return handle('edit-opcodes');
+      if(cmd==='parts')return handle('extract');
+      render();return
+    }
+    if(cmd==='browse'||cmd==='fold'){
+      fieldSearch='';pending.clear();picked=-1;panel='rest';path=[];
+      unpackAt=cmd==='fold'?'':arg;group=unpackAt||'Block';
+      if(unpackAt&&whole[group]&&!['Raw','Decoded','Derived'].includes(group)){
+        // Selecting a record gives a temporary input. Drilling through it
+        // replaces it with its children unless Keep whole was requested.
+        if(!stageModel().sources.some(p=>within(group,p))){
+          path=[whole[group]];keepTip(path);clearTest();
+        }
+      }
+      focusGlass='browse:'+group;render();action(focusGlass||a)?.focus({preventScroll:true});return
     }
     if(cmd==='take'||cmd==='inspect'){
       const f=field(arg);if(!f)return;
       const oldScroll=viewport.scrollTop;
-      if(!fieldSearch||cmd==='inspect'||/^(input|output|witness)_opcode$/.test(arg))group=groupFor(f);
+      if(fieldSearch){fieldSearch='';unpackAt=owner.get(f.id)||groupFor(f)}
+      if(cmd==='take'&&!/^(input|output|witness)_opcode$/.test(arg))focusGlass=owner.has(arg)?'browse:'+owner.get(arg):a;
+      group=groupFor(f);
       picked=-1;pending.clear();
       if(cmd==='inspect'){path=[arg];panel='origin';render();return}
       if(/^(input|output|witness)_opcode$/.test(arg)){path=[];panel='source';openOpcodes(arg);return}
       const p=[arg],key=JSON.stringify(p);
+      if(owner.has(arg)&&arg!=='raw_block'&&!explicitRecords.has(arg)&&tips.some(t=>equal(t,p))){
+        explicitRecords.add(arg);path=p;panel='rest';render();return
+      }
       if(owner.has(arg))explicitRecords.add(arg);
       if(stageModel().sources.some(t=>equal(t,p))&&!blocked(p)){
         if(bottles.some(b=>dependsOn(visualPath(b),p))||tips.some(t=>!equal(t,p)&&dependsOn(t,p)))paused.set(key,p);
         else{tips=tips.filter(t=>!equal(t,p));explicitRecords.delete(arg)}
         path=[];
       }else{paused.delete(key);keepTip(p);path=p}
-      clearTest();panel='rest';render();viewport.scrollTop=oldScroll;action(a)?.focus({preventScroll:true});return
+      clearTest();panel='rest';render();if(!stage.classList.contains('ab-bench'))viewport.scrollTop=oldScroll;action(a)?.focus({preventScroll:true});return
     }
     if(cmd==='rack'){
       const p=shelfPaths[Number(arg)];if(!p||blocked(p))return;
@@ -2620,7 +2806,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
   }
   // Keep clicks, native touch scrolling and editing inside the dock independent
   // of mouse panning. Capture on the viewport, which survives graph redraws.
-  const viewport=stage.parentElement;
+  const viewport=stage.parentElement;benchObserver.observe(viewport);
   let pan=null,swallowClick=false;
   viewport.addEventListener('pointerdown',e=>{
     swallowClick=false;
@@ -2667,7 +2853,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
   el.addEventListener('click',async e=>{
     const button=e.target.closest('[data-al-action]');
     if(!button){
-      if(!e.target.closest('.al-controls,.al-outlet,.al-drawer,.al-bottom,#al-alert,.al-live'))dismissBubble();
+      if(!e.target.closest('.al-controls,.al-outlet,.al-drawer,.al-bottom,#al-alert,.al-live,.ab-tools'))dismissBubble();
       return
     }
     if(button.disabled||busy)return;
@@ -2700,7 +2886,12 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     }
   });
   el.addEventListener('input',e=>{
-    if(e.target===id('field-search')){fieldSearch=e.target.value;drawFields();return}
+    if(e.target===id('field-search')){
+      fieldSearch=e.target.value;
+      if(fieldSearch.trim())searchBench();
+      else{benchView();id('field-search').focus({preventScroll:true})}
+      return
+    }
     if(e.target===id('capacities')){showAllocation();return}
     if(e.target===id('op-search')){updateOpcodeList(true);return}
     if(e.target===id('value')&&id('opcode-help'))explainOpcode(e.target);
@@ -2793,7 +2984,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       if(ticket===openTicket)message(error.message||String(error),true);
     }finally{showSaved();}
   }
-  return {open,setVisible(v){visible=v;if(v)graph();else openTicket++},destroy(){stopLiquid();tubeObserver.disconnect();skyObserver.disconnect();observer.disconnect();unsubscribe?.();el.remove()}};
+  return {open,setVisible(v){visible=v;if(v)graph();else openTicket++},destroy(){stopLiquid();tubeObserver.disconnect();benchObserver.disconnect();skyObserver.disconnect();observer.disconnect();unsubscribe?.();el.remove()}};
 }
 
 
@@ -2889,6 +3080,27 @@ function glass(c,kind,full,selected,phase=1){
   // All process vessels use the same two inlet positions as pipework().
   // Reuse fixed glass outlines during the short per-vessel bubble animation.
   if(c.width!==300||c.height!==300)c.width=c.height=300;
+  // Keep the neck fixed while the liquid responds to a single approach.
+  // The recipe runner owns the canvas for the duration of its own pulse.
+  const button=c.closest('.ab-glass')||c.parentElement;
+  if(full&&phase===1&&!c._alGlassBound&&button?.matches('.al-vessel,.ab-glass')){
+    c._alGlassBound=true;
+    const stir=()=>{
+      if(c._alStirring||global.matchMedia?.('(prefers-reduced-motion: reduce)').matches)return;
+      const start=performance.now();
+      const draw=now=>{
+        if(!c.isConnected||c.getAnimations().some(a=>a.animationName==='al-collect')){c._alStirring=false;return}
+        const progress=Math.min(1,Math.max(0,(now-start)/920));
+        glass(c,kind,true,button.getAttribute('aria-pressed')==='true',progress);
+        c._alStirring=progress<1;
+        if(c._alStirring)requestAnimationFrame(draw);
+      };
+      c._alStirring=true;
+      requestAnimationFrame(draw);
+    };
+    button.addEventListener('pointerenter',stir);
+    button.addEventListener('focus',stir);
+  }
   const g=c.getContext('2d'),gold='#f3cb88',cache=glass.paths??=new Map();
   g.setTransform(2,0,0,2,150,150);g.clearRect(-75,-75,150,150);
   g.lineJoin=g.lineCap='round';
@@ -2909,11 +3121,21 @@ function glass(c,kind,full,selected,phase=1){
     for(const [pos,tint] of stops)paint.addColorStop(pos,tint);
     return paint;
   }
-  ring(66,selected?gold:'#405d68',selected?2:1,'#10242e');
-  ring(59,'#54717a',.9,gradient(0,-57,0,59,[[0,'#213f4b'],[.58,'#10242e'],[1,'#071923']]));
-  g.setLineDash([.35,Math.PI*124/60-.35]);ring(62,'#59737c',2.1);g.setLineDash([]);
+  // Leave the instrument neck clear for the two glass leads. Side arcs
+  // and the lower compass point pick out the selected apparatus.
+  const halo=g.createRadialGradient(0,7,9,0,5,69);
+  halo.addColorStop(0,selected?'#2e696f':'#244956');
+  halo.addColorStop(.78,'#0b2430d9');halo.addColorStop(1,'#0b243000');
+  g.fillStyle=halo;g.fillRect(-74,-74,148,148);
   g.save();
-  for(let i=0;i<12;i++){path('M0 -60V-65',gold,1.6);g.rotate(Math.PI/6)}
+  for(let i=0;i<2;i++){
+    path('M19 -58A61 61 0 0 1 8 60.5',selected?gold:'#678b93',selected?1.9:1);
+    path('M32 -47A57 57 0 0 1 29 49',selected?'#b68b54':'#406673',1);
+    path('M54 0L61 -4 69 0 61 4Z',selected?gold:'#b29668',1.2,selected?'#efc67a':'#253c43');
+    for(let k=-4;k<=4;k++){if(!k)continue;g.save();g.rotate(k*Math.PI/12);path('M61 0H64','#caa776',1.2);g.restore()}
+    g.scale(-1,1);
+  }
+  path('M-5 61L0 55L5 61L0 67Z',gold,1.1,selected?gold:'#1e3944');
   g.restore();
   if(kind==='add'){
     g.setLineDash([3,4]);ring(43,gold,1.5);g.setLineDash([]);path('M-14 0H14M0 -14V14',gold,2.5);return;
@@ -2937,21 +3159,36 @@ function glass(c,kind,full,selected,phase=1){
     kind==='source'?['M-12 -44H12V-19L29 -11V35H-29V-11L-12 -19Z','M-7 -34V-16L-23 -8V25','#7fd7c7']:
     ['M-11 -43H11V-25C56 -8 47 39 0 39S-56 -8 -11 -25Z','M-6 -34V-21Q-32 -11 -32 6M-30 14L-27 19','#89c7e8'];
   const brass=gradient(-30,0,30,0,[[0,'#785130'],[.29,'#ebbd71'],[.41,'#ffe5ad'],[.55,'#a97940'],[.82,'#704a2b'],[1,'#dcad6b']]);
-  const shell=gradient(-38,0,38,0,[[0,'#81a9af'],[.13,'#395967'],[.27,'#4e7480'],[.45,'#1c3947'],[.77,'#102734'],[1,'#7499a0']]);
+  const shell=gradient(-38,0,38,0,[[0,'#c9f6f6'],[.1,'#39616d'],[.25,'#618b8e'],[.36,'#29505b'],[.54,'#132e3e'],[.78,'#0f2331'],[.92,'#4d7783'],[1,'#adf0e8']]);
+  // The retort stand and the screw clamps sit behind the glass.
+  if(filter||meter||track){
+    const arm=filter?'M-48 41V-39M-52 -28H-34M-48 28H-21':meter?'M-33 40V-40M-37 -24H-20M-37 23H-20':'M-48 38V-20M-51 -6H-40M-48 30H-25';
+    path(arm,'#10242c',4);path(arm,brass,2.5);
+    path(filter?'M-53 41H-35M-51 -39H-45':meter?'M-40 41H-27M-36 -40H-30':'M-51 38H-35M-51 -20H-45',gold,2.8);
+  }
   const vessel=path(d,null,0,shell);
   g.save();g.clip(vessel);
   if(full){
     const surface=filter?'M-46 -23Q-21 -31 0 -24T46 -24V46H-46Z':
       cone?'M-46 8Q-24 -2 0 6T46 5V46H-46Z':'M-46 -2Q-20 -10 0 -3T46 -4V46H-46Z';
-    const fluid=gradient(0,filter?-23:-3,0,40,[[0,tint+'e6'],[.48,tint+'88'],[1,tint+'42']]);
-    g.save();g.clip(path(surface,tint,2,fluid));
+    const fluid=gradient(0,filter?-23:cone?4:-3,0,40,[[0,tint],[.38,tint+'bc'],[.84,tint+'52'],[1,tint+'d0']]);
+    // Translate a fixed path for the ripple rather than caching a new
+    // Path2D at every frame of the run-test pulse.
+    g.save();const wave=Math.sin(phase*2*Math.PI);
+    g.translate(3*wave,1.7*wave);
+    g.clip(path(surface,'#dbfffa',1.5,fluid));
+    g.translate(-3*wave,-1.7*wave);
+    g.fillStyle=gradient(-32,0,32,0,[[0,'#15334355'],[.22,'#f4fffb3d'],[.54,'#b1ffef00'],[.86,'#0f243851'],[1,'#e3fff855']]);
+    g.fillRect(-47,-35,94,80);
     g.beginPath();
     for(let i=0;i<15;i++){
-      const x=(i*17%57)-27+Math.sin(phase*Math.PI*2)*1.8,y=1+(i*13+35-35*phase)%35,r=1+i%3*.8;
+      const x=(i*17%57-27)*(filter ? .53 : meter ? .55 : 1)+wave*1.8,y=1+(i*13+35-35*phase)%35,r=1+i%3*.8;
       g.moveTo(x+r,y);g.arc(x,y,r,0,Math.PI*2);
     }
-    g.strokeStyle='#ddfff5a0';g.lineWidth=1.1;g.stroke();g.restore();
+    g.strokeStyle='#ddfff5b0';g.lineWidth=1.1;g.stroke();g.restore();
   }
+  path(d,'#071d2e6b',10);path(d,'#beffff66',5);
+  path('M-34 31Q0 40 34 31M5 -41V-30','#c5ffff90',1.5);
   path(glint,'#dfffffc9',2.6);
   if(crystal)path('M-39 -11L-24 -4V14L-15 39M39 -11L24 -4V14L15 39M-39 17L-24 14M39 17L24 14','#ded3ff94',1.6);
   if(filter){
@@ -2988,6 +3225,7 @@ function glass(c,kind,full,selected,phase=1){
   const r=filter?42:meter||out?22:17,top=filter?-36:-45;
   path('M'+(-r)+' '+top+'h'+(2*r)+'v7h-'+(2*r)+'Z','#ffdb99',1.5,brass);
   path('M'+(-r+3)+' '+(top+5)+'h'+(2*r-6),'#604221',1.4);
+  path('M'+(-r+3)+' '+(top+2)+'h'+(2*r-6),'#fff4cb',1);
   if(!filter&&!meter)path('M-12 -33H12',gold,1.6);
   if(out){
     path('M-12 -40L-15 -52H15L12 -40Z',gold,1.5,'#99603d');
@@ -2996,6 +3234,8 @@ function glass(c,kind,full,selected,phase=1){
   }
   path('M-27 39H27L34 45H-34Z',gold,1.5,brass);
   path('M-30 45H30M-24 49H24','#876b4d',1.8);
+  path('M-26 42H26M-23 47H23','#ffdda0',1);
+  path('M-30 46L-32 49H-24L-23 46M30 46L32 49H24L23 46',gold,1,brass);
 }
 
 global.GatewayAlchemy={mount,compile,parse,recordFields,ledgerFields,commitmentFields,templates:()=>global.GatewayAlchemyPresets.templates(ledgers),readSchema:decodeReader,readerFields};

@@ -1,0 +1,38 @@
+.al-unpack-box, .al-unpack-vessel {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+.al-unpack-box.is-open .al-unpack-lid { transform: translateY(-24px); }
+.al-unpack-box.is-unpacking.is-open .al-unpack-lid { animation: al-raise-cover .55s cubic-bezier(.2,.8,.35,1) both; }
+.al-unpack-box.is-unpacking.is-open .al-unpack-layers { animation: al-raise-wafers .46s .08s ease-out both; }
+.al-unpack-box .al-unpack-ledger { animation: al-ledger-light 7s linear infinite; }
+.al-unpack-box.is-closed .al-unpack-lid { transition: transform .25s ease-out; }
+button:is(:hover,:focus-visible) .al-unpack-box.is-closed .al-unpack-lid { transform: translateY(-2px); }
+.al-unpack-vessel .al-unpack-fluid { transition: opacity .22s; }
+.al-unpack-vessel.is-idle .al-unpack-fluid { opacity: .45; }
+button:is(:hover,:focus-visible) .al-unpack-vessel .al-unpack-fluid { opacity: 1; }
+.al-unpack-vessel .al-unpack-foam { animation: al-tonic-foam 2.8s ease-in-out infinite; }
+.al-unpack-vessel.is-idle .al-unpack-foam { animation-play-state: paused; }
+button:is(:hover,:focus-visible) .al-unpack-vessel .al-unpack-foam { animation-play-state: running; }
+@keyframes al-raise-cover {
+  from { transform: translateY(0); }
+  70% { transform: translateY(-26px); }
+  to { transform: translateY(-24px); }
+}
+@keyframes al-raise-wafers {
+  from { opacity: 0; transform: translateY(15px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes al-ledger-light { to { stroke-dashoffset: -46; } }
+@keyframes al-tonic-foam {
+  from { opacity: 0; transform: translate(0,5px); }
+  25%, 70% { opacity: .85; }
+  to { opacity: 0; transform: translate(1px,-12px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.al-unpack-box,.al-unpack-vessel) * { animation: none !important; transition: none !important; }
+  button:is(:hover,:focus-visible) .al-unpack-box.is-closed .al-unpack-lid { transform: none; }
+}

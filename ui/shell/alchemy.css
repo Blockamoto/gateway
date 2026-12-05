@@ -36,7 +36,11 @@
 #workspace-alchemy-panel .al-vessel span{font:normal 17px/1.25 var(--display,Georgia,serif);max-width:100%}
 #workspace-alchemy-panel .al-vessel small{font-size:12px;color:var(--muted);max-width:100%}
 #workspace-alchemy-panel .al-vessel:is(:hover,[aria-pressed=true]) span{color:var(--accent);text-decoration:underline;text-underline-offset:4px}
-#workspace-alchemy-panel .al-vessel canvas{border-radius:50%;background:#10232d}
+#workspace-alchemy-panel .al-vessel canvas{border-radius:50%;background:radial-gradient(circle,#10232d 42%,transparent 70%)}
+#workspace-alchemy-panel .al-vessel:is(:hover,:focus-visible) canvas{filter:brightness(1.15) drop-shadow(0 0 4px #70d6c84d)}
+@media(prefers-reduced-motion:no-preference){
+  #workspace-alchemy-panel .al-vessel canvas{transition:filter .2s ease}
+}
 .alchemy-lab .al-controls>.al-tools,.alchemy-lab .al-bottom>.al-tools{padding:0 0 10px;border:0}
 .al-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(154px,100%),1fr));gap:6px}
 #workspace-alchemy-panel button.al-choice{display:grid;gap:3px;align-content:center;text-align:left;min-height:56px;padding:8px 11px;overflow-wrap:anywhere}
@@ -54,7 +58,7 @@
 #workspace-alchemy-panel .al-values :is(td,th){text-align:left;padding:6px 10px;border-bottom:1px solid var(--line);font:13px/1.45 Consolas,monospace}
 #workspace-alchemy-panel .al-values th{font:13px/1.45 inherit;position:sticky;top:0;background:var(--panel2)}
 .al-live{background:var(--panel2)}
-@keyframes al-collect{0%,100%{filter:brightness(1)}50%{filter:brightness(1.45) drop-shadow(0 0 6px var(--sky));transform:translateY(-3px)}}
+@keyframes al-collect{0%,100%{filter:brightness(1)}50%{filter:brightness(1.45) drop-shadow(0 0 6px var(--sky))}}
 @keyframes al-feed{0%{background-position:100% 0}100%{background-position:-100% 0}}
 @media(prefers-reduced-motion:no-preference){
 .al-pulse .al-vessel canvas{animation:al-collect .72s ease-out calc(var(--order)*.18s)}

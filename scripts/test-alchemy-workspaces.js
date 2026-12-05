@@ -3,7 +3,7 @@
 const assert=require('node:assert/strict');
 const {withEditor}=require('./test-alchemy-stages');
 
-async function verify({page,stage,act,click,review,code,tab,collect}){
+async function verify({page,stage,act,click,review,code,tab,collect,open}){
   const checkbox=name=>review.getByRole('checkbox',{name:'Use '+name,exact:true});
   const fit=async()=>{
     for(const node of [review,page.locator('.al-stages')]){
@@ -14,6 +14,37 @@ async function verify({page,stage,act,click,review,code,tab,collect}){
       assert(left>=-1&&right<=1&&overflow<=2,'Stage and navigation must fit the screen');
     }
   };
+
+  // Revealing the ingredients is reversible and never selects a storage mode.
+  const lid=async open=>assert.equal(await act('browse:Block').getAttribute('data-open'),String(open));
+  const choices=async()=>{
+    for(const entry of ['browse:Header','browse:Transaction','take:transaction_count']){
+      assert(await act(entry).isVisible(),entry+' should be on the bench');
+    }
+    assert(!await act('presets').isVisible(),'Presets belong to the library');
+    await lid(false);
+  };
+  await lid(false);
+  await click('browse:Block');await choices();
+  await click('take:transaction_count');await lid(true);
+  assert.equal(await tab(2).locator('.al-apparatus-count').textContent(),'0');
+  await stage(0);await lid(true);
+  assert(await checkbox('Transaction count').isChecked());
+  await review.getByRole('button',{name:'Remove Transaction count from Extract',exact:true}).click();
+  await lid(false);
+  assert.equal(await review.getByRole('checkbox').count(),0);
+  assert(await act('save').isDisabled());
+  assert(await act('add').isDisabled());
+  assert.deepEqual(await page.evaluate(()=>window.calls),[]);
+
+  // The same closed box can represent an explicitly collected raw block.
+  // Only the recipe determines whether it is actually persisted.
+  const raw='blocks\ningredient raw_block\ncollect original';
+  await open(raw);await lid(false);
+  assert.equal(await code(),raw);
+  await stage(0);await lid(false);
+  assert.equal(await tab(2).locator('.al-apparatus-count').textContent(),'1');
+  await click('new');
 
   // A bare block is a starting point for extraction. Process must not
   // offer a hidden shortcut to calculations on unselected ingredients.
@@ -26,8 +57,13 @@ async function verify({page,stage,act,click,review,code,tab,collect}){
 
   // Search outside the current branch. Choosing a leaf adds exactly one
   // temporary source, with neither a required Add nor an automatic save.
-  await stage(0);
-  await click('browse:Transaction','browse:Output');
+  await stage(0);await choices();
+  await click('browse:Transaction');await lid(true);
+  assert(await checkbox('Transactions').isChecked());
+  assert(await act('browse:Input').isVisible());
+  await click('browse:Output');
+  assert(await checkbox('Outputs').isChecked());
+  assert.equal(await checkbox('Transactions').count(),0);
   assert(await act('take:value_sats').isVisible());
   assert(!await act('take:nonce').isVisible());
   const search=page.locator('#al-field-search');
@@ -36,6 +72,9 @@ async function verify({page,stage,act,click,review,code,tab,collect}){
   assert(!await act('take:value_sats').isVisible());
   await search.fill('');
   assert(await act('take:value_sats').isVisible(),'Clearing search should restore the current branch');
+  // Start a new draft so searching in another branch cannot silently
+  // discard an unrelated output which has already been extracted.
+  await click('new');await stage(0);
   await search.fill('Nonce');
   await click('take:nonce');
   assert(await checkbox('Nonce').isChecked());
@@ -60,6 +99,11 @@ async function verify({page,stage,act,click,review,code,tab,collect}){
 
   await click('new');await stage(0);await click('browse:Transaction','browse:Output','take:decoded_output','take:value_sats');
   assert.equal(await review.getByRole('checkbox').count(),2,'Explicit whole record coexists with a leaf');
+  assert(await checkbox('Outputs').isChecked());
+  assert(await checkbox('Amount').isChecked());
+  await stage(-1);await lid(true);
+  await stage(0);await lid(true);
+  assert.equal(await review.getByRole('checkbox').count(),2,'Changing stations preserves the pinned record');
   await stage(1);await click('rail');assert(!await review.isVisible());await click('rail');assert(await review.isVisible());
   await stage(0);await review.getByRole('button',{name:'Remove Amount from Extract'}).click();
   assert.equal(await review.getByRole('checkbox').count(),1);
@@ -131,5 +175,5 @@ async function verify({page,stage,act,click,review,code,tab,collect}){
 
 (async()=>{
   for(const width of [1230,390])await withEditor(verify,{width,height:820});
-  console.log('PASS hierarchical search, vial naming, editing, missing sources, revision-safe restore and narrow-screen containment');
+  console.log('PASS lid state, whole-record pinning, hierarchical search, vial naming, editing, missing sources, revision-safe restore and narrow-screen containment');
 })().catch(error=>{console.error(error);process.exitCode=1});

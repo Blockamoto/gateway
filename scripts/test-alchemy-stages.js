@@ -14,7 +14,9 @@ async function withEditor(run,viewport={width:1230,height:820}){
     await page.addStyleTag({path:path.join(shell,'alchemy.css')});
     await page.addStyleTag({path:path.join(shell,'alchemy-apparatus.css')});
     await page.addStyleTag({path:path.join(shell,'alchemy-rack.css')});
-    for(const name of ['script-opcodes','alchemy-fields','alchemy-protocols','alchemy-presets','alchemy-apparatus','alchemy-rack','alchemy'])await page.addScriptTag({path:path.join(shell,name+'.js')});
+    await page.addStyleTag({path:path.join(shell,'alchemy-unpack.css')});
+    await page.addStyleTag({path:path.join(shell,'alchemy-bench.css')});
+    for(const name of ['script-opcodes','alchemy-fields','alchemy-protocols','alchemy-presets','alchemy-apparatus','alchemy-rack','alchemy-unpack','alchemy'])await page.addScriptTag({path:path.join(shell,name+'.js')});
     await page.evaluate(()=>{
       window.calls=[];
       window.saved={title:'Split amounts',id:'split',revision:'original',
@@ -59,9 +61,12 @@ async function withEditor(run,viewport={width:1230,height:820}){
 async function main(){
   await withEditor(async({page,act,click,code,collect,open,tab,review,item,stage})=>{
       await page.locator('#al-from').fill('0');await page.locator('#al-to').fill('6');
-      await stage(0);await review.getByRole('button',{name:'Choose Bitcoin fields',exact:true}).click();
-      await click('browse:Transaction','browse:Output');
-      assert.equal(await review.getByRole('checkbox').count(),0,'Browsing must not extract the path');
+      await stage(0);
+      await click('browse:Transaction');
+      assert(await review.getByRole('checkbox',{name:'Use Transactions',exact:true}).isChecked());
+      await click('browse:Output');
+      assert(await review.getByRole('checkbox',{name:'Use Outputs',exact:true}).isChecked());
+      assert.equal(await review.getByRole('checkbox').count(),1,'Drilling into outputs replaces the unpinned transaction');
       assert.equal(await act('add-picks').isVisible(),false);
       await click('take:value_sats');
       assert(await review.getByRole('checkbox',{name:'Use Amount',exact:true}).isChecked());

@@ -99,7 +99,7 @@ func (a *app) serveGatewayShell(w http.ResponseWriter, r *http.Request) {
 func (a *app) handleShellAsset(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(r.URL.Path, "/shell/")
 	switch name {
-	case "transmutation.js", "transmutation.css", "first-recipe.js", "collections.js", "script-opcodes.js", "bottle-table.js", "bottle-table.css", "alchemy-rack.js", "alchemy-rack.css", "alchemy-apparatus.js", "alchemy-apparatus.css", "alchemy.js", "alchemy-presets.js", "alchemy-protocols.js", "alchemy-bridge.js", "alchemy-fields.js", "alchemy.css",
+	case "transmutation.js", "transmutation.css", "first-recipe.js", "collections.js", "script-opcodes.js", "bottle-table.js", "bottle-table.css", "alchemy-unpack.js", "alchemy-unpack.css", "alchemy-bench.css", "alchemy-rack.js", "alchemy-rack.css", "alchemy-apparatus.js", "alchemy-apparatus.css", "alchemy.js", "alchemy-presets.js", "alchemy-protocols.js", "alchemy-bridge.js", "alchemy-fields.js", "alchemy.css",
 		"app.js", "block-viewport.css", "block-viewport.js", "explorer-features.css",
 		"explorer-features.js", "gateway-mark.svg", "observatory.svg", "observatory-mark.svg", "observatory-dial.svg", "observatory-icons.svg", "details-lens.svg", "gateway.ico", "index-cards.css",
 		"index-cards.js", "index-help-content.js", "index-help.css", "index-help.js",

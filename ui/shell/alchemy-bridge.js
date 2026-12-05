@@ -55,6 +55,88 @@ window.GatewayAlchemyBridge=(()=>{
     return request('/api/result/'+encodeURIComponent(run_id)+'?offset='+offset);
   }
 
+  // The registry lists only current recipe heads. Each coverage receipt
+  // proves a block was processed, including blocks with zero matching rows.
+  // A filtered collection therefore cannot prove coverage of its source.
+  async function savedCoverage(api,{fields,from,to=from}){
+    const height=n=>Number.isSafeInteger(n)&&n>=0&&n<=2147483647;
+    if(!height(from)||!height(to)||to<from)throw Error('Choose a valid block range.');
+    if(!Array.isArray(fields)||fields.some(f=>typeof f!=='string'||!f.trim()))throw Error('Choose valid field IDs.');
+    const reports=new Map(fields.map(field=>[field,{field,spans:[],titles:new Set(),knownThrough:to}]));
+    if(!reports.size)return [];
+    const unavailable=()=>Array.from(reports.keys(),field=>({field,status:'unknown',ranges:[],gaps:[],sources:[]}));
+    let listing;
+    try{listing=await api('recipe-tracks')}catch{return unavailable()}
+    if(!Array.isArray(listing?.recipes)||listing.error||typeof window.GatewayAlchemy?.parse!=='function')return unavailable();
+    // Never join two revisions of the same track, even if a stale or
+    // malformed registry response happens to include both.
+    const heads=new Map();
+    for(const entry of listing.recipes){
+      if(!entry?.id)continue;
+      if(!heads.has(entry.id))heads.set(entry.id,entry.revision);
+      else if(heads.get(entry.id)!==entry.revision)heads.set(entry.id,null);
+    }
+    for(const entry of listing.recipes){
+      if(entry?.kind&&entry.kind!=='alchemy')continue;
+      const text=entry?.recipe;
+      if(typeof text!=='string'||!text.trim())return unavailable();
+      if(!/^\s*ingredient\s/m.test(text))continue;
+      let bottles;
+      try{({bottles}=window.GatewayAlchemy.parse(text))}catch{
+        // An unsupported step may obscure another direct collection in
+        // this recipe. Leave only its named ingredients unconfirmed.
+        for(const [,field] of text.matchAll(/^\s*ingredient\s+(\S+)/gm)){
+          const report=reports.get(field);
+          if(report)report.knownThrough=from-1;
+        }
+        continue;
+      }
+      const direct=new Set();
+      for(const {path,suffix} of bottles){
+        if(!suffix&&path.length===1&&reports.has(path[0]))direct.add(reports.get(path[0]));
+      }
+      if(!direct.size)continue;
+      if(!entry.id||!entry.revision||heads.get(entry.id)!==entry.revision||entry.coverage_error||
+          !Array.isArray(entry.coverage)||entry.coverage.some(r=>!height(r?.start_height)||!height(r.end_height)||r.start_height>r.end_height)){
+        for(const report of direct)report.knownThrough=from-1;
+        continue;
+      }
+      // The server truncates in ascending height order. Later omissions
+      // are unknown, while holes before the last returned height are real.
+      let last=-1;
+      for(const {start_height:start,end_height:end} of entry.coverage){
+        last=Math.max(last,end);
+        if(start>to||end<from)continue;
+        for(const report of direct){
+          report.spans.push({from:Math.max(start,from),to:Math.min(end,to)});
+          report.titles.add(entry.title||entry.id);
+        }
+      }
+      if(entry.coverage_truncated)for(const report of direct)report.knownThrough=Math.min(report.knownThrough,last);
+    }
+    return Array.from(reports.values(),({field,spans,titles,knownThrough})=>{
+      const ranges=[],gaps=[];
+      for(const span of spans.sort((a,b)=>a.from-b.from)){
+        const prev=ranges.at(-1);
+        if(prev&&prev.to+1>=span.from)prev.to=Math.max(prev.to,span.to);
+        else ranges.push(span);
+      }
+      let cursor=from;
+      for(const span of ranges){
+        const end=Math.min(knownThrough,span.from-1);
+        if(cursor<=end)gaps.push({from:cursor,to:end});
+        cursor=span.to+1;
+      }
+      if(cursor<=knownThrough)gaps.push({from:cursor,to:knownThrough});
+      // Other recipes can prove coverage even when a source failed or
+      // its listing ended early. No source can prove an unknown gap.
+      const tail=ranges.at(-1);
+      const uncertain=knownThrough<to&&!(tail?.to===to&&tail.from<=Math.max(from,knownThrough+1));
+      const status=uncertain?'unknown':!gaps.length?'complete':ranges.length?'partial':'missing';
+      return {field,status,ranges,gaps,sources:[...titles]};
+    });
+  }
+
   function mount({explorer,timeline,api,navigate}){
     const root=document.createElement('section');
     root.id='workspace-alchemy-panel';
@@ -94,6 +176,8 @@ window.GatewayAlchemyBridge=(()=>{
     }
     const bridge={
       root,preview,page,save,
+      previewSaved:query=>request('/api/run-saved-field',query),
+      coverage:query=>savedCoverage(api,query),
       list:async()=> (await api('recipe-tracks')).recipes,
       load:async id=> (await api('recipe-tracks?id='+encodeURIComponent(id))).entry,
       addTrack:entry=>timeline.addSavedRecipe(entry.id,entry.revision),

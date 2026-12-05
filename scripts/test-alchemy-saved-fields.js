@@ -43,9 +43,9 @@ async function main(){
       await click('store-field');
       assert.match(await page.locator('#al-alert').textContent(),/Saved mime_type/);
       await load();
-      await click('calculate','field:height','add-picks');
+      await click('calculate','field:height','add-and-collect');
       await page.locator('.al-level[data-al-action="level:Block"]').click();
-      await click('fields','reuse-field:mime_type');
+      await click('fields','reuse-field:mime_type','bottle','collect');
       const first=await code();
       assert.match(first,/ingredient height\ncollect height/);
       assert.match(first,/ingredient decoded_witness_script\nstructure \S+\nfield mime_type\ncollect mime_type/);
@@ -65,7 +65,7 @@ async function main(){
       await click('connect');
       await page.locator('#al-origin').fill('27');
       await click('save-field');await page.locator('#al-name').fill('total_tx');await click('store-field');
-      await load();await click('fields','reuse-field:total_tx');
+      await load();await click('fields','reuse-field:total_tx','bottle','collect');
       for(const key of ['origin','from','to'])assert.equal(await page.locator('#al-'+key).inputValue(),'27');
       assert.match(await code(),/state from 27\ningredient transaction_count\ncollect total_tx running/);
       await page.locator('#al-origin').fill('0');

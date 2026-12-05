@@ -54,7 +54,7 @@ async function main(){
       assert.match(await code(),/propagate first last first/);
       await click('op:field');assert(await act('project:source_step').isVisible());
       await page.setViewportSize({width:390,height:780});
-      await click('new','extract','field:transaction_count','add-picks','unkeep','calculate','op:allocate');
+      await click('new','extract','field:transaction_count','add-picks','calculate','op:allocate');
       assert(await page.locator('.al-controls').evaluate(e=>e.scrollWidth<=e.clientWidth+2));
       for(const bad of ['1,','3,-1','18446744073709551615,1',Array(33).fill(1).join(',')]){
         await page.locator('#al-capacities').fill(bad);await click('apply-allocation');

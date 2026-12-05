@@ -70,7 +70,7 @@ async function main(){
       await click('new','extract','group:Transaction','add-picks','track','op:mark','continue','extract','group:Output','add-picks','track','op:mark');
       assert(await page.locator('.al-controls').evaluate(e=>e.scrollWidth<=e.clientWidth+2));
       await value('start').fill('');await click('apply-mark','save-field');
-      await page.locator('#al-name').fill('mark_blue');await click('store-field','new','fields','reuse-field:mark_blue');
+      await page.locator('#al-name').fill('mark_blue');await click('store-field','new','fields','reuse-field:mark_blue','bottle','collect');
       assert.equal(await code(),'blocks\ningredient decoded_tx\nmark '+funding+' 0 0 * blue\ncollect mark_blue');
       assert.deepEqual(errors,[]);
       console.log('PASS marking, propagation, funding and label validation, shared edits, reusable fields, independent branch reuse and mobile layout');

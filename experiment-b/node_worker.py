@@ -6,7 +6,8 @@ import sys
 # -I isolates the interpreter; only the Go binary's extracted engine is added.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import json
-from engine import Engine, VERSION, encoded, digest, instructions, state_definition
+import alchemy
+from engine import Engine, MAX_ROWS, VERSION, encoded, digest, instructions, state_definition
 from bitcoin import header_row, MAX_BLOCK_BYTES, parse_block
 from recipe_api import RecipeAPI
 import sources
@@ -89,6 +90,50 @@ def lookup(keys):
     return frame["value"]
 
 
+def saved_operation(lines, body):
+    """One admitted saved column for one block. This path has no node I/O."""
+    if not alchemy.accepts(lines):
+        raise ValueError("Saved fields require a blocks recipe with one ingredient")
+    steps, definition = alchemy.plan(lines)
+    field = alchemy.saved_ingredient(steps, definition)
+    if field is None or field != body.get("ingredient"):
+        raise ValueError("Recipe does not accept this saved ingredient")
+    height, block_hash = body.get("height"), body.get("block_hash")
+    if (type(height) is not int or not 0 <= height <= 2147483647
+            or not isinstance(block_hash, str) or not sources.DIGEST.fullmatch(block_hash)):
+        raise ValueError("Invalid saved block height or hash")
+    entries = body.get("rows")
+    inventory = body.get("transactions")
+    if (not isinstance(entries, list) or len(entries) > MAX_ROWS
+            or not isinstance(inventory, list) or len(inventory) > MAX_BLOCK_BYTES//60):
+        raise ValueError("Supply bounded saved rows and transaction inventory")
+    count = body.get("transaction_count", 0)
+    if type(count) is not int or not 0 <= count <= MAX_BLOCK_BYTES//60:
+        raise ValueError("Invalid saved transaction count")
+    count = count or len(inventory)
+    txs = {}
+    previous = -1
+    for tx in inventory:
+        if (not isinstance(tx, dict) or type(tx.get("tx_index")) is not int
+                or not previous < tx["tx_index"] < count
+                or not isinstance(tx.get("txid"), str) or not sources.DIGEST.fullmatch(tx["txid"])
+                or any(type(tx.get(k)) is not int or not 0 < tx[k] <= MAX_BLOCK_BYTES
+                       for k in ("input_count", "output_count"))):
+            raise ValueError("Invalid saved transaction inventory")
+        previous = tx["tx_index"]
+        txs[previous] = tx
+    selected = alchemy.saved_rows(field, body.get("bottle"), height, block_hash, txs, entries)
+    budget = {"work": 32 * MAX_ROWS, "out": MAX_ROWS, "bytes": 32_000_000}
+    result = alchemy.run_saved(steps, definition, field, height, block_hash, selected, budget)
+    positions = ("tx_index", "input_index", "output_index", "item_index")
+    rows = [dict(fields=r, **{k:r[k] for k in positions if r[k] is not None}) for r in result]
+    referenced = {r["tx_index"] for r in result if r["tx_index"] is not None}
+    transactions = [tx for tx in inventory if tx["tx_index"] in referenced]
+    return {"height":height, "block_hash":block_hash, "kind":"alchemy", "schema":alchemy.SCHEMA,
+            "transactions":transactions, "transaction_count":count if count != len(transactions) else 0,
+            "rows":rows}
+
+
 def track_operation(api, path, body):
     recipe = body["recipe"]
     lines = instructions(recipe)
@@ -96,8 +141,15 @@ def track_operation(api, path, body):
     if path == "/internal/track/plan":
         source = {"mode":"single","height":0} if is_blocks else {"mode":"saved"}
         _, _, kind, schemas = api.engine.plan(recipe, source)
-        return 200, {"version":VERSION,"lines":lines,"kind":kind,"schema":schemas[-1],"runnable":is_blocks,
-                     "state":state_definition(lines)}, None
+        reply = {"version":VERSION,"lines":lines,"kind":kind,"schema":schemas[-1],"runnable":is_blocks,
+                 "state":state_definition(lines)}
+        if alchemy.accepts(lines):
+            field = alchemy.saved_ingredient(*alchemy.plan(lines))
+            if field:
+                reply["saved_ingredient"] = field
+        return 200, reply, None
+    if path == "/internal/track/saved":
+        return 200, saved_operation(lines, body), None
     if path != "/internal/track/run" or not is_blocks:
         raise ValueError("Recipe does not accept selected blocks")
     provider = SelectedBlockSource(body)

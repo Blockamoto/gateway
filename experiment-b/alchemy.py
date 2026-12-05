@@ -381,9 +381,99 @@ def reduce_rows(rows, op, stream):
     return list(groups.values())
 
 
+# Only operations whose complete input is present in one scalar column may
+# run from a saved projection. New operations require an explicit review.
+_SAVED_OPS = frozenset((*REDUCE, "ingredient", "branch", "collect", "filter",
+                        "btc", "measure", "slice", "hash256", "encode", "decode", "since", "between"))
+
+
+def saved_ingredient(steps, definition):
+    if definition is not None or any(op not in _SAVED_OPS for op, _, _ in steps):
+        return None
+    fields = {s.field for op, _, s in steps if op == "ingredient"}
+    if len(fields) != 1:
+        return None
+    field, = fields
+    if field != "raw_block" and alchemy_fields.field_info(field)[1] in ("uint", "int", "bool", "bytes", "hash256"):
+        return field
+    return None
+
+
+def _saved_scalar(value, kind):
+    if kind in NUMERIC:
+        if isinstance(value, str) and re.fullmatch(r"0|-?[1-9][0-9]{0,19}", value):
+            value = int(value)
+        lo, hi = (0, MAX_UINT) if kind == "uint" else (-2**63, 2**63-1)
+        if type(value) is int and lo <= value <= hi:
+            return value
+    elif kind == "bool" and type(value) is bool:
+        return value
+    elif (kind in ("bytes", "hash256") and isinstance(value, str) and len(value) % 2 == 0
+          and (kind != "hash256" or len(value) == 64)
+          and len(value) <= 2*bitcoin.MAX_BLOCK_BYTES and re.fullmatch("[0-9a-f]*", value)):
+        return value
+    raise ValueError("Saved value does not match its ingredient type")
+
+
+def saved_rows(field, bottle, height, block_hash, transactions, rows):
+    """Validate redundant storage coordinates and restore the source stream.
+
+    Go verifies the producer recipe, chain and block receipt. The transaction
+    inventory can be sparse, so use the original index, never the list offset.
+    """
+    if not isinstance(bottle, str) or not NAME.fullmatch(bottle):
+        raise ValueError("Select a saved source bottle")
+    level, kind = alchemy_fields.field_info(field)
+    coords = set(Stream(level, kind, field).parents()) | {level}
+    required = {ORDINAL[key] for key in coords if key != "block"}
+    previous = None
+    selected = []
+    for entry in rows:
+        fields = entry.get("fields") if isinstance(entry, dict) else None
+        if (not isinstance(fields, dict) or fields.keys() != SCHEMA.keys()
+                or fields["bottle"] != bottle or fields["group"] != level
+                or fields["block_hash"] != block_hash
+                or any(type(fields[k]) is not int or fields[k] != height for k in ("height","from_height"))):
+            raise ValueError("Saved row differs from the selected block or source bottle")
+        row = dict(height=height, block_hash=block_hash, value=_saved_scalar(fields["value"], kind))
+        for key in ORDINAL.values():
+            value = fields[key]
+            if key != "token_index" and (type(entry.get(key)) is not type(value) or entry.get(key) != value):
+                raise ValueError("Saved row and source coordinates disagree")
+            if key in required:
+                if type(value) is not int or not 0 <= value < bitcoin.MAX_BLOCK_BYTES:
+                    raise ValueError("Invalid saved source coordinate")
+                row[key] = value
+            elif value is not None:
+                raise ValueError("Unexpected source coordinate for saved ingredient")
+        position = tuple(row[k] for k in ORDINAL.values() if k in required)
+        if previous is not None and position <= previous:
+            raise ValueError("Saved coordinates must be distinct and in Bitcoin order")
+        previous = position
+        if "tx_index" in row:
+            tx = transactions.get(row["tx_index"])
+            if (not tx or fields["txid"] != tx["txid"] or row.get("input_index", -1) >= tx["input_count"]
+                    or row.get("output_index", -1) >= tx["output_count"]):
+                raise ValueError("Saved coordinates differ from the transaction inventory")
+            row.update(txid=tx["txid"], coinbase=row["tx_index"] == 0)
+            if field in ("input_count","output_count") and tx[field] != row["value"]:
+                raise ValueError("Saved count differs from the transaction inventory")
+        elif fields["txid"] is not None:
+            raise ValueError("A block field cannot have a transaction ID")
+        identity = "item_index" if field == "witness_index" else "token_index" if field.endswith("_token_index") else field
+        if identity in row and row[identity] != row["value"]:
+            raise ValueError("Saved ingredient contradicts its source identity")
+        selected.append(row)
+    return selected
+
+
+def run_saved(steps, definition, field, height, block_hash, selected, budget):
+    if field is None or saved_ingredient(steps, definition) != field:
+        raise ValueError("This recipe cannot run from the selected saved field")
+    return _run_steps(steps, height, block_hash, budget, selected=selected)
+
+
 def run_block(steps, definition, raw, height, block, state, budget, keyed=None):
-    saved, rows, output = {}, [], []
-    reused = {args[0] for op, args, _ in steps if op == "branch"}
     modes = {args[0] for op,args,_ in steps if op == "ledger"}
     tracks = {args[0] for op,args,_ in steps if op == "track"}
     if any(op == "number_positions" for op,_,_ in steps):
@@ -400,6 +490,14 @@ def run_block(steps, definition, raw, height, block, state, budget, keyed=None):
                   alchemy_allocation.DEFAULT)
     ledger = alchemy_ledger.transition(block, height, keyed, modes, budget, policy=policy) if modes else {}
     projections = operations.project(steps, raw, block, height, keyed, budget, ledger)
+    return _run_steps(steps, height, block.header["block_hash"], budget, definition=definition,
+                      raw=raw, block=block, state=state, keyed=keyed, ledger=ledger, projections=projections)
+
+
+def _run_steps(steps, height, block_hash, budget, *, selected=None, definition=None,
+               raw=None, block=None, state=None, keyed=None, ledger=None, projections=None):
+    saved, rows, output = {}, [], []
+    reused = {args[0] for op, args, _ in steps if op == "branch"}
     # The editor repeats an ingredient when sibling branches don't collect
     # their parent. Keep at most one unfiltered instruction vector per block.
     # Projections and predicates return new rows. Every use is still charged
@@ -412,7 +510,9 @@ def run_block(steps, definition, raw, height, block, state, budget, keyed=None):
     for index, (op, args, stream) in enumerate(steps):
         if op == "ingredient":
             active, lower = True, 0
-            if index+1 < len(steps) and steps[index+1][0] in ("ledger", "track", "resolve", "mark", "number_positions"):
+            if selected is not None:
+                rows = selected
+            elif index+1 < len(steps) and steps[index+1][0] in ("ledger", "track", "resolve", "mark", "number_positions"):
                 rows = []  # Ledger reads the verified transaction vectors directly.
             elif args[0] == script_field:
                 rows = instructions
@@ -534,7 +634,7 @@ def run_block(steps, definition, raw, height, block, state, budget, keyed=None):
                         raise ValueError("Collected fields exceed the byte budget")
                 fields = {k: row.get(k) for k in SCHEMA}
                 fields.update(bottle=name, value=value, group=level, height=height,
-                              block_hash=block.header["block_hash"], from_height=start)
+                              block_hash=block_hash, from_height=start)
                 output.append(fields)
         budget["work"] -= len(rows)
         if budget["work"] < 0:

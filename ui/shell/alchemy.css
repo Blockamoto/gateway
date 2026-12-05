@@ -519,3 +519,28 @@
 #al-order-example p{color:var(--muted);font-size:12px;margin:0 0 4px}
 #al-order-example>div:last-child{color:var(--accent);border-top:1px solid var(--line);margin-top:4px;padding-top:4px}
 #workspace-alchemy-panel .al-outlet [data-al-action="edit-allocation"]::before{content:"⇄";font-size:14px}
+
+/* A single bench, with independent views of the same recipe. */
+.alchemy-lab .al-stages{display:flex;flex:none;align-items:center;justify-content:center;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--panel) 78%,transparent)}
+#workspace-alchemy-panel .al-stages button{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:0;border-radius:0;border-bottom:2px solid transparent;background:transparent;padding:7px 16px;font-size:13px;font-weight:550;min-height:37px;color:var(--text)}
+#workspace-alchemy-panel .al-stages button:is(:hover,:focus-visible){color:var(--sky);background:color-mix(in srgb,var(--sky) 8%,transparent)}
+#workspace-alchemy-panel .al-stages button[aria-expanded=true]{color:var(--accent);border-bottom-color:currentColor;background:color-mix(in srgb,var(--accent) 9%,transparent)}
+.al-stages svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round;color:var(--accent)}
+.al-stages span{font-size:12px;line-height:1.5;font-variant-numeric:tabular-nums;padding:0 6px;border:1px solid var(--line);border-radius:12px}
+@media(prefers-reduced-motion:no-preference){
+  .al-stages button:is(:hover,:focus-visible) svg{animation:al-stage-rise .35s ease-out}
+  @keyframes al-stage-rise{50%{transform:translateY(-2px) rotate(-9deg)}}
+}
+.alchemy-lab .al-review{position:absolute;z-index:8;left:50%;transform:translateX(-50%);top:43px;width:min(440px,calc(100% - 16px));max-height:calc(100% - 50px);overflow:auto;overscroll-behavior:contain;box-sizing:border-box;border-radius:10px;padding:12px 14px;border:1px solid var(--line);box-shadow:0 12px 38px #0005;background:var(--panel);color:var(--text);font-size:13px}
+.al-review .al-review-head{display:flex;align-items:center;justify-content:space-between}
+.al-review p{margin:4px 0 10px;color:var(--muted)}
+.al-review h3{font-size:12px;margin:13px 0 5px;color:var(--accent)}
+#workspace-alchemy-panel .al-review-item{display:block;white-space:normal;overflow-wrap:anywhere;width:100%;text-align:left;margin:6px 0;padding:8px 10px}
+.al-review-item small{display:block;margin-top:3px;line-height:1.4;color:var(--muted);font-size:12px}
+.al-review-item [data-coverage=complete]{color:var(--sky)}
+.al-review-item [data-coverage=partial]{color:var(--accent)}
+@container (max-width:510px){
+  #workspace-alchemy-panel .al-stages button{flex:1;gap:4px;padding-inline:2px;font-size:12px}
+  .al-stages svg{width:15px;height:15px}
+}
+@container (max-width:315px){.al-stages svg{display:none}}

@@ -60,7 +60,7 @@ async function main(){
       const split=await code();
       assert.match(split,/between 1 5\ncollect high\ningredient height\nbetween 10 25\nfilter ge 73\ncollect second/);
       await open(split);assert.equal(await code(),split);
-      await click('new','extract','field:transaction_count','add-picks','unkeep','calculate','op:sum');
+      await click('new','extract','field:transaction_count','add-picks','calculate','op:sum');
       await page.locator('#al-level').selectOption('running');
       await click('connect','bottle');await fill('2','3');await collect('total');
       assert.match(await code(),/between 2 3\ncollect total running/);

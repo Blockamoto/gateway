@@ -84,7 +84,7 @@ async function outputScript(browser){
 
 async function filter(browser,value,expectedCode,project){
   const {page,errors,click}=await outputScript(browser);
-  await click('unkeep','filter');
+  await click('filter');
   assert.equal(await page.locator('#al-condition').inputValue(),'opcode-eq');
   const input=page.locator('#al-value');
   await input.fill('0x100');await click('connect');
@@ -132,7 +132,7 @@ async function opcodePicker(browser,choose){
     await search.fill('checksig');
     await click('pick-opcode:172');
   }
-  await click('add-picks');
+  await click('add-and-collect');
   await checkRecipe(choose?'65,172':'all');
   if(choose){
     await click('edit-opcodes');

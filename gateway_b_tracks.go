@@ -76,7 +76,7 @@ func (e bTrackEntry) canRun() bool {
 	// interpreter may run its own recipes but never inherits older revisions.
 	previous := false
 	for _, version := range []string{priorTableInterpreter, sparseTableInterpreter, blockFieldsInterpreter,
-		alchemyInterpreter, extendedAlchemyInterpreter, bottleInterpreter, structureInterpreter, ledgerInterpreter, parseInterpreter, progressInterpreter, sourceSpanInterpreter, instructionInterpreter, instructionFieldInterpreter, sharedScriptInterpreter, opcodeSetInterpreter, operationInterpreter, rangeInterpreter, colourInterpreter, allocationInterpreter, positionInterpreter, counterInterpreter, portableCounterInterpreter} {
+		alchemyInterpreter, extendedAlchemyInterpreter, bottleInterpreter, structureInterpreter, ledgerInterpreter, parseInterpreter, progressInterpreter, sourceSpanInterpreter, instructionInterpreter, instructionFieldInterpreter, sharedScriptInterpreter, opcodeSetInterpreter, operationInterpreter, rangeInterpreter, colourInterpreter, allocationInterpreter, positionInterpreter, counterInterpreter, portableCounterInterpreter, savedFieldInterpreter} {
 		if version == current {
 			return previous
 		}
@@ -86,6 +86,9 @@ func (e bTrackEntry) canRun() bool {
 	}
 	return false
 }
+
+// Saved field evaluation keeps the live recipe and checkpoint formats unchanged.
+const savedFieldInterpreter = "57cd45d7f9d2b8e99514cb48bb4df7d52ae0df201806d99d4a44553c6820a187"
 
 // Git stores the same Python sources with LF endings in a fresh checkout.
 const portableCounterInterpreter = "d4c110873a6bd57873fb22463c8ece58dbb9ebd85e20cb7815f5e8ea9af63008"

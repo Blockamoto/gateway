@@ -58,7 +58,7 @@ async function main(){
  await click('group:Transaction');assert.equal(await selectedCount.innerText(),'2 selected');
  await click('group:Transaction');assert.equal(await selectedCount.innerText(),'1 selected');
  assert.equal(await level('Header').count(),0,'Picking a bottle must not add or open it yet');
- await click('add-picks');
+ await click('add-and-collect');
  assert.equal(await act('field:transaction_count').count(),0,'Adding a flask should offer actions before showing its contents');
  assert(await act('extract').isVisible());
  assert.equal(await act('unkeep').innerText(),'Stop collecting');
@@ -85,7 +85,7 @@ async function main(){
  await outside();
  assert.equal(await text(),before,'Dismissal cannot commit pending selections or alter the recipe');
  await level('Block').click();await click('extract');
- await click('group:Transaction','field:transaction_count','add-picks');
+ await click('group:Transaction','field:transaction_count','add-and-collect');
  assert.equal(await level('Decoded').count(),0,'Selecting named fields should not insert a Fields wrapper');
  assert.equal(await level('Header').count(),1);
  assert.equal(await level('Transaction').count(),1);
@@ -93,17 +93,18 @@ async function main(){
  assert.equal(await act('field:nonce').count(),0);
  await level('Header').click();await click('extract');
  assert.equal(await act('field:header_offset').count(),0);
- await click('field:nonce','add-picks');
- await level('Transaction').click();await click('extract');await descend('Output');await click('field:value_sats','add-picks');
+ await click('field:nonce','add-and-collect');
+ await level('Transaction').click();await click('extract');await descend('Output');await click('field:value_sats','add-and-collect');
  assert.equal(await level('Block').count(),1);
  await click('code');
  const picked=await a.locator('.al-result pre').innerText();
  for(const field of ['nonce','transaction_count','value_sats'])assert(picked.includes('ingredient '+field+'\n'));
- assert.doesNotMatch(picked,/ingredient (stored_block|decoded_header|decoded_tx|decoded_output)\n/);
+ assert.match(picked,/ingredient decoded_header\n/);assert.match(picked,/ingredient decoded_tx\n/);
+ assert.doesNotMatch(picked,/ingredient (stored_block|decoded_output)\n/);
  await click('collapse');
  await level('Transaction').click();await click('extract');
  await descend('Input','Witness','Witness script candidate');
- await click('field:witness_opcode','add-picks');
+ await click('field:witness_opcode','add-and-collect');
  assert.match(await a.locator('.al-route').innerText(),/Candidate script/);
  const both=await text();
  const warning=await remove(level('Transaction'),false);
@@ -115,7 +116,7 @@ async function main(){
  assert.equal(await leaf('nonce').count(),1);assert.equal(await leaf('transaction_count').count(),1);
  assert.doesNotMatch(await text(),/witness_opcode|value_sats/);
  await reset();
- await output();await click('field:script_pubkey','add-picks');
+ await output();await click('field:script_pubkey','add-and-collect');
  const ingredient=a.locator('.al-ingredient:has([data-field="script_pubkey"])');
  await ingredient.hover();await ingredient.locator('[data-al-action^="replace:"]').click();await click('field:value_sats');
  const amount=a.locator('.al-ingredient:has([data-field="value_sats"])');
@@ -124,7 +125,7 @@ async function main(){
  await reset();
  await a.locator('#al-title').fill('Test branches '+Date.now());
  await a.locator('#al-from').fill('0');await a.locator('#al-to').fill('1');
- await output();await click('field:value_sats','add-picks');await leaf('value_sats').click();await click('unkeep');
+ await output();await click('field:value_sats','add-picks');await leaf('value_sats').click();assert.equal(await act('unkeep').count(),0);
  assert(await a.locator('.al-tree .al-outlet [data-al-action="calculate"]').isVisible());
  assert(await a.locator('.al-tree .al-outlet [data-al-action="bottle"]').isVisible());
  assert.equal(await a.locator('.al-controls [data-al-action="calculate"],.al-controls [data-al-action="bottle"]').count(),0);

@@ -57,8 +57,8 @@ async function main(){
    assert(await act('field:count_offset').isVisible());
    assert.equal(await act('field:transaction_count').count(),0);
    await click('field:count_offset');
-   await a.locator('#al-retain').check();
-   await click('add-picks','code');
+   assert.equal(await a.locator('#al-retain').count(),0);
+   await click('add-and-collect','code');
    const mixed=await a.locator('.al-result pre').innerText();
    for(const field of ['raw_block','stored_block','derived_block','count_offset'])assert(mixed.includes('ingredient '+field+'\n'),field);
    await click('collapse');
@@ -75,7 +75,7 @@ async function main(){
    const sliced=await run();assert.deepEqual(sliced.body.rows.map(row=>row.value),['01']);await click('collapse');
    await reset();
    await click('extract','field:transaction_count','add-picks','extract');
-   await click('field:source_bytes_transaction_count','field:source_offset_transaction_count','add-picks');
+   await click('field:source_bytes_transaction_count','field:source_offset_transaction_count','add-and-collect');
    const source=await run();
    assert.equal(source.body.rows.find(r=>r.bottle==='source_offset_transaction_count')?.value,80);
    assert.equal(source.body.rows.find(r=>r.bottle==='source_bytes_transaction_count')?.value,'01');
@@ -104,8 +104,7 @@ async function main(){
    await level('Decoded').click();await click('extract');
    assert.equal(await a.locator('#al-retain').count(),0);
    assert.equal(await act('field:count_offset').count(),0);
-   await click('field:transaction_count','add-picks');
-   await a.locator('.al-ingredient [data-field="transaction_count"]').click();await click('unkeep');
+   await level('Decoded').click();await click('unkeep','extract','field:transaction_count','add-picks');
    await a.locator('#al-to').fill('1');
    await a.locator('#al-from').fill('1');
    for(const [level,name,syntax] of [['difficulty','period','every 2016'],['halving','era','every 210000'],['every','custom','every 1'],['running','total','running']]){

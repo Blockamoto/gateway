@@ -60,7 +60,7 @@ async function main(){
       await page.locator('#al-value').fill('brc-20');
       await click('connect','op:field','project:quantity','save-field');
       await page.locator('#al-name').fill('token_quantity');await click('store-field');
-      await load();await click('fields','reuse-field:token_quantity');
+      await load();await click('fields','reuse-field:token_quantity','bottle','collect');
       const saved=await code();
       assert.match(saved,/parse json [\w-]+\nfilter protocol eq brc-20\nfield quantity\ncollect token_quantity/);
       // Check the exact UI output against the local interpreter, offline.

@@ -41,7 +41,7 @@ async function main(){
       assert.match(await act('field:stripped_size').innerText(),/Size without witness/);
       assert(await act('field:tx_weight').isVisible());
       assert(await act('field:tx_length').isVisible());
-      await click('continue','hash','field:txid','field:wtxid','add-picks');
+      await click('continue','hash','field:txid','field:wtxid','add-and-collect');
       assert.equal(await code(),'blocks\ningredient txid\ncollect txid\ningredient wtxid\ncollect wtxid');
       await click('new','encode','codec:encode base64','decode','codec:decode base64','measure','op:measure','bottle','collect');
       assert.match(await code(),/ingredient raw_block\nencode base64\ndecode base64\nmeasure bytes/);
@@ -65,7 +65,7 @@ async function main(){
       for(const k of ['header_version','previous_hash','merkle_root','timestamp','bits','nonce'])assert(await act('field:'+k).isVisible(),k);
       assert.equal(await act('field:block_hash').count(),0);
       await page.locator('.al-level[data-al-action="level:Header"]').click();
-      await click('hash','field:block_hash','add-picks');
+      await click('hash','field:block_hash','add-and-collect');
       assert.match(await code(),/ingredient block_hash/);
       await click('new','calculate');
       assert.equal(await act('field:transaction_count').count(),0);
@@ -74,7 +74,7 @@ async function main(){
       assert(await act('field:block_size').isVisible());
       assert.equal(await act('op:filter').count(),0);
       await click('new','extract','group:Transaction','add-picks','extract','group:Output','add-picks',
-        'extract','field:value_sats','add-picks','unkeep','filter');
+        'extract','field:value_sats','add-picks','filter');
       await page.locator('#al-condition').selectOption('ge');
       await page.locator('#al-value').fill('1000');
       await click('connect');
@@ -98,7 +98,7 @@ async function main(){
       await click('block-input:Decoded','collect');
       const parent=await code();
       assert.match(parent,/ingredient stored_block/);
-      await click('branch','field:transaction_count','add-picks');
+      await click('branch','field:transaction_count','add-and-collect');
       const fork=await code();
       assert.match(fork,/ingredient stored_block/);
       assert.match(fork,/ingredient transaction_count/);

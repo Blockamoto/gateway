@@ -180,7 +180,9 @@ func (w *bRecipeWorker) exchange(ctx context.Context, method, path string, body 
 		}
 		var value any
 		var sourceErr error
-		if frame.Source == "track_keys" {
+		if path == "/internal/track/saved" {
+			sourceErr = errors.New("saved field tests cannot request additional sources")
+		} else if frame.Source == "track_keys" {
 			value, sourceErr = readTrackKeys(tree, frame.Keys)
 		} else {
 			value, sourceErr = w.app.bSourceRequest(ctx, frame.Source, frame.Height)
@@ -274,6 +276,7 @@ func (a *app) registerBRecipeRoutes(mux *http.ServeMux) func() {
 	for _, path := range []string{"/api/run", "/api/validate", "/api/save"} {
 		mux.Handle(path, bLocalInterface(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { worker.serve(w, r, http.MethodPost) })))
 	}
+	mux.Handle("/api/run-saved-field", bLocalInterface(http.HandlerFunc(a.handleBSavedFieldRun)))
 	mux.Handle("/recipe-workbench/", bLocalInterface(http.HandlerFunc(serveBEditor)))
 	return func() {
 		cancel()

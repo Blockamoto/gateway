@@ -573,7 +573,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
   function actions(){
     updateStages();
     trackingHistory();
-    const done=panel!=='reader'&&panel!=='parser'&&bottles.length>0&&!!id('title').value.trim();
+    const done=!paused.size&&panel!=='reader'&&panel!=='parser'&&bottles.length>0&&!!id('title').value.trim();
     action('save').disabled=busy||!done||!!exact();
     action('add').disabled=busy||!done;
     const add=action('add'),unchanged=exact();
@@ -583,7 +583,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     const unsaved=unfinishedPaths().length;
     action('save').title=unsaved?'Save collected branches only. Temporary flasks stay on the bench.':'Save recipe';
     if(unsaved)add.title+=' · Only collected branches go on the timeline';
-    action('test').disabled=busy||(!path.length&&!bottles.length&&!unsaved);
+    action('test').disabled=busy||paused.size>0||(!path.length&&!bottles.length&&!unsaved);
     action('new').disabled=action('library').disabled=busy;
     q('.al-state').hidden=!needsState({path})&&!hasStatefulPath();
     id('title').disabled=id('origin').disabled=id('from').disabled=id('to').disabled=busy;
@@ -667,7 +667,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
   const fieldLabel=f=>({stripped_size:'Size without witness',tx_length:'Full size',coinbase:'Is coinbase?',has_witness:'Has witness?'})[f.id]||f.label;
   function offerings(p){
     const root=!p.length,x=root?info(['raw_block']):info(p);
-    const source=root?'Block':p.length===1&&owner.get(p[0]);
+    const source=root||p.length===1&&p[0]==='stored_block'?'Block':p.length===1&&owner.get(p[0]);
     const byCategory={};
     const add=(category,item)=>(byCategory[category]??=[]).push(item);
     if(source){
@@ -739,7 +739,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     return tips.filter(t=>!bottles.some(b=>leadsTo(t,visualPath(b))));
   }
   function hasDraft(){
-    return dirty||pending.size||unfinishedPaths().length>0;
+    return paused.size||dirty||pending.size||unfinishedPaths().length>0;
   }
   function hasStatefulPath(){
     return bottles.some(needsState)||tips.some(path=>needsState({path}));
@@ -750,52 +750,86 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     if(!p.length||tips.some(t=>leadsTo(p,t)))return;
     tips=tips.filter(t=>!leadsTo(t,p));tips.push(p.slice());
   }
-  // The three views share the live graph. Only the Collect view describes
-  // persisted outputs. A source can feed many operations without being saved.
-  const stageBar=doc.createElement('nav'),review=doc.createElement('section');
-  stageBar.className='al-stages';stageBar.setAttribute('aria-label','Recipe stages');
+  // Each station projects the same draft. Switching views never compiles a
+  // replacement recipe or changes the order in which collections execute.
+  const stageBar=doc.createElement('div'),review=doc.createElement('section');
+  stageBar.className='al-stages';stageBar.setAttribute('aria-label','Recipe workspaces');
   review.className='al-review';review.hidden=true;review.id='al-stage-review';
+  workspace.before(stageBar);workspace.prepend(review);
   const stageLabels=['Extract','Process','Collect'];
-  const drawings=[
-    'M3 4h18l-7 8v6l-4 3v-9Z M7 8h10',
-    'M8 3h8 M10 3v6L4 19q-1 2 2 2h12q3 0 2-2L14 9V3 M7 14h10 M11 17h2',
-    'M6 3h12v4H6z M8 7v12q0 2 4 2t4-2V7 M8 14h8 M10 11h2'
-  ];
-  stageBar.innerHTML=stageLabels.map((name,i)=>'<button type="button" data-stage="'+i+'" aria-expanded="false" aria-controls="al-stage-review">'+
-    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+drawings[i]+'"/></svg>'+name+' <span>0</span></button>').join('');
-  q('.al-route').before(stageBar);workspace.append(review);
   let reviewIndex=-1,reviewVersion=0;
+  const paused=new Map();
+  // Legacy calculations have a native field key in recipe text. Supply
+  // their Bitcoin parent on the bench without adding a collection.
+  const nativeInput=p=>{
+    const f=field(p[0]);
+    if(!f||!derived(f))return null;
+    return [whole[groupFor(f)]||whole.Decoded];
+  };
+  const dependsOn=(p,source)=>prefix(source,p)||!!(nativeInput(p)&&equal(nativeInput(p),source));
+  const blocked=p=>[...paused.values()].some(source=>dependsOn(p,source));
+  const pauseLabel=p=>fieldLabel(field(p[0]))+(p.length>1?' · '+describe(p.at(-1)):'');
+  const apparatus=global.GatewayAlchemyApparatus?.mount(stageBar,chooseStage);
+  if(!apparatus){
+    for(const [i,label] of ['Overview',...stageLabels].entries()){
+      const b=doc.createElement('button');b.type='button';b.dataset.stage=i-1;b.textContent=label;
+      b.onclick=()=>chooseStage(i-1);stageBar.append(b);
+    }
+  }
+  stageBar.addEventListener('click',e=>e.stopPropagation());
+  const extractStep=s=>/^(slice |instruction |opcodes )/.test(s);
+  function sourcePath(p){
+    let n=1;
+    while(n<p.length&&extractStep(p[n]))n++;
+    return p.slice(0,n);
+  }
   function stageModel(){
-    const paths=[...bottles.map(visualPath),...tips,path].filter(p=>p.length);
+    const paths=[...bottles.map(visualPath),...tips].filter(p=>p.length);
     const sources=new Map(),steps=new Map();
     for(const p of paths){
       const f=field(p[0]);
       if(!f)continue;
-      const source=[p[0]];
-      if(derived(f))steps.set(JSON.stringify(source),source);
-      else sources.set(p[0],source);
-      for(let i=1;i<p.length;i++){
-        const part=p.slice(0,i+1);
-        const extract=/^(slice |instruction |field |opcodes )/.test(p[i]);
-        (extract?sources:steps).set(JSON.stringify(part),part);
+      const input=nativeInput(p);
+      if(input)sources.set(JSON.stringify(input),input);
+      const n=sourcePath(p).length;
+      for(let i=1;i<=p.length;i++){
+        const part=p.slice(0,i);
+        (derived(f)||i>n?steps:sources).set(JSON.stringify(part),part);
       }
     }
     return {sources:[...sources.values()],steps:[...steps.values()]};
   }
   function updateStages(){
     const model=stageModel();
-    const counts=[model.sources.length,model.steps.length,bottles.length];
-    Array.from(stageBar.children).forEach((b,i)=>{
-      b.querySelector('span').textContent=counts[i];b.disabled=busy;
-      b.setAttribute('aria-expanded',String(reviewIndex===i));
-    });
+    const counts=[model.sources.filter(p=>!blocked(p)).length,model.steps.length,bottles.length];
+    stageBar.inert=busy;review.inert=busy||drawerOpen;
+    apparatus?.update(reviewIndex,counts);
+    for(const b of stageBar.querySelectorAll('[data-apparatus-index],[data-stage]')){
+      const i=Number(b.dataset.apparatusIndex??b.dataset.stage);
+      b.dataset.stage=i;b.setAttribute('aria-pressed',String(reviewIndex===i));
+    }
+    el.dataset.area=['overview','extract','process','collect'][reviewIndex+1];
+    workspace.classList.toggle('al-focused',reviewIndex>=0);
+    workspace.classList.toggle('al-paused',paused.size>0);
   }
-  function closeReview(focus=false){
-    const old=reviewIndex;
-    if(old<0)return;
+  function closeReview(){
     reviewIndex=-1;reviewVersion++;review.hidden=true;review.replaceChildren();
-    stageBar.children[old].setAttribute('aria-expanded','false');
-    if(focus)stageBar.children[old].focus();
+    workspace.classList.remove('al-editing');
+  }
+  function chooseStage(index){
+    if(busy)return;
+    if(drawerOpen){drawerOpen=false;syncDrawer()}
+    pending.clear();picked=-1;panel='rest';path=[];group='Block';
+    closeReview();reviewIndex=index;
+    if(index===0&&!stageModel().sources.length){panel='source'}
+    viewport.scrollTo(0,0);stage.classList.remove('al-pan-room');
+    render();
+    if(index===0&&panel==='source')workspace.classList.add('al-editing');
+  }
+  function refreshReview(){
+    if(reviewIndex<0)return;
+    const scroll=review.scrollTop;
+    reviewStage(reviewIndex);review.scrollTop=scroll;
   }
   function reviewStage(index){
     const version=++reviewVersion;
@@ -807,13 +841,13 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     };
     const button=(parent,text,click,cls)=>{
       const b=add(parent,'button',text,cls);b.type='button';
-      b.onclick=()=>{if(!busy){closeReview();click()}};return b;
+      b.onclick=()=>{if(!busy)click()};return b;
     };
     const head=add(review,'div','','al-review-head');
     add(head,'h2',['Extract fields','Process values','Collect results'][index]);
-    button(head,'×',()=>stageBar.children[index].focus()).setAttribute('aria-label','Close stage');
-    add(review,'p',['Choose what to read. Extracted fields stay temporary until you collect them.',
-      'Select a field or an intermediate result to filter, calculate or track it.',
+    if(!apparatus)button(head,'Overview',()=>chooseStage(-1));
+    add(review,'p',['Choose Bitcoin fields. Untick an input to pause its branches.',
+      'Choose an extracted field or continue a calculation.',
       'Only collected outputs are saved. You can keep a source, its result, or both.'][index]);
     const model=stageModel();
     const caption=p=>{
@@ -825,7 +859,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       return parts.join(' › ');
     };
     const open=(p,action)=>{
-      if(path.length&&!equal(path,p)&&!browsingParent())keepTip(path);
+      workspace.classList.add('al-editing');
       pending.clear();path=p.slice();group=p.length?groupFor(field(p[0])):'Block';
       picked=-1;panel='continue';drawerOpen=false;view='preview';render();
       if(action)handle(action).catch(e=>message(e.message,true));
@@ -833,19 +867,35 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     };
     function item(p,text,action,sub){
       const b=button(review,text,()=>open(p,action),'al-review-item');
+      if(blocked(p)){b.disabled=true;sub='Paused · Restore in Extract'}
       if(sub)add(b,'small',sub);
       return b;
     }
     const kept=p=>bottles.findIndex(b=>equal(visualPath(b),p));
+    if(paused.size){
+      const note=add(review,'div','','al-pause-note');
+      add(note,'strong','Paused · '+[...paused.values()].map(pauseLabel).join(', '));
+      add(note,'p','Restore the input to test or save this draft. Your calculations are intact.');
+      if(index!==0)button(note,'Review inputs',()=>chooseStage(0));
+    }
     if(index===0){
       button(review,'Choose Bitcoin fields',()=>open([],'extract'),'primary');
-      if(!model.sources.length){add(review,'p','No fields extracted yet. Calculated values are listed under Process.');return}
+      if(!model.sources.length){add(review,'p','No inputs selected yet.');return}
       const from=Number(id('from').value),to=Number(id('to').value);
       const valid=Number.isInteger(from)&&Number.isInteger(to)&&from>=0&&from<=to;
       add(review,'h3',valid?'Saved field coverage · '+from.toLocaleString('en-US')+'–'+to.toLocaleString('en-US'):'Saved field coverage');
       const labels=new Map();
       for(const p of model.sources){
-        const b=item(p,caption(p),null,kept(p)>=0?'Collected':'Temporary');
+        const row=add(review,'div','','al-source-line');
+        const box=add(row,'input',''),key=JSON.stringify(p);
+        box.type='checkbox';box.checked=!paused.has(key);
+        box.setAttribute('aria-label','Use '+caption(p));
+        box.onchange=()=>{
+          if(box.checked)paused.delete(key);else paused.set(key,p.slice());
+          clearTest();pending.clear();panel='rest';path=[];picked=-1;group='Block';
+          render();review.querySelectorAll('input[type=checkbox]')[model.sources.indexOf(p)]?.focus({preventScroll:true});
+        };
+        const b=item(p,caption(p),null,kept(p)>=0?'Collected':'Temporary');row.append(b);
         if(p.length===1)labels.set(p[0],add(b,'small',valid&&coverage?'Checking saved results…':'Coverage unknown','al-coverage'));
       }
       add(review,'p','Coverage refers to direct saved fields in this test range. A test may still need the original blocks.');
@@ -863,15 +913,18 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
         });
       }
     }else if(index===1){
-      if(!model.sources.length&&!model.steps.length)item([],'Blocks',null,'Choose an operation on the whole block');
+      if(!model.sources.length&&!model.steps.length){
+        add(review,'p','Choose an input in Extract before adding a calculation.');
+        button(review,'Choose Bitcoin fields',()=>chooseStage(0),'primary');return;
+      }
       for(const [title,items] of [['Fields',model.sources],['Operations',model.steps]]){
         if(items.length)add(review,'h3',title);
-        for(const p of items)item(p,caption(p),null,kept(p)>=0?'Collected · Continue from here':'Continue from here');
+        for(const p of items)if(!blocked(p))item(p,caption(p),null,kept(p)>=0?'Collected · Continue from here':'Continue from here');
       }
       add(review,'h3','During indexing');
       add(review,'p','Collect the source and its result in this recipe to save both in one pass. Collect just the result to leave the source temporary.');
       if(!previewSaved||!list)return;
-      const candidates=[...model.steps,...model.sources].filter(p=>p[0]!=='raw_block'&&p[0]!=='decoded_block'&&
+      const candidates=[...model.steps,...model.sources].filter(p=>!blocked(p)&&p[0]!=='raw_block'&&p[0]!=='decoded_block'&&
         !needsState(collection(p,''))&&p.slice(1).every(s=>/^(?:filter|sum|count|min|max|btc|measure|slice|hash256|encode|decode|since|between)(?: |$)/.test(s)));
       if(!candidates.length)return;
       add(review,'h3','Run from saved fields');
@@ -911,24 +964,15 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       const tipsToKeep=unfinishedPaths();
       if(candidates.length)add(review,'h3','Available to collect');
       for(const p of candidates)item(p,caption(p),'bottle',tipsToKeep.some(t=>equal(t,p))?'Temporary branch · Collect':'Intermediate value · Collect');
-      if(!candidates.length&&!bottles.length)button(review,'Choose a block collection',()=>open([],'bottle'),'primary');
+      if(!candidates.length&&!bottles.length)button(review,'Choose Bitcoin fields',()=>chooseStage(0),'primary');
     }
   }
   review.addEventListener('click',e=>e.stopPropagation());
-  stageBar.addEventListener('click',e=>{
-    e.stopPropagation();
-    const b=e.target.closest('[data-stage]');if(!b||busy)return;
-    const index=Number(b.dataset.stage);
-    if(reviewIndex===index){closeReview(true);return}
-    if(drawerOpen){drawerOpen=false;syncDrawer()}
-    reviewStage(index);
-  });
-  el.addEventListener('click',e=>{
-    if(e.target.closest('.al-stages,.al-review'))return;
-    closeReview();
-  },true);
   el.addEventListener('keydown',e=>{
-    if(reviewIndex>=0&&e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();closeReview(true)}
+    if(reviewIndex>=0&&e.key==='Escape'&&panel==='rest'&&!drawerOpen){
+      e.preventDefault();e.stopImmediatePropagation();chooseStage(-1);
+      stageBar.querySelector('[data-stage="-1"]')?.focus();
+    }
   },true);
   function removable(content,action,label,change=''){
     const title='Remove '+esc(label);
@@ -975,20 +1019,32 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       return children;
     }
     function attach(p,i){
-      let parent=descend(groupFor(field(p[0]))),node;
-      for(let n=owner.has(p[0])?1:0;n<p.length;n++){
+      if(reviewIndex===0){
+        p=nativeInput(p)||sourcePath(p);i=undefined;
+      }
+      if(reviewIndex>0&&blocked(p))return;
+      if(reviewIndex===2){
+        if(i!==undefined)roots.push({bottle:i});
+        else if(!roots.some(n=>n.path&&equal(n.path,p))&&!bottles.some(b=>equal(visualPath(b),p)))roots.push({path:p,children:[]});
+        return;
+      }
+      let parent=reviewIndex===1?roots:descend(groupFor(field(p[0]))),node;
+      for(let n=reviewIndex!==1&&owner.has(p[0])?1:0;n<p.length;n++){
         node=parent.find(k=>k.path&&k.path.at(-1)===p[n]);
         if(!node){node={path:p.slice(0,n+1),children:[]};parent.push(node)}
         parent=node.children;
       }
-      if(i!==undefined&&(p.length>1||direct(p[0])!==i))parent.push({bottle:i});
+      if(reviewIndex<0&&i!==undefined&&(p.length>1||direct(p[0])!==i))parent.push({bottle:i});
     }
     bottles.forEach((b,i)=>attach(visualPath(b),i));
     tips=unfinishedPaths();
     for(const tip of tips)attach(tip);
+    if(reviewIndex===1)for(const source of stageModel().sources)attach(source);
     if(path.length)attach(path);
-    if(picking||(panel==='rest'&&!path.length))descend(group);
-    if(!roots.length)descend('Block');
+    if(reviewIndex<=0){
+      if(picking||(panel==='rest'&&!path.length))descend(group);
+      if(!roots.length)descend('Block');
+    }
     const dock='<div class="al-dock"></div>';
     const editing=panel==='bottle'&&picked>=0;
     function tree(items,depth){
@@ -1002,6 +1058,22 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
           return '<div class="al-branch">'+(g==='Block'?body:removable(body,'discard-group:'+g,titles[g]))+(branches.length?tree(branches,depth+1):'')+'</div>';
         }
         if(n.outlet){
+          const outlet=html=>'<div class="al-branch"><div class="al-outlet">'+html+'</div></div>';
+          if(reviewIndex===-1&&apparatus){
+            if(!path.length)return outlet(btn('station:0','Extract')+btn('presets','Presets'));
+            const options=stageModel();
+            const input=options.sources.some(p=>equal(p,path));
+            const ready=options.steps.some(p=>equal(p,path))||input;
+            return outlet((input||!ready?btn('station:0','Extract'):'')+
+              (ready&&!blocked(path)?btn('station:1','Process')+btn('station:2','Collect'):''));
+          }
+          if(reviewIndex===0){
+            const input=path.length?info(path):null;
+            const drill=!path.length||owner.has(path[0])&&path.length===1||instructionPath(path)||path.length===1&&input.first.sourceBytes||input.type==='hex'&&!input.hash;
+            return outlet((drill?btn('extract','Extract'):'')+(path.at(-1)?.startsWith('opcodes ')?btn('edit-opcodes','Edit opcodes'):'')+
+              (path.length?btn('station:1','Process')+btn('station:2','Collect'):btn('fields','Saved fields')));
+          }
+          if(reviewIndex===2)return outlet(btn('bottle','Collect'));
           if(!path.length)return '<div class="al-branch"><div class="al-outlet" role="group" aria-label="Block actions">'+
             btn('extract','Extract')+btn('filter','Filter')+categoryButtons(path)+btn('op:since','Height range')+btn('bottle','Collect')+btn('branch','Branch')+
             btn('fields','Saved fields')+btn('presets','Presets')+'</div></div>';
@@ -1041,12 +1113,31 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     }
     const activeField=path.length?field(path[0]):null;
     const route=lineage(picking?group:activeField?groupFor(activeField):group);
-    q('.al-route').innerHTML=route.map(g=>btn('level:'+g,titles[g],'al-crumb')).join(' <span>›</span> ')+
+    q('.al-route').innerHTML=reviewIndex>0?esc(reviewIndex===1?'Selected fields › Operations':'Outputs › Collection bottles'):route.map(g=>btn('level:'+g,titles[g],'al-crumb')).join(' <span>›</span> ')+
       (!picking&&activeField&&!owner.has(activeField.id)?' <span>›</span> '+esc(fieldLabel(activeField)):'')+(bottles.length?'<small>'+bottles.length+' collected</small>':'');
     stage.classList.toggle('al-compact',bottles.length+tips.length>1);
     stage.classList.toggle('al-empty',!path.length&&!bottles.length&&!tips.length);
     stage.classList.remove('al-pulse');
     stage.innerHTML=tree(roots,0)+'<svg class="al-pipework" aria-hidden="true" focusable="false"></svg>';
+    if(reviewIndex>0&&!roots.length){
+      stage.innerHTML='<div class="al-empty-area">'+(paused.size?'Inputs paused':reviewIndex===1?'No fields selected':'No results to collect')+btn('station:0','Open Extract')+'</div>';
+    }
+    if(reviewIndex<0&&apparatus){
+      stage.querySelectorAll('.al-edit').forEach(b=>b.remove());
+      if(paused.size)q('.al-route').insertAdjacentHTML('beforeend',btn('station:0','Paused · Restore inputs'));
+    }
+    if(reviewIndex===1){
+      stage.querySelectorAll('.al-edit,.al-outlet [data-al-action="extract"],.al-outlet [data-al-action^="bottle"],.al-outlet [data-al-action="unkeep"],.al-outlet [data-al-action="save-field"]').forEach(b=>{
+        if(b.matches('.al-edit')&&!b.parentElement.querySelector('.al-part'))return;
+        b.remove();
+      });
+      const menu=stage.querySelector('.al-outlet');
+      if(menu&&path.length===1&&owner.has(path[0]))menu.querySelector('[data-al-action="branch"]')?.remove();
+      if(menu)menu.insertAdjacentHTML('beforeend',btn('station:2','Collect'));
+    }
+    if(reviewIndex===2)stage.querySelectorAll('.al-edit').forEach(b=>{if(!b.parentElement.querySelector('[data-al-action^="bottle:"]'))b.remove()});
+    if(reviewIndex>=0)controls.querySelectorAll('[data-al-action="add-and-collect"]').forEach(b=>b.hidden=true);
+    if(reviewIndex===0)controls.querySelectorAll('[data-al-action="read"]').forEach(b=>b.hidden=true);
     if(arrival){
       const target=stage.querySelector('.al-vessel[aria-pressed=true]');
       target?.classList.add('al-arriving');
@@ -1495,6 +1586,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       }
       const toolbar=editing?btn('use','Cancel'):group==='Block'?btn('presets','Presets')+btn('fields','Saved fields'):viewInTable(kept);
       controls.innerHTML=header((editing?(derived(field(replacing))?'Change calculation · ':'Change extract · '):panel==='branch'?'Branch from ':'Extract from ')+titles[group],toolbar)+
+        (reviewIndex===0&&!editing&&group==='Block'?btn('input:stored_block','All block fields')+btn('input:raw_block','Raw block bytes'):'')+
         (parentOf[group]?btn('up','‹ '+titles[parentOf[group]],'al-back'):'')+
         (group==='Witness script candidate'&&!editing?btn('read','Read structure','primary')+note('Candidate only. Confirming the spend type requires the previous output.'):'')+
 
@@ -1669,7 +1761,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
   function syncDrawer(){
     if(!drawerOpen||view!=='preview')workspace.classList.remove('al-revealing');
     id('drawer').hidden=!drawerOpen;
-    q('.al-scene').inert=drawerOpen;
+    q('.al-scene').inert=drawerOpen;review.inert=busy||drawerOpen;
     action('preview').disabled=!result;
     for(const v of ['code','preview']){
       action(v).setAttribute('aria-pressed',drawerOpen&&view===v);
@@ -1764,9 +1856,13 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     if(count>page_size)host.insertAdjacentHTML('beforeend','<div class="al-row">'+btn('previous','Previous','',offset?'':'disabled')+btn('next','Next','',offset+rows.length<count?'':'disabled')+'</div>');
     host.querySelectorAll('.al-long').forEach(el=>showChunk(Number(el.id.split('-').at(-1)),0));
   }
-  function render(){chooser();controls.scrollTop=0;graph();actions();results()}
+  function render(){
+    chooser();controls.scrollTop=0;graph();
+    for(const [key,source] of paused)if(![...tips,...bottles.map(visualPath)].some(p=>dependsOn(p,source)))paused.delete(key);
+    actions();results();refreshReview();
+  }
   function reset(entry=null){
-    closeReview();
+    closeReview();paused.clear();
     const recipe=entry?parse(entry.recipe):{bottles:[],origin:0};
     stage.classList.remove('al-pan-room');
     viewport.scrollTo(0,0);
@@ -1846,11 +1942,34 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     if(busy)return;
     message();
     const [cmd,arg]=a.split(':');
+    if(paused.size&&['save','add','test','test-reader','test-parser'].includes(cmd))throw Error('Restore paused inputs in Extract before running or saving.');
+    if(cmd==='station'){
+      const destination=Number(arg),source=path.slice();
+      chooseStage(destination);
+      if(destination===0){
+        group=source.length?groupFor(field(source[0])):'Block';
+        path=source;panel='continue';
+        if(!source.length||source.length===1&&owner.has(source[0])){path=[];panel='source'}
+        workspace.classList.add('al-editing');render();return
+      }
+      if(source.length&&!blocked(source)&&destination>0){
+        const candidates=stageModel();
+        if([...candidates.sources,...candidates.steps].some(p=>equal(p,source))){
+          workspace.classList.add('al-editing');
+          path=source;group=groupFor(field(path[0]));panel='continue';
+          if(destination===2){picked=bottles.findIndex(b=>equal(visualPath(b),source));panel='bottle'}
+          render();
+        }
+      }
+      return
+    }
+    if(cmd==='library'||cmd==='presets'){closeReview();updateStages()}
     function addFields(keys,collect){
       const sources=keys.map(key=>{
         if(!field(key))throw new Error('That ingredient is unavailable.');
         return panel==='opcodes'&&key===opcodeDraft.key?[whole[group],opcodeStep()]:[key];
       });
+      for(const source of sources)paused.delete(JSON.stringify(source));
       if(collect){
         const next=bottles.slice();
         for(const [index,source] of sources.entries()){
@@ -1877,6 +1996,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       }
       pipework();
     }
+    if(cmd==='input'){addFields([arg],false);return}
     if(cmd==='save-field'){
       picked=bottles.findIndex(b=>equal(visualPath(b),path));panel='save-field';render();id('name').select();return
     }
@@ -2220,7 +2340,9 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       return
     }
     if(cmd==='saved'){if(saved)await openResults(saved.id);return}
-    if(cmd==='node'){path=nodes[Number(arg)].slice();group=groupFor(field(path[0]));panel='continue';picked=-1}
+    if(reviewIndex<0&&apparatus&&cmd==='bottle'&&arg!==undefined&&!blocked(visualPath(bottles[Number(arg)])))chooseStage(2);
+    if(cmd==='node'&&blocked(nodes[Number(arg)])){chooseStage(0);return}
+    if(cmd==='node'){path=nodes[Number(arg)].slice();group=groupFor(field(path[0]));panel=reviewIndex===2?'bottle':'continue';picked=-1}
     if(cmd==='replace'){
       replacing=nodes[Number(arg)][0];group=groupFor(field(replacing));panel='replace';
     }
@@ -2319,6 +2441,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       }else connect(op+' by '+id('level').value);
       return
     }
+    if(cmd==='bottle'&&arg!==undefined&&blocked(visualPath(bottles[Number(arg)]))){chooseStage(0);return}
     if(cmd==='bottle'){
       picked=arg===undefined?-1:Number(arg);
       if(picked>=0)path=visualPath(bottles[picked]);
@@ -2332,7 +2455,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       const next=gatedPath(),b=collection(next,name);
       if(picked>=0)bottles[picked]=b;else bottles.push(b);
       path=next;alignRange(next);
-      picked=-1;panel='continue';change();message('Collected '+name+'. Continue from this vessel or select another to branch.');
+      picked=-1;panel=reviewIndex===2?'rest':'continue';if(reviewIndex===2)workspace.classList.remove('al-editing');change();message('Collected '+name+'. Continue from this vessel or select another to branch.');
     }
     render()
   }
@@ -2454,7 +2577,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       dirty=true;message();if(e.target===id('origin')){clearTest();results()}
       actions();showSaved();if(!exact())q('.al-live').hidden=true;
     }
-    if(e.target===id('from')||e.target===id('to')){closeReview();clearTest();results()}
+    if(e.target===id('from')||e.target===id('to')){clearTest();results();refreshReview()}
   });
   el.addEventListener('change',e=>{
     if(e.target.matches('.al-allocation select')){showAllocation();return}

@@ -520,27 +520,28 @@
 #al-order-example>div:last-child{color:var(--accent);border-top:1px solid var(--line);margin-top:4px;padding-top:4px}
 #workspace-alchemy-panel .al-outlet [data-al-action="edit-allocation"]::before{content:"⇄";font-size:14px}
 
-/* A single bench, with independent views of the same recipe. */
-.alchemy-lab .al-stages{display:flex;flex:none;align-items:center;justify-content:center;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--panel) 78%,transparent)}
-#workspace-alchemy-panel .al-stages button{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:0;border-radius:0;border-bottom:2px solid transparent;background:transparent;padding:7px 16px;font-size:13px;font-weight:550;min-height:37px;color:var(--text)}
-#workspace-alchemy-panel .al-stages button:is(:hover,:focus-visible){color:var(--sky);background:color-mix(in srgb,var(--sky) 8%,transparent)}
-#workspace-alchemy-panel .al-stages button[aria-expanded=true]{color:var(--accent);border-bottom-color:currentColor;background:color-mix(in srgb,var(--accent) 9%,transparent)}
-.al-stages svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round;color:var(--accent)}
-.al-stages span{font-size:12px;line-height:1.5;font-variant-numeric:tabular-nums;padding:0 6px;border:1px solid var(--line);border-radius:12px}
-@media(prefers-reduced-motion:no-preference){
-  .al-stages button:is(:hover,:focus-visible) svg{animation:al-stage-rise .35s ease-out}
-  @keyframes al-stage-rise{50%{transform:translateY(-2px) rotate(-9deg)}}
-}
-.alchemy-lab .al-review{position:absolute;z-index:8;left:50%;transform:translateX(-50%);top:43px;width:min(440px,calc(100% - 16px));max-height:calc(100% - 50px);overflow:auto;overscroll-behavior:contain;box-sizing:border-box;border-radius:10px;padding:12px 14px;border:1px solid var(--line);box-shadow:0 12px 38px #0005;background:var(--panel);color:var(--text);font-size:13px}
-.al-review .al-review-head{display:flex;align-items:center;justify-content:space-between}
+
+/* Each instrument has its own tools alongside the projected recipe. */
+.alchemy-lab .al-stages{flex:none;min-width:0}
+.alchemy-lab .al-stages:not(.al-apparatus){display:flex;align-items:center;justify-content:center;flex-wrap:wrap}
+.alchemy-lab .al-review{position:relative;flex:0 0 clamp(232px,26%,330px);min-width:0;overflow:auto;overscroll-behavior:contain;box-sizing:border-box;padding:12px;border-right:1px solid var(--line);background:var(--panel);color:var(--text);font-size:13px}
+.alchemy-lab .al-empty-area{display:grid;justify-items:center;gap:12px;padding:12px;color:var(--muted)}
+.alchemy-lab .al-review-head{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+#workspace-alchemy-panel .al-review-head button{padding:3px 6px;border:none;color:var(--sky);font-size:12px;background:none}
 .al-review p{margin:4px 0 10px;color:var(--muted)}
 .al-review h3{font-size:12px;margin:13px 0 5px;color:var(--accent)}
 #workspace-alchemy-panel .al-review-item{display:block;white-space:normal;overflow-wrap:anywhere;width:100%;text-align:left;margin:6px 0;padding:8px 10px}
 .al-review-item small{display:block;margin-top:3px;line-height:1.4;color:var(--muted);font-size:12px}
 .al-review-item [data-coverage=complete]{color:var(--sky)}
-.al-review-item [data-coverage=partial]{color:var(--accent)}
-@container (max-width:510px){
-  #workspace-alchemy-panel .al-stages button{flex:1;gap:4px;padding-inline:2px;font-size:12px}
-  .al-stages svg{width:15px;height:15px}
+.al-review-item [data-coverage=partial],.al-pause-note{color:var(--accent)}
+.al-source-line{display:flex;align-items:center;gap:8px}
+#workspace-alchemy-panel .al-source-line input{flex:none;width:18px;height:18px;accent-color:var(--accent);cursor:pointer}
+.al-review .al-pause-note{border-left:2px solid var(--accent);padding:6px 10px;margin-bottom:12px;overflow-wrap:anywhere}
+.alchemy-lab .al-focused .al-route{color:var(--accent)}
+@container (max-width:700px){
+  .alchemy-lab .al-focused{flex-direction:column}
+  .alchemy-lab .al-focused .al-review{flex:0 0 42%;width:100%;border:0;border-bottom:1px solid var(--line);padding:8px 12px}
+  .alchemy-lab .al-focused.al-editing .al-review{flex-basis:24%}
+  .alchemy-lab .al-review-head{margin-bottom:2px}
+  .alchemy-lab .al-review p{margin:2px 0 6px}
 }
-@container (max-width:315px){.al-stages svg{display:none}}

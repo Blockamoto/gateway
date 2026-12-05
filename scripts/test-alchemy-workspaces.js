@@ -1,0 +1,90 @@
+'use strict';
+// Real editor controls with a revisioned in-memory source and no network.
+const assert=require('node:assert/strict');
+const {withEditor}=require('./test-alchemy-stages');
+
+async function verify({page,stage,act,click,review,code,tab}){
+  const checkbox=name=>review.getByRole('checkbox',{name:'Use '+name,exact:true});
+  const fit=async()=>{
+    for(const node of [review,page.locator('.al-stages')]){
+      const {left,right,overflow}=await node.evaluate(e=>{
+        const box=e.getBoundingClientRect();
+        return {left:box.left,right:box.right-innerWidth,overflow:e.scrollWidth-e.clientWidth};
+      });
+      assert(left>=-1&&right<=1&&overflow<=2,'Stage and navigation must fit the screen');
+    }
+  };
+
+  // A bare block is a starting point for extraction. Process must not
+  // offer a hidden shortcut to calculations on unselected ingredients.
+  await stage(1);
+  assert.equal(await review.locator('button.al-review-item').filter({hasText:/^Blocks\b/}).count(),0);
+  for(const op of ['calculate','filter','check','measure','hash','track','encode','decode']){
+    assert.equal(await act(op).isVisible(),false,'Unexpected operation on Blocks: '+op);
+  }
+  await fit();
+
+  const original=await page.evaluate(async()=>{await editor.open({recipeId:'split'});return window.saved.recipe});
+  assert.equal(await code(),original);
+  await stage(0);
+  await fit();
+  assert(await checkbox('Amount').isChecked());
+  assert(await checkbox('Nonce').isChecked());
+  await checkbox('Amount').uncheck();
+  assert(!await checkbox('Amount').isChecked());
+  assert(await checkbox('Nonce').isChecked());
+  assert(await act('test').isDisabled());
+  assert(await act('add').isDisabled());
+  await page.locator('#al-title').fill('Renamed after restore');
+  assert(await act('save').isDisabled());
+  await stage(1);
+  assert.match(await review.innerText(),/missing|paused|restore|disabled/i);
+  assert.equal(await review.locator('button.al-review-item').filter({hasText:/Amount/}).count(),0);
+  assert(await review.locator('button.al-review-item').filter({hasText:'Nonce'}).isEnabled());
+  await fit();
+  await stage(2);
+  const collected=await review.innerText();
+  for(const name of ['amounts','large_by_tx','small_by_block','nonce'])assert(collected.includes(name),name);
+  assert.match(collected,/missing|paused|restore|disabled/i);
+  for(const name of ['amounts','large_by_tx','small_by_block']){
+    assert(await review.locator('button.al-review-item').filter({hasText:name}).isDisabled());
+  }
+  assert(await review.locator('button.al-review-item').filter({hasText:/^nonce/}).isEnabled());
+  await fit();
+
+  // Keep the workspace open when editing the toolbar or dismissing a bubble.
+  await page.locator('#al-from').click();
+  assert(await review.isVisible());
+  await page.keyboard.press('Escape');
+  assert.equal(await tab(-1).getAttribute('aria-pressed'),'true');
+  await stage(0);
+  assert(!await checkbox('Amount').isChecked());
+  await checkbox('Amount').check();
+  assert(await checkbox('Nonce').isChecked());
+  assert(await act('test').isEnabled());
+  assert(await act('save').isEnabled());
+  assert(await act('add').isEnabled());
+  assert.equal(await code(),original);
+  assert.deepEqual(await page.evaluate(()=>window.calls),[]);
+  await click('test');await page.locator('.al-drawer').waitFor();await click('collapse');
+  await click('save');
+  const [test,save]=await page.evaluate(()=>window.calls);
+  assert.equal(test.kind,'test');assert.equal(test.recipe,original);
+  assert.equal(save.kind,'save');assert.equal(save.recipe,original);
+  assert.equal(save.id,'split');assert.equal(save.revision,'original');
+  assert.equal(save.title,'Renamed after restore');
+  assert.match(await tab(2).innerText(),/4/);
+  await stage(0);await checkbox('Nonce').uncheck();
+  await click('new');
+  await stage(0);
+  assert.equal(await review.getByRole('checkbox').count(),0);
+  await page.evaluate(()=>editor.open({recipeId:'split'}));
+  await stage(0);
+  assert(await checkbox('Nonce').isChecked());
+  assert.equal(await code(),original);
+}
+
+(async()=>{
+  for(const width of [1230,390])await withEditor(verify,{width,height:820});
+  console.log('PASS persistent stage navigation, missing sources, revision-safe restore and narrow-screen containment');
+})().catch(error=>{console.error(error);process.exitCode=1});

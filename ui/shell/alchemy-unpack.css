@@ -51,14 +51,29 @@ button:is(:hover,:focus-visible) .al-unpack-vessel .al-unpack-foam { animation-p
 }
 .ab-item.ab-terminal .al-unpack-fluid {
   opacity: 1;
-  transform: translateY(-3px);
   filter: saturate(1.32) brightness(1.12);
 }
 .ab-item.ab-terminal .al-unpack-mark { display: inline; }
 .ab-item.ab-parent .al-unpack-vessel { filter: saturate(.5) brightness(.87); }
 .ab-item.ab-parent .al-unpack-vessel .al-unpack-fluid {
-  opacity: calc(.58 + .24 * var(--ab-share, 0));
-  transform: translateY(calc(12px - 8px * var(--ab-share, 0)));
+  opacity: .8;
+  transform: translateY(calc(76px * (1 - var(--ab-fill, 1))));
+}
+/* The chamber spans y=10..84. Clear the crest as well as the waterline. */
+.ab-item.ab-parent.ab-drained .al-unpack-vessel .al-unpack-fluid {
+  opacity: 0;
+}
+@media (prefers-reduced-motion:no-preference) {
+  .ab-item.ab-level-change .al-unpack-fluid {
+    animation: al-change-level .34s ease-out;
+  }
+  @keyframes al-change-level {
+    from {
+      transform: translateY(calc(76px * (1 - var(--ab-before))));
+      opacity: min(1, calc(12 * var(--ab-before)));
+    }
+    85% { opacity: .8; }
+  }
 }
 .ab-item.ab-parent .al-unpack-foam { animation-play-state: paused; }
 @media (prefers-reduced-motion:no-preference) {

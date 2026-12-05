@@ -3,6 +3,34 @@
 const assert=require('node:assert/strict');
 const {withEditor}=require('./test-alchemy-stages');
 
+async function verifyVesselLevel({page,stage,act,click,review}){
+  const tx=act('browse:Transaction');
+  const check=async remaining=>{
+    const {level,opacity}=await tx.evaluate(async button=>{
+      const liquid=button.querySelector('.al-unpack-fluid');
+      await Promise.all(liquid.getAnimations().filter(a=>a.effect.getTiming().iterations!==Infinity).map(a=>a.finished));
+      return {level:button.closest('.ab-item').style.getPropertyValue('--ab-fill'),opacity:Number(getComputedStyle(liquid).opacity)};
+    });
+    assert(level.length>0,'Transaction vessel must declare its remaining fill');
+    assert(Math.abs(Number(level)-remaining)<1e-6,'Expected '+remaining+' liquid remaining, saw '+level);
+    if(remaining===0)assert.equal(opacity,0,'All extracted fields must leave the vessel visibly empty');
+    else assert(opacity>0,'Remaining liquid must be visible');
+  };
+  await stage(0);await tx.click();await check(1);
+  await tx.click();await check(1); // Merely revealing choices does not drain anything.
+  const choices=await page.locator('.ab-choice .ab-glass').evaluateAll(nodes=>nodes.map(e=>e.dataset.alAction));
+  assert(choices.includes('browse:Input')&&choices.includes('browse:Output')&&choices.includes('take:tx_version'));
+  for(const [i,key] of choices.entries()){
+    if(!await act(key).isVisible())await tx.click();
+    await click(key);await check((choices.length-i-1)/choices.length);
+  }
+  const remove=review.getByRole('button',{name:/^Remove .* from Extract$/});
+  for(let i=1;i<=choices.length;i++){
+    await remove.first().click();await check(i/choices.length);
+  }
+  assert(await review.getByRole('checkbox',{name:'Use Transactions',exact:true}).isChecked());
+}
+
 async function verify({page,stage,act,click,review,code,tab,collect,open}){
   const checkbox=name=>review.getByRole('checkbox',{name:'Use '+name,exact:true});
   const remove=name=>review.getByRole('button',{name:'Remove '+name+' from Extract',exact:true}).click();
@@ -243,6 +271,7 @@ async function verify({page,stage,act,click,review,code,tab,collect,open}){
 }
 
 (async()=>{
+  await withEditor(verifyVesselLevel);
   // A narrower selection cannot quietly invalidate an existing collection.
   await withEditor(async({page,stage,click,collect,code,review})=>{
     await stage(0);await click('browse:Transaction');await stage(2);
@@ -258,5 +287,5 @@ async function verify({page,stage,act,click,review,code,tab,collect,open}){
     assert.equal(await review.getByRole('checkbox',{name:'Use Transactions',exact:true}).count(),0);
   });
   for(const width of [1230,390])await withEditor(verify,{width,height:820});
-  console.log('PASS ajar lid, drag vs click, branch roles, last-child restoration, two-click unpacking, hierarchical search, vial naming, editing, missing sources, revision-safe restore and narrow-screen containment');
+  console.log('PASS vessel drain and refill, ajar lid, drag vs click, branch roles, last-child restoration, two-click unpacking, hierarchical search, vial naming, editing, missing sources, revision-safe restore and narrow-screen containment');
 })().catch(error=>{console.error(error);process.exitCode=1});

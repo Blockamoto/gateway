@@ -1227,6 +1227,12 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       return n.parent||!!n.path;
     }
     mark(root);
+    // The bench replaces its SVGs on each edit. Match by field, since adding
+    // a sibling changes the positional port numbers.
+    const previousFill=new Map(),levels=new Map();
+    for(const glass of stage.querySelectorAll('.ab-parent > .ab-glass, .ab-terminal > .ab-glass')){
+      previousFill.set(glass.dataset.alAction,glass.parentElement.style.getPropertyValue('--ab-fill'));
+    }
     let id=0;
     function draw(n,parent='',side=false){
       const key=++id,g=n.g,p=n.path,f=n.f||field(whole[g]),block=g==='Block',active=!!p&&!blocked(p);
@@ -1235,6 +1241,10 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       const detail=n.step&&!n.derived?describe(n.step):'';
       const kind=g?.includes('script')?'Script':g|| (f?.id==='transaction_count'?'count':'field');
       const action=g?'browse:'+g:n.step?'flow:'+idx:'take:'+f.id;
+      const fill=n.parent?1-n.share:1;
+      const before=previousFill.get(action);
+      const moving=!side&&!block&&(n.parent||n.terminal)&&before!=null&&Number(before)!==fill;
+      levels.set(String(key),{share:n.share??1,fill,before:moving?before:null});
       const guide=block&&!scope&&!opened&&!model.sources.length;
       const picture=block?art.box(opened,opened&&!lastLid):side?'<canvas data-kind="'+esc(n.derived?fieldCategory(field(p[0])):words(n.step)[0])+'" aria-hidden="true"></canvas>':art.vessel(kind,n.terminal||n.parent);
       const large=block||g&&g!=='Raw'||n.f?.id==='transaction_count';
@@ -1249,7 +1259,8 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
         '<span class="ab-art">'+picture+'</span><span class="ab-name">'+(overview&&n.choice&&!p&&!n.parent?'<small>Extract</small>':'')+name+(g&&!block&&active&&scope!==g&&!n.children.length?'<i class="ab-unfold" aria-hidden="true">⌄</i>':'')+'</span>'+
         (detail?'<span class="ab-detail">'+esc(detail)+'</span>':'')+'</button>';
       const item='<div class="ab-item'+(large?' ab-large':'')+(block?' ab-box':'')+(n.terminal?' ab-active ab-terminal':n.parent?' ab-parent':'')+(p&&!active?' ab-muted':'')+(n.choice&&!p&&!n.parent?' ab-choice':'')+(focusGlass===action?' ab-arrive':'')+
-        '" style="--ab-share:'+(n.share??1)+'" data-port="'+key+'" data-feed="'+parent+'" data-axis="'+(side?'across':'down')+'">'+interactive+
+        (moving?' ab-level-change':'')+(fill===0?' ab-drained':'')+
+        '" data-port="'+key+'" data-feed="'+parent+'" data-axis="'+(side?'across':'down')+'">'+interactive+
         (n.terminal?btn('drop-source:'+idx,'×','ab-drop','aria-label="Remove '+name+' from the bench"'):'')+
         (options.length?'<div class="ab-options">'+options.join('')+'</div>':'')+
         (guide?'<div class="ab-guide">Open the block to explore its fields</div>':'')+'</div>';
@@ -1259,6 +1270,14 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
         (n.children.length?'<div class="ab-down">'+n.children.map(ch=>draw(ch,key)).join('')+'</div>':'')+'</div>';
     }
     stage.innerHTML='<div class="ab-layout'+(overview&&!scope&&model.sources.length?' ab-summary':'')+'">'+draw(root)+'</div><svg class="al-pipework" aria-hidden="true"></svg>';
+    // Embedded pages disallow inline style attributes. Set the custom
+    // properties on the live elements before layout and animation start.
+    for(const item of stage.querySelectorAll('.ab-item[data-port]')){
+      const level=levels.get(item.dataset.port);
+      item.style.setProperty('--ab-share',level.share);
+      item.style.setProperty('--ab-fill',level.fill);
+      if(level.before!=null)item.style.setProperty('--ab-before',level.before);
+    }
     lastLid=opened;
     stage.querySelectorAll('.ab-art canvas').forEach(c=>glass(c,c.dataset.kind,true,false));
     sizeBench();
@@ -1302,9 +1321,13 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       }
       const path=k=>'<path class="al-tube-'+k+'" d="'+d+'" pathLength="100"/>';
       const share=Number(source.style.getPropertyValue('--ab-share'))||1;
-      lines.push('<g style="--ab-stream:'+share+'" class="al-tube'+(e.classList.contains('ab-choice')?' ab-idle':'')+'">'+['rim','glass','liquid','glint'].map(path).join('')+'<g class="al-stream">'+path('drop')+'</g></g>');
+      lines.push('<g data-stream="'+share+'" class="al-tube'+(e.classList.contains('ab-choice')?' ab-idle':'')+'">'+['rim','glass','liquid','glint'].map(path).join('')+'<g class="al-stream">'+path('drop')+'</g></g>');
     }
-    const markup=lines.join('');if(layer._routeMarkup!==markup){layer.innerHTML=markup;layer._routeMarkup=markup}
+    const markup=lines.join('');
+    if(layer._routeMarkup!==markup){
+      layer.innerHTML=markup;layer._routeMarkup=markup;
+      for(const tube of layer.querySelectorAll('[data-stream]'))tube.style.setProperty('--ab-stream',tube.dataset.stream);
+    }
   }
 
   function searchBench(){

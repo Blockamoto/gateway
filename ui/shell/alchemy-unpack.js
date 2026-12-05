@@ -109,10 +109,10 @@
       <linearGradient id="au-liquid" x2="0" y2="1">
         <stop stop-color="${top}"/><stop offset=".73" stop-color="${base}"/><stop offset="1" stop-color="#0b363e"/>
       </linearGradient>`;
-    const height = kind === 'Input' ? 33 : kind === 'count' ? 58 : 49;
+    const height = active ? 11 : kind === 'Input' ? 33 : kind === 'count' ? 58 : 49;
     const body = `
       <path d="M40 0V94H48V0" fill="url(#au-glass)" stroke="#92b5be"/>
-      <path d="M44 0V94" stroke="${top}" stroke-width="2"/>
+      <path d="M44 0V10M44 84V94" stroke="${top}" stroke-width="2"/>
       <path d="${shape}" fill="url(#au-glass)"/>
       <g clip-path="url(#au-boundary)">
         <g class="al-unpack-fluid">

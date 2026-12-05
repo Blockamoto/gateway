@@ -143,8 +143,36 @@
   25%, 70% { opacity: .9; }
   100% { transform: translateY(-12px); opacity: 0; }
 }
-/* The artwork floats below persistent click targets. It cannot steal a
-   click, resize the recipe or move a connector as it unfolds. */
+/* A full-size hit area opens immediately, ahead of the artwork animation.
+   The side margins stay inside the navigation while each column passes
+   clicks to the same button as its label, including the caption below it. */
+.al-apparatus-nav::after,
+.al-apparatus-stage::after {
+  content: "";
+  position: absolute;
+  inset: 100% 0 auto;
+  height: calc(var(--art) + var(--caption));
+  pointer-events: var(--rig-hit, none);
+}
+.al-apparatus-nav::after { z-index: 0; }
+.al-apparatus-nav > * { z-index: 1; }
+.al-apparatus-stage::after { z-index: 1; }
+.al-apparatus-mini {
+  flex: none;
+  height: 23px;
+  color: var(--al-rig-brass);
+  opacity: calc(1 - var(--opacity));
+  transition: opacity var(--duration) ease-out, width var(--duration) ease, margin var(--duration) ease;
+  width: calc(23px * (1 - var(--opacity)));
+  margin-inline-end: calc(-6px * var(--opacity));
+}
+@container(max-width: 510px) {
+  .al-apparatus-mini { width: calc(17px * (1 - var(--opacity))); height: 18px; margin-inline-end: calc(-3px * var(--opacity)); }
+}
+@container(max-width: 365px) {
+  .al-apparatus .al-apparatus-label {font-size:12px;gap:2px}
+  .al-apparatus-mini {width:calc(14px * (1 - var(--opacity)))}
+}
 .al-apparatus-nav::before {
   content: "";
   position: absolute;
@@ -160,13 +188,14 @@
   transition: height var(--duration) ease-out, opacity var(--duration), visibility var(--duration);
 }
 .al-apparatus:not([inert]):is(.is-peeking,:has(:focus-visible)) .al-apparatus-nav {
+  --rig-hit: auto;
   --reveal: var(--art);
   --opacity: 1;
 }
 .al-apparatus:not([inert]):is(.is-peeking,:has(:focus-visible)) .al-apparatus-stage small { visibility: visible; }
 .al-apparatus:not([inert]):is(.is-peeking,:has(:focus-visible)) .al-apparatus-nav::before { visibility: visible; }
 @media (any-hover:hover) {
-  .al-apparatus:not([inert]):hover .al-apparatus-nav { --reveal: var(--art); --opacity: 1; }
+  .al-apparatus:not([inert]):hover .al-apparatus-nav { --rig-hit:auto; --reveal: var(--art); --opacity: 1; }
   .al-apparatus:not([inert]):hover .al-apparatus-nav::before,
   .al-apparatus:not([inert]):hover .al-apparatus-stage small { visibility: visible; }
 }
@@ -180,7 +209,7 @@
   .al-apparatus-nav { grid-template-columns: 60px minmax(0,1fr); padding: 0 3px; }
   :is(#workspace-alchemy-panel, .al-apparatus) .al-apparatus-nav button.al-apparatus-all { font-size: 10px; }
   .al-apparatus .al-apparatus-stage small { display: none; }
-  .al-apparatus .al-apparatus-label, .al-apparatus.is-focused .al-apparatus-label { font-size: 14px; gap: 3px; }
+  .al-apparatus .al-apparatus-label { font-size: clamp(12px, 3.6cqw, 14px); gap: 3px; }
   .al-apparatus .al-apparatus-count { padding: 0 3px; font-size: 10px; }
   .al-apparatus-nav { --art: calc(25cqw - 16.5px); --caption: 6px; }
 }

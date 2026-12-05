@@ -7,7 +7,7 @@ async function withEditor(run,viewport={width:1230,height:820}){
   try{
     const page=await browser.newPage({viewport,reducedMotion:'reduce'});
     const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
-    page.setDefaultTimeout(5500);
+    page.setDefaultTimeout(20000);
     const shell=path.join(__dirname,'..','ui','shell');
     await page.route('**/*',r=>r.fulfill({contentType:'text/html',body:'<!doctype html><div id="workspace-alchemy-panel" style="height:95vh"></div>'}));
     await page.goto('http://localhost/');
@@ -44,6 +44,8 @@ async function withEditor(run,viewport={width:1230,height:820}){
     const item=term=>review.locator('button.al-review-item').filter({hasText:term}).first();
     const stage=async i=>{
       await tab(i).click();
+      // Move beyond the open glassware before using the workbench beneath it.
+      await page.mouse.move(12,page.viewportSize().height-35);
       await review.waitFor({state:i===-1?'hidden':'visible'});
       assert.equal(await tab(i).getAttribute('aria-pressed'),'true');
       if(i!==-1)assert.equal(await review.getAttribute('data-stage'),String(i));

@@ -83,3 +83,23 @@
 .ab-summary .ab-item[data-axis=across]{width:136px}
 .ab-summary .ab-row{gap:42px}
 .ab-summary .ab-item[data-axis=across] .ab-art{width:95px;height:95px}
+
+/* The viewport owns gestures. Panel contents and result tables retain
+   native scrolling and the scale controls remain outside the zoomed tree. */
+.alchemy-lab .al-viewbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:3px 6px;min-width:0;flex:none}
+.alchemy-lab .al-viewbar .al-route{flex:1 1 auto;min-width:0;border-bottom:0}
+.alchemy-lab .al-zoom{margin:3px 9px 3px auto;display:flex;align-items:center;flex:none;gap:2px}
+#workspace-alchemy-panel .al-zoom button{padding:2px 6px;min-width:29px;min-height:29px;font-size:13px;font-variant-numeric:tabular-nums;color:var(--text);background:var(--panel);border:1px solid var(--line)}
+#workspace-alchemy-panel .al-zoom button[data-al-action="zoom-reset"]{min-width:50px;color:var(--accent)}
+#workspace-alchemy-panel .al-zoom button:is(:hover,:focus-visible){border-color:var(--sky);color:var(--sky)}
+.alchemy-lab .al-scroll{scrollbar-width:none;overscroll-behavior:contain;justify-content:safe center}
+.alchemy-lab .al-scroll::-webkit-scrollbar{display:none}
+.alchemy-lab .al-scroll .al-tree{min-width:0}
+.alchemy-lab .al-scroll .al-tree.al-pan-room{margin:calc(105cqh / var(--al-scale,1)) calc(105cqw / var(--al-scale,1))}
+.alchemy-lab .al-scroll .al-tree.al-station-flat{width:var(--al-rack-width,100%);max-width:none;min-height:0}
+.alchemy-lab .al-scroll:has(.al-station-flat){cursor:grab;align-items:safe center}
+@container (max-width:700px){
+ .alchemy-lab .al-viewbar .al-route{padding-block:2px}
+ .alchemy-lab .al-zoom{margin-block:1px}
+ #workspace-alchemy-panel .al-zoom button{min-height:32px}
+}

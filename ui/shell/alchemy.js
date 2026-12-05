@@ -383,7 +383,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     '<div class="al-row al-scope"><label>From <input type="number" min="0" id="al-from" value="'+start+'"></label><label>To <input type="number" min="0" id="al-to" value="'+start+'"></label>'+
     btn('test','Run test','primary','title="Test up to 32 consecutive blocks. Missing blocks are fetched temporarily."')+'</div></div>'+
     '<div id="al-history" hidden></div>'+
-    '<div id="al-alert" role="status" hidden></div><div class="al-workspace"><div class="al-scene"><canvas class="al-sky" aria-hidden="true"></canvas><div class="al-route"></div><div class="al-scroll"><div class="al-tree"></div></div></div>'+
+    '<div id="al-alert" role="status" hidden></div><div class="al-workspace"><div class="al-scene"><canvas class="al-sky" aria-hidden="true"></canvas><div class="al-viewbar"><div class="al-route"></div></div><div class="al-scroll"><div class="al-tree"></div></div></div>'+
     '<div class="al-controls"></div>'+
     '<section class="al-drawer" id="al-drawer" aria-label="Alchemy results" hidden><div class="al-tools"><div class="al-summary" role="status"></div>'+
     btn('collapse','Collapse ↓','','aria-label="Collapse results"')+'</div><div class="al-result"></div></section></div>'+
@@ -467,20 +467,24 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
   const stage=q('.al-tree'),controls=q('.al-controls'),alert=id('alert');
   // Trace the actual glass ports after layout. The overlay never takes a
   // pointer event or participates in sizing the recipe, including while panning.
+  function pipeRect(node){
+    const rect=node.getBoundingClientRect(),z=zoomLevel();
+    return z===1?rect:new DOMRect(rect.left/z,rect.top/z,rect.width/z,rect.height/z);
+  }
   function pipework(){
-    const bounds=stage.getBoundingClientRect();
+    const bounds=pipeRect(stage);
     if(!bounds.width||!bounds.height)return;
     if(stage.classList.contains('ab-bench'))return benchPipes(bounds);
     const routes=[],streams=[],joints=[];
     function port(branch,out){
       const owner=branch.firstElementChild;
       const art=owner.querySelector('.al-vessel > :is(canvas,.al-glass,.al-glyph)');
-      const box=(art||owner).getBoundingClientRect();
+      const box=pipeRect((art||owner));
       const x=box.left-bounds.left,y=box.top-bounds.top,w=box.width,h=box.height;
       // Menus have no neck. End the spur at the edge of their panel.
       if(!art)return [x,y+h/2,null];
       const side=out?1:-1;
-      const rail=Math.max(4,art.parentElement.getBoundingClientRect().top-bounds.top-4);
+      const rail=Math.max(4,pipeRect(art.parentElement).top-bounds.top-4);
       if(art.matches('.al-glass')){
         const scale=Math.min(w/56,h/66);
         return [x+w/2+side*4*scale,y+h/2-20*scale,rail];
@@ -496,7 +500,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       const fork=branch.querySelector(':scope > .al-fork');
       if(!fork)return;
       const [x,y,level]=port(branch,true);
-      const turn=fork.firstElementChild.getBoundingClientRect().left-bounds.left;
+      const turn=pipeRect(fork.firstElementChild).left-bounds.left;
       const up=Math.max(0,Math.min(10,y-level,turn-x));
       const start='M'+x+' '+y+' V'+(level+up)+' Q'+x+' '+level+' '+(x+up)+' '+level;
       for(const child of fork.children){
@@ -1036,30 +1040,96 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
   let fieldSearch='',shelfPaths=[];
   // The overview and extractor are two projections of the same ingredient tree.
   // Opening the box exposes choices. Only an actual field changes the lid.
-  let unpackAt='',lastLid=false,focusGlass='',flowPaths=[],fitOverview=true;
+  let unpackAt='',lastLid=false,focusGlass='',flowPaths=[];
+  // Keep a separate view scale per workspace. This changes only geometry,
+  // never the active path, open controls or saved recipe.
+  const zoomModes=new Map();
+  const minZoom=.25,maxZoom=3;
+  const zoomHelp='Scroll to pan · Shift + scroll sideways · Ctrl or ⌘ + scroll or pinch to zoom';
+  const zoomBar=doc.createElement('div');
+  zoomBar.className='al-zoom';
+  zoomBar.setAttribute('role','group');
+  zoomBar.setAttribute('aria-label','Bench zoom');
+  zoomBar.title=zoomHelp;
+  zoomBar.innerHTML=btn('zoom-out','−','','aria-label="Zoom out"')+
+    btn('zoom-reset','100%','','aria-label="Reset zoom to actual size" title="Actual size · '+zoomHelp+'"')+
+    btn('zoom-in','+','','aria-label="Zoom in"')+
+    btn('zoom-fit','Fit','','aria-label="Fit bench" title="Fit the recipe to the bench"');
+  q('.al-viewbar').append(zoomBar);
+  const zoomLevel=()=>Number(stage.dataset.zoom)||1;
+  const clampZoom=value=>Math.min(maxZoom,Math.max(minZoom,value));
+  function displayZoom(value){
+    const z=clampZoom(value);
+    stage.dataset.zoom=String(z);
+    stage.style.zoom=String(z);
+    stage.style.setProperty('--al-scale',String(z));
+    action('zoom-reset').textContent=Math.round(z*100)+'%';
+    action('zoom-in').disabled=z>=maxZoom;
+    action('zoom-out').disabled=z<=minZoom;
+  }
   function sizeBench(){
-    const layout=stage.querySelector('.ab-layout');
-    if(!layout||!stage.classList.contains('ab-bench'))return;
-    // Align each junction over the inputs it feeds, excluding the width
-    // of any processing equipment extending off to the right.
-    layout.style.zoom='1';
-    layout.style.removeProperty('--ab-label');
-    for(const joint of [...layout.querySelectorAll('.ab-assembly')].reverse()){
-      const down=joint.querySelector(':scope > .ab-down');
-      const row=joint.firstElementChild;
-      if(!down||row.children.length!==1)continue;
-      const mids=[...down.children].map(child=>{
-        const r=child.querySelector('.ab-art').getBoundingClientRect();
-        return r.left+r.width/2;
-      });
-      const r=joint.getBoundingClientRect();
-      row.style.transform='translateX('+((mids[0]+mids.at(-1)-r.width)/2-r.left)+'px)';
+    if(!viewport.clientWidth||!viewport.clientHeight)return;
+    const layout=stage.firstElementChild;
+    const searching=!!layout?.classList.contains('al-catalog');
+    zoomBar.hidden=searching||panel==='library';
+    stage.style.setProperty('--al-rack-width',viewport.clientWidth+'px');
+    const mode=zoomModes.get(reviewIndex);
+    const auto=mode===undefined&&reviewIndex<0&&!unpackAt&&layout?.classList.contains('ab-summary');
+    const fit=auto||mode==='fit';
+    if(layout?.classList.contains('ab-layout')){
+      // Align each junction over the inputs it feeds. DOM rects are already
+      // magnified, while translateX and SVG paths are in local coordinates.
+      layout.style.removeProperty('--ab-label');
+      for(const joint of [...layout.querySelectorAll('.ab-assembly')].reverse()){
+        const down=joint.querySelector(':scope > .ab-down');
+        const row=joint.firstElementChild;
+        if(!down||row.children.length!==1)continue;
+        const mids=[...down.children].map(child=>{
+          const r=child.querySelector('.ab-art').getBoundingClientRect();
+          return r.left+r.width/2;
+        });
+        const r=joint.getBoundingClientRect();
+        row.style.transform='translateX('+(((mids[0]+mids.at(-1)-r.width)/2-r.left)/zoomLevel())+'px)';
+      }
     }
-    const fit=reviewIndex<0&&!unpackAt&&fitOverview&&layout.classList.contains('ab-summary');
-    const ratio=fit?Math.min(1,Math.max(.48,Math.min((viewport.clientWidth-32)/layout.offsetWidth,(viewport.clientHeight-20)/layout.offsetHeight))):1;
-    layout.style.setProperty('--ab-label',Math.min(21,15/ratio)+'px');
-    layout.style.zoom=String(fit?Math.max(.48,Math.min(ratio,(viewport.clientHeight-20)/layout.offsetHeight,(viewport.clientWidth-32)/layout.offsetWidth)):1);
+    const ratio=()=>Math.max(auto ? .48 : minZoom,Math.min(1,
+      (viewport.clientWidth-32)/Math.max(1,layout.offsetWidth),
+      (viewport.clientHeight-20)/Math.max(1,layout.offsetHeight)));
+    let value=Number(mode)||1;
+    if(fit&&layout&&!searching){
+      value=ratio();
+      if(layout.classList.contains('ab-summary')){
+        layout.style.setProperty('--ab-label',Math.min(21,15/value)+'px');
+        value=Math.min(value,ratio());
+      }
+    }
+    displayZoom(searching?1:value);
     pipework();
+  }
+  function changeView(scale,x,y,dx=0,dy=0){
+    const before=stage.getBoundingClientRect(),from=zoomLevel();
+    const next=clampZoom(scale);
+    stage.classList.add('al-pan-room');
+    if(next!==from){
+      zoomModes.set(reviewIndex,next);
+      displayZoom(next);
+      pipework();
+    }
+    // Preserve the exact content point under the cursor or pinch midpoint.
+    const after=stage.getBoundingClientRect(),factor=next/from;
+    viewport.scrollBy(after.left-x+(x-before.left)*factor-dx,
+                      after.top-y+(y-before.top)*factor-dy);
+  }
+  function zoomCommand(command){
+    if(command==='zoom-reset'||command==='zoom-fit'){
+      zoomModes.set(reviewIndex,command==='zoom-fit'?'fit':1);
+      stage.classList.remove('al-pan-room');
+      sizeBench();
+      viewport.scrollTo((viewport.scrollWidth-viewport.clientWidth)/2,(viewport.scrollHeight-viewport.clientHeight)/2);
+      return;
+    }
+    const r=viewport.getBoundingClientRect();
+    changeView(zoomLevel()*(command==='zoom-in'?1.2:1/1.2),r.left+r.width/2,r.top+r.height/2);
   }
   const benchObserver=new ResizeObserver(sizeBench);
   function benchView(){
@@ -1070,7 +1140,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     const toolbar=q('.al-route');
     toolbar.innerHTML='<div class="ab-tools"><input id="al-field-search" type="search" autocomplete="off" aria-label="Search Bitcoin fields" placeholder="Find a field…" value="'+esc(fieldSearch)+'">'+
       btn('slice','Byte range')+btn('take:raw_block','Raw block','','aria-pressed="'+model.sources.some(p=>p[0]==='raw_block'&&p.length===1&&!blocked(p))+'" title="Select original Bitcoin bytes as a temporary input"')+
-      (scope?btn('fold','Fold choices'):overview&&model.sources.length?btn('zoom-bench',fitOverview?'Actual size':'Fit bench'):'')+'</div><small>'+(opened?'Fields':'Whole block')+' · '+bottles.length+' collected</small>';
+      (scope?btn('fold','Fold choices'):'')+'</div><small>'+(opened?'Fields':'Whole block')+' · '+bottles.length+' collected</small>';
     if(fieldSearch.trim()){searchBench();return}
     tips=unfinishedPaths();
     flowPaths=[];
@@ -1167,7 +1237,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     for(const e of stage.querySelectorAll('[data-port]'))ports.set(e.dataset.port,e);
     for(const e of stage.querySelectorAll('[data-feed]')){
       const source=ports.get(e.dataset.feed);if(!source)continue;
-      const a=source.querySelector('.ab-art').getBoundingClientRect(),b=e.querySelector('.ab-art').getBoundingClientRect();
+      const a=pipeRect(source.querySelector('.ab-art')),b=pipeRect(e.querySelector('.ab-art'));
       const x=a.left+a.width/2-bounds.left,y=a.bottom-bounds.top-2,X=b.left+b.width/2-bounds.left,Y=b.top-bounds.top+2;
       let d;
       if(e.dataset.axis==='across'){
@@ -1176,13 +1246,13 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
         const u=a.top-bounds.top+(source.dataset.axis==='across'?a.height*rim(source):2);
         const v=b.top-bounds.top+b.height*rim(e);
         const start=a.top-bounds.top-13*scale,end=b.top-bounds.top-13*scale;
-        const turn=source.getBoundingClientRect().right-bounds.left+15*scale;
+        const turn=pipeRect(source).right-bounds.left+15*scale;
         d='M'+(x+3*scale)+' '+u+' V'+(start+r)+' q0 '+(-r)+' '+r+' '+(-r);
         if(end>start+2*r)d+=' H'+(turn-r)+' q'+r+' 0 '+r+' '+r+' V'+(end-r)+' q0 '+r+' '+r+' '+r;
         d+=' H'+(X-r-3*scale)+' q'+r+' 0 '+r+' '+r+' V'+v;
       }else{
-        const row=e.closest('.ab-down,.ab-outputs').getBoundingClientRect();
-        const h=row.top-bounds.top-14*(parseFloat(stage.querySelector('.ab-layout').style.zoom)||1),r=Math.min(9,Math.abs(x-X)/2),sign=Math.sign(X-x);
+        const row=pipeRect(e.closest('.ab-down,.ab-outputs'));
+        const h=row.top-bounds.top-14,r=Math.min(9,Math.abs(x-X)/2),sign=Math.sign(X-x);
         d='M'+x+' '+y+' V'+(h-r)+' Q'+x+' '+h+' '+(x+sign*r)+' '+h+' H'+(X-sign*r)+' Q'+X+' '+h+' '+X+' '+(h+r)+' V'+Y;
       }
       const path=k=>'<path class="al-tube-'+k+'" d="'+d+'" pathLength="100"/>';
@@ -1193,6 +1263,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
 
   function searchBench(){
     stage.innerHTML='<div class="al-catalog"><div class="al-catalog-body"></div></div>';
+    stage.classList.remove('al-pan-room');sizeBench();
     drawFields();
   }
   function drawFields(){
@@ -1260,10 +1331,10 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     const rack=reviewIndex===2&&panel!=='bottle'&&global.GatewayAlchemyRack;
     stage.classList.toggle('al-station-flat',!!rack);
     if(rack){
-      stage.classList.remove('al-pan-room','al-pulse','al-compact');
+      stage.classList.remove('al-pulse','al-compact');
       controls.hidden=true;controls.replaceChildren();q('.al-scene').append(controls);
       arrival='';
-      showRack();
+      showRack();sizeBench();
       return;
     }
     const picking=(panel==='category'&&!path.length)||(panel==='opcodes'&&!opcodeDraft.editing)||['source','branch','replace','fields','block-filter','block-collect','block-range'].includes(panel)||(!path.length&&panel==='continue');
@@ -1410,7 +1481,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     controls.dataset.panel=panel;
     controls.querySelectorAll('.al-mini').forEach(c=>glass(c,c.dataset.kind,true,false));
     stage.querySelectorAll('.al-vessel canvas').forEach(c=>glass(c,c.dataset.kind,!!roots.length,c.parentElement.getAttribute('aria-pressed')==='true'));
-    pipework();
+    sizeBench();
     const selected=stage.querySelector('.al-vessel[aria-pressed=true]');
     if(selected&&visible){
       const wrap=stage.parentElement,bounds=wrap.getBoundingClientRect();
@@ -2123,7 +2194,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     actions();results();refreshReview();
   }
   function reset(entry=null){
-    closeReview();paused.clear();unpackAt='';lastLid=false;focusGlass='';
+    zoomModes.clear();closeReview();paused.clear();unpackAt='';lastLid=false;focusGlass='';
     const recipe=entry?parse(entry.recipe):{bottles:[],origin:0};
     stage.classList.remove('al-pan-room');
     viewport.scrollTo(0,0);
@@ -2225,9 +2296,6 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       return
     }
     if(cmd==='library'||cmd==='presets'){closeReview();updateStages()}
-    if(cmd==='zoom-bench'){
-      fitOverview=!fitOverview;stage.classList.remove('al-pan-room');render();viewport.scrollTo(0,0);return
-    }
     if(cmd==='flow'||cmd==='parts'||cmd==='repick'){
       const selected=flowPaths[Number(arg)];
       if(!selected)return;
@@ -2805,13 +2873,70 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     chooser();graph();actions();
     if(restoreFocus&&selected)stage.querySelector('[data-al-action="'+selected+'"]')?.focus({preventScroll:true});
   }
-  // Keep clicks, native touch scrolling and editing inside the dock independent
-  // of mouse panning. Capture on the viewport, which survives graph redraws.
+  // Keep the listeners on the stable viewport across recipe redraws.
   const viewport=stage.parentElement;benchObserver.observe(viewport);
+  const inPanel=target=>target.closest('.al-controls,.al-outlet,.al-catalog,input,select,textarea,summary,[contenteditable]');
+  viewport.addEventListener('wheel',e=>{
+    if(busy||drawerOpen||inPanel(e.target)||e.defaultPrevented)return;
+    e.preventDefault();
+    const unit=e.deltaMode===1?16:e.deltaMode===2?viewport.clientHeight:1;
+    const x=e.deltaX*unit,y=e.deltaY*unit;
+    if(e.ctrlKey||e.metaKey){
+      // Trackpad pinch is delivered as a stream of small Ctrl-wheel events.
+      const step=Math.max(-.4,Math.min(.4,-y*(Math.abs(y)<40 ? .01 : .002)));
+      changeView(zoomLevel()*Math.exp(step),e.clientX,e.clientY);
+    }else{
+      changeView(zoomLevel(),e.clientX,e.clientY,-(e.shiftKey?x||y:x),e.shiftKey?0:-y);
+    }
+  },{passive:false});
+
+  // Single-finger gestures cancel native scrolling only after movement.
+  // Single taps on artwork and native scrolling in menus still work.
+  let touch=null;
+  function touchPoint(list){
+    const a=list[0],b=list[1]||a;
+    return {x:(a.clientX+b.clientX)/2,y:(a.clientY+b.clientY)/2,
+      distance:Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)};
+  }
+  viewport.addEventListener('touchstart',e=>{
+    if(busy||drawerOpen||e.touches.length>2||
+      [...e.touches].some(t=>!viewport.contains(t.target)||inPanel(t.target))){
+      touch=null;return;
+    }
+    touch=touchPoint(e.touches);
+    if(e.touches.length===2&&e.cancelable)e.preventDefault();
+  },{passive:false});
+  viewport.addEventListener('touchmove',e=>{
+    if(!touch||!e.cancelable)return;
+    e.preventDefault();
+    const next=touchPoint(e.touches);
+    const ratio=touch.distance&&next.distance?next.distance/touch.distance:1;
+    changeView(zoomLevel()*ratio,touch.x,touch.y,next.x-touch.x,next.y-touch.y);
+    touch=next;
+  },{passive:false});
+  viewport.addEventListener('touchend',e=>{
+    touch=touch&&e.touches.length===1?touchPoint(e.touches):null;
+  });
+  viewport.addEventListener('touchcancel',()=>{touch=null});
+  // Safari desktop emits GestureEvents for a trackpad pinch. On iOS a
+  // touch sequence can also be present, and must own the gesture alone.
+  let gesture=null;
+  viewport.addEventListener('gesturestart',e=>{
+    if(touch||busy||drawerOpen||inPanel(e.target))return;
+    e.preventDefault();
+    const box=viewport.getBoundingClientRect();
+    gesture={value:zoomLevel(),x:e.clientX??box.left+box.width/2,y:e.clientY??box.top+box.height/2};
+  },{passive:false});
+  viewport.addEventListener('gesturechange',e=>{
+    if(!gesture||touch||!Number.isFinite(e.scale))return;
+    e.preventDefault();
+    changeView(gesture.value*e.scale,gesture.x,gesture.y);
+  },{passive:false});
+  viewport.addEventListener('gestureend',()=>{gesture=null});
   let pan=null,swallowClick=false;
   viewport.addEventListener('pointerdown',e=>{
     swallowClick=false;
-    if(stage.classList.contains('al-station-flat')||!e.isPrimary||e.button!==0||e.pointerType==='touch')return;
+    if(inPanel(e.target)||!e.isPrimary||e.button!==0||e.pointerType==='touch')return;
     if(e.target.closest('button,a,input,select,textarea,summary,.al-controls,[contenteditable]'))return;
     const rect=viewport.getBoundingClientRect();
     if(e.clientX-rect.left>=viewport.clientWidth||e.clientY-rect.top>=viewport.clientHeight)return;
@@ -2859,6 +2984,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     }
     if(button.disabled||busy)return;
     const a=button.dataset.alAction;
+    if(a.startsWith('zoom-')){zoomCommand(a);return}
     if(a==='remove-parse'){button.closest('.al-parse-rule').remove();return}
     if(a==='remove-segment'){button.closest('.al-parse-step').remove();return}
     if(a==='add-segment'){

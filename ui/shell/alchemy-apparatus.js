@@ -46,6 +46,16 @@ ${instruments[i]}
 </g></svg>`.replaceAll('gwb-', prefix);
   }
 
+  // Small silhouettes mirror the extractor, round reaction flask and vial rack.
+  function miniature(i) {
+    const glass = [
+      '<path d="M8 3h8M9 3v5l-5 6 8 7 8-7-5-6V3M5 14h14M12 21v2"/><path stroke="#7ce1d2" d="M9 16l3 2.5 3-2.5"/>',
+      '<path d="M8 2h8M9 2v6a7.2 7.2 0 1 0 6 0V2M6 22h12"/><path stroke="#7ce1d2" d="M6 14q3-2 6 0t6 0"/><circle cx="14" cy="11" r="1" fill="#7ce1d2" stroke="none"/>',
+      '<path d="M2 20V10h20v10M2 20h20M4 4h6M14 4h6M5 4v11a2 2 0 0 0 4 0V4M15 4v11a2 2 0 0 0 4 0V4"/><path stroke="#7ce1d2" d="M7 12v3m10-3v3"/>'
+    ];
+    return `<svg class="al-apparatus-mini" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${glass[i]}</svg>`;
+  }
+
   function mount(root, onSelect) {
     root.classList.add('al-apparatus');
     root.innerHTML = `<nav aria-label="Alchemy workspaces" class="al-apparatus-nav">
@@ -58,7 +68,7 @@ ${instruments[i]}
       <div class="al-apparatus-rig">${labels.map(([name, hint], i) => `
         <button type="button" data-apparatus-index="${i}" aria-label="${name}" class="al-apparatus-stage">
           <span class="al-apparatus-art">${drawing(i)}</span>
-          <span class="al-apparatus-label">${name}<span class="al-apparatus-count"></span></span>
+          <span class="al-apparatus-label">${miniature(i)}${name}<span class="al-apparatus-count"></span></span>
           <small>${hint}</small>
         </button>`).join('')}
       </div></nav>`;

@@ -62,6 +62,28 @@ ${instruments[i]}
           <small>${hint}</small>
         </button>`).join('')}
       </div></nav>`;
+    // Keep selection and presentation independent. Touch has no persistent
+    // hover, so a tap gives a brief look without requiring a second tap.
+    let peekTimer;
+    function dismiss(){
+      clearTimeout(peekTimer);
+      root.classList.remove('is-peeking');
+    }
+    root.addEventListener('pointerdown',event=>{
+      if(event.pointerType==='mouse')return;
+      dismiss();
+      root.classList.add('is-peeking');
+      peekTimer=setTimeout(dismiss,1800);
+    });
+    root.parentElement.addEventListener('pointerdown',event=>{
+      if(!root.contains(event.target))dismiss();
+    },true);
+    root.addEventListener('keydown',event=>{
+      if(event.key==='Escape'){
+        dismiss();event.stopPropagation();event.preventDefault();
+        root.querySelector(':focus')?.blur();
+      }
+    });
     const buttons = Array.from(root.querySelectorAll('[data-apparatus-index]'));
     buttons.forEach((button, n) => {
       button.addEventListener('click', () => onSelect(n - 1));

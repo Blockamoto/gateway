@@ -892,7 +892,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     if(index===0){
       button(review,'Choose Bitcoin fields',()=>handle('browse:Block'),'primary');
       button(review,'Saved fields',()=>open([],'fields'),'al-reuse');
-      if(!model.sources.length){add(review,'p','Open a vessel to unpack its fields. A whole record stays available until you choose a field inside it.');return}
+      if(!model.sources.length){add(review,'p','Choose a vessel, then click it again to unpack its fields.');return}
       const from=Number(id('from').value),to=Number(id('to').value);
       const valid=Number.isInteger(from)&&Number.isInteger(to)&&from>=0&&from<=to;
       add(review,'h3',valid?'Saved field coverage · '+from.toLocaleString('en-US')+'–'+to.toLocaleString('en-US'):'Saved field coverage');
@@ -1130,9 +1130,9 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       if(p&&!side&&!n.step)options.push(btn('flow:'+idx,blocked(p)?'Paused':'Process ›','ab-proceed'));
       if(p&&n.step&&!side&&instructionPath(p))options.push(btn('parts:'+idx,'Fields','ab-byte'));
       if(p?.at(-1).startsWith('opcodes '))options.push(btn('repick:'+idx,'Edit opcodes','ab-byte'));
-      const interactive='<button type="button" class="ab-glass" data-al-action="'+esc(action)+'" '+(block?'data-open="'+opened+'" ':'')+
-        (g?'aria-expanded="'+(scope===g||n.children.length>0)+'"':'aria-pressed="'+active+'"')+' aria-label="'+esc((overview&&n.choice&&!p?'Extract ':'')+label+(detail?' · '+detail:''))+'">'+
-        '<span class="ab-art">'+picture+'</span><span class="ab-name">'+(overview&&n.choice&&!p?'<small>Extract</small>':'')+name+'</span>'+
+      const interactive='<button type="button" class="ab-glass" data-al-action="'+esc(action)+'" '+(block?'data-open="'+opened+'" data-ajar="'+(!opened&&scope==='Block')+'" ':'')+
+        (g?'aria-expanded="'+(scope===g||n.children.length>0)+'"'+(!block&&scope!==g&&!n.children.length?' title="Open '+name+' to reveal fields"':''):'aria-pressed="'+active+'"')+' aria-label="'+esc((overview&&n.choice&&!p?'Extract ':'')+label+(detail?' · '+detail:''))+'">'+
+        '<span class="ab-art">'+picture+'</span><span class="ab-name">'+(overview&&n.choice&&!p?'<small>Extract</small>':'')+name+(g&&!block&&active&&scope!==g&&!n.children.length?'<i class="ab-unfold" aria-hidden="true">⌄</i>':'')+'</span>'+
         (detail?'<span class="ab-detail">'+esc(detail)+'</span>':'')+'</button>';
       const item='<div class="ab-item'+(large?' ab-large':'')+(block?' ab-box':'')+(active?' ab-active':'')+(p&&!active?' ab-muted':'')+(n.choice&&!active?' ab-choice':'')+(focusGlass===action?' ab-arrive':'')+
         '" data-port="'+key+'" data-feed="'+parent+'" data-axis="'+(side?'across':'down')+'">'+interactive+
@@ -2246,6 +2246,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
         // replaces it with its children unless Keep whole was requested.
         if(!stageModel().sources.some(p=>within(group,p))){
           path=[whole[group]];keepTip(path);clearTest();
+          unpackAt=''; // A new vessel stays sealed until the next click.
         }
       }
       focusGlass='browse:'+group;render();action(focusGlass||a)?.focus({preventScroll:true});return

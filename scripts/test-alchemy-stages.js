@@ -64,11 +64,13 @@ async function main(){
       await stage(0);
       await click('browse:Transaction');
       assert(await review.getByRole('checkbox',{name:'Use Transactions',exact:true}).isChecked());
-      await click('browse:Output');
+      assert(!await act('browse:Output').isVisible(),'Extract the vessel before revealing its fields');
+      await click('browse:Transaction','browse:Output');
       assert(await review.getByRole('checkbox',{name:'Use Outputs',exact:true}).isChecked());
       assert.equal(await review.getByRole('checkbox').count(),1,'Drilling into outputs replaces the unpinned transaction');
       assert.equal(await act('add-picks').isVisible(),false);
-      await click('take:value_sats');
+      assert(!await act('take:value_sats').isVisible(),'The first click takes Outputs as one record');
+      await click('browse:Output','take:value_sats');
       assert(await review.getByRole('checkbox',{name:'Use Amount',exact:true}).isChecked());
       assert.equal(await review.getByRole('checkbox').count(),1,'Only Amount should be extracted');
       assert.match(await tab(2).innerText(),/0/);

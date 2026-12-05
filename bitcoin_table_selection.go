@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"encoding/hex"
 	"fmt"
 	"math"
 	"net/url"
@@ -14,6 +15,9 @@ import (
 // The column definitions are shared by query validation, selection and JSON
 // rendering. A query reads only its filter and sort cells off-page.
 type tableSheet struct {
+	script                []byte
+	scriptStart           int
+	tokenStarts           []uint32
 	block                 *blockView
 	tx                    *transactionView
 	in                    *inputView
@@ -31,7 +35,53 @@ type tableColumn struct {
 
 func tablePosition(_ *tableSheet, i int) any { return i }
 
+func (s *tableSheet) token(i int) recipeStreamScriptToken {
+	t := recipeStreamScriptHeader(s.script, int(s.tokenStarts[i]))
+	if !t.valid {
+		t.end = len(s.script)
+	}
+	return t
+}
+
 var tableSheetColumns = map[string]map[string]tableColumn{
+	"script": {
+		"token_index": {true, tablePosition},
+		"opcode":      {true, func(s *tableSheet, i int) any { return int(s.script[s.tokenStarts[i]]) }},
+		"offset":      {true, func(s *tableSheet, i int) any { return s.scriptStart + int(s.tokenStarts[i]) }},
+		"length":      {true, func(s *tableSheet, i int) any { t := s.token(i); return t.end - t.start }},
+		"is_push":     {false, func(s *tableSheet, i int) any { return s.token(i).push }},
+		"token_bytes": {false, func(s *tableSheet, i int) any { t := s.token(i); return hex.EncodeToString(s.script[t.start:t.end]) }},
+		"data": {false, func(s *tableSheet, i int) any {
+			t := s.token(i)
+			if !t.valid {
+				return hex.EncodeToString(s.script[t.start:t.end])
+			}
+			if !t.push {
+				return nil
+			}
+			return hex.EncodeToString(s.script[t.dataStart:t.end])
+		}},
+		"data_offset": {true, func(s *tableSheet, i int) any {
+			t := s.token(i)
+			if t.valid && t.push {
+				return s.scriptStart + t.dataStart
+			}
+			return nil
+		}},
+		"data_length": {true, func(s *tableSheet, i int) any {
+			t := s.token(i)
+			if t.valid && t.push {
+				return t.dataSize
+			}
+			return nil
+		}},
+		"error": {false, func(s *tableSheet, i int) any {
+			if !s.token(i).valid {
+				return "incomplete data push"
+			}
+			return nil
+		}},
+	},
 	"transactions": {
 		"tx_index":      {true, tablePosition},
 		"txid":          {false, func(s *tableSheet, i int) any { return s.block.Transactions[i].TxID }},
@@ -117,10 +167,16 @@ var tableSheetColumns = map[string]map[string]tableColumn{
 
 type tableSelection struct {
 	from, until int // exclusive upper bound, zero means no upper bound
-	sort, field string
+	sort        string
 	desc        bool
-	contains    string
-	min, max    int64
+	filters     []tableFilter
+}
+
+type tableFilter struct {
+	field    string
+	min, max int64
+	text     string
+	exact    bool
 }
 
 func (q *tableBlockQuery) parseSelection(v url.Values) error {
@@ -153,38 +209,85 @@ func (q *tableBlockQuery) parseSelection(v url.Values) error {
 		}
 		q.desc = v.Get("order") == "desc"
 	}
-	if !v.Has("field") && !v.Has("q") && !v.Has("min") && !v.Has("max") {
-		return nil
-	}
-	q.field = v.Get("field")
-	col, ok := cols[q.field]
-	if !ok {
-		return fmt.Errorf("invalid filter column")
-	}
-	bounds := v.Has("min") || v.Has("max")
-	if !col.numeric {
-		if !v.Has("q") || bounds {
-			return fmt.Errorf("text and boolean columns require q")
+	return q.parseFilter(v, cols)
+}
+
+func isTableFilter(name string) bool {
+	op, _, dotted := strings.Cut(name, ".")
+	return op == "min" || op == "max" || op == "q" || op == "eq" || !dotted && op == "field"
+}
+
+// The original field/min/max/q form and column-qualified filters can coexist.
+// Each filter must match a present cell, even for an empty text query.
+func (q *tableSelection) parseFilter(v url.Values, cols map[string]tableColumn) error {
+	add := func(field, suffix string) error {
+		col, ok := cols[field]
+		if !ok {
+			return fmt.Errorf("invalid filter column %q", field)
 		}
-		q.contains = strings.ToLower(v.Get("q"))
-		return nil
-	}
-	if !bounds || v.Has("q") {
-		return fmt.Errorf("numeric columns require min or max")
-	}
-	q.min, q.max = math.MinInt64, math.MaxInt64
-	for name, target := range map[string]*int64{"min": &q.min, "max": &q.max} {
-		if v.Has(name) {
-			*target, err = strconv.ParseInt(v.Get(name), 10, 64)
-			if err != nil {
-				return fmt.Errorf("invalid %s", name)
+		lo, hi, contains, exact := "min"+suffix, "max"+suffix, "q"+suffix, "eq"+suffix
+		bounds := v.Has(lo) || v.Has(hi)
+		f := tableFilter{field: field, min: math.MinInt64, max: math.MaxInt64}
+		if col.numeric {
+			if !bounds || v.Has(contains) || v.Has(exact) {
+				return fmt.Errorf("numeric columns require min or max")
+			}
+			for name, target := range map[string]*int64{lo: &f.min, hi: &f.max} {
+				if v.Has(name) {
+					n, err := strconv.ParseInt(v.Get(name), 10, 64)
+					if err != nil {
+						return fmt.Errorf("invalid %s", name)
+					}
+					*target = n
+				}
+			}
+			if f.min > f.max {
+				return fmt.Errorf("min exceeds max")
+			}
+		} else {
+			if bounds || v.Has(contains) == v.Has(exact) {
+				return fmt.Errorf("text and boolean columns require either q or eq")
+			}
+			f.exact = v.Has(exact)
+			if f.exact {
+				f.text = v.Get(exact)
+			} else {
+				f.text = strings.ToLower(v.Get(contains))
 			}
 		}
+		q.filters = append(q.filters, f)
+		return nil
 	}
-	if q.min > q.max {
-		return fmt.Errorf("min exceeds max")
+	if v.Has("field") || v.Has("min") || v.Has("max") || v.Has("q") || v.Has("eq") {
+		if err := add(v.Get("field"), ""); err != nil {
+			return err
+		}
+	}
+	for name := range v {
+		op, field, dotted := strings.Cut(name, ".")
+		if !dotted || !isTableFilter(name) {
+			continue
+		}
+		// Parse a pair of numeric bounds together, just once.
+		if op == "max" && v.Has("min."+field) {
+			continue
+		}
+		if err := add(field, "."+field); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+func (f tableFilter) matches(k tableSortKey) bool {
+	if k.missing || k.number < f.min || k.number > f.max {
+		return false
+	}
+	if f.exact {
+		return strings.EqualFold(k.text, f.text)
+	}
+	// Text cells are canonical lowercase hex, booleans or error messages.
+	return strings.Contains(k.text, f.text)
 }
 
 type tableSortKey struct {
@@ -221,7 +324,7 @@ func (q tableBlockQuery) scanWindow(count int) (int, int, int) {
 	}
 	first := min(q.from, end)
 	total := end - first
-	if q.field == "" && q.sort == "" {
+	if len(q.filters) == 0 && q.sort == "" {
 		first += min(q.offset, total)
 		end = min(end, first+q.limit)
 	}
@@ -230,7 +333,11 @@ func (q tableBlockQuery) scanWindow(count int) (int, int, int) {
 
 func (q tableBlockQuery) page(ctx context.Context, reply map[string]any, count int, s *tableSheet) error {
 	cols := tableSheetColumns[q.view]
-	filter, order := cols[q.field], cols[q.sort]
+	order := cols[q.sort]
+	reads := make([]func(*tableSheet, int) any, len(q.filters))
+	for i, f := range q.filters {
+		reads[i] = cols[f.field].read
+	}
 	first, end, total := q.scanWindow(count)
 	type match struct {
 		index int
@@ -250,25 +357,25 @@ func (q tableBlockQuery) page(ctx context.Context, reply map[string]any, count i
 	if q.sort != "" {
 		sorted = make([]match, 0, end-first)
 	}
-	if q.field != "" || q.sort != "" {
+	if len(q.filters) != 0 || q.sort != "" {
 		total = 0
 	}
+rowsLoop:
 	for i := first; i < end; i++ {
 		if i%4096 == 0 && ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if q.field != "" {
-			key := tableKey(filter.read(s, i))
-			if key.missing || filter.numeric && (key.number < q.min || key.number > q.max) || !filter.numeric && !strings.Contains(key.text, q.contains) {
-				continue
+		for j, f := range q.filters {
+			if !f.matches(tableKey(reads[j](s, i))) {
+				continue rowsLoop
 			}
 		}
 		if q.sort != "" {
 			sorted = append(sorted, match{i, tableKey(order.read(s, i))})
-		} else if q.field == "" || total >= q.offset && len(rows) < q.limit {
+		} else if len(q.filters) == 0 || total >= q.offset && len(rows) < q.limit {
 			emit(i)
 		}
-		if q.field != "" || q.sort != "" {
+		if len(q.filters) != 0 || q.sort != "" {
 			total++
 		}
 	}

@@ -2,6 +2,18 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<script nonce="__INDEX_NONCE__">
+if(window===window.top){
+ const query=new URLSearchParams(location.search);
+ if(query.get('embedded')!=='1'){
+   const shell=new URL('/',location.origin);
+   if(query.has('focus'))shell.searchParams.set('resolve',query.get('focus'));
+   if(query.has('height'))shell.searchParams.set('height',query.get('height'));
+   shell.hash=location.hash;
+   location.replace(shell.href);
+ }
+}
+</script>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>Indexes · Gateway</title>
@@ -10,12 +22,15 @@
 <link rel="stylesheet" href="/shell/index-help.css">
 <link rel="stylesheet" href="/shell/index-presentation.css">
 <link rel="stylesheet" href="/shell/index-browser.css">
+<link rel="stylesheet" href="/shell/transmutation.css">
 <link rel="stylesheet" href="/shell/explorer-features.css">
 <link rel="stylesheet" href="/shell/transaction-flow-layout.css">
 <link rel="stylesheet" href="/shell/block-viewport.css">
 <style nonce="__INDEX_NONCE__">
 main{max-width:1440px;margin:auto;padding:32px;min-width:0}.embedded main{padding:28px 24px}.embedded .index-top{display:none}.index-top{display:flex;justify-content:space-between}.small{font-size:13px;line-height:1.6}#message{padding:12px 16px;white-space:pre-wrap}#message[data-error="true"]{color:var(--red)}[hidden]{display:none!important}
 </style>
+<link rel="stylesheet" href="/shell/alchemy.css">
+<link rel="stylesheet" href="/shell/bottle-table.css">
 <link rel="stylesheet" href="/shell/theme.css"><script nonce="__INDEX_NONCE__" src="/shell/theme.js"></script></head>
 <body class="indexes-workspace">
 <main>
@@ -23,21 +38,24 @@ main{max-width:1440px;margin:auto;padding:32px;min-width:0}.embedded main{paddin
 <div id="message" role="status" aria-live="polite" hidden></div>
 <section id="index-timeline" aria-label="Index timeline"></section>
 <section id="index-workspace" hidden>
-  <h3>Track requirements</h3><div id="index-requirements"></div>
+  <h3>Track requirements</h3><dl id="index-requirements"></dl>
   <details><summary>Sources and saved evidence</summary><pre id="index-evidence"></pre></details>
-</section>
-<section class="workspace-service-panel" id="recipe-editor" data-pane="recipe" aria-label="Plain-text recipe editor" hidden>
-  <iframe id="recipe-workbench" class="workspace-service-frame" title="Recipe editor"></iframe>
 </section>
 </main>
 <script src="/shell/index-cards.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/first-recipe.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/collections.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/index-transport.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/index-help-content.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/index-help.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/index-scrollbar-geometry.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/index-presentation.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/script-opcodes.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/bottle-table.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/index-browser.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/sheet-sizing.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/bitcoin-sheet.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/transmutation.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/table-fields.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/index-timeline.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/index-workspace.js" nonce="__INDEX_NONCE__"></script>
@@ -47,12 +65,18 @@ main{max-width:1440px;margin:auto;padding:32px;min-width:0}.embedded main{paddin
 <script src="/shell/index-progress.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/workspace-resources.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/timeline-explorer.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/alchemy-fields.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/alchemy-protocols.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/alchemy-presets.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/alchemy.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/alchemy-bridge.js" nonce="__INDEX_NONCE__"></script>
 <script id="index-bootstrap" type="application/json" nonce="__INDEX_NONCE__">__INDEX_BOOTSTRAP__</script>
 <script nonce="__INDEX_NONCE__">
 'use strict';
 const $ = id => document.getElementById(id);
 if (new URLSearchParams(location.search).get('embedded') === '1') document.body.classList.add('embedded');
 let selectedIndex='', definitions=[], status=null, timeline, explorer, resources;
+let tableCoverage;
 let fetching=false, refreshAgain=false, fullRefreshPending=false, statusRevision=0, refreshPromise, progressTimer=null;
 const terminalObservations=new Map();
 function message(text, error = false, source = 'action') {
@@ -77,9 +101,16 @@ function showTrackDetails(){
   if(!definition)return;
   const consumer=status.run?.run?.consumers?.find(item=>item.index===selectedIndex);
   const requirements=window.GatewayIndexHelpContent.dependencies(selectedIndex,definition).dependencies;
-  const notes=[...requirements.map(item=>item.name+' · '+item.why),...(consumer?.dependencies||[]).map(item=>[item.index,item.state,item.reason].filter(Boolean).join(' · '))];
-  const requirementText=notes.join('\n');
-  if($('index-requirements').textContent!==requirementText)$('index-requirements').textContent=requirementText;
+  const rows=[...requirements.map(item=>[item.name,item.why]),...(consumer?.dependencies||[]).map(item=>[item.index,[item.state,item.reason].filter(Boolean).join(' · ')])];
+  if(!rows.length)rows.push(['Additional tracks','No track dependencies listed.']);
+  const list=$('index-requirements'),key=JSON.stringify(rows);
+  if(list.dataset.key!==key){
+    list.dataset.key=key;
+    list.replaceChildren(...rows.flatMap(([name,description])=>{
+      const term=document.createElement('dt'),detail=document.createElement('dd');
+      term.textContent=name;detail.textContent=description;return [term,detail];
+    }));
+  }
   const evidence={providers:(status.providers||[]).filter(item=>item.id===selectedIndex),instance:(status.instances||[]).find(item=>item.definition===selectedIndex),coverage:status.timeline?.tracks?.find(item=>item.id===selectedIndex),policy:(status.live||[]).find(item=>item.index===selectedIndex)};
   const json=JSON.stringify(evidence,null,2);
   if($('index-evidence').textContent!==json)$('index-evidence').textContent=json;
@@ -109,7 +140,11 @@ async function refresh({progressOnly=false}={}) {
       if(terminalRefresh){fullRefreshPending=true;refreshAgain=true;timeline.refreshRecipes?.();}
       const healthy=!(status.errors || []).some(x => String(x).startsWith('live:'));
       const recovering=$('index-timeline').dataset.healthy==='false';
-      timeline.health(healthy,{render:false}); timeline.render(status);
+      timeline.health(healthy,{render:false}); timeline.render(status);alchemy.update(status);
+      if(healthy&&workspaceVisible&&!document.hidden){
+        const coverage=JSON.stringify(status.timeline?.tracks?.filter(t=>['headers','blocks','block-height','block-hashes'].includes(t.id)).map(t=>[t.id,t.coverage,t.tip]));
+        if(coverage!==tableCoverage||recovering||terminalRefresh){tableCoverage=coverage;indexBrowser.refreshTable();}
+      }
       resources?.health?.(healthy,{render:false});
       resources?.updateStatus?.();
       // Position can change while requests are paused. Resume the latest
@@ -142,14 +177,50 @@ let navigationContext={id:workspaceHostNavigationId,historyMode:'replace',focus:
 function focusedAddress(value){return value.address||value.query||(value.kind==='transaction'&&Number.isSafeInteger(value.txIndex)?value.txIndex+'.'+value.height+'.bitcoin':value.height+'.bitcoin');}
 function publishWorkspaceIntent(){if(parent!==window)parent.postMessage({type:'gateway:workspace-intent',navigationId:workspaceHostNavigationId},location.origin);}
 document.addEventListener('gateway:workspace-tab-intent',()=>{publishWorkspaceIntent();if(!workspaceReady){initialNavigationSuperseded=true;pendingAddress=null;}});
-function publishAddress(address,resolved=true){if(!['.gateway','home.gateway','gateway.gateway','indexes.gateway','peers.gateway','settings.gateway'].includes(address))lastResourceAddress=address;if(parent!==window){parent.postMessage({type:'gateway:workspace-focused',address,resolved,historyMode:navigationContext.published?'replace':navigationContext.historyMode,...(Number.isSafeInteger(navigationContext.id)?{navigationId:navigationContext.id}:{})},location.origin);}navigationContext.published=true;if(navigationContext.focus){navigationContext.focus=false;requestAnimationFrame(()=>{const panel=document.querySelector('#timeline-inspector [role="tabpanel"]:not([hidden])'),heading=panel?.querySelector('h1,h2');if(heading){heading.tabIndex=-1;heading.focus({preventScroll:true});}});}}
+function publishAddress(address,resolved=true){if(!['.gateway','home.gateway','gateway.gateway','indexes.gateway','peers.gateway','settings.gateway','alchemy.gateway'].includes(address))lastResourceAddress=address;if(parent!==window){parent.postMessage({type:'gateway:workspace-focused',address,resolved,historyMode:navigationContext.published?'replace':navigationContext.historyMode,...(Number.isSafeInteger(navigationContext.id)?{navigationId:navigationContext.id}:{})},location.origin);}navigationContext.published=true;if(navigationContext.focus){navigationContext.focus=false;requestAnimationFrame(()=>{const panel=document.querySelector('#timeline-inspector [role="tabpanel"]:not([hidden])'),heading=panel?.querySelector('h1,h2');if(heading){heading.tabIndex=-1;heading.focus({preventScroll:true});}});}}
 function publishFocus(value){if(Number.isSafeInteger(value.height)&&value.height>=0)publishAddress(focusedAddress(value),value.resolved===true);}
-function syncFocusedEntity(value){if(!value||!Number.isSafeInteger(value.height)||value.height<0)return;movingEntity=true;try{timeline.syncResource(value,value.metadata);timeline.acceptGlobalResource?.(value);}finally{movingEntity=false;}publishFocus(value);}
-document.addEventListener('gateway:recipe-editor',()=>{
-  explorer.setTab('recipe');
-  $('recipe-workbench').focus();
+// A temporary view must be requested again on the next visit after arming.
+let sparseWasOn=false,revisitTemporary=false;
+document.addEventListener('gateway:raw-policy',()=>{
+ const on=!!timeline?.sparseState?.().enabled;
+ if(on!==sparseWasOn)revisitTemporary=on;
+ sparseWasOn=on;
+});
+function refreshSparseCoverage(){
+ indexBrowser.refreshTable();
+ if(timeline.sparseState?.().enabled)refresh();
+}
+document.addEventListener('gateway:table-block-opened',refreshSparseCoverage);
+let rowIntent=0,followedIntent;
+function followTimeline(value){
+  // Reflect the gesture once. A late Explorer response must not undo a filter
+  // change or a return to the previous page made while the block was loading.
+  followedIntent={ticket:rowIntent,address:value.address||value.height+'.bitcoin'};
+  indexBrowser.follow(value);
+}
+function syncFocusedEntity(value){
+  if(!value||!Number.isSafeInteger(value.height)||value.height<0)return;
+  if(value.kind==='block'&&value.resolved)refreshSparseCoverage();
+  movingEntity=true;
+  try{
+    timeline.syncResource(value,value.metadata,{preserveFocus:!!value.fromTable});
+    if(!value.fromTable)timeline.acceptGlobalResource?.(value);
+  }finally{movingEntity=false;}
+  if(!value.fromTable&&(followedIntent?.ticket!==rowIntent||followedIntent.address!==value.address))indexBrowser.follow(value);
+  publishFocus(value);
+}
+document.addEventListener('gateway:table-position',async event=>{
+  const {row,wait}=event.detail;
+  resourceIntent();
+  const ticket=rowIntent;
+  explorer.cancelResource?.();
+  timeline.focusTableRow(row);
+  if(wait)await wait;
+  if(ticket!==rowIntent||explorer.state().active!=='index')return;
+  try{await explorer.openTableRow(row);}catch(error){if(ticket===rowIntent)message(error.message,true);}
 });
 function resourceIntent(){
+  ++rowIntent;
   publishWorkspaceIntent();
   timeline.cancelPendingNavigation();
   navigationContext={id:workspaceHostNavigationId,historyMode:'push',focus:false,published:false};
@@ -157,9 +228,11 @@ function resourceIntent(){
 function focusEntity(value){
   if(!value?.address)return;
   resourceIntent();
+  followTimeline(value);
   explorer.navigate(value.address).catch(error=>message(error.message,true));
 }
 async function navigateWorkspace(value,options={}){
+ ++rowIntent;
  const address=String(value||'').trim();
  if(!address||address.length>1024||/[\x00-\x1f]/.test(address))return;
  if(!workspaceReady){pendingAddress={address,options};return;}
@@ -167,6 +240,8 @@ async function navigateWorkspace(value,options={}){
  timeline.cancelPendingNavigation();
  timeline.acceptGlobalResource?.({resource:'pending',address});
  navigationContext={id:Number.isSafeInteger(options.navigationId)?options.navigationId:workspaceHostNavigationId,historyMode:options.historyMode||'push',focus:options.focus===true,published:false};
+ if(options.table){openLinkedTable(options.height);return;}
+ if(['alchemy.gateway','recipe.gateway','recipes.gateway','recipe-editor.gateway'].includes(address)){explorer.cancelResource();closeSavedResults();explorer.setTab('alchemy');publishAddress('alchemy.gateway');return;}
  if(['settings.gateway','peers.gateway'].includes(address)){resources.openService(address.split('.')[0],{section:options.serviceSection});return;}
  if(['.gateway','home.gateway','gateway.gateway','bitcoin.gateway','indexes.gateway','activity.gateway','storage.gateway','sync.gateway'].includes(address)){resources.overview(address);return;}
  lastResourceAddress=address;
@@ -181,7 +256,7 @@ window.addEventListener('message',event=>{
  }
  if(data?.type==='gateway:workspace-visibility'){
    workspaceVisible=data.visible===true;
-   if(workspaceVisible)refresh();
+   if(workspaceVisible){indexBrowser.refreshTable();refresh();}
    else{cancelProgressPoll();timeline.cancelPendingNavigation();explorer.cancelResource?.();resources.suspend();}
  }
  if(data?.type==='gateway:workspace-select-index'&&typeof data.index==='string'){
@@ -191,53 +266,85 @@ window.addEventListener('message',event=>{
 document.addEventListener('gateway:timeline-delete-selection',event=>resources?.deleteSelection(event.detail?.indices));
 document.addEventListener('gateway:timeline-inspect-index',event=>selectIndex(event.detail?.id));
 timeline=window.GatewayIndexTimeline.mount({document,root:$('index-timeline'),workspace:$('index-workspace'),api,refresh,select:selectIndex,notify:message,
-  onFocus:value=>{if(movingEntity)return;publishWorkspaceIntent();navigationContext={id:workspaceHostNavigationId,historyMode:'replace',focus:false,published:false};explorer?.focus(value);if(value.immediate!==false)publishFocus({...value,kind:'block'});},
+  onFocus:value=>{if(movingEntity)return;++rowIntent;followTimeline({...value,kind:'block'});publishWorkspaceIntent();navigationContext={id:workspaceHostNavigationId,historyMode:'replace',focus:false,published:false};explorer?.focus(revisitTemporary?{...value,refresh:true}:value);revisitTemporary=false;if(value.immediate!==false)publishFocus({...value,kind:'block'});},
   onEntity:focusEntity,onDetail:()=>timeline.zoomIntoFocus(),loadHierarchy:(entity,options)=>explorer.loadHierarchy(entity,options)});
 window.GatewayIndexWorkspace.mountLayout($('index-timeline'),$('message'));
 explorer=window.GatewayTimelineExplorer.mount({root:$('timeline-inspector'),document,notify:message,viewport:$('workspace-viewport-body'),onEntity:syncFocusedEntity,onNavigate:navigateWorkspace,onNavigateIntent:resourceIntent,onResourceActivate:()=>navigateWorkspace(lastResourceAddress||'bitcoin.gateway')});
-const recipePane=$('recipe-editor');
-explorer.addToolPane('recipe','Recipe',recipePane);
-let tableEditorReady=false,pendingTableRecipe=null;
-function sendTableRecipe(){if(tableEditorReady&&pendingTableRecipe){$('recipe-workbench').contentWindow.postMessage({type:'gateway:table-recipe',...pendingTableRecipe},location.origin);pendingTableRecipe=null;}}
-document.addEventListener('gateway:table-recipe',event=>{pendingTableRecipe=event.detail;explorer.setTab('recipe');sendTableRecipe();});
-window.addEventListener('gateway:workspace-tab',event=>{
-  const frame=$('recipe-workbench');
-  if(event.detail?.active==='recipe'&&!frame.hasAttribute('src'))frame.src='/recipe-workbench/';
-});
-window.addEventListener('message',event=>{
-  if(event.origin!==location.origin||event.source!==$('recipe-workbench').contentWindow)return;
-  if(event.data?.type==='gateway:recipe-editor-ready'){tableEditorReady=true;sendTableRecipe();return;}
-  if(event.data?.type==='gateway:index-recipe-saved'){timeline.refreshRecipes();return;}
-  if(recipePane.hidden||event.data?.type!=='gateway:recipe-panel-shortcut')return;
-  const layout=$('index-timeline').gatewayPanelLayout;
-  if(event.data.key==='Escape')layout?.restore();
-  else if(event.data.code==='Backquote')layout?.toggle('inspector');
-});
+const alchemy=window.GatewayAlchemyBridge.mount({explorer,timeline,api,navigate:navigateWorkspace});
 resources=window.GatewayWorkspaceResources.mount({document,explorer,timeline,status:()=>status,inspect:selectIndex,onNavigate:navigateWorkspace,onResolved:address=>publishAddress(address,true),refresh,notify:message});
 const browserPanel=document.createElement('section');
 browserPanel.id='indexed-fields-panel';
-const indexBrowser=window.GatewayIndexBrowser.mount({document,root:browserPanel,api,getRecipes:timeline.getRecipes,getRegistryError:timeline.getRegistryError,getHeight:timeline.getPlayhead,refreshRegistry:timeline.refreshRecipes});
-explorer.addToolPane('index','Table',browserPanel,{onSelect:()=>{indexBrowser.activate();timeline.refreshRecipes();}});
-document.addEventListener('gateway:inspect-recipe-output',event=>{
-  explorer.setTab('index');
-  indexBrowser.activate(event.detail?.id);
-});
-document.addEventListener('gateway:recipe-registry',()=>indexBrowser.refreshRecipes());
-window.addEventListener('gateway:workspace-tab',event=>{if(event.detail.active!=='index')indexBrowser.suspend();});
-function openLinkedTable(){
- const raw=new URLSearchParams(location.search).get('height'),h=raw!==null&&/^\d+$/.test(raw)&&Number(raw)<=2147483647?Number(raw):undefined;
- explorer.setTab('index');indexBrowser.activate(undefined,h);timeline.refreshRecipes();
+const indexBrowser=window.GatewayIndexBrowser.mount({document,root:browserPanel,sparsePolicy:async()=>{await timeline.waitForChoices?.();return timeline.sparseState?.().enabled;},getHeight:timeline.getPlayhead,refreshRegistry:timeline.refreshRecipes});
+explorer.addToolPane('index','Table',browserPanel,{onSelect:()=>indexBrowser.activate()});
+window.addEventListener('gateway:show-collection',event=>{
+  if(event.detail?.recipeId&&event.detail?.collection)explorer.setTab('index');
+},true);
+let savedBrowser;
+function closeSavedResults(){
+  const results=$('al-inspection');
+  if(!results||results.hidden)return;
+  savedBrowser?.suspend();
+  results.hidden=true;
+  $('workspace-alchemy-panel').querySelector('.alchemy-lab').hidden=false;
 }
-window.addEventListener('hashchange',()=>{if(workspaceReady&&location.hash==='#table')openLinkedTable();});
+document.addEventListener('gateway:inspect-recipe-output',event=>{
+  const {id,height}=event.detail||{};
+  explorer.setTab('alchemy');
+  const root=$('workspace-alchemy-panel');
+  if(!savedBrowser){
+    const panel=document.createElement('section');panel.id='al-inspection';
+    panel.innerHTML='<header class="al-tools"><h2>Saved results</h2><button type="button">Back to Alchemy</button></header><div id="saved-results"></div>';
+    root.append(panel);
+    panel.querySelector('button').onclick=()=>{closeSavedResults();$('al-title').focus();};
+    savedBrowser=window.GatewayIndexBrowser.mountSaved({document,root:$('saved-results'),api,getRecipes:timeline.getRecipes,
+      getRegistryError:timeline.getRegistryError,getHeight:timeline.getPlayhead});
+  }
+  root.querySelector('.alchemy-lab').hidden=true;
+  $('al-inspection').hidden=false;
+  root.scrollTop=0;
+  savedBrowser.activate(id,height);
+  timeline.refreshRecipes();
+});
+document.addEventListener('gateway:recipe-registry',()=>savedBrowser?.refreshRecipes());
+window.addEventListener('gateway:workspace-tab',event=>{if(event.detail.active!=='alchemy')closeSavedResults();});
+
+function openAlchemy(detail){
+  closeSavedResults();
+  explorer.setTab('alchemy');
+  alchemy.open(detail);
+}
+document.addEventListener('gateway:recipe-editor',()=>openAlchemy({}));
+document.addEventListener('gateway:edit-recipe',event=>{if(event.detail?.recipeId)openAlchemy(event.detail);});
+document.addEventListener('gateway:table-recipe',event=>openAlchemy(event.detail));
+const tablePreference='gateway.table.active.'+(document.body.classList.contains('embedded')?'embedded':'standalone');
+let restoreTable=false;
+try{restoreTable=performance.getEntriesByType('navigation')[0]?.type==='reload'&&sessionStorage.getItem(tablePreference)==='yes';}catch{}
+window.addEventListener('gateway:workspace-tab',event=>{
+  if(parent!==window)parent.postMessage({type:'gateway:page-title',tab:event.detail.active},location.origin);
+  const inTable=event.detail.active==='index';
+  if(!inTable)indexBrowser.suspend();
+  if(workspaceReady)try{sessionStorage.setItem(tablePreference,inTable?'yes':'no');}catch{}
+});
+function openLinkedTable(raw=new URLSearchParams(location.search).get('height')){
+ const h=raw!==null&&/^\d+$/.test(raw)&&Number(raw)<=2147483647?Number(raw):undefined;
+ explorer.setTab('index');indexBrowser.activate(h);
+}
+window.addEventListener('hashchange',()=>{if(workspaceReady&&location.hash==='#table')openLinkedTable();else if(workspaceReady&&/^#recipes?$/.test(location.hash))openAlchemy({});});
 refresh().then(()=>{
  workspaceReady=true;
- if(pendingIndex){selectIndex(pendingIndex);pendingIndex=null;}
+ if(pendingIndex){selectIndex(pendingIndex);pendingIndex=null;restoreTable=false;}
+ if(!pendingAddress&&!initialNavigationSuperseded&&/^#recipes?$/.test(location.hash)){openAlchemy({});return;}
+ if(restoreTable&&!initialNavigationSuperseded&&location.hash!=='#table'){
+   openLinkedTable();
+   const target=pendingAddress?.address||new URLSearchParams(location.search).get('focus');
+   if(!target||['.gateway','home.gateway','gateway.gateway','bitcoin.gateway','indexes.gateway'].includes(target)){pendingAddress=null;return;}
+ }
  if(!pendingAddress&&!initialNavigationSuperseded&&location.hash==='#table'){openLinkedTable();return;}
  const params=new URLSearchParams(location.search),request=pendingAddress||(initialNavigationSuperseded?null:{address:params.get('focus')||'.gateway',options:{navigationId:params.has('navigationId')?Number(params.get('navigationId')):null,historyMode:'replace',focus:params.get('focusPanel')==='1',serviceSection:params.get('serviceSection')}});
  pendingAddress=null;if(request)return navigateWorkspace(request.address,request.options);
 }).catch(error=>message(error.message,true));
 window.addEventListener('pagehide',()=>{cancelProgressPoll();resources?.teardown();explorer?.teardown();});
-document.addEventListener('visibilitychange',()=>{if(document.hidden)cancelProgressPoll();else if(workspaceVisible)refresh({progressOnly:true});});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)cancelProgressPoll();else if(workspaceVisible){indexBrowser.refreshTable();refresh({progressOnly:true});}});
 </script>
 </body>
 </html>

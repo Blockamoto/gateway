@@ -64,13 +64,28 @@ async function run(){
  try{
   const f=await fixture({holdFrame:true});try{
    await f.active();const state=await f.node.evaluate(node=>({aria:node.getAttribute('aria-hidden'),outside:!document.getElementById('content').contains(node)&&node.parentElement===document.getElementById('content').parentElement,pointer:getComputedStyle(node).pointerEvents,focusable:node.querySelectorAll('button,input,a[href],[tabindex]').length,contentTransform:getComputedStyle(document.getElementById('content')).transform,contentOpacity:getComputedStyle(document.getElementById('content')).opacity,active:document.activeElement.tagName,events:arrivalEvents,starts:moduleStarts,storage:sessionStorage.getItem('gateway.arrival.shown.v1')}));
-   assert.equal(state.aria,'true');assert.equal(state.outside,true);assert.equal(state.pointer,'none');assert.equal(state.focusable,0);assert.equal(state.contentTransform,'none');assert.equal(state.contentOpacity,'1');assert.equal(state.active,'BODY');assert.equal(state.storage,'1');assert.deepEqual(state.starts.map(row=>row.name),['updates','network']);assert(f.requests.some(row=>row.path==='/indexes'),'Workspace navigation begins while its response is held');assert(state.starts.every(row=>row.at<=state.events[0].at),'Normal startup modules run before animation begins');
+   assert.equal(state.aria,'true');assert.equal(state.outside,true);assert.equal(state.pointer,'none');assert.equal(state.focusable,0);assert.equal(state.contentTransform,'none');assert.equal(state.contentOpacity,'1');assert.equal(state.active,'BODY');assert.equal(state.storage,null);assert.deepEqual(state.starts.map(row=>row.name),['updates','network']);assert(f.requests.some(row=>row.path==='/indexes'),'Workspace navigation begins while its response is held');assert(state.starts.every(row=>row.at<=state.events[0].at),'Normal startup modules run before animation begins');
    if(out)await f.page.screenshot({path:path.join(out,'arrival-light.png')});
    await f.hidden();const timing=await f.page.evaluate(()=>arrivalEvents);assert(timing.length>=2);const elapsed=timing.at(-1).at-timing[0].at;assert(elapsed>=850&&elapsed<1400,'Actual one-second CSS/timer cleanup: '+elapsed+'ms');f.releaseFrame();await f.page.frameLocator('#indexes-module').getByRole('heading',{name:'Workspace fixture'}).waitFor();
    await f.page.locator('[data-route=".gateway"]').first().click();assert.equal(await f.node.evaluate(node=>node.hidden),true,'Later Home navigation never repeats the arrival');assert.equal((await f.page.evaluate(()=>arrivalEvents.filter(event=>event.active))).length,1);checks.push('first-visible-home-once-and-one-second-cleanup','top-level-accessible-pointer-transparent','startup-independent-of-held-workspace');
   }finally{await f.close();}
-  for(const [options,label]of [[{address:'0.bitcoin'},'resource-deep-link'],[{activation:'fixture-activation'},'activation-deep-link'],[{query:'/?setup=1'},'explicit-setup'],[{dialog:true},'active-dialog'],[{setupEntering:true},'existing-setup-intro'],[{reduced:true},'reduced-motion-instant'],[{hidden:true},'hidden-initial-load'],[{noCSS:true},'missing-css-fails-open'],[{storageFailure:true},'storage-failure-fails-open'],[{noAnimationFrame:true},'scheduler-failure-fails-open']])await skipped(options,label);
-  await immediate('parent-pointer',async f=>{await f.page.mouse.move(20,20);});
+  for(const [options,label]of [[{dialog:true},'active-dialog'],[{setupEntering:true},'existing-setup-intro'],[{reduced:true},'reduced-motion-instant'],[{hidden:true},'hidden-initial-load'],[{noCSS:true},'missing-css-fails-open'],[{noAnimationFrame:true},'scheduler-failure-fails-open']])await skipped(options,label);
+  for(const options of [{address:'0.bitcoin'},{activation:'fixture-activation'},{query:'/#table'},{storageFailure:true}]){
+   const deep=await fixture(options);try{await deep.active();await deep.hidden();assert.equal(await deep.page.locator('#indexes-module').count(),1);}finally{await deep.close()}
+  }
+  const onboarding=await fixture({query:'/?setup=1'});
+  try{
+   const p=onboarding.page;
+   await p.evaluate(()=>{document.querySelector('#gateway-setup').showModal();dispatchEvent(new CustomEvent('gateway:setup-ready',{detail:{open:true}}))});
+   assert.equal(await p.locator('#indexes-module').count(),0);
+   assert.equal(await p.locator('.topbar').isVisible(),false);
+   assert.deepEqual(await p.evaluate(()=>arrivalEvents),[]);
+   await p.evaluate(()=>{document.querySelector('#gateway-setup').close();dispatchEvent(new Event('gateway:enter'))});
+   await onboarding.active();await onboarding.hidden();
+   assert.equal(await p.locator('.topbar').isVisible(),true);
+   assert.equal(await p.locator('#indexes-module').count(),1);checks.push('setup-before-doorway');
+  }finally{await onboarding.close()}
+  await immediate('parent-pointer',async f=>{await f.page.mouse.click(20,20);});
   await immediate('parent-keyboard-input',async f=>{await f.page.locator('#address').focus();await f.page.keyboard.press('x');assert.equal(await f.page.locator('#address').inputValue(),'.gatewayx','Input remains usable');});
   await immediate('parent-input-event',async f=>{await f.page.locator('#address').fill('0.bitcoin');assert.equal(await f.page.locator('#address').inputValue(),'0.bitcoin');});
   await immediate('workspace-pointer',async f=>{await f.page.frameLocator('#indexes-module').getByRole('button',{name:'Existing action'}).click();assert.equal(await f.page.frameLocator('#indexes-module').locator('body').getAttribute('data-clicked'),'true');});
@@ -82,7 +97,23 @@ async function run(){
   await immediate('setup-completion-class',async f=>{await f.page.evaluate(()=>document.body.classList.add('gateway-entering'));await f.page.evaluate(()=>Promise.resolve());});
   await immediate('document-hidden',async f=>{await f.page.evaluate(()=>{Object.defineProperty(document,'visibilityState',{configurable:true,get:()=> 'hidden'});document.dispatchEvent(new Event('visibilitychange'));});});
   const hidden=await fixture({hidden:true});try{await hidden.page.evaluate(()=>{window.fixtureVisible=true;document.dispatchEvent(new Event('visibilitychange'));});await hidden.page.waitForTimeout(80);assert.deepEqual(await hidden.page.evaluate(()=>arrivalEvents),[],'A background load is never deferred into a surprise entrance');checks.push('hidden-load-never-replays-on-visible');}finally{await hidden.close();}
-  const reload=await fixture();try{await reload.active();await reload.page.evaluate(()=>{document.dispatchEvent(new Event('input'));sessionStorage.removeItem('gateway.arrival.shown.v1');});await reload.page.reload({waitUntil:'domcontentloaded'});assert.equal(await reload.page.evaluate(()=>performance.getEntriesByType('navigation')[0].type),'reload');await reload.page.waitForTimeout(80);assert.deepEqual(await reload.page.evaluate(()=>arrivalEvents),[],'Actual reload skips even with no seen marker');checks.push('actual-reload');}finally{await reload.close();}
+  const replay=await fixture({query:'/?intro=1'});
+  try{
+   await replay.active();
+   await replay.page.evaluate(()=>{
+    const frame=document.getElementById('indexes-module');
+    const navigationId=Number(new URL(frame.src).searchParams.get('navigationId'));
+    window.dispatchEvent(new MessageEvent('message',{origin:location.origin,source:frame.contentWindow,
+     data:{type:'gateway:workspace-focused',address:'.gateway',navigationId,historyMode:'replace'}}));
+   });
+   const query=new URL(replay.page.url()).searchParams;
+   assert.equal(query.get('resolve'),'.gateway');
+   assert.equal(query.get('intro'),'1');
+   await replay.page.reload({waitUntil:'domcontentloaded'});
+   await replay.active();await replay.hidden();
+   checks.push('overview-preserves-replay-on-refresh');
+  }finally{await replay.close();}
+  const reload=await fixture();try{await reload.active();await reload.page.evaluate(()=>{document.dispatchEvent(new Event('input'));sessionStorage.removeItem('gateway.arrival.shown.v1');});await reload.page.reload({waitUntil:'domcontentloaded'});assert.equal(await reload.page.evaluate(()=>performance.getEntriesByType('navigation')[0].type),'reload');await reload.active();await reload.hidden();checks.push('actual-reload');}finally{await reload.close();}
   const history=await fixture();try{await history.active();await history.page.evaluate(()=>{document.dispatchEvent(new Event('input'));sessionStorage.removeItem('gateway.arrival.shown.v1');});await history.page.goto(origin+'/other');await history.page.goBack({waitUntil:'domcontentloaded'});await history.page.waitForTimeout(80);assert.equal(await history.node.evaluate(node=>node.hidden),true);assert.equal(await history.page.evaluate(()=>performance.getEntriesByType('navigation')[0].type),'back_forward');assert.deepEqual(await history.page.evaluate(()=>arrivalEvents),[],'Actual history traversal skips even with no seen marker');checks.push('actual-back-forward');}finally{await history.close();}
   const fallback=await fixture({noAnimations:true});try{await fallback.active();await fallback.hidden();const events=await fallback.page.evaluate(()=>arrivalEvents),elapsed=events.at(-1).at-events[0].at;assert(elapsed>=1000&&elapsed<1450,'Missing animationend uses a bounded cleanup timer: '+elapsed+'ms');checks.push('missing-animationend-cleanup-fallback');}finally{await fallback.close();}
   const dark=await fixture({theme:'dark'});try{await dark.active();if(out)await dark.page.screenshot({path:path.join(out,'arrival-dark.png')});checks.push('dark-theme-decoration');}finally{await dark.close();}

@@ -1010,7 +1010,7 @@ func showBootstrapStage(stage int) {
 	switch stage {
 	case 0:
 		setText(titleLabel, "Gateway Client __GATEWAY_VERSION__")
-		setText(detailLabel, "Bitcoin Core is optional. Gateway can connect to Bitcoin peers itself.\r\n\r\nChoose where to install Gateway. After installation, the app guides you through connection, browser access and local data preferences.\r\n\r\nYour existing Bitcoin data and privacy decisions stay in place.")
+		setText(detailLabel, "Gateway is your Bitcoin data centre. Explore blocks on demand and build your own indexes.\r\n\r\nChoose where to install Gateway. After installation, the app guides you through connecting to Bitcoin, keeping the blocks you visit and optional browser access.\r\n\r\nYour existing Bitcoin data and privacy decisions stay in place.")
 		setText(nextButton, "Next")
 	case 1:
 		setText(titleLabel, "Updates")

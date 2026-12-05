@@ -8,6 +8,7 @@ import re
 import tempfile
 from dataclasses import dataclass
 
+import alchemy
 import bitcoin
 import sources
 from cbor_reader import CBORBudget, CBORDecodeError, decode_cbor
@@ -17,6 +18,8 @@ VERSION = "gateway-b/1"
 MAX_HEIGHTS = 32
 MAX_ROWS = 100_000
 BLOCK = {"block_hash": "hash256?", "offset": "uint", "length": "uint", "raw": "bytes"}
+BLOCK_FIELDS = {**BLOCK, **bitcoin.SCHEMAS["headers"], "header_offset": "uint", "header_length": "uint",
+                "transaction_count": "uint", "count_offset": "uint", "count_length": "uint"}
 ID = re.compile(r"[a-f0-9]{64}")
 FIELD = re.compile(r"[a-z][a-z0-9_]{0,47}")
 MAX_STATE_UINT = 2**64 - 1
@@ -114,9 +117,13 @@ def step_schema(kind, fields, words):
             raise ValueError(f"{op} requires an unsigned integer field")
         if op == "remember":
             return kind, fields
-        if name in fields or name in NATIVE_FIELDS[kind]:
+        if name in fields or name in NATIVE_FIELDS.get(kind, {}):
             raise ValueError(f"Choose a new result column: {name}")
         return kind, {**fields, name:"uint"}
+    if op == "block_fields" and not args and kind == "blocks" and "raw" in fields:
+        if (fields.keys() & BLOCK_FIELDS.keys()) - BLOCK.keys():
+            raise ValueError("block_fields would overwrite an existing field")
+        return kind, {**fields, **BLOCK_FIELDS}
     if op in ("headers","transactions") and not args and kind == "blocks" and "raw" in fields:
         return op, dict(bitcoin.SCHEMAS["headers"] if op == "headers" else TX)
     if op in VIEWS and not args and fields.get(VIEWS[op]) == f"list<{op}>":
@@ -139,13 +146,13 @@ def step_schema(kind, fields, words):
         group, column = args[1], args[5]
         if fields.get(group) not in ("uint", "int", "bool", "bytes", "text", "hash256", "hash256?"):
             raise ValueError(f"number by requires an existing scalar field: {group}")
-        if not FIELD.fullmatch(column) or column in fields or column in NATIVE_FIELDS[kind]:
+        if not FIELD.fullmatch(column) or column in fields or column in NATIVE_FIELDS.get(kind, {}):
             raise ValueError(f"Choose a new field name for the number column: {column}")
         return kind, {**fields, column: "uint"}
     if op in BYTE_TRANSFORMS:
         expected = {"slice":5,"compactsize":4}.get(op,3)
         if (len(args) == expected and args[-2] == "as" and FIELD.fullmatch(args[-1])
-                and args[-1] not in fields and args[-1] not in NATIVE_FIELDS[kind]
+                and args[-1] not in fields and args[-1] not in NATIVE_FIELDS.get(kind, {})
                 and fields.get(args[0]) == "bytes"):
             if op == "slice" and not all(re.fullmatch(r"[0-9]{1,8}", n) for n in args[1:3]):
                 raise ValueError("slice needs non-negative byte offset and length")
@@ -156,6 +163,8 @@ def step_schema(kind, fields, words):
 
 
 def state_definition(lines):
+    if alchemy.accepts(lines):
+        return alchemy.plan(lines)[1]
     uses = [line for line in lines if line[0] in ("state", "previous", "remember", "accumulate")]
     if not uses:
         return None
@@ -198,6 +207,19 @@ def source_positions(rows):
     """Record decoder-owned ordinals before recipe-defined columns can use similar names."""
     return [dict(row, _position={key:row[key] for key in ("tx_index","input_index","output_index","item_index") if key in row})
             for row in rows]
+
+
+def block_fields(row):
+    # The header and the longest CompactSize fit in 89 bytes, even for a multi-MB block.
+    prefix = bytes.fromhex(row["raw"][:178])
+    header = bitcoin.header_row(prefix)
+    cursor = bitcoin.Cursor(prefix)
+    cursor.take(header["length"])
+    count_offset = cursor.pos
+    count = cursor.compact_size()
+    return {**row, **header, "length":len(row["raw"]) // 2,
+            "header_offset":header["offset"], "header_length":header["length"],
+            "transaction_count":count, "count_offset":count_offset, "count_length":cursor.pos - count_offset}
 
 
 def framed_rows(block):
@@ -268,6 +290,11 @@ class Engine:
 
     def plan(self, recipe, source):
         lines = instructions(recipe)
+        if alchemy.accepts(lines):
+            if scope(source)[0] == "paste":
+                raise ValueError("Alchemy needs selected block heights")
+            alchemy.plan(lines)
+            return lines, None, "alchemy", [BLOCK] + [alchemy.SCHEMA] * (len(lines)-1)
         state_definition(lines)
         parent = None
         if lines[0] == ["blocks"]:
@@ -289,13 +316,20 @@ class Engine:
             schemas.append(schema)
         return lines, parent, kind, schemas
 
-    def run(self, recipe, source, *, track_positions=False, verified_block=None, prior_state=None):
+    def run(self, recipe, source, *, track_positions=False, verified_block=None, prior_state=None, keyed=None, progress=None):
         lines, parent, kind, schemas = self.plan(recipe,source)
         metrics = {"blocks_decoded":0, "saved_rows_read":0, "header_reads":0}
         budgets = {"slice":8_000_000, "utf8":8_000_000, "cbor":CBORBudget(),
                    "stage_rows":[0]*len(lines), "match_bytes":[0]*len(lines)}
         receipts = []
-        definition = state_definition(lines)
+        if kind == "alchemy" and parent is None:
+            steps, definition = alchemy.plan(lines)
+            if definition and definition.get("keyed") and keyed is None:
+                if prior_state is not None:
+                    raise ValueError("A prior keyed checkpoint is required")
+                keyed = alchemy.alchemy_ledger.KeyedState()
+        else:
+            definition = state_definition(lines)
         state = None
         if definition:
             mode, heights = scope(source)
@@ -316,7 +350,8 @@ class Engine:
             mode, selection = scope(source)
             rows, anchors = [], []
             total_bytes = 0
-            for item in ([selection] if mode == "paste" else selection):
+            items = [selection] if mode == "paste" else selection
+            for item in items:
                 if mode == "paste":
                     raw, anchor = sources.load_paste(item)
                 elif self.provider is sources:
@@ -329,12 +364,29 @@ class Engine:
                     raise ValueError("Selected bodies exceed the 16 MB run budget. Choose fewer blocks.")
                 rows.append({"block_hash":anchor["block_hash"],"offset":0,"length":len(raw),"raw":raw.hex()})
                 anchors.append(anchor)
+                if progress and kind == "alchemy":
+                    progress(len(anchors), 2 * len(items), "reading")
         else:
             checks = list(parent["checks"])
             receipts = list(parent.get("source_receipts", []))
             rows, anchors = parent["rows"], parent["anchors"]
             metrics["saved_rows_read"] = len(rows)
-        if definition:
+        if kind == "alchemy" and parent is None:
+            budget = {"work": 32 * MAX_ROWS, "out": MAX_ROWS, "bytes": 32_000_000}
+            output = []
+            for i, (row, anchor) in enumerate(zip(rows, anchors)):
+                raw = bytes.fromhex(row["raw"])
+                block = verified_block if verified_block is not None else bitcoin.parse_block(
+                    raw, selected_mainnet_height=anchor["height"])
+                if definition and i and block.header["previous_hash"] != anchors[i-1]["block_hash"]:
+                    raise ValueError("Selected stateful test blocks have different ancestry")
+                checks.append({"block_hash":block.header["block_hash"], **block.checks})
+                metrics["blocks_decoded"] += 1
+                output.extend(alchemy.run_block(steps, definition, raw, anchor["height"], block, state, budget, keyed))
+                if progress:
+                    progress(len(rows) + i + 1, 2 * len(rows), "processing")
+            rows = source_positions(output) if track_positions else output
+        elif definition:
             output = []
             for i, (row, anchor) in enumerate(zip(rows, anchors)):
                 if i and bitcoin.header_row(bytes.fromhex(row["raw"][:160]))["previous_hash"] != anchors[i-1]["block_hash"]:
@@ -396,6 +448,9 @@ class Engine:
                     metrics["blocks_decoded"] += 1
                     parsed.extend(framed_rows(block))
                 rows = source_positions(parsed) if track_positions else parsed
+            elif op == "block_fields":
+                rows = [block_fields(r) for r in rows]
+                metrics["header_reads"] += len(rows)
             elif op == "headers":
                 rows = [bitcoin.header_row(bytes.fromhex(r["raw"])) for r in rows]
                 if track_positions:

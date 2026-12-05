@@ -13,14 +13,72 @@ window.GatewayTimelineExplorer = (() => {
     if (!root || !doc) throw Error('An Inspector pane is required for the timeline Explorer.');
     const win = doc.defaultView || window;
     const element = (tag, text, cls) => { const node=doc.createElement(tag); if(text!==undefined)node.textContent=text; if(cls)node.className=cls; return node; };
-    const tabs = element('div',undefined,'timeline-pane-tabs'); tabs.setAttribute('role','tablist'); tabs.setAttribute('aria-label','Timeline details');
+    const tabs = element('div',undefined,'timeline-pane-tabs'); tabs.setAttribute('role','tablist'); tabs.setAttribute('aria-label','Workspace navigation');
     const inspector = element('div',undefined,'timeline-inspector-panel'); inspector.id='timeline-inspector-panel'; inspector.setAttribute('role','tabpanel'); inspector.setAttribute('aria-labelledby','timeline-inspector-tab'); inspector.tabIndex=0;
     while(root.firstChild)inspector.append(root.firstChild);
     const explorer = element('div',undefined,'timeline-explorer-panel'); explorer.id='timeline-explorer-panel'; explorer.setAttribute('role','tabpanel'); explorer.setAttribute('aria-labelledby','timeline-explorer-tab'); explorer.tabIndex=0; explorer.hidden=true;
-    const inspectorTab = element('button','Index settings'); inspectorTab.id='timeline-inspector-tab'; inspectorTab.type='button'; inspectorTab.setAttribute('role','tab'); inspectorTab.setAttribute('aria-controls',inspector.id);
-    const explorerTab = element('button','Resource'); explorerTab.id='timeline-explorer-tab'; explorerTab.type='button'; explorerTab.setAttribute('role','tab'); explorerTab.setAttribute('aria-controls',explorer.id);
-    const paneHeading=element('div',undefined,'timeline-pane-heading');paneHeading.append(tabs);const panelControl=inspector.querySelector('#workspace-inspector-fullscreen');if(panelControl)paneHeading.append(panelControl);
-    tabs.append(explorerTab,inspectorTab); root.append(paneHeading,inspector,explorer); root.classList.add('timeline-tabbed-inspector');
+    const inspectorTab = element('button','Track inspector'); inspectorTab.id='timeline-inspector-tab'; inspectorTab.type='button'; inspectorTab.setAttribute('role','tab'); inspectorTab.setAttribute('aria-controls',inspector.id);
+    const explorerTab = element('button','Details'); explorerTab.id='timeline-explorer-tab'; explorerTab.type='button'; explorerTab.setAttribute('role','tab'); explorerTab.setAttribute('aria-controls',explorer.id);
+    const order=['indexes','index','explorer','alchemy','inspector','peers','settings'];
+    const icons={
+      index:'M3 4h18v16H3z M3 9h18M3 14h18M9 9v11',
+      explorer:'M6 3h8l5 5v13H6z M14 3v6h5M9 13h7M9 17h5',
+      alchemy:'M9 3h6m-5 0v6a7 7 0 1 0 4 0V3M6 15q3-2 6 0t6 0M18 3v5m-2.5-2.5h5',
+      indexes:'M12 3l10 5-10 5L2 8z M2 12l10 5 10-5M2 16l10 5 10-5',
+      inspector:'M3 6h4m4 0h10M3 12h10m4 0h4M3 18h5m4 0h9M7 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0M13 12a2 2 0 1 0 4 0 2 2 0 1 0-4 0M8 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
+      peers:'M10.5 7.5l-4 7M13.5 7.5l4 7M8 17h8M9 5a3 3 0 1 0 6 0 3 3 0 1 0-6 0M2 17a3 3 0 1 0 6 0 3 3 0 1 0-6 0M16 17a3 3 0 1 0 6 0 3 3 0 1 0-6 0',
+      settings:'M10 2h4l.6 2.5 2 .9 2.3-1.2 2.6 3-1.4 2.1.6 2 2 1-.8 3.7-2.6.1-1.4 1.7.3 2.5-3.5 1.5-1.7-2h-2.1l-1.7 2-3.5-1.5.3-2.5-1.4-1.7-2.6-.1-.8-3.7 2-1 .6-2-1.4-2.1 2.6-3 2.3 1.2 2-.9z M8.5 12a3.5 3.5 0 1 0 7 0 3.5 3.5 0 1 0-7 0',
+      sidebar:'M3 4h18v16H3z M9 4v16M16 9l-3 3 3 3'
+    };
+    function icon(name){
+      const svg=doc.createElementNS('http://www.w3.org/2000/svg','svg');
+      svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');
+      const path=doc.createElementNS(svg.namespaceURI,'path');path.setAttribute('d',icons[name]||icons.indexes);
+      svg.append(path);return svg;
+    }
+    function insertTab(tab,name){
+      const label=tab.textContent;
+      tab.setAttribute('aria-label',label);tab.title=label;tab.dataset.tool=name;
+      const symbol=icon(name);
+      if(name==='alchemy'){
+        // Anchor the bubbles outside the masked Observatory artwork.
+        const flask=element('span',undefined,'sidebar-flask');
+        flask.setAttribute('aria-hidden','true');
+        flask.append(symbol);
+        tab.replaceChildren(flask);
+      }else tab.replaceChildren(symbol);
+      tab.append(element('span',label,'workspace-tab-label'));
+      const next=[...tabs.children].find(other=>order.indexOf(other.dataset.tool)>order.indexOf(name));
+      tabs.insertBefore(tab,next||null);
+    }
+    const paneHeading=element('div',undefined,'timeline-pane-heading workspace-sidebar');
+    const tools=element('div',undefined,'workspace-sidebar-tools');
+    const collapse=element('button');collapse.id='workspace-sidebar-toggle';collapse.type='button';
+    tabs.id='workspace-sidebar-tabs';tabs.setAttribute('aria-orientation','vertical');
+    collapse.setAttribute('aria-controls',tabs.id);collapse.append(icon('sidebar'));
+    tools.append(collapse);
+    const panelControl=inspector.querySelector('#workspace-inspector-fullscreen');
+    if(panelControl)tools.append(panelControl);
+    paneHeading.append(tools,tabs);
+    insertTab(explorerTab,'explorer');insertTab(inspectorTab,'inspector');
+    root.append(paneHeading,inspector,explorer);root.classList.add('timeline-tabbed-inspector');
+    const preference='gateway.workspace.sidebar.compact';
+    let compact=true;
+    try{
+      const saved=win.localStorage.getItem(preference);
+      if(saved!==null)compact=saved==='yes';
+    }catch{}
+    function paintSidebar(){
+      paneHeading.classList.toggle('icons-only',compact);
+      collapse.title=compact?'Expand sidebar':'Collapse sidebar';
+      collapse.setAttribute('aria-label',collapse.title);
+      collapse.setAttribute('aria-expanded',String(!compact));
+    }
+    collapse.onclick=()=>{
+      compact=!compact;paintSidebar();
+      try{win.localStorage.setItem(preference,compact?'yes':'no');}catch{}
+    };
+    paintSidebar();
     const panes=new Map([['explorer',{panel:explorer,tab:explorerTab,onSelect:onResourceActivate}],['inspector',{panel:inspector,tab:inspectorTab}]]), resourcePanels=new Map(), viewHandlers=new Map();
     let resource='block', viewKind='block';
     const painter=viewport&&window.GatewayBlockViewport?.mount({root:viewport,document:doc,
@@ -41,22 +99,22 @@ window.GatewayTimelineExplorer = (() => {
     function addressOf(value){if(validHeight(value.inputIndex))return 'i'+value.inputIndex+'.'+value.txIndex+'.'+value.height+'.bitcoin';if(validHeight(value.satOffset)&&validHeight(value.outputIndex))return value.satOffset+'.'+value.outputIndex+'.'+value.txIndex+'.'+value.height+'.bitcoin';if(validHeight(value.outputIndex))return value.outputIndex+'.'+value.txIndex+'.'+value.height+'.bitcoin';if(validHeight(value.txIndex))return value.txIndex+'.'+value.height+'.bitcoin';return value.height+'.bitcoin';}
     const setTab = (name, explicit=true) => {
       if(dead)return;
-      if(resourcePanels.has(name)&&!panes.has(name)){activateResource(name);name='explorer';}if(name==='details')name='explorer';
+      if(resourcePanels.has(name)&&!panes.has(name)){activateResource(name);name='explorer';}if(name==='details')name='explorer';if(name==='recipe'||name==='recipes')name='alchemy';
       const previousActive=active;active=panes.has(name)?name:'inspector';if(explicit)explicitTab=true;
       for(const [key,{panel,tab}] of panes) { const selected=key===active;panel.hidden=!selected;tab.setAttribute('aria-selected',String(selected));tab.tabIndex=selected?0:-1; }
       explorer.hidden=active!=='explorer'||resource!=='block';
       for(const [key,panel]of resourcePanels)panel.hidden=active!=='explorer'||resource!==key;
       explorerTab.setAttribute('aria-controls',resourcePanels.get(resource)?.id||explorer.id);
       root.dataset.activePane=active;root.dataset.resource=resource;const workspaceRoot=root.closest('.index-timeline');if(workspaceRoot)workspaceRoot.dataset.activePane=active;
-      const selectedTab=panes.get(active)?.tab;win.requestAnimationFrame(()=>{if(panes.get(active)?.tab!==selectedTab||!selectedTab?.isConnected)return;const bounds=tabs.getBoundingClientRect(),box=selectedTab.getBoundingClientRect();if(box.left<bounds.left)tabs.scrollLeft-=bounds.left-box.left;else if(box.right>bounds.right)tabs.scrollLeft+=box.right-bounds.right;});
+      const selectedTab=panes.get(active)?.tab;win.requestAnimationFrame(()=>{if(panes.get(active)?.tab!==selectedTab||!selectedTab?.isConnected)return;const bounds=tabs.getBoundingClientRect(),box=selectedTab.getBoundingClientRect();if(box.top<bounds.top)tabs.scrollTop-=bounds.top-box.top;else if(box.bottom>bounds.bottom)tabs.scrollTop+=box.bottom-bounds.bottom;});
       win.dispatchEvent(new win.CustomEvent('gateway:workspace-tab',{detail:{active,previous:previousActive}}));
     };
     const selectTab=name=>{setTab(name);doc.dispatchEvent(new win.CustomEvent('gateway:workspace-tab-intent',{detail:{name:active}}));panes.get(active)?.onSelect?.();};
     inspectorTab.addEventListener('click',()=>selectTab('inspector'));
     explorerTab.addEventListener('click',()=>selectTab('explorer'));
     tabs.addEventListener('keydown',event=>{
-      if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
-      event.preventDefault();const keys=[...tabs.querySelectorAll('[role=tab]')].filter(tab=>!tab.hidden).map(tab=>[...panes].find(([,entry])=>entry.tab===tab)?.[0]).filter(Boolean),at=keys.findIndex(key=>panes.get(key).tab===event.target.closest('[role=tab]')),name=event.key==='Home'?keys[0]:event.key==='End'?keys.at(-1):keys[(at+(event.key==='ArrowLeft'?-1:1)+keys.length)%keys.length];selectTab(name);panes.get(name).tab.focus();
+      if(!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+      event.preventDefault();const keys=[...tabs.querySelectorAll('[role=tab]')].filter(tab=>!tab.hidden).map(tab=>[...panes].find(([,entry])=>entry.tab===tab)?.[0]).filter(Boolean),at=keys.findIndex(key=>panes.get(key).tab===event.target.closest('[role=tab]')),name=event.key==='Home'?keys[0]:event.key==='End'?keys.at(-1):keys[(at+(['ArrowLeft','ArrowUp'].includes(event.key)?-1:1)+keys.length)%keys.length];selectTab(name);panes.get(name).tab.focus();
     });
     setTab('inspector',false);
 
@@ -101,7 +159,7 @@ window.GatewayTimelineExplorer = (() => {
       explorer.dataset.state=state;painter?.message(message,state);
       explorer.setAttribute('aria-busy',String(state==='loading'));
       explorer.replaceChildren();
-      const box=element('div',undefined,'timeline-explorer-state'),title=element('h2',focused?'Block '+number(focused.height):'Block Explorer');
+      const box=element('div',undefined,'timeline-explorer-state'),title=element('h2',focused?'Block '+number(focused.height):'Details');
       const text=element('p',message,'small muted');text.setAttribute('role',state==='error'?'alert':'status');box.append(title,text);
       if(state==='loading')text.prepend(element('span',undefined,'loader'));
       if(retry){const button=element('button','Retry block');button.type='button';button.id='timeline-explorer-retry';button.addEventListener('click',()=>{if(focused){onNavigateIntent?.(focused);focus({...focused,immediate:true,refresh:true});}});box.append(button);}
@@ -117,8 +175,10 @@ window.GatewayTimelineExplorer = (() => {
       else blank('Select a block or move the playhead to explore its data.');
     }
 
+    let revealBlock=()=>{};
     function focus(value) {
       if(dead || !value || !validHeight(value.height))return;
+      if(!value.refresh)revealBlock();
       activateResource('block');
       const next={index:String(value.index || 'blocks'),height:value.height};
       if(!value.preserveEntity)pendingEntity=null;
@@ -129,6 +189,7 @@ window.GatewayTimelineExplorer = (() => {
       }
       if(focused?.height===next.height && !focused.locationOnly && !value.refresh && !(value.immediate!==false && explorer.dataset.state==='error')) {
         focused=next;
+        if(value.immediate!==false&&active!=='explorer'&&active!=='index')setTab('explorer',false);
         if(pending && value.immediate!==false){cancel();loaded=null;pending=null;loadBlock(next,generation);}
         else if(!value.preserveEntity&&(viewKind!=='block'||painter&&painter.state().kind!=='block-map')){
           cancel();pending=null;
@@ -138,7 +199,7 @@ window.GatewayTimelineExplorer = (() => {
         return;
       }
       cancel();focused=next;loaded=null;pending=next;
-      if(!explicitTab||value.immediate!==false)setTab('explorer',false);
+      if(active!=='index'&&(!explicitTab||value.immediate!==false))setTab('explorer',false);
       blank(value.immediate===false?'Move along the timeline; this block will load once the playhead settles.':'Loading from local sources first. Missing block data may be fetched from a connected Bitcoin provider.',value.immediate===false?'settling':'loading');
       if(value.immediate===false) {
         const ticket=generation;
@@ -153,7 +214,7 @@ window.GatewayTimelineExplorer = (() => {
         const result=await api('/api/v1/navigate',{address:target.height+'.bitcoin'},ticket);
         if(!current(ticket))return;
         const block=result?.resource?.block;
-        if(!block || block.height!==target.height)throw Error('The selected block was not returned. Please retry once headers and a Bitcoin provider are available.');
+        if(!block || block.height!==target.height)throw Error('The selected block was not returned. Check the block height and Bitcoin provider, then retry.');
         loaded={block,elapsed:result.elapsed_ms};retain(blockRecords,block.height,block);renderBlock(block,result.elapsed_ms,ticket);loadMap(block,ticket);onEntity?.({kind:'block',height:block.height,address:block.height+'.bitcoin',resolved:true,metadata:metadata({kind:'block',height:block.height},block)});
       } catch(error) {if(current(ticket)&&error.name!=='AbortError')blank(error.message,'error',true);}
     }
@@ -162,12 +223,17 @@ window.GatewayTimelineExplorer = (() => {
       if(!current(ticket))return;
       explorer.dataset.state='ready';explorer.dataset.resource='block';viewKind='block';
       explorer.setAttribute('aria-busy','false');
-      explorer.innerHTML='<div class="timeline-explorer-content"><header class="timeline-explorer-heading"><div><div class="eyebrow">BITCOIN BLOCK</div><h2>Block '+esc(number(block.height))+'</h2></div><button type="button" id="timeline-explorer-refresh">Refresh block</button></header>'+
-        '<section class="panel timeline-explorer-summary"><div class="actions mb"><span class="badge" title="Verification state. Header anchoring is not full consensus validation.">'+esc(String(block.verification_state||'unknown').replaceAll('_',' '))+'</span><span class="badge">'+esc(sourceName(block.evidence?.bytes||block.source_network))+'</span>'+(Number.isFinite(elapsed)?'<span class="small muted">'+esc(number(elapsed))+' ms server-side</span>':'')+'</div><p class="mono">'+esc(block.hash)+'</p><div class="stats"><div class="stat"><strong>'+esc(number(block.transaction_count))+'</strong><span>transactions</span></div><div class="stat"><strong>'+esc(bytes(block.serialized_bytes))+'</strong><span>serialized size</span></div><div class="stat"><strong>'+esc(number(block.total_output_sats))+'</strong><span>total output sats</span></div></div>'+
+      explorer.innerHTML='<div class="timeline-explorer-content"><header class="timeline-explorer-heading"><div><div class="eyebrow">BLOCK DETAILS</div><h2>Block '+esc(number(block.height))+'</h2></div><button type="button" id="timeline-explorer-refresh">Refresh block</button></header>'+
+        '<section class="panel timeline-explorer-summary"><div class="actions mb"><span class="badge" title="Verification state. Header anchoring is not full consensus validation.">'+esc(String(block.verification_state||'unknown').replaceAll('_',' '))+'</span><span class="badge">'+esc(sourceName(block.evidence?.bytes||block.source_network))+'</span>'+(Number.isFinite(elapsed)?'<span class="small muted">'+esc(number(elapsed))+' ms</span>':'')+'</div><div class="details-hash"><span>Block hash</span><code>'+esc(block.hash)+'</code><button type="button" id="details-copy-hash">Copy hash</button></div><div class="stats"><div class="stat"><strong>'+esc(number(block.transaction_count))+'</strong><span>transactions</span></div><div class="stat"><strong>'+esc(bytes(block.serialized_bytes))+'</strong><span>serialized size</span></div><div class="stat"><strong>'+esc(number(block.total_output_sats))+'</strong><span>total output sats</span></div></div>'+
         pairs([['Time',block.time_iso],['Source',block.source_peer],['Verifier receipt',block.verification?.verifier_version || 'Needs recheck']])+evidence(block)+
         '<details><summary>Block header and dimensions</summary>'+pairs([['Previous block',block.previous_block_hash],['Merkle root',block.merkle_root],['Version',block.version],['Difficulty bits',block.bits],['Nonce',block.nonce],['Weight',block.weight],['Virtual size',block.vsize],['Inputs',block.input_count],['Outputs',block.output_count]])+'</details></section>'+
         '<section class="panel timeline-explorer-transactions"><div class="section-head"><h3>Transactions ('+esc(number(block.transaction_count))+')</h3><span class="small muted">Original block order</span></div><div id="timeline-explorer-tx-table"></div><div class="actions mt"><button type="button" id="timeline-explorer-tx-prev" disabled>Previous</button><button type="button" id="timeline-explorer-tx-next">Next 40</button><span class="small muted" id="timeline-explorer-tx-page"></span></div><p id="timeline-explorer-page-error" class="small" role="alert" hidden></p></section>'+
         '<section id="timeline-explorer-tx-detail" class="timeline-explorer-transaction" hidden></section></div>';
+      const copy=explorer.querySelector('#details-copy-hash');
+      copy.onclick=async()=>{
+        try{await win.navigator.clipboard.writeText(block.hash);copy.textContent='Copied';win.setTimeout(()=>{copy.textContent='Copy hash';},1600);}
+        catch{const selection=win.getSelection(),range=doc.createRange();range.selectNodeContents(copy.previousElementSibling);selection.removeAllRanges();selection.addRange(range);copy.textContent='Hash selected';}
+      };
       const miner=block.coinbase_message;if(miner){const section=element('section',undefined,'panel block-coinbase-message');section.append(element('h3','Coinbase miner message'),element('p',miner.text||'No printable text in the coinbase input.','mono'));const raw=element('details');raw.append(element('summary','Raw coinbase scriptSig'),element('pre',miner.hex||''));section.append(raw);if(miner.note)section.append(element('p',miner.note,'small muted'));explorer.querySelector('.timeline-explorer-summary')?.append(section);}
       explorer.scrollTop=0;
       explorer.querySelector('#timeline-explorer-refresh').onclick=()=>{onNavigateIntent?.(focused);focus({...focused,immediate:true,refresh:true});};
@@ -252,13 +318,15 @@ window.GatewayTimelineExplorer = (() => {
     }
     function teardown() {
       if(dead)return;cancel();dead=true;for(const handler of viewHandlers.values())handler.deactivate?.();painter?.teardown();cleanupFullscreen();
-      while(inspector.firstChild)root.insertBefore(inspector.firstChild,tabs);
+      if(panelControl)inspector.prepend(panelControl);
+      while(inspector.firstChild)root.insertBefore(inspector.firstChild,paneHeading);
+      fullscreenHost?.parentElement?.querySelector('#workspace-explorer-open')?.remove();
       paneHeading.remove();for(const {panel} of panes.values())panel.remove();root.classList.remove('timeline-tabbed-inspector');delete root.dataset.activePane;
     }
     function addToolPane(name,label,panel,options={}) {
       if(dead||panes.has(name)||resourcePanels.has(name))throw Error('Duplicate tool pane.');
       const tab=element('button',label);tab.type='button';tab.id='timeline-'+name+'-tab';tab.setAttribute('role','tab');tab.setAttribute('aria-controls',panel.id);tab.setAttribute('aria-selected','false');tab.tabIndex=-1;
-      panel.setAttribute('role','tabpanel');panel.setAttribute('aria-labelledby',tab.id);panel.classList.add('timeline-explorer-panel');panel.hidden=true;tab.addEventListener('click',()=>selectTab(name));tabs.append(tab);root.append(panel);panes.set(name,{panel,tab,onSelect:options.onSelect});return tab;
+      panel.setAttribute('role','tabpanel');panel.setAttribute('aria-labelledby',tab.id);panel.classList.add('timeline-explorer-panel');panel.hidden=true;tab.addEventListener('click',()=>selectTab(name));insertTab(tab,name);root.append(panel);panes.set(name,{panel,tab,onSelect:options.onSelect});return tab;
     }
     function addPane(name,label,panel) {
       if(dead||resourcePanels.has(name))throw Error('Duplicate resource details.');
@@ -284,14 +352,16 @@ window.GatewayTimelineExplorer = (() => {
       box.append(element('h3','Transaction hash lookup'),element('p','Enter the transaction position and block height, or use a configured provider that knows the block containing this transaction.'));
       explorer.append(box);
     }
-    async function navigate(address,{blockHint}={}) {
+    async function navigate(address,{blockHint,tableRow}={}) {
       const query=String(address||'').trim();if(!query||dead)return;
-      activateResource('block');cancel();loaded=null;pendingEntity=null;focused=null;setTab('explorer',false);blank('Resolving the address through local sources and connected Bitcoin providers.','loading');const ticket=generation;
+      activateResource('block');cancel();loaded=null;pendingEntity=null;focused=null;if(active!=='index')setTab('explorer',false);blank('Resolving the address through local sources and connected Bitcoin providers.','loading');const ticket=generation;
       try {
         const result=await api('/api/v1/navigate',{address:query},ticket);if(!current(ticket))return;const value=result.resource||{};
-        if(value.block){focused={height:value.block.height,index:'blocks'};loaded={block:value.block,elapsed:result.elapsed_ms};retain(blockRecords,value.block.height,value.block);renderBlock(value.block,result.elapsed_ms,ticket);loadMap(value.block,ticket);onEntity?.({kind:'block',height:value.block.height,address:value.coordinate||value.query||query,resolved:true,metadata:metadata({kind:'block',height:value.block.height},value.block)});}
+        if(tableRow?.block_hash&&(value.block?.hash||value.transaction?.block_hash)!==tableRow.block_hash)
+          throw Error('The selected block changed. Refresh the table.');
+        if(value.block||value.transaction)revealBlock();
+        if(value.block){focused={height:value.block.height,index:'blocks'};loaded={block:value.block,elapsed:result.elapsed_ms};retain(blockRecords,value.block.height,value.block);renderBlock(value.block,result.elapsed_ms,ticket);loadMap(value.block,ticket);onEntity?.({fromTable:!!tableRow,kind:'block',height:value.block.height,address:value.coordinate||value.query||query,resolved:true,metadata:metadata({kind:'block',height:value.block.height},value.block)});}
         else if(value.transaction){
-          setTab('explorer',false);
           const record=value.transaction,index=validHeight(record.tx_index)?record.tx_index:record.transaction?.index;
           if(record.resolution_state==='location_unknown')throw Error(record.note||'The transaction location is not known. A saved locator or containing block is required.');
           if(!validHeight(record.height)||!validHeight(index))throw Error(record.note||'The transaction location is not known. A saved locator or containing block is required.');
@@ -301,7 +371,7 @@ window.GatewayTimelineExplorer = (() => {
             const retry=element('button','Fetch block and retry');retry.type='button';retry.id='timeline-explorer-retry';retry.onclick=()=>{onNavigateIntent?.({kind:'transaction',height:record.height,txIndex:index});navigate(query,{blockHint});};box.append(retry);explorer.replaceChildren(box);painter?.message('Location known; block bytes unavailable. Retry when a Bitcoin provider has this block.','located_bytes_unavailable');onEntity?.({kind:'transaction',height:record.height,txIndex:index,address:value.coordinate||value.query||query,resolved:true});return record;
           }
           focused={height:record.height,index:'blocks'};const block={height:record.height,hash:record.block_hash,transaction_count:null,transactions:[]};loaded={block,elapsed:result.elapsed_ms};
-          const nextEntity={height:record.height,txIndex:index,kind:value.focus_kind||'transaction',inputIndex:value.focus_kind==='input'?value.focus_index:undefined,outputIndex:['output','satpoint'].includes(value.focus_kind)?value.focus_index:undefined,satOffset:value.focus_offset};
+          const nextEntity={fromTable:!!tableRow,height:record.height,txIndex:index,kind:value.focus_kind||'transaction',inputIndex:value.focus_kind==='input'?value.focus_index:undefined,outputIndex:['output','satpoint'].includes(value.focus_kind)?value.focus_index:undefined,satOffset:value.focus_offset};
           renderBlock(block,result.elapsed_ms,ticket);pendingEntity=nextEntity;
           if(record.transaction?.inputs&&record.transaction?.outputs){const detail=explorer.querySelector('#timeline-explorer-tx-detail');detail.hidden=false;renderTransaction(detail,record,block,ticket,++txGeneration);onEntity?.({...nextEntity,address:value.coordinate||value.query||query,resolved:true,metadata:metadata(nextEntity,record)});pendingEntity=null;}
           else loadTransaction(index,block,ticket);
@@ -324,6 +394,36 @@ window.GatewayTimelineExplorer = (() => {
       if(signal?.aborted)throw new DOMException('Superseded zoom','AbortError');const result=metadata(value,record);if(result.count===null)throw Error('The output does not exist in this transaction.');return result;
     }
     const fullscreenHost=viewport?.closest('#workspace-viewport'),fullscreenButton=doc.getElementById('workspace-viewport-fullscreen');
+    if (fullscreenHost && fullscreenButton) {
+      const workspace = root.closest('.index-timeline');
+
+      const close = element('button', '×', 'workspace-panel-control');
+      close.id = 'workspace-explorer-close';
+      close.title = 'Close Explorer';
+      close.setAttribute('aria-label', close.title);
+      const reopen = element('button');
+      reopen.title = 'Open Explorer';
+      reopen.setAttribute('aria-label', reopen.title);
+      const arrow = element('span', '‹');
+      arrow.setAttribute('aria-hidden','true');
+      reopen.append(arrow,element('span','Explorer'));
+      reopen.id = 'workspace-explorer-open';
+      for (const button of [close, reopen]) {
+        button.type = 'button';
+        button.setAttribute('aria-controls', fullscreenHost.id);
+      }
+      fullscreenHost.append(close);
+      fullscreenHost.after(reopen);
+      function setClosed(closed,focusControl=true) {
+        workspace.toggleAttribute('data-explorer-closed', closed);
+        if(focusControl)(closed ? reopen : close).focus({preventScroll:true});
+        win.dispatchEvent(new win.Event('gateway:timeline-layout'));
+      }
+      close.onclick = () => setClosed(true);
+      reopen.onclick = () => setClosed(false);
+      workspace.toggleAttribute('data-explorer-closed',true);
+      revealBlock=()=>{if(workspace.hasAttribute('data-explorer-closed'))setClosed(false,false)};
+    }
     const panelLayout=()=>fullscreenHost?.closest('.index-timeline')?.gatewayPanelLayout;
     const isFullscreen=()=>panelLayout()?.state()==='viewport'||doc.fullscreenElement===fullscreenHost||fullscreenHost?.classList.contains('fullscreen-fallback');
     const fullscreenState=()=>{if(fullscreenButton){fullscreenButton.setAttribute('aria-label',panelLayout()?(isFullscreen()?'Restore layout':'Maximize visualization'):(isFullscreen()?'Exit fullscreen':'Open viewport fullscreen'));fullscreenButton.setAttribute('aria-pressed',String(Boolean(isFullscreen())));fullscreenButton.title=panelLayout()?(isFullscreen()?'Restore layout (Backtick / Escape)':'Maximize visualization (Backtick)'):(isFullscreen()?'Exit fullscreen (Escape)':'Fullscreen viewport');}};
@@ -331,8 +431,8 @@ window.GatewayTimelineExplorer = (() => {
     const fullscreenKey=event=>{if(panelLayout()||event.defaultPrevented||event.target?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"])'))return;if(event.key==='Escape'&&isFullscreen()){event.preventDefault();exitFullscreen();}};
     if(fullscreenButton&&fullscreenHost){fullscreenButton.onclick=async()=>{if(isFullscreen())return exitFullscreen();if(panelLayout()){panelLayout().toggle('viewport');fullscreenState();return;}try{if(!fullscreenHost.requestFullscreen)throw Error('Unavailable');await fullscreenHost.requestFullscreen();}catch{fullscreenHost.classList.add('fullscreen-fallback');}fullscreenState();};doc.addEventListener('keydown',fullscreenKey);doc.addEventListener('fullscreenchange',fullscreenState);win.addEventListener('gateway:panel-layout',fullscreenState);fullscreenState();}
     function cleanupFullscreen(){exitFullscreen();doc.removeEventListener('keydown',fullscreenKey);doc.removeEventListener('fullscreenchange',fullscreenState);win.removeEventListener('gateway:panel-layout',fullscreenState);if(fullscreenButton)fullscreenButton.onclick=null;}
-    function entity(value){if(!validHeight(value?.height))return;onNavigateIntent?.(value);const saved=value;focus({...value,immediate:true,preserveEntity:true});pendingEntity=saved;setTab('explorer');if(loaded?.block.height===saved.height&&validHeight(saved.txIndex))loadTransaction(saved.txIndex,loaded.block,generation);}
-    return {focus,entity,navigate,loadHierarchy,health,teardown,addPane,addToolPane,activateResource,showResource:name=>{activateResource(name);setTab('explorer');},cancelResource:()=>{cancel();viewHandlers.get(resource)?.deactivate?.();},registerView:(name,handler)=>viewHandlers.set(name,handler),viewport:painter,setTab,state:()=>({active,resource,height:focused?.height,index:focused?.index,healthy:available,loading:explorer.dataset.state,loadedHeight:loaded?.block.height})};
+    function entity(value){if(!validHeight(value?.height))return;onNavigateIntent?.(value);const saved=value;focus({...value,immediate:true,preserveEntity:true});pendingEntity=saved;if(loaded?.block.height===saved.height&&validHeight(saved.txIndex))loadTransaction(saved.txIndex,loaded.block,generation);}
+    return {focus,entity,navigate,openTableRow:row=>navigate(addressOf(row),{tableRow:row}),loadHierarchy,health,teardown,addPane,addToolPane,activateResource,showResource:name=>{activateResource(name);setTab('explorer');},cancelResource:()=>{cancel();viewHandlers.get(resource)?.deactivate?.();},registerView:(name,handler)=>viewHandlers.set(name,handler),viewport:painter,setTab,state:()=>({active,resource,height:focused?.height,index:focused?.index,healthy:available,loading:explorer.dataset.state,loadedHeight:loaded?.block.height})};
   }
   return {mount};
 })();

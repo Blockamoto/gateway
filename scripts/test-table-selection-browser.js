@@ -24,16 +24,18 @@ async function main(){
     await expand('Block 0');
     const all=page.getByRole('table',{name:'Fields from all saved recipes'});
     if(pruned){
-      await page.getByRole('button',{name:'Fetch block bytes'}).waitFor();
+      await page.getByRole('button',{name:'Retry',exact:true}).waitFor();
       await all.getByText('value_sats = '+value,{exact:true}).first().waitFor();
       await all.getByText(txid,{exact:true}).first().waitFor();
-      assert(!writes.includes('/api/v1/table/block/fetch'));
+      assert.equal(writes.filter(p=>p==='/api/v1/table/block/fetch').length,1);
     }else{
       await expand('Transaction 0');
       await expand('Input 0 · transaction 0');
       await page.getByText('Checked input · zero witness items.',{exact:true}).waitFor();
       await expand('Output 0 · transaction 0');
       const output=page.getByRole('table',{name:'Outputs',exact:true});
+      assert.equal(await output.getByRole('checkbox').count(),0);
+      await page.getByRole('button',{name:'Build recipe',exact:true}).click();
       await output.getByRole('checkbox',{name:'Keep value_sats from Output 0 · transaction 0',exact:true}).check();
       const card=page.locator('.table-field-draft').first();
       assert.equal(await card.getByLabel('Apply to').inputValue(),'exact');

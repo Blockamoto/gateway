@@ -38,7 +38,7 @@ function posted(page, url) {
 }
 
 async function saveDraft(page, title) {
-  await page.getByRole('tab', {name: 'Recipe', exact: true}).click();
+  await page.getByRole('tab', {name: 'Recipes', exact: true}).click();
   const editor = page.frameLocator('#recipe-workbench');
   await editor.getByRole('heading', {name: 'Test scope'}).waitFor();
   await editor.getByRole('textbox', {name: 'Recipe code'}).fill(recipe);
@@ -106,10 +106,12 @@ async function runFromTimeline(page, entry, starts) {
 }
 
 async function verifyIndex(page, entry, rawRequests) {
-  await page.getByRole('tab', {name: 'Table', exact: true}).click();
-  const table = page.getByRole('table', {name: 'Saved Bitcoin index fields'});
+  await page.getByRole('tab', {name: 'Recipes', exact: true}).click();
+  const saved=page.frameLocator('#recipe-workbench');
+  await saved.locator('#saved-mode').click();
+  const table = saved.getByRole('table', {name: 'Saved Bitcoin index fields'});
   await table.waitFor();
-  await page.locator('#index-browser-producer').selectOption(entry.id);
+  await saved.locator('#index-browser-producer').selectOption(entry.id);
   const requestsBefore = rawRequests.length;
   const blocks = [];
   for (const fact of fixtures) {
@@ -125,8 +127,8 @@ async function verifyIndex(page, entry, rawRequests) {
       value_sats: fact.value_sats, script_pubkey: fact.script_pubkey});
     blocks.push({height: fact.height, block_hash: result.block_hash, unit: result.unit, fields});
 
-    await page.getByLabel('Block height', {exact: true}).fill(String(fact.height));
-    await page.getByRole('button', {name: 'Show block', exact: true}).click();
+    await saved.locator('#index-browser-height').fill(String(fact.height));
+    await saved.getByRole('button', {name: 'Show block', exact: true}).click();
     await table.getByRole('button', {name: 'Transaction 0', exact: true}).click();
     await table.getByRole('button', {name: 'Outputs', exact: true}).click();
     await table.getByRole('button', {name: 'Output 0', exact: true}).click();
@@ -145,12 +147,14 @@ async function verifyRepair(page, entry) {
   const neighbor = await readResponse(await page.request.get(api + 'browser?' + params));
   assert.equal(neighbor.state, 'covered');
 
-  await page.getByRole('tab', {name: 'Table', exact: true}).click();
-  await page.locator('#index-browser-producer').selectOption(entry.id);
-  await page.getByLabel('Block height', {exact: true}).fill('0');
-  await page.getByRole('button', {name: 'Show block', exact: true}).click();
+  await page.getByRole('tab', {name: 'Recipes', exact: true}).click();
+  const saved=page.frameLocator('#recipe-workbench');
+  await saved.locator('#saved-mode').click();
+  await saved.locator('#index-browser-producer').selectOption(entry.id);
+  await saved.locator('#index-browser-height').fill('0');
+  await saved.getByRole('button', {name: 'Show block', exact: true}).click();
   const repaired = posted(page, api + 'browser/repair');
-  await page.getByRole('button', {name: 'Repair result', exact: true}).click();
+  await saved.getByRole('button', {name: 'Repair result', exact: true}).click();
   const result = await readResponse(await repaired);
   assert.equal(result.state, 'repaired');
   assert.equal(result.unit, before.unit);

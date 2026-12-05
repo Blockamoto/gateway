@@ -16,7 +16,10 @@ var gatewayShell embed.FS
 func writeJSON(w http.ResponseWriter, v any) { satlineReply(w, v) }
 func (a *app) registerGatewayRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/appearance", a.handleAppearance)
+	mux.HandleFunc("/api/v1/settings/visited-blocks", a.handleVisitedBlocks)
 	mux.HandleFunc("/api/v1/setup", a.handleSetup)
+	mux.HandleFunc("/api/v1/setup/folder", a.handleSetupFolder)
+ mux.HandleFunc("/api/v1/setup/index-folder", a.handleIndexFolder)
 	mux.HandleFunc("/api/v1/headers", a.handleHeaderControl)
 	mux.HandleFunc("/api/v1/network", a.handleNetworkStatus)
 	mux.HandleFunc("/api/v1/data-coverage", a.handleDataCoverage)
@@ -62,7 +65,13 @@ func (a *app) serveGatewayShell(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("settings") != "" {
 		address = "settings.gateway"
 	}
-	bootstrap, _ := json.Marshal(map[string]any{"version": appVersion, "address": address, "activation": id, "content_origin": a.contentURL, "from_satline": r.URL.Query().Get("from_satline"), "satline_hop": r.URL.Query().Get("satline_hop"), "release_availability": releaseAvailability()})
+	a.settingsMu.RLock()
+	onboarded := a.settings.Onboarded
+	a.settingsMu.RUnlock()
+	a.setupMu.Lock()
+	setupFirst := !onboarded && !a.readSetup().Completed
+	a.setupMu.Unlock()
+	bootstrap, _ := json.Marshal(map[string]any{"setup_first": setupFirst, "version": appVersion, "address": address, "activation": id, "content_origin": a.contentURL, "from_satline": r.URL.Query().Get("from_satline"), "satline_hop": r.URL.Query().Get("satline_hop"), "release_availability": releaseAvailability()})
 	b, e := gatewayShell.ReadFile("ui/shell/index.html")
 	if e != nil {
 		http.Error(w, "Gateway interface unavailable", 500)
@@ -90,11 +99,12 @@ func (a *app) serveGatewayShell(w http.ResponseWriter, r *http.Request) {
 func (a *app) handleShellAsset(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(r.URL.Path, "/shell/")
 	switch name {
-	case "app.js", "block-viewport.css", "block-viewport.js", "explorer-features.css",
-		"explorer-features.js", "gateway-mark.svg", "gateway.ico", "index-cards.css",
+	case "transmutation.js", "transmutation.css", "first-recipe.js", "collections.js", "script-opcodes.js", "bottle-table.js", "bottle-table.css", "alchemy.js", "alchemy-presets.js", "alchemy-protocols.js", "alchemy-bridge.js", "alchemy-fields.js", "alchemy.css",
+		"app.js", "block-viewport.css", "block-viewport.js", "explorer-features.css",
+		"explorer-features.js", "gateway-mark.svg", "observatory.svg", "observatory-mark.svg", "observatory-dial.svg", "observatory-icons.svg", "details-lens.svg", "gateway.ico", "index-cards.css",
 		"index-cards.js", "index-help-content.js", "index-help.css", "index-help.js",
 		"index-progress.js", "index-scrollbar-geometry.js", "index-timeline.css", "index-timeline.js", "index-presentation.css", "index-presentation.js", "index-browser.css", "index-browser.js",
-		"index-transport.js", "index-workspace.js", "bitcoin-sheet.js", "table-fields.js", "navigation.css", "network.css",
+		"index-transport.js", "index-workspace.js", "bitcoin-sheet.js", "sheet-sizing.js", "table-fields.js", "navigation.css", "network.css",
 		"network.js", "recipe-ai-tools.js", "recipe-document.js", "recipe-editor.css",
 		"recipe-editor.js", "recipe-flow-editor.css", "recipe-flow-editor.js", "recipe-flow-program-editor.js",
 		"recipe-flow-program.js", "recipe-flow-starters.js", "recipe-help-content.js", "recipe-help-host.js",

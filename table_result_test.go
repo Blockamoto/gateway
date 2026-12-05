@@ -13,7 +13,7 @@ func TestTableResultPublishesExactFieldsWithoutRawRetention(t *testing.T) {
 	closeWorker := a.registerBRecipeRoutes(http.NewServeMux())
 	defer closeWorker()
 	source := blocks[0]
-	a.tableBlockCache.body = workbenchSourceBlock{view: source}
+	a.tableBlockCache.remember(workbenchSourceBlock{view: source})
 	handler := indexInterfaceHandler(a)
 	ctx := context.Background()
 	save := func(id, text string) bTrackEntry {
@@ -47,7 +47,7 @@ func TestTableResultPublishesExactFieldsWithoutRawRetention(t *testing.T) {
 	call(witnesses, source.Hash, 200)
 	// Discard our only copy of the block. The selected result and an empty
 	// check remain independently readable, and a retry uses the same unit.
-	a.tableBlockCache.body = workbenchSourceBlock{}
+	a.tableBlockCache = tableBlockCache{}
 	if next := call(output, source.Hash, 200); next != unit {
 		t.Fatalf("retry changed the result: %s", next)
 	}

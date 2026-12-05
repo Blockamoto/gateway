@@ -9,19 +9,22 @@ import (
 type bTrackStateSpec struct {
 	Origin int64    `json:"origin"`
 	Slots  []string `json:"slots"`
+	Keyed  bool     `json:"keyed,omitempty"`
+	Ledger bool     `json:"ledger,omitempty"`
 }
 
 // Rows and the resulting state share one immutable unit and one pack publication.
 // The origin is part of the saved recipe. Its first unit has no parent.
 type bTrackCheckpoint struct {
+	Root       string            `json:"root,omitempty"`
 	ParentHash string            `json:"parent_hash,omitempty"`
 	ParentUnit string            `json:"parent_unit,omitempty"`
 	Values     map[string]uint64 `json:"values"`
 }
 
 type bTrackPrior struct {
-	Hash, Unit string
-	Values     map[string]uint64
+	Hash, Unit, Root string
+	Values           map[string]uint64
 }
 
 func (e bTrackEntry) checkState(cp *bTrackCheckpoint) error {
@@ -30,6 +33,9 @@ func (e bTrackEntry) checkState(cp *bTrackCheckpoint) error {
 	}
 	if e.State == nil || cp == nil || len(cp.Values) != len(e.State.Slots) {
 		return fmt.Errorf("Workbench checkpoint has incompatible state")
+	}
+	if e.State.Keyed != (cp.Root != "") || (e.State.Keyed && cp.Root != bEmptyTree && !recipeStoreHashValid(cp.Root)) {
+		return fmt.Errorf("invalid Workbench keyed checkpoint")
 	}
 	for _, name := range e.State.Slots {
 		if _, ok := cp.Values[name]; !ok {
@@ -90,7 +96,7 @@ func (a *app) bTrackPrior(ctx context.Context, s *bTrackStore, e bTrackEntry, h 
 	if err != nil {
 		return prior, err
 	}
-	return bTrackPrior{hash, unit, cp.Values}, nil
+	return bTrackPrior{hash, unit, cp.Root, cp.Values}, nil
 }
 
 // The outer guard holds the selected headers and exact recipe revision throughout

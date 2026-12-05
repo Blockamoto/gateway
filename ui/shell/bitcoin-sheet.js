@@ -1,26 +1,65 @@
 'use strict';
 window.GatewayBitcoinSheet=(()=>{
   const columns={
-    blocks:['height','block_hash'],
-    transactions:['tx_index','txid','input_count','output_count','length','has_witness','version','locktime','weight','wtxid','offset','stripped_size','coinbase'],
+    blocks:['height','block_hash','transaction_count','length','version','previous_hash','merkle_root','timestamp','bits','nonce','offset','header_offset','header_length','count_offset','count_length','difficulty_period','halving_era','subsidy_sats'],
+    transactions:['tx_index','txid','input_count','output_count','length','has_witness','version','locktime','weight','marker','flag','wtxid','offset','stripped_size','coinbase'],
     inputs:['input_index','prev_txid','prev_vout','sequence','script_sig','item_count','length','script_length','offset','script_offset'],
     outputs:['output_index','value_sats','script_pubkey','script_length','length','offset','script_offset'],
+    script:['token_index','opcode','token_bytes','is_push','data','offset','length','data_offset','data_length','error'],
     witnesses:['item_index','data','data_length','script_candidate','item_count','offset','length','data_offset']
   };
   const names={
-    height:'Height',block_hash:'Block hash',tx_index:'Transaction',txid:'Transaction ID',wtxid:'Witness txid',
+    difficulty_period:'Difficulty period',halving_era:'Halving era',subsidy_sats:'Subsidy (sats)',
+    token_index:'Token',token_bytes:'Token bytes',is_push:'Push',error:'Error',height:'Height',transaction_count:'Transactions',previous_hash:'Previous hash',merkle_root:'Merkle root',
+    header_offset:'Header offset',header_length:'Header bytes',count_offset:'Count offset',count_length:'Count bytes',
+    block_hash:'Block hash',tx_index:'Transaction',txid:'Transaction ID',wtxid:'Witness txid',
     input_index:'Input',output_index:'Output',item_index:'Witness item',input_count:'Inputs',output_count:'Outputs',
     length:'Bytes',has_witness:'Witness',prev_txid:'Previous txid',prev_vout:'Previous output',item_count:'Witness items',
     value_sats:'Value (sats)',script_pubkey:'Locking script',script_sig:'Input script',script_length:'Script bytes',
     data_length:'Data bytes',data:'Witness data',locktime:'Lock time',stripped_size:'Stripped bytes',script_candidate:'Script candidate'
   };
-  const titles={blocks:'Blocks',transactions:'Transactions',inputs:'Inputs',outputs:'Outputs',witnesses:'Witness items'};
-  const textFields=new Set(['block_hash','txid','wtxid','prev_txid','script_pubkey','script_sig','data','has_witness','coinbase','script_candidate']);
+  const titles={blocks:'Blocks',transactions:'Transactions',inputs:'Inputs',outputs:'Outputs',witnesses:'Witness items',script:'Script tokens'};
+  const textFields=new Set(['token_bytes','is_push','error','previous_hash','merkle_root','block_hash','txid','wtxid','prev_txid','script_pubkey','script_sig','data','has_witness','coinbase','script_candidate']);
   const display=k=>names[k]||k[0].toUpperCase()+k.slice(1).replaceAll('_',' ');
   const number=n=>n.toLocaleString('en-US');
   const pageSize=30;
 
-  function mount({parent,kind,coords={},request,signal,initialHeight,expand,describe,keep}){
+  // The panel scrolls vertically, but each grid has its own horizontal scroller.
+  // Pin the actual table head so its controls and column widths stay in sync.
+  function pinHeaders(panel,listing,signal){
+    let frame;
+    function update(){
+      frame=undefined;
+      const top=panel.getBoundingClientRect().top+panel.clientTop;
+      const grids=Array.from(listing.querySelectorAll('.sheet-grid'),table=>({
+        head:table.tHead,rect:table.getBoundingClientRect(),height:table.tHead.offsetHeight
+      }));
+      // A nested section takes the place of the current heading as it reaches the top.
+      let boundary=Infinity;
+      for(let i=grids.length-1;i>=0;i--){
+        const {head,rect,height}=grids[i];
+        const y=Math.max(0,Math.min(top-rect.top,Math.min(rect.bottom,boundary)-rect.top-height));
+        const move=y?'translateY('+y+'px)':'';
+        if(head.style.transform!==move)head.style.transform=move;
+        if(rect.bottom>top&&rect.height)boundary=rect.top;
+      }
+    }
+    function schedule(){if(frame===undefined)frame=requestAnimationFrame(update);}
+    const resize=new ResizeObserver(schedule);
+    resize.observe(panel);resize.observe(listing);
+    panel.addEventListener('scroll',schedule,{passive:true,signal});
+    signal.addEventListener('abort',()=>{resize.disconnect();cancelAnimationFrame(frame);},{once:true});
+    schedule();
+  }
+
+  // Position labels are presentation only. Sort, filter and select by the original numeric index.
+  function blocator({height,tx_index:tx,input_index:input,output_index:output}){
+    if(!Number.isSafeInteger(tx))return String(height);
+    const parent=tx+'.'+height;
+    if(Number.isSafeInteger(input))return 'i'+input+'.'+parent;
+    return Number.isSafeInteger(output)?output+'.'+parent:parent;
+  }
+  function mount({parent,kind,coords={},mode,hint,fieldsButton,hiddenFields,onPage,selectRow,request,signal,initialHeight,expand,describe,keep,prepareBlock}){
     const doc=parent.ownerDocument;
     function el(tag,text,cls){
       const n=doc.createElement(tag);
@@ -28,163 +67,492 @@ window.GatewayBitcoinSheet=(()=>{
       if(cls)n.className=cls;
       return n;
     }
-    const name=titles[kind],keys=columns[kind],primary=keys[0],blocks=kind==='blocks';
+    const name=kind==='script'&&coords.item_index!==undefined?'Witness as script':titles[kind],keys=columns[kind],primary=keys[0],blocks=kind==='blocks';
     const title=blocks?'Block height':display(primary);
     const sheet=el('section',undefined,'btc-sheet');
-    const form=el('form',undefined,'sheet-tools');
-    form.append(el('strong',name));
-    function input(label,placeholder,numeric=true){
-      const n=el('input');
-      n.type=numeric?'number':'search';
-      n.placeholder=placeholder;n.setAttribute('aria-label',label);
-      if(numeric)n.step='1';
-      return n;
-    }
     function button(text,label,action){
       const b=el('button',text);b.type='button';b.setAttribute('aria-label',label);b.onclick=action;return b;
     }
-    const from=input(title+' from','From'),to=input(title+' to','To');
-    from.min=to.min='0';
-    if(initialHeight!==undefined)from.value=String(initialHeight);
-    form.append(from,el('span','–'),to);
-    const field=el('select');field.setAttribute('aria-label','Filter '+name+' by');
-    field.append(new Option('Filter column',''));
-    for(const k of keys.slice(1))field.append(new Option(display(k),k));
-    const text=input(name+' contains','Contains',false),low=input(name+' minimum','Min'),high=input(name+' maximum','Max');
-    text.maxLength=blocks?64:256;
-    function filterType(){
-      const isText=textFields.has(field.value);
-      low.hidden=high.hidden=!field.value||isText;text.hidden=!isText;
-      for(const n of [text,low,high])n.disabled=n.hidden;
-    }
-    field.onchange=filterType;
-    filterType();
-    if(blocks){field.value='block_hash';field.hidden=true;filterType();text.placeholder='Filter block hash';}
-    const apply=el('button','Apply');apply.type='submit';apply.setAttribute('aria-label','Apply '+name);
-    const reset=button('Reset','Reset '+name,()=>{
-      for(const n of [from,to,low,high,text])n.value='';
-      field.value=blocks?'block_hash':'';filterType();
-      sort=primary;order='asc';submit();
-    });
-    form.append(field,text,low,high,apply,reset);
+    const footer=el('footer',undefined,'sheet-footer');
     const pager=el('div',undefined,'sheet-pager');
     const status=el('span','','sheet-page-status');status.setAttribute('role','status');
-    const prev=button('‹','Previous '+name,()=>load(Math.max(0,offset-pageSize)));
-    const next=button('›','Next '+name,()=>load(offset+pageSize));
-    pager.append(status,prev,next);
+    const prev=button('\u2039','Previous '+name,()=>load(Math.max(0,offset-pageSize)));
+    const next=button('\u203a','Next '+name,()=>load(offset+pageSize));
+    const reset=button('Reset','Reset '+name,()=>{
+      query={};sort=primary;order='asc';leaveJump();load(0);
+    });
+    reset.hidden=true;
+    pager.append(el('strong',name),status,reset,prev,next);
+    if(fieldsButton)pager.append(fieldsButton);
+    if(mode)pager.append(mode);
+    footer.append(pager);
+    if(hint)footer.append(hint);
     const wrap=el('div',undefined,'sheet-scroll');
     const table=el('table',undefined,'sheet-grid');table.setAttribute('aria-label',name);
-    const header=table.createTHead().insertRow(),body=table.createTBody();
-    const toolbar=el('div',undefined,'sheet-toolbar');
-    toolbar.append(form,pager);
-    wrap.append(table);sheet.append(toolbar,wrap);parent.append(sheet);
+    const head=table.createTHead(),header=head.insertRow(),body=table.createTBody();
+    wrap.append(table);sheet.append(wrap);parent.append(sheet);
+    (blocks?parent:sheet).append(footer);
+    const panel=sheet.closest('#indexed-fields-panel');
+    if(blocks){
+      parent.classList.add('sheet-listing');
+      if(panel)pinHeaders(panel,parent,signal);
+    }
+    // Give each grid its own scroll range, independent of its parents and children.
+    function linkFooterScroll(){
+      const bar=el('div',undefined,'sheet-bottom-scroll'),track=el('div');
+      bar.setAttribute('role','region');
+      bar.setAttribute('aria-label','Scroll '+name+' horizontally');
+      bar.tabIndex=0;
+      bar.append(track);
+      footer.prepend(bar);
+      const followGrid=()=>{
+        bar.scrollLeft=wrap.scrollLeft;
+        sheet.toggleAttribute('data-more-right',wrap.scrollWidth-wrap.clientWidth-wrap.scrollLeft>1);
+      };
+      let idle;
+      wrap.addEventListener('scroll',()=>{
+        followGrid();
+        if(blocks)return;
+        // Touch and horizontal wheel scrolling can start without a hover.
+        bar.setAttribute('data-scrolling','');
+        clearTimeout(idle);
+        idle=setTimeout(()=>bar.removeAttribute('data-scrolling'),900);
+      },{passive:true,signal});
+      bar.addEventListener('scroll',()=>{wrap.scrollLeft=bar.scrollLeft;},{passive:true,signal});
+      const resize=new ResizeObserver(()=>{
+        bar.hidden=wrap.scrollWidth<=wrap.clientWidth;
+        track.style.width=(bar.clientWidth+wrap.scrollWidth-wrap.clientWidth)+'px';
+        followGrid();
+      });
+      resize.observe(wrap);resize.observe(table);resize.observe(bar);
+      signal.addEventListener('abort',()=>{clearTimeout(idle);resize.disconnect();},{once:true});
+    }
+    linkFooterScroll();
     let sort=primary,order='asc',offset=0,query={},serial=0,flight,autofocus=initialHeight;
-    const opened=new Map();
+    let displayed=[],lastTotal,refreshPending=false;
+    const opened=new Map(),blockViews=new Map(),targets=new Map();
+    let ready,returnView;
+    const back=button('Return to filters','Return to '+name+' filters',()=>{
+      if(!returnView)return;
+      ({query,sort,order}=returnView);
+      const start=returnView.offset;
+      leaveJump();
+      load(start);
+    });
+    back.hidden=true;pager.insertBefore(back,reset);
+    function leaveJump(){returnView=null;back.hidden=true;}
+    function mark(line,key){
+      const root=panel||parent;
+      root.querySelectorAll('tr[aria-current=true]').forEach(row=>{
+        row.removeAttribute('aria-current');
+        delete row.dataset.pickedKey;
+        row.querySelector(':scope > [data-picked]')?.removeAttribute('data-picked');
+      });
+      if(key!==undefined){
+        line.dataset.pickedKey=key;
+        line.cells[keys.indexOf(key)].setAttribute('data-picked','');
+      }
+      line.setAttribute('aria-current','true');
+    }
+    async function reveal(position,openChild,valid,expectedHash){
+      await ready;
+      if(signal.aborted||!valid())return;
+      if(!targets.has(position)){
+        const first=Number(query.from||0),last=first+lastTotal-1;
+        if(sort!==primary||Object.keys(query).some(k=>k.includes('.'))||position<first||position>last){
+          if(!returnView){
+            returnView={query,sort,order,offset};
+            back.hidden=false;
+          }
+          query={};sort=primary;order='asc';
+        }
+        const rank=order==='desc'?last-position:position-Number(query.from||0);
+        await load(Math.floor(rank/pageSize)*pageSize);
+      }
+      if(signal.aborted||!valid())return;
+      const target=targets.get(position);
+      if(!target||expectedHash&&target.data.block_hash!==expectedHash)return;
+      mark(target.line);
+      if(panel){
+        const rect=target.line.getBoundingClientRect(),bounds=panel.getBoundingClientRect();
+        const inset=head.offsetHeight+4;
+        if(rect.top<bounds.top+inset||rect.bottom>bounds.bottom-(panel.querySelector('.sheet-listing > .sheet-footer')?.offsetHeight||0))
+          panel.scrollTop+=rect.top-bounds.top-inset;
+      }
+      if(openChild)return target.open();
+    }
+    const fieldsFor=k=>k===primary?['from','to']:['min.'+k,'max.'+k,'q.'+k,'eq.'+k];
+    function hasFilter(k){return fieldsFor(k).some(f=>Object.hasOwn(query,f));}
+    function reflectControls(){
+      reset.hidden=!Object.keys(query).length&&sort===primary&&order==='asc';
+      headers.forEach((th,i)=>{
+        const k=keys[i],active=hasFilter(k);
+        th.toggleAttribute('data-filtered',active);
+        const trigger=th.querySelector('.sheet-filter');
+        trigger.title=active?'Filter '+display(k)+' (active)':'Filter '+display(k);
+        if(active)trigger.setAttribute('aria-description','Filter applied');
+        else trigger.removeAttribute('aria-description');
+      });
+    }
+    function sortColumn(k,direction){
+      sort=k;order=direction;load(0);
+    }
     const headers=keys.map(k=>{
       const th=el('th');th.scope='col';
       const b=button(display(k),'Sort '+name+' by '+display(k),()=>{
-        order=sort===k&&order==='asc'?'desc':'asc';sort=k;load(0);
+        sortColumn(k,sort===k&&order==='asc'?'desc':'asc');
       });
-      th.append(b);header.append(th);return th;
+      b.className='sheet-sort';
+      let dismissing=false;
+      const filter=button('','Filter '+name+' by '+display(k),()=>{
+        if(!dismissing)openFilter(k,filter);
+        dismissing=false;
+      });
+      // The browser light-dismisses a popover on pointer-up, before click.
+      filter.onpointerdown=()=>{dismissing=filter.getAttribute('aria-expanded')==='true';};
+      filter.onkeydown=()=>{dismissing=false;};
+      filter.className='sheet-filter';filter.setAttribute('aria-haspopup','dialog');filter.setAttribute('aria-expanded','false');
+      th.append(b,filter);header.append(th);return th;
     });
-    function submit(){
-      const args={};
-      for(const [key,n] of [['from',from],['to',to],['min',low],['max',high],['q',text]]){
-        if(!n.disabled&&n.value.trim()!=='')args[key]=n.value.trim();
-      }
-      if(Number(args.from)>Number(args.to)||Number(args.min)>Number(args.max)){
-        status.textContent='The start of a range must come before or equal its end.';return;
-      }
-      if(!blocks&&field.value&&(args.min!==undefined||args.max!==undefined||args.q!==undefined))args.field=field.value;
-      query=args;load(0);
+    const fitColumns=window.GatewaySheetSizing?.(table,headers,body,signal);
+    function applyFields(){
+      headers.forEach((th,i)=>{
+        const hide=i!==0&&hiddenFields?.has(kind+'.'+keys[i])===true;
+        th.hidden=hide;
+        for(const {line} of targets.values())line.cells[i].hidden=hide;
+      });
+      fitColumns?.();
     }
-    form.onsubmit=e=>{e.preventDefault();submit();};
+    function openFilter(k,trigger){
+      const primaryRange=k===primary,asText=textFields.has(k),date=k==='timestamp';
+      const isBool=['is_push','has_witness','coinbase','script_candidate'].includes(k);
+      const caption=primaryRange?title:display(k);
+      const menu=el('form',undefined,'sheet-filter-menu');
+      menu.popover='auto';menu.setAttribute('role','dialog');menu.setAttribute('aria-label',name+' / '+caption);
+      const close=()=>{menu.hidePopover();trigger.focus({preventScroll:true});};
+      const heading=el('div',undefined,'sheet-menu-heading');
+      heading.append(el('strong',caption),button('\u00d7','Close filter',close));
+      const sorts=el('div',undefined,'sheet-menu-sort');
+      for(const direction of ['asc','desc']){
+        const label=direction==='asc'?'Ascending':'Descending';
+        const action=button(label,label,()=>{close();sortColumn(k,direction);});
+        action.setAttribute('aria-pressed',String(sort===k&&order===direction));
+        sorts.append(action);
+      }
+      menu.append(heading,sorts);
+      function control(label,accessible,type,value){
+        const group=el('label',label);
+        const n=el(type==='select'?'select':'input');
+        if(type!=='select')n.type=type;
+        n.setAttribute('aria-label',accessible);
+        if(value!==undefined)n.value=value;
+        group.append(n);menu.append(group);return n;
+      }
+      const [minKey,maxKey,containsKey,exactKey]=fieldsFor(k);
+      let first,second,match,format;
+      const ops=k==='opcode'&&window.GatewayScriptOpcodes;
+      let named;
+      if(ops){
+        named=control('Exact opcode',caption+' name','search','');
+        named.placeholder='OP_CHECKSIG or 0xac';
+        const choices=el('datalist');choices.id='sheet-opcode-choices';
+        for(const [byte,label] of Object.entries(ops.names))choices.append(new Option(byte,label));
+        named.setAttribute('list',choices.id);menu.append(choices);
+      }
+      if(isBool){
+        first=control('Value',caption+' value','select');
+        first.append(new Option('All',''),new Option('True','true'),new Option('False','false'));
+        first.value=query[exactKey]??'';
+      }else if(asText){
+        match=control('Match',caption+' match','select');
+        match.append(new Option('Contains','contains'),new Option('Equals','equals'));
+        match.value=Object.hasOwn(query,exactKey)?'equals':'contains';
+        first=control('Text',name+' contains','search',query[exactKey]??query[containsKey]??'');
+        first.placeholder='Enter text';first.maxLength=blocks?64:256;
+      }else{
+        if(date){
+          format=control('Filter by','Timestamp format','select');
+          format.append(new Option('Date (UTC)','date'),new Option('Unix seconds','number'));
+          if(query[minKey]%86400>0||query[maxKey]%86400<86399)format.value='number';
+        }
+        first=control('From',primaryRange?title+' from':name+' minimum','number');
+        second=control('To',primaryRange?title+' to':name+' maximum','number');
+        function bounds(){
+          [first,second].forEach((n,i)=>{
+            const raw=query[i?maxKey:minKey];
+            n.type=format?.value||'number';n.placeholder=i?'No maximum':'No minimum';
+            n.value=raw===undefined?'':n.type==='date'?new Date(Number(raw)*1000).toISOString().slice(0,10):raw;
+            if(primaryRange){n.min='0';n.max='2147483647';}
+            if(date){n.min=n.type==='date'?'1970-01-01':'0';n.max=n.type==='date'?'2106-02-07':'4294967295';}
+          });
+        }
+        bounds();if(format)format.onchange=()=>{bounds();place();};
+      }
+      if(named){
+        if(query[minKey]!==undefined&&query[minKey]===query[maxKey]){
+          named.value=ops.name(Number(query[minKey]))||'';first.value=second.value='';
+        }
+        named.oninput=()=>{if(named.value)first.value=second.value=''};
+        first.oninput=second.oninput=()=>{named.value=''};
+      }
+      const error=el('span','','sheet-menu-error');error.setAttribute('role','alert');
+      const actions=el('div',undefined,'sheet-menu-actions');
+      const clear=button('Clear filter','Clear '+name+' '+display(k)+' filter',()=>apply({}));
+      clear.disabled=!hasFilter(k);
+      const submit=el('button','Apply');submit.type='submit';submit.setAttribute('aria-label','Apply '+name);
+      actions.append(clear,submit);menu.append(error,actions);
+      function apply(args){
+        const draft={...query};
+        for(const f of fieldsFor(k))delete draft[f];
+        query=Object.assign(draft,args);leaveJump();close();load(0);
+      }
+      menu.onsubmit=e=>{
+        e.preventDefault();
+        const args={};
+        if(named?.value.trim()){
+          const code=ops.parse(named.value);
+          if(code===undefined){error.textContent='Choose an opcode name or byte from 0 to 255.';place();return}
+          args[minKey]=args[maxKey]=String(code);
+        }else if(asText){
+          const value=first.value.trim();
+          if(value)args[isBool||match.value==='equals'?exactKey:containsKey]=value;
+        }else{
+          const days=first.type==='date';
+          if(first.value)args[minKey]=days?first.valueAsNumber/1000:first.value;
+          if(second.value)args[maxKey]=days?Math.min(4294967295,second.valueAsNumber/1000+86399):second.value;
+          if(Number(args[minKey])>Number(args[maxKey])){
+            error.textContent='From must be less than or equal to To.';place();return;
+          }
+        }
+        apply(args);
+      };
+      // Use the top layer so an open menu is never cropped by a nested grid.
+      const life=new AbortController();
+      const place=()=>{
+        const rect=trigger.getBoundingClientRect(),gap=6;
+        const left=rect.right-menu.offsetWidth;
+        menu.style.left=Math.max(gap,Math.min(left<gap?rect.left:left,window.innerWidth-menu.offsetWidth-gap))+'px';
+        const below=rect.bottom+gap;
+        const top=below+menu.offsetHeight<=window.innerHeight?below:rect.top-menu.offsetHeight-gap;
+        menu.style.top=Math.max(gap,top)+'px';
+      };
+      menu.addEventListener('toggle',e=>{
+        if(e.newState==='closed'){
+          trigger.setAttribute('aria-expanded','false');life.abort();menu.remove();
+        }
+      });
+      sheet.append(menu);trigger.setAttribute('aria-expanded','true');
+      menu.showPopover({source:trigger});place();
+      first.focus({preventScroll:true});
+      window.addEventListener('resize',place,{signal:life.signal});
+      const left=wrap.scrollLeft,top=panel?.scrollTop;
+      for(const node of [panel,wrap])node?.addEventListener('scroll',()=>{
+        if(wrap.scrollLeft!==left||panel?.scrollTop!==top)menu.hidePopover();
+      },{passive:true,signal:life.signal});
+    }
     function render(rows){
+      const previous=body.querySelector(':scope > tr[aria-current=true]')?.dataset;
+      targets.clear();
       const fragment=doc.createDocumentFragment();
       const visible=new Set();
       for(const data of rows){
         const pos=data[primary],identity=blocks?data.block_hash:pos;
         visible.add(identity);
         const line=el('tr');line.dataset.position=pos;
+        let view;
+        if(blocks){
+          view=blockViews.get(identity);
+          if(!view){
+            view=prepareBlock(data);
+            blockViews.set(identity,view);
+          }
+          view.update=dataPatch=>{Object.assign(data,dataPatch);paintCells();fitColumns?.();};
+        }
         const detail=el('tr',undefined,'sheet-extra'),cell=el('td'),inner=el('div',undefined,'sheet-inside');
         cell.colSpan=keys.length;cell.append(inner);detail.append(cell);
         const drafts=el('div',undefined,'table-field-drafts');
         inner.append(drafts);
-        const toggle=button(number(pos),describe(data),()=>{
+        line.dataset.identity=String(identity);
+        if(previous?.identity===String(identity)){
+          line.setAttribute('aria-current','true');
+          if(previous.pickedKey)line.dataset.pickedKey=previous.pickedKey;
+        }
+        const select=(wait,key)=>{
+          mark(line,key);
+          selectRow?.(data,wait);
+        };
+        line.tabIndex=0;
+        const control='button,input,select,label,a,textarea';
+        line.onmousedown=event=>{
+          // Keep drag-to-copy, but don't let a quick second click select a word.
+          if(event.detail===2&&!event.target.closest(control))event.preventDefault();
+        };
+        line.onclick=event=>{
+          if(event.target.closest(control)||doc.getSelection()?.toString())return;
+          const key=keys[event.target.closest('td')?.cellIndex];
           if(opened.has(identity)){
-            opened.get(identity).remove();opened.delete(identity);
-          }else{
-            const panel=el('div',undefined,'sheet-expanded');
-            opened.set(identity,panel);inner.append(panel);
-            expand(panel,data);
+            closeRow();
+            if(line.hasAttribute('aria-current'))mark(line,key);
+            else select(undefined,key);
+            return;
           }
-          toggle.setAttribute('aria-expanded',String(opened.has(identity)));
+          if(key===primary&&kind!=='script'){
+            select(open(),key);
+            return;
+          }
+          if(key!==undefined&&line.hasAttribute('aria-current')&&line.dataset.pickedKey===key){
+            if(kind!=='script')open();
+            return;
+          }
+          select(undefined,key);
+        };
+        line.onkeydown=event=>{
+          if(event.target===line&&['Enter',' '].includes(event.key)){event.preventDefault();select();}
+        };
+        function open(){
+          if(!opened.has(identity)){
+            const child=view?.panel||el('div',undefined,'sheet-expanded');
+            opened.set(identity,child);inner.append(child);
+            toggle.setAttribute('aria-expanded','true');
+            if(view)child.ready=view.open();else expand(child,data);
+          }
+          const child=opened.get(identity);
+          return Promise.resolve(child.ready).then(()=>child);
+        }
+        targets.set(pos,{line,data,open,inner});
+        function closeRow(){
+          view?.close();
+          opened.get(identity).remove();
+          opened.delete(identity);
+          toggle.setAttribute('aria-expanded','false');
+        }
+        const toggle=button('',describe(data),()=>{
+          if(opened.has(identity))closeRow();
+          else select(open());
         });
         toggle.className='index-browser-disclosure';
         toggle.setAttribute('aria-expanded',String(opened.has(identity)));
-        for(const k of keys){
-          const td=line.insertCell();
-          const val=data[k];
-          const content=el('div',undefined,'sheet-value');
-          if(keep&&val!==undefined)keep(content,data,k,drafts);
-          if(k===primary)content.append(toggle);
-          else{
-            const label=el('span',typeof val==='number'?number(val):String(val??'—'));
-            if(typeof val==='string'){
-              label.className='sheet-hex';
-              if(val.length>20){
-                label.title=val;
-                const show=button('…','Show full '+display(k)+' for '+describe(data),()=>{
-                  label.classList.toggle('show-full');
-                  show.textContent=label.classList.contains('show-full')?'−':'…';
-                });
-                content.append(label,show);
-              }else content.append(label);
-            }else content.append(label);
+        function paintCells(){
+          line.replaceChildren();
+          if(view)view.bind(drafts);
+          for(const k of keys){
+            const td=line.insertCell();
+            td.hidden=headers[td.cellIndex].hidden;
+            if(line.dataset.pickedKey===k)td.setAttribute('data-picked','');
+            const val=data[k];
+            const content=el('div',undefined,'sheet-value');
+            if(view&&k!==primary&&!['difficulty_period','halving_era','subsidy_sats'].includes(k))view.keep(content,k);
+            else if(keep&&val!=null)keep(content,data,k,drafts);
+            if(k===primary){
+              if(kind!=='script')content.append(toggle);
+              const coordinate=['blocks','transactions','inputs','outputs'].includes(kind);
+              content.append(el('span',coordinate?blocator({...coords,...data}):number(pos)));
+            }
+            else{
+              const opcode=k==='opcode'&&window.GatewayScriptOpcodes?.name(val);
+              const label=el('span',opcode?opcode+' · '+val:typeof val==='number'?number(val):String(val??'—'));
+              if(opcode)label.title=window.GatewayScriptOpcodes.describe(val);
+              if(val==null&&blocks){
+                label.title='Unavailable locally. Expand this block to fetch its bytes.';
+                label.setAttribute('aria-label','Unavailable locally');
+                label.className='sheet-unavailable';
+              }
+              if(typeof val==='string'){
+                label.className='sheet-hex';
+                if(val.length>20)label.title=val;
+              }
+              content.append(label);
+            }
+            td.append(content);
           }
-          td.append(content);
         }
+        paintCells();
         if(opened.has(identity))inner.append(opened.get(identity));
         fragment.append(line,detail);
-        if(autofocus===pos&&!opened.has(identity))toggle.click();
+        if(autofocus===pos&&!opened.has(identity))open();
       }
       autofocus=undefined;
       for(const key of opened.keys())if(!visible.has(key))opened.delete(key);
+      for(const [key,view] of blockViews){
+        if(!visible.has(key)&&!view.hasDraft()){view.dispose();blockViews.delete(key);}
+      }
       body.replaceChildren(fragment);
+      applyFields();
+      onPage?.(rows);
+
     }
-    async function load(start){
+    // Only revisit the submitted page. Never apply unfinished edits or interrupt a user request.
+    function refresh(){
+      if(signal.aborted||doc.hidden||sheet.closest('[hidden]'))return;
+      if(flight){refreshPending=true;return;}
+      return load(offset,true);
+    }
+    async function load(start,quiet=false){
+      reflectControls();
       const ticket=++serial,begin=performance.now();
       flight?.abort();flight=new AbortController();
       const local=flight;
       const abort=()=>local.abort();
       signal.addEventListener('abort',abort,{once:true});
-      prev.disabled=next.disabled=true;
-      status.textContent='Loading…';
+      if(!quiet){prev.disabled=next.disabled=true;status.textContent='Loading…';}
       const params=new URLSearchParams({...coords,...query,offset:start,limit:pageSize,sort,order});
       if(!blocks)params.set('view',kind);
       try{
         const data=await request((blocks?'/api/v1/table/blocks?':'/api/v1/table/block?')+params,undefined,local.signal);
         if(signal.aborted||ticket!==serial)return;
-        if(!blocks&&(data.block_hash!==coords.block_hash||data.state!=='ready'))throw Error('Reopen the block to load its bytes.');
+        if(!blocks&&(data.height!==coords.height||data.block_hash!==coords.block_hash))throw Error('The selected block changed. Refresh the table.');
+        if(!blocks&&data.state!=='ready')throw Error('Block bytes unavailable. Select Apply to retry.');
         if(!Array.isArray(data.rows)||!Number.isSafeInteger(data.total))throw Error('Invalid Table response.');
-        offset=start;render(data.rows);
+        if(quiet&&start>0&&start>=data.total)return load(Math.max(0,Math.floor((data.total-1)/pageSize)*pageSize),true);
+        const samePage=quiet&&!body.hidden&&start===offset&&data.rows.length===displayed.length&&
+          data.rows.every((row,i)=>row.block_hash===displayed[i].block_hash&&row.height===displayed[i].height);
+        if(samePage){
+          // Keep expanded transaction grids, drafts, input focus and scroll position intact.
+          for(const [i,row] of data.rows.entries()){
+            const old=displayed[i],patch={};
+            for(const key of [...keys,'body_source']){
+              if(row[key]===undefined&&opened.has(row.block_hash))continue;
+              if(old[key]!==row[key])patch[key]=row[key];
+            }
+            if(Object.keys(patch).length)blockViews.get(row.block_hash).update(patch);
+          }
+          if(lastTotal===data.total)return;
+        }else{
+          offset=start;displayed=data.rows;render(displayed);
+        }
+        lastTotal=data.total;
         headers.forEach((th,i)=>{
           if(keys[i]===sort)th.setAttribute('aria-sort',order==='asc'?'ascending':'descending');
           else th.removeAttribute('aria-sort');
         });
         const total=data.total,shown=data.rows.length;
         let summary=shown?number(start+1)+'–'+number(start+shown)+' of '+number(total):'No matches';
+        if(!total&&kind==='script'&&!data.unfiltered_total&&!Object.keys(query).length)summary='Empty script';
         if(!total&&kind==='witnesses'&&!data.unfiltered_total&&!Object.keys(query).length)summary='Checked input · zero witness items.';
         const time=el('span');
         status.replaceChildren(el('span',summary),time);
         requestAnimationFrame(()=>{time.textContent=' · '+Math.round(performance.now()-begin)+' ms';});
-        prev.disabled=start===0;next.disabled=start+shown>=total;wrap.hidden=!shown;
+        prev.disabled=start===0;next.disabled=start+shown>=total;body.hidden=!shown;
+        if(!quiet&&panel){
+          const delta=sheet.getBoundingClientRect().top-panel.getBoundingClientRect().top-panel.clientTop;
+          if(delta<0)panel.scrollTop+=delta;
+        }
       }catch(err){
         if(local.signal.aborted||ticket!==serial)return;
-        status.textContent=err.message;wrap.hidden=true;
-      }finally{signal.removeEventListener('abort',abort);}
+        if(!quiet){status.textContent=err.message;body.hidden=true;}
+      }finally{
+        signal.removeEventListener('abort',abort);
+        if(flight===local){
+          flight=null;
+          if(refreshPending){refreshPending=false;refresh();}
+        }
+      }
     }
-    submit();
+    if(initialHeight!==undefined)query.from=String(initialHeight);
+    ready=load(0);
+    sheet.dataset.sheetKind=kind;
+    sheet.gatewaySheet={refresh,reveal,applyFields,target:height=>targets.get(height),first:()=>displayed[0]?.height};
+    return sheet.gatewaySheet;
   }
-  return {mount};
+  return {mount,blocator,columns,names,titles,display};
 })();

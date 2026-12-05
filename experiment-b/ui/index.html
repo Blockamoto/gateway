@@ -6,7 +6,10 @@
   <meta name="color-scheme" content="light dark">
   <title>Recipe editor · Gateway</title>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="/shell/bottle-table.css">
   <script src="/shell/theme.js"></script>
+  <script defer src="/shell/script-opcodes.js"></script>
+<script defer src="/shell/bottle-table.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
@@ -35,6 +38,7 @@
             <button id="run" class="button primary"><span class="play-icon" aria-hidden="true"></span>Run test</button>
             <button id="validate" class="button validate">Validate</button>
             <button id="register-index-recipe" class="button outline" aria-haspopup="dialog" disabled>Save recipe</button>
+            <button id="add-saved-track" class="button outline" hidden>Add to timeline</button>
           </div>
           <span id="cursor" class="cursor">Ln 1, Col 1</span>
         </div>
@@ -60,8 +64,8 @@
               <textarea id="heights" rows="2" placeholder="Separate heights with commas or spaces" spellcheck="false"></textarea>
             </div>
             <div class="source-fields range-fields" data-fields="range" hidden>
-              <div><label for="range-start">First height</label><input id="range-start" inputmode="numeric" list="catalog-heights" autocomplete="off"></div>
-              <div><label for="range-end">Last height</label><input id="range-end" inputmode="numeric" list="catalog-heights" autocomplete="off"></div>
+              <div><label for="range-start">First height</label><input id="range-start" value="0" inputmode="numeric" list="catalog-heights" autocomplete="off"></div>
+              <div><label for="range-end">Last height</label><input id="range-end" value="1" inputmode="numeric" list="catalog-heights" autocomplete="off"></div>
               <p id="block-range-hint" class="range-hint">Choose up to 32 consecutive blocks.</p>
             </div>
             <div class="source-fields" data-fields="paste" hidden>
@@ -84,14 +88,19 @@
         </div>
       </section>
     </div>
-    <section id="results" tabindex="-1" class="panel results" aria-labelledby="results-title">
+    <section id="results" tabindex="-1" class="panel results" aria-label="Recipe results">
       <div class="panel-heading results-heading">
-        <h2 id="results-title"><span class="table-icon" aria-hidden="true"></span> Test results <span id="result-count" class="counter" hidden></span></h2>
+        <h2 id="results-title" class="result-modes">
+          <button type="button" id="test-mode" aria-pressed="true" aria-controls="test-results">Test results <span id="result-count" class="counter" hidden></span></button>
+          <button type="button" id="saved-mode" aria-pressed="false" aria-controls="saved-results" hidden>Saved results</button>
+        </h2>
         <div id="result-actions" class="editor-actions" hidden>
           <a class="button outline small" id="download-result" download>Download JSON</a>
           <button class="button outline small" id="save-button">Save test result</button>
         </div>
       </div>
+      <div id="saved-results" hidden></div>
+      <div id="test-results">
       <div id="empty-results" class="empty-results">
         <span class="empty-grid" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
         <div><h3>No test results yet</h3><p>Run a test to inspect its rows, schema and evidence.</p></div>
@@ -112,6 +121,7 @@
           </div>
         </div>
         <div id="result-feedback" class="feedback inset" role="status" hidden></div>
+      </div>
       </div>
     </section>
   </main>
@@ -154,13 +164,19 @@
   <dialog id="index-recipes" aria-labelledby="index-recipes-title">
     <div class="dialog-heading"><h2 id="index-recipes-title">Index recipes</h2><button class="close" data-close aria-label="Close index recipes">×</button></div>
     <div class="dialog-body">
-      <p class="dialog-intro">Open a recipe to edit its instructions and try it on a block range.</p>
+      <input id="find-index-recipe" type="search" placeholder="Search by name or ID" aria-label="Find index recipes">
+      <p id="recipe-search-empty" hidden>No matching recipes.</p>
       <h3>Built-in recipes</h3>
       <div id="index-recipe-list" class="index-recipe-list"></div>
       <p id="index-recipes-feedback" class="feedback" role="status" hidden></p>
       <h3>Saved recipes</h3>
       <div id="registered-recipe-list" class="index-recipe-list"></div>
       <p id="registered-recipes-feedback" class="feedback" role="status" hidden></p>
+      <section id="recipe-archive" hidden>
+        <h3>Earlier recipes</h3>
+        <p class="dialog-intro">Open these recipes to read, edit or validate them. Some rely on older indexes and can’t run in this version.</p>
+        <div id="archive-recipe-list" class="index-recipe-list"></div>
+      </section>
     </div>
   </dialog>
   <dialog id="save-recipe-dialog" aria-labelledby="save-recipe-title">
@@ -168,7 +184,9 @@
     <form id="save-recipe-form" class="dialog-body">
       <label for="recipe-name">Recipe name</label><input id="recipe-name" required maxlength="80" autocomplete="off" placeholder="Name this recipe">
       <p id="save-recipe-feedback" class="feedback inset" role="status" hidden></p>
-      <div class="dialog-actions"><button type="button" class="button outline" data-close>Cancel</button><button id="save-recipe-submit" class="button primary" type="submit">Save recipe</button></div>
+      <div class="dialog-actions"><button type="button" class="button outline" data-close>Cancel</button><button id="save-recipe-submit" class="button primary" type="submit">Save recipe</button>
+        <button id="save-and-add-track" class="button outline" type="submit" hidden>Save and add to timeline</button>
+      </div>
     </form>
   </dialog>
   <dialog id="reference" aria-labelledby="reference-title">
@@ -205,6 +223,7 @@
       </dl>
       <h3>Derive fields from bytes</h3>
       <dl class="grammar">
+        <dt><code>block_fields</code></dt><dd>After <code>blocks</code>, keep the whole block’s <code>raw</code>, <code>offset</code> and <code>length</code>. Read <code>block_hash</code>, <code>version</code>, <code>previous_hash</code>, <code>merkle_root</code>, <code>timestamp</code>, <code>bits</code>, <code>nonce</code> and the declared <code>transaction_count</code>. Use <code>header_offset</code>, <code>header_length</code>, <code>count_offset</code> and <code>count_length</code> to locate the header and CompactSize count. This step leaves transactions undecoded.</dd>
         <dt><code>slice &lt;field&gt; &lt;offset&gt; &lt;length&gt; as &lt;name&gt;</code></dt><dd>Copy a byte span into a new field, starting at a zero-based byte offset.</dd>
         <dt><code>hash256 &lt;field&gt; as &lt;name&gt;</code></dt><dd>Double-SHA-256 the bytes and return the hash in Bitcoin display order.</dd>
         <dt><code>uintle &lt;field&gt; as &lt;name&gt;</code></dt><dd>Decode 1, 2, 4 or 8 bytes as an unsigned little-endian integer.</dd>

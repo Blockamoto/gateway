@@ -20,7 +20,7 @@ const snapshot={
   timeline:{tip_height:10,tracks:[{id:'headers',coverage:[{from:0,to:10}]},{id:'block-height',coverage:[{from:0,to:10}]},{id:'blocks',coverage:[{from:1,to:1}]}]},
   run:{prepared:{consumers:[{index:'old-recipe',recipe:true,armed:true}]}},providers:[],instances:[],live:[],jobs:[]
 };
-const recipe={id:'fixture-field',title:'Saved script fields',recipe:'fixture',revision:'a'.repeat(64),semantic_hash:'b'.repeat(64),runnable:true,kind:'facts',coverage:[{start_height:1,end_height:2}]};
+const recipe={id:'fixture-field',title:'Saved script fields',recipe:'fixture',schema:{script:'bytes',ordinal:'uint'},revision:'a'.repeat(64),semantic_hash:'b'.repeat(64),runnable:true,kind:'facts',coverage:[{start_height:1,end_height:2}]};
 const txInfo={tx_index:0,txid:hash,input_count:1,output_count:1};
 function indexedPage(q){
   assert.equal(q.get('index'),recipe.id);assert.equal(q.get('revision'),recipe.revision);
@@ -40,21 +40,28 @@ async function run(){
     const context=await browser.newContext({viewport:{width:1440,height:1000},serviceWorkers:'block'});
     const page=await context.newPage(),errors=[],unexpected=[],writes=[],reads=[];
     let hierarchy={revision:0,nodes:[]},repairAttempts=0;
+    const headerActions=[];
+    let savedTrack=null,failPlacement=false;
     page.setDefaultTimeout(8000);page.on('pageerror',error=>errors.push(error.message));
     await context.route('**/*',route=>{
       const request=route.request(),url=new URL(request.url()),pathname=url.pathname;
       const json=body=>route.fulfill({json:body});
       if(pathname.startsWith('/api/'))reads.push(pathname);
-      if(url.origin!=='http://gateway.test'){unexpected.push(request.url());return route.abort();}
+      if(url.origin!=='https://gateway.test'){unexpected.push(request.url());return route.abort();}
       if(pathname==='/indexes'){
         const html=fs.readFileSync(path.join(root,'ui','shell','indexes.html'),'utf8');
         return route.fulfill({contentType:'text/html',body:html.replaceAll('__INDEX_NONCE__','fixture').replace('__INDEX_BOOTSTRAP__','{}')});
       }
+      if(pathname==='/api/v1/setup')return json({progress:{}});
       if(pathname.startsWith('/shell/')){
         const file=path.resolve(root,'ui','.'+pathname);
         assert(file.startsWith(path.resolve(root,'ui','shell')+path.sep));
         return route.fulfill({body:fs.readFileSync(file),contentType:file.endsWith('.css')?'text/css':'text/javascript'});
       }
+      if(pathname==='/api/v1/headers'){
+        assert.equal(request.method(),'POST');headerActions.push(request.postDataJSON().action);return json({});
+      }
+      if(pathname==='/api/v1/network')return json({enabled:true,headers_user_paused:headerActions.at(-1)==='pause'});
       if(pathname==='/api/v1/appearance')return json({});
       if(pathname==='/api/v1/table/blocks')return json({rows:[{height:0,block_hash:hash}],total:1,tip_height:0});
       if(pathname==='/api/v1/table/block')return json({height:Number(url.searchParams.get('height')),block_hash:hash,state:'missing_body',rows:[],total:0});
@@ -65,7 +72,16 @@ async function run(){
         assert.equal(url.searchParams.get('key'),'1');
         return json({rows:[{height:1,block:hash}],chain_state:'selected_chain'});
       }
-      if(pathname==='/api/v1/index/recipe-tracks')return json({recipes:[recipe]});
+      if(pathname==='/api/v1/index/recipe-tracks'){
+        if(request.method()==='POST'){
+          const body=request.postDataJSON();
+          assert.equal(body.previous_revision,savedTrack?.revision);
+          savedTrack={...body,revision:(savedTrack?'d':'c').repeat(64),runnable:true,kind:'facts',coverage:[]};
+          return json({entry:savedTrack});
+        }
+        if(url.searchParams.get('id')===savedTrack?.id)return json({entry:savedTrack});
+        return json({recipes:savedTrack?[recipe,savedTrack]:[recipe]});
+      }
       if(pathname==='/api/v1/index/browser/repair'){
         const payload=request.postDataJSON();
         assert.deepEqual(payload,{index:recipe.id,revision:recipe.revision,height:4,block_hash:hash,unit:'e'.repeat(64)});
@@ -80,6 +96,7 @@ async function run(){
       }
       if(pathname==='/api/v1/index/layout/hierarchy'){
         if(request.method()==='POST'){
+          if(failPlacement)return route.fulfill({status:409,json:{error:'Layout changed.'}});
           const body=request.postDataJSON();assert.equal(body.expected_revision,hierarchy.revision);
           hierarchy={revision:hierarchy.revision+1,nodes:body.nodes};
         }
@@ -96,31 +113,72 @@ async function run(){
       }
       if(pathname==='/api/v1/index/block-map')return json({height:1,hash,total:1,transactions:block.transactions});
       if(pathname==='/api/v1/flow')return json({inputs:[],outputs:[]});
-      if(pathname==='/recipe-workbench/')return route.fulfill({contentType:'text/html',body:'<title>Recipe editor</title>'});
+      if(pathname==='/api/catalog')return json({blocks:[],producers:[]});
+      if(['/recipe-workbench/','/recipe-workbench/app.js','/recipe-workbench/styles.css'].includes(pathname)){
+        const file=pathname.split('/').pop()||'index.html';
+        return route.fulfill({path:path.join(root,'experiment-b','ui',file)});
+      }
       unexpected.push(pathname);return route.abort();
     });
-    await page.goto('http://gateway.test/indexes');
+    await page.goto('https://gateway.test/indexes?embedded=1');
     await page.locator('#index-timeline[data-healthy=true]').waitFor();
-    await page.waitForFunction(()=>document.querySelector('#workspace-indexes-panel h1')?.textContent==='Indexes');
+    await page.waitForFunction(()=>document.querySelector('#workspace-indexes-panel h1')?.textContent==='Overview');
+    assert.deepEqual(await page.locator('.timeline-track[data-index]').evaluateAll(rows=>rows.map(r=>r.dataset.index)),['block-height','headers']);
+    await page.evaluate(()=>{
+      window.GatewayFirstRecipe.edit=()=>{window.firstRecipeEdited=true};
+      window.GatewayFirstRecipe.read=()=>({hashes:true,headers:true,blocks:true});
+      window.dispatchEvent(new Event('gateway-first-recipe'));
+    });
     for(const [selector,key] of [['.timeline-track[data-index]','index'],['[data-index-progress]','indexProgress']]){
       const ids=await page.locator(selector).evaluateAll((nodes,k)=>nodes.map(node=>node.dataset[k]).sort(),key);
-      assert.deepEqual(ids,key==='index'?['block-height']:['block-height','blocks','headers']);
+      assert.deepEqual(ids,['block-height','blocks','headers']);
     }
     assert.equal(await page.locator('#timeline-tracks-tab,#timeline-block-bitmap-tab').count(),0);
-    await page.locator('#timeline-add-index').waitFor();
-    for(const id of ['headers','blocks']){
-      await page.locator('#timeline-add-index').click();
-      const sourceDialog=page.getByRole('dialog',{name:'Add to timeline',exact:true});
-      await sourceDialog.getByRole('button',{name:'Add source track'}).click();
-      await sourceDialog.getByLabel('Recipe to add').selectOption(id);
-      await sourceDialog.getByRole('button',{name:'Add to timeline',exact:true}).click();
-      await sourceDialog.waitFor({state:'hidden'});
-      await page.locator('.presentation-row[data-index="'+id+'"] [data-control=live]').waitFor();
+    const collapse=page.locator('#timeline-collapse');
+    assert.equal(await page.locator('#index-timeline').evaluate(el=>el.hasAttribute('data-explorer-closed')),true);
+    assert.equal(await collapse.getAttribute('aria-label'),'Expand index tracks');
+    assert.equal(await page.locator('#timeline-track-headers').isVisible(),false);
+    await collapse.click();
+    const group=page.locator('#timeline-group-blocks'),lanes=page.locator('#timeline-category-blocks .timeline-track');
+    assert.deepEqual(await lanes.evaluateAll(rows=>rows.map(row=>row.dataset.index)),['block-height','headers','blocks']);
+    assert.equal(await group.getAttribute('aria-expanded'),'true');
+    await group.click();
+    assert.equal(await group.getAttribute('aria-expanded'),'false');
+    assert.equal(await page.locator('.timeline-track:visible').count(),0,'Collapsing Blocks hides all three lanes');
+    await group.click();
+    assert.equal(await group.getAttribute('aria-expanded'),'true');
+    assert.equal(await page.locator('#timeline-category-blocks .timeline-track:visible').count(),3);
+    await page.locator('#timeline-track-block-height .timeline-track-select').getByText('Block Hashes',{exact:true}).waitFor();
+    await page.locator('#timeline-track-headers .timeline-track-select').getByText('Block Headers',{exact:true}).waitFor();
+    await page.locator('#timeline-track-blocks .timeline-track-select').getByText('Raw Blocks',{exact:true}).waitFor();
+    assert.equal(await page.locator('#timeline-track-block-height').getAttribute('data-selected'),'true');
+    assert.equal(await page.locator('#timeline-track-headers [data-header-sync]').count(),1);
+    for(const control of ['arm','live']){
+      const toggle=page.locator('#timeline-track-blocks [data-control='+control+']');
+      assert.equal(await toggle.getAttribute('aria-pressed'),'false');
+      assert.equal(await toggle.isEnabled(),true);
     }
-    assert.deepEqual(hierarchy.nodes.map(n=>n.index),['headers','blocks']);
-    assert.equal(writes.length,0,'Placing a source track does not enable it');
+    assert.equal(writes.length,0,'Showing and expanding source tracks does not arm a consumer');
+    assert.deepEqual(hierarchy.nodes,[],'Default lanes require no saved placement');
+    assert.deepEqual(headerActions,[],'Rendering never requests synchronization');
+    const headerLive=page.locator('#timeline-track-headers [data-header-sync]');
+    await headerLive.click();
+    await page.locator('#timeline-track-headers [data-header-sync][aria-pressed=true]').waitFor();
+    await headerLive.click();
+    await page.locator('#timeline-track-headers [data-header-sync][aria-pressed=false]').waitFor();
+    assert.deepEqual(headerActions,['resume','pause']);
+    assert.equal(writes.length,0,'Header synchronization is independent of Raw Blocks');
+    await page.locator('#timeline-add-index').waitFor();
+    await page.locator('.timeline-group-name').click();
+    assert.equal(await page.evaluate(()=>window.firstRecipeEdited),true);
+    for(const [choice,ids] of [[{headers:true},['headers']],[{blocks:true},['blocks']],[{hashes:true,headers:true,blocks:true},['block-height','headers','blocks']]]){
+      await page.evaluate(choice=>{window.GatewayFirstRecipe.read=()=>choice;window.dispatchEvent(new Event('gateway-first-recipe'))},choice);
+      assert.deepEqual(await lanes.evaluateAll(rows=>rows.map(row=>row.dataset.index)),ids);
+    }
+    assert.deepEqual(hierarchy.nodes,[],'First recipe is separate from saved Alchemy row placements');
+    assert.equal(writes.length,0,'Updating the visible sources does not arm them');
     await page.locator('[data-index-inspect="headers"]').click();
-    await page.getByRole('tab',{name:'Index settings',exact:true}).click();
+    await page.getByRole('tab',{name:'Track inspector',exact:true}).click();
     await page.route('**/api/v1/index/progress',route=>route.abort('connectionrefused'),{times:1});
     await page.evaluate(()=>refresh({progressOnly:true}));
     const banner=page.locator('#message');
@@ -132,7 +190,7 @@ async function run(){
     await page.evaluate(()=>refresh({progressOnly:true}));
     assert.equal(await banner.innerText(),'Could not open the requested index','Healthy polling preserves unrelated errors');
     await page.evaluate(()=>message(''));
-    await page.getByRole('tab',{name:'Indexes',exact:true}).click();
+    await page.getByRole('tab',{name:'Overview',exact:true}).click();
     for(const kind of ['purpose','dependencies']){
       await page.locator('[data-help-id=blocks][data-help-kind='+kind+']').click();
       await page.getByRole('dialog').filter({hasText:'Raw Blocks'}).waitFor();
@@ -145,7 +203,7 @@ async function run(){
     assert.equal(await page.locator('#timeline-track-block-height [data-control=arm]').count(),0);
     assert.equal(writes.length,0);
     for(const control of ['arm','live']){
-      const toggle=page.locator('.presentation-row[data-index=blocks] [data-control='+control+']');
+      const toggle=page.locator('#timeline-track-blocks [data-control='+control+']');
       await toggle.click();assert.equal(await toggle.getAttribute('aria-pressed'),'true');
     }
     await page.waitForFunction(()=>timeline.getRunDraft().consumers.some(row=>row.index==='blocks'&&row.armed&&row.live));
@@ -158,28 +216,53 @@ async function run(){
     await add.click();
     for(const name of ['Use saved recipe','Create recipe','Add category'])await dialog.getByRole('button',{name,exact:true}).waitFor();
     await dialog.getByRole('button',{name:'Create recipe'}).click();
-    assert.equal(await page.getByRole('tab',{name:'Recipe',exact:true}).getAttribute('aria-selected'),'true');
-    await page.waitForFunction(()=>document.querySelector('#recipe-workbench').src.endsWith('/recipe-workbench/'));
+    assert.equal(await page.getByRole('tab',{name:'Alchemy',exact:true}).getAttribute('aria-selected'),'true');
+    assert.equal(await page.getByRole('tab',{name:'Recipes',exact:true}).count(),0);
+    await page.locator('#al-title').waitFor();
     const beforePlacement=writes.length;
     await add.click();await dialog.getByRole('button',{name:'Add category'}).click();
     await dialog.getByLabel('Name',{exact:true}).fill('Analysis');
     await dialog.getByRole('button',{name:'Add to timeline',exact:true}).click();
-    await dialog.waitFor({state:'hidden'});assert.equal(hierarchy.nodes[2].kind,'category');
+    await dialog.waitFor({state:'hidden'});assert.equal(hierarchy.nodes[0].kind,'category');
     await add.click();await dialog.getByRole('button',{name:'Use saved recipe'}).click();
     await dialog.getByLabel('Recipe to add').selectOption(recipe.id);
-    await dialog.getByLabel('Display parent').selectOption(hierarchy.nodes[2].id);
+    await dialog.getByLabel('Display parent').selectOption(hierarchy.nodes[0].id);
     await dialog.getByRole('button',{name:'Add to timeline',exact:true}).click();
-    await dialog.waitFor({state:'hidden'});assert.equal(hierarchy.nodes[3].parent,hierarchy.nodes[2].id);assert.equal(hierarchy.nodes[3].index,recipe.id);
+    await dialog.waitFor({state:'hidden'});assert.equal(hierarchy.nodes[1].parent,hierarchy.nodes[0].id);assert.equal(hierarchy.nodes[1].index,recipe.id);
     assert.equal(writes.length,beforePlacement,'Display placement never stages work');
-    await page.locator('.presentation-row[data-index=blocks] [data-control=arm]').click();
+    await page.locator('#timeline-track-blocks [data-control=arm]').click();
     const track=page.locator('.presentation-row[data-index="'+recipe.id+'"]');
     for(const control of ['arm','live'])await track.locator('[data-control='+control+']').click();
     await page.waitForFunction(()=>timeline.getRunDraft().consumers.some(c=>c.index==='fixture-field'&&c.recipe&&c.armed&&c.live));
     assert(!(await page.evaluate(()=>timeline.getRunDraft().consumers)).some(c=>c.index==='blocks'&&c.armed));
     assert.deepEqual(JSON.parse(await track.locator('canvas').getAttribute('data-coverage')),[{from:1,to:2}]);
+    const children=page.locator('.presentation-collection[data-recipe-id="'+recipe.id+'"]');
+    assert.equal(await children.count(),2);
+    assert.equal(await children.locator('[data-control]').count(),0,'Child lanes share one recipe execution');
+    assert.equal(await children.locator('canvas').first().evaluate(c=>c.toDataURL()===document.querySelector('.presentation-row[data-index="fixture-field"] canvas').toDataURL()),true);
+    const toggle=track.locator('.presentation-toggle');
+    await toggle.click();assert.equal(await children.count(),0);
+    assert.deepEqual(await page.evaluate(()=>timeline.getCombinedCoverage()),{ids:[recipe.id],full:[{from:1,to:2}],partial:[],complete:true});
+    await toggle.click();assert.equal(await children.count(),2);
+    assert.equal(await track.locator('[data-control=arm]').getAttribute('aria-pressed'),'true');
+    await page.evaluate(()=>window.addEventListener('gateway:show-collection',e=>{
+      e.stopImmediatePropagation();window.requestedCollection=e.detail;
+    },{capture:true,once:true}));
+    await children.first().getByRole('button',{name:/Show Script/}).click();
+    const requested=await page.evaluate(()=>window.requestedCollection);
+    assert.equal(requested.recipeId,recipe.id);assert.equal(requested.collection,'script');
+    assert.match(requested.label,/^Script/);assert.equal(requested.recipeTitle,hierarchy.nodes[1].name);
+    await collapse.click();
+    const compactLane=page.locator('#timeline-compact-scrubber');
+    await compactLane.waitFor();
+    assert.equal(await compactLane.getAttribute('title'),null);
+    assert.equal(await compactLane.getAttribute('data-coverage'),null);
+    assert.equal(await page.locator('.timeline-track-area:visible,.presentation-row:visible,.timeline-track:visible').count(),0);
+    assert.equal(await page.locator('.timeline-compact canvas:visible').count(),1,'Only a single scrubber remains');
+    await collapse.click();
     const beforeBrowse=reads.length;
-    const tab=page.getByRole('tab',{name:'Table',exact:true});await tab.click();
-    const panel=page.getByRole('tabpanel',{name:'Table',exact:true}),table=panel.getByRole('table',{name:'Saved Bitcoin index fields'});
+    await track.getByRole('button',{name:/Browse saved fields/}).click();
+    const panel=page.locator('#saved-results'),table=panel.getByRole('table',{name:'Saved Bitcoin index fields'});
     await table.waitFor();
     const choose=async h=>{await panel.getByLabel('Block height',{exact:true}).fill(String(h));await panel.getByRole('button',{name:'Show block'}).click();};
     await choose(1);await table.getByText('Availability not checked').waitFor();
@@ -197,7 +280,68 @@ async function run(){
     await repair.click();await panel.getByRole('status').filter({hasText:'Repair failed. Authenticated block is unavailable.'}).waitFor();
     await repair.click();await table.getByText('This recipe checked the block and saved zero matching rows.').waitFor();
     assert.equal(repairAttempts,2);
-    await page.reload();await page.locator('.presentation-row[data-index="'+recipe.id+'"]').waitFor();
+    await page.getByRole('button',{name:'Back to Alchemy'}).click();
+    const feedback=page.locator('#al-alert'),title=page.locator('#al-title');
+    const priorRevision=hierarchy.revision,priorWrites=writes.length;
+    await page.evaluate(()=>document.dispatchEvent(new CustomEvent('gateway:table-recipe',{detail:{title:'Header facts',height:0,recipe:'blocks\ningredient nonce\ncollect nonce'}})));
+    assert.equal(await title.inputValue(),'Header facts');
+    const save=page.locator('[data-al-action="save"]'),addTrack=page.locator('[data-al-action="add"]');
+    await save.click();
+    await feedback.filter({hasText:'Recipe saved'}).waitFor();
+    assert.equal(hierarchy.revision,priorRevision,'Ordinary save leaves the timeline alone');
+    failPlacement=true;
+    await addTrack.click();
+    await feedback.filter({hasText:/Layout changed|placement failed/i}).waitFor();
+    failPlacement=false;
+    await addTrack.click();
+    await feedback.filter({hasText:'Added to the timeline'}).waitFor();
+    assert.equal(hierarchy.nodes.at(-1).index,savedTrack.id);
+    assert.equal(hierarchy.nodes.at(-1).name,'Header facts');
+    await addTrack.click();
+    await feedback.filter({hasText:'Already on the timeline'}).waitFor();
+    const originalID=savedTrack.id;
+    await page.locator('[data-al-action="new"]').click();
+    await page.getByRole('tab',{name:'Table',exact:true}).click();
+    await page.locator('.presentation-row[data-index="'+originalID+'"] .presentation-select').click();
+    assert.equal(await page.getByRole('tab',{name:'Alchemy',exact:true}).getAttribute('aria-selected'),'true');
+    await feedback.filter({hasText:'Loaded Header facts'}).waitFor();
+    await title.fill('Revised header facts');
+    page.once('dialog',dialog=>dialog.dismiss());
+    await page.evaluate(()=>document.dispatchEvent(new CustomEvent('gateway:recipe-editor')));
+    assert.equal(await title.inputValue(),'Revised header facts');
+    await save.click();
+    await feedback.filter({hasText:'Recipe saved'}).waitFor();
+    assert.equal(savedTrack.id,originalID);
+    assert.equal(savedTrack.title,'Revised header facts');
+    assert.equal(savedTrack.previous_revision,'c'.repeat(64));
+    assert.equal(hierarchy.revision,priorRevision+1);
+    assert.equal(writes.length,priorWrites,'Saving and adding a track never stages indexing');
+    await page.reload();await page.locator('#timeline-collapse[aria-expanded=false]').click();await page.locator('.presentation-row[data-index="'+recipe.id+'"]').waitFor();
+    // Use a real embedded workspace for the post-doorway Table transition.
+    const door=await context.newPage();
+    door.on('pageerror',error=>errors.push(error.message));
+    await door.route('https://gateway.test/arrival',route=>route.fulfill({contentType:'text/html',
+      body:'<html data-gateway-arriving="true"><iframe width="1050" height="700" src="/indexes?embedded=1#table"></iframe></html>'}));
+    await door.addInitScript(()=>localStorage.setItem('gateway-theme','observatory'));
+    await door.goto('https://gateway.test/arrival');
+    const frame=door.frameLocator('iframe').first(),seal=frame.locator('.gateway-transmutation');
+    await seal.waitFor({timeout:3500});
+    assert.equal(await seal.getAttribute('data-drawing'),null);
+    await door.evaluate(()=>{
+      document.documentElement.dataset.gatewayArriving='false';
+      dispatchEvent(new Event('gateway:arrived'));
+    });
+    await frame.locator('.gateway-transmutation[data-drawing]').waitFor({timeout:1500});
+    assert.equal(await seal.evaluate(canvas=>getComputedStyle(canvas).pointerEvents),'none');
+    await seal.waitFor({state:'detached',timeout:2000});
+    await frame.getByRole('tab',{name:'Overview',exact:true}).click();
+    await frame.getByRole('tab',{name:'Table',exact:true}).click();
+    assert.equal(await seal.count(),0,'Rapid revisits should skip the entrance');
+    await door.emulateMedia({reducedMotion:'reduce'});
+    await door.reload();
+    await frame.locator('#indexed-fields-panel').waitFor({timeout:4000});
+    assert.equal(await seal.count(),0,'Reduced motion skips the entrance, even during setup');
+    await door.close();
     assert.deepEqual(errors,[]);assert.deepEqual(unexpected,[]);
     console.log('PASS clean workspace browser: exact tracks, status recovery, help and dependency controls, Arm/Live, block and transaction browsing, recipe creation and placement, saved field and checked-empty browsing with Raw off.');
   }finally{await browser.close();}

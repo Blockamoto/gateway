@@ -25,6 +25,7 @@ const bTrackResultMaxBytes = 128 << 20
 // producers and older typed Go recipe stores retain their original identities.
 type bTrackStore struct {
 	dir, profileRoot, trackID, revision string
+	settingsRoot                        string
 	stripe                              int64
 }
 
@@ -33,6 +34,7 @@ type bTrackPackSlot struct {
 	Unit      string `json:"unit"`
 	Offset    int64  `json:"offset"`
 	Length    int64  `json:"length"`
+	Receipt   string `json:"dex,omitempty"`
 }
 
 type bTrackPackIndex struct {
@@ -57,12 +59,17 @@ func openBTrackStore(profileRoot, trackID, revision string) (*bTrackStore, error
 	if err != nil {
 		return nil, err
 	}
+	settingsRoot := root
+	root, err = gatewayIndexRoot(settingsRoot)
+	if err != nil {
+		return nil, err
+	}
 	dir := filepath.Join(root, "recipe-workbench", "track-results-v1", recipeStoreHash([]byte(trackID)), revision)
 	if err = updateapply.CheckPath(dir); err != nil {
 		return nil, err
 	}
 	key := sha256.Sum256([]byte(trackID + revision))
-	return &bTrackStore{dir: dir, profileRoot: root, trackID: trackID, revision: revision, stripe: int64(key[0])}, nil
+	return &bTrackStore{dir: dir, settingsRoot: settingsRoot, profileRoot: root, trackID: trackID, revision: revision, stripe: int64(key[0])}, nil
 }
 
 func bTrackFirst(height int64) int64 { return height - height%bTrackPackHeights }
@@ -108,7 +115,7 @@ func (s *bTrackStore) readIndex(first int64) (bTrackPackIndex, bool, error) {
 		if slot == nil {
 			continue
 		}
-		if !recipeStoreHashValid(slot.BlockHash) || !recipeStoreHashValid(slot.Unit) || slot.Length < 1 || slot.Length > bTrackResultMaxBytes || slot.Offset < 0 || slot.Offset > p.End-slot.Length {
+		if (slot.Receipt != "" && !recipeStoreHashValid(slot.Receipt)) || !recipeStoreHashValid(slot.BlockHash) || !recipeStoreHashValid(slot.Unit) || slot.Length < 1 || slot.Length > bTrackResultMaxBytes || slot.Offset < 0 || slot.Offset > p.End-slot.Length {
 			return p, false, fmt.Errorf("invalid Workbench result extent at height %d", first)
 		}
 		extents = append(extents, slot)
@@ -241,7 +248,7 @@ func (s *bTrackStore) Read(ctx context.Context, height int64, blockHash string) 
 	if slot == nil || slot.BlockHash != blockHash {
 		return nil, "", false, nil
 	}
-	data, err := s.readSlot(ctx, first, slot)
+	data, err := s.readResult(ctx, height, slot)
 	return data, slot.Unit, true, err
 }
 
@@ -255,6 +262,14 @@ func (s *bTrackStore) Publish(ctx context.Context, height int64, blockHash strin
 	digest := recipeStoreHash(payload)
 	first := bTrackFirst(height)
 	err := recipeStoreGuarded(guard, func() error {
+		// Serialize the first publication with an installer changing an empty root.
+		gatewayIndexFolderMu.RLock()
+		defer gatewayIndexFolderMu.RUnlock()
+		if current, err := gatewayIndexRoot(s.settingsRoot); err != nil {
+			return err
+		} else if current != s.profileRoot {
+			return fmt.Errorf("Gateway index location changed. Reopen this track")
+		}
 		lock := s.groupLock(first)
 		lock.Lock()
 		defer lock.Unlock()
@@ -270,7 +285,7 @@ func (s *bTrackStore) Publish(ctx context.Context, height int64, blockHash strin
 			if old.Unit != digest {
 				return fmt.Errorf("Workbench result conflicts with the published unit at height %d", height)
 			}
-			_, err = s.readSlot(ctx, first, old)
+			_, err = s.readResult(ctx, height, old)
 			return err
 		}
 		if !exists {
@@ -291,17 +306,21 @@ func (s *bTrackStore) Publish(ctx context.Context, height int64, blockHash strin
 				}
 			}
 		}
-		size := int64(len(payload))
+		data, receipt, err := s.prepareResult(ctx, height, blockHash, payload, false)
+		if err != nil {
+			return err
+		}
+		size := int64(len(data))
 		if p.End > math.MaxInt64-size {
 			return fmt.Errorf("Workbench result pack is too large")
 		}
-		if err = s.writeSlot(ctx, first, p.End, payload, true); err != nil {
+		if err = s.writeSlot(ctx, first, p.End, data, true); err != nil {
 			return err
 		}
 		if err = ctx.Err(); err != nil {
 			return err
 		}
-		p.Slots[height-first] = &bTrackPackSlot{BlockHash: blockHash, Unit: digest, Offset: p.End, Length: size}
+		p.Slots[height-first] = &bTrackPackSlot{BlockHash: blockHash, Unit: digest, Offset: p.End, Length: size, Receipt: receipt}
 		p.End += size
 		return s.commitIndex(p)
 	})
@@ -328,16 +347,38 @@ func (s *bTrackStore) Repair(ctx context.Context, height int64, blockHash, expec
 			return err
 		}
 		slot := p.Slots[height-first]
-		if slot == nil || slot.BlockHash != blockHash || slot.Unit != expectedUnit || slot.Length != int64(len(payload)) {
+		if slot == nil || slot.BlockHash != blockHash || slot.Unit != expectedUnit || (slot.Receipt == "" && slot.Length != int64(len(payload))) {
 			return fmt.Errorf("Workbench result selected for repair has changed")
 		}
-		if _, err = s.readSlot(ctx, first, slot); err == nil {
+		if _, err = s.readResult(ctx, height, slot); err == nil {
 			return nil
 		}
-		if err = s.writeSlot(ctx, first, slot.Offset, payload, false); err != nil {
+		if slot.Receipt != "" {
+			data, receipt, err := s.prepareResult(ctx, height, blockHash, payload, true)
+			if err != nil {
+				return err
+			}
+			// A reference may change when replacing a damaged shared page.
+			// Publish that receipt by appending, leaving neighbours untouched.
+			if receipt != slot.Receipt {
+				if p.End > math.MaxInt64-int64(len(data)) {
+					return fmt.Errorf("Workbench result pack is too large")
+				}
+				if err = s.writeSlot(ctx, first, p.End, data, true); err != nil {
+					return err
+				}
+				slot.Offset, slot.Length, slot.Receipt = p.End, int64(len(data)), receipt
+				p.End += slot.Length
+				if err = s.commitIndex(p); err != nil {
+					return err
+				}
+			} else if err = s.writeSlot(ctx, first, slot.Offset, data, false); err != nil {
+				return err
+			}
+		} else if err = s.writeSlot(ctx, first, slot.Offset, payload, false); err != nil {
 			return err
 		}
-		_, err = s.readSlot(ctx, first, slot)
+		_, err = s.readResult(ctx, height, slot)
 		return err
 	})
 }

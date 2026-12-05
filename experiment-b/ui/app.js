@@ -95,6 +95,10 @@ function updateScope() {
   const mode = sourceMode(native);
   const save = byId("register-index-recipe");
   save.disabled = registering || !recipe.value.trim();
+  const add = byId("add-saved-track");
+  add.hidden = parent === window || draft.registered?.path !== trackRecipePath || draft.registered.recipe !== recipe.value;
+  add.disabled = registering;
+  byId("save-and-add-track").hidden = parent === window;
   save.textContent = editingRegisteredRecipe(nativeID) || (!native && draft.registered?.path === trackRecipePath)
     ? "Save changes" : "Save recipe";
   if (native) save.removeAttribute("aria-haspopup");
@@ -221,11 +225,11 @@ async function refreshCatalog() {
     state.catalog = { blocks: catalog.blocks || [], producers: catalog.producers || [], node: catalog.node };
     state.catalogStatus = "ready";
     if (state.needsDefaultHeight && state.catalog.blocks.length) {
-      const block = state.catalog.blocks.find(item => Number(item.height) === 908657) || state.catalog.blocks[0];
+      const block = state.catalog.blocks.find(item => Number(item.height) === 0) || state.catalog.blocks[0];
       byId("height").value = block.height;
       state.needsDefaultHeight = false;
     } else if (state.needsDefaultHeight && catalog.node && catalog.node.height >= 0) {
-      byId("height").value = String(Math.min(908657, catalog.node.height));
+      byId("height").value = "0";
       state.needsDefaultHeight = false;
     }
   } catch (error) {
@@ -404,7 +408,9 @@ async function listIndexRecipes(registered, request) {
     const recipes = results.flatMap((result, index) => result.status === "fulfilled"
       ? result.value.recipes.map(entry => ({ ...entry, path: paths[index] })) : []);
     if (!recipes.length && results.every(result => result.status === "rejected")) throw results[0].reason;
-    list.replaceChildren(...recipes.map(entry => {
+    const archive = byId("archive-recipe-list");
+    if (!registered) archive.replaceChildren();
+    for (const entry of recipes) {
       const button = element("button", "button outline", entry.title);
       button.type = "button";
       if (registered) {
@@ -413,8 +419,10 @@ async function listIndexRecipes(registered, request) {
       } else {
         button.addEventListener("click", () => useIndexRecipe(entry, false));
       }
-      return button;
-    }));
+      button.dataset.search = (entry.title + " " + entry.id).toLowerCase();
+      (entry.archived && !registered ? archive : list).append(button);
+    }
+    filterIndexRecipes();
     if (results.some(result => result.status === "rejected")) {
       feedback(status, "Some saved recipes could not be loaded.", "error");
     } else {
@@ -425,10 +433,25 @@ async function listIndexRecipes(registered, request) {
   }
 }
 
+function filterIndexRecipes() {
+  const query = byId("find-index-recipe").value.trim().toLowerCase();
+  const dialog = byId("index-recipes");
+  for (const button of dialog.querySelectorAll("button[data-search]")) {
+    button.hidden = !button.dataset.search.includes(query);
+  }
+  byId("recipe-archive").hidden = !byId("archive-recipe-list").querySelector("button:not([hidden])");
+  byId("recipe-search-empty").hidden = !query || !!dialog.querySelector("button[data-search]:not([hidden])");
+}
+byId("find-index-recipe").addEventListener("input", filterIndexRecipes);
+
 function openIndexRecipes() {
   const request = ++pickerRequest;
   ++detailRequest;
+  byId("find-index-recipe").value = "";
+  byId("recipe-archive").hidden = byId("recipe-search-empty").hidden = true;
+  byId("archive-recipe-list").replaceChildren();
   byId("index-recipes").showModal();
+  byId("find-index-recipe").focus();
   listIndexRecipes(false, request);
   listIndexRecipes(true, request);
 }
@@ -444,13 +467,23 @@ async function loadRegisteredRecipe({ id, path }) {
   }
 }
 
+function stateOrigin(text) {
+  const match = /^[ \t]*state[ \t]+from[ \t]+(\d+)[ \t]*$/mi.exec(text);
+  return match ? parseHeight(match[1], "state start") : null;
+}
+
 function useIndexRecipe(entry, registered, testHeight) {
   const first = byId("range-start");
   const last = byId("range-end");
   const previous = { text: recipe.value, mode: state.mode, start: first.value, end: last.value, height: byId("height").value, draft };
   draft = { registered: registered ? entry : null };
   recipe.value = entry.recipe;
-  if (indexRecipeID(entry.recipe)) {
+  const origin = stateOrigin(entry.recipe);
+  if (origin !== null) {
+    state.mode = "range";
+    state.needsDefaultHeight = false;
+    first.value = last.value = byId("height").value = String(origin);
+  } else if (indexRecipeID(entry.recipe)) {
     state.mode = "range";
     first.value = entry.source?.start ?? 0;
     last.value = entry.source?.end ?? 1;
@@ -516,9 +549,38 @@ async function registerIndexRecipe() {
   }
 }
 
+async function addSavedTrack() {
+  const target = draft, entry = target.registered;
+  if (registering || parent === window || entry?.path !== trackRecipePath || entry.recipe !== recipe.value) return;
+  registering = true;
+  updateScope();
+  feedback("registration-feedback", "Saved " + entry.title + ". Adding to the timeline…");
+  const channel = new MessageChannel();
+  let timer;
+  try {
+    const result = await new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error("Check the timeline before retrying.")), 30000);
+      channel.port1.onmessage = event => resolve(event.data);
+      parent.postMessage({ type: "gateway:add-recipe-track", id: entry.id, revision: entry.revision }, location.origin, [channel.port2]);
+    });
+    if (result.error) throw new Error(result.error);
+    if (draft === target && recipe.value === entry.recipe) {
+      feedback("registration-feedback", "Saved " + entry.title + ". " + (result.existing ? "Already on the timeline." : "Added to the timeline.") + " Indexing has not started.");
+    }
+  } catch (error) {
+    if (draft === target && recipe.value === entry.recipe) feedback("registration-feedback", "Saved " + entry.title + ". Timeline placement failed. " + error.message, "error");
+  } finally {
+    clearTimeout(timer);
+    channel.port1.close();
+    registering = false;
+    updateScope();
+  }
+}
+
 async function saveTrackRecipe(event) {
   event.preventDefault();
   if (registering) return;
+  const addTrack = event.submitter === byId("save-and-add-track");
   const title = byId("recipe-name").value.trim();
   if (!title) {
     feedback("save-recipe-feedback", "Enter a recipe name.", "error");
@@ -530,19 +592,23 @@ async function saveTrackRecipe(event) {
   if (previous) body.previous_revision = previous.revision;
   registering = true;
   updateScope();
-  byId("save-recipe-submit").disabled = true;
+  byId("save-recipe-submit").disabled = byId("save-and-add-track").disabled = true;
   feedback("save-recipe-feedback", "Saving recipe…");
   try {
     const { entry } = await api(trackRecipePath, body);
     target.registered = { ...entry, path: trackRecipePath };
     byId("save-recipe-dialog").close();
-    if (draft === target) feedback("registration-feedback", "Saved " + entry.title + ".");
+    if (draft === target) feedback("registration-feedback", "Saved " + entry.title + "." + (recipe.value !== body.recipe ? " Your later edits are still in the editor." : ""));
+    if (addTrack && draft === target && recipe.value === body.recipe) {
+      registering = false;
+      return await addSavedTrack();
+    }
     if (parent !== window) parent.postMessage({ type: "gateway:index-recipe-saved" }, location.origin);
   } catch (error) {
     feedback("save-recipe-feedback", error.message, "error");
   } finally {
     registering = false;
-    byId("save-recipe-submit").disabled = false;
+    byId("save-recipe-submit").disabled = byId("save-and-add-track").disabled = false;
     updateScope();
   }
 }
@@ -691,7 +757,15 @@ function cborNode(node, label = "") {
   }
 }
 
-function resultCell(value, type, runId, row, field) {
+function resultCell(value, type, runId, row, field, bottle) {
+  if (field === "value" && typeof bottle === "string" && value != null) {
+    const holder = element("div", "recipe-bottle");
+    if (globalThis.GatewayBottleTable?.mount(holder, value, bottle)) return holder;
+    // Standalone builds without the Gateway shell can use the native record tree.
+    if (!globalThis.GatewayBottleTable && typeof value === "string" && value.startsWith("{")) {
+      try { return dataNode(JSON.parse(value)); } catch { /* Plain text is still a valid result. */ }
+    }
+  }
   if (type === "cbor") {
     const root = cborNode(value);
     root.classList.add("cbor-cell");
@@ -730,7 +804,7 @@ function makeTable(columns, records, rowOffset, types = new Map()) {
     const tr = body.insertRow();
     if (rowOffset !== undefined) tr.insertCell().textContent = formatCount(rowOffset + index + 1);
     for (const column of columns) {
-      tr.insertCell().append(resultCell(record?.[column], types.get(column), state.run?.run_id, rowOffset + index, column));
+      tr.insertCell().append(resultCell(record?.[column], types.get(column), state.run?.run_id, rowOffset + index, column, record?.bottle));
     }
   });
   return table;
@@ -796,7 +870,26 @@ function setView(view) {
   renderFooter();
 }
 
+function resultMode(saved, request) {
+  byId("test-mode").setAttribute("aria-pressed", String(!saved));
+  byId("saved-mode").setAttribute("aria-pressed", String(saved));
+  byId("test-results").hidden = saved;
+  byId("saved-results").hidden = !saved;
+  byId("result-actions").hidden = saved || !state.run?.run_id;
+  document.dispatchEvent(new CustomEvent("gateway:results-mode", {detail:{
+    saved, id:request?.id || (draft.registered?.path === trackRecipePath ? draft.registered.id : undefined),
+    height:request?.height
+  }}));
+}
+byId("test-mode").onclick = () => resultMode(false);
+byId("saved-mode").onclick = () => resultMode(true);
+document.addEventListener("gateway:show-saved-results", event => {
+  resultMode(true, event.detail);
+  byId("results").scrollIntoView({block:"start"});
+});
+
 function presentRun(run, revision) {
+  resultMode(false);
   state.run = run;
   state.runRevision = revision;
   state.offset = 0;
@@ -826,6 +919,20 @@ async function applyRecipe(action, fetchMissing = false) {
     if (!recipe.value.trim()) throw new Error("Enter a recipe before choosing " + (running ? "Run test." : "Validate."));
     const native = isIndexRecipe();
     const source = native && !running ? { mode: sourceMode(true) } : getSource();
+    const start = source.start ?? source.height ?? source.heights?.[0];
+    const origin = stateOrigin(recipe.value);
+    if (running && origin !== null && start !== undefined && start !== origin) {
+      feedback("editor-feedback", "This recipe starts at block " + origin + ". ", "error");
+      const align = element("button", "button outline", "Start draft at " + start);
+      align.type = "button";
+      align.addEventListener("click", () => {
+        recipe.value = recipe.value.replace(/^[ \t]*state[ \t]+from[ \t]+\d+[ \t]*$/mi, "state from " + start);
+        updateCode();
+        feedback("editor-feedback", "Draft starts at block " + start + ". Run test to check the results.");
+      });
+      byId("editor-feedback").append(align);
+      return;
+    }
     const payload = { recipe: recipe.value, source };
     if (native && running && fetchMissing) payload.fetch_missing = true;
     state.busy = true;
@@ -943,6 +1050,7 @@ byId("run").addEventListener("click", () => applyRecipe("run"));
 byId("validate").addEventListener("click", () => applyRecipe("validate"));
 byId("register-index-recipe").addEventListener("click", registerIndexRecipe);
 byId("save-recipe-form").addEventListener("submit", saveTrackRecipe);
+byId("add-saved-track").addEventListener("click", addSavedTrack);
 document.querySelectorAll("[data-mode]").forEach(button => button.addEventListener("click", () => {
   if (state.mode === button.dataset.mode) return;
   state.mode = button.dataset.mode;

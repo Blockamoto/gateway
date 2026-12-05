@@ -41,7 +41,7 @@ func (a *app) handleBTrackBrowser(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	for k, v := range q {
 		switch k {
-		case "index", "revision", "height", "tx_index", "direction", "io_index", "offset", "limit":
+		case "index", "revision", "height", "tx_index", "direction", "io_index", "offset", "limit", "outpoint", "snapshot", "cursor":
 		default:
 			jsonError(w, 400, fmt.Errorf("unknown query field %s", k))
 			return
@@ -86,6 +86,25 @@ func (a *app) handleBTrackBrowser(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, 404, err)
 		return
 	}
+	choices := entry.snapshotChoices()
+	var snapshot bSnapshotChoice
+	if q.Has("snapshot") || q.Has("cursor") {
+		for _, choice := range choices {
+			if choice.Name == q.Get("snapshot") {
+				snapshot = choice
+			}
+		}
+		if snapshot.Name == "" || q.Has("outpoint") || tx >= 0 || offset != 0 || q.Get("revision") == "" {
+			jsonError(w, 400, fmt.Errorf("select a saved ledger collection and its revision"))
+			return
+		}
+	}
+	if q.Has("outpoint") {
+		if _, _, err := recipeUTXOOutpoint(q.Get("outpoint")); err != nil || entry.State == nil || !entry.State.Ledger || tx >= 0 {
+			jsonError(w, 400, fmt.Errorf("choose a ledger and one txid:vout at this height"))
+			return
+		}
+	}
 	selected, err := a.blockHashTarget(h)
 	hash := selected.HashDisplay
 	if err != nil {
@@ -129,10 +148,55 @@ func (a *app) handleBTrackBrowser(w http.ResponseWriter, r *http.Request) {
 		respond()
 		return
 	}
-	reply["unit"], reply["state"], reply["transaction_count"], reply["row_count"] = unit, "covered", max(result.TransactionCount, len(result.Transactions)), len(result.Rows)
+	reply["unit"], reply["state"], reply["row_count"] = unit, "covered", len(result.Rows)
+	// A header alone contains no transaction count.
+	if count := max(result.TransactionCount, len(result.Transactions)); count > 0 || entry.headerBottle() == "" {
+		reply["transaction_count"] = count
+	}
 	if entry.State != nil {
 		if err := entry.validateCheckpoint(result.Checkpoint, h); err != nil {
 			reply["state"], reply["error"] = "corrupt", err.Error()
+			respond()
+			return
+		}
+		if tx < 0 && len(choices) > 0 {
+			reply["snapshots"] = choices
+		}
+		if (snapshot.Name != "" || q.Has("outpoint")) && h > entry.State.Origin {
+			prior, err := a.bTrackPrior(ctx, s, entry, h)
+			if err != nil || prior.Hash != result.Checkpoint.ParentHash || prior.Unit != result.Checkpoint.ParentUnit {
+				jsonError(w, 409, fmt.Errorf("saved checkpoint does not follow the selected chain"))
+				return
+			}
+		}
+		if snapshot.Name != "" {
+			after, err := bSnapshotAfter(unit, snapshot.Name, q.Get("cursor"))
+			if err != nil {
+				jsonError(w, 400, err)
+				return
+			}
+			page, err := s.snapshotPage(ctx, result.Checkpoint.Root, unit, snapshot, after, int(limit))
+			if err != nil {
+				jsonError(w, 409, err)
+				return
+			}
+			reply["snapshot"], reply["page"] = snapshot, page
+			respond()
+			return
+		}
+		if q.Has("outpoint") {
+			tree, err := s.keyedTree(ctx, result.Checkpoint.Root)
+			if err != nil {
+				jsonError(w, 409, err)
+				return
+			}
+			key := "coin/" + q.Get("outpoint")
+			data, err := readTrackKeys(tree, []string{key})
+			if err != nil {
+				jsonError(w, 409, err)
+				return
+			}
+			reply["outpoint"], reply["unspent"], reply["coin"] = q.Get("outpoint"), data[key] != nil, data[key]
 			respond()
 			return
 		}

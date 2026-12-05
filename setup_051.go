@@ -11,17 +11,27 @@ import (
 	"time"
 )
 
+type firstRecipeOptions struct {
+	Hashes      bool `json:"hashes"`
+	Headers     bool `json:"headers"`
+	Blocks      bool `json:"blocks"`
+	FullHistory bool `json:"fullHistory"`
+}
+
 type setupProgress struct {
-	Schema              int       `json:"schema"`
-	Stage               int       `json:"stage"`
-	FlowStage           int       `json:"flow_stage"`
-	Completed           bool      `json:"completed"`
-	IntegrationReviewed bool      `json:"integration_reviewed"`
-	Browser             string    `json:"browser"`
-	Profile             string    `json:"profile"`
-	Updated             time.Time `json:"updated"`
-	NavigationAddress   string    `json:"navigation_address,omitempty"`
-	NavigationAt        time.Time `json:"navigation_at,omitempty"`
+	FirstRecipe         *firstRecipeOptions `json:"first_recipe,omitempty"`
+	BaseRecipeID        string              `json:"base_recipe_id,omitempty"`
+	BaseRecipeRevision  string              `json:"base_recipe_revision,omitempty"`
+	Schema              int                 `json:"schema"`
+	Stage               int                 `json:"stage"`
+	FlowStage           int                 `json:"flow_stage"`
+	Completed           bool                `json:"completed"`
+	IntegrationReviewed bool                `json:"integration_reviewed"`
+	Browser             string              `json:"browser"`
+	Profile             string              `json:"profile"`
+	Updated             time.Time           `json:"updated"`
+	NavigationAddress   string              `json:"navigation_address,omitempty"`
+	NavigationAt        time.Time           `json:"navigation_at,omitempty"`
 }
 
 func (a *app) setupPath() string { return filepath.Join(a.dataDir, "setup.json") }
@@ -91,6 +101,80 @@ func (a *app) nativeHostReady(browser string) bool {
 	value, ok := regQueryValue(`HKCU\Software\`+vendor+`\NativeMessagingHosts\`+gatewayNativeHost, "")
 	return ok && strings.Contains(strings.ToLower(value), strings.ToLower(manifest))
 }
+
+// Setup changes only the Raw Blocks arm. Marks, other tracks and running
+// plans must survive a user revisiting setup from a second workspace.
+type setupRetention struct {
+	Enabled  bool   `json:"enabled"`
+	Locked   bool   `json:"locked"`
+	Revision uint64 `json:"revision"`
+}
+
+func setupRetentionFor(d indexRunDocument) setupRetention {
+	r := setupRetention{Enabled: runRawRetention(indexRunEffectiveRequest(d)) == "retain", Revision: d.Revision, Locked: d.Error != ""}
+	if d.Run != nil {
+		switch d.Run.State {
+		case "running", "waiting", "pausing", "paused", "queued":
+			r.Locked = true
+		}
+	}
+	return r
+}
+
+func (a *app) saveSetupRetention(enabled bool, revision uint64) error {
+	return a.saveSetupRawRange(enabled, revision, false)
+}
+func (a *app) saveSetupRawRange(enabled bool, revision uint64, fullHistory bool) error {
+	a.indexRunMu.Lock()
+	defer a.indexRunMu.Unlock()
+	if err := a.loadIndexRunLocked(); err != nil {
+		return err
+	}
+	prior := cloneIndexRunDocument(a.indexRunState)
+	view := setupRetentionFor(prior)
+	if view.Locked || view.Revision != revision {
+		return fmt.Errorf("timeline changed or busy. Reopen setup to refresh your Raw Blocks choice")
+	}
+	if view.Enabled == enabled && prior.Configured && !fullHistory {
+		return nil
+	}
+	req := cloneIndexRunDocument(prior).Prepared
+	if fullHistory {
+		// Prepare only. Downloading a full archive still needs timeline review.
+		for _, consumer := range req.Consumers {
+			if consumer.Armed && consumer.Index != "blocks" {
+				return fmt.Errorf("other tracks are armed. Set the full range on the timeline to review them together")
+			}
+		}
+		zero := int64(0)
+		req.In, req.Out, req.InHash, req.OutHash = &zero, nil, "", ""
+	}
+	found := false
+	for i, c := range req.Consumers {
+		if c.Index == "blocks" {
+			found = true
+			req.Consumers[i].Armed = enabled
+			if !enabled {
+				req.Consumers[i].Live = false
+			}
+		}
+	}
+	if !found {
+		req.Consumers = append(req.Consumers, indexRunSelection{Index: "blocks", Armed: enabled})
+	}
+	normalized, err := normalizeStoredIndexRunRequest(req)
+	if err != nil {
+		return err
+	}
+	a.indexRunState.Configured = true
+	a.indexRunState.Prepared = normalized
+	if err = a.persistIndexRunLocked(); err != nil {
+		a.indexRunState = prior
+		return err
+	}
+	return nil
+}
+
 func (a *app) setupSnapshot() map[string]any {
 	a.setupMu.Lock()
 	progress := a.readSetup()
@@ -127,7 +211,11 @@ func (a *app) setupSnapshot() map[string]any {
 	if portablePreviewBuild != "" {
 		previewRoutingNote = portablePreviewRoutingReason
 	}
-	return map[string]any{"portable_preview": portablePreviewBuild != "", "browser_routing_note": previewRoutingNote, "progress": progress, "mode": mode, "version": appVersion, "data_directory": a.dataDir, "show_automatically": !settings.Onboarded && !progress.Completed, "settings": settings.public(), "core": inspectCore(settings), "core_store": a.coreStoreStatusView(), "mounted_preparation": mountedPreparationInfo(settings), "browser": browser, "native_host_registered": a.nativeHostReady(progress.Browser), "system": a.systemStatus(), "headers": a.getStatus(), "network": network, "pending": pending, "note": "Completing setup records your choices. Connectivity, browser approval and data readiness remain separate live states."}
+	retention := setupRetentionFor(a.indexRunSnapshot())
+	if progress.FirstRecipe != nil {
+		retention.Enabled = progress.FirstRecipe.Blocks
+	}
+	return map[string]any{"retention": retention, "portable_preview": portablePreviewBuild != "", "browser_routing_note": previewRoutingNote, "progress": progress, "mode": mode, "version": appVersion, "data_directory": a.dataDir, "index_directory": gatewayIndexSelection(a.dataDir), "show_automatically": !settings.Onboarded && !progress.Completed, "settings": settings.public(), "core": inspectCore(settings), "core_store": a.coreStoreStatusView(), "mounted_preparation": mountedPreparationInfo(settings), "browser": browser, "native_host_registered": a.nativeHostReady(progress.Browser), "system": a.systemStatus(), "headers": a.getStatus(), "network": network, "pending": pending, "note": "Completing setup records your choices. Connectivity, browser approval and data readiness remain separate live states."}
 }
 func (a *app) handleSetup(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "GET" {
@@ -135,14 +223,16 @@ func (a *app) handleSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var q struct {
-		Action              string `json:"action"`
-		Stage               *int   `json:"stage"`
-		FlowStage           *int   `json:"flow_stage"`
-		Enabled             *bool  `json:"enabled"`
-		Browser             string `json:"browser"`
-		Profile             string `json:"profile"`
-		Consent             bool   `json:"consent"`
-		IntegrationReviewed bool   `json:"integration_reviewed"`
+		FirstRecipe         *firstRecipeOptions `json:"first_recipe"`
+		Action              string              `json:"action"`
+		Stage               *int                `json:"stage"`
+		FlowStage           *int                `json:"flow_stage"`
+		Revision            *uint64             `json:"revision"`
+		Enabled             *bool               `json:"enabled"`
+		Browser             string              `json:"browser"`
+		Profile             string              `json:"profile"`
+		Consent             bool                `json:"consent"`
+		IntegrationReviewed bool                `json:"integration_reviewed"`
 	}
 	if !satlineBody(w, r, &q) {
 		return
@@ -152,6 +242,15 @@ func (a *app) handleSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch q.Action {
+	case "retention":
+		if q.Enabled == nil || q.Revision == nil {
+			jsonError(w, 400, fmt.Errorf("retention choice and timeline revision required"))
+			return
+		}
+		if err := a.saveSetupRetention(*q.Enabled, *q.Revision); err != nil {
+			jsonError(w, http.StatusConflict, err)
+			return
+		}
 	case "browser-routing":
 		if !q.Consent || q.Enabled == nil {
 			jsonError(w, 400, fmt.Errorf("explicit browser routing consent and enabled choice required"))
@@ -185,6 +284,10 @@ func (a *app) handleSetup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case "save", "complete", "reopen":
+		if f := q.FirstRecipe; f != nil && (q.Action != "save" || !(f.Headers || f.Blocks) || f.FullHistory && !f.Blocks) {
+			jsonError(w, 400, fmt.Errorf("choose Headers only or Raw blocks for the Base recipe"))
+			return
+		}
 		a.setupMu.Lock()
 		s := a.readSetup()
 		if q.Stage != nil {
@@ -213,6 +316,13 @@ func (a *app) handleSetup(w http.ResponseWriter, r *http.Request) {
 			}
 			s.Browser = q.Browser
 			s.Profile = q.Profile
+		}
+		if q.FirstRecipe != nil {
+			if err := a.configureBaseRecipe(r.Context(), &s, *q.FirstRecipe, false); err != nil {
+				a.setupMu.Unlock()
+				jsonError(w, 409, err)
+				return
+			}
 		}
 		if q.Action == "complete" {
 			s.Completed = true

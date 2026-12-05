@@ -72,7 +72,13 @@ type indexRunConsumer struct {
 }
 
 func (c *indexRunConsumer) headerOnlyRecipe() bool {
-	return c.selection.Recipe && c.progress.Recipe != nil && c.progress.Recipe.Source == recipeHeaderSource
+	if !c.selection.Recipe || c.progress.Recipe == nil {
+		return false
+	}
+	if track, ok := c.recipe.(*bTrackConsumer); ok {
+		return track.e.headerBottle() != ""
+	}
+	return c.progress.Recipe.Source == recipeHeaderSource
 }
 
 // A retry is scheduled only when a proof reader failed to obtain exact source

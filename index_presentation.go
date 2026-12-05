@@ -191,23 +191,33 @@ func (a *app) handleIndexPresentation(w http.ResponseWriter, r *http.Request) {
 	}
 	// Keep the stored Order exactly as it was, including unknown and legacy
 	// entries; this operation does not run the legacy read projection.
-	d.Schema = 3
 	d.Hierarchy = append([]indexPresentationNode(nil), (*q.Nodes)...)
-	d.Revision++
-	d.Checksum = indexLayoutDigest(d)
-	if err = validateIndexLayoutStorageSize(d); err != nil {
+	if err = prepareIndexPresentation(&d); err != nil {
 		jsonError(w, 400, err)
 		return
 	}
-	if err = updateapply.CheckPath(indexLayoutPath(a.dataDir)); err == nil {
-		err = atomicWriteJSON(indexLayoutPath(a.dataDir), d)
-	}
-	if err == nil {
-		err = syncDirectory(a.dataDir)
-	}
-	if err != nil {
+	if err = writeIndexPresentation(a.dataDir, &d); err != nil {
 		jsonError(w, 409, err)
 		return
 	}
 	writeJSON(w, indexPresentationView{Revision: d.Revision, Nodes: append([]indexPresentationNode{}, d.Hierarchy...)})
+}
+
+// Caller holds indexLayoutMu and has validated hierarchy and revision.
+func prepareIndexPresentation(d *indexLayoutDocument) error {
+	d.Schema = 3
+	d.Revision++
+	d.Checksum = indexLayoutDigest(*d)
+	return validateIndexLayoutStorageSize(*d)
+}
+
+func writeIndexPresentation(root string, d *indexLayoutDocument) error {
+	path := indexLayoutPath(root)
+	if err := updateapply.CheckPath(path); err != nil {
+		return err
+	}
+	if err := atomicWriteJSON(path, *d); err != nil {
+		return err
+	}
+	return syncDirectory(root)
 }

@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
-const {describe}=require('../ui/shell/index-progress.js');
+const {describe,runProgress}=require('../ui/shell/index-progress.js');
 const H='a'.repeat(64),A='b'.repeat(64),C='c'.repeat(64);
 const def={id:'tx-locator',buildable:true,start_height:100};
 function fixture(){return {
@@ -120,5 +120,45 @@ check('older enrichment gaps cannot borrow a completed checkpoint percentage',()
   assert.equal(describe(def,f).run.known,false);
   p.next_required_height=200;p.state='complete';f.run.run.state='complete';assert.equal(describe(def,f).run.percent,100);
   for(const state of ['changed','review_limit']){p.saved_coverage_state=state;assert.equal(describe(def,f).run.known,false);}
+});
+check('sparse coverage uses mapped heights while independent header sync is paused',()=>{
+  const spans=[{from:1,to:1},{from:12,to:12}];
+  const snapshot={timeline:{tip_known:false,tracks:[
+    {id:'block-height',coverage_complete:true,coverage:[{from:0,to:99}],sources:[{kind:'shipped_hash_list'}]},
+    {id:'headers',coverage_complete:true,coverage:spans},
+    {id:'blocks',retained_coverage:{state:'complete',complete:true,scope:'gateway_retained_raw',ranges:spans,total_blocks:2}}
+  ]}};
+  for(const id of ['blocks','headers']){
+    const c=describe({id},snapshot).coverage;
+    assert.deepEqual([c.completed,c.total],[2,100]);
+  }
+});
+check('saved recipe cursor traverses sparse results without borrowing their coverage or counters',()=>{
+  const f=fixture(),recipe={...def,savedRecipe:true,revision:'rev1',semantic_hash:C};
+  const c=f.run.run.consumers[0],before=describe(recipe,f).coverage;
+  Object.assign(c,{recipe_revision:'rev1',range_mode:'sparse',added_blocks:4,reused_blocks:1,next_required_height:125});
+  delete c.commitment;
+  const p=describe(recipe,f);
+  assert.deepEqual([p.run.completed,p.run.total,p.run.height,p.run.added,p.run.reused],[25,100,124,4,1]);
+  assert.match(p.run.detail,/Processing position/);assert.deepEqual(p.coverage,before);
+  assert.deepEqual(runProgress(recipe,{run:f.run}),p.run);
+  c.height=99;c.next_required_height=100;
+  assert.equal(runProgress(recipe,f).height,null);assert.equal(runProgress(recipe,f).percent,0);
+  c.height=199;c.next_required_height=200;c.block_hash=H;c.state='complete';f.run.run.state='complete';
+  assert.equal(runProgress(recipe,f).percent,100);
+  assert.equal(runProgress(recipe,f).label,'Last run');
+});
+check('recipe Genesis counts once and guards revisions, optional semantics and invalid positions',()=>{
+  const f=fixture(),recipe={...def,savedRecipe:true,revision:'rev1'},r=f.run.run,c=r.consumers[0];
+  Object.assign(c,{from:0,to:0,height:0,range_mode:'sparse',recipe_revision:'rev1',recipe_semantic_hash:C,added_blocks:1,reused_blocks:0});
+  delete c.commitment;
+  const current=()=>runProgress(recipe,f);
+  assert.deepEqual([current().height,current().completed,current().total,current().percent],[0,1,1,100]);
+  c.recipe_binding={index:c.index,recipe_revision:'rev2'};assert.equal(current().known,false);
+  c.recipe_binding={index:c.index,recipe_revision:'rev1',semantic_hash:A};assert.equal(current().known,false);
+  delete c.recipe_binding;delete c.recipe_revision;assert.equal(current().known,false);
+  c.recipe_revision='rev1';c.height=1;assert.equal(current().known,false);
+  c.height=0;c.next_required_height=0;assert.equal(current().known,false);
+  c.next_required_height=1;f.observation.run_chain_current=false;assert.equal(current().known,false);
 });
 console.log(checks+' progress semantic checks passed.');

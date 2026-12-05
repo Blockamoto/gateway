@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -16,13 +17,21 @@ import (
 
 type sheetBlocksQuery struct {
 	from, to, offset, limit int64
-	byHash, desc            bool
-	contains                string
+	tableSelection
 }
 
 type sheetBlockRow struct {
-	Height int64  `json:"height"`
-	Hash   string `json:"block_hash"`
+	Height       int64  `json:"height"`
+	Period       int64  `json:"difficulty_period"`
+	Era          int64  `json:"halving_era"`
+	Subsidy      uint64 `json:"subsidy_sats"`
+	Source       string `json:"body_source,omitempty"`
+	Hash         string `json:"block_hash"`
+	Offset       int    `json:"offset"`
+	HeaderOffset int    `json:"header_offset"`
+	HeaderLength int    `json:"header_length"`
+	*SheetHeader
+	*SheetBody
 }
 
 type sheetBlocksPage struct {
@@ -35,15 +44,16 @@ type sheetBlocksPage struct {
 // Retain one ascending permutation, independent of paging and direction.
 // Shipped hashes are immutable. The last selected header commits to its prefix.
 type sheetBlocksCache struct {
-	mu         sync.Mutex
-	query      sheetBlocksQuery
-	headerEnd  int64
-	headerHash [32]byte
-	heights    []int64
+	mu           sync.Mutex
+	from, to     int64
+	sort, needle string
+	headerEnd    int64
+	headerHash   [32]byte
+	heights      []int64
 }
 
 func parseSheetBlocks(r *http.Request) (sheetBlocksQuery, error) {
-	q := sheetBlocksQuery{to: -1, limit: 50}
+	q := sheetBlocksQuery{to: -1, limit: 50, tableSelection: tableSelection{sort: "height"}}
 	values, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
 		return q, err
@@ -69,19 +79,33 @@ func parseSheetBlocks(r *http.Request) (sheetBlocksQuery, error) {
 				q.limit = n
 			}
 		case "sort":
-			if v[0] != "height" && v[0] != "block_hash" {
-				return q, fmt.Errorf("sort must be height or block_hash")
+			if _, ok := sheetBlockColumns[v[0]]; !ok {
+				return q, fmt.Errorf("invalid sort column")
 			}
-			q.byHash = v[0] == "block_hash"
+			q.sort = v[0]
 		case "order":
 			if v[0] != "asc" && v[0] != "desc" {
 				return q, fmt.Errorf("order must be asc or desc")
 			}
 			q.desc = v[0] == "desc"
-		case "q":
-			q.contains = strings.ToLower(strings.TrimSpace(v[0]))
 		default:
-			return q, fmt.Errorf("unknown table parameter %s", name)
+			if !isTableFilter(name) {
+				return q, fmt.Errorf("unknown table parameter %s", name)
+			}
+		}
+	}
+	if (values.Has("q") || values.Has("eq")) && !values.Has("field") {
+		values.Set("field", "block_hash")
+	}
+	if err := q.parseFilter(values, sheetBlockColumns); err != nil {
+		return q, err
+	}
+	for i := range q.filters {
+		f := &q.filters[i]
+		if f.exact {
+			f.text = strings.ToLower(f.text)
+		} else {
+			f.text = strings.TrimSpace(f.text)
 		}
 	}
 	if q.limit < 1 || q.limit > 200 {
@@ -117,8 +141,32 @@ func (a *app) handleTableBlocks(w http.ResponseWriter, r *http.Request) {
 
 func (a *app) sheetBlocksPage(ctx context.Context, q sheetBlocksQuery) (sheetBlocksPage, error) {
 	page := sheetBlocksPage{Rows: []sheetBlockRow{}}
-	scan := q.byHash || q.contains != ""
-	if scan {
+	metadata := q.sort != "height" && q.sort != "block_hash"
+	var needle string
+	if q.to < 0 {
+		q.to = math.MaxInt64
+	}
+	impossible := false
+	for _, f := range q.filters {
+		switch f.field {
+		case "height":
+			q.from = max(q.from, f.min)
+			q.to = min(q.to, f.max)
+		case "block_hash":
+			// A full-length substring is necessarily an exact match.
+			if len(f.text) > 64 || f.exact && len(f.text) != 64 {
+				impossible = true
+			}
+			if needle != "" {
+				metadata = true
+			}
+			needle = f.text
+		default:
+			metadata = true
+		}
+	}
+	scan := metadata || q.sort == "block_hash" || needle != ""
+	if scan && !metadata {
 		a.sheetBlocks.mu.Lock()
 		defer a.sheetBlocks.mu.Unlock()
 	}
@@ -130,16 +178,20 @@ func (a *app) sheetBlocksPage(ctx context.Context, q sheetBlocksQuery) (sheetBlo
 	}
 	defer v.close()
 	page.Tip = v.count - 1
-	if q.to < 0 || q.to > page.Tip {
-		q.to = page.Tip
-	}
-	if q.from > q.to || len(q.contains) > 64 {
+	q.to = min(q.to, page.Tip)
+	if q.from > q.to || impossible {
 		return page, nil
 	}
 	page.Total = q.to - q.from + 1
 	var heights []int64
+	local := a.sheetLocalMetadata(ctx)
 	if scan {
-		heights, err = a.sheetBlocks.matchingHeights(ctx, v, q)
+		if metadata {
+			heights, err = local.selectHeights(ctx, v, q)
+			q.desc = false // Missing values stay last in both directions.
+		} else {
+			heights, err = a.sheetBlocks.matchingHeights(ctx, v, q, needle)
+		}
 		if err != nil {
 			return page, err
 		}
@@ -162,7 +214,20 @@ func (a *app) sheetBlocksPage(ctx context.Context, q sheetBlocksQuery) (sheetBlo
 		if err != nil {
 			return page, err
 		}
-		page.Rows = append(page.Rows, sheetBlockRow{h, target.HashDisplay})
+		row := sheetBlockRow{Height: h, Hash: target.HashDisplay, HeaderLength: 80,
+			Period: h / 2016, Era: h / 210000, Subsidy: subsidyAtHeight(h)}
+		hdr, body := local.at(h, target.HashRaw, target.ExpectedHeader, true)
+		row.SheetBody = body
+		if body != nil {
+			row.Source = "Local"
+			if p := local.temporary[h]; p != nil && hash256(p.Header[:]) == target.HashRaw {
+				row.Source = local.sources[h]
+			}
+		}
+		if len(hdr) == 80 {
+			row.SheetHeader = decodeSheetHeader(hdr)
+		}
+		page.Rows = append(page.Rows, row)
 	}
 	if end < page.Total {
 		page.Next = end
@@ -170,8 +235,7 @@ func (a *app) sheetBlocksPage(ctx context.Context, q sheetBlocksQuery) (sheetBlo
 	return page, nil
 }
 
-func (c *sheetBlocksCache) matchingHeights(ctx context.Context, v blockHashLookup, q sheetBlocksQuery) ([]int64, error) {
-	q.limit, q.offset, q.desc = 0, 0, false
+func (c *sheetBlocksCache) matchingHeights(ctx context.Context, v blockHashLookup, q sheetBlocksQuery, contains string) ([]int64, error) {
 	headerEnd := min(q.to+1, v.headerCount)
 	var headerHash [32]byte
 	if headerEnd > q.from {
@@ -181,7 +245,7 @@ func (c *sheetBlocksCache) matchingHeights(ctx context.Context, v blockHashLooku
 		}
 		headerHash = last.HashRaw
 	}
-	if c.heights != nil && c.query == q && c.headerEnd == headerEnd && c.headerHash == headerHash {
+	if c.heights != nil && c.from == q.from && c.to == q.to && c.sort == q.sort && c.needle == contains && c.headerEnd == headerEnd && c.headerHash == headerHash {
 		return c.heights, nil
 	}
 
@@ -210,7 +274,7 @@ func (c *sheetBlocksCache) matchingHeights(ctx context.Context, v blockHashLooku
 		}
 		return v.a.shippedHashes[h*32 : (h+1)*32]
 	}
-	needle := []byte(q.contains)
+	needle := []byte(contains)
 	heights := make([]int64, 0, q.to-q.from+1)
 	for h := q.from; h <= q.to; h++ {
 		if h%2048 == 0 && ctx.Err() != nil {
@@ -229,7 +293,7 @@ func (c *sheetBlocksCache) matchingHeights(ctx context.Context, v blockHashLooku
 		}
 		heights = append(heights, h)
 	}
-	if q.byHash {
+	if q.sort == "block_hash" {
 		// Display order compares the most significant end of a wire hash first.
 		slices.SortFunc(heights, func(i, j int64) int {
 			a, b := raw(i), raw(j)
@@ -244,6 +308,7 @@ func (c *sheetBlocksCache) matchingHeights(ctx context.Context, v blockHashLooku
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	c.query, c.headerEnd, c.headerHash, c.heights = q, headerEnd, headerHash, heights
+	c.from, c.to, c.sort, c.needle = q.from, q.to, q.sort, contains
+	c.headerEnd, c.headerHash, c.heights = headerEnd, headerHash, heights
 	return heights, nil
 }

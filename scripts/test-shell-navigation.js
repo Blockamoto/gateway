@@ -183,7 +183,7 @@ async function run() {
     const h = await harness(browser);
     try {
       await healthy(h.page, 'initial Home');
-      await workspace(h.page).getByRole('heading',{name:'Gateway workspace',exact:true}).waitFor();
+      await workspace(h.page).getByRole('heading',{name:'Overview',exact:true}).waitFor();
       await checkRoute(h.page, '.gateway', '#workspace-resource-overview');
       assert.deepEqual(await h.page.locator('.topbar .top-nav').evaluateAll(nodes => nodes.map(n => n.dataset.route)), ['indexes.gateway','peers.gateway'], 'only Indexes and Peers are primary navigation');
       assert.equal(await h.page.locator('.brand[data-route=".gateway"]').count(), 1, 'Home stays reachable through the Gateway mark');
@@ -367,7 +367,7 @@ async function run() {
     if(scripts.has('/shell/sat-view.js')){const unindexed=await harness(browser,'5.sat',false,'not_built',true,'not_built');try{await workspace(unindexed.page).getByRole('heading',{name:'Sat 5',exact:true}).waitFor();assert.equal(await workspace(unindexed.page).getByRole('button',{name:'Trace Satline',exact:true}).count(),0,'Deferred tracing stays absent even with stale available metadata');await unindexed.page.locator('#settings-button').click();await unindexed.page.locator('#settings-form').waitFor();assert.equal(await unindexed.page.locator('#satline-enabled').count(),0,'Settings offers no Satline disable switch');await unindexed.page.getByRole('button',{name:'Save settings',exact:true}).click();await unindexed.page.waitForFunction(()=>document.querySelector('#toast').textContent==='Settings saved.');assert.equal(Object.hasOwn(unindexed.requests.filter(r=>r.path==='/api/v1/settings'&&r.method==='POST').at(-1).body,'satline_enabled'),false);assert.equal(unindexed.requests.some(r=>r.path==='/api/v1/index/build'),false);await unindexed.page.locator('#address').fill('satline.gateway');await unindexed.page.locator('#address-form').evaluate(form=>form.requestSubmit());await workspace(unindexed.page).getByRole('heading',{name:'Satline is deferred',exact:true}).waitFor();assert.equal(await unindexed.page.locator('#satline-module').count(),0,'A stale availability flag cannot mount the tracing module');assert.match(await workspace(unindexed.page).locator('#workspace-resource-overview').innerText(),/History tracing remains disabled/);assert.equal(unindexed.requests.some(r=>r.path.startsWith('/api/v1/satline')||r.path==='/satline'),false,'Deferred direct navigation requests no module or trace');assert.deepEqual(unindexed.errors,[]);assert.deepEqual(unindexed.unexpected,[]);}finally{await unindexed.context.close()}}
     const degraded = await harness(browser, '.gateway', true);
     try {
-      await workspace(degraded.page).getByRole('heading',{name:'Gateway workspace',exact:true}).waitFor();
+      await workspace(degraded.page).getByRole('heading',{name:'Overview',exact:true}).waitFor();
       await healthy(degraded.page, 'Home with unavailable services');
       await degraded.page.locator('#address').fill('bitcoin.gateway');
       await degraded.page.locator('#address-form').evaluate(form => form.requestSubmit());

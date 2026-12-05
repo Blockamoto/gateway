@@ -82,8 +82,20 @@ func (v blockHashLookup) close() {
 	}
 }
 func (v blockHashLookup) at(height int64) (blockTarget, error) {
-	if height < 0 || height >= v.count {
-		return blockTarget{}, fmt.Errorf("block hash unavailable at height %d", height)
+	if height < 0 {
+		return blockTarget{}, fmt.Errorf("invalid block height %d", height)
+	}
+	if height >= v.count {
+		// Use the exact prefix already open under headerChainMu. A status
+		// probe here could report a different tip or initiate RPC work.
+		if v.count == 0 {
+			return blockTarget{}, fmt.Errorf("Gateway has no block headers yet. Retry when header sync reaches height %d", height)
+		}
+		available := "headers"
+		if v.count > v.headerCount {
+			available = "hashes"
+		}
+		return blockTarget{}, fmt.Errorf("Gateway has block %s through height %d. Retry when header sync reaches height %d", available, v.count-1, height)
 	}
 	if height < v.headerCount {
 		header := make([]byte, 80)

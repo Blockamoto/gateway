@@ -45,23 +45,30 @@ body.indexes-workspace .app-footer{display:none}
 
 body.workspace-panel-maximized #content{position:fixed;inset:0;z-index:40;margin:0;padding:0;max-width:none;width:100%;height:100dvh}
 
-/* A brief first-arrival accent; the usable workspace never moves or fades. */
+/* Cover the very first paint as well as the wait for initial setup.
+   The setup dialog is outside the workspace and remains fully accessible. */
+html[data-gateway-curtain] body{background:var(--bg)}
+html[data-gateway-curtain] :is(.app-shell,.skip,#toast){visibility:hidden}
+html[data-gateway-curtain] .app-shell *{visibility:hidden!important}
+html[data-gateway-curtain] #gateway-arrival,html[data-gateway-curtain] #gateway-arrival *{visibility:visible!important}
+#gateway-arrival{inset:0;z-index:2147483600}
 .gateway-arrival{position:fixed;z-index:21;pointer-events:none;overflow:hidden;opacity:0}
 .gateway-arrival[hidden]{display:none!important}.gateway-arrival *{pointer-events:none}
-.gateway-arrival[data-active=true]{animation:gateway-arrival-finish 1s linear both}
-.gateway-arrival-parchment{position:absolute;inset:0;background:radial-gradient(ellipse at 8% 30%,color-mix(in srgb,var(--amber) 14%,transparent),transparent 62%),linear-gradient(100deg,color-mix(in srgb,var(--panel) 65%,transparent),transparent 75%);animation:gateway-arrival-light 1s ease-out both}
-.gateway-arrival-stone{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke:color-mix(in srgb,var(--muted) 55%,var(--line));stroke-linecap:square}
-.gateway-arrival-arch{vector-effect:non-scaling-stroke;animation:gateway-arrival-stone 1s ease-out both}
-.gateway-arrival-joints{stroke-width:1;vector-effect:non-scaling-stroke;animation:gateway-arrival-joints 1s ease-out both}
-.gateway-arrival-lantern{position:absolute;left:24px;top:38%;width:15px;height:22px;border:1px solid var(--muted);border-radius:3px;background:var(--panel);animation:gateway-arrival-lantern 1s ease-out both}
-.gateway-arrival-lantern:before{content:'';position:absolute;left:3px;right:3px;top:-7px;height:7px;border:1px solid var(--muted);border-bottom:0;border-radius:5px 5px 0 0}
-.gateway-arrival-lantern:after{content:'';position:absolute;inset:5px 4px 4px;border-radius:50% 50% 35% 35%;background:var(--amber);animation:gateway-arrival-kindle 1s ease-out both}
-@keyframes gateway-arrival-finish{0%,75%{opacity:1}100%{opacity:0}}
-@keyframes gateway-arrival-light{0%{opacity:.05}32%{opacity:.5}100%{opacity:0}}
-@keyframes gateway-arrival-stone{0%,28%{stroke-width:2;opacity:.65}80%{stroke-width:.7;opacity:.25}100%{stroke-width:.5;opacity:0}}
-@keyframes gateway-arrival-joints{0%,25%{opacity:.35}70%,100%{opacity:0}}
-@keyframes gateway-arrival-lantern{0%{opacity:.25}28%,55%{opacity:.8}100%{opacity:0}}
-@keyframes gateway-arrival-kindle{0%{opacity:0;box-shadow:none}28%,45%{opacity:1;box-shadow:0 0 16px 7px color-mix(in srgb,var(--amber) 22%,transparent)}100%{opacity:0;box-shadow:none}}
+.gateway-arrival[data-active=true]{animation:gateway-arrival-finish 1050ms linear both}
+.arrival-scene{display:block;width:100%;height:100%}
+.arrival-lines{stroke-width:.5;opacity:.16;animation:arrival-ground 780ms ease-out both}
+.arrival-mark,.arrival-aperture{transform-box:view-box;transform-origin:0 0}
+.arrival-outline,.arrival-inner{stroke-dasharray:1;animation:arrival-draw 410ms cubic-bezier(.32,0,.15,1) both}
+.arrival-inner{animation-delay:160ms;animation-duration:300ms}
+.arrival-word{font:600 21px system-ui,sans-serif;letter-spacing:-.85px;animation:arrival-title 660ms ease-out both}
+.arrival-mark{animation:arrival-through 490ms 510ms cubic-bezier(.62,0,.5,1) both}
+.arrival-aperture{animation:arrival-open 490ms 510ms cubic-bezier(.62,0,.5,1) both}
+@keyframes gateway-arrival-finish{0%,82%{opacity:1}100%{opacity:0}}
+@keyframes arrival-draw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+@keyframes arrival-ground{0%,100%{opacity:0}40%,65%{opacity:.16}}
+@keyframes arrival-title{0%,18%{opacity:0;transform:translateY(5px)}48%,79%{opacity:1;transform:translateY(0)}100%{opacity:0}}
+@keyframes arrival-through{0%{transform:scale(1)}100%{transform:scale(11)}}
+@keyframes arrival-open{0%{transform:scale(0)}100%{transform:scale(11)}}
 @media(prefers-reduced-motion:reduce){.gateway-arrival{display:none!important}}
 
 

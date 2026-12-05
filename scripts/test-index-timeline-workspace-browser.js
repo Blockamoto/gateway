@@ -72,8 +72,27 @@ async function run() {
     const editorBox=()=>page.locator('.timeline-editor').boundingBox();
     const horizontal='#timeline-scrollbar-horizontal';
     await page.route('**/api/v1/index/layout',route=>route.fulfill({contentType:'application/json',body:JSON.stringify({schema:1,order:{},revision:0})}));
-  await page.goto(origin+'/indexes',{waitUntil:'networkidle'});await page.locator('#timeline-collapse:not([aria-expanded=true])').click();
+    await page.goto(origin+'/indexes',{waitUntil:'networkidle'});if(await page.locator('#timeline-collapse:not([aria-expanded=true])').isVisible())await page.locator('#timeline-collapse').click();
     await page.locator('#timeline-divider').waitFor();if(await page.locator('#timeline-group-blocks').getAttribute('aria-expanded')==='false')await page.locator('#timeline-group-blocks').click();
+    const checkFit=async()=>{
+      await settle();
+      const fit=await page.locator('#timeline-track-viewport').evaluate(el=>{
+        const row=el.querySelector('.timeline-add-track-row').getBoundingClientRect(),plus=el.querySelector('#timeline-add-index').getBoundingClientRect();
+        return {gap:el.getBoundingClientRect().bottom-row.bottom,height:row.height,track:parseFloat(getComputedStyle(el).getPropertyValue('--timeline-track-height')),inside:plus.top>=row.top&&plus.bottom<=row.bottom};
+      });
+      assert(Math.abs(fit.gap)<1,'Expanded timeline ends at the Add row');
+      assert.equal(fit.height,fit.track,'Add row matches track zoom');
+      assert(fit.inside,'Plus fits inside one row');
+    };
+    await checkFit();
+    const openHeight=(await editorBox()).height;
+    await page.locator('#timeline-group-blocks').click();await checkFit();
+    assert((await editorBox()).height<openHeight,'Closing a category returns space to the upper workspace');
+    await page.locator('#timeline-group-blocks').click();await checkFit();
+    const zoomHandle=page.locator('#timeline-scrollbar-vertical .timeline-scroll-handle.end');
+    await zoomHandle.press('ArrowDown');await checkFit();
+    assert((await editorBox()).height>openHeight,'Zooming tracks grows the panel');
+    await zoomHandle.press('Home');await checkFit();
     assert.deepEqual(await page.locator('.timeline-track').evaluateAll(nodes=>nodes.map(n=>n.dataset.index)),['headers','blocks'],'Headers and Blocks are default tracks even without stored blocks');
     assert.equal(await page.locator('#timeline-add-index').isDisabled(),false,'The current authoring command can add categories and saved recipe tracks; opening it is separate from indexing');
     await page.locator('.timeline-track[data-index="blocks"] .timeline-track-select').click();
@@ -90,9 +109,14 @@ async function run() {
     const docked=await editorBox();
     await page.locator('#timeline-details').evaluate(el=>el.open=true);await settle();
     assert.deepEqual(await editorBox(),docked,'Inspector expansion cannot move or resize the timeline');
+    // The fitted timeline can leave enough room for all of the fixture's settings.
+    await page.locator('#timeline-inspector-panel').evaluate(panel=>{
+      const spacer=document.createElement('div');spacer.style.minHeight='1200px';spacer.id='fixture-long-settings';panel.append(spacer);
+    });
     const geometry=await page.evaluate(()=>({height:innerHeight,scrollHeight:document.documentElement.scrollHeight,scrollY,inspectorScrollable:document.querySelector('#timeline-inspector-panel').scrollHeight>document.querySelector('#timeline-inspector-panel').clientHeight}));
     assert(geometry.scrollHeight<=geometry.height+1&&geometry.scrollY===0,'The document is a fixed workspace');
     assert(geometry.inspectorScrollable,'Long inspector content has its own scroll area');
+    await page.locator('#fixture-long-settings').evaluate(el=>el.remove());
     assert(docked.y+docked.height<=geometry.height&&docked.y+docked.height>geometry.height-40,'Timeline fills the lower workspace');
     const divider=page.locator('#timeline-divider');
     assert.equal(await divider.getAttribute('aria-orientation'),'horizontal');
@@ -103,6 +127,21 @@ async function run() {
     await divider.focus();await page.keyboard.press('Home');assert.equal(Number(await divider.getAttribute('aria-valuenow')),Number(await divider.getAttribute('aria-valuemin')));
     await page.keyboard.press('End');assert.equal(Number(await divider.getAttribute('aria-valuenow')),Number(await divider.getAttribute('aria-valuemax')));
     await divider.dblclick({position:{x:(await divider.boundingBox()).width*.25,y:5}});await settle();
+
+    await checkFit();
+    await page.locator('#timeline-collapse').click();await page.locator('#timeline-collapse').click();await checkFit();
+    await page.setViewportSize({width:1440,height:540});await zoomHandle.press('End');await settle();
+    assert(await page.locator('#timeline-track-viewport').evaluate(el=>{
+      el.scrollTop=el.scrollHeight;
+      return el.scrollTop>0 && Math.abs(el.getBoundingClientRect().bottom-el.lastElementChild.getBoundingClientRect().bottom)<1;
+    }),'Overflow scrolls to the full Add row');
+    await zoomHandle.press('Home');await page.setViewportSize({width:1440,height:1000});await checkFit();
+
+    if(process.argv.includes('--fit-only')){
+      assert.deepEqual(errors,[]);onlyPlans();
+      console.log('Timeline fit PASS: category changes, track zoom, Add row, collapse, divider, reload and overflow.');
+      return;
+    }
 
     // The two horizontal edges independently anchor the opposite boundary.
     await page.locator('#timeline-fit').click();

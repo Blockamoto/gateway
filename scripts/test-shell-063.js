@@ -22,7 +22,7 @@ for (const route of ['bitcoin.gateway','satline.gateway','ord.gateway','storage.
   assert.match(app+resources+indexes, new RegExp(`['"]${route.replace('.', '\\.') }['"]`), `${route} remains resolvable through the persistent workspace or explicit exception`);
 }
 assert.match(app,/workspace-visibility/,'Settings and Peers suspend the retained workspace');
-assert.match(resources,/Gateway workspace/,'Home is a contextual workspace landing view');
+assert.match(resources,/Overview/,'Home is a contextual workspace landing view');
 assert.match(workspace, /id="home-state"/, 'Home renders a dedicated quiet status surface');
 assert.match(workspace, /ix\.live\|\|\[\]/, 'Home reads persisted Live-index state');
 assert.match(workspace, /Nothing is being maintained yet\./, 'Home has a quiet no-maintenance state');

@@ -1,0 +1,101 @@
+'use strict';
+// Each table owns its widths. Spanning toolbars and expanded rows must never
+// influence the measurements of the data columns around them.
+window.GatewaySheetSizing=function(table,headers,body,signal){
+  const doc=table.ownerDocument,wrap=table.parentElement;
+  const group=doc.createElement('colgroup');
+  const columns=headers.map(()=>group.appendChild(doc.createElement('col')));
+  table.prepend(group);
+  table.classList.add('sheet-sized');
+  const manual=new Map(),minimum=48;
+  let natural=[],frame,available,checkbox;
+  function layout(){
+    if(!natural.length)return;
+    const widths=natural.map((w,i)=>headers[i].hidden?0:manual.get(i)??w);
+    const total=widths.reduce((sum,w)=>sum+w,0),auto=widths.filter((w,i)=>w&&!manual.has(i)).length;
+    const visible=columns.filter((_,i)=>!headers[i].hidden);
+    if(group.children.length!==visible.length||visible.some((col,i)=>col!==group.children[i]))group.replaceChildren(...visible);
+    const extra=auto?Math.max(0,available-total)/auto:0;
+    columns.forEach((col,i)=>{
+      if(headers[i].hidden)return;
+      const width=widths[i]+(manual.has(i)?0:extra);
+      col.style.width=width+'px';
+      headers[i].lastElementChild.setAttribute('aria-valuenow',Math.round(width));
+    });
+    table.style.width=(total+auto*extra)+'px';
+  }
+  function measure(){
+    frame=undefined;
+    available=wrap.clientWidth;
+    if(!available)return;
+    // Read all intrinsic widths in one layout pass, including sort indicators,
+    // disclosure buttons and any visible recipe checkboxes.
+    table.classList.add('sheet-measuring');
+    const style=getComputedStyle(headers[0]);
+    const inset=parseFloat(style.paddingLeft)+parseFloat(style.paddingRight)+parseFloat(style.borderRightWidth);
+    natural=headers.map(th=>Math.max(minimum,Math.ceil(th.firstElementChild.getBoundingClientRect().width+th.querySelector('.sheet-filter').offsetWidth+inset+4)));
+    let tick;
+    for(const row of body.rows){
+      if(!row.hasAttribute('data-position'))continue;
+      for(const cell of row.cells){
+        const content=cell.firstElementChild,i=cell.cellIndex;
+        tick??=content.querySelector('.sheet-keep');
+        // Very large script and witness payloads still have a wrapping viewer.
+        natural[i]=Math.max(natural[i],Math.min(4096,Math.ceil(content.getBoundingClientRect().width+inset)));
+      }
+    }
+    table.classList.remove('sheet-measuring');
+    if(tick!==checkbox){
+      if(checkbox)observer.unobserve(checkbox);
+      checkbox=tick;
+      if(checkbox)observer.observe(checkbox);
+    }
+    layout();
+  }
+  function schedule(){
+    if(!signal.aborted&&frame===undefined)frame=requestAnimationFrame(measure);
+  }
+  const observer=new ResizeObserver(entries=>{
+    if(entries.some(entry=>entry.target===checkbox||wrap.clientWidth!==available))schedule();
+  });
+  observer.observe(wrap);
+  signal.addEventListener('abort',()=>{observer.disconnect();cancelAnimationFrame(frame);},{once:true});
+  headers.forEach((th,i)=>{
+    const grip=doc.createElement('span');
+    grip.className='sheet-resize';
+    grip.title='Drag to resize. Double-click to fit';
+    grip.setAttribute('role','separator');
+    grip.setAttribute('aria-orientation','vertical');
+    grip.setAttribute('aria-label','Resize '+th.firstElementChild.textContent);
+    grip.setAttribute('aria-valuemin',minimum);
+    grip.tabIndex=0;
+    th.append(grip);
+    let drag;
+    function resize(width){
+      manual.set(i,Math.max(minimum,Math.round(width)));
+      layout();
+    }
+    function fit(){manual.delete(i);schedule();}
+    grip.onpointerdown=e=>{
+      if(e.button!==0||!e.isPrimary)return;
+      e.preventDefault();
+      grip.setPointerCapture(e.pointerId);
+      drag={id:e.pointerId,x:e.clientX,width:th.getBoundingClientRect().width};
+    };
+    grip.onpointermove=e=>{
+      if(drag?.id!==e.pointerId)return;
+      if(e.clientX!==drag.x)drag.moved=true;
+      if(drag.moved)resize(drag.width+e.clientX-drag.x);
+    };
+    grip.onlostpointercapture=()=>{drag=undefined;};
+    grip.ondblclick=fit;
+    grip.onkeydown=e=>{
+      if(e.key==='Enter')fit();
+      else if(e.key==='ArrowLeft'||e.key==='ArrowRight')resize(th.offsetWidth+(e.key==='ArrowLeft'?-10:10));
+      else return;
+      e.preventDefault();e.stopPropagation();
+    };
+  });
+  schedule();
+  return schedule;
+};

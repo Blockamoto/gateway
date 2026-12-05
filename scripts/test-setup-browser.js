@@ -10,12 +10,13 @@ async function run(){
  const server=http.createServer((req,res)=>{res.writeHead(500);res.end('Unexpected fixture request')});await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;
  const browser=await playwright.chromium.launch({headless:true,executablePath:browserPath});
  try{
-  const page=await browser.newPage({viewport:{width:1280,height:900},reducedMotion:'reduce'}),errors=[],mutations=[];let settingsFailure=false,routingAttempt=0,launchFailure=true;
-  let settings={core_disabled:true,core_mount_disabled:true,bitcoin_data_dir:'C:\\fixture-core',rpc_port:8332,network_disabled:true,cache_blocks:false,privacy_mode:true,share_cache:false,serve_data:false,onboarded:false,bitcoin_peers:[]};
+  const page=await browser.newPage({viewport:{width:1280,height:900},hasTouch:true,reducedMotion:'reduce'}),errors=[],mutations=[];let recipeFailure=false,settingsFailure=false,routingAttempt=0,launchFailure=true;
+  let settings={core_disabled:true,core_mount_disabled:true,bitcoin_data_dir:'C:\\fixture-core',rpc_port:8332,network_disabled:false,cache_blocks:false,privacy_mode:true,share_cache:false,serve_data:false,onboarded:false,bitcoin_peers:[]};
   let progress={schema:2,stage:0,flow_stage:0,completed:false,integration_reviewed:false,browser:'edge',profile:'Default'},system={supported:true,run_on_startup:false,god_protocol:false,bitcoin_domain_rule:false};
+  let indexDir='C:\\fixture-profile',filesFound=false,retention={enabled:false,revision:0,locked:false};
   let native=false,headerHeight=1,measurePolling=false;const pollTimes={network:[],readiness:[]};
   const browserState=()=>({native_active:native,companion_path:'C:\\fixture\\browser-companion',namespaces:[{suffix:'.bitcoin'},{suffix:'.gateway'},{suffix:'.bitmap'}],browsers:[{id:'edge',name:'Edge',installed:true,native_registered:routingAttempt>0},{id:'chrome',name:'Chrome',installed:false,native_registered:false}]});
-  const snapshot=()=>({mode:'installed',show_automatically:!progress.completed,settings,progress,system,browser:browserState(),core:{connected:false},core_store:{},mounted_preparation:{},data_directory:'C:\\fixture-profile'});
+  const snapshot=()=>({index_directory:indexDir,mode:'installed',show_automatically:!progress.completed,settings,progress,system,browser:browserState(),core:{connected:false},core_store:{},retention,mounted_preparation:{block_files_found:filesFound},data_directory:'C:\\fixture-profile'});
   page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/*',async route=>{
    const request=route.request(),url=new URL(request.url()),method=request.method(),body=method==='POST'?request.postDataJSON():null;
@@ -25,13 +26,19 @@ async function run(){
    if(url.pathname.startsWith('/shell/')){const file=path.join(root,'ui',url.pathname);return route.fulfill({status:200,contentType:url.pathname.endsWith('.js')?'application/javascript':url.pathname.endsWith('.css')?'text/css':'image/svg+xml',body:fs.readFileSync(file)})}
    if(method==='POST')mutations.push({path:url.pathname,body});
    if(measurePolling&&method==='GET'){if(url.pathname==='/api/v1/network')pollTimes.network.push(performance.now());if(url.pathname==='/api/v1/setup')pollTimes.readiness.push(performance.now())}
+   if(url.pathname==='/api/v1/setup/index-folder'){indexDir=body.directory;return reply({index_directory:indexDir})}
+   if(url.pathname==='/api/v1/setup/folder')return reply({path:'C:\\new-'+body.kind});
    if(url.pathname==='/api/v1/setup'){
     if(body?.action==='browser-routing'){routingAttempt++;system={...system,god_protocol:true,bitcoin_domain_rule:routingAttempt>1};return reply({...snapshot(),integration_result:{complete:routingAttempt>1,steps:[{id:'edge',name:'Edge native host',success:true},{id:'namespaces',name:'Gateway browser namespaces',success:routingAttempt>1,error:routingAttempt===1?'Administrator cancelled':''}]}})}
+    if(body?.action==='retention')throw Error('Setup unexpectedly requested a standalone raw track');
+    if(recipeFailure&&body?.first_recipe)return reply({error:'Recipe unavailable'},500);
+    if(body?.first_recipe&&body.first_recipe.blocks!==retention.enabled)retention={...retention,enabled:body.first_recipe.blocks,revision:retention.revision+1};
     if(body?.action==='save'){progress={...progress,...body};delete progress.action}
     if(body?.action==='complete'){progress.completed=true;settings.onboarded=true}
     return reply(snapshot());
    }
    if(url.pathname==='/api/v1/settings'){if(body){if(settingsFailure)return reply({error:'Settings could not be saved'},500);settings={...settings,...body}}return reply({settings,core:{connected:false},core_store:{},bitcoin_p2p:{locked:!!settings.bitcoin_serving_locked,enabled:settings.serve_data,requested:settings.serve_data,listen_port:settings.serve_data?48444:0,automatic_port:settings.serve_data}})}
+   if(url.pathname==='/api/v1/system/startup')return reply({error:'Gateway On Demand launcher missing'},500);
    if(url.pathname==='/api/v1/system/status')return reply(system);
    if(url.pathname==='/api/v1/browser/status')return reply(browserState());
    if(url.pathname==='/api/v1/browser/open-setup')return launchFailure?reply({error:'Selected browser launch unavailable'},404):reply({state:'manual_navigation_required',manual_url:'edge://extensions/'});
@@ -41,32 +48,163 @@ async function run(){
    if(url.pathname==='/api/v1/appearance')return reply({theme:'light',default:'light'});
    return reply({error:'Unexpected request '+method+' '+url.pathname},500);
   });
+  page.setDefaultTimeout(8000);
   await page.goto(origin);await page.locator('#gateway-setup[open]').waitFor();
   assert.equal(await page.locator('#setup-title').innerText(),'Your Bitcoin connection');assert.equal(await page.locator('#setup-explore').count(),0);assert.equal(await page.locator('#setup-core-options').isVisible(),false);assert.equal(mutations.length,0);
   assert.equal(await page.locator('#header-warning').evaluate(el=>el.hidden),false,'Header warning is populated in the status popover');headerHeight=2;await page.waitForFunction(()=>document.querySelector('#header-warning').hidden);
-  await page.locator('[name="connection-mode"][value="core"]').check();assert.equal(await page.locator('#setup-core-options').isVisible(),true);assert.equal(await page.locator('#setup-mount').isChecked(),false);
-  await page.locator('[name="connection-mode"][value="gateway"]').check();
-  await page.locator('#setup-close').click();assert.equal(progress.completed,false);assert.equal(mutations.length,0,'cancel does not save or complete');await page.locator('#runtime-status').click();await page.locator('[data-gateway-setup]').first().click();await page.locator('#gateway-setup[open]').waitFor();
-  if(out)await page.screenshot({path:path.join(out,'setup-connection.png'),fullPage:true});
-  await page.locator('#setup-next').click();await page.getByRole('heading',{name:'Browser access',exact:true}).waitFor();assert.equal(await page.locator('#setup-startup').isChecked(),false,'fresh installed mode must not imply startup consent');
+  const id=name=>page.locator('#setup-'+name),jump=async offset=>{
+   const rail=page.locator('.rail-slot:not([hidden])'),active=await rail.evaluateAll(items=>items.findIndex(el=>el.classList.contains('centred')));
+   await rail.nth(active+offset).locator('.rail-pick').click();
+   await page.waitForFunction(()=>document.getElementById('gateway-setup').getAttribute('aria-busy')==='false');
+  },next=()=>jump(1),back=()=>jump(-1);
+  assert.equal(await page.locator('#setup-next').isVisible(),false);
+  const transform=selector=>page.locator(selector).evaluate(el=>getComputedStyle(el).transform+' '+getComputedStyle(el).rotate);
+  async function hoverMotion(button,selector){
+   await page.mouse.move(1,1);
+   const before=await transform(selector);
+   await page.emulateMedia({reducedMotion:'no-preference'});
+   await button.hover();
+   await page.waitForFunction(({selector,before})=>['transform','rotate'].map(k=>getComputedStyle(document.querySelector(selector))[k]).join(' ')!==before,{selector,before});
+   await page.emulateMedia({reducedMotion:'reduce'});
+   assert.equal(await transform(selector),before,'reduced motion ignores hover transform on '+selector);
+  }
+  await hoverMotion(id('pedestal'),'#setup-pedestal .medallion');
+  const active=()=>page.locator('.centred').getAttribute('data-slot');
+  const size=async i=>(await page.locator('.rail-slot[data-slot="'+i+'"]>:first-child').boundingBox()).width;
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  const railBox=await id('index').boundingBox();
+  const drift=async pos=>{
+   await page.mouse.move(railBox.x+railBox.width*pos,railBox.y+railBox.height*.23);
+   return id('index').evaluate(el=>parseFloat(el.style.getPropertyValue('--drift')));
+  };
+  assert(await drift(.47)>0&&await drift(.53)<0,'responsive inside centre');
+  assert(await drift(.15)>60&&await drift(.85)<-60,'strong sideways travel with gentle centre');
+  await page.emulateMedia({reducedMotion:'reduce'});assert.equal(await drift(.48),0);
+  const large=await size(0),small=await size(2);
+  await page.locator('.rail-pick[data-stage="2"]').hover();
+  await page.waitForTimeout(360);
+  assert.equal(await active(),'0');
+  assert.equal(await size(0),large);
+  assert(await size(2)>small*1.3);
+  await page.mouse.move(1,1);
+  assert.equal(mutations.length,0,'hover never commits a choice');
+  await page.getByRole('button',{name:'Switch to Bitcoin Core'}).click();assert.equal(await page.locator('.rail-slot:not([hidden])').count(),6);
+  await page.getByRole('button',{name:'Switch to Gateway'}).click();
+  assert.equal(await page.locator('.rail-slot:not([hidden])').count(),6);
+  assert.equal(await page.locator('#source-route').count(),0);
+  assert.equal(retention.enabled,false);
+  await id('close').click();assert.equal(progress.completed,false);assert.equal(mutations.length,0,'cancel does not change setup');
+  // Hold the source save while clicking the newly centred scan control.
+  let release;
+  const paused=new Promise(resolve=>{release=resolve});
+  await page.route('**/api/v1/settings',async route=>{await paused;await route.fallback()});
+  await page.reload();await id('pedestal').waitFor();
+  await page.locator('.rail-pick[data-stage="2"]').click();
+  assert.equal(await active(),'2');
+  await id('blocks').click({timeout:1800});
+  assert.equal(await id('blocks').isChecked(),true);
+  assert.equal(await id('headers').isChecked(),false);
+  release();await page.waitForFunction(()=>document.querySelector('#gateway-setup').getAttribute('aria-busy')==='false');
+  await page.unroute('**/api/v1/settings');
+  await back();await back();
+  filesFound=true;await page.reload();await id('pedestal').waitFor();
+  if(out)await page.screenshot({path:path.join(out,'setup-connection.png')});
+  await next();await id('choose-core').waitFor();
+  assert.equal(await id('core-rpc').isVisible(),false);
+  await hoverMotion(id('choose-gateway'),'#setup-choose-gateway .folder-paper');
+  await hoverMotion(id('choose-gateway'),'#setup-choose-gateway .folder-lid');
+  await id('choose-gateway').click();await page.waitForFunction(()=>document.querySelector('#setup-index-dir').value.endsWith('new-gateway'));
+  await id('choose-core').click();await page.waitForFunction(()=>document.querySelector('#setup-core-dir').value.endsWith('new-core'));
+  await page.locator('#setup-advanced summary').click();
+  assert.equal(await id('mount').isChecked(),true);
+  assert.equal(await id('core-rpc').isChecked(),true);
+  await id('choose-blocks').click();
+  await id('mount').uncheck();await id('core-rpc').uncheck();
+  await next();await id('error').getByText(/Choose Core RPC/).waitFor();
+  await id('core-rpc').check();assert.equal(await id('rpc').isVisible(),true);assert.equal(await id('block-dir').isVisible(),false);
+  await id('core-rpc').uncheck();await id('mount').check();
+  settingsFailure=true;await next();await id('error').getByText(/Settings could not/).waitFor();
+  settingsFailure=false;await next();await id('headers').waitFor();
+  assert(indexDir.endsWith('new-gateway'));assert.equal(settings.core_disabled,true);assert.equal(settings.core_mount_disabled,false);assert.equal(settings.network_disabled,false,"Files-only Core keeps direct peers enabled");
+  assert.equal(settings.prepare_mounted_files,true);assert(settings.bitcoin_blocks_dir.endsWith('new-blocks'));
+  assert.equal(await id('headers').isChecked(),true);assert.equal(await id('blocks').isChecked(),false);
+  assert.deepEqual(await page.locator('.vessel [data-level]').evaluateAll(nodes=>nodes.map(n=>n.dataset.level).sort()),['blocks','headers']);
+  assert.equal(await page.locator('.vessel .gem').count(),0);
+  const readout=async (title,unit)=>{
+   assert.equal(await page.locator('#scan-title').innerText(),title);
+   assert.match(await page.locator('#scan-estimate').innerText(),unit);
+   assert.equal(await page.locator('#gateway-setup').getByText(/≈/).count(),1);
+  };
+  await readout('Headers only',/MB/);
+  await id('blocks').hover();await readout('Raw blocks',/GB/);
+  assert.equal(await id('headers').isChecked(),true);
+  await page.mouse.move(1,1);await readout('Headers only',/MB/);
+  await id('blocks').focus();await readout('Raw blocks',/GB/);
+  await id('headers').focus();await readout('Headers only',/MB/);
+  await id('blocks').click();assert.equal(await id('headers').isChecked(),false);
+  await id('headers').hover();await readout('Headers only',/MB/);
+  await page.mouse.move(1,1);await readout('Raw blocks',/GB/);
+  await id('blocks').press('ArrowLeft');assert.equal(await id('headers').isChecked(),true);
+  await id('blocks').click();
+  for(const width of [1280,390,320]){
+   await page.setViewportSize({width,height:780});
+   assert(await id('body').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'no horizontal overflow at '+width);
+   if(width===390){
+    await id('headers').tap();await readout('Headers only',/MB/);assert(await id('headers').isChecked());
+    await id('blocks').tap();await readout('Raw blocks',/GB/);assert(await id('blocks').isChecked());
+   }
+   if(out)await page.screenshot({path:path.join(out,'setup-recipe-'+width+'.png')});
+  }
+  await page.setViewportSize({width:1280,height:900});
+  await back();await back();await page.getByRole('button',{name:'Switch to Gateway'}).click();
+  assert.equal(retention.enabled,false);
+  await next();await id('index-dir').waitFor();
+  assert.equal(await id('core-options').isVisible(),false);
+  assert.equal(await id('index-dir').inputValue(),indexDir);
+  await id('index-dir').fill('D:\\Manual');
+  await next();await id('headers').waitFor();
+  assert.equal(indexDir,'D:\\Manual');
+  assert.equal(await id('blocks').isChecked(),true);
+  recipeFailure=true;await next();await id('error').getByText(/Recipe unavailable/).waitFor();
+  assert.equal(progress.completed,false);
+  recipeFailure=false;await next();await id('startup').waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.GatewayFirstRecipe.load()),{hashes:true,headers:true,blocks:true,fullHistory:true});
+  assert.equal(settings.network_disabled,false);assert.equal(settings.prepare_mounted_files,false);
+  assert.equal(await page.locator('.centred').getAttribute('data-slot'),'3');
+  await hoverMotion(id('startup'),'#setup-startup .sun');
+  assert.equal(await id('startup').isChecked(),false,'fresh installed mode must not imply startup consent');
+  await id('startup').click();
+  await next();await id('companion').waitFor();
+  assert.equal(await page.locator('.centred').getAttribute('data-slot'),'4');
+  assert.match(await id('error').innerText(),/still enter Gateway/);
+  assert.equal(await id('startup').getAttribute('aria-checked'),'false');
+  assert.equal(await id('routing').isVisible(),false);
+  await id('companion').click();
   const mutationCount=mutations.length;measurePolling=true;const pollDeadline=Date.now()+20000;while((pollTimes.network.length<4||pollTimes.readiness.length<4)&&Date.now()<pollDeadline)await page.waitForTimeout(100);measurePolling=false;assert.equal(pollTimes.network.length>=4&&pollTimes.readiness.length>=4,true,'four consecutive readiness polls observed');assert.equal(mutations.length,mutationCount,'readiness polling is read-only');
   const pollIntervals=Object.fromEntries(Object.entries(pollTimes).map(([name,times])=>[name,times.slice(1,4).map((time,i)=>Math.round(time-times[i]))]));if(out)fs.writeFileSync(path.join(out,'poll-cadence.json'),JSON.stringify({scope:'Real Chromium request timestamps; isolated instantaneous API fixtures; no Windows integration or block throughput measured',configured_delay_ms:2500,intervals_ms:pollIntervals},null,2));console.log('Setup polling intervals ms: '+JSON.stringify(pollIntervals));
   await page.locator('#setup-routing').click();await page.getByText('Gateway browser namespaces: Administrator cancelled',{exact:true}).waitFor();assert.equal(await page.locator('#setup-next').isDisabled(),true,'partial failure requires retry or deliberate partial acceptance');
   await page.locator('#setup-routing').click();await page.getByText('Gateway browser namespaces: saved',{exact:true}).waitFor();assert.equal(await page.locator('#setup-next').isDisabled(),false);
   const routingCalls=mutations.filter(x=>x.body?.action==='browser-routing');assert.equal(routingCalls.length,2);assert(routingCalls.every(x=>x.body.consent===true&&x.body.enabled===true));
+  await page.locator('.setup-access-step summary').filter({hasText:/Install the browser/}).click();
   await page.locator('#setup-browser').selectOption('edge');await page.locator('#setup-profile').fill('Profile 2');
   await page.locator('#setup-open-browser').click();await page.locator('#setup-error').getByText(/edge:\/\/extensions\/ manually/).waitFor();assert.equal(await page.locator('#gateway-setup').isVisible(),true);
   launchFailure=false;await page.evaluate(()=>{window.copiedExtensions='';Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{window.copiedExtensions=value}}})});
   await page.locator('#setup-open-browser').click();await page.locator('#setup-browser-launch').getByText(/Extensions address copied/).waitFor();assert.equal(await page.evaluate(()=>window.copiedExtensions),'edge://extensions/');
   await page.evaluate(()=>{navigator.clipboard.writeText=async()=>{throw Error('Clipboard denied')}});await page.locator('#setup-open-browser').click();await page.locator('#setup-browser-launch').getByText(/Copy the displayed extensions address/).waitFor();
-  native=true;await page.locator('#setup-browser-state').getByText(/Authenticated native exchange observed/).waitFor();
+  await page.locator('.setup-access-step summary').filter({hasText:/Open Gateway from/}).click();native=true;await page.locator('#setup-browser-state').getByText(/Authenticated native exchange observed/).waitFor();
   await page.setViewportSize({width:390,height:844});assert.equal(await page.locator('#gateway-setup').evaluate(el=>getComputedStyle(el).overflow),'hidden');assert.equal(await page.locator('#setup-body').evaluate(el=>getComputedStyle(el).overflowY),'auto');assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);if(out)await page.screenshot({path:path.join(out,'setup-browser-narrow.png'),fullPage:true});
-  await page.locator('#setup-next').click();await page.getByRole('heading',{name:'Network & local data',exact:true}).waitFor();assert.equal(await page.locator('#setup-private').isChecked(),true);assert.equal(await page.locator('#setup-network').isChecked(),false);assert.equal(await page.locator('#setup-gateway-serve').isDisabled(),true);assert.equal(await page.locator('#setup-serve').isChecked(),false);
-  assert.equal(await page.locator('#setup-cache').count(),0,'Setup has no second raw-body storage switch');assert.match(await page.locator('#setup-raw-storage').innerText(),/Raw Blocks.*Off.*On/);assert.equal(await page.locator('#setup-private').getAttribute('role'),'switch');assert.equal(await page.locator('#setup-normal, #setup-private-preset').count(),0);
-  await page.locator('#setup-private').uncheck();assert.equal(await page.locator('#setup-private').isChecked(),false);assert.equal(await page.locator('#setup-network').isChecked(),false,'privacy does not change outbound connections');assert.equal(await page.locator('#setup-serve').isChecked(),false,'privacy does not opt into serving');
-  await page.locator('#setup-private').check();await page.locator('#setup-serve').check();assert.equal(await page.locator('#setup-gateway-serve').isChecked(),false);if(out)await page.screenshot({path:path.join(out,'setup-serving-narrow.png'),fullPage:true});
-  settingsFailure=true;await page.locator('#setup-next').click();await page.locator('#setup-error').getByText('Settings could not be saved',{exact:true}).waitFor();assert.equal(progress.completed,false);assert.equal(await page.locator('#gateway-setup').isVisible(),true);
-  settingsFailure=false;await page.locator('#setup-next').click();await page.locator('#gateway-setup').waitFor({state:'hidden'});assert.equal(progress.completed,true);assert.equal(progress.profile,'Profile 2');assert.equal(settings.privacy_mode,true);assert.equal(settings.serve_data,true);assert.equal(system.run_on_startup,false);
+  assert.equal(retention.enabled,true);assert.equal(retention.revision,1);
+  await next();await id('enter').waitFor();if(out)await page.screenshot({path:path.join(out,'setup-arch.png')});await page.locator('#setup-enter').click();await page.locator('#gateway-setup').waitFor({state:'hidden'});assert.equal(progress.completed,true);assert.equal(progress.profile,'Profile 2');assert.equal(settings.privacy_mode,true);assert.equal(settings.serve_data,false);assert.equal(system.run_on_startup,false);
+  const beforeSkip=mutations.length;
+  progress={...progress,completed:false,flow_stage:2,stage:5};settings.onboarded=false;retention.locked=true;
+  await page.reload();await page.locator('#setup-blocks').waitFor();assert.equal(await page.locator('#setup-blocks').isDisabled(),true);
+  assert.equal(await page.locator('#setup-blocks').isChecked(),true);
+  await next();await id('startup').waitFor();await next();await id('companion').waitFor();
+  await page.reload();await id('companion').waitFor();
+  assert.equal(await page.locator('#setup-companion').getAttribute('aria-expanded'),'false');
+  await next();await page.locator('#setup-enter').press('Enter');await page.locator('#gateway-setup').waitFor({state:'hidden'});
+  assert.equal(progress.completed,true);assert.equal(mutations.slice(beforeSkip).some(x=>x.body?.action==='browser-routing'||x.path.includes('/browser/')||x.body?.action==='retention'),false);
+  settings.serve_data=true; // Pre-existing opt-in for the independent Settings test.
   async function mountSettings(){
    await page.evaluate(()=>{
     document.querySelector('#fixture-settings-frame')?.remove();
@@ -102,8 +240,8 @@ async function run(){
   assert.equal(await panel.locator('#serve-data').isChecked(),false);
   assert.equal(await panel.locator('[data-bitcoin-serving-status]').innerText(),'Bitcoin serving is off in this version');
   assert.equal(await panel.locator('#network-disabled').isEnabled(),true,'The serving lock does not lock outbound connections');
-  assert.equal(mutations.filter(x=>x.path==='/api/v1/system/startup').length,0);assert.deepEqual(errors,[]);
-  console.log('Gateway setup browser: PASS (3 steps, Core-only reuse, explicit routing consent, browser-specific partial failure/retry, read-only polling, launch copy/fallback, independent Bitcoin serving, private switches, preserved choices, cancellation/save failure, reduced motion, narrow scroll containment, direct entry).');
+  assert.deepEqual(mutations.filter(x=>x.path==='/api/v1/system/startup').map(x=>x.body),[{enabled:true}],'Only the explicit sign-in request should run, with no automatic retries');assert.deepEqual(errors,[]);
+  console.log('Gateway setup browser: PASS (adaptive carousel, folder selection, pedestal rotation, hover magnification, immediate switching during save and cube retention preview, arch, legacy progress, Core-only reuse, explicit routing consent, browser-specific partial failure/retry, read-only polling, launch copy/fallback, independent Bitcoin serving, private switches, preserved choices, cancellation/save failure, reduced motion, narrow scroll containment, direct entry).');
  }finally{await browser.close();await new Promise(r=>server.close(r))}
 }
 run().catch(e=>{console.error(e);process.exitCode=1});

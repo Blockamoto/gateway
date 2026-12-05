@@ -55,12 +55,12 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--headers-baseline', type=Path, help='explicit mainnet headers.bin input; validated by the built runtime before delivery')
-    parser.add_argument('--without-header-baseline', action='store_true', help='explicit development build without a block hash snapshot')
+    parser.add_argument('--without-header-baseline', action='store_true', help='build without a block hash snapshot (default)')
     parser.add_argument('--update-channels', type=Path, help='independently approved public channel descriptor; contains no secrets')
     parser.add_argument('--work-dir', type=Path, help='installer staging parent; defaults to build/release-work inside the source workspace')
     args = parser.parse_args()
-    if bool(args.headers_baseline) == args.without_header_baseline:
-        parser.error('Choose --headers-baseline PATH for releases or --without-header-baseline for development.')
+    if args.headers_baseline and args.without_header_baseline:
+        parser.error('Choose only one baseline option.')
     root = Path(__file__).resolve().parents[1]
     version = (root/'VERSION.txt').read_text().strip()
     out = args.out.resolve(); out.mkdir(parents=True, exist_ok=True)
@@ -98,7 +98,7 @@ def main() -> None:
     overlay = bootstrap/'overlay.json'; overlay.write_text(json.dumps({'Replace':replacements}))
     base = dict(os.environ, GO111MODULE='off', CGO_ENABLED='0', GOARCH='amd64')
     work = (args.work_dir or root/'build/release-work').resolve()
-    if args.headers_baseline:
+    if not args.without_header_baseline:
         gopath = subprocess.check_output(['go', 'env', 'GOPATH'], env=base, text=True).strip()
         validate_release_workspace(root, work, gopath)
     work.mkdir(parents=True, exist_ok=True)
@@ -111,7 +111,7 @@ def main() -> None:
             flags += ' -X main.releaseHashSnapshotSHA256=' + hash_metadata['sha256']
         subprocess.run(['go', 'build', *overlay_args, '-trimpath', '-ldflags', flags,
                         '-o', str(out/name), '.'], cwd=cwd, env=env, check=True)
-        if args.headers_baseline:
+        if not args.without_header_baseline:
             info = subprocess.check_output(['go', 'version', '-m', str(out/name)], env=base, text=True)
             validate_release_build_info(info)
     build(root, 'linux', 'gateway-client')

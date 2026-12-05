@@ -116,6 +116,7 @@ class PackagingTests(unittest.TestCase):
                 self.assertIn('payload/GatewayUpdateHelper.exe', (Path(options['cwd']) / 'main.go').read_text())
                 self.assertIn('payload/COMPATIBILITY.json', (Path(options['cwd']) / 'main.go').read_text())
                 self.assertTrue((payload / 'bootstrap/hashes-mainnet.json').is_file())
+                self.assertEqual((payload / 'bootstrap/hashes-mainnet.bin').read_bytes(), b'')
             target.write_bytes(('synthetic:' + target.name).encode())
 
         module = self.namespace('build-release.py')

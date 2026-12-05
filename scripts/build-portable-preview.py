@@ -22,9 +22,9 @@ def main():
     version = (ROOT / 'VERSION.txt').read_text(encoding='utf-8').strip()
     parser.add_argument('--out', type=Path, default=ROOT / 'build' / ('portable-v' + version + '-reviewed'))
     parser.add_argument('--archive', type=Path, help='separate ZIP destination; existing archives are preserved')
-    source = parser.add_mutually_exclusive_group(required=True)
+    source = parser.add_mutually_exclusive_group()
     source.add_argument('--headers-baseline', type=Path, help='genesis-first mainnet headers used to generate and check the shipped hashes')
-    source.add_argument('--without-header-baseline', action='store_true', help='explicit development package without shipped hashes')
+    source.add_argument('--without-header-baseline', action='store_true', help='package without shipped hashes (default)')
     args = parser.parse_args()
     if Path(args.go).is_file():
         args.go = str(Path(args.go).resolve())
@@ -43,6 +43,10 @@ def main():
         flags += ' -X main.releaseHashSnapshotSHA256=' + meta['sha256']
     subprocess.run([args.go, 'build', '-trimpath', '-ldflags', flags,
                     '-o', str(out / 'GatewayClient.exe'), '.'], cwd=ROOT, env=env, check=True)
+    # Start at sign-in invokes the sibling GUI launcher, even in a portable build.
+    subprocess.run([args.go, 'build', '-trimpath', '-ldflags', '-s -w -H windowsgui',
+                    '-o', str(out / 'GatewayOnDemand.exe'), '.'],
+                   cwd=ROOT / 'packaging' / 'gateway-launcher', env=env, check=True)
     if args.headers_baseline:
         check = ['-verify-hash-source', str(args.headers_baseline.resolve())]
         if sys.platform == 'win32':
@@ -105,7 +109,7 @@ def main():
     (out / 'Stop-Preview.cmd').write_text('@echo off\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0Preview.ps1" -Stop\n', encoding='ascii')
     revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     dirty = bool(subprocess.check_output(['git', 'status', '--porcelain', '--untracked-files=normal'], cwd=ROOT, text=True))
-    names = ['GatewayClient.exe', 'LICENSE', 'THIRD-PARTY-NOTICES.txt', 'GO-LICENSE.txt',
+    names = ['GatewayClient.exe', 'GatewayOnDemand.exe', 'LICENSE', 'THIRD-PARTY-NOTICES.txt', 'GO-LICENSE.txt',
              'COMPATIBILITY.json', 'Preview.ps1', 'Start-Preview.cmd', 'Stop-Preview.cmd']
     names.extend('bootstrap/' + name for name in HASH_FILES)
     names.extend(review_docs)

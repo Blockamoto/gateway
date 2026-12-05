@@ -67,7 +67,7 @@ window.GatewayIndexTransport = (() => {
     const run=value.run&&{...value.run,prepared:cleanRequest(value.run.prepared),run:saved&&{
       ...cleanJob(saved),consumers:(saved.consumers||[]).filter(c=>baseTrack(id(c))||runRecipeIDs.has(id(c))),
       hidden_processing_unavailable:(saved.request?.consumers||[]).some(c=>c.armed&&!validRecipe(c)&&!baseTrack(c.index)),request:cleanRequest(saved.request)}};
-    return {...value,definitions:rows(value.definitions),providers:rows(value.providers),instances:rows(value.instances),live:rows(value.live),browse:rows(value.browse),jobs:rows(value.jobs).map(cleanJob),job:baseTrack(id(value.job))?cleanJob(value.job):null,run,timeline:value.timeline&&{...value.timeline,tracks:rows(value.timeline.tracks)}};
+    return {...value,definitions:rows(value.definitions).map(d=>d.id==='headers'&&d.name==='Headers'?{...d,name:'Block Headers'}:d),providers:rows(value.providers),instances:rows(value.instances),live:rows(value.live),browse:rows(value.browse),jobs:rows(value.jobs).map(cleanJob),job:baseTrack(id(value.job))?cleanJob(value.job):null,run,timeline:value.timeline&&{...value.timeline,tracks:rows(value.timeline.tracks)}};
   }
   function includeConsumer(c,definitions,recipes=[]){
     if(c.recipe)return !baseTrack(c.index)&&recipes.some(d=>d.id===c.index&&d.runnable===true);
@@ -123,26 +123,34 @@ window.GatewayIndexTransport = (() => {
     const toolbar=el('section',undefined,'timeline-transport');toolbar.id='timeline-transport';toolbar.setAttribute('aria-label','Indexing transport');
     const actions=el('div',undefined,'timeline-transport-actions'),navigation=el('div',undefined,'timeline-step-controls'),markActions=el('div',undefined,'timeline-mark-controls');
     const button=(text,title,action)=>{const b=el('button',text);b.type='button';b.title=title;b.setAttribute('aria-label',title);b.onclick=action;return b;};
-    const symbols={play:'<path d="M7 4 19 12 7 20Z" fill="currentColor" stroke="none"/>',record:'<circle cx="12" cy="12" r="7" fill="currentColor" stroke="none"/>',live:'<circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M8 7a7 7 0 0 0 0 10m8-10a7 7 0 0 1 0 10M5 4a11 11 0 0 0 0 16M19 4a11 11 0 0 1 0 16"/>',pause:'<path d="M7 5v14M17 5v14" stroke-width="4"/>',stop:'<path d="M5 5h14v14H5Z" fill="currentColor" stroke="none"/>',previous:'<path d="m15 5-7 7 7 7"/>',next:'<path d="m9 5 7 7-7 7"/>',skipPrevious:'<path d="M5 5v14m13-14-8 7 8 7"/>',skipNext:'<path d="M19 5v14M6 5l8 7-8 7"/>',up:'<path d="M12 20V4m-7 7 7-7 7 7"/>',down:'<path d="M12 4v16m-7-7 7 7 7-7"/>',in:'<path d="M5 4v16m0-8h14m-5-5 5 5-5 5"/>',out:'<path d="M19 4v16m0-8H5m5-5-5 5 5 5"/>',handles:'<path d="M4 4v16M20 4v16M5 12h14m-9-4-4 4 4 4m4-8 4 4-4 4"/>',clearIn:'<path d="M5 4v16m0-8h6m3-5 7 10m0-10-7 10"/>',clearOut:'<path d="M19 4v16m0-8h-6M3 7l7 10m0-10L3 17"/>',clear:'<path d="M4 4v16M20 4v16M8 8l8 8m0-8-8 8"/>'};
+    const symbols={play:'<path d="M6 3 21 12 6 21Z" fill="currentColor" stroke="none"/>',record:'<circle cx="12" cy="12" r="7" fill="currentColor" stroke="none"/>',live:'<circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M8 7a7 7 0 0 0 0 10m8-10a7 7 0 0 1 0 10M5 4a11 11 0 0 0 0 16M19 4a11 11 0 0 1 0 16"/>',pause:'<path d="M7 5v14M17 5v14" stroke-width="4"/>',stop:'<path d="M5 5h14v14H5Z" fill="currentColor" stroke="none"/>',previous:'<path d="m15 5-7 7 7 7"/>',next:'<path d="m9 5 7 7-7 7"/>',skipPrevious:'<path d="M5 5v14m13-14-8 7 8 7"/>',skipNext:'<path d="M19 5v14M6 5l8 7-8 7"/>',up:'<path d="M10 10 3 3m0 6V3h6m5 7 7-7m-6 0h6v6M10 14l-7 7m0-6v6h6m5-7 7 7m0-6v6h-6"/>',down:'<path d="M3 3l7 7m0-6v6H4M21 3l-7 7m0-6v6h6M3 21l7-7m-6 0h6v6m11 1-7-7m0 6v-6h6"/>',in:'<path d="M5 4v16m0-8h14m-5-5 5 5-5 5"/>',out:'<path d="M19 4v16m0-8H5m5-5-5 5 5 5"/>',handles:'<path d="M4 4v16M20 4v16M5 12h14m-9-4-4 4 4 4m4-8 4 4-4 4"/>',clearIn:'<path d="M5 4v16m0-8h6m3-5 7 10m0-10-7 10"/>',clearOut:'<path d="M19 4v16m0-8h-6M3 7l7 10m0-10L3 17"/>',clear:'<path d="M4 4v16M20 4v16M8 8l8 8m0-8-8 8"/>'};
     symbols.historyBack='<path d="M20 12H4m7-7-7 7 7 7"/>';symbols.historyForward='<path d="M4 12h16m-7-7 7 7-7 7"/>';
-    const svg=symbol=>'<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+symbols[symbol]+'</svg>';
+    // Pair the engraved dies so opposite directions share the same proportions.
+    const mirror=shape=>'<g transform="translate(24 0) scale(-1 1)">'+shape+'</g>';
+    const bezel='<path d="M12 1v2m0 18v2M1 12h2m18 0h2"/><circle cx="12" cy="12" r="9"/>';
+    const post='<path d="M3 3h4M5 3v18m-2 0h4"/>';
+    const engraved={
+      play:symbols.play,
+      pause:bezel+'<path d="M9.5 8v8m5-8v8" stroke-width="2.5"/>',
+      stop:bezel+'<path d="M8 8h8v8H8Z"/>',
+      record:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4" fill="currentColor"/>',
+      live:'<path d="M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14M8 8a6 6 0 0 0 0 8m8-8a6 6 0 0 1 0 8"/><path d="m12 8 2 4-2 4-2-4Z" fill="currentColor" stroke="none"/>',
+      previous:'<path d="M16 4 7 12l9 8M7 12h6"/><circle cx="17" cy="12" r="1.5"/>',
+      skipPrevious:post+'<path d="m19 4-9 8 9 8m-9-8h9"/>',
+      up:symbols.up, down:symbols.down,
+      historyBack:'<path d="M10 5 3 12l7 7M3 12h14"/><circle cx="19" cy="12" r="2"/>',
+      in:post+'<path d="M5 12h16m-6-6 6 6-6 6"/>',
+      handles:post+mirror(post)+'<path d="M5 12h4l3-4 3 4-3 4-3-4m6 0h4"/>',
+      clearIn:post+'<path d="M5 12h4m3-5 9 10m0-10-9 10"/>',
+      clear:post+mirror(post)+'<path d="m9 8 6 8m0-8-6 8"/>',
+      status:bezel+'<path d="M10 11h2v6m-2 0h4M12 7v.6" stroke-width="2"/>'
+    };
+    for(const [right,left] of Object.entries({next:'previous',skipNext:'skipPrevious',historyForward:'historyBack',out:'in',clearOut:'clearIn'}))engraved[right]=mirror(engraved[left]);
+    const artwork=(symbol,standard)=>'<g class="timeline-standard">'+standard+'</g><g class="timeline-engraving" display="none" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">'+engraved[symbol]+'</g>';
+    const svg=symbol=>'<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+artwork(symbol,symbols[symbol])+'</svg>';
     function iconButton(symbol,label,title,action){const b=button('',label,action);b.className='timeline-transport-icon';b.title=title;b.innerHTML=svg(symbol);return b;}
     function trackSwitch(type,name){const input=button('',name,()=>{input.indeterminate=false;input.checked=!input.checked;input.dispatchEvent(new win.Event('change',{bubbles:true}));});input.className='timeline-track-switch';input.dataset.switch=type;input.setAttribute('aria-pressed','false');input.innerHTML=svg(type==='arm'?'record':'live');let checked=false,mixed=false;const paint=()=>{input.setAttribute('aria-pressed',mixed?'mixed':String(checked));input.dataset.active=String(checked);};Object.defineProperty(input,'checked',{get:()=>checked,set:value=>{checked=!!value;paint();}});Object.defineProperty(input,'indeterminate',{get:()=>mixed,set:value=>{mixed=!!value;paint();}});return {label:input,input};}
-    let consumers=new Map(),marks={in:null,out:null},lastPoint=null,hasResource=false,snapshot={},runState=null,initialized=false,dirty=false,busy=false,review=null,feedback='',handles=true,saveVersion=0,savedVersion=0,saveTail=Promise.resolve(),dead=false,lastPlan=null,lastMarksSignature='',headerBusy=false,headerFailure='',localHeaderSnapshot=null,headerExpiryTimer=null,headerExpiryAt=0,startPrompt=null;const admissionTargets=new Map(),admissionFeedback=new Map();
-    let headerHost=win;try{if(win.parent!==win&&win.parent.location.origin===win.location.origin)headerHost=win.parent;}catch{}
-    function knownHeaderNetwork(){let saved=localHeaderSnapshot;try{const current=headerHost.GatewayNetworkSnapshot;if(current&&(!saved||current.observedAt>=saved.observedAt))saved=current;}catch{}if(saved&&Number.isFinite(saved.observedAt)&&Date.now()-saved.observedAt<10000&&saved.observedAt<=Date.now()+1000){const expires=saved.observedAt+10000;if(headerExpiryAt!==expires){win.clearTimeout(headerExpiryTimer);headerExpiryAt=expires;headerExpiryTimer=win.setTimeout(()=>{headerExpiryTimer=null;headerExpiryAt=0;if(!dead)decorate();},Math.max(1,expires-Date.now()+1));}return saved.value;}return null;}
-    function headerView(){return headerControlState(knownHeaderNetwork(),snapshot.timeline);}
-    function repaintHeaders(){if(!dead){if(knownHeaderNetwork())headerFailure='';decorate();}}
-    headerHost.addEventListener('gateway:network-status',repaintHeaders);
-    async function changeHeaders(){
-      const view=headerView();if(headerBusy||view.disabled)return;headerBusy=true;headerFailure='';decorate();
-      try{
-        const response=await win.fetch('/api/v1/headers',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:view.action})}),result=await response.json();if(!response.ok)throw Error(result.error||'Header synchronization could not be changed.');
-        localHeaderSnapshot=null;
-        try{const observed=await win.fetch('/api/v1/network',{cache:'no-store'}),network=await observed.json();if(!observed.ok)throw Error(network.error||'Header policy could not be read.');localHeaderSnapshot={value:network,observedAt:Date.now()};}catch(error){headerFailure='Header action applied. Current policy is unavailable: '+error.message;}
-        await refresh?.();
-      }catch(error){headerFailure=error.message;if(!dead)notify?.(error.message,true);}finally{headerBusy=false;if(!dead)decorate();}
-    }
+    let consumers=new Map(),marks={in:null,out:null},lastPoint=null,hasResource=false,snapshot={},runState=null,initialized=false,dirty=false,busy=false,review=null,feedback='',handles=true,saveVersion=0,savedVersion=0,saveTail=Promise.resolve(),dead=false,lastPlan=null,lastMarksSignature='',startPrompt=null;const admissionTargets=new Map(),admissionFeedback=new Map();
     const start=iconButton('play','Start indexing','Review start boundaries and requirements for the selected tracks. A marked Out remains a hard limit.',()=>act('play')),
       pause=iconButton('pause','Pause indexing','Pause the active indexing run after its current safe transition.',()=>act('pause')),
       resume=iconButton('play','Resume indexing','Resume the saved indexing run with its admitted range and Live choices unchanged.',()=>act('resume')),
@@ -161,7 +169,7 @@ window.GatewayIndexTransport = (() => {
       showHandles=iconButton('handles','Create In and Out handles','Create or replace both global handles within the visible timeline. Drag them to adjust the shared range.',()=>{const range=timeline.createHandleRange?.();if(!range?.in||!range?.out){notify?.('The visible timeline cannot establish two separate positions. Zoom out or select a known block first.',true);return;}const candidate={in:point(range.in),out:point(range.out)};if(!candidate.in||!candidate.out||!project(candidate).valid){notify?.('The visible timeline has no valid handle range.',true);return;}marks=candidate;handles=true;changed();}),clear=iconButton('clear','Clear global range','Clear global In and Out without changing saved work.',()=>{marks={in:null,out:null};changed();});
     const clearIn=iconButton('clearIn','Clear In point','Clear only the global In point.',()=>{marks.in=null;changed();}),clearOut=iconButton('clearOut','Clear Out point','Clear only the global Out point.',()=>{marks.out=null;changed();});
     markIn.id='timeline-mark-in';markOut.id='timeline-mark-out';showHandles.id='timeline-range-handles';clear.id='timeline-clear-range';clearIn.id='timeline-clear-in';clearOut.id='timeline-clear-out';markActions.append(markIn,markOut,showHandles,clearIn,clearOut,clear);
-    const summary=el('span','','timeline-transport-description'),state=el('span','','timeline-transport-description'),signal=el('span',undefined,'timeline-transport-status'),reviewBox=el('div',undefined,'timeline-run-details');const observationAge=el('span','','timeline-observation-age');observationAge.hidden=true;observationAge.setAttribute('role','status');summary.id='timeline-global-range';state.id='timeline-run-state';state.setAttribute('role','status');state.setAttribute('aria-live','polite');signal.id='timeline-run-status-icon';signal.tabIndex=0;signal.setAttribute('role','button');signal.onclick=()=>showStatus();signal.onkeydown=event=>{if(['Enter',' '].includes(event.key)){event.preventDefault();showStatus();}};signal.innerHTML='<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v1"/></svg>';signal.hidden=true;reviewBox.id='timeline-run-details';reviewBox.hidden=false;toolbar.setAttribute('aria-describedby',summary.id+' '+state.id);
+    const summary=el('span','','timeline-transport-description'),state=el('span','','timeline-transport-description'),signal=el('span',undefined,'timeline-transport-status'),reviewBox=el('div',undefined,'timeline-run-details');const observationAge=el('span','','timeline-observation-age');observationAge.hidden=true;observationAge.setAttribute('role','status');summary.id='timeline-global-range';state.id='timeline-run-state';state.setAttribute('role','status');state.setAttribute('aria-live','polite');signal.id='timeline-run-status-icon';signal.tabIndex=0;signal.setAttribute('role','button');signal.onclick=()=>showStatus();signal.onkeydown=event=>{if(['Enter',' '].includes(event.key)){event.preventDefault();showStatus();}};signal.innerHTML='<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8">'+artwork('status','<circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v1"/>')+'</svg>';signal.hidden=true;reviewBox.id='timeline-run-details';reviewBox.hidden=false;toolbar.setAttribute('aria-describedby',summary.id+' '+state.id);
     const runPanel=el('section',undefined,'workspace-resource-panel timeline-run-panel');runPanel.id='timeline-run-panel';runPanel.hidden=true;runPanel.append(el('h2','Indexing status'),reviewBox);root.querySelector('#timeline-inspector').append(runPanel);toolbar.append(actions,navigation,markActions,signal,observationAge,summary,state);const slot=root.querySelector('#timeline-transport-slot');if(slot)slot.append(toolbar);else root.querySelector('.timeline-editor').prepend(toolbar);
     const layers=new Map();
     const knownTrack=id=>baseTrack(id)||!!timeline.getRecipe?.(id);
@@ -175,7 +183,7 @@ window.GatewayIndexTransport = (() => {
       if(!valid)throw Error(reason);
       if(!timeline.registryReady?.()&&[...consumers.values()].some(c=>c.recipe&&c.armed))throw Error('Wait for the saved recipe registry before changing the run.');
       const recipes=timeline.getRecipes?.()||[];
-      const included=[...consumers.values()].filter(c=>includeConsumer(c,snapshot.definitions,recipes));
+      const included=[...consumers.values()].filter(c=>c.recipe&&includeConsumer(c,snapshot.definitions,recipes));
       return {...bounds,consumers:included.map(c=>({index:c.index,...(c.recipe?{recipe:true}:{}),armed:!!c.armed,live:!!c.live}))};
     }
     function persistMarks(){try{win.localStorage.setItem('gateway.timeline.global-range.v1',JSON.stringify(marks));}catch{}}
@@ -189,14 +197,11 @@ window.GatewayIndexTransport = (() => {
     function changed(joinIDs=[]){const signature=JSON.stringify(marks);if(signature!==lastMarksSignature){lastMarksSignature=signature;doc.dispatchEvent(new win.CustomEvent('gateway:timeline-range-changed'));}dirty=true;review=null;feedback='';lastPlan=null;persistMarks();queueSave(joinIDs);timeline.redraw();update(snapshot);}
     function setConsumerOptions(id,patch={}){
       const recipe=timeline.getRecipe?.(id);
-      if(!baseTrack(id)&&!recipe)return;
+      if(!recipe||!timeline.registryReady()||!initialized||(patch.armed||patch.live)&&recipe.runnable!==true)return;
       const c=draftConsumer(id);
-      if(recipe){
-        if(!timeline.registryReady()||!initialized||(patch.armed||patch.live)&&recipe.runnable!==true)return;
-        if(patch.live&&!c.armed)return;
-        c.recipe=true;
-        if(patch.armed===false)c.live=false;
-      }
+      if(patch.live&&!c.armed)return;
+      c.recipe=true;
+      if(patch.armed===false)c.live=false;
       for(const key of ['armed','live'])if(Object.hasOwn(patch,key))c[key]=!!patch[key];
       changed([id]);
       return copy(c);
@@ -233,49 +238,31 @@ window.GatewayIndexTransport = (() => {
       actions.append(cancel);
       const escape=event=>{if(event.key==='Escape'&&startPrompt===prompt&&!prompt.starting){event.preventDefault();event.stopImmediatePropagation();closeStartReview();}};prompt.escape=escape;win.addEventListener('keydown',escape,true);dialog.addEventListener('cancel',event=>{event.preventDefault();if(!prompt.starting)closeStartReview();});dialog.addEventListener('close',()=>{if(startPrompt===prompt&&!prompt.starting)closeStartReview();});doc.body.append(dialog);dialog.showModal();cancel.focus({preventScroll:true});
     }
-    function groupArmRows(id){
-      return [...root.querySelectorAll('.timeline-track')].filter(row=>row.dataset.group===id&&row.querySelector('[data-control=arm]'));
-    }
     function decorate(){
-      for(const row of root.querySelectorAll('.timeline-track,.presentation-row[data-index]')){
-        const id=row.dataset.index,recipe=row.dataset.presentationId?timeline.getRecipe?.(id):null;
-        const definition=recipe||(snapshot.definitions||[]).find(d=>d.id===id);
-        if(!definition)continue;if(definition.locked||id!=='headers'&&!definition.buildable){row.querySelector('.timeline-track-controls')?.remove();continue;}
+      for(const row of root.querySelectorAll('.presentation-row[data-index]')){
+        const id=row.dataset.index,recipe=timeline.getRecipe?.(id);
+        if(!recipe||recipe.locked||!recipe.buildable){row.querySelector('.timeline-track-controls')?.remove();continue;}
         let group=row.querySelector('.timeline-track-controls');
         if(!group){
           group=el('div',undefined,'timeline-track-controls');row.querySelector('.timeline-track-actions').prepend(group);
-          if(id==='headers'){
-            const sync=trackSwitch('live','Header Live synchronization').input;sync.dataset.headerSync='true';sync.dataset.control='live';sync.onchange=()=>changeHeaders();group.append(sync);
-          }else{
-            for(const type of ['arm','live']){const {label,input}=trackSwitch(type,name(id)+' '+(type==='arm'?'Arm':'Live'));input.dataset.control=type;group.append(label);input.onchange=()=>{setConsumerOptions(id,{[type==='arm'?'armed':'live']:input.checked});showStatus();};}
+          for(const type of ['arm','live']){
+            const {label,input}=trackSwitch(type,name(id)+' '+(type==='arm'?'Arm':'Live'));
+            input.dataset.control=type;group.append(label);
+            input.onchange=()=>{setConsumerOptions(id,{[type==='arm'?'armed':'live']:input.checked});showStatus();};
           }
         }
         const c=draftConsumer(id),arm=group.querySelector('[data-control=arm]'),live=group.querySelector('[data-control=live]');
-        const sync=group.querySelector('[data-header-sync]');if(sync){const view=headerView();sync.checked=view.enabled;sync.disabled=headerBusy||view.disabled;sync.dataset.headerState=view.state;sync.title=view.label+'. '+view.description+(headerFailure?' '+headerFailure:'');sync.setAttribute('aria-label',view.label);sync.setAttribute('aria-description',view.description+(headerFailure?' '+headerFailure:''));}
-        if(arm){arm.checked=!!c.armed;arm.disabled=busy||!!recipe&&(!initialized||!timeline.registryReady());}
-        if(live&&!sync){live.checked=!!c.live;live.disabled=busy||definition.live_supported===false||!!recipe&&(!c.armed||!timeline.registryReady());live.title=definition.live_supported===false?'This index does not support Live following':'Follow new blocks after catch-up; a marked Out caps following';}
-        const view=sync?{label:headerView().label,reason:headerView().description}:consumerStatus(owner(id)),browse=Array.isArray(snapshot.browse)?snapshot.browse.find(row=>row.index===id):null;group.setAttribute('aria-label',name(id)+' · '+view.label+'. '+(browse?.reason||view.reason||''));if(browse){group.title=browse.reason||'';}
-        if(id==='blocks')group.title='Raw Blocks controls retention of newly fetched Bitcoin block bodies. Arm retains them for later browsing; Live follows new blocks.';
-      }
-      for(const group of root.querySelectorAll('.timeline-group')){
-        const rows=groupArmRows(group.dataset.group);
-        if(!rows.length){group.querySelector('.timeline-group-arm')?.remove();continue;}let label=group.querySelector('.timeline-group-arm');
-        if(!label){
-          label=trackSwitch('arm','Arm all tracks in '+group.dataset.group).label;
-          label.classList.add('timeline-group-arm');group.querySelector('.timeline-group-actions').prepend(label);
-          label.onchange=()=>{
-            const children=groupArmRows(group.dataset.group);
-            for(const row of children)draftConsumer(row.dataset.index).armed=label.checked;
-            changed(children.map(row=>row.dataset.index));showStatus();
-          };
-        }
-        const input=label,selected=rows.filter(row=>row.querySelector('[data-control=arm]').checked).length;input.checked=selected===rows.length;input.indeterminate=selected>0&&selected<rows.length;input.setAttribute('aria-description',input.indeterminate?'Some layers are armed. Activate to arm all layers.':'Toggle arming for every layer in this group.');input.disabled=busy;
+        arm.checked=!!c.armed;arm.disabled=busy||!initialized||!timeline.registryReady();
+        live.checked=!!c.live;live.disabled=arm.disabled||recipe.live_supported===false||!c.armed;
+        live.title=recipe.live_supported===false?'This index does not support Live following':!c.armed?'Arm this recipe before enabling Live':'Follow new blocks';
+        const view=consumerStatus(id);
+        group.setAttribute('aria-label',name(id)+' · '+view.label+'. '+(view.reason||''));
       }
     }
     function update(value=getSnapshot?.()||snapshot){
       const previous=snapshot.run;snapshot=value||{};if(integer(previous?.revision)&&integer(snapshot.run?.revision)&&previous.revision>snapshot.run.revision)snapshot={...snapshot,run:previous};const transport=snapshot.run;runState=transport?.run||null;
-      if(!initialized&&transport?.prepared){for(const c of transport.prepared.consumers||[])consumers.set(c.index,{...c});if(!marks.in&&integer(transport.prepared.in))marks.in=point({height:transport.prepared.in,kind:'block'});if(!marks.out&&integer(transport.prepared.out))marks.out=point({height:transport.prepared.out,kind:'block'});initialized=true;}
-      for(const d of snapshot.definitions||[])if(d.buildable&&!d.locked)draftConsumer(d.id);
+      if(!initialized&&transport?.prepared){for(const c of transport.prepared.consumers||[])if(c.recipe)consumers.set(c.index,{...c});if(!marks.in&&integer(transport.prepared.in))marks.in=point({height:transport.prepared.in,kind:'block'});if(!marks.out&&integer(transport.prepared.out))marks.out=point({height:transport.prepared.out,kind:'block'});initialized=true;}
+
       const running=['running','waiting','pausing','queued'].includes(runState?.state),paused=runState?.state==='paused';
       const unavailable=transport?.error?' Unavailable: '+transport.error:'';
       start.disabled=busy||running||paused||root.dataset.healthy==='false'||!!transport?.error;start.setAttribute('aria-label','Start indexing');start.title='Review start boundaries and requirements for the selected tracks. '+(marks.out?'The marked Out is a hard limit.':'Finite tracks stop at the selected tip; Live tracks follow their available source.')+(paused?' Resume keeps the existing run. Stop before starting another scope.':'')+unavailable;
@@ -283,6 +270,7 @@ window.GatewayIndexTransport = (() => {
       if(!busy)state.textContent=transport?.error||feedback||(runState?String(runState.state||'').replaceAll('_',' ')+(runState.reason?' · '+safeReason(runState.reason):'')+(dirty?' · Unsaved changes':saveVersion>savedVersion?' · Saving choices':''):'Arm tracks, set the global range, then review the start.');
       toolbar.dataset.runState=transport?.error?'error':runState?.state||'idle';signal.dataset.error=String(!!transport?.error||['failed','error','complete_with_errors'].includes(runState?.state));signal.hidden=!(transport?.error||feedback||runState);signal.title=state.textContent;signal.setAttribute('aria-label','Show indexing status: '+state.textContent);
       decorate();renderRunStatus();paint();
+      doc.dispatchEvent(new win.CustomEvent('gateway:raw-policy'));
     }
     function consumerStatus(id){const c=draftConsumer(id),p=runState?.consumers?.find(p=>p.index===id),admitted=runState?.request?.consumers?.find(p=>p.index===id),hint=admissionFeedback.get(id),active=['running','waiting','pausing','paused','queued'].includes(runState?.state);if(!active&&['cancelled','canceled','stopped'].includes(runState?.state))return{label:c.armed?'Selected':'Off',reason:'The run is stopped. Committed data is retained; a new Start uses the selected scope.'};if(hint)return{label:hint.state==='staged'?'Staged':hint.state==='joining'?(c.armed?'Joining…':'Stopping…'):hint.state==='failed'?'Failed':'Blocked',reason:hint.reason};if(active&&admitted?.armed&&!c.armed)return{label:'Change staged',reason:'The active run remains armed; this choice applies after a later review.'};if(p&&(admitted?.armed||['blocked','pending','failed','waiting','off'].includes(p.admission_state||p.state))){const state=['pending','blocked','off'].includes(p.admission_state)?p.admission_state:p.state||'pending',label=({pending:runState?.state==='paused'?'Queued · paused':'Joining…',ready:active?'Joining…':'Ready',running:runState?.state==='paused'?'Paused':'Indexing',waiting:runState?.state==='paused'?'Paused':'Waiting',blocked:'Blocked',failed:'Failed',complete:'Complete',completed:'Complete',off:'Off',paused:'Paused'})[state]||state.replaceAll('_',' ');return{label:(id==='blocks'&&state==='running'?'Backfill':label)+(integer(p.height)?' · block '+p.height.toLocaleString('en-GB'):''),reason:p.reason||p.error||''};}return{label:c.armed?'Selected':'Off',reason:c.armed?'Selected for the next Start. No indexing is active for this track.':'Saved data remains available.'};}
     function renderRunStatus(){const host=runPanel.querySelector('#timeline-run-details'),focused=host.contains(doc.activeElement)?doc.activeElement.dataset.inspectIndex:null,scroller=host.closest('.timeline-inspector-panel')||host.closest('.timeline-inspector'),oldScroll=scroller?.scrollTop||0,reviewBox=host.cloneNode(false);reviewBox.replaceChildren();const request=runState?.request,active=['running','waiting','pausing','paused','queued'].includes(runState?.state);const observation=snapshot.observation;if(observation?.mode==='progress'){const age=Number.isFinite(observation.details_age_milliseconds)?(observation.details_age_milliseconds/1000).toFixed(1)+' seconds old':'of unknown age';reviewBox.append(el('p','Coverage detail snapshot: '+age+(observation.details_refreshing?' · refreshing':'')+'. Run progress is refreshed separately.','small timeline-coverage-observation'));}reviewBox.append(el('p',feedback||snapshot.run?.error||(runState?'Run '+runState.state.replaceAll('_',' '):'Select tracks, then press Play to review the start.'),'timeline-run-feedback'));if(request){reviewBox.append(el('p','Current run: '+(request.in??'saved / required start')+'–'+(request.out??runState.target_height??'available tip')+(request.out!==null&&request.out!==undefined?' · Hard Out':'')+'. Changes are staged for a later reviewed Start; the active scope remains unchanged.','small'));const projected=project(marks);if(projected.in!==request.in||projected.out!==request.out)reviewBox.append(el('p','Changed In/Out marks apply to a new run. Stop before starting a different range or backfill.','small muted'));}
@@ -310,7 +298,48 @@ window.GatewayIndexTransport = (() => {
     function shortcut(event){if(root.dataset.timelineCollapsed==='true'||event.defaultPrevented||event.isComposing||event.repeat||event.ctrlKey||event.metaKey||event.altKey)return;const target=event.target;if(target?.closest?.('.index-help-trigger,.index-help-popover,input,textarea,select,[contenteditable]:not([contenteditable="false"]),dialog,[role="dialog"],[role="menu"]'))return;if(!root.contains(target)&&target!==doc.body)return;const key=String(event.key).toLowerCase();if(key!=='i'&&key!=='o')return;event.preventDefault();event.stopPropagation();setMark(key==='i'?'in':'out');}
     doc.addEventListener('keydown',shortcut,true);
     doc.addEventListener('gateway:timeline-options',event=>{if(event.detail?.index)setConsumerOptions(event.detail.index,event.detail.options||{});});
-    const result={update,paint,getRunDraft:()=>copy(request()),showRunStatus:showStatus,setConsumerOptions,acceptGlobalResource,setGlobalRange,setMark,getGlobalMarks:()=>copy(marks),getGlobalRanges:()=>{const r=project(marks);return r.valid&&integer(r.in)&&integer(r.out)?[{from:r.in,to:r.out}]:[];},inspectIndex:(id,options)=>inspect?.(id,options),teardown(){dead=true;closeStartReview();win.clearTimeout(headerExpiryTimer);headerHost.removeEventListener('gateway:network-status',repaintHeaders);historyHost.removeEventListener('gateway:resource-history',paintHistory);start.remove();navigation.remove();historyControls.remove();doc.removeEventListener('keydown',shortcut,true);toolbar.remove();for(const layer of layers.values())layer.remove();}};
+    // Setup can change the prepared run while the workspace remains mounted.
+    async function sourceSaved(event){
+      try{
+        await saveTail;
+        const response=await win.fetch('/api/v1/index/run');
+        if(!response.ok)throw Error('Could not refresh the prepared timeline.');
+        const latest=await response.json();
+        if(dead||dirty||!latest.prepared||latest.revision<snapshot.run?.revision)return;
+        consumers.clear();
+        for(const c of latest.prepared.consumers||[])if(c.recipe)consumers.set(c.index,{...c});
+        if(latest.prepared.in===0&&latest.prepared.out==null){
+          marks={in:point({height:0,kind:'block'}),out:null};
+          lastMarksSignature=JSON.stringify(marks);persistMarks();
+          doc.dispatchEvent(new win.CustomEvent('gateway:timeline-range-changed'));
+        }
+        update({...snapshot,run:latest});timeline.redraw();
+      }catch(error){if(!dead)notify?.(error.message,true)}
+    }
+    win.addEventListener('gateway:source-saved',sourceSaved);
+    // Browsing is a profile preference. It never changes the timeline draft.
+    let visits=false,visitsBusy=true,visitsError='';
+    async function visitPolicy(enabled){
+      const options=enabled===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})};
+      const response=await win.fetch('/api/v1/settings/visited-blocks',options),data=await response.json();
+      if(!response.ok||typeof data.enabled!=='boolean')throw Error(data.error||'Could not read the visited blocks setting.');
+      visits=data.enabled;visitsError='';
+    }
+    function visitsReady(){
+      visitsBusy=false;
+      if(!dead)doc.dispatchEvent(new win.CustomEvent('gateway:raw-policy'));
+    }
+    let visitsPending=visitPolicy().catch(error=>{visitsError=error.message;}).finally(visitsReady);
+    function sparseState(){
+      return {enabled:visits,disabled:visitsBusy,error:visitsError};
+    }
+    async function setSparse(enabled){
+      if(visitsBusy)throw Error('Wait for the visited blocks setting to finish saving.');
+      visitsBusy=true;
+      visitsPending=visitPolicy(enabled).finally(visitsReady);
+      await visitsPending;
+    }
+    const result={update,paint,sparseState,setSparse,waitForChoices:()=>Promise.all([saveTail,visitsPending.catch(()=>{})]),getRunDraft:()=>copy(request()),showRunStatus:showStatus,setConsumerOptions,acceptGlobalResource,setGlobalRange,setMark,getGlobalMarks:()=>copy(marks),getGlobalRanges:()=>{const r=project(marks);return r.valid&&integer(r.in)&&integer(r.out)?[{from:r.in,to:r.out}]:[];},inspectIndex:(id,options)=>inspect?.(id,options),teardown(){dead=true;win.removeEventListener('gateway:source-saved',sourceSaved);closeStartReview();historyHost.removeEventListener('gateway:resource-history',paintHistory);start.remove();navigation.remove();historyControls.remove();doc.removeEventListener('keydown',shortcut,true);toolbar.remove();for(const layer of layers.values())layer.remove();}};
     update(getSnapshot?.()||{});return result;
   }
   return {point,compare,project,owner,processingAvailable,visibleSnapshot,includeConsumer,executionRequest,rangePolicy,startReviewChoices,startReviewOutcome,stagedProgressText,headerControlState,mount};

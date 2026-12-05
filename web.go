@@ -350,6 +350,15 @@ func (a *app) handleSettings(w http.ResponseWriter, r *http.Request) {
 	if old.CoreMountDisabled != s.CoreMountDisabled || old.BitcoinDataDir != s.BitcoinDataDir || old.BitcoinBlocksDir != s.BitcoinBlocksDir {
 		a.reconfigureCoreBlockStore()
 	}
+	a.applyPeerNetworkSettings()
+	if s.PrepareMountedFiles && !old.PrepareMountedFiles {
+		a.refreshCoreBlockStoreAsync()
+	}
+	a.enforceCacheLimit()
+	a.handleP2PStatus(w, r)
+}
+
+func (a *app) applyPeerNetworkSettings() {
 	if a.network != nil {
 		a.headerControlMu.Lock()
 		if a.headerCancel != nil {
@@ -362,11 +371,6 @@ func (a *app) handleSettings(w http.ResponseWriter, r *http.Request) {
 		default:
 		}
 	}
-	if s.PrepareMountedFiles && !old.PrepareMountedFiles {
-		a.refreshCoreBlockStoreAsync()
-	}
-	a.enforceCacheLimit()
-	a.handleP2PStatus(w, r)
 }
 
 func (a *app) handleResolveTx(w http.ResponseWriter, r *http.Request) {

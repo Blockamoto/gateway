@@ -50,6 +50,32 @@ func TestBIntegratedRecipeRoundTrip(t *testing.T) {
 	}
 	request := map[string]any{"recipe": "blocks\ntransactions", "source": map[string]any{"mode": "single", "height": 0}}
 	post("/api/validate", request, 200)
+	// A streamed test must keep both milestones and the final rows in one worker call.
+	probe, _ := http.NewRequest("POST", server.URL+"/api/run", strings.NewReader(
+		`{"recipe":"blocks\ningredient height\ncollect heights","source":{"mode":"single","height":0}}`))
+	probe.Header.Set("Content-Type", "application/json")
+	probe.Header.Set("Accept", "application/x-ndjson")
+	stream, err := http.DefaultClient.Do(probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Body.Close()
+	frames := json.NewDecoder(stream.Body)
+	for i, phase := range []string{"reading", "processing"} {
+		var row struct {
+			Progress struct {
+				Completed, Total int
+				Phase            string
+			}
+		}
+		if err := frames.Decode(&row); err != nil || row.Progress.Completed != i+1 || row.Progress.Total != 2 || row.Progress.Phase != phase {
+			t.Fatalf("phase %s: %v %v", phase, row, err)
+		}
+	}
+	var final struct{ Result struct{ Count int } }
+	if err := frames.Decode(&final); err != nil || final.Result.Count != 1 {
+		t.Fatalf("missing result: %v %v", final, err)
+	}
 	run := post("/api/run", request, 200)
 	id := run["run_id"].(string)
 	receipts := run["source_receipts"].([]any)
@@ -105,7 +131,8 @@ func TestBWorkbenchWithoutPythonAndLocalGuards(t *testing.T) {
 		path, host, remote, origin string
 		status                     int
 	}{
-		{"/recipe-workbench/", "localhost", "127.0.0.1:3000", "", 200},
+		{"/recipe-workbench/", "localhost", "127.0.0.1:3000", "", http.StatusTemporaryRedirect},
+		{"/recipe-workbench/index.html", "localhost", "127.0.0.1:3000", "", http.StatusTemporaryRedirect},
 		{"/recipe-workbench/app.js", "localhost", "127.0.0.1:3000", "", 200},
 		{"/recipe-workbench/styles.css", "localhost", "127.0.0.1:3000", "", 200},
 		{"/recipe-workbench/node_worker.py", "localhost", "127.0.0.1:3000", "", 404},
@@ -123,6 +150,9 @@ func TestBWorkbenchWithoutPythonAndLocalGuards(t *testing.T) {
 		handler.ServeHTTP(w, r)
 		if w.Code != c.status {
 			t.Errorf("%s %s %s: HTTP %d, want %d", c.host, c.path, c.origin, w.Code, c.status)
+		}
+		if c.status == http.StatusTemporaryRedirect && w.Header().Get("Location") != "/?resolve=alchemy.gateway" {
+			t.Errorf("legacy editor did not open Alchemy")
 		}
 		if c.status == 503 && !strings.Contains(w.Body.String(), "GATEWAY_B_PYTHON") {
 			t.Errorf("missing interpreter guidance: %s", w.Body)

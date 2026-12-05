@@ -63,9 +63,9 @@ async function main() {
   await context.route('**/*', route => {assert.equal(new URL(route.request().url()).origin, origin, 'Fixture has no external requests'); return route.continue();});
   try {
     await page.goto(origin);
-    const arriving=page.frameLocator('#indexes-module');await arriving.getByRole('tab',{name:'Recipe',exact:true}).click();await arriving.locator('#recipe-tool-tab-json').click();const arrivalDraft=JSON.parse(await arriving.getByLabel('Recipe JSON',{exact:true}).inputValue());arrivalDraft.name='Edited before initial status';const arrivalJSON=JSON.stringify(arrivalDraft,null,2);await arriving.getByLabel('Recipe JSON',{exact:true}).fill(arrivalJSON);holdInitialStatus=false;releaseInitialStatus();await arriving.locator('body').evaluate(()=>new Promise(resolve=>{const check=()=>workspaceReady?resolve():setTimeout(check,10);check();}));
-    assert.equal(await arriving.getByRole('tab',{name:'Recipe',exact:true}).getAttribute('aria-selected'),'true','A delayed initial arrival cannot replace an explicit Recipe choice');assert.equal(await arriving.getByLabel('Recipe JSON',{exact:true}).inputValue(),arrivalJSON,'Initial status preserves edits made while loading');assert.equal(await arriving.locator('[data-recipe=raw]').evaluate(node=>node.ownerDocument.activeElement===node),true,'Initial arrival preserves draft keyboard focus');checks.push('A held initial status response cannot override a newer Recipe tab choice, exact edit or keyboard focus');await page.getByRole('link',{name:'Gateway home',exact:true}).click();
-    await page.frameLocator('#indexes-module').getByRole('heading', {name:'Indexes',exact:true}).waitFor();
+    const arriving=page.frameLocator('#indexes-module');await arriving.getByRole('tab',{name:'Recipes',exact:true}).click();await arriving.locator('#recipe-tool-tab-json').click();const arrivalDraft=JSON.parse(await arriving.getByLabel('Recipe JSON',{exact:true}).inputValue());arrivalDraft.name='Edited before initial status';const arrivalJSON=JSON.stringify(arrivalDraft,null,2);await arriving.getByLabel('Recipe JSON',{exact:true}).fill(arrivalJSON);holdInitialStatus=false;releaseInitialStatus();await arriving.locator('body').evaluate(()=>new Promise(resolve=>{const check=()=>workspaceReady?resolve():setTimeout(check,10);check();}));
+    assert.equal(await arriving.getByRole('tab',{name:'Recipes',exact:true}).getAttribute('aria-selected'),'true','A delayed initial arrival cannot replace an explicit Recipe choice');assert.equal(await arriving.getByLabel('Recipe JSON',{exact:true}).inputValue(),arrivalJSON,'Initial status preserves edits made while loading');assert.equal(await arriving.locator('[data-recipe=raw]').evaluate(node=>node.ownerDocument.activeElement===node),true,'Initial arrival preserves draft keyboard focus');checks.push('A held initial status response cannot override a newer Recipe tab choice, exact edit or keyboard focus');await page.getByRole('link',{name:'Gateway home',exact:true}).click();
+    await page.frameLocator('#indexes-module').getByRole('heading', {name:'Overview',exact:true}).waitFor();
     assert.equal(await page.locator('.topbar [data-route="peers.gateway"],#settings-button,.topbar .top-nav').count(),1,'Only the contextual Manage connections action remains in the status popover');
     assert(await page.frameLocator('#indexes-module').locator('#workspace-indexes-panel').evaluate(panel=>Boolean(panel.querySelector('.workspace-index-progress').compareDocumentPosition(panel.querySelector('#explorer-feature-checklist'))&Node.DOCUMENT_POSITION_FOLLOWING)),'Index progress precedes the feature checklist');
     await page.locator('#updates-status').waitFor({state:'visible'});
@@ -86,19 +86,11 @@ async function main() {
       for (const key of ['home','back','address','status','updates']) {
         const box = state[key]; assert(box.visible && box.width>0 && box.x>=0 && box.right<=width, key+' remains visible and inside '+width+'px');
       }
-      if (width <= 900) {
-        assert(Math.abs(state.address.y-state.home.y)<=1 && Math.abs(state.address.y-state.back.y)<=1, 'Address, Home and Back share the first row');
-        assert(state.address.width>=150, 'Resource entry retains usable width at '+width);
-        for (const key of ['updates','status']) {
-          assert(state[key].y>=state.address.bottom, 'Secondary '+key+' stays below the address');
-          assert(Math.abs(state[key].y-state.updates.y)<=1, 'Secondary controls fit one row even with an update alert');
-        }
-      } else {
-        const keys=['home','back','address','copy','updates','status'];
-        for (let i=1;i<keys.length;i++) assert(state[keys[i]].x>=state[keys[i-1]].right, 'Original desktop order preserved');
-        const middle=state.address.y+state.address.height/2;
-        for(const key of keys) assert(Math.abs(state[key].y+state[key].height/2-middle)<2, 'Desktop controls stay on one row');
-      }
+      assert(state.header.height<=48,'Compact header at '+width);
+      const keys=['home','back','address','copy','updates','status'];
+      for (let i=1;i<keys.length;i++) assert(state[keys[i]].x>=state[keys[i-1]].right, 'Controls do not overlap at '+width);
+      const middle=state.address.y+state.address.height/2;
+      for(const key of keys) assert(Math.abs(state[key].y+state[key].height/2-middle)<2, 'All controls stay on one row at '+width);
       views.push(state);
       if (out && [1440,430,320].includes(width)) await page.screenshot({path:path.join(out,'navigation-'+width+'.png'),fullPage:true});
     }
@@ -121,7 +113,7 @@ async function main() {
       await workspace.getByRole('tab',{name:'Settings',exact:true}).focus();
       await page.keyboard.press('Enter');
       await workspace.frameLocator('#workspace-settings-panel iframe').getByRole('button',{name:'Data providers',exact:true}).click();await workspace.frameLocator('#workspace-settings-panel iframe').locator('#settings-form').waitFor();
-      await workspace.getByRole('tab',{name:'Indexes',exact:true}).click();
+      await workspace.getByRole('tab',{name:'Overview',exact:true}).click();
       await page.locator('#indexes-module').waitFor({state:'visible'});
       await page.getByRole('button',{name:'Show Gateway status',exact:true}).click();
       await page.locator('#global-status-popover').waitFor({state:'visible'});
@@ -137,7 +129,7 @@ async function main() {
 
     await page.setViewportSize({width:1440,height:950});
     const work=page.frameLocator('#indexes-module'),identity=await page.locator('#indexes-module').elementHandle();
-    await work.getByRole('tab',{name:'Recipe',exact:true}).click();await work.locator('#recipe-tool-tab-json').click();
+    await work.getByRole('tab',{name:'Recipes',exact:true}).click();await work.locator('#recipe-tool-tab-json').click();
     const draft=JSON.parse(await work.getByLabel('Recipe JSON',{exact:true}).inputValue());draft.name='Preserved workspace draft';const exactDraft=JSON.stringify(draft,null,2);await work.getByLabel('Recipe JSON',{exact:true}).fill(exactDraft);await work.getByLabel('Recipe JSON',{exact:true}).press('Escape');
     await work.getByRole('tab',{name:'Settings',exact:true}).click();const settingsView=work.frameLocator('#workspace-settings-panel iframe');await settingsView.getByRole('button',{name:'Data providers',exact:true}).click();await settingsView.getByLabel('RPC port',{exact:true}).fill('12345');
     await settingsView.locator('body').evaluate(()=>{window.fixtureServiceRevision=null;window.addEventListener('message',event=>{if(event.source===parent&&event.data?.type==='gateway:workspace-service-state')window.fixtureServiceRevision=event.data.revision;});});
@@ -149,9 +141,9 @@ async function main() {
     await page.waitForTimeout(60);assert.equal(await page.locator('#address').inputValue(),'settings.gateway','An old service activation cannot navigate');
     const serviceHeading=settingsView.getByRole('heading',{name:'Settle in.',exact:true});await serviceHeading.evaluate(node=>node.tabIndex=-1);await serviceHeading.focus();await page.keyboard.press('Backquote');
     await work.locator('#index-timeline[data-maximized-panel=inspector]').waitFor();await work.getByRole('button',{name:'Restore layout',exact:true}).click();
-    await work.getByRole('tab',{name:'Recipe',exact:true}).click();assert.equal(await work.locator('[data-recipe=raw]').inputValue(),exactDraft,'Service tab excursions preserve the exact recipe draft');
+    await work.getByRole('tab',{name:'Recipes',exact:true}).click();assert.equal(await work.locator('[data-recipe=raw]').inputValue(),exactDraft,'Service tab excursions preserve the exact recipe draft');
     assert.equal(await page.locator('#indexes-module').evaluate((node,before)=>node===before,identity),true,'Navigation keeps the actual workspace iframe');
-    await work.getByRole('tab',{name:'Resource',exact:true}).click();await work.getByRole('heading',{name:'Block 320',exact:true}).waitFor();assert.equal(await page.locator('#address').inputValue(),'320.bitcoin','Resource tab restores the last resource address');
+    await work.getByRole('tab',{name:'Details',exact:true}).click();await work.getByRole('heading',{name:'Block 320',exact:true}).waitFor();assert.equal(await page.locator('#address').inputValue(),'320.bitcoin','Resource tab restores the last resource address');
     checks.push('Indexes progress/checklist order; exact recipe and unsaved settings survive tab changes; inactive/stale service messages are fenced; nested keyboard maximize/restore and Resource return retain workspace identity');
     await page.getByRole('link',{name:'Gateway home',exact:true}).click();
     await page.locator('#copy-address').click();

@@ -1,0 +1,247 @@
+"""Ordered projections over a checkpointed map. Preview keeps only the test's keys.
+In a timeline run, Go supplies touched keys from an immutable predecessor tree.
+"""
+from collections import defaultdict
+from typing import NamedTuple
+import json
+
+from alchemy_address import destination
+from alchemy_allocation import DEFAULT, allocate, validate
+
+MODES = {"utxo", "outputs", "spends", "addresses", "address_history",
+         "sat_ranges", "historical_sat_ranges", "satline"}
+SAT_MODES = {"sat_ranges", "historical_sat_ranges", "satline"}
+KINDS = {"event":"text", "outpoint":"text", "txid":"hash256", "vout":"uint",
+         "value_sats":"uint", "script_pubkey":"bytes", "height":"uint",
+         "tx_index":"uint", "coinbase":"bool", "address":"text", "state":"text",
+         "ranges":"text", "spending_txid":"hash256", "input_index":"uint",
+         "start_sat":"uint", "end_sat":"uint", "source_outpoint":"text",
+         "source_offset":"uint", "offset":"uint", "stride":"int", "source_stride":"int"}
+BIP30 = {91842:"00000000000a4d0a398161ffc163c503763b1f4360639393e0e4c8e300e0caec",
+         91880:"00000000000743f190a18c5577a3c2d2a1f610ae9601ac046a38084ccb7cd721"}
+
+
+def compact(value):
+    return json.dumps(value, separators=(",", ":"), allow_nan=False)
+
+
+class Projection:
+    kinds = KINDS
+
+
+class KeyedState:
+    def __init__(self, lookup=None):
+        self.lookup = lookup
+        self.values = {}
+        self.changes = {}
+
+    def load(self, keys):
+        if self.lookup:
+            missing = list(dict.fromkeys(k for k in keys if k not in self.values))
+            for i in range(0, len(missing), 1024):
+                self.values.update(self.lookup(missing[i:i+1024]))
+
+    def put(self, key, value):
+        self.values[key] = value
+        if self.lookup:
+            self.changes[key] = value
+
+    def first(self, rows, name, step, *, check=False):
+        # A check preserves every row. Absent keys never become a shared key.
+        # Keep the original first-by namespace for existing checkpoints.
+        keys = [f"first/{step}/{compact(r['_fields'][name])}" if r["_fields"].get(name) is not None
+                else None for r in rows]
+        self.load(k for k in keys if k is not None)
+        result = []
+        for key, row in zip(keys, rows):
+            fresh = key is not None and not self.values.get(key)
+            if fresh:
+                self.put(key, True)
+            if check:
+                result.append(dict(row, value=fresh))
+            elif fresh:
+                result.append(row)
+        return result
+
+
+def issuance(height):
+    era, offset = divmod(height, 210000)
+    subsidy = 5000000000 >> min(era, 64)
+    start = sum(5000000000 >> n for n in range(min(era, 64))) * 210000 + subsidy * offset
+    return start, start + subsidy
+
+
+class _Span(NamedTuple):
+    """An ordered sequence plus the previous output coordinate of its first sat."""
+    first: int
+    length: int
+    stride: int
+    source: str
+    source_offset: int
+    spending_txid: str
+    input_index: int | None
+    source_stride: int = 1
+
+    def bounds(self, directional):
+        # Keep endpoints non-negative even for a reverse selection ending on sat zero.
+        low = self.first if self.stride == 1 else self.first - self.length + 1
+        pair = [low, low + self.length]
+        return pair + [self.stride] if directional else pair
+
+
+def _read_ranges(coin, directional, txid, vin):
+    offset = 0
+    for part in coin["ranges"]:
+        if not isinstance(part, (list, tuple)) or len(part) != (3 if directional else 2):
+            raise ValueError("Checkpoint sat ranges do not match the allocation policy")
+        a, b = part[:2]
+        stride = part[2] if directional else 1
+        if (type(a) is not int or type(b) is not int or not 0 <= a < b or
+                type(stride) is not int or stride not in (-1, 1)):
+            raise ValueError("Invalid sat range")
+        yield _Span(a if stride == 1 else b-1, b-a, stride, coin["outpoint"], offset, txid, vin)
+        offset += b-a
+    if offset != coin["value_sats"]:
+        raise ValueError("Sat ranges differ from the previous output amount")
+
+
+def _distribute(stream, total, outputs, policy):
+    spans = []
+    pos = 0
+    for part in stream:
+        spans.append((pos, part.length))
+        pos += part.length
+    if pos != total:
+        raise ValueError("Sat ranges differ from the available amount")
+    sizes = [row["value_sats"] for row, _ in outputs]
+    if sum(sizes) > total:
+        raise ValueError("Outputs exceed input amount or coinbase reward")
+    result = defaultdict(list)
+    for index, start, out, _, length, step in allocate(total, sizes, spans, policy):
+        source = stream[index]
+        # Sat order composes across hops. Source order refers only to this
+        # hop, except for reserved fees routed through the coinbase.
+        result[out].append(_Span(source.first + start * source.stride,
+                                 length, step * source.stride, source.source,
+                                 source.source_offset + start * source.source_stride,
+                                 source.spending_txid, source.input_index,
+                                 step * source.source_stride))
+    return result
+
+
+def transition(block, height, keyed, modes, budget, policy=DEFAULT):
+    """Apply once per block. Rows describe changes, never a copy of the whole set."""
+    policy = validate(policy)
+    directional = policy != DEFAULT
+    rows = {name: [] for name in modes}
+    sats = bool(modes & SAT_MODES)
+    txs = block.transactions
+    if not txs or not txs[0]["coinbase"] or any(t["coinbase"] for t in txs[1:]):
+        raise ValueError("Ledger requires a single initial coinbase")
+    inputs, outputs = defaultdict(list), defaultdict(list)
+    for r in block.inputs:
+        if r["tx_index"]:
+            inputs[r["tx_index"]].append((r, r["prev_txid"]+":"+str(r["prev_vout"])))
+    for r in block.outputs:
+        outputs[r["tx_index"]].append((r, r["txid"]+":"+str(r["output_index"])))
+    keyed.load("coin/"+point for group in (inputs, outputs) for items in group.values() for _, point in items)
+    keyed.load("count/"+txid for txid in {t["txid"] for t in txs} | {r["prev_txid"] for r in block.inputs if r["tx_index"]})
+
+    def emit(names, tx, coin, event, coords=None, **extra):
+        selected = modes.intersection(names)
+        if not selected:
+            return
+        record = dict(coin, event=event, **extra)
+        fields = dict(record)
+        if "ranges" in fields:
+            fields["ranges"] = compact(fields["ranges"])
+        item = dict(tx_index=tx["tx_index"], txid=tx["txid"], coinbase=tx["coinbase"],
+                    value=compact(record), _fields=fields, **(coords or {}))
+        for name in selected:
+            if name in ("addresses","address_history") and not coin.get("address"):
+                continue
+            rows[name].append(item)
+            if len(rows[name]) > 150000:
+                raise ValueError("Ledger exceeds the result row limit")
+
+    def erase(coin):
+        k = "count/"+coin["txid"]
+        count = keyed.values.get(k)
+        if not count:
+            raise ValueError("Missing live transaction count")
+        keyed.put(k, count-1 if count > 1 else None)
+        keyed.put("coin/"+coin["outpoint"], None)
+
+    start, end = issuance(height)
+    fees = [_Span(start, end-start, 1, "", 0, "", None)] if sats and start < end else []
+    reward = end-start
+    # Fee ranges are appended in transaction order before coinbase distribution.
+    for tx in [*txs[1:], txs[0]]:
+        i, txid, cb = tx["tx_index"], tx["txid"], tx["coinbase"]
+        available = reward if cb else 0
+        stream = fees if cb else []
+        for r, point in inputs[i]:
+            coin = keyed.values.get("coin/"+point)
+            if not coin or coin["outpoint"] != point or coin["state"] != "unspent":
+                raise ValueError(f"Missing or already spent output {point} at height {height}")
+            available += coin["value_sats"]
+            if sats:
+                stream.extend(_read_ranges(coin, directional, txid, r["input_index"]))
+            emit({"utxo","spends","addresses","address_history","sat_ranges"}, tx, coin, "spend",
+                 {"input_index":r["input_index"]}, state="spent", spending_txid=txid, input_index=r["input_index"])
+            erase(coin)
+        k = "count/"+txid
+        replacing = keyed.values.get(k) or 0
+        if replacing and not (cb and BIP30.get(height) == block.header["block_hash"]):
+            raise ValueError("Duplicate live transaction outside a historical BIP30 exception")
+        if sats:
+            # Subsidy always comes first. Fees retain their input order within
+            # a transaction and are appended in transaction order.
+            assigned = _distribute(stream, available, outputs[i], DEFAULT if cb else policy)
+        for slot, (r, point) in enumerate(outputs[i]):
+            n, value, script = r["output_index"], r["value_sats"], r["script_pubkey"]
+            available -= value
+            if available < 0:
+                raise ValueError("Outputs exceed input amount or coinbase reward")
+            coords = {"output_index":n}
+            live = height != 0 and len(script) <= 20000 and not script.startswith("6a")
+            status = "unspent" if live else ("burned" if height else "genesis_unspendable")
+            coin = dict(outpoint=point, block_hash=block.header["block_hash"], txid=txid, vout=n, value_sats=value, height=height,
+                        tx_index=i, coinbase=cb, script_pubkey=script, address=destination(script), state=status)
+            if sats:
+                parts = assigned[slot]
+                coin["ranges"] = [part.bounds(directional) for part in parts]
+                if "satline" in modes:
+                    offset = 0
+                    for part, bounds in zip(parts, coin["ranges"]):
+                        hop = "issuance" if not part.source else ("fee_to_coinbase" if cb else "output_to_output")
+                        extra = {"spending_txid":part.spending_txid, "input_index":part.input_index} if part.spending_txid else {}
+                        if directional:
+                            extra.update(stride=part.stride, source_stride=part.source_stride)
+                        emit({"satline"}, tx, {k:v for k,v in coin.items() if k!="ranges"}, hop, coords,
+                             source_outpoint=part.source, source_offset=part.source_offset, offset=offset,
+                             start_sat=bounds[0], end_sat=bounds[1], **extra)
+                        offset += part.length
+            if live:
+                prior = keyed.values.get("coin/"+point)
+                if prior:
+                    if not replacing:
+                        raise ValueError("Unexpected live output replacement")
+                    emit({"utxo","addresses","address_history","sat_ranges","satline"}, tx, prior,
+                         "overwrite", coords, state="bip30_destroyed")
+                    erase(prior)
+                    replacing -= 1
+                keyed.put("coin/"+point, coin)
+                keyed.put(k, (keyed.values.get(k) or 0)+1)
+                emit({"utxo","addresses","sat_ranges"}, tx, coin, "create", coords)
+            emit({"outputs","historical_sat_ranges","address_history"}, tx, coin, "create", coords)
+        if replacing:
+            raise ValueError("Incomplete BIP30 replacement")
+        if not cb:
+            reward += available
+            if sats:
+                fees.extend(assigned[None])
+        elif sats and assigned[None]:
+            emit(SAT_MODES, tx, {"height":height,"txid":txid,"tx_index":0,"coinbase":True,
+                 "state":"lost","value_sats":available,"ranges":[part.bounds(directional) for part in assigned[None]]}, "lost")
+    return rows

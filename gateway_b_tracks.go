@@ -21,7 +21,7 @@ const bTrackSource = "workbench.block"
 // rows remain readable after an interpreter update; continuing a run requires
 // reviewing the recipe under that implementation.
 var bTrackInterpreter = sync.OnceValue(func() string {
-	files := []string{"bitcoin.py", "engine.py", "cbor_reader.py", "script_flow.py", "node_worker.py"}
+	files := []string{"bitcoin.py", "engine.py", "cbor_reader.py", "script_flow.py", "node_worker.py", "alchemy.py", "alchemy_fields.py", "alchemy_structure.py", "alchemy_ledger.py", "alchemy_address.py", "alchemy_parse.py", "alchemy_operations.py", "alchemy_protocols.py", "alchemy_brc20.py", "alchemy_ord.py", "alchemy_colour.py", "alchemy_allocation.py", "alchemy_positions.py"}
 	hashes := make([]string, 0, len(files))
 	for _, name := range files {
 		data, err := bRecipeRuntime.ReadFile("experiment-b/" + name)
@@ -65,12 +65,93 @@ func validBTrackID(id string) bool {
 }
 
 func (e bTrackEntry) canRun() bool {
+	if e.ID == blockHeightIndex || !e.Runnable || e.Interpreter == "" {
+		return false
+	}
 	current := bTrackInterpreter()
-	return e.ID != blockHeightIndex && e.Runnable && e.Interpreter != "" && (e.Interpreter == current ||
-		(current == sparseTableInterpreter && e.Interpreter == priorTableInterpreter))
+	if e.Interpreter == current {
+		return true
+	}
+	// Newer entries in this audited list only add operations. An unreviewed
+	// interpreter may run its own recipes but never inherits older revisions.
+	previous := false
+	for _, version := range []string{priorTableInterpreter, sparseTableInterpreter, blockFieldsInterpreter,
+		alchemyInterpreter, extendedAlchemyInterpreter, bottleInterpreter, structureInterpreter, ledgerInterpreter, parseInterpreter, progressInterpreter, sourceSpanInterpreter, instructionInterpreter, instructionFieldInterpreter, sharedScriptInterpreter, opcodeSetInterpreter, operationInterpreter, rangeInterpreter, colourInterpreter, allocationInterpreter, positionInterpreter, counterInterpreter, portableCounterInterpreter} {
+		if version == current {
+			return previous
+		}
+		if version == e.Interpreter {
+			previous = true
+		}
+	}
+	return false
 }
 
-// Only this audited transition shares evaluation semantics. Old revisions
+// Git stores the same Python sources with LF endings in a fresh checkout.
+const portableCounterInterpreter = "d4c110873a6bd57873fb22463c8ece58dbb9ebd85e20cb7815f5e8ea9af63008"
+
+// Manual starts retain the consumed-count checkpoint representation.
+const counterInterpreter = "656831079e83613789ea5d0c038863d6f82474713751784cc8d6223efad10ca5"
+
+// Configurable position numbering and first-seen checks add new recipe steps.
+const positionInterpreter = "bf67af2b0a106889eec8d581c689fd5938e8378987040c8d088d1a9919dbd3b5"
+
+// Directional allocation is opt-in. Prior recipes retain their range layout.
+const allocationInterpreter = "4ae8c40832060818840474cc53e919129b5323a3a650bfe41923bd6cec84062e"
+
+// Mark and propagate are opt-in steps on complete transaction streams.
+const colourInterpreter = "5a7ee0c4e39fc7f011aee7d0a07f491b979214fe778318394898872dccfc1698"
+
+// Explicit height gates and counters leave earlier recipes unchanged.
+const rangeInterpreter = "6ece13c07827f34bd5e4daf5fee847a6e0b5768545919030052f2c6eb6c07306"
+
+// New codecs, keyed tallies and transaction readers require explicit steps.
+const operationInterpreter = "4e9b92c2ae0575a19219e0d2e89b5c8c1a5b7709a47bf2ab1b64a2194d74b64a"
+
+// Opcode sets apply only to explicit new steps and preserve original instruction rows.
+const opcodeSetInterpreter = "9520251230b82ba469431da32d7ceb9817846b9d900164fc50f80b57305fc00d"
+
+// Reuse an unfiltered script vector within a block. Row semantics are unchanged.
+const sharedScriptInterpreter = "007e6d000e78065585fe98e16cd068fd4249651cc550be6be26c4f38b49a00cc"
+
+// The instruction step projects one field from already filtered script rows.
+// Existing recipes keep the same direct projections and byte spans.
+const instructionFieldInterpreter = "898d835d8e914efc94c7738dd1b1c2e6022fbef926494c2f39dc58e046828535"
+
+// Opcode comparisons and push-length projections are opt-in. Existing
+// instruction rows keep their JSON representation and original coordinates.
+const instructionInterpreter = "2c588612a40f48aa85d298634c51af85e596151d3594da31a82af6f3f939ecf6"
+
+// Original byte and offset projections have new ingredient IDs. Existing
+// recipes keep their values and source coordinates.
+const sourceSpanInterpreter = "7cee75f1b8f5deaf5da06d30cbc37d60f9e21eb9ef77194845d12a9b7402d2c2"
+
+// Compared with the parser release, only optional test progress frames and
+// line endings changed. The internal track operation produces the same rows.
+const progressInterpreter = "5e2db5200841684b3f84213174d9c245f403a05e6de5f6dbfeee57349a26c91b"
+
+// Parsing, record predicates and concatenated tags require explicit new instructions.
+const parseInterpreter = "1573accf1d8735bd372ee8a7c5981c98c802f6dfc5809b0af5e77e1f2ff4d5a9"
+
+const ledgerInterpreter = "16fbaac956a451f5a3d4eca559519420bcbe8edb8d2cce092fa71b1244df8dd1"
+
+// Structure readers only consume explicit new instructions. Existing projections are unchanged.
+const structureInterpreter = "11b6d489f508dafe77d61f7ebc98f54da951bb798f820ebdb1e14fd5e25aef2b"
+
+// Whole field groups and byte slices leave the existing decoded_block projection intact.
+const bottleInterpreter = "4bf8f2352846f6f1137097a52cf9b74701ca03ce533f5d6342f832754f6a4a33"
+
+// Decoded blocks and signed totals extend the previous Alchemy instruction set.
+const extendedAlchemyInterpreter = "15694c538c846a30f351d32f97818e9013c00e056e5e3614dd6ce7e67db492e1"
+
+// Alchemy introduces new instructions without changing earlier recipe results.
+const alchemyInterpreter = "7428d532132fa2c4d94a1a0de2e493d9bbbfc7060bdb30f675e09ecd09839082"
+
+// The block_fields command is additive. Existing instructions, and the
+// serialized format selected by each older revision, are unchanged.
+const blockFieldsInterpreter = "67c5dc9a55d51e013843b9d272ad4d4f22cff15208e0e2578c949a561f20b4ad"
+
+// Old revisions
 // retain their serialized inventory and omit the new witness-item coordinate.
 const priorTableInterpreter = "4f49c2798dc0d182349cd1cea1b5931e8f30f85992083e43d49b3679f9e7f122"
 const sparseTableInterpreter = "fa88484d1f4cd22eb30a92fc62edb3b398efaec8e116ce3a81c3d07922e20e9c"
@@ -135,6 +216,9 @@ func (a *app) resolveBTrack(ctx context.Context, id, revision, semantic string) 
 }
 
 func (a *app) bTrackCall(ctx context.Context, path string, q any, reply any) error {
+	return a.bTrackCallWithTree(ctx, path, q, reply, nil)
+}
+func (a *app) bTrackCallWithTree(ctx context.Context, path string, q any, reply any, tree *ordinalTree) error {
 	if a.bTrackEngine == nil {
 		return fmt.Errorf("Workbench interpreter is unavailable")
 	}
@@ -142,7 +226,7 @@ func (a *app) bTrackCall(ctx context.Context, path string, q any, reply any) err
 	if err != nil {
 		return err
 	}
-	frame, err := a.bTrackEngine.call(ctx, "INTERNAL", "/internal/track/"+path, raw)
+	frame, err := a.bTrackEngine.callWithTree(ctx, "INTERNAL", "/internal/track/"+path, raw, tree)
 	if err != nil {
 		return err
 	}

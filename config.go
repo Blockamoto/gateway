@@ -17,6 +17,7 @@ type appSettings struct {
 	CoreMountDisabled     bool     `json:"core_mount_disabled"`
 	PrepareMountedFiles   bool     `json:"prepare_mounted_files"`
 	NetworkDisabled       bool     `json:"network_disabled"`
+	NetworkDisabledByCore bool     `json:"network_disabled_by_core,omitempty"`
 	HeadersPaused         bool     `json:"headers_paused"`
 	BitcoinPeers          []string `json:"bitcoin_peers,omitempty"`
 	GatewayBootstrapPeers []string `json:"gateway_bootstrap_peers,omitempty"`
@@ -53,6 +54,7 @@ type publicSettings struct {
 	CoreMountDisabled     bool     `json:"core_mount_disabled"`
 	PrepareMountedFiles   bool     `json:"prepare_mounted_files"`
 	NetworkDisabled       bool     `json:"network_disabled"`
+	NetworkDisabledByCore bool     `json:"network_disabled_by_core,omitempty"`
 	HeadersPaused         bool     `json:"headers_paused"`
 	BitcoinPeers          []string `json:"bitcoin_peers,omitempty"`
 	GatewayBootstrapPeers []string `json:"gateway_bootstrap_peers,omitempty"`
@@ -88,7 +90,7 @@ func (s appSettings) public() publicSettings {
 	s.SatlineEnabled = releaseFeatureAvailable("satline")
 	s.OrdEnabled = s.OrdEnabled && releaseFeatureAvailable("inscriptions")
 	s.ServeGatewayData = s.ServeGatewayData && releaseFeatureAvailable("gateway-peerhood")
-	return publicSettings{LANDiscovery: s.LANDiscovery, CoreDisabled: s.CoreDisabled, CoreMountDisabled: s.CoreMountDisabled, PrepareMountedFiles: s.PrepareMountedFiles, NetworkDisabled: s.NetworkDisabled, HeadersPaused: s.HeadersPaused, BitcoinPeers: append([]string(nil), s.BitcoinPeers...), OrdEnabled: s.OrdEnabled, OrdURL: s.OrdURL, ArchiveDir: s.ArchiveDir,
+	return publicSettings{LANDiscovery: s.LANDiscovery, CoreDisabled: s.CoreDisabled, CoreMountDisabled: s.CoreMountDisabled, PrepareMountedFiles: s.PrepareMountedFiles, NetworkDisabled: s.NetworkDisabled, NetworkDisabledByCore: s.NetworkDisabledByCore, HeadersPaused: s.HeadersPaused, BitcoinPeers: append([]string(nil), s.BitcoinPeers...), OrdEnabled: s.OrdEnabled, OrdURL: s.OrdURL, ArchiveDir: s.ArchiveDir,
 		CacheBlocks: s.CacheBlocks, ShareCache: s.ShareCache, PrivacyMode: s.PrivacyMode, ServeData: s.ServeData && bitcoinServingAvailable, BitcoinServingLocked: !bitcoinServingAvailable, ServeGatewayData: s.ServeGatewayData, Onboarded: s.Onboarded,
 		StorageCapMB: s.StorageCapMB, BitcoinDataDir: s.BitcoinDataDir, BitcoinBlocksDir: s.BitcoinBlocksDir,
 		ManualPeer: s.ManualPeer, GatewayBootstrapPeers: append([]string(nil), s.GatewayBootstrapPeers...), AdvertiseAddr: s.AdvertiseAddr, RPCAuthMode: s.RPCAuthMode, RPCUser: s.RPCUser,

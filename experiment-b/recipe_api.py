@@ -19,7 +19,10 @@ def fields(schema):
 def preview(value, field_type):
     if isinstance(value,list):
         return f"[{len(value)} rows]"
-    if isinstance(value,str) and len(value) > 256:
+    # A bottle scalar can be a complete Bitcoin record or a byte range.
+    # The workbench pages its fields and bytes locally. Truncating the scalar
+    # here would break the record and silently change the bytes being viewed.
+    if field_type != "scalar" and isinstance(value,str) and len(value) > 256:
         if field_type == "text":
             return value[:256] + f"… ({len(value):,} characters total)"
         return value[:256] + f"… ({len(value)//2:,} bytes total)"
@@ -59,7 +62,7 @@ class RecipeAPI:
         status = self.provider.status()
         return {"blocks":status.get("blocks") or [], "live":bool(status.get("network_enabled")), "node":status}
 
-    def handle(self, method, path, body):
+    def handle(self, method, path, body, *, progress=None):
         url = urlsplit(path)
         post = method == "POST"
         api, cache = self.engine, self.results
@@ -111,7 +114,7 @@ class RecipeAPI:
             return respond(200,{"valid":True,"kind":kind,"schema":fields(schemas[-1]),
                              "message":f"Valid recipe · {kind}. Run to check the selected bytes."})
         if url.path == "/api/run":
-            result = api.run(recipe,source)
+            result = api.run(recipe,source,progress=progress)
             cache[result.id] = result
             cache.move_to_end(result.id)
             if len(cache) > 4:

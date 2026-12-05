@@ -2,15 +2,17 @@ package main
 
 import (
 	"fmt"
+	"io/fs"
 	"net/http"
 	"strings"
 )
 
 type workbenchBuiltInIndexRecipe struct {
-	ID     string             `json:"id"`
-	Title  string             `json:"title"`
-	Recipe string             `json:"recipe"`
-	Source workbenchTextScope `json:"source"`
+	ID       string             `json:"id"`
+	Title    string             `json:"title"`
+	Recipe   string             `json:"recipe"`
+	Source   workbenchTextScope `json:"source"`
+	Archived bool               `json:"archived,omitempty"`
 }
 
 func workbenchBuiltInIndexRecipes() ([]workbenchBuiltInIndexRecipe, error) {
@@ -39,9 +41,32 @@ func workbenchBuiltInIndexRecipes() ([]workbenchBuiltInIndexRecipe, error) {
 			}
 			start, end := definition.Origin, definition.Origin+1
 			scope := workbenchTextScope{Mode: "range", Start: &start, End: &end}
-			recipes = append(recipes, workbenchBuiltInIndexRecipe{definition.ID, variant.Name, source, scope})
+			recipes = append(recipes, workbenchBuiltInIndexRecipe{ID: definition.ID, Title: variant.Name, Recipe: source, Source: scope})
 			seen[definition.ID] = true
 		}
+	}
+	// Expose the complete text library without enabling retired native tracks.
+	files, err := fs.Glob(shippedRecipeLines, "recipes/lines/*.recipe")
+	if err != nil {
+		return nil, err
+	}
+	for _, file := range files {
+		id := strings.TrimSuffix(strings.TrimPrefix(file, "recipes/lines/"), ".recipe")
+		if seen[id] {
+			continue
+		}
+		source, err := readShippedRecipeLines(id)
+		if err != nil {
+			return nil, err
+		}
+		program, err := compileRecipeLines(source)
+		if err != nil {
+			return nil, fmt.Errorf("bundled recipe %s: %w", id, err)
+		}
+		def := program.definition
+		start, end := def.Origin, def.Origin+1
+		recipes = append(recipes, workbenchBuiltInIndexRecipe{ID: id, Title: def.Name, Recipe: source, Archived: true,
+			Source: workbenchTextScope{Mode: "range", Start: &start, End: &end}})
 	}
 	return recipes, nil
 }

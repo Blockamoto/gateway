@@ -149,7 +149,18 @@ func (a *app) indexTimelineWithBrowseSources(defs []indexDefinition, providers [
 	if !out.TipKnown {
 		h.file, h.count = nil, 0
 	}
-	localSources := a.timelineLocalSources(h, out.TipHash, settings, &out.Errors)
+	// The selected hash list can extend beyond the independently synchronized
+	// tip. Use its extent only for local inventory gaps, never for chain status.
+	inventoryEnd := out.TipHeight
+	if a.shippedHashHeight() > inventoryEnd {
+		if selected, err := a.openBlockHashesLocked(); err == nil {
+			inventoryEnd = selected.count - 1
+			selected.close()
+		}
+	}
+	// Share one snapshot across both tracks, including during a remap or prune.
+	retained := a.rawCoverageSnapshot(h, nil, nil)
+	localSources := a.timelineLocalSources(h, out.TipHash, settings, retained, &out.Errors)
 	for _, def := range defs {
 		track := indexTimelineTrack{ID: def.ID, Locked: def.Locked, Coverage: []heightInterval{}, Gaps: []heightInterval{}, RecordedCoverage: []heightInterval{}, ReportedCoverage: []heightInterval{}, Sources: []indexTimelineSource{}, CoverageComplete: out.TipKnown}
 		// Presentation boundary only: recognized reveal indexing remains an
@@ -174,6 +185,7 @@ func (a *app) indexTimelineWithBrowseSources(defs []indexDefinition, providers [
 				}
 			}
 		}
+		gapEnd := out.TipHeight
 		switch def.ID {
 		case blockHeightIndex:
 			track.Note = "Each list position is its block height. Bundled hashes can locate blocks before independent header synchronization."
@@ -183,7 +195,7 @@ func (a *app) indexTimelineWithBrowseSources(defs []indexDefinition, providers [
 				out.Errors = append(out.Errors, "Block Hashes: "+err.Error())
 				break
 			}
-			track.CoverageComplete = true
+			track.CoverageComplete = v.count > 0
 			if v.count > 0 {
 				track.Coverage = []heightInterval{{0, v.count - 1}}
 			}
@@ -200,8 +212,24 @@ func (a *app) indexTimelineWithBrowseSources(defs []indexDefinition, providers [
 				track.Coverage = []heightInterval{{0, out.TipHeight}}
 			}
 			track.Sources = append(track.Sources, indexTimelineSource{ID: "gateway_headers", Kind: "local_headers", Ranges: track.Coverage, Complete: out.TipKnown, Verification: "selected_chain", Note: track.Note})
+			if inventoryEnd > out.TipHeight {
+				gapEnd = inventoryEnd
+				track.CoverageComplete = retained.Complete
+				var sparse []heightInterval
+				for _, r := range retained.Ranges {
+					if r.To > out.TipHeight && r.From <= inventoryEnd {
+						sparse = append(sparse, heightInterval{max(r.From, out.TipHeight+1), min(r.To, inventoryEnd)})
+					}
+				}
+				if len(sparse) > 0 {
+					track.Note = "Available headers include retained block headers matched to shipped hashes. Only the synced prefix has independent header-chain verification."
+					track.Coverage = append(track.Coverage, sparse...)
+					track.Sources = append(track.Sources, indexTimelineSource{ID: "gateway_retained_headers", Kind: "retained_block_headers", Ranges: sparse, Complete: retained.Complete, Verification: "shipped_hash_match", Note: "These headers are available inside retained Raw Blocks. Their hashes match the shipped list. Independent header-chain verification is pending."})
+				}
+			}
 		case "blocks":
-			retained := a.rawCoverageSnapshot(h, nil, nil)
+			gapEnd = inventoryEnd
+			track.CoverageComplete = inventoryEnd >= 0
 			track.RetainedCoverage = &retained
 			if run := a.indexRunSnapshot().Run; run != nil {
 				if progress, ok := indexRunProgressFor(run, "blocks"); ok {
@@ -260,7 +288,7 @@ func (a *app) indexTimelineWithBrowseSources(defs []indexDefinition, providers [
 			}
 		}
 		if track.CoverageComplete {
-			track.Gaps = indexCoverageGaps(track.Coverage, def.StartHeight, out.TipHeight)
+			track.Gaps = indexCoverageGaps(track.Coverage, def.StartHeight, gapEnd)
 		}
 		if def.Locked {
 			track.Note = def.LockReason + " Saved coverage is retained; viewing the timeline does not enable this index."
@@ -288,7 +316,7 @@ func timelineSource(id, note string) indexTimelineSource {
 }
 
 // Only files and metadata are read. Unknown/missing sources never cause a fetch.
-func (a *app) timelineLocalSources(headers *timelineLocalReader, tip string, settings appSettings, problems *[]string) []indexTimelineSource {
+func (a *app) timelineLocalSources(headers *timelineLocalReader, tip string, settings appSettings, coverage rawCoverageView, problems *[]string) []indexTimelineSource {
 	cache := timelineSource("gateway_cache", "Present evictable raw cache files, including private blocks. This local view does not change sharing policy.")
 	a.cacheMu.RLock()
 	keys := make([]string, 0, len(a.cacheIndex.Blocks))
@@ -318,7 +346,7 @@ func (a *app) timelineLocalSources(headers *timelineLocalReader, tip string, set
 	}
 	archive := a.timelineArchiveSource(headers, archiveRoot, problems)
 	retained := a.timelineRetainedSource(headers, tip, problems)
-	indexed := a.timelineIndexedBodiesSource(headers, problems)
+	indexed := timelineIndexedBodiesCoverage(coverage)
 	mounted := timelineSource("core_mount", "Present mounted file extents anchored to selected headers. Core files remain read-only; raw block integrity is checked on use.")
 	if !settings.CoreMountDisabled {
 		a.coreStoreMu.RLock()

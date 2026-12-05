@@ -44,6 +44,24 @@
         return measured('Block hashes',0,spans[0].to,spans[0].to+1,'mapped',shipped?'Shipped hash coverage':'Local header coverage',t.note||'Positions in the list are block heights.');
       }
     }
+    // A shipped hash inventory defines a browsing range even without header sync.
+    if(id==='blocks'||id==='headers'){
+      const hashes=timeline?.tracks?.find(t=>t.id==='block-height');
+      const span=ranges(hashes?.coverage),source=timeline?.tracks?.find(t=>t.id===id);
+      if(hashes?.coverage_complete&&hashes.sources?.some(s=>s.kind==='shipped_hash_list')&&
+         span?.length===1&&span[0].from===0&&source&&!source.locked&&
+         (!timeline.tip_known||observation?.details_chain_current===true)){
+        const raw=source.retained_coverage,end=span[0].to;
+        const spans=id==='headers'?(source.coverage_complete&&ranges(source.coverage)):
+          (raw?.complete&&raw.state==='complete'&&raw.scope==='gateway_retained_raw'&&ranges(raw.ranges));
+        if(spans&&spans.every(r=>r.to<=end)){
+          const n=countCovered(spans,[],0,end);
+          if(id==='headers'||n===raw.total_blocks)return measured(label,0,end,n,'recorded','Available across mapped heights',
+            id==='headers'?'Includes headers inside saved blocks. Independent header sync is tracked separately.':
+              'Blocks kept by Gateway. Temporary downloads are excluded.');
+        }
+      }
+    }
     if(!timeline||timeline.tip_known!==true||!height(timeline.tip_height)||!hash(timeline.tip_hash))return unknown(label,'unknown','Local tip unknown','A verified selected local-chain tip is needed to define the coverage scope.');
     if(observation?.details_chain_current!==true)return unknown(label,'stale','Chain changed','The coverage observation has not been verified against the current selected local chain.');
     const track=(timeline.tracks||[]).find(t=>t.id===id);
@@ -83,11 +101,20 @@
     if(consumer.state==='off'||consumer.admission_state==='off')return null;
     const selection=record.request?.consumers?.find(c=>c.index===def.id),live=selection?.live===true&&record.request?.out==null;
     const last=['complete','cancelled','failed'].includes(record.state),label=last?'Last run':live?'Live window':'Run window';
-    if(def.savedRecipe===true&&(!def.revision||!hash(def.semantic_hash)||consumer.recipe_revision!==def.revision||consumer.recipe_semantic_hash!==def.semantic_hash))return unknown(label,'stale','Recipe changed','The run does not establish progress for this saved recipe revision and semantic identity.');
+    const recipe=def.savedRecipe===true;
+    if(recipe){
+      const binding=consumer.recipe_binding;
+      const identities=[consumer.recipe_semantic_hash,binding?.semantic_hash,def.semantic_hash].filter(v=>v!=null&&v!=='');
+      if(!def.revision||def.revision!==consumer.recipe_revision||binding?.recipe_revision&&binding.recipe_revision!==def.revision||
+         binding?.index&&binding.index!==def.id||identities.some(v=>!hash(v)||v!==identities[0]))
+        return unknown(label,'stale','Recipe changed','This run belongs to a different recipe revision or definition.');
+    }
     if(def.locked===true||consumer.admission_state==='blocked'||['blocked','needs_prerequisite','rebuild_required'].includes(consumer.state))return unknown(label,'blocked','Blocked',consumer.reason||'The consumer does not have an admitted processing window.');
     if(def.id==='address-state'||['snapshot_projection','checkpoint_projection'].includes(consumer.range_mode))return unknown(label,'snapshot','Snapshot state','This consumer projects a checkpoint rather than scanning a block range.');
-    if(!['contiguous_append','complete_prefix','continuous_prefix'].includes(consumer.range_mode))return unknown(label,'sparse','Sparse work','A highest saved height does not establish completed blocks across a sparse processing window.');
-    if(snapshot.observation?.run_chain_current!==true||!hash(record.target_hash)||!height(record.target_height)||invalidChain(consumer.source_chain_state)||invalidChain(consumer.saved_coverage_state))return unknown(label,'stale','Chain changed','The run target and committed anchors must match the selected local chain before progress can be shown.');
+    if(!(recipe&&consumer.range_mode==='sparse')&&!['contiguous_append','complete_prefix','continuous_prefix'].includes(consumer.range_mode))return unknown(label,'sparse','Sparse work','A highest saved height does not establish completed blocks across a sparse processing window.');
+    // The run endpoint has no inventory observation. For a saved recipe its
+    // processing cursor is meaningful independently of the coverage scan.
+    if((recipe?snapshot.observation?.run_chain_current===false:snapshot.observation?.run_chain_current!==true)||!hash(record.target_hash)||!height(record.target_height)||invalidChain(consumer.source_chain_state)||invalidChain(consumer.saved_coverage_state))return unknown(label,'stale','Chain changed','The run target and committed anchors must match the selected local chain before progress can be shown.');
     const tip=snapshot.observation?.details_chain_current===true?snapshot.timeline:null;
     if((tip?.tip_known===true&&record.target_height===tip.tip_height&&record.target_hash.toLowerCase()!==String(tip.tip_hash).toLowerCase())||(consumer.height===record.target_height&&hash(consumer.block_hash)&&consumer.block_hash.toLowerCase()!==record.target_hash.toLowerCase()))return unknown(label,'stale','Chain changed','The reported hashes disagree at the same selected-chain height.');
     const from=consumer.from,to=consumer.to;
@@ -95,15 +122,29 @@
     if(from>to)return unknown(label,'not-applicable','No applicable blocks','This consumer has no applicable blocks in the admitted window.');
     if(live&&!last&&to!==record.target_height)return unknown(label,'waiting','Live target advancing','The live consumer window is being updated to the current run target.');
     if(!selection||selection.armed!==true&&selection.live!==true||!['ready','running','waiting','waiting_for_consumer','paused','pausing','complete','cancelled','failed'].includes(consumer.state)||!['running','waiting','paused','pausing','complete','cancelled','failed'].includes(record.state))return unknown(label,'unknown','Run status unavailable','An admitted consumer and known run state are required.');
+    const paused=['paused','pausing'].includes(record.state)||['paused','pausing'].includes(consumer.state);
+    const state=last?record.state:paused?'paused':live?'live':consumer.state;
+    const statusLabel=last?({complete:'Completed',cancelled:'Cancelled',failed:'Failed'})[record.state]:paused?'Paused':live?'Live window':consumer.state==='complete'?'Window complete':consumer.state.startsWith('waiting')?'Waiting':consumer.state==='failed'?'Failed':'Running';
+    if(recipe){
+      // Workbench Next verifies and skips already-published units without
+      // incrementing reused_blocks. Only the cursor measures the scan position.
+      const cursor=consumer.height;
+      if(!Number.isSafeInteger(cursor)||cursor<-1||cursor>to||cursor!==-1&&cursor<from-1)
+        return unknown(label,'unknown','Position unavailable','The reported position is outside the recipe window.');
+      if(height(consumer.next_required_height)&&consumer.next_required_height>=from&&consumer.next_required_height<=cursor)
+        return unknown(label,'partial','Earlier work pending','The next required block is behind the reported position.');
+      const completed=Math.max(0,cursor-from+1);
+      const detail='Processing position in this recipe window. This includes blocks passed on resume. Saved coverage is measured separately.';
+      return {...measured(label,from,to,completed,state,statusLabel,detail),
+        height:completed?cursor:null,added:height(consumer.added_blocks)?consumer.added_blocks:null,
+        reused:height(consumer.reused_blocks)?consumer.reused_blocks:null};
+    }
     const committed=consumer.height;
     if(!Number.isSafeInteger(committed)||committed<-1||committed>=Number.MAX_SAFE_INTEGER)return unknown(label,'unknown','Commitment unknown','A committed processing boundary is unavailable.');
     if(height(consumer.next_required_height)&&consumer.next_required_height>=from&&consumer.next_required_height<=Math.min(committed,to))return unknown(label,'partial','Earlier work pending','The next required block is inside the saved prefix. The highest checkpoint does not measure completion of this enrichment or replay window.');
     if(committed>=from&&(!hash(consumer.block_hash)||!hash(consumer.commitment)))return unknown(label,'unknown','Commitment unknown','The saved block hash and durable commitment are required; staged work is excluded.');
     if(committed<from&&committed!==-1&&committed!==from-1&&!hash(consumer.block_hash))return unknown(label,'unknown','Commitment unknown','The saved boundary does not establish an empty admitted window.');
     const completed=Math.max(0,Math.min(committed,to)-from+1);
-    const paused=['paused','pausing'].includes(record.state)||['paused','pausing'].includes(consumer.state);
-    const state=last?record.state:paused?'paused':live?'live':consumer.state;
-    const statusLabel=last?({complete:'Completed',cancelled:'Cancelled',failed:'Failed'})[record.state]:paused?'Paused':live?'Live window':consumer.state==='complete'?'Window complete':consumer.state.startsWith('waiting')?'Waiting':consumer.state==='failed'?'Failed':'Running';
     return measured(label,from,to,completed,state,statusLabel,last?'Committed blocks in the saved run window. This run is no longer active; staged blocks are excluded.':live?'Committed blocks in this bounded live window. The target can advance; this is not completion of live indexing.':'Committed blocks in the admitted run window. Staged blocks and aggregate index coverage are excluded.');
   }
   function describe(definition,snapshot,options={}){
@@ -114,5 +155,5 @@
     }
     return {coverage:coverage(def,value),run:runProgress(def,value)};
   }
-  return {describe};
+  return {describe,runProgress};
 });

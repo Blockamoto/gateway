@@ -32,7 +32,7 @@ await page.route('**/*',async route=>{const request=route.request(),u=new URL(re
  return reply({rows:[],instances:[],providers:[],settings:{},core:{},network:{},status:{}});
 });
 await page.route('**/api/v1/index/layout',route=>route.fulfill({contentType:'application/json',body:JSON.stringify({schema:1,order:{},revision:0})}));
-  await page.goto(origin);const frame=page.frameLocator('#indexes-module');await frame.getByRole('heading',{name:'Indexes',exact:true}).waitFor();const element=await page.locator('#indexes-module').elementHandle();await frame.locator('#index-timeline').evaluate(n=>n.dataset.identity='persistent');
+  await page.goto(origin);const frame=page.frameLocator('#indexes-module');await frame.getByRole('heading',{name:'Overview',exact:true}).waitFor();const element=await page.locator('#indexes-module').elementHandle();await frame.locator('#index-timeline').evaluate(n=>n.dataset.identity='persistent');
 const enter=async value=>{await page.locator('#address').fill(value);await page.locator('#address-form').evaluate(form=>form.requestSubmit());};
 await enter('170.bitcoin');await frame.locator('#timeline-explorer-panel[data-state=ready]').waitFor();await frame.getByRole('heading',{name:'Block 170',exact:true}).waitFor();
 await enter('5000000000.sat');await frame.getByRole('heading',{name:'Sat 5,000,000,000',exact:true}).waitFor();assert.equal(await frame.locator('#index-timeline').getAttribute('data-identity'),'persistent');assert.equal(await page.locator('#indexes-module').evaluate((n,old)=>n===old,element),true,'Sat navigation preserves actual iframe identity');assert.equal(await frame.locator('#sat-number').count(),0);

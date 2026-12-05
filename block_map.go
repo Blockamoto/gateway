@@ -149,7 +149,28 @@ func (a *app) handleIndexBlockMap(w http.ResponseWriter, r *http.Request) {
 // indexing alone must not fetch an additional containing block.
 func (a *app) indexBrowsedNavigation(ctx context.Context, result searchResponse) []indexBrowseResult {
 	if result.Block != nil {
-		return a.indexBrowsedBlock(ctx, *result.Block, nil)
+		// Keep a complete, private copy before the navigation response is paged.
+		// Durable bodies are reopened through Table's normal storage providers.
+		v := result.Block
+		var retentionErr error
+		retained := false
+		if ctx.Err() == nil && v.Height >= 0 && v.verifiedRawProof != nil && !timelineRawBlocksOn(a.dataDir) {
+			target := blockTarget{Height: v.Height, HashDisplay: v.Hash, ChainAuthority: v.VerificationState}
+			guarded := context.WithValue(ctx, indexRunPublicationKey{}, func() error { return a.checkWorkbenchSelectedTarget(ctx, target) })
+			retained, retentionErr = a.retainVisitedBlock(guarded, *v)
+		}
+		if !retained && ctx.Err() == nil && v.Height >= 0 && (v.SourceNetwork == "bitcoin" || v.SourceNetwork == "bod") &&
+			(v.Verification.HeaderChainMatch || v.VerificationState == shippedHashAuthority) &&
+			v.verifiedRawProof != nil && !timelineRawBlocksOn(a.dataDir) {
+			if _, _, err := exactVerifiedBlockPayload(*v); err == nil {
+				a.tableBlockCache.remember(workbenchSourceBlock{view: cloneAcquiredBlock(*v), peer: v.SourcePeer})
+			}
+		}
+		results := a.indexBrowsedBlock(ctx, *result.Block, nil)
+		if retentionErr != nil {
+			results = append(results, indexBrowseResult{Index: "visited-blocks", State: "unavailable", Error: retentionErr.Error()})
+		}
+		return results
 	}
 	return []indexBrowseResult{}
 }

@@ -10,6 +10,7 @@ from engine import Engine, VERSION, encoded, digest, instructions, state_definit
 from bitcoin import header_row, MAX_BLOCK_BYTES, parse_block
 from recipe_api import RecipeAPI
 import sources
+from alchemy_ledger import KeyedState
 
 
 def write_frame(value):
@@ -80,6 +81,14 @@ class SelectedBlockSource:
             raise ValueError("Unadmitted source anchor")
 
 
+def lookup(keys):
+    write_frame({"source":"track_keys", "keys":keys})
+    frame = json.loads(sys.stdin.buffer.readline())
+    if "error" in frame:
+        raise ValueError(frame["error"])
+    return frame["value"]
+
+
 def track_operation(api, path, body):
     recipe = body["recipe"]
     lines = instructions(recipe)
@@ -93,15 +102,22 @@ def track_operation(api, path, body):
         raise ValueError("Recipe does not accept selected blocks")
     provider = SelectedBlockSource(body)
     block = parse_block(provider.raw, selected_mainnet_height=provider.anchor["height"])
+    keyed = KeyedState(lookup)
     result = Engine(api.engine.profile, provider).run(recipe, {"mode":"single","height":provider.anchor["height"]},
                                                      track_positions=True, verified_block=block,
-                                                     prior_state=body.get("previous"))
+                                                     prior_state=body.get("previous"), keyed=keyed)
     inventory = [{k:tx[k] for k in ("tx_index","txid","input_count","output_count")} for tx in block.transactions]
     reply = {"kind":result.kind,"schema":result.schema,"transactions":inventory,
              "rows":[{**p,"fields":r} for p,r in zip(result.positions,result.rows)]}
     if "state" in result.payload:
         reply["checkpoint"] = {"values":result.payload["state"]}
+    if keyed.changes:
+        reply["key_changes"] = keyed.changes
     return 200, reply, None
+
+
+def report_progress(completed, total, phase):
+    write_frame({"progress": {"completed": completed, "total": total, "phase": phase}})
 
 
 def main():
@@ -115,7 +131,8 @@ def main():
             if request["method"] == "INTERNAL":
                 status, value, filename = track_operation(api,request["path"],request["body"])
             else:
-                status, value, filename = api.handle(request["method"], request["path"], request.get("body") or {})
+                status, value, filename = api.handle(request["method"], request["path"], request.get("body") or {},
+                                                     progress=report_progress if request.get("stream") else None)
             write_frame({"status":status, "body":value, "filename":filename})
         except (ValueError, OSError) as exc:
             write_frame({"status":422, "body":{"status":"unavailable_or_incomplete", "error":str(exc)}})

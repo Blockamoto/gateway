@@ -31,7 +31,7 @@ for(const id of ['tx-locator','utxo-state','bitmap-districts-standard-v1','inscr
   assert.equal(help.get(id),undefined,'Retired tracks have no named help');
 const dependency=help.dependencies('blocks',{dependencies:['headers']});
 assert(dependency.showIndicator);
-assert(dependency.dependencies.some(row=>row.otherTrack&&row.name==='Headers'&&row.requirement==='hard'));
+assert(dependency.dependencies.some(row=>row.otherTrack&&row.name==='Block Headers'&&row.requirement==='hard'));
 assert.equal(help.dependencies('headers').showIndicator,false,'A source input is distinct from a required track');
 const original=help.get('headers').paragraphs[0];
 help.get('headers').paragraphs[0]='Changed';
@@ -45,3 +45,7 @@ vm.runInNewContext(fs.readFileSync(file, 'utf8'), sandbox, {filename:file});
 for (const id of ids) { sandbox.window.GatewayIndexHelpContent.get(id); sandbox.window.GatewayIndexHelpContent.dependencies(id); }
 assert.equal(sideEffects, 0, 'Loading and reading help does not touch controls, DOM, network or storage');
 console.log('PASS Headers and Raw Blocks help, dependency classification, independent reads and no side effects.');
+
+const recipe=text(help.get('sample',{savedRecipe:true,recipe:'blocks\nstate from 0\ningredient value_sats\nsum by tx\ncollect totals every 2016\nbranch totals\ncollect cumulative running'}));
+for(const phrase of ['from block 0','sum by transaction','difficulty period','cumulative','running total'])assert(recipe.includes(phrase),phrase);
+assert.match(text(help.get('simple',{savedRecipe:true,recipe:'blocks\ntransactions\noutputs',schema:{value_sats:'uint'}})),/outputs.*value_sats/);

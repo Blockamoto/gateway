@@ -1,0 +1,63 @@
+.bt-record{
+  --bt-line:var(--line,var(--border,#82909366));
+  --bt-panel:var(--panel,var(--surface,Canvas));
+  --bt-head:color-mix(in srgb,currentColor 8%,var(--bt-panel));
+  font:13px/1.4 system-ui,sans-serif;color:var(--text,inherit);white-space:normal;min-width:0;
+  max-width:100%;text-align:left
+}
+.bt-record [hidden]{display:none!important}
+.bt-record .bt-section{border-left:3px solid var(--bt-line);min-width:0}
+.bt-record .bt-scroll{overflow:auto;max-width:100%;inline-size:100%;contain:inline-size}
+.bt-record .bt-grid{border-spacing:0;border-collapse:collapse;table-layout:auto;width:100%;min-width:0;margin:0}
+.bt-record table.bt-grid>thead>tr>th,.bt-record table.bt-grid>tbody>tr>:is(td,th),
+#workspace-alchemy-panel .bt-record .bt-grid :is(td,th){
+  box-sizing:border-box;position:static;text-align:left;padding:6px 9px;border:1px solid var(--bt-line);
+  vertical-align:middle;white-space:nowrap;max-width:none;width:auto;height:auto;
+  font:12px/1.45 ui-monospace,Consolas,monospace;text-overflow:clip;overflow:visible
+}
+.bt-record table.bt-grid>thead>tr>th,.bt-record table.bt-grid>tbody>tr>th,
+#workspace-alchemy-panel .bt-record .bt-grid th{
+  background:var(--bt-head);font:600 12px/1.4 system-ui,sans-serif;letter-spacing:normal;text-transform:none
+}
+.bt-record table.bt-grid>tbody>tr.bt-expanded>td,#workspace-alchemy-panel .bt-record tr.bt-expanded>td{padding:0;background:var(--bt-panel)}
+.bt-record table.bt-grid>tbody>tr:nth-child(even):not(.bt-expanded){background:color-mix(in srgb,currentColor 3%,transparent)}
+.bt-record button.bt-button,#workspace-alchemy-panel .bt-record button.bt-button{
+  display:inline-flex;align-items:center;gap:6px;color:var(--accent,inherit);font:600 13px/1.4 system-ui,sans-serif;
+  background:transparent;padding:4px;border:0;border-radius:4px;min-height:26px;cursor:pointer;
+  text-align:left;white-space:nowrap;max-width:100%
+}
+.bt-record button.bt-button[aria-expanded]::before{content:"";width:6px;height:6px;flex:none;border-right:1.5px solid;border-bottom:1.5px solid;transform:rotate(-45deg);margin-inline:1px 4px}
+.bt-record button.bt-button[aria-expanded=true]::before{transform:rotate(45deg)}
+.bt-record button.bt-button:is(:hover,:focus-visible),#workspace-alchemy-panel .bt-record button.bt-button:hover{background:var(--bt-head)}
+.bt-record .bt-page{display:flex;align-items:center;gap:12px;padding:3px 8px;font-size:12px}
+.bt-record .bt-page button:disabled{opacity:.45;cursor:default}
+.bt-record .bt-inscription{white-space:pre-wrap;overflow-wrap:anywhere;max-width:min(420px,56vw);max-height:200px;overflow:auto;user-select:text;unicode-bidi:plaintext}
+.bt-record .bt-bytes.bt-hex{margin-top:3px;font-size:.9em}
+.bt-record .bt-bytes{margin:0;padding:0;border:none;background:none}
+.bt-record .bt-bytes summary{font:inherit;color:inherit;cursor:pointer}
+.bt-record .bt-bytes code{display:block;white-space:pre-wrap;overflow-wrap:anywhere;width:min(420px,56vw);max-height:160px;overflow:auto;user-select:text;padding:5px}
+.bt-record .bt-empty{display:block;padding:6px}
+.al-values .al-record-result{border-bottom:1px solid var(--line);padding-block:6px;min-width:0}
+.al-values .al-record-meta{display:flex;align-items:center;flex-wrap:wrap;gap:4px 14px;color:var(--muted);font:12px/1.5 system-ui,sans-serif;padding:2px 6px}
+.al-values .al-record-meta strong{color:var(--text)}
+.al-values .al-record-meta details{min-width:0;max-width:100%;cursor:pointer}
+.al-values .al-record-meta code{white-space:normal;overflow-wrap:anywhere}
+
+.bt-record .bt-evidence{padding:9px 10px;background:var(--bt-panel);font:12px/1.4 system-ui,sans-serif}
+.bt-record .bt-tokens{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0}
+.bt-record .bt-tokens button.bt-token,#workspace-alchemy-panel .bt-record .bt-tokens button.bt-token{
+  --ink:var(--accent,currentColor);display:grid;justify-items:start;gap:1px;border:1px solid color-mix(in srgb,var(--ink) 53%,transparent);
+  padding:4px 8px;font:600 11px/1.3 ui-monospace,monospace;color:var(--text,inherit);background:color-mix(in srgb,var(--ink) 8%,transparent)
+}
+.bt-record .bt-tokens button.bt-token:is(.bt-body,.bt-value){--ink:#229b94!important}
+.bt-record .bt-tokens button.bt-token:is(.bt-start,.bt-end){--ink:#c39643!important}
+.bt-record .bt-tokens button.bt-token:is(:hover,:focus-visible,[aria-pressed=true]){box-shadow:inset 0 -3px var(--ink);background:color-mix(in srgb,var(--ink) 23%,transparent)!important}
+.bt-record .bt-token small{text-transform:uppercase;letter-spacing:.06em;font:600 10px/1.4 system-ui,sans-serif}
+.bt-record .bt-token-info{font:12px/1.45 ui-monospace,monospace;overflow-wrap:anywhere}
+.bt-record .bt-warning{border-inline-start:3px solid #c39643;padding:6px 10px;overflow-wrap:anywhere}
+
+.bt-record .bt-instruction{border-inline-start:2px solid var(--accent,#b89252);padding:6px 12px;overflow-wrap:anywhere;white-space:normal}
+.bt-record .bt-pushed{margin-top:5px;padding-inline-start:12px;border-inline-start:1px solid var(--bt-line)}
+.bt-record .bt-pushed summary{cursor:pointer;color:var(--accent,inherit)}
+.bt-record .bt-pushed code{display:block;overflow-wrap:anywhere;white-space:pre-wrap;max-height:12em;overflow:auto;font-size:12px}
+.bt-record.bt-script>button.bt-button,#workspace-alchemy-panel .bt-record.bt-script>button.bt-button{white-space:normal;text-align:left;overflow-wrap:anywhere}

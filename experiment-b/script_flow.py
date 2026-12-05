@@ -71,6 +71,12 @@ def matches(script, pattern):
         if len(seq) >= 100_000:
             raise ValueError("Script exceeds bounded token budget")
         seq.append(token)
+    for start, stop in match_tokens(seq, pattern):
+        yield seq[start][2], seq[stop-1][3]
+
+
+def match_tokens(seq, pattern):
+    """Return token-index spans, retaining exact source offsets for Alchemy."""
     wildcard = any(kind == "*" for kind, _ in pattern)
     jump = array("I")
     if wildcard:
@@ -95,4 +101,4 @@ def matches(script, pattern):
                 break
             pos += 1
         else:
-            yield seq[start][2], seq[pos-1][3]
+            yield start, pos

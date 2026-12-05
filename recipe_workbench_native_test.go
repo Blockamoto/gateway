@@ -25,14 +25,19 @@ func TestWorkbenchTextCatalogueAndDormantSatDraft(t *testing.T) {
 	var entries struct {
 		Recipes []workbenchBuiltInIndexRecipe `json:"recipes"`
 	}
-	if catalog.Code != http.StatusOK || json.Unmarshal(catalog.Body.Bytes(), &entries) != nil || len(entries.Recipes) != 2 {
+	if catalog.Code != http.StatusOK || json.Unmarshal(catalog.Body.Bytes(), &entries) != nil || len(entries.Recipes) != 44 {
 		t.Fatalf("text catalog: %d %s", catalog.Code, catalog.Body)
 	}
+	seen := map[string]bool{}
 	for _, recipe := range entries.Recipes {
-		switch recipe.ID {
-		case "headers", "blocks":
-		default:
-			t.Errorf("retired recipe listed: %s", recipe.ID)
+		source, err := readShippedRecipeLines(recipe.ID)
+		if err != nil || source != recipe.Recipe || seen[recipe.ID] {
+			t.Errorf("missing, changed or repeated %s", recipe.ID)
+		}
+		seen[recipe.ID] = true
+		core := recipe.ID == "headers" || recipe.ID == "blocks"
+		if recipe.Archived == core {
+			t.Errorf("wrong section for %s", recipe.ID)
 		}
 	}
 	validateBody, _ := json.Marshal(workbenchTextRequest{Action: "validate", Recipe: builtinSatStateLines})

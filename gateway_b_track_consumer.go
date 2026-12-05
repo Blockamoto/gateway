@@ -41,6 +41,9 @@ func (a *app) evaluateBTrackFrom(ctx context.Context, e bTrackEntry, b blockView
 	if !e.canRun() {
 		return nil, fmt.Errorf("recipe revision requires a different Workbench interpreter")
 	}
+	if b.verifiedHeader != nil && b.VerificationState == "selected_header_only" && b.Verification.HeaderChainMatch {
+		return e.headerResult(b)
+	}
 	evidence := "gateway-selected-header"
 	if !b.Verification.HeaderChainMatch {
 		if hash, ok := a.shippedHashAt(b.Height); !ok || hash != b.Hash || b.VerificationState != shippedHashAuthority {
@@ -63,9 +66,35 @@ func (a *app) evaluateBTrackFrom(ctx context.Context, e bTrackEntry, b blockView
 		}
 		request["previous"] = prior.Values
 	}
-	var result bTrackResult
-	if err = a.bTrackCall(ctx, "run", request, &result); err != nil {
+	var tree *ordinalTree
+	if e.State != nil && e.State.Keyed {
+		if b.Height != e.State.Origin && prior.Root == "" {
+			return nil, fmt.Errorf("missing keyed predecessor")
+		}
+		store, err := openBTrackStore(a.dataDir, e.ID, e.Revision)
+		if err != nil {
+			return nil, err
+		}
+		tree, err = store.keyedTree(ctx, prior.Root)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var reply struct {
+		bTrackResult
+		Changes map[string]json.RawMessage `json:"key_changes"`
+	}
+	if err = a.bTrackCallWithTree(ctx, "run", request, &reply, tree); err != nil {
 		return nil, err
+	}
+	result := reply.bTrackResult
+	if tree != nil && result.Checkpoint != nil {
+		result.Checkpoint.Root, err = applyTrackKeys(tree, reply.Changes)
+		if err != nil {
+			return nil, err
+		}
+	} else if len(reply.Changes) > 0 {
+		return nil, fmt.Errorf("unexpected Workbench state changes")
 	}
 	if err = e.checkState(result.Checkpoint); err != nil {
 		return nil, err
@@ -252,7 +281,7 @@ func (c *bTrackConsumer) Next(ctx context.Context) (recipeConsumerProgress, erro
 			if cp.ParentUnit != prior.Unit || cp.ParentHash != prior.Hash {
 				return p, fmt.Errorf("saved Workbench checkpoint has a different predecessor at height %d", c.next)
 			}
-			prior = bTrackPrior{hash, unit, cp.Values}
+			prior = bTrackPrior{hash, unit, cp.Root, cp.Values}
 			c.lastUnit = unit
 		}
 		c.next++

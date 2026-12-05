@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"reflect"
 	"time"
 )
 
@@ -57,6 +58,62 @@ func (s *overlayServer) forgetConn(c net.Conn) {
 	delete(s.live, c.RemoteAddr().String())
 	s.mu.Unlock()
 }
+func corePeerList(ctx context.Context, s appSettings) ([]map[string]any, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	c, err := newCoreRPC(s)
+	if err != nil {
+		return nil, err
+	}
+	var peers []map[string]any
+	if err = c.callContext(ctx, "getpeerinfo", nil, &peers); err != nil {
+		return nil, err
+	}
+	if peers == nil {
+		return nil, fmt.Errorf("Bitcoin Core did not return a peer list")
+	}
+	return peers, nil
+}
+
+// Verify a candidate without interrupting the active connection. The probe
+// runs outside the settings lock, so reject a stale result before persisting.
+func (a *app) switchPeerProvider(ctx context.Context, core bool) (int, error) {
+	a.settingsMu.RLock()
+	previous := a.settings
+	a.settingsMu.RUnlock()
+	next := previous
+	next.CoreDisabled = !core
+	offline := previous.NetworkDisabled && !previous.NetworkDisabledByCore
+	next.NetworkDisabled = core || offline
+	next.NetworkDisabledByCore = core && !offline
+	if core {
+		if _, err := corePeerList(ctx, next); err != nil {
+			return http.StatusBadGateway, fmt.Errorf("Bitcoin Core RPC could not provide its peer list. Check that Core is running and its RPC settings are correct. The current connection is unchanged.")
+		}
+	}
+	a.settingsMu.Lock()
+	if !reflect.DeepEqual(a.settings, previous) {
+		a.settingsMu.Unlock()
+		return http.StatusConflict, fmt.Errorf("Connection settings changed. Retry with the new settings.")
+	}
+	if err := ctx.Err(); err != nil {
+		a.settingsMu.Unlock()
+		return http.StatusRequestTimeout, err
+	}
+	if reflect.DeepEqual(next, previous) {
+		a.settingsMu.Unlock()
+		return http.StatusOK, nil
+	}
+	if err := a.saveSettings(next); err != nil {
+		a.settingsMu.Unlock()
+		return http.StatusInternalServerError, fmt.Errorf("Could not save the peer provider. The current connection is unchanged.")
+	}
+	a.settings = next
+	a.settingsMu.Unlock()
+	a.applyPeerNetworkSettings()
+	return http.StatusOK, nil
+}
+
 func (a *app) handlePeers(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "POST" {
 		var q struct {
@@ -67,6 +124,11 @@ func (a *app) handlePeers(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		switch q.Action {
+		case "use-core", "use-gateway":
+			if status, err := a.switchPeerProvider(r.Context(), q.Action == "use-core"); err != nil {
+				jsonError(w, status, err)
+				return
+			}
 		case "refresh", "retry":
 			if a.network != nil {
 				a.network.retry()
@@ -129,13 +191,16 @@ func (a *app) handlePeers(w http.ResponseWriter, r *http.Request) {
 	a.settingsMu.RUnlock()
 	var corePeers []map[string]any
 	var coreErr string
-	if r.URL.Query().Get("core") == "1" {
-		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
-		defer cancel()
-		c, e := newCoreRPC(s)
-		if e == nil {
-			e = c.callContext(ctx, "getpeerinfo", nil, &corePeers)
-		}
+	// Local block files never supply live peers. Before setup, Core
+	// capabilities are enabled for detection only. Never change provider
+	// just because an RPC request fails.
+	provider := "gateway"
+	if !s.CoreDisabled && (s.Onboarded || s.NetworkDisabled || s.CoreMountDisabled || s.PrepareMountedFiles) {
+		provider = "core"
+	}
+	if provider == "core" && r.URL.Query().Get("core") == "1" {
+		var e error
+		corePeers, e = corePeerList(r.Context(), s)
 		if e != nil {
 			coreErr = e.Error()
 		}
@@ -161,5 +226,5 @@ func (a *app) handlePeers(w http.ResponseWriter, r *http.Request) {
 	if a.source != nil {
 		listener = a.source.bitcoinServingStatus()
 	}
-	writeJSON(w, map[string]any{"connections": rows, "network": network, "discovered": discovered, "core_peers": corePeers, "core_error": coreErr, "header_connection": a.getStatus().HeaderSource, "listener": listener, "protocols": []gatewayProtocolSupport{}, "gateway_locked": true, "gateway_lock_reason": releaseLockReason("gateway-peerhood"), "note": "Bitcoin peers supply headers and requested blocks. Core peers are shown separately. Gateway peerhood is locked in this testing build."})
+	writeJSON(w, map[string]any{"peer_provider": provider, "peer_network_disabled": s.NetworkDisabled, "connections": rows, "network": network, "discovered": discovered, "core_peers": corePeers, "core_error": coreErr, "header_connection": a.getStatus().HeaderSource, "listener": listener, "protocols": []gatewayProtocolSupport{}, "gateway_locked": true, "gateway_lock_reason": releaseLockReason("gateway-peerhood"), "note": "Bitcoin peers supply headers and requested blocks. Core peers are shown separately. Gateway peerhood is locked in this testing build."})
 }

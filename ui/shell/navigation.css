@@ -31,3 +31,48 @@ body.workspace-service-document{height:100dvh;min-height:0;overflow:auto}
 .workspace-service-document .panel{padding:16px;border-radius:7px}
 .workspace-service-document .settings-sections button{min-height:32px;padding:6px 10px;font-size:12px}
 @media(max-width:600px){.workspace-service-document #content{padding:12px}.workspace-service-document .page-heading h1{font-size:21px}.workspace-service-document .panel{padding:12px}}
+
+/* Keep the shared address bar on a single line at every workspace width. */
+body.indexes-workspace .main-shell>.topbar{
+ display:flex;align-items:center;flex-wrap:nowrap;gap:8px;height:44px;min-height:44px;padding:5px 12px;box-sizing:border-box
+}
+.topbar .shell-navigation{display:contents}
+.topbar .brand.nav-item{display:inline-flex;align-items:center;gap:7px;flex:none;padding:0 6px 0 0;margin:0;min-height:32px;height:32px;font-size:16px}
+.topbar .brand.nav-item>span:last-child{font-size:16px;letter-spacing:-.4px}
+.topbar .brand.nav-item .brand-mark{flex:none;width:21px;min-width:21px;height:26px;background-size:contain}
+.topbar #address-form{display:flex;align-items:center;flex:1 1 0;order:0;gap:6px;padding:0 10px;margin:0;min-width:0;min-height:32px;height:32px;border-radius:7px}
+.topbar #address{min-width:0;height:30px;padding:0;font-size:13px}
+.topbar :is(#back,#copy-address,#runtime-status,#updates-status):not([hidden]){display:inline-flex;align-items:center;justify-content:center;margin:0;min-height:32px;height:32px;padding:0 8px;white-space:nowrap}
+.topbar :is(#back,#copy-address){width:32px;flex:none}
+@media(max-width:650px){
+ body.indexes-workspace .main-shell>.topbar{gap:3px;padding-inline:5px}
+ .topbar .brand.nav-item{padding:0;width:29px}
+ .topbar #address-form{padding-inline:6px}
+ .topbar #address-form .address-symbol{display:none}
+ .topbar :is(#runtime-status,#updates-status):not([hidden]){max-width:78px;overflow:hidden;font-size:10px;padding-inline:4px}
+}
+
+/* The page caption yields to the real address for editing and copying. */
+.topbar #address-form{position:relative}
+.topbar #workspace-title{position:absolute;inset:0 16px;display:block;pointer-events:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center;line-height:30px;font-size:14px;font-weight:600;color:var(--text)}
+.topbar #address-form:is(:focus-within,.editing-address) #workspace-title{display:none}
+.topbar #address-form:not(.has-resource):not(:focus-within):not(.editing-address) #address{opacity:0}
+.topbar #address-form.has-resource:not(:focus-within):not(.editing-address) #workspace-title{font-size:12px;line-height:14px;bottom:auto}
+.topbar #address-form #address{position:absolute;inset:0;width:100%;box-sizing:border-box;padding:0 28px;text-align:center;background:transparent}
+.topbar #address-form.has-resource:not(:focus-within):not(.editing-address) #address{padding-top:13px;text-overflow:ellipsis;font-size:12px;line-height:16px}
+@media(max-width:650px){.topbar #address-form #address{padding-inline:6px}}
+.topbar #address-form.has-resource #workspace-title{z-index:1}
+.topbar #address-form:not(:focus-within):not(.editing-address) .address-symbol{opacity:.48}
+:root[data-theme=observatory] .topbar #workspace-title{font:17px/30px var(--display);letter-spacing:.025em;color:var(--accent)}
+@media(min-width:651px){
+ body.indexes-workspace .main-shell>.topbar{display:grid;grid-template-columns:168px minmax(0,1fr) 168px}
+ body.indexes-workspace .topbar:has(#updates-status:not([hidden])){grid-template-columns:245px minmax(0,1fr) 245px}
+ .topbar .brand.nav-item,.topbar #back{grid-area:1/1;justify-self:start}
+ .topbar #back{justify-self:end}
+ .topbar #address-form{grid-area:1/2}
+ .topbar .shell-navigation{grid-area:1/3;display:flex;align-items:center;justify-content:space-between;gap:5px}
+}
+@media(max-width:650px){
+ .topbar #workspace-title{inset-inline:4px;font-size:12px}
+ :root[data-theme=observatory] .topbar #workspace-title{font-size:14px}
+}

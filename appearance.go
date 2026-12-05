@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 )
 
+const defaultAppearance = "observatory"
+
 type appearancePreference struct {
 	Theme   string `json:"theme"`
 	Default string `json:"default,omitempty"`
@@ -15,8 +17,12 @@ type appearancePreference struct {
 
 func (a *app) appearancePath() string { return filepath.Join(a.dataDir, "appearance.json") }
 
+func validAppearance(theme string) bool {
+	return theme == "light" || theme == "dark" || theme == "observatory"
+}
+
 func (a *app) readAppearance() (appearancePreference, error) {
-	p := appearancePreference{Default: "light"}
+	p := appearancePreference{Default: defaultAppearance}
 	b, err := os.ReadFile(a.appearancePath())
 	if os.IsNotExist(err) {
 		return p, nil
@@ -27,10 +33,10 @@ func (a *app) readAppearance() (appearancePreference, error) {
 	if err = json.Unmarshal(b, &p); err != nil {
 		return p, err
 	}
-	if p.Theme != "light" && p.Theme != "dark" {
+	if !validAppearance(p.Theme) {
 		return p, fmt.Errorf("invalid saved appearance")
 	}
-	p.Default = "light"
+	p.Default = defaultAppearance
 	return p, nil
 }
 
@@ -58,11 +64,11 @@ func (a *app) handleAppearance(w http.ResponseWriter, r *http.Request) {
 	if !satlineBody(w, r, &p) {
 		return
 	}
-	if p.Theme != "light" && p.Theme != "dark" {
-		jsonError(w, 400, fmt.Errorf("appearance must be light or dark"))
+	if !validAppearance(p.Theme) {
+		jsonError(w, 400, fmt.Errorf("appearance must be light, dark or observatory"))
 		return
 	}
-	p.Default = "light"
+	p.Default = defaultAppearance
 	b, err := json.Marshal(p)
 	if err == nil {
 		err = atomicWriteBytes(a.appearancePath(), b)

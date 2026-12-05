@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"path/filepath"
+	"strconv"
 	"testing"
 )
 
@@ -77,6 +79,17 @@ func TestBitcoinTableOriginalPositions(t *testing.T) {
 	}
 	// Existing saved revisions must still emit their original pack format on
 	// replay. Changing a committed unit's bytes would prevent its repair.
+	projection.Interpreter = sparseTableInterpreter
+	projection.Revision = bTrackRevision(projection)
+	if !projection.canRun() {
+		t.Fatal("pre-block_fields recipe should remain runnable")
+	}
+	sparseData, err := a.evaluateBTrack(context.Background(), projection, block)
+	result.Revision = projection.Revision
+	expectedSparse, marshalErr := json.Marshal(result)
+	if err != nil || marshalErr != nil || string(sparseData) != string(expectedSparse) {
+		t.Fatal("pre-block_fields result changed", err)
+	}
 	projection.Interpreter = priorTableInterpreter
 	projection.Revision = bTrackRevision(projection)
 	if !projection.canRun() {
@@ -140,5 +153,88 @@ func TestBitcoinTableCoverageWithoutBodies(t *testing.T) {
 	}
 	if states["table-value"] != "covered" || states["table-empty"] != "checked_empty" || states["table-unchecked"] != "not_run" {
 		t.Fatal(states)
+	}
+}
+
+func TestTableNestedTemporaryBlockAfterAnotherOpen(t *testing.T) {
+	a, blocks := transactionRunFixture(t)
+	zero, one := blocks[0], blocks[1]
+	if err := os.Remove(filepath.Join(a.dataDir, "blocks", "raw", "0-"+zero.Hash+".block")); err != nil {
+		t.Fatal(err)
+	}
+	a.tableBlockCache.remember(workbenchSourceBlock{view: zero})
+	if err := os.WriteFile(a.headersPath, append(append([]byte{}, zero.verifiedRaw[:80]...), one.verifiedRaw[:80]...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	prefix := "1-" + one.Hash
+	if err := os.WriteFile(filepath.Join(a.dataDir, "blocks", "raw", prefix+".block"), one.verifiedRaw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	a.cacheMu.Lock()
+	indexBlockIntoPolicy(&a.cacheIndex, one, prefix, false)
+	a.cacheMu.Unlock()
+	h := indexInterfaceHandler(a)
+	read := func(query string) {
+		t.Helper()
+		w := indexInterfaceCall(h, "GET", "/api/v1/table/block?"+query, "")
+		var page struct {
+			State string
+			Total int
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &page) != nil || page.State != "ready" || page.Total != 1 {
+			t.Fatalf("%s: %d %s", query, w.Code, w.Body)
+		}
+	}
+	read("height=0&view=transactions")
+	read("height=1&view=transactions")
+	for _, view := range []string{"inputs", "outputs"} {
+		read("height=0&block_hash=" + zero.Hash + "&tx_index=0&view=" + view)
+	}
+}
+
+func TestTableCollectionFiltersBeforePaging(t *testing.T) {
+	a, blocks := transactionRunFixture(t)
+	closeWorker := a.registerBRecipeRoutes(http.NewServeMux())
+	defer closeWorker()
+	ctx := context.Background()
+	entry, err := a.saveBTrack(ctx, bTrackEntry{ID: "table-bottles", Title: "Stored bottles", Recipe: "blocks\ningredient value_sats\ncollect sats\ningredient output_opcode\ncollect tokens"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := a.evaluateBTrack(ctx, entry, blocks[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := openBTrackStore(a.dataDir, entry.ID, entry.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.Publish(ctx, 0, genesisHashDisplay, payload, bStoreTestGuard); err != nil {
+		t.Fatal(err)
+	}
+	h := indexInterfaceHandler(a)
+	for _, tc := range []struct {
+		key                     string
+		offset, expected, total int
+	}{
+		{"tokens", 0, 65, 2}, {"tokens", 1, 172, 2}, {"sats", 0, 5000000000, 1},
+	} {
+		res := indexInterfaceCall(h, "GET", "/api/v1/table/saved?height=0&recipe="+entry.ID+"&collection="+tc.key+"&limit=1&offset="+strconv.Itoa(tc.offset), "")
+		var reply struct {
+			Rows []struct {
+				Fields struct {
+					Bottle string
+					Value  int
+				}
+				Token *int `json:"token_index"`
+			}
+			Total int
+		}
+		if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &reply) != nil || reply.Total != tc.total || len(reply.Rows) != 1 || reply.Rows[0].Fields.Value != tc.expected || reply.Rows[0].Fields.Bottle != tc.key {
+			t.Fatal(res.Code, res.Body.String())
+		}
+		if tc.key == "tokens" && (reply.Rows[0].Token == nil || *reply.Rows[0].Token != tc.offset) {
+			t.Fatal("lost token location", res.Body.String())
+		}
 	}
 }

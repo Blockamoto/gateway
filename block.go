@@ -452,6 +452,12 @@ func (a *app) acquireBlockBaseContext(ctx context.Context, target blockTarget, s
 		if err := ctx.Err(); err != nil {
 			return blockView{}, err
 		}
+		// A Table fetch can be the only local copy while Raw is off. Reparse
+		// its exact bytes under this caller's authority before going to peers.
+		// The normal per-caller retention and evidence steps still apply.
+		if temporary, ok := a.tableBlockCache.temporaryBase(target); ok {
+			return temporary, nil
+		}
 		var err error
 		offline := settings.NetworkDisabled
 		if offline {

@@ -109,7 +109,8 @@ a.button { color: inherit; text-decoration: none; }
 table { width: 100%; border-collapse: separate; border-spacing: 0; font: 12px/1.55 var(--mono); }
 th, td { text-align: left; border-bottom: 1px solid var(--line); padding: 8px 14px; vertical-align: top; white-space: nowrap; }
 th { color: var(--muted); font-weight: 600; background: var(--wash); position: sticky; top: 0; z-index: 1; }
-tbody tr:last-child td { border-bottom: 0; }
+tbody > tr:last-child > td { border-bottom: 0; }
+.recipe-bottle { min-width: min(24rem, 70vw); max-width: min(60rem, 80vw); overflow-x: auto; white-space: normal; }
 .large-value { max-width: 370px; }
 .large-value summary { max-width: 370px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: underline dotted; text-underline-offset: 3px; }
 .large-value pre { max-height: 240px; overflow: auto; max-width: 370px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 7px 0; font: inherit; }
@@ -137,6 +138,8 @@ dialog::backdrop { background: #151c1766; }
 .dialog-heading h2 { font-size: 19px; letter-spacing: -.035em; }
 .close { width: 29px; height: 29px; font-size: 24px; }
 .dialog-body { padding: 18px 20px 20px; }
+#find-index-recipe { width: 100%; }
+.index-recipe-list .button[hidden] { display: none; }
 .index-recipe-list { display: grid; gap: 6px; margin-top: 12px; }
 .index-recipe-list .button { justify-content: start; text-align: left; }
 .registered-recipe-id { font: 11px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
@@ -173,7 +176,7 @@ code, pre { font-family: var(--mono); }
 .producer h3 { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
 .producer p { margin: 4px 0; font: 12px/1.5 var(--mono); color: var(--muted); }
 .producer .editor-actions { margin-top: 10px; }
-.dialog-actions { justify-content: end; margin-top: 18px; }
+.dialog-actions { justify-content: end; margin-top: 18px; flex-wrap: wrap; }
 noscript { display: block; margin: 18px; color: var(--error); }
 @media (max-width: 660px) {
   main { padding: 8px; }
@@ -192,4 +195,50 @@ noscript { display: block; margin: 18px; color: var(--error); }
   .cursor { display: none; }
   .range-fields { grid-template-columns: minmax(0, 1fr); }
   .dialog-heading, .dialog-body { padding: 10px; }
+}
+
+.results-heading .result-modes{gap:14px;flex-wrap:wrap}
+.result-modes button{padding:8px 0;background:transparent;color:var(--muted);font-size:13px;border:0;border-bottom:2px solid transparent}
+.result-modes button[aria-pressed=true]{color:var(--active);border-color:currentColor;font-weight:600}
+#saved-results .index-browser-controls{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;padding:14px 16px 0}
+#saved-results label{display:grid;gap:4px;font-size:12px;color:var(--muted);max-width:100%;min-width:0}
+#saved-results label:first-child{flex:1 1 190px}
+#saved-results :is(input,select,button){border:1px solid var(--line);border-radius:4px;background:var(--panel);color:var(--text);padding:5px 9px;min-height:32px;min-width:0;max-width:100%;font-size:13px}
+#saved-results input{width:15ch}
+#saved-results button:hover{background:var(--wash)}
+#saved-results .index-browser-status{margin:10px 16px;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+#saved-results .index-browser-table-wrap{overflow:auto;max-height:58vh}
+#saved-results .index-browser-table-wrap>table>tbody>tr>th{position:static;background:transparent;padding-left:calc(10px + var(--index-depth,0)*12px)}
+#saved-results .index-browser-table-wrap>table>tbody>tr>td:nth-child(2){white-space:pre-wrap;overflow-wrap:anywhere;min-width:12ch}
+#saved-results .index-browser-disclosure{border:0;background:transparent;padding:0 4px;min-height:22px;font:inherit}
+#saved-results th:has(.index-browser-disclosure){cursor:pointer}
+#saved-results .index-browser-disclosure::before{content:'\25b8';display:inline-block;width:14px}
+#saved-results .index-browser-disclosure[aria-expanded=true]::before{content:'\25be'}
+
+/* Icon rows are shared with the workspace. */
+:root[data-theme=observatory] :is(.file-icon,.scope-icon,.table-icon,.play-icon,.code-symbol),
+:root[data-theme=observatory] .close::before{
+ content:"";display:inline-block;width:18px;height:18px;flex:none;vertical-align:middle;
+ font-size:0;border:0;border-radius:0;transform:none;color:var(--accent);background:currentColor;
+ mask:url(/shell/observatory-icons.svg) center var(--glyph-y) / 100% 2600% no-repeat
+}
+:root[data-theme=observatory] :is(.file-icon,.scope-icon,.table-icon)::before,
+:root[data-theme=observatory] :is(.file-icon,.scope-icon,.table-icon)::after{display:none}
+:root[data-theme=observatory] .file-icon{--glyph-y:var(--glyph-scroll)}
+:root[data-theme=observatory] .scope-icon{--glyph-y:var(--glyph-scope)}
+:root[data-theme=observatory] .table-icon{--glyph-y:var(--glyph-table)}
+:root[data-theme=observatory] .code-symbol{--glyph-y:var(--glyph-reference)}
+:root[data-theme=observatory] .play-icon{--glyph-y:var(--glyph-play);color:inherit;width:15px;height:15px}
+:root[data-theme=observatory] .close{--glyph-y:var(--glyph-close);font-size:0}
+
+:root[data-theme=observatory] .empty-grid{display:block;background:transparent url(/shell/observatory-dial.svg) center/contain no-repeat}
+:root[data-theme=observatory] .empty-grid i{display:none}
+:root[data-theme=observatory] #library-button{--glyph-y:var(--glyph-archive)}
+:root[data-theme=observatory] #tutorials-button{--glyph-y:var(--glyph-book)}
+:root[data-theme=observatory] #index-recipes-button{--glyph-y:var(--glyph-recipes)}
+@media(min-width:960px){
+ :root[data-theme=observatory] :is(#library-button,#tutorials-button,#index-recipes-button)::before{
+  content:"";display:inline-block;width:17px;height:17px;flex:none;background:var(--accent);
+  mask:url(/shell/observatory-icons.svg) center var(--glyph-y) / 100% 2600% no-repeat
+ }
 }

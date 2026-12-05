@@ -122,7 +122,7 @@ async function run() {
     await page.locator('#settings-button').click();await page.locator('#theme-select').selectOption('dark');await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
     await page.reload({waitUntil:'networkidle'});await page.locator('#theme-select').waitFor();assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
     await page.evaluate(()=>localStorage.clear());await page.reload({waitUntil:'networkidle'});await page.locator('#theme-select').waitFor();assert.equal(await page.locator('html').getAttribute('data-theme'),'dark','Theme is preserved in actual profile, independently of browser storage');
-    const setupTitles=['Your Bitcoin connection','Browser access','Network & local data'];
+    const setupTitles=['Your Bitcoin connection','Your first recipe','Enter Gateway'];
     const setupCalls=[];page.on('request',request=>{if(request.method()==='POST')setupCalls.push(new URL(request.url()).pathname)});
     for(const theme of ['light','dark']){
       await page.locator('#settings-button').click();await page.locator('#theme-select').selectOption(theme);await page.waitForFunction(theme=>document.documentElement.dataset.theme===theme,theme);
@@ -131,11 +131,11 @@ async function run() {
       await page.locator('#content [data-gateway-setup]').first().click();await page.locator('#gateway-setup[open]').waitFor();
       for(let stage=0;stage<setupTitles.length;stage++){
         await page.locator('#setup-title').getByText(setupTitles[stage],{exact:true}).waitFor();assert.equal(await page.locator('#setup-step').innerText(),'STEP '+(stage+1)+' OF 3');
-        if(stage===0){assert.equal(await page.locator('[name="connection-mode"]').count(),2);assert.equal(await page.locator('#setup-core-options').isVisible(),false);assert.equal(await page.locator('#setup-explore').count(),0)}
-        if(stage===1){assert.equal(await page.locator('#setup-open-browser').innerText(),'Copy extensions address & open browser');assert.equal(await page.locator('#setup-open-folder').innerText(),'Open companion folder');await page.locator('#setup-browser').selectOption('edge');await page.locator('#setup-profile').fill('Profile 2');await page.locator('#setup-body').getByText(/Checks never change registrations/).waitFor();assert.equal(await page.locator('#setup-routing').innerText(),'Enable Gateway browser routing');assert.equal(await page.locator('#setup-register').count(),0)}
-        if(stage===2){assert.equal(await page.locator('#setup-network').isChecked(),false);assert.equal(await page.locator('#setup-serve').isChecked(),false)}
+        if(stage===0){assert.equal(await page.locator('#setup-pedestal').count(),1);assert.equal(await page.locator('#setup-core-options').isVisible(),false);assert.equal(await page.locator('#setup-explore').count(),0)}
+        if(stage===2){await page.locator('#setup-companion').click();assert.equal(await page.locator('#setup-open-browser').innerText(),'Copy extensions address & open browser');assert.equal(await page.locator('#setup-open-folder').innerText(),'Open companion folder');await page.locator('#setup-browser').selectOption('edge');await page.locator('#setup-profile').fill('Profile 2');await page.locator('#setup-body').getByText(/Checks never change registrations/).waitFor();assert.equal(await page.locator('#setup-routing').innerText(),'Enable Gateway browser routing');assert.equal(await page.locator('#setup-register').count(),0)}
+        if(stage===1){assert.equal(await page.locator('.first-recipe .bottle').count(),3);assert.equal(await page.locator('#setup-network,#setup-serve').count(),0)}
         for(const width of [1280,390]){await page.setViewportSize({width,height:width===390?844:900});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'Setup page overflow');assert.equal(await page.locator('#gateway-setup').evaluate(dialog=>dialog.scrollWidth<=dialog.clientWidth+2),true,'Setup dialog overflow');await page.screenshot({path:path.join(out,'setup-'+(stage+1)+'-'+theme+'-'+width+'.png'),fullPage:true})}
-        await page.locator('#setup-next').click();
+        await page.locator(stage<2?'#setup-next':'#setup-enter').click();
       }
       await page.waitForFunction(()=>!document.getElementById('gateway-setup').open);const setup=await(await fetch(endpoint+'/api/v1/setup')).json();assert.equal(setup.progress.completed,true);assert.equal(setup.progress.profile,'Profile 2');assert.equal(setup.progress.browser,'edge');assert.equal(setup.browser.native_active,false,'Completing setup must not mark an unobserved native exchange ready');assert.equal(setup.settings.network_disabled,true);assert.equal(setup.settings.serve_data,false);
     }

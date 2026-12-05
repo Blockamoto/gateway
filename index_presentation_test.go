@@ -46,7 +46,7 @@ func TestIndexPresentationPreservesLayoutAndDoesNotStartWork(t *testing.T) {
 	if err != nil || !bytes.Equal(oldBytes, reread) {
 		t.Fatal("hierarchy read changed old layout", err)
 	}
-	saved := indexPresentationRequest(a, "POST", `{"expected_revision":9,"nodes":[{"id":"category-a","kind":"category","name":"Category A"},{"id":"track-a","kind":"track","name":"Parent track","parent":"category-a","index":"old/not-installed-index"},{"id":"track-b","kind":"track","name":"Child track","parent":"track-a","index":"custom-draft"}]}`)
+	saved := indexPresentationRequest(a, "POST", `{"expected_revision":9,"nodes":[{"id":"category-a","kind":"category","name":"Category A"},{"id":"track-a","kind":"track","name":"Parent track","parent":"category-a","index":"blocks"},{"id":"track-b","kind":"track","name":"Child track","parent":"track-a","index":"headers"}]}`)
 	var view indexPresentationView
 	if saved.Code != 200 || json.Unmarshal(saved.Body.Bytes(), &view) != nil || view.Revision != 10 || len(view.Nodes) != 3 || view.Nodes[2].Parent != "track-a" {
 		t.Fatalf("save: %d %s", saved.Code, saved.Body.String())
@@ -64,7 +64,7 @@ func TestIndexPresentationPreservesLayoutAndDoesNotStartWork(t *testing.T) {
 	}
 	restart := &app{dataDir: root}
 	reloaded := indexPresentationRequest(restart, "GET", "")
-	if reloaded.Code != 200 || json.Unmarshal(reloaded.Body.Bytes(), &view) != nil || view.Revision != 10 || view.Nodes[1].Index != "old/not-installed-index" {
+	if reloaded.Code != 200 || json.Unmarshal(reloaded.Body.Bytes(), &view) != nil || view.Revision != 10 || view.Nodes[1].Index != "blocks" {
 		t.Fatalf("reload: %d %s", reloaded.Code, reloaded.Body.String())
 	}
 	projected := indexInterfaceCall(http.HandlerFunc(restart.handleIndexLayout), "GET", "/api/v1/index/layout", "")
@@ -130,6 +130,28 @@ func TestIndexPresentationRejectsInvalidTrees(t *testing.T) {
 		t.Fatal("invalid write changed layout")
 	}
 }
+func TestIndexPresentationKeepsExistingUnavailableTrackOnly(t *testing.T) {
+	a := &app{dataDir: t.TempDir()}
+	old := indexLayoutDocument{Schema: 3, Revision: 1, Order: map[string][]string{"root": {"group:blocks"}}, Hierarchy: []indexPresentationNode{{ID: "track-a", Kind: "track", Name: "Original", Index: "old/not-installed-index"}}}
+	old.Checksum = indexLayoutDigest(old)
+	if err := atomicWriteJSON(indexLayoutPath(a.dataDir), old); err != nil {
+		t.Fatal(err)
+	}
+	saved := indexPresentationRequest(a, "POST", `{"expected_revision":1,"nodes":[{"id":"track-a","kind":"track","name":"Renamed","index":"old/not-installed-index"}]}`)
+	if saved.Code != 200 {
+		t.Fatal(saved.Code, saved.Body.String())
+	}
+	added := indexPresentationRequest(a, "POST", `{"expected_revision":2,"nodes":[{"id":"track-b","kind":"track","name":"New","index":"old/not-installed-index"}]}`)
+	if added.Code != 400 || !strings.Contains(added.Body.String(), "unknown or unavailable") {
+		t.Fatal(added.Code, added.Body.String())
+	}
+	read := indexPresentationRequest(&app{dataDir: a.dataDir}, "GET", "")
+	var view indexPresentationView
+	if read.Code != 200 || json.Unmarshal(read.Body.Bytes(), &view) != nil || view.Revision != 2 || len(view.Nodes) != 1 || view.Nodes[0].ID != "track-a" || view.Nodes[0].Name != "Renamed" || view.Nodes[0].Index != "old/not-installed-index" {
+		t.Fatal(read.Code, read.Body.String())
+	}
+}
+
 func TestIndexPresentationConcurrentWritesConflict(t *testing.T) {
 	a := &app{dataDir: t.TempDir()}
 	var wg sync.WaitGroup
@@ -166,7 +188,7 @@ func TestIndexPresentationOversizedStoredDocumentDoesNotReplaceLayout(t *testing
 	}
 	nodes := make([]indexPresentationNode, 0, indexPresentationMaxNodes)
 	for i := 0; i < indexPresentationMaxNodes; i++ {
-		nodes = append(nodes, indexPresentationNode{ID: fmt.Sprintf("track-%03d", i), Kind: "track", Name: strings.Repeat("n", 115), Index: "future-index"})
+		nodes = append(nodes, indexPresentationNode{ID: fmt.Sprintf("track-%03d", i), Kind: "track", Name: strings.Repeat("n", 115), Index: blockHeightIndex})
 	}
 	body, err := json.Marshal(map[string]any{"expected_revision": 1, "nodes": nodes})
 	if err != nil || len(body) >= 64<<10 {

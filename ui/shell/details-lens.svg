@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 186" fill="none" stroke="#ba8b54" stroke-linecap="round" stroke-linejoin="round">
+ <defs>
+  <radialGradient id="glass"><stop stop-color="#438988" stop-opacity=".27"/><stop offset="1" stop-color="#438988" stop-opacity=".03"/></radialGradient>
+  <path id="spark" fill="#ebbc77" stroke="none" d="M0-9Q1-1 7 0Q1 1 0 9Q-1 1-7 0Q-1-1 0-9"/>
+  <pattern id="ruling" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(30)"><path d="M0 0V5" stroke-width=".9"/></pattern>
+ </defs>
+ <g stroke-width=".8" opacity=".62">
+  <path d="M16 93H404M210 4V182M46 62H374M46 124H374" stroke-dasharray="1 6"/>
+  <circle cx="210" cy="93" r="88" stroke-dasharray="1 5.91" stroke-width="2"/>
+  <circle cx="210" cy="93" r="78"/>
+  <path d="M210 2v15m0 152v15M118 93h16m152 0h16"/>
+  <ellipse cx="210" cy="93" rx="165" ry="42" transform="rotate(-12 210 93)"/>
+  <path d="M30 67l45 17 27-39 33 13m169 73 29-19 21 16 38-29"/>
+  <circle cx="75" cy="84" r="4"/><circle cx="354" cy="128" r="4"/>
+ </g>
+ <use href="#spark" x="102" y="45"/><use href="#spark" x="333" y="112"/><use href="#spark" x="317" y="48"/>
+ <circle cx="210" cy="93" r="65" fill="url(#glass)" stroke-width="1.4"/>
+ <g stroke="#83bbb0" stroke-width="1.2">
+  <path d="M169 108l41 22 41-22v11l-41 22-41-22z" fill="url(#ruling)"/>
+  <path d="M169 91l41 22 41-22v10l-41 22-41-22z"/>
+  <path d="M169 63v54m82-54v54m-41-27v51" stroke-dasharray="1 4"/>
+ </g>
+ <g stroke="#dfad69" stroke-width="1.6">
+  <path d="M169 63l41-22 41 22-41 22z" fill="#c39454" fill-opacity=".13"/>
+  <path d="M169 63v19l41 22 41-22V63m-41 22v19M183 56l41 22m-28-30 41 22m-54 0 41-22m-28 30 41-22"/>
+ </g>
+ <path d="M258 141l20 20m-16-25 21 20-5 5-21-20Z" fill="url(#ruling)"/>
+</svg>

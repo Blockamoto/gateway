@@ -1,0 +1,115 @@
+'use strict';
+// Keep the visual workbench on the same node worker and revisioned registry as Recipes.
+window.GatewayAlchemyBridge=(()=>{
+  function decode(text,status){
+    try{
+      return JSON.parse(text,(key,value,context)=>
+        typeof value==='number'&&Number.isInteger(value)&&!Number.isSafeInteger(value)&&context?.source?context.source:value);
+    }catch{
+      throw Error('Gateway returned an unreadable recipe response ('+status+').');
+    }
+  }
+
+  async function streamedResult(response,onProgress){
+    const reader=response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let pending='';
+    try{
+      while(true){
+        const {value,done}=await reader.read();
+        pending+=done?'\n':value;
+        let end;
+        while((end=pending.indexOf('\n'))!==-1){
+          const line=pending.slice(0,end);
+          pending=pending.slice(end+1);
+          if(!line.trim())continue;
+          const frame=decode(line,response.status);
+          if(frame.error)throw Error(frame.error);
+          if(frame.result)return frame.result;
+          if(frame.progress)onProgress(frame.progress);
+        }
+        if(done)throw Error('The test ended before Gateway returned the results.');
+      }
+    }finally{reader.cancel().catch(()=>{})}
+  }
+
+  async function request(path,body,onProgress){
+    const options=body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)};
+    if(onProgress&&typeof TextDecoderStream!=='undefined')options.headers.Accept='application/x-ndjson';
+    const response=await fetch(path,{...options,cache:'no-store'});
+    const streaming=onProgress&&response.headers?.get('content-type')?.startsWith('application/x-ndjson');
+    const result=streaming?await streamedResult(response,onProgress):decode(await response.text(),response.status);
+    if(!response.ok||result?.error)throw Error(result?.error||'Recipe request failed ('+response.status+').');
+    return result;
+  }
+
+  async function preview({recipe,from,to=from,onProgress}){
+    if(!Number.isSafeInteger(from)||from<0||!Number.isSafeInteger(to)||to<from)
+      throw Error('Choose a valid block range.');
+    const source=from===to?{mode:'single',height:from}:{mode:'range',start:from,end:to};
+    // The node acquires and verifies missing bodies under the user's existing network policy.
+    return request('/api/run',{recipe,source},onProgress);
+  }
+
+  async function page({run_id,offset}){
+    if(!run_id||!Number.isSafeInteger(offset)||offset<0)throw Error('Choose a valid result page.');
+    return request('/api/result/'+encodeURIComponent(run_id)+'?offset='+offset);
+  }
+
+  function mount({explorer,timeline,api,navigate}){
+    const root=document.createElement('section');
+    root.id='workspace-alchemy-panel';
+    root.dataset.pane='alchemy';
+    const tab=explorer.addToolPane('alchemy','Alchemy',root,{onSelect:()=>navigate('alchemy.gateway')});
+    tab.title='Alchemy';
+    const listeners=new Set();
+    let app,latest,visible=false;
+    function update(status){
+      latest=status;
+      if(!visible||!listeners.size)return;
+      const run=status?.run?.run;
+      const recipeIDs=new Set((run?.request?.consumers||[]).filter(c=>c.recipe&&c.armed).map(c=>c.index));
+      for(const item of run?.consumers||[]){
+        if(!recipeIDs.has(item.index))continue;
+        const activity={
+          id:item.index,revision:item.recipe_revision||item.recipe_binding?.recipe_revision,
+          runId:run.id,runState:run.state,state:item.state||run.state,
+          from:item.from,to:item.to,height:item.height,block_hash:item.block_hash,
+          addedBlocks:item.added_blocks,reusedBlocks:item.reused_blocks,
+          reason:item.reason||run.reason
+        };
+        // A rendering error in this experimental tab must never turn a healthy status poll into an outage.
+        for(const listener of listeners){
+          try{listener(activity);}catch(error){console.error('Alchemy track activity',error);}
+        }
+      }
+    }
+
+    async function save({id,title,recipe,revision}){
+      if(id&&!revision)throw Error('Load the saved recipe before updating it.');
+      const body={id:id||'recipe-'+crypto.randomUUID(),title:title.trim(),recipe};
+      if(id)body.previous_revision=revision;
+      const {entry}=await api('recipe-tracks',body);
+      await timeline.refreshRecipes();
+      return entry;
+    }
+    const bridge={
+      root,preview,page,save,
+      list:async()=> (await api('recipe-tracks')).recipes,
+      load:async id=> (await api('recipe-tracks?id='+encodeURIComponent(id))).entry,
+      addTrack:entry=>timeline.addSavedRecipe(entry.id,entry.revision),
+      openResults:(id,height)=>document.dispatchEvent(new CustomEvent('gateway:inspect-recipe-output',{detail:{id,height}})),
+      onActivity:listener=>{listeners.add(listener);return ()=>listeners.delete(listener);},
+      getHeight:()=>timeline.getPlayhead()??0
+    };
+    window.addEventListener('gateway:workspace-tab',event=>{
+      const next=event.detail.active==='alchemy';
+      if(visible===next)return;
+      visible=next;
+      if(visible&&!app)app=window.GatewayAlchemy.mount(bridge)||{};
+      app?.setVisible?.(visible);
+      if(visible)update(latest);
+    });
+    return {update,open:detail=>app?.open?.(detail)};
+  }
+  return {mount};
+})();

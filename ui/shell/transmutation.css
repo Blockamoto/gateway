@@ -1,0 +1,13 @@
+/* This layer is painted over the Table pane only. Input always reaches the sheet. */
+.gateway-transmutation {
+  position: fixed;
+  z-index: 20;
+  display: block;
+  pointer-events: none;
+  user-select: none;
+  background: var(--bg);
+}
+.gateway-transmutation[data-drawing] { background: transparent; }
+@media (prefers-reduced-motion: reduce), print {
+  .gateway-transmutation { display: none; }
+}

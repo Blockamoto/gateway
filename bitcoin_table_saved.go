@@ -22,7 +22,7 @@ func (a *app) handleTableSaved(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	for k, v := range q {
 		switch k {
-		case "height", "block_hash", "offset", "limit", "tx_index", "input_index", "output_index", "item_index":
+		case "recipe", "collection", "height", "block_hash", "offset", "limit", "tx_index", "input_index", "output_index", "item_index":
 		default:
 			jsonError(w, 400, fmt.Errorf("unknown field %s", k))
 			return
@@ -53,6 +53,11 @@ func (a *app) handleTableSaved(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, 400, fmt.Errorf("invalid height, page or nested position"))
 		return
 	}
+	recipe, collection := q.Get("recipe"), q.Get("collection")
+	if (recipe != "" && !validBTrackID(recipe)) || (collection != "" && (recipe == "" || len(collection) > 256)) {
+		jsonError(w, 400, fmt.Errorf("invalid saved collection"))
+		return
+	}
 	ctx := r.Context()
 	hash, err := a.bTrackHeader(h)
 	if err != nil {
@@ -72,6 +77,9 @@ func (a *app) handleTableSaved(w http.ResponseWriter, r *http.Request) {
 	rows := []map[string]any{}
 	var total int64
 	for _, e := range tracks {
+		if recipe != "" && e.ID != recipe {
+			continue
+		}
 		c := map[string]any{"index": e.ID, "revision": e.Revision, "title": e.Title, "state": "not_run"}
 		coverage = append(coverage, c)
 		s, err := openBTrackStore(a.dataDir, e.ID, e.Revision)
@@ -97,6 +105,20 @@ func (a *app) handleTableSaved(w http.ResponseWriter, r *http.Request) {
 			c["state"] = "checked_empty"
 		}
 		for _, row := range result.Rows {
+			if collection != "" {
+				if result.Schema["value"] == "scalar" && result.Schema["bottle"] == "text" {
+					var name string
+					if json.Unmarshal(row.Fields["bottle"], &name) != nil || name != collection {
+						continue
+					}
+				} else {
+					value, ok := row.Fields[collection]
+					if !ok {
+						continue
+					}
+					row.Fields = map[string]json.RawMessage{collection: value}
+				}
+			}
 			if !tablePositionMatches(row.Tx, tx) || !tablePositionMatches(row.Input, input) || !tablePositionMatches(row.Output, output) || !tablePositionMatches(row.Item, item) {
 				continue
 			}
@@ -106,13 +128,16 @@ func (a *app) handleTableSaved(w http.ResponseWriter, r *http.Request) {
 			}
 			// JavaScript can display larger integer counters losslessly as text.
 			for k, f := range row.Fields {
-				if result.Schema[k] == "uint" && len(f) >= 16 {
+				if (result.Schema[k] == "uint" || result.Schema[k] == "scalar") && len(f) >= 16 && len(f) <= 20 {
 					if n, err := strconv.ParseUint(string(f), 10, 64); err == nil && n >= 1<<53 {
 						row.Fields[k] = json.RawMessage(strconv.Quote(string(f)))
 					}
 				}
 			}
 			record := map[string]any{"index": e.ID, "revision": e.Revision, "title": e.Title, "fields": row.Fields}
+			if token := row.Fields["token_index"]; len(token) > 0 {
+				record["token_index"] = token
+			}
 			if row.Tx != nil {
 				at := sort.Search(len(result.Transactions), func(i int) bool { return result.Transactions[i].Index >= *row.Tx })
 				if at >= len(result.Transactions) || result.Transactions[at].Index != *row.Tx {

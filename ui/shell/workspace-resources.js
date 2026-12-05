@@ -5,9 +5,34 @@ window.GatewayWorkspaceResources=(()=>{
     const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
     function stop(record){record.generation++;record.view?.teardown?.();record.view=null;record.homeAddress=null;for(const controller of record.controllers)controller.abort();record.controllers.clear();}
     for(const name of ['overview']){const panel=el('section',undefined,'workspace-resource-panel');panel.id='workspace-resource-'+name;explorer.addPane(name,'Resource',panel);const record={name,panel,view:null,generation:0,controllers:new Set()};records.set(name,record);explorer.registerView(name,{deactivate:()=>stop(record)});}
-    const indexesPanel=el('section',undefined,'workspace-indexes-panel');indexesPanel.id='workspace-indexes-panel';const indexesTab=explorer.addToolPane('indexes','Indexes',indexesPanel,{onSelect:()=>onNavigate('indexes.gateway')});indexesTab.parentElement.prepend(indexesTab);records.set('indexes',{name:'indexes',panel:indexesPanel,view:null,generation:0,controllers:new Set()});
+    const indexesPanel=el('section',undefined,'workspace-indexes-panel');indexesPanel.id='workspace-indexes-panel';explorer.addToolPane('indexes','Overview',indexesPanel,{onSelect:()=>onNavigate('indexes.gateway')});records.set('indexes',{name:'indexes',panel:indexesPanel,view:null,generation:0,controllers:new Set()});
     const services=new Map();
     for(const [name,label]of [['peers','Peers'],['settings','Settings']]){const panel=el('section',undefined,'workspace-service-panel');panel.id='workspace-'+name+'-panel';const record={name,panel,frame:null,revision:0,visible:false,section:null};services.set(name,record);explorer.addToolPane(name,label,panel,{onSelect:()=>onNavigate(name+'.gateway')});}
+    const sparseBar=el('div',undefined,'workspace-sparse-setting');
+    const sparse=el('input'),sparseLabel=el('label','Keep blocks I visit'),sparseNote=el('span');
+    sparse.type='checkbox';sparse.id='workspace-sparse-indexing';
+    sparseNote.id='workspace-sparse-note';sparseNote.setAttribute('role','status');
+    sparse.setAttribute('aria-describedby',sparseNote.id);
+    sparseLabel.prepend(sparse);sparseBar.append(sparseLabel,sparseNote);
+    services.get('settings').panel.append(sparseBar);
+    let savingSparse=false,sparseError='';
+    function showSparse(){
+      const policy=timeline.sparseState?.();
+      sparse.disabled=savingSparse||!policy||policy.disabled;
+      if(!savingSparse)sparse.checked=!!policy?.enabled;
+      const note=savingSparse?'Saving...':sparseError||policy?.error||
+        'Save blocks opened in Table or the timeline for offline use. Turning this off keeps previously saved blocks.';
+      if(sparseNote.textContent!==note)sparseNote.textContent=note;
+    }
+    showSparse();
+    doc.addEventListener('gateway:raw-policy',showSparse);
+    sparse.onchange=async()=>{
+      const enabled=sparse.checked;
+      savingSparse=true;sparseError='';showSparse();
+      try{await timeline.setSparse(enabled);await refresh();}
+      catch(error){sparseError=error.message;}
+      finally{savingSparse=false;showSparse();}
+    };
     function serviceState(record,visible){record.visible=visible;record.revision++;if(record.frame)record.frame.contentWindow.postMessage({type:'gateway:workspace-service-state',visible,revision:record.revision,section:record.section},doc.defaultView.location.origin);}
     doc.defaultView.addEventListener('gateway:workspace-tab',event=>{for(const record of services.values())if(record.visible&&event.detail.active!==record.name)serviceState(record,false);});
     function openService(name,options={}){serial++;explorer.cancelResource?.();const record=services.get(name);if(!record)return;record.section=options.section||null;explorer.setTab(name,false);serviceState(record,true);if(!record.frame){const frame=el('iframe',undefined,'workspace-service-frame');frame.title=(name==='peers'?'Peers':'Settings')+' workspace';const params=new URLSearchParams({resolve:name+'.gateway','workspace-panel':name,panelRevision:String(record.revision)});if(record.section)params.set('panelSection',record.section);frame.src='/?'+params;frame.addEventListener('load',()=>serviceState(record,explorer.state().active===name));record.frame=frame;record.panel.append(frame);}onResolved(name+'.gateway',{state:'workspace'});}
@@ -121,12 +146,23 @@ window.GatewayWorkspaceResources=(()=>{
         if(box.children[position]!==entry.article)box.insertBefore(entry.article,box.children[position]||null);
       }
     }
-    function overview(address){serial++;const home=['.gateway','home.gateway','gateway.gateway','indexes.gateway'].includes(address),record=records.get(home?'indexes':'overview');if(home){explorer.cancelResource?.();explorer.setTab('indexes',false);}else explorer.showResource('overview');stop(record);record.homeAddress=home?address:null;record.panel.replaceChildren(el('h1',home?'Indexes':'Gateway workspace'),el('p',home?'Coverage measures saved blocks against a stated local-chain scope. Run progress measures committed blocks in one processing window. Unknown or incomplete evidence has no percentage. Inspect an index for its requirements and controls.':'Use the main address bar to explore resources. Select a track to inspect its saved coverage and controls.','small muted'));
+    function overview(address){serial++;const home=['.gateway','home.gateway','gateway.gateway','indexes.gateway'].includes(address),record=records.get(home?'indexes':'overview');if(home){explorer.cancelResource?.();explorer.setTab('indexes',false);}else explorer.showResource('overview');stop(record);record.homeAddress=home?address:null;if(address==='bitcoin.gateway'){
+        const welcome=el('section',undefined,'details-welcome');
+        const actions=el('div',undefined,'details-start-actions');
+        const genesis=el('button','Open block 0','primary');genesis.type='button';genesis.id='details-genesis';
+        genesis.onclick=()=>onNavigate('0.bitcoin');
+        const browse=el('button','Browse Table');browse.type='button';
+        browse.onclick=()=>doc.getElementById('timeline-index-tab')?.click();
+        actions.append(genesis,browse);
+        welcome.append(el('div',undefined,'details-illustration'),el('h1','Details'),
+          el('p','Choose a block on the timeline or enter a height in the address bar to inspect its transactions, inputs and outputs.'),actions);
+        record.panel.replaceChildren(welcome);
+      }else record.panel.replaceChildren(el('h1',home?'Overview':'Details'),el('p',home?'Coverage measures saved blocks against a stated local-chain scope. Run progress measures committed blocks in one processing window. Unknown or incomplete evidence has no percentage. Inspect an index for its requirements and controls.':'Use the main address bar to explore resources. Select a track to inspect its saved coverage and controls.','small muted'));
       if(address==='activity.gateway'){record.panel.append(el('h2','Saved work'));for(const job of (status()?.jobs||[]).slice(0,50))record.panel.append(el('p',friendly(job.index)+' · '+(job.state||'unknown')+' · committed '+(job.height??'unknown'),'small'));}
       else if(['storage.gateway','sync.gateway'].includes(address)){record.panel.append(el('h2','Saved coverage'));for(const instance of status()?.instances||[])record.panel.append(el('p',friendly(instance.definition)+' · '+(instance.coverage||[]).map(r=>r.from+'–'+r.to).join(', '),'small'));record.panel.append(el('p','Select a track for its saved state, storage inspection and advanced settings. Global provider and cache configuration remains in Settings.','small muted'));}
       if(home){renderIndexes(record);renderFeatures(record);}onResolved(address,{state:'landing'});
     }
-        return {overview,openService,health(ok,{render=true}={}){indexHealthy=ok===true;if(render){const record=records.get('indexes');if(record?.homeAddress)renderIndexes(record);}},updateStatus(){const record=records.get('indexes');if(record?.homeAddress){renderIndexes(record);renderFeatures(record);}},showIndexDelete,deleteSelection,suspend(){serial++;for(const record of records.values())stop(record);for(const record of services.values())serviceState(record,false);},teardown(){for(const record of records.values()){stop(record);record.panel.remove();}for(const record of services.values())record.panel.remove();}};
+        return {overview,openService,health(ok,{render=true}={}){indexHealthy=ok===true;if(render){const record=records.get('indexes');if(record?.homeAddress)renderIndexes(record);}},updateStatus(){const record=records.get('indexes');if(record?.homeAddress){renderIndexes(record);renderFeatures(record);}},showIndexDelete,deleteSelection,suspend(){serial++;for(const record of records.values())stop(record);for(const record of services.values())serviceState(record,false);},teardown(){doc.removeEventListener('gateway:raw-policy',showSparse);for(const record of records.values()){stop(record);record.panel.remove();}for(const record of services.values())record.panel.remove();}};
   }
   return {mount};
 })();

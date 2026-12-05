@@ -31,10 +31,10 @@
 .presentation-row[data-selected=true] .presentation-heading{background:color-mix(in srgb,var(--accent) 5%,var(--panel));box-shadow:inset 3px 0 var(--accent)}
 .presentation-lane{cursor:pointer;font-weight:400}
 .presentation-select:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-.timeline-add-track-row{display:flex;align-items:center;justify-content:center;gap:10px;min-height:64px}
+.timeline-add-track-row{display:flex;align-items:center;justify-content:center;gap:10px;height:var(--timeline-track-height,24px);min-height:24px;box-sizing:border-box}
 .timeline-add-track-row:before{display:none}
-.timeline-add-track-row .timeline-add-circle{position:absolute;left:50%;transform:translateX(-50%);margin:0}
-.timeline-add-label{position:absolute;left:calc(50% + 22px);padding:0;max-width:calc(50% - 30px);line-height:1.4}
+.timeline-add-track-row .timeline-add-circle{position:absolute;left:50%;transform:translateX(-50%);margin:0;width:22px;height:22px;min-height:22px;font-size:18px}
+.timeline-add-label{position:absolute;left:calc(50% + 22px);padding:0;max-width:calc(50% - 30px);line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .presentation-actions[hidden]{display:none}
 
 .timeline-add-dialog{width:min(510px,calc(100vw - 38px));box-sizing:border-box;border:1px solid var(--line);border-radius:12px;padding:20px;background:var(--panel);color:var(--text)}
@@ -42,3 +42,24 @@
 .timeline-add-dialog h2{margin-top:0}.timeline-add-dialog .presentation-editor>summary{display:none}
 
 .presentation-lane canvas{flex:1;min-width:0}.presentation-lane .text-button{flex:none;margin-left:8px;font-size:11px;white-space:nowrap}
+
+/* Every collection uses its parent recipe's horizontal block axis. */
+.presentation-heading .presentation-browse{display:grid;place-items:center;flex:0 0 22px;height:22px;color:var(--muted)}
+.presentation-heading .presentation-browse:hover,.presentation-collection-select:hover{color:var(--accent)}
+.presentation-collection .presentation-collection-select{
+  display:flex;align-items:center;gap:5px;width:100%;min-width:0;height:100%;text-align:left;
+  padding:0 8px 0 calc(46px + var(--presentation-indent,0px));font:inherit;border-radius:0
+}
+.presentation-heading:has(.presentation-toggle) .presentation-collection-select:before{display:none}
+.presentation-collection-select:before{content:"";position:absolute;left:calc(21px + var(--presentation-indent,0px));top:0;height:50%;width:9px;border-left:1px solid var(--line);border-bottom:1px solid var(--line)}
+.presentation-collection-select>svg{flex:none;color:var(--accent)}
+.presentation-collection-select>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.presentation-collection-select>small{margin-left:auto;color:var(--muted);font:inherit}
+.presentation-collection:focus-within,.presentation-collection:hover{background:color-mix(in srgb,var(--accent) 7%,var(--panel))}
+.presentation-collection-select:focus-visible,.presentation-browse:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.presentation-collection .presentation-lane canvas{height:5px;opacity:.86}
+@media(max-width:600px){.presentation-lane{margin:0 8px}}
+
+.presentation-lane:has(.recipe-run-position:not([hidden])){flex-direction:column;justify-content:center;gap:2px;align-items:stretch}
+.presentation-lane .recipe-run-position{font:500 11px/14px system-ui;font-variant-numeric:tabular-nums;text-align:left;color:var(--text);pointer-events:none}
+.presentation-lane .recipe-run-position:not([hidden])+canvas{height:6px;flex:none;background:color-mix(in srgb,var(--muted) 14%,transparent)}

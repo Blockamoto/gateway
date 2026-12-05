@@ -11,6 +11,7 @@ for (const file of ['index-cards.js','index-timeline.js']) {
   vm.runInNewContext(fs.readFileSync(path.join(root,'ui/shell',file),'utf8'),sandbox,{filename:file});
 }
 const {normalizeRanges,subtractRanges,coveragePartitionRows,previewBoundary,toggleBlock,selectBlock,selectionMarkers,nearestMarker,clampView,coverageBins,trackModel,indexBounds,established,rulerMarks,rulerNotch} = sandbox.window.GatewayIndexTimeline;
+const {combineCoverage}=sandbox.window.GatewayIndexTimeline;
 const plain = value => JSON.parse(JSON.stringify(value));
 const valid = range => range && Number.isSafeInteger(range.from) && Number.isSafeInteger(range.to) && range.from >= 0 && range.to >= range.from;
 function asSet(ranges) {
@@ -143,3 +144,16 @@ assert.equal(indexBounds({...startDef,id:'txio-values',owner:'range-index'},{ins
 console.log('Contextual index bounds PASS: saved origins, sparse local coverage, provider exclusion, declared fallback, genesis and exact owner.');
 
 for(const state of [{queryable:false,verification:'selected_chain'},{queryable:true,verification:'unavailable'},{queryable:true,verification:'stale_reorg'},{queryable:true,verification:'anchor_unavailable'}])for(const projected of [false,true])assert.deepEqual(plain(indexBounds(startDef,{instances:[{definition:'range-index',coverage:[{from:900000,to:900100}],checkpoint:{from:900000,height:900100},...state}],...(projected?{timeline:{tracks:[{id:'range-index',coverage:[{from:900000,to:900100}]}]}}:{})})),{from:10,to:null,source:'definition start',ranges:[]},'Unavailable instance coverage cannot establish local boundaries');
+
+const a={id:'a',coverage:[{from:0,to:7},{from:2,to:7},{from:10,to:11}],complete:true};
+const b={id:'b',coverage:[{from:1,to:4},{from:8,to:10}],complete:true};
+assert.deepEqual(plain(combineCoverage([a,b,a])),{
+  ids:['a','b'],full:[{from:1,to:4},{from:10,to:10}],
+  partial:[{from:0,to:0},{from:5,to:9},{from:11,to:11}],complete:true
+},'Duplicate timeline placements and overlapping ranges must not inflate coverage');
+assert.deepEqual(plain(combineCoverage([])),{ids:[],full:[],partial:[],complete:true});
+const pendingMap=combineCoverage([a,{id:'unmapped',coverage:[],complete:false}]);
+assert.equal(pendingMap.complete,false);
+assert.equal(pendingMap.full.length,0);
+assert.deepEqual(plain(pendingMap.partial),[{from:0,to:7},{from:10,to:11}]);
+console.log('Combined checks passed for genesis, gaps, duplicate placements and unmapped recipes.');

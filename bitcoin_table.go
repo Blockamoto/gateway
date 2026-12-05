@@ -3,32 +3,90 @@ package main
 import (
 	"context"
 	"encoding/binary"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
 )
 
-// One immutable, verified block can be unfolded and used for field selection
-// without downloading it again or publishing it to the Raw Blocks track.
+// Keep a small, most-recently-used set of decoded blocks for parallel nested
+// tables. This is independent of publication to the Raw Blocks track.
+const tableBlockCacheSize = 4
+
 type tableBlockCache struct {
-	mu   sync.Mutex
-	body workbenchSourceBlock
+	mu     sync.Mutex
+	bodies [tableBlockCacheSize]workbenchSourceBlock
+}
+
+func (c *tableBlockCache) lookup(target blockTarget) workbenchSourceBlock {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i := range c.bodies {
+		b := &c.bodies[i].view
+		if b.Hash == target.HashDisplay && b.Height == target.Height {
+			return c.bodies[i]
+		}
+	}
+	return workbenchSourceBlock{}
+}
+
+func (c *tableBlockCache) remember(body workbenchSourceBlock) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	last := len(c.bodies) - 1
+	for i := range c.bodies {
+		if c.bodies[i].view.Hash == body.view.Hash {
+			last = i
+			break
+		}
+	}
+	copy(c.bodies[1:last+1], c.bodies[:last])
+	c.bodies[0] = body
+}
+
+func (c *tableBlockCache) temporaryBase(target blockTarget) (blockView, bool) {
+	body := c.lookup(target)
+	v := body.view
+	if target.Height < 0 || body.storage != "" || v.verifiedRawProof == nil {
+		return blockView{}, false
+	}
+	raw, _, err := exactVerifiedBlockPayload(v)
+	if err != nil {
+		return blockView{}, false
+	}
+	base, err := parseBlockAtTarget(target, raw, v.SourcePeer, false)
+	if err != nil {
+		return blockView{}, false
+	}
+	base.SourceNetwork = v.SourceNetwork
+	if base.SourceNetwork == "" && v.Verification.P2PChecksum {
+		// The Workbench records the Bitcoin peer directly on a temporary fetch.
+		base.SourceNetwork = "bitcoin"
+	}
+	base.Verification.P2PChecksum = v.Verification.P2PChecksum
+	return base, true
 }
 
 var errTableMissing = errors.New("block body has not been opened")
 
 func (a *app) tableOpenBlock(ctx context.Context, target blockTarget, fetch bool) (workbenchSourceBlock, error) {
 	cache := &a.tableBlockCache
-	cache.mu.Lock()
-	body := cache.body
-	cache.mu.Unlock()
-	if body.view.Hash != target.HashDisplay || body.view.Height != target.Height || body.view.Verification.HeaderChainMatch != (len(target.ExpectedHeader) == 80) {
+	body := cache.lookup(target)
+	if body.view.Hash == "" || body.view.Verification.HeaderChainMatch != (len(target.ExpectedHeader) == 80) ||
+		body.view.Verification.ConsensusValidated != target.ConsensusAuthority {
 		var err error
-		if fetch {
+		if body.view.Hash != "" {
+			// Header sync or Core availability can change while a block is expanded.
+			// Reverify the same bytes against the new authority without a download.
+			v := &body.view
+			checksum := v.Verification.P2PChecksum
+			body.view, err = parseBlockAtTarget(target, v.verifiedRaw, v.SourcePeer, v.FromCache)
+			body.view.Verification.P2PChecksum = checksum
+			body.view.Verification.ConsensusValidated = target.ConsensusAuthority
+		} else if fetch {
 			body, err = a.acquireWorkbenchSourceBlock(ctx, target)
 		} else {
 			body = workbenchSourceBlock{}
@@ -55,9 +113,12 @@ func (a *app) tableOpenBlock(ctx context.Context, target blockTarget, fetch bool
 	if err := a.checkWorkbenchSelectedTarget(ctx, target); err != nil {
 		return workbenchSourceBlock{}, err
 	}
-	if fetch && body.storage == "" && timelineRawBlocksOn(a.dataDir) {
+	if fetch && body.storage != "gateway-raw-segment-v3" {
 		guarded := context.WithValue(ctx, indexRunPublicationKey{}, func() error { return a.checkWorkbenchSelectedTarget(ctx, target) })
 		retained, err := a.rawProducerReceiptContext(guarded, body.view)
+		if err == nil && !retained {
+			retained, err = a.retainVisitedBlock(guarded, body.view)
+		}
 		if err != nil {
 			return workbenchSourceBlock{}, err
 		}
@@ -65,9 +126,7 @@ func (a *app) tableOpenBlock(ctx context.Context, target blockTarget, fetch bool
 			body.storage = "gateway-raw-segment-v3"
 		}
 	}
-	cache.mu.Lock()
-	cache.body = body
-	cache.mu.Unlock()
+	cache.remember(body)
 	return body, nil
 }
 
@@ -79,7 +138,10 @@ type tableBlockQuery struct {
 }
 
 func parseTableBlockQuery(r *http.Request) (tableBlockQuery, error) {
-	values := r.URL.Query()
+	values, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return tableBlockQuery{}, err
+	}
 	q := tableBlockQuery{view: values.Get("view"), hash: values.Get("block_hash"), tx: -1, input: -1, output: -1, item: -1, limit: 32}
 	if !values.Has("height") || q.hash != "" && !validHash(q.hash) {
 		return q, fmt.Errorf("provide a block height and optionally an exact block hash")
@@ -89,8 +151,12 @@ func parseTableBlockQuery(r *http.Request) (tableBlockQuery, error) {
 		if len(v) != 1 {
 			return q, fmt.Errorf("one %s required", name)
 		}
+		if isTableFilter(name) {
+			selectRows = true
+			continue
+		}
 		switch name {
-		case "from", "to", "sort", "order", "field", "q", "min", "max":
+		case "from", "to", "sort", "order":
 			selectRows = true
 			continue
 		case "view", "block_hash":
@@ -306,36 +372,22 @@ func (q tableBlockQuery) bytesView(ctx context.Context, b *blockView, t *transac
 	}
 	reply["script_offset"], reply["script_length"] = start, size
 	script := b.verifiedRaw[start : start+size]
-	rows := []map[string]any{}
-	count := 0
-	for pos := 0; pos < len(script); count++ {
-		if count%4096 == 0 && ctx.Err() != nil {
+	sheet := tableSheet{script: script, scriptStart: start}
+	for pos := 0; pos < len(script); {
+		if len(sheet.tokenStarts)%4096 == 0 && ctx.Err() != nil {
 			return ctx.Err()
 		}
-		token := recipeStreamScriptHeader(script, pos)
-		end := token.end
-		if !token.valid {
-			end = len(script)
+		sheet.tokenStarts = append(sheet.tokenStarts, uint32(pos))
+		t := recipeStreamScriptHeader(script, pos)
+		if !t.valid {
+			break
 		}
-		if count >= q.offset && count-q.offset < q.limit {
-			row := map[string]any{"token_index": count, "offset": start + pos, "length": end - pos, "opcode": token.opcode, "is_push": token.push}
-			if !token.valid {
-				row["error"] = "incomplete data push"
-				row["data"] = hex.EncodeToString(script[pos:end])
-			} else if token.push {
-				row["data"] = hex.EncodeToString(script[token.dataStart:token.end])
-				row["data_offset"] = start + token.dataStart
-				row["data_length"] = token.dataSize
-			}
-			rows = append(rows, row)
-		}
-		pos = end
+		pos = t.end
 	}
-	reply["rows"], reply["total"] = rows, count
-	if q.offset+len(rows) < count {
-		reply["next_offset"] = q.offset + len(rows)
+	if q.sort == "token_index" && !q.desc {
+		q.sort = ""
 	}
-	return nil
+	return q.page(ctx, reply, len(sheet.tokenStarts), &sheet)
 }
 
 // Same shape-only annotation used by the Workbench. Confirming the spend

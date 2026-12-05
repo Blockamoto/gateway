@@ -23,7 +23,7 @@ import (
 // Its private Python child implements the byte language and never binds a socket.
 // Only legacy anchor receipts are bundled. Every indexed height comes from the node.
 //
-//go:embed experiment-b/node_worker.py experiment-b/recipe_api.py experiment-b/engine.py experiment-b/sources.py experiment-b/bitcoin.py experiment-b/script_flow.py experiment-b/cbor_reader.py experiment-b/tutorials/*.json experiment-b/fixtures/selected-headers.json experiment-b/fixtures/validated-header-receipt.json
+//go:embed experiment-b/node_worker.py experiment-b/recipe_api.py experiment-b/engine.py experiment-b/alchemy.py experiment-b/alchemy_operations.py experiment-b/alchemy_protocols.py experiment-b/alchemy_brc20.py experiment-b/alchemy_ord.py experiment-b/alchemy_positions.py experiment-b/alchemy_colour.py experiment-b/alchemy_allocation.py experiment-b/alchemy_fields.py experiment-b/alchemy_structure.py experiment-b/alchemy_ledger.py experiment-b/alchemy_address.py experiment-b/alchemy_parse.py experiment-b/sources.py experiment-b/bitcoin.py experiment-b/script_flow.py experiment-b/cbor_reader.py experiment-b/tutorials/*.json experiment-b/fixtures/selected-headers.json experiment-b/fixtures/validated-header-receipt.json
 var bRecipeRuntime embed.FS
 
 //go:embed experiment-b/ui/index.html experiment-b/ui/app.js experiment-b/ui/styles.css
@@ -32,6 +32,8 @@ var bEditorAssets embed.FS
 const bRecipeMaxRequest = 8_500_000 // One hex-encoded mainnet block plus the recipe and JSON framing.
 
 type bWorkerFrame struct {
+	Progress json.RawMessage `json:"progress,omitempty"`
+	Keys     []string        `json:"keys,omitempty"`
 	Ready    bool            `json:"ready"`
 	Source   string          `json:"source"`
 	Height   int64           `json:"height"`
@@ -133,6 +135,14 @@ func (w *bRecipeWorker) start() (err error) {
 }
 
 func (w *bRecipeWorker) call(ctx context.Context, method, path string, body json.RawMessage) (bWorkerFrame, error) {
+	return w.callWithTree(ctx, method, path, body, nil)
+}
+
+func (w *bRecipeWorker) callWithTree(ctx context.Context, method, path string, body json.RawMessage, tree *ordinalTree) (bWorkerFrame, error) {
+	return w.exchange(ctx, method, path, body, tree, nil)
+}
+
+func (w *bRecipeWorker) exchange(ctx context.Context, method, path string, body json.RawMessage, tree *ordinalTree, progress func(json.RawMessage)) (bWorkerFrame, error) {
 	var frame bWorkerFrame
 	ctx, cancel := context.WithCancel(ctx)
 	unlink := context.AfterFunc(w.lifetime, cancel)
@@ -151,11 +161,15 @@ func (w *bRecipeWorker) call(ctx context.Context, method, path string, body json
 			return frame, err
 		}
 	}
-	err := w.encoder.Encode(map[string]any{"method": method, "path": path, "body": body})
+	err := w.encoder.Encode(map[string]any{"method": method, "path": path, "body": body, "stream": progress != nil})
 	for err == nil {
 		frame = bWorkerFrame{}
 		if err = w.decoder.Decode(&frame); err != nil {
 			break
+		}
+		if progress != nil && len(frame.Progress) > 0 {
+			progress(frame.Progress)
+			continue
 		}
 		if frame.Source == "" {
 			if frame.Status < 200 || frame.Status >= 600 || len(frame.Body) == 0 {
@@ -164,7 +178,13 @@ func (w *bRecipeWorker) call(ctx context.Context, method, path string, body json
 			}
 			return frame, nil
 		}
-		value, sourceErr := w.app.bSourceRequest(ctx, frame.Source, frame.Height)
+		var value any
+		var sourceErr error
+		if frame.Source == "track_keys" {
+			value, sourceErr = readTrackKeys(tree, frame.Keys)
+		} else {
+			value, sourceErr = w.app.bSourceRequest(ctx, frame.Source, frame.Height)
+		}
 		if sourceErr != nil {
 			err = w.encoder.Encode(map[string]string{"error": sourceErr.Error()})
 		} else {
@@ -205,6 +225,27 @@ func (w *bRecipeWorker) serve(rw http.ResponseWriter, r *http.Request, method st
 			return
 		}
 	}
+	if r.URL.Path == "/api/run" && r.Header.Get("Accept") == "application/x-ndjson" {
+		rw.Header().Set("Content-Type", "application/x-ndjson")
+		enc := json.NewEncoder(rw)
+		controller := http.NewResponseController(rw)
+		// Drain the worker even if the browser closes so the next call begins on a frame boundary.
+		frame, err := w.exchange(r.Context(), method, r.URL.RequestURI(), body, nil, func(p json.RawMessage) {
+			if r.Context().Err() == nil {
+				enc.Encode(map[string]json.RawMessage{"progress": p})
+				controller.Flush()
+			}
+		})
+		switch {
+		case err != nil:
+			enc.Encode(map[string]string{"error": err.Error()})
+		case frame.Status >= 400:
+			enc.Encode(frame.Body)
+		default:
+			enc.Encode(map[string]json.RawMessage{"result": frame.Body})
+		}
+		return
+	}
 	frame, err := w.call(r.Context(), method, r.URL.RequestURI(), body)
 	if err != nil {
 		bRecipeError(rw, 503, err)
@@ -226,6 +267,7 @@ func (a *app) registerBRecipeRoutes(mux *http.ServeMux) func() {
 		lifetime: lifetime, gate: make(chan struct{}, 1),
 	}
 	a.bTrackEngine = worker
+	a.migrateBaseRecipe(lifetime)
 	for _, path := range []string{"/api/catalog", "/api/tutorials", "/api/result/", "/api/cell/", "/api/export/"} {
 		mux.Handle(path, bLocalInterface(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { worker.serve(w, r, http.MethodGet) })))
 	}
@@ -252,7 +294,8 @@ func serveBEditor(w http.ResponseWriter, r *http.Request) {
 	var typ string
 	switch file {
 	case "", "index.html":
-		file, typ = "index.html", "text/html"
+		http.Redirect(w, r, "/?resolve=alchemy.gateway", http.StatusTemporaryRedirect)
+		return
 	case "app.js":
 		typ = "text/javascript"
 	case "styles.css":

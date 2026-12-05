@@ -42,3 +42,23 @@ func Test064AppearanceSurvivesNewManagementOrigin(t *testing.T) {
 		t.Fatal(w.Code)
 	}
 }
+
+func TestFreshObservatoryPreservesExplicitLightChoice(t *testing.T) {
+	a := &app{dataDir: t.TempDir()}
+	if p, err := a.readAppearance(); err != nil || p.Theme != "" || p.Default != "observatory" {
+		t.Fatalf("fresh profile appearance = %+v, err = %v", p, err)
+	}
+	const origin = "http://127.0.0.1:50123"
+	r := httptest.NewRequest("POST", origin+"/api/v1/appearance", strings.NewReader(`{"theme":"light"}`))
+	r.RemoteAddr = "127.0.0.1:50234"
+	r.Header.Set("Origin", origin)
+	w := httptest.NewRecorder()
+	a.handleAppearance(w, r)
+	if w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	restarted := &app{dataDir: a.dataDir}
+	if p, err := restarted.readAppearance(); err != nil || p.Theme != "light" || p.Default != "observatory" {
+		t.Fatalf("saved appearance = %+v, err = %v", p, err)
+	}
+}

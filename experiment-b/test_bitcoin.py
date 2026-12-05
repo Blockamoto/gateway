@@ -7,11 +7,52 @@ from unittest.mock import patch
 import bitcoin
 import sources
 from engine import Engine
+from recipe_api import RecipeAPI
 
 HERE = Path(__file__).resolve().parent
 
 
 class WireTests(unittest.TestCase):
+    def test_block_fields_keep_whole_block_and_header_coordinates(self):
+        with tempfile.TemporaryDirectory() as temp:
+            api = RecipeAPI(temp)
+            source = {"mode":"range", "start":0, "end":1}
+            recipe = "blocks\nblock_fields"
+            _, plan, _ = api.handle("POST", "/api/validate", {"recipe":recipe, "source":source})
+            result = api.engine.run(recipe, source, track_positions=True)
+            self.assertEqual(plan["kind"], "blocks")
+            self.assertEqual({f["name"]:f["type"] for f in plan["schema"]}, result.schema)
+            self.assertEqual(result.positions, [{}, {}])
+            self.assertEqual(result.metrics["header_reads"], 2)
+            self.assertEqual(result.metrics["blocks_decoded"], 0)
+            for height, row in enumerate(result.rows):
+                raw, _ = sources.load_height(height)
+                self.assertEqual(row, {**bitcoin.header_row(raw), "raw":raw.hex(), "length":len(raw),
+                                       "header_offset":0, "header_length":80, "transaction_count":1,
+                                       "count_offset":80, "count_length":1})
+            txs = api.engine.run(recipe + "\nwhere transaction_count 1\ntransactions\nselect txid",
+                                 source, track_positions=True)
+            self.assertEqual(txs.positions, [{"tx_index":0}, {"tx_index":0}])
+            self.assertEqual([r["txid"] for r in txs.rows], [r["merkle_root"] for r in result.rows])
+
+    def test_block_fields_require_raw_and_canonical_count(self):
+        raw, _ = sources.load_height(0)
+        with tempfile.TemporaryDirectory() as temp:
+            engine = Engine(temp)
+            recipe = "blocks\nblock_fields"
+            source = {"mode":"paste", "hex":raw[:80].hex() + "fdfd00"}
+            result = engine.run(recipe + "\nselect block_hash length transaction_count count_length", source)
+            self.assertEqual(result.rows, [{"block_hash":bitcoin.header_row(raw)["block_hash"], "length":83,
+                                            "transaction_count":253, "count_length":3}])
+            self.assertIsNone(result.anchors[0]["block_hash"])
+            for suffix in ("", "fd", "fd0100"):
+                with self.subTest(suffix=suffix), self.assertRaises(bitcoin.DecodeError):
+                    engine.run(recipe, {"mode":"paste", "hex":raw[:80].hex() + suffix})
+            for tail in ("headers\nblock_fields", "select length\nblock_fields", "block_fields extra",
+                         "compactsize raw 80 as transaction_count\nblock_fields"):
+                with self.subTest(tail=tail), self.assertRaises(ValueError):
+                    engine.plan("blocks\n" + tail, source)
+
     def test_witness_commitment_activation_uses_selected_height(self):
         raw, _ = sources.load_height(0)
         block = bitcoin.parse_block(raw)

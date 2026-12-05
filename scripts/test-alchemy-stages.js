@@ -67,6 +67,20 @@ async function main(){
       await click('filter');await page.locator('#al-condition').selectOption('ge');await page.locator('#al-value').fill('1000');
       await click('connect','calculate','op:sum');await page.locator('#al-level').selectOption('tx');await click('connect');
       assert.match(await tab(1).innerText(),/2/);
+      const geometry=()=>page.evaluate(()=>{
+        const scroll=document.querySelector('.al-scroll');
+        return [scroll.scrollLeft,scroll.scrollTop,
+          ...Array.from(document.querySelectorAll('.al-tube-rim'),p=>p.getAttribute('d')),
+          ...Array.from(document.querySelectorAll('.al-apparatus-drawing'),s=>s.getScreenCTM().toString())];
+      });
+      const before=await geometry();
+      assert(before.length>5);
+      await tab(1).click();await tab(1).dblclick();
+      assert.deepEqual(await geometry(),before);
+      assert(await act('filter').isVisible());
+      await click('filter');await page.locator('#al-value').fill('2000');
+      await tab(1).dblclick();assert.equal(await page.locator('#al-value').inputValue(),'2000');
+      await page.keyboard.press('Escape');
       await review.getByText('Run from index',{exact:true}).click();
       await page.locator('.al-summary').filter({hasText:'Saved · Amounts'}).waitFor();
       const saved=await page.evaluate(()=>window.savedRequest);

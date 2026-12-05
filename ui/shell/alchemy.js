@@ -769,11 +769,17 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
   const dependsOn=(p,source)=>prefix(source,p)||!!(nativeInput(p)&&equal(nativeInput(p),source));
   const blocked=p=>[...paused.values()].some(source=>dependsOn(p,source));
   const pauseLabel=p=>fieldLabel(field(p[0]))+(p.length>1?' · '+describe(p.at(-1)):'');
-  const apparatus=global.GatewayAlchemyApparatus?.mount(stageBar,chooseStage);
+  // Re-selecting a station must not rebuild the bench, close the active
+  // vessel or re-centre the pipework under a stationary pointer.
+  function selectInstrument(index){
+    if(index===reviewIndex)return;
+    chooseStage(index);
+  }
+  const apparatus=global.GatewayAlchemyApparatus?.mount(stageBar,selectInstrument);
   if(!apparatus){
     for(const [i,label] of ['Overview',...stageLabels].entries()){
       const b=doc.createElement('button');b.type='button';b.dataset.stage=i-1;b.textContent=label;
-      b.onclick=()=>chooseStage(i-1);stageBar.append(b);
+      b.onclick=()=>selectInstrument(i-1);stageBar.append(b);
     }
   }
   stageBar.addEventListener('click',e=>e.stopPropagation());

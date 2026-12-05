@@ -5,6 +5,7 @@
   width: 100%;
   container-type: inline-size;
   overflow: clip;
+  user-select: none;
   background: radial-gradient(ellipse at 50% 76%, #24494e80, transparent 68%),
               radial-gradient(#59778136 .75px, transparent 1px) 0 0 / 17px 17px, #101a23;
   color: #efe9d6;
@@ -69,7 +70,7 @@
   display: block;
   width: 100%;
   height: min(132px, calc(25cqw - 52px));
-  overflow: hidden;
+  overflow: clip;
   pointer-events: none;
 }
 .al-apparatus.is-focused .al-apparatus-art { height: 58px; }

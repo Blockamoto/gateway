@@ -13,7 +13,8 @@ async function withEditor(run,viewport={width:1230,height:820}){
     await page.goto('http://localhost/');
     await page.addStyleTag({path:path.join(shell,'alchemy.css')});
     await page.addStyleTag({path:path.join(shell,'alchemy-apparatus.css')});
-    for(const name of ['script-opcodes','alchemy-fields','alchemy-protocols','alchemy-presets','alchemy-apparatus','alchemy'])await page.addScriptTag({path:path.join(shell,name+'.js')});
+    await page.addStyleTag({path:path.join(shell,'alchemy-rack.css')});
+    for(const name of ['script-opcodes','alchemy-fields','alchemy-protocols','alchemy-presets','alchemy-apparatus','alchemy-rack','alchemy'])await page.addScriptTag({path:path.join(shell,name+'.js')});
     await page.evaluate(()=>{
       window.calls=[];
       window.saved={title:'Split amounts',id:'split',revision:'original',
@@ -59,7 +60,12 @@ async function main(){
   await withEditor(async({page,act,click,code,collect,open,tab,review,item,stage})=>{
       await page.locator('#al-from').fill('0');await page.locator('#al-to').fill('6');
       await stage(0);await review.getByRole('button',{name:'Choose Bitcoin fields',exact:true}).click();
-      await click('group:Transaction','add-picks','extract','group:Output','add-picks','extract','field:value_sats','add-picks');
+      await click('browse:Transaction','browse:Output');
+      assert.equal(await review.getByRole('checkbox').count(),0,'Browsing must not extract the path');
+      assert.equal(await act('add-picks').isVisible(),false);
+      await click('take:value_sats');
+      assert(await review.getByRole('checkbox',{name:'Use Amount',exact:true}).isChecked());
+      assert.equal(await review.getByRole('checkbox').count(),1,'Only Amount should be extracted');
       assert.match(await tab(2).innerText(),/0/);
       await review.locator('[data-coverage=partial]').first().waitFor();
       assert.match(await review.innerText(),/Missing 3–4/);

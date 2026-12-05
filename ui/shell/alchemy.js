@@ -745,7 +745,10 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     return bottles.some(needsState)||tips.some(path=>needsState({path}));
   }
   const within=(g,p)=>p.length&&lineage(groupFor(field(p[0]))).includes(g);
-  const leadsTo=(p,q)=>p.length===1&&owner.has(p[0])?within(owner.get(p[0]),q):prefix(p,q);
+  // Browsing through an ancestor is different from explicitly selecting its
+  // entire record. Keep an explicit record alongside its scalar descendants.
+  const explicitRecords=new Set();
+  const leadsTo=(p,q)=>p.length===1&&owner.has(p[0])&&!explicitRecords.has(p[0])?within(owner.get(p[0]),q):prefix(p,q);
   function keepTip(p){
     if(!p.length||tips.some(t=>leadsTo(p,t)))return;
     tips=tips.filter(t=>!leadsTo(t,p));tips.push(p.slice());
@@ -820,7 +823,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
   }
   function closeReview(){
     reviewIndex=-1;reviewVersion++;review.hidden=true;review.replaceChildren();
-    workspace.classList.remove('al-editing');
+    workspace.classList.remove('al-editing','al-wide-bench');fieldSearch='';
   }
   function chooseStage(index){
     if(busy)return;
@@ -865,6 +868,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       return parts.join(' › ');
     };
     const open=(p,action)=>{
+      fieldSearch='';
       workspace.classList.add('al-editing');
       pending.clear();path=p.slice();group=p.length?groupFor(field(p[0])):'Block';
       picked=-1;panel='continue';drawerOpen=false;view='preview';render();
@@ -886,7 +890,8 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     }
     if(index===0){
       button(review,'Choose Bitcoin fields',()=>open([],'extract'),'primary');
-      if(!model.sources.length){add(review,'p','No inputs selected yet.');return}
+      button(review,'Saved fields',()=>open([],'fields'),'al-reuse');
+      if(!model.sources.length){add(review,'p','Select a field with + to use it in Process.');return}
       const from=Number(id('from').value),to=Number(id('to').value);
       const valid=Number.isInteger(from)&&Number.isInteger(to)&&from>=0&&from<=to;
       add(review,'h3',valid?'Saved field coverage · '+from.toLocaleString('en-US')+'–'+to.toLocaleString('en-US'):'Saved field coverage');
@@ -901,7 +906,18 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
           clearTest();pending.clear();panel='rest';path=[];picked=-1;group='Block';
           render();review.querySelectorAll('input[type=checkbox]')[model.sources.indexOf(p)]?.focus({preventScroll:true});
         };
-        const b=item(p,caption(p),null,kept(p)>=0?'Collected':'Temporary');row.append(b);
+        const b=item(p,caption(p),p.at(-1).startsWith('opcodes ')?'edit-opcodes':instructionPath(p)?'extract':null,kept(p)>=0?'Collected':'Temporary');row.append(b);
+        const remove=button(row,'×',()=>{
+          const affected=bottles.filter(b=>dependsOn(visualPath(b),p));
+          const branches=tips.filter(t=>dependsOn(t,p)&&!equal(t,p));
+          if((affected.length||branches.length)&&!global.confirm('Remove '+caption(p)+' and its connected branches? '+(affected.length?'This removes '+affected.map(b=>b.name).join(', ')+' from your draft. ':'')+'Untick the input instead to pause it.'))return;
+          bottles=bottles.filter(b=>!affected.includes(b));tips=tips.filter(t=>!dependsOn(t,p));
+          if(p.length===1)explicitRecords.delete(p[0]);
+          paused.delete(key);pending.clear();picked=-1;path=[];panel='rest';
+          if(affected.length)change();else clearTest();
+          render();
+        },'al-drop-input');
+        remove.setAttribute('aria-label','Remove '+caption(p)+' from Extract');
         if(p.length===1)labels.set(p[0],add(b,'small',valid&&coverage?'Checking saved results…':'Coverage unknown','al-coverage'));
       }
       add(review,'p','Coverage refers to direct saved fields in this test range. A test may still need the original blocks.');
@@ -923,12 +939,16 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
         add(review,'p','Choose an input in Extract before adding a calculation.');
         button(review,'Choose Bitcoin fields',()=>chooseStage(0),'primary');return;
       }
-      for(const [title,items] of [['Fields',model.sources],['Operations',model.steps]]){
+      for(const [title,items] of [['Inputs',model.sources],['Operations',model.steps]]){
         if(items.length)add(review,'h3',title);
-        for(const p of items)if(!blocked(p))item(p,caption(p),null,kept(p)>=0?'Collected · Continue from here':'Continue from here');
+        for(const p of items)if(!blocked(p)){
+          const step=p.at(-1),op=words(step)[0];
+          const b=item(p,p.length===1?fieldLabel(field(p[0])):processes[op]||friendly(op),null,
+            (p.length===1?titles[groupFor(field(p[0]))]:fieldLabel(field(p[0]))+' · '+describe(step))+(kept(p)>=0?' · Collected':''));
+          b.title=caption(p);b.setAttribute('aria-current',String(equal(path,p)));
+        }
       }
-      add(review,'h3','During indexing');
-      add(review,'p','Collect the source and its result in this recipe to save both in one pass. Collect just the result to leave the source temporary.');
+
       if(!previewSaved||!list)return;
       const candidates=[...model.steps,...model.sources].filter(p=>!blocked(p)&&p[0]!=='raw_block'&&p[0]!=='decoded_block'&&
         !needsState(collection(p,''))&&p.slice(1).every(s=>/^(?:filter|sum|count|min|max|btc|measure|slice|hash256|encode|decode|since|between)(?: |$)/.test(s)));
@@ -944,7 +964,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
           try{direct=new Set(parse(entry.recipe).bottles.filter(b=>!b.suffix&&b.path.length===1).map(b=>b.path[0]))}catch{continue}
           for(const p of candidates)if(direct.has(p[0]))choices.push({entry,p});
         }
-        if(!choices.length){status.textContent='Collect an unfiltered field and index the test range to reuse it here.';return}
+        if(!choices.length){status.textContent='No indexed inputs available for this branch.';return}
         status.textContent='Test one branch over the toolbar range using only indexed values. A missing block stops the test.';
         const select=add(review,'select','','al-review-item');
         select.setAttribute('aria-label','Saved source and calculation');
@@ -1012,8 +1032,80 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     return !b.suffix||info(p).numeric;
   }
   const viewInTable=i=>i>=0&&exact()?btn('table:'+i,'View in Table','al-table-link','title="Open the saved results for '+esc(bottles[i].name)+' in Table"'):'';
+  let fieldSearch='',shelfPaths=[];
+  function browseFields(){
+    const scope=group==='Decoded'||group==='Derived'?'Block':group;
+    const crumbs=lineage(scope).map(g=>btn('browse:'+g,titles[g],'al-crumb')).join(' <span>›</span> ');
+    q('.al-route').innerHTML=crumbs;
+    stage.innerHTML='<div class="al-catalog"><div class="al-find"><input id="al-field-search" type="search" autocomplete="off" aria-label="Search Bitcoin fields" placeholder="Search all Bitcoin fields" value="'+esc(fieldSearch)+'">'+
+      btn('slice','Custom byte range')+'</div><div class="al-catalog-body"></div></div>';
+    drawFields();
+  }
+  function drawFields(){
+    const scope=group==='Decoded'||group==='Derived'?'Block':group;
+    const term=fieldSearch.trim().toLowerCase().replace(/_/g,' ');
+    const model=stageModel(),has=k=>model.sources.some(p=>p.length===1&&p[0]===k&&!blocked(p));
+    const match=s=>!term||s.toLowerCase().replace(/_/g,' ').includes(term);
+    const title=g=>lineage(g).map(k=>titles[k]).join(' › ');
+    const branch=g=>'<button type="button" class="al-directory" data-al-action="browse:'+esc(g)+'">'+
+      extractionGlass(g)+'<span>'+esc(titles[g])+'</span><b aria-hidden="true">›</b></button>';
+    const leaf=(f,label=fieldLabel(f),hint='')=>{
+      const active=has(f.id),g=groupFor(f);
+      const sub=hint||(term?title(g):fieldHints[f.id]||({sats:'Satoshis',number:'Number',hex:'Bytes',text:'Text',bool:'Yes or no'})[f.type]||f.type);
+      const opcode=/^(input|output|witness)_opcode$/.test(f.id);
+      const detail=f.sourceBytes&&!opcode?btn('inspect:'+f.id,'Bytes','al-byte-view','aria-label="Original bytes and offset for '+esc(label)+'"'):'';
+      return '<div class="al-field-row"><button type="button" class="al-take" data-al-action="take:'+esc(f.id)+'" aria-pressed="'+active+'">'+
+        alchemyIcon(f.group,f)+'<span>'+esc(label)+'<small>'+esc(sub)+'</small></span><b aria-hidden="true">'+(active?'✓':opcode?'›':'+')+'</b></button>'+detail+'</div>';
+    };
+    const sections=[];
+    function section(label,rows,klass){
+      if(rows.length)sections.push('<section><h3>'+esc(label)+'</h3><div class="'+klass+'">'+rows.join('')+'</div></section>');
+    }
+    const children=Object.keys(parentOf).filter(g=>!['Decoded','Derived','Raw'].includes(g)&&(term?match(titles[g]):parentOf[g]===scope));
+    section(term?'Matching groups':'Explore',children.map(branch),'al-directories');
+    const available=fields().filter(f=>!owner.has(f.id)&&!f.hidden&&f.id!=='decoded_block'&&!derived(f)&&
+      (term?match([f.id,fieldLabel(f),title(groupFor(f))].join(' ')):groupFor(f)===scope));
+    section(term?'Matching fields':'Fields',available.map(f=>leaf(f)),'al-field-grid');
+    {
+      const entire=term?Object.values(whole).filter(k=>k!=='derived_block'&&match(k+' '+fieldLabel(field(k))+' '+titles[owner.get(k)])):
+        scope==='Block'?['stored_block','raw_block']:[whole[scope]].filter(Boolean);
+      section('Whole record',entire.map(k=>leaf(field(k),k==='stored_block'?'All block fields':k==='raw_block'?'Raw block bytes':titles[scope],
+        k==='raw_block'?'Original Bitcoin serialization':'Include the complete record')),'al-field-grid');
+    }
+    q('.al-catalog-body').innerHTML=sections.join('')||'<p class="al-note">No matching Bitcoin fields</p>';
+  }
+  function showRack(){
+    const {sources,steps}=stageModel();
+    const kept=bottles.map(visualPath);
+    const available=[...sources,...steps].filter(p=>!kept.some(t=>equal(t,p)));
+    const final=unfinishedPaths();
+    shelfPaths=[...available.filter(p=>final.some(t=>equal(t,p))),...available.filter(p=>!final.some(t=>equal(t,p)))];
+    const entries=[...kept,...shelfPaths].map((p,i)=>{
+      const stored=i<kept.length, f=field(p[0]), step=p.at(-1);
+      const route=[fieldLabel(f),...p.slice(1).map(s=>processes[words(s)[0]]||friendly(words(s)[0]))].join(' › ');
+      return {label:stored?bottles[i].name:p.length===1?fieldLabel(f):processes[words(step)[0]]||friendly(words(step)[0]),
+        detail:stored?interval(bottles[i]):p.length===1?titles[groupFor(f)]:describe(step),route,
+        kept:stored,paused:blocked(p),action:stored?'bottle:'+i:'rack:'+(i-kept.length),remove:stored?'discard-output:'+i:''};
+    });
+    q('.al-route').innerHTML='<span>Collection rack</span><small>'+kept.length+' of 16 collected</small>';
+    if(entries.length){
+      global.GatewayAlchemyRack.render(stage,entries);
+      stage.querySelectorAll('.is-paused .al-vial-open').forEach(b=>b.disabled=true);
+    }
+    else stage.innerHTML='<div class="al-empty-area">Choose fields to fill the rack'+btn('station:0','Open Extract')+'</div>';
+  }
   function graph(){
     const roots=[];nodes=[];
+    const browser=reviewIndex===0&&['rest','source','continue'].includes(panel);
+    const rack=reviewIndex===2&&panel!=='bottle'&&global.GatewayAlchemyRack;
+    stage.classList.toggle('al-station-flat',!!(browser||rack));
+    if(browser||rack){
+      stage.classList.remove('al-pan-room','al-pulse','al-compact');
+      controls.hidden=true;controls.replaceChildren();q('.al-scene').append(controls);
+      arrival='';
+      if(browser)browseFields();else showRack();
+      return;
+    }
     const picking=(panel==='category'&&!path.length)||(panel==='opcodes'&&!opcodeDraft.editing)||['source','branch','replace','fields','block-filter','block-collect','block-range'].includes(panel)||(!path.length&&panel==='continue');
     function descend(g){
       let children=roots;
@@ -1133,6 +1225,9 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       if(paused.size)q('.al-route').insertAdjacentHTML('beforeend',btn('station:0','Paused · Restore inputs'));
     }
     if(reviewIndex===1){
+      const wide=workspace.classList.contains('al-wide-bench');
+      q('.al-route').innerHTML=btn('rail',wide?'Show inputs':'Hide inputs','al-rail-toggle','aria-expanded="'+!wide+'" aria-controls="al-stage-review"')+
+        (path.length?esc([fieldLabel(field(path[0])),...path.slice(1).map(s=>processes[words(s)[0]]||friendly(words(s)[0]))].join(' › ')):'Processing bench');
       stage.querySelectorAll('.al-edit,.al-outlet [data-al-action="extract"],.al-outlet [data-al-action^="bottle"],.al-outlet [data-al-action="unkeep"],.al-outlet [data-al-action="save-field"]').forEach(b=>{
         if(b.matches('.al-edit')&&!b.parentElement.querySelector('.al-part'))return;
         b.remove();
@@ -1873,7 +1968,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     stage.classList.remove('al-pan-room');
     viewport.scrollTo(0,0);
     pending.clear();
-    tips=[];tipNames.clear();bottles=recipe.bottles;path=bottles.length?visualPath(bottles.at(-1)):[];clearTest();
+    tips=[];explicitRecords.clear();tipNames.clear();bottles=recipe.bottles;path=bottles.length?visualPath(bottles.at(-1)):[];clearTest();
     id('title').value=entry?.title||'';
     const stateful=bottles.some(needsState);
     id('origin').value=stateful?recipe.origin:0;
@@ -1970,6 +2065,36 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       return
     }
     if(cmd==='library'||cmd==='presets'){closeReview();updateStages()}
+    if(cmd==='browse'){
+      fieldSearch='';pending.clear();group=arg;path=[];picked=-1;panel='rest';render();
+      viewport.scrollTo(0,0);return
+    }
+    if(cmd==='take'||cmd==='inspect'){
+      const f=field(arg);if(!f)return;
+      const oldScroll=viewport.scrollTop;
+      if(!fieldSearch||cmd==='inspect'||/^(input|output|witness)_opcode$/.test(arg))group=groupFor(f);
+      picked=-1;pending.clear();
+      if(cmd==='inspect'){path=[arg];panel='origin';render();return}
+      if(/^(input|output|witness)_opcode$/.test(arg)){path=[];panel='source';openOpcodes(arg);return}
+      const p=[arg],key=JSON.stringify(p);
+      if(owner.has(arg))explicitRecords.add(arg);
+      if(stageModel().sources.some(t=>equal(t,p))&&!blocked(p)){
+        if(bottles.some(b=>dependsOn(visualPath(b),p))||tips.some(t=>!equal(t,p)&&dependsOn(t,p)))paused.set(key,p);
+        else{tips=tips.filter(t=>!equal(t,p));explicitRecords.delete(arg)}
+        path=[];
+      }else{paused.delete(key);keepTip(p);path=p}
+      clearTest();panel='rest';render();viewport.scrollTop=oldScroll;action(a)?.focus({preventScroll:true});return
+    }
+    if(cmd==='rack'){
+      const p=shelfPaths[Number(arg)];if(!p||blocked(p))return;
+      path=p.slice();group=groupFor(field(path[0]));panel='bottle';picked=-1;
+      workspace.classList.add('al-editing');render();id('name')?.select();return;
+    }
+    if(cmd==='rail'){
+      const narrow=workspace.classList.toggle('al-wide-bench');
+      action('rail').textContent=narrow?'Show inputs':'Hide inputs';
+      action('rail').setAttribute('aria-expanded',String(!narrow));return
+    }
     function addFields(keys,collect){
       const sources=keys.map(key=>{
         if(!field(key))throw new Error('That ingredient is unavailable.');
@@ -2484,7 +2609,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     if(saved&&exact())q('.al-views').insertAdjacentHTML('beforeend',tool('saved','Saved results','Saved','class="al-saved"'));
   }
   function dismissBubble(restoreFocus=false){
-    if(busy||drawerOpen||panel==='rest')return;
+    if(busy||drawerOpen||panel==='rest'||stage.classList.contains('al-station-flat'))return;
     const selected=stage.querySelector('.al-vessel[aria-pressed=true]')?.dataset.alAction;
     if(path.length)group=groupFor(field(path[0]));
     pending.clear();picked=-1;panel='rest';
@@ -2499,7 +2624,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
   let pan=null,swallowClick=false;
   viewport.addEventListener('pointerdown',e=>{
     swallowClick=false;
-    if(!e.isPrimary||e.button!==0||e.pointerType==='touch')return;
+    if(stage.classList.contains('al-station-flat')||!e.isPrimary||e.button!==0||e.pointerType==='touch')return;
     if(e.target.closest('button,a,input,select,textarea,summary,.al-controls,[contenteditable]'))return;
     const rect=viewport.getBoundingClientRect();
     if(e.clientX-rect.left>=viewport.clientWidth||e.clientY-rect.top>=viewport.clientHeight)return;
@@ -2575,6 +2700,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     }
   });
   el.addEventListener('input',e=>{
+    if(e.target===id('field-search')){fieldSearch=e.target.value;drawFields();return}
     if(e.target===id('capacities')){showAllocation();return}
     if(e.target===id('op-search')){updateOpcodeList(true);return}
     if(e.target===id('value')&&id('opcode-help'))explainOpcode(e.target);
@@ -2760,53 +2886,116 @@ function alchemyIcon(group, f=null){
 }
 
 function glass(c,kind,full,selected,phase=1){
- c.width=c.height=300;
- const g=c.getContext('2d');g.scale(2,2);g.translate(75,75);g.fillStyle="#10242e";g.beginPath();g.arc(0,0,58,0,Math.PI*2);g.fill();g.lineJoin='round';
- const gold='#f3cb88',clr=kind==='source'?'#7fd7c7':kind==='out'?'#edb467':'#8bc6e3';
- function path(d,stroke,w=1,fill){const p=new Path2D(d);if(fill){g.fillStyle=fill;g.fill(p)}g.strokeStyle=stroke;g.lineWidth=w;g.stroke(p)}
- function ring(r,stroke,width){g.beginPath();g.arc(0,0,r,0,2*Math.PI);g.strokeStyle=stroke;g.lineWidth=width;g.stroke()}
- ring(66,selected?gold:'#405d68',1);ring(59,'#54717a',.7);
- for(let i=0;i<60;i++){g.rotate(Math.PI/30);path(i%5?'M0 -61V-63':'M0 -59V-65',i%5?'#59737c':gold,.9)}
- if(kind==='add'){
- g.setLineDash([3,4]);ring(43,gold,1.5);g.setLineDash([]);path('M-14 0H14M0 -14V14',gold,2.5);return
- }
- if(kind==='first')kind='filter';
- const d=kind==='source'?'M-12 -44H12V-19L29 -11V35H-29V-11L-12 -19Z':kind==='out'?'M-13 -40H13V-28L23 -20V30Q23 39 14 39H-14Q-23 39 -23 30V-20L-13 -28Z':kind==='filter'?'M-38 -32H38L10 5V32H-10V5Z':kind==='count'?'M-17 -43H17V34H-17Z':kind==='sum'?'M-12 -43H12V-15L42 30Q45 38 34 38H-34Q-45 38 -42 30L-12 -15Z':'M-10 -44H10V-25C54 -5 47 39 0 39S-54 -5 -10 -25Z';
- const shell=g.createLinearGradient(-38,0,38,0);shell.addColorStop(0,'#47606b');shell.addColorStop(.28,'#16323c');shell.addColorStop(.78,'#0c222d');shell.addColorStop(1,'#43626b');
- path(d,full?'#c4e9e4':'#78969f',1.65,shell);
- g.save();g.clip(new Path2D(d));
- if(full){
- const liquid=g.createLinearGradient(0,-8,0,40);liquid.addColorStop(0,clr+'dc');liquid.addColorStop(1,clr+'56');
- path(kind==='filter'?'M-38 -20Q-12 -27 0 -20T38 -20V50H-38Z':'M-46 5Q-23 -5 0 4T46 3V50H-46Z',clr,1.6,liquid);
- for(let i=0;i<18;i++){g.beginPath();g.arc((i*17%57)-27+Math.sin(phase*Math.PI*2)*1.8,7+((i*13+30-30*phase)%30),.7+i%3*.7,0,Math.PI*2);g.strokeStyle=clr;g.lineWidth=.8;g.stroke()}
- }
- path('M-22 -28V25M-18 30V33M-7 -39V-18','#d8f7f5a0',1.3);
- if(kind==='check'||kind==='unseen')path('M-16 0L-5 12 16 -12',gold,2.4);
- if(kind==='measure')path('M-19 -6H19V9H-19ZM-10 -6V3M0 -6V0M10 -6V3',gold,1.7);
- if(kind==='hash'||kind==='hash256')path('M-4 -13L-10 17M10 -13L4 17M-15 -4H16M-16 8H15',gold,2);
- if(['track','ledger','number_positions','propagate'].includes(kind))path('M-20 2H-4L4 -9H20M-4 2L4 13H20M13 -15L20 -9 13 -3M13 7L20 13 13 19',gold,2);
- if(kind==='allocate')path('M0 -15V-2M-17 13V-2H17V13M0 -2V16M-22 7L-17 13 -12 7M12 7L17 13 22 7M-5 10L0 16 5 10',gold,2);
- if(kind==='mark'){ring(13,gold,1.8);ring(7,'#8bdcff',2);path('M-19 0H-9M9 0H19M0 -19V-9M0 9V19',gold,1.8)}
- if(kind==='encode')path('M-19 -10L-7 2 -19 14M19 -10L7 2 19 14',gold,2);
- if(kind==='decode'||kind==='resolve')path('M-7 -10L-19 2 -7 14M7 -10L19 2 7 14',gold,2);
- if(kind==='calculate')path('M-16 2H16M0 -14V18M-11 -9L11 13M-11 13L11 -9M-6 2L0 -4L6 2L0 8Z',gold,2);
- if(kind==='filter')path('M-33 -23H33M-30 -18H30M-26 -13H26M-18 -26L-8 -10M-6 -26L4 -10M6 -26L16 -10M18 -26L28 -10',gold,1.6);
- if(kind==='sum')path('M-17 12H17M-22 20H22M-27 28H27',gold,1.6);
- if(kind==='between'||kind==='since')path('M-14 -9V15M14 -9V15M-14 3H14M-7 -3L-14 3 -7 9M7 -3L14 3 7 9',gold,2);
- if(kind==='sequence'||kind==='tally')path('M-19 10H-7V1H5V-8H17M7 -15H17V-5',gold,2);
- if(kind==='count')for(let y=-28;y<35;y+=8)path('M6 '+y+'h10',gold,1.1);
- g.restore();
- const r=kind==='filter'?40:kind==='count'||kind==='out'?20:16,top=kind==='filter'?-36:-45;
- path('M'+(-r)+' '+top+'h'+(2*r)+'v7h-'+(2*r)+'Z',gold,1.3,'#684e32');path('M'+(-r+2)+' '+(top+2)+'h'+(r*2-4),gold,1);
- path('M-30 39H30L37 45H-37ZM-44 49H44',gold,1.2,'#213740');
- if(['parse','json','cbor'].includes(kind)){path('M-14 -11Q-21 -11 -21 -5V-1L-25 3L-21 7V12Q-21 17 -14 17M14 -11Q21 -11 21 -5V-1L25 3L21 7V12Q21 17 14 17M-8 3H8M0 -5V11',gold,2)}
- if(kind==='structure'){path('M-24 -10H-15M-24 -10V18H-15M24 -10H15M24 -10V18H15M-11 4H11M0 -3V11',gold,2)}
- if(kind==='field'){path('M-22 4Q0 -20 22 4Q0 28 -22 4ZM-5 4L0 -1L5 4L0 9Z',gold,2)}
- if(kind==='out'){
-   path('M-12 -40L-15 -52H15L12 -40Z',gold,1.5,'#99603d');
-   path('M-11 -49H10M-13 -33H13M-13 -30H13',gold,1.5);
- }
- if(kind==='out'&&full){g.translate(0,10);ring(13,gold,1.4);path('M0 -9L7 0L0 9L-7 0ZM-8 0H8',gold,1.5)}
+  // All process vessels use the same two inlet positions as pipework().
+  // Reuse fixed glass outlines during the short per-vessel bubble animation.
+  if(c.width!==300||c.height!==300)c.width=c.height=300;
+  const g=c.getContext('2d'),gold='#f3cb88',cache=glass.paths??=new Map();
+  g.setTransform(2,0,0,2,150,150);g.clearRect(-75,-75,150,150);
+  g.lineJoin=g.lineCap='round';
+  function path(d,stroke,width=1,fill){
+    if(!cache.has(d))cache.set(d,new Path2D(d));
+    const p=cache.get(d);
+    if(fill){g.fillStyle=fill;g.fill(p)}
+    if(stroke){g.strokeStyle=stroke;g.lineWidth=width;g.stroke(p)}
+    return p;
+  }
+  function ring(r,stroke,width,fill){
+    g.beginPath();g.arc(0,0,r,0,2*Math.PI);
+    if(fill){g.fillStyle=fill;g.fill()}
+    g.strokeStyle=stroke;g.lineWidth=width;g.stroke();
+  }
+  function gradient(x,y,a,b,stops){
+    const paint=g.createLinearGradient(x,y,a,b);
+    for(const [pos,tint] of stops)paint.addColorStop(pos,tint);
+    return paint;
+  }
+  ring(66,selected?gold:'#405d68',selected?2:1,'#10242e');
+  ring(59,'#54717a',.9,gradient(0,-57,0,59,[[0,'#213f4b'],[.58,'#10242e'],[1,'#071923']]));
+  g.setLineDash([.35,Math.PI*124/60-.35]);ring(62,'#59737c',2.1);g.setLineDash([]);
+  g.save();
+  for(let i=0;i<12;i++){path('M0 -60V-65',gold,1.6);g.rotate(Math.PI/6)}
+  g.restore();
+  if(kind==='add'){
+    g.setLineDash([3,4]);ring(43,gold,1.5);g.setLineDash([]);path('M-14 0H14M0 -14V14',gold,2.5);return;
+  }
+
+  const filter=kind==='filter'||kind==='first',meter=['count','measure','sequence','tally'].includes(kind);
+  const track=['track','ledger','number_positions','propagate','mark'].includes(kind);
+  const crystal=['hash','hash256','commit'].includes(kind);
+  const cone=['sum','min','max','calculate','allocate'].includes(kind);
+  const reader=['parse','json','cbor','structure','decode','encode','resolve','field','instruction','opcodes'].includes(kind);
+  const out=kind==='out';
+  // Shape, reflection and liquid colour stay paired even in the 35px compact tree.
+  const [d,glint,tint]=filter?
+    ['M-40 -33H40L8 5V13L19 21V34Q19 39 13 39H-13Q-19 39 -19 34V21L-8 13V5Z','M-33 -27L-10 0M-12 24V32','#71e3c7']:
+    meter?['M-19 -43H19V32Q19 39 11 39H-11Q-19 39 -19 32Z','M-13 -33V24M-12 30V33','#78cfe8']:
+    track?['M-12 -43H12V-28Q42 -25 42 -5Q42 5 32 11L24 17V30Q24 39 15 39H-15Q-24 39 -24 30V17L-32 11Q-42 5 -42 -5Q-42 -25 -12 -28Z','M-7 -34V-24Q-35 -22 -35 -6M-18 17V29','#83d5a7']:
+    crystal?['M-12 -43H12V-28L39 -11V17L15 39H-15L-39 17V-11L-12 -28Z','M-7 -34V-25L-33 -8V11M-27 20L-14 32','#bea1f5']:
+    cone?['M-12 -43H12V-21L42 28Q47 39 32 39H-32Q-47 39 -42 28L-12 -21Z','M-7 -34V-20L-35 27M-31 33H-19','#75c5f0']:
+    reader?['M-13 -43H13V-29Q34 -28 34 -14V28Q34 39 23 39H-23Q-34 39 -34 28V-14Q-34 -28 -13 -29Z','M-8 -34V-24Q-28 -24 -28 -13V16M-28 23V28','#80d5d9']:
+    out?['M-13 -40H13V-28L23 -20V30Q23 39 14 39H-14Q-23 39 -23 30V-20L-13 -28Z','M-8 -34V-26L-17 -17V22M-17 28Q-17 33 -11 33','#edb467']:
+    kind==='source'?['M-12 -44H12V-19L29 -11V35H-29V-11L-12 -19Z','M-7 -34V-16L-23 -8V25','#7fd7c7']:
+    ['M-11 -43H11V-25C56 -8 47 39 0 39S-56 -8 -11 -25Z','M-6 -34V-21Q-32 -11 -32 6M-30 14L-27 19','#89c7e8'];
+  const brass=gradient(-30,0,30,0,[[0,'#785130'],[.29,'#ebbd71'],[.41,'#ffe5ad'],[.55,'#a97940'],[.82,'#704a2b'],[1,'#dcad6b']]);
+  const shell=gradient(-38,0,38,0,[[0,'#81a9af'],[.13,'#395967'],[.27,'#4e7480'],[.45,'#1c3947'],[.77,'#102734'],[1,'#7499a0']]);
+  const vessel=path(d,null,0,shell);
+  g.save();g.clip(vessel);
+  if(full){
+    const surface=filter?'M-46 -23Q-21 -31 0 -24T46 -24V46H-46Z':
+      cone?'M-46 8Q-24 -2 0 6T46 5V46H-46Z':'M-46 -2Q-20 -10 0 -3T46 -4V46H-46Z';
+    const fluid=gradient(0,filter?-23:-3,0,40,[[0,tint+'e6'],[.48,tint+'88'],[1,tint+'42']]);
+    g.save();g.clip(path(surface,tint,2,fluid));
+    g.beginPath();
+    for(let i=0;i<15;i++){
+      const x=(i*17%57)-27+Math.sin(phase*Math.PI*2)*1.8,y=1+(i*13+35-35*phase)%35,r=1+i%3*.8;
+      g.moveTo(x+r,y);g.arc(x,y,r,0,Math.PI*2);
+    }
+    g.strokeStyle='#ddfff5a0';g.lineWidth=1.1;g.stroke();g.restore();
+  }
+  path(glint,'#dfffffc9',2.6);
+  if(crystal)path('M-39 -11L-24 -4V14L-15 39M39 -11L24 -4V14L15 39M-39 17L-24 14M39 17L24 14','#ded3ff94',1.6);
+  if(filter){
+    path('M-36 -24H36L24 -8H-24Z','#ffe0a0',2,'#324144');
+    path('M-32 -24L-16 -8M-17 -24L-1 -8M-2 -24L14 -8M13 -24L29 -8M-13 -24L-29 -8M2 -24L-14 -8M17 -24L1 -8M32 -24L16 -8',gold,1.8);
+    path('M-10 9H10M-10 13H10',brass,3);
+  }
+  if(cone)path('M21 1H14M27 11H19M33 21H26M39 31H28',gold,2);
+  if(meter)path('M4 -28H19M11 -20H19M4 -12H19M11 -4H19M4 4H19M11 12H19M4 20H19M11 28H19',gold,2.6);
+  g.restore();
+  path(d,full?'#c1e4e6':'#78969f',2.1);
+  // A dark keyline keeps the brass marks legible against the meniscus.
+  function etch(mark){path(mark,'#0b2634',7);path(mark,'#ffe2a1',3.8)}
+  if(kind==='sum')etch('M11 -4H-11L1 10L-12 24H12');
+  if(kind==='min')etch('M0 -5V16M-10 7L0 17L10 7M-13 25H13');
+  if(kind==='max')etch('M0 25V4M-10 13L0 3L10 13M-11 -5H11');
+  if(kind==='calculate')etch('M-13 10H13M0 -3V23');
+  if(kind==='allocate')etch('M0 -7V5M-15 21V5H15V21M0 5V24');
+  if(kind==='sequence'||kind==='tally')etch('M-10 11H-4V0H3V-11H9');
+  if(kind==='check'||kind==='unseen')etch('M-18 0L-5 13 18 -11');
+  if(crystal)etch('M-4 -13L-10 17M10 -13L4 17M-15 -4H16M-16 8H15');
+  if(track&&kind!=='mark')etch('M-23 0H-5L4 -12H22M-5 0L4 12H22M14 -19L22 -12 14 -5M14 5L22 12 14 19');
+  if(kind==='mark'){ring(15,'#0b2634',7);ring(15,gold,3.8);etch('M-20 0H-9M9 0H20M0 -20V-9M0 9V20')}
+  if(kind==='encode')etch('M-19 -10L-7 2 -19 14M19 -10L7 2 19 14');
+  if(kind==='decode'||kind==='resolve')etch('M-7 -10L-19 2 -7 14M7 -10L19 2 7 14');
+  if(kind==='between'||kind==='since')etch('M-17 -10V16M17 -10V16M-17 3H17M-8 -5L-17 3 -8 11M8 -5L17 3 8 11');
+  if(['parse','json','cbor'].includes(kind))etch('M-12 -12Q-18 -12 -18 -5V-1L-23 3L-18 7V12Q-18 18 -12 18M12 -12Q18 -12 18 -5V-1L23 3L18 7V12Q18 18 12 18M-6 3H6M0 -3V9');
+  if(kind==='structure')etch('M-14 -11H-21V17H-14M14 -11H21V17H14M-9 3H9M0 -5V11');
+  if(kind==='field')etch('M-21 4Q0 -18 21 4Q0 26 -21 4ZM0 2V6');
+  if(kind==='opcodes'||kind==='instruction')etch('M-12 -9L-21 3 -12 15M12 -9L21 3 12 15M4 -12L-4 18');
+  if(kind==='slice')etch('M-12 -9V17M12 -9V17M-21 4H21');
+  if(kind==='btc')etch('M-12 -10H4C18 -10 18 3 4 3H-6V-10M-6 3H5C19 3 19 17 5 17H-12M-6 3V17M-1 -16V-10M5 -16V-10M-1 17V23M5 17V23');
+  if(kind==='first')etch('M-4 22L1 18V33M-4 33H6');
+  const r=filter?42:meter||out?22:17,top=filter?-36:-45;
+  path('M'+(-r)+' '+top+'h'+(2*r)+'v7h-'+(2*r)+'Z','#ffdb99',1.5,brass);
+  path('M'+(-r+3)+' '+(top+5)+'h'+(2*r-6),'#604221',1.4);
+  if(!filter&&!meter)path('M-12 -33H12',gold,1.6);
+  if(out){
+    path('M-12 -40L-15 -52H15L12 -40Z',gold,1.5,'#99603d');
+    path('M-11 -49H10M-13 -30H13',gold,1.5);
+    if(full){g.save();g.translate(0,10);ring(14,gold,2,'#213740');etch('M0 -9L7 0L0 9L-7 0Z');g.restore()}
+  }
+  path('M-27 39H27L34 45H-34Z',gold,1.5,brass);
+  path('M-30 45H30M-24 49H24','#876b4d',1.8);
 }
 
 global.GatewayAlchemy={mount,compile,parse,recordFields,ledgerFields,commitmentFields,templates:()=>global.GatewayAlchemyPresets.templates(ledgers),readSchema:decodeReader,readerFields};

@@ -545,3 +545,45 @@
   .alchemy-lab .al-review-head{margin-bottom:2px}
   .alchemy-lab .al-review p{margin:2px 0 6px}
 }
+/* A catalogue for Bitcoin records, a wide process bench and a shelf for results. */
+.alchemy-lab .al-scroll:has(.al-station-flat){cursor:default;align-items:flex-start;touch-action:auto;padding:0}
+.alchemy-lab .al-tree.al-station-flat{width:100%;min-width:0;max-width:100%;padding:0;box-sizing:border-box;min-height:100%;align-items:center}
+.alchemy-lab .al-station-flat:has(.al-catalog){align-items:flex-start}
+.alchemy-lab .al-catalog{width:min(100%,940px);margin:0 auto;padding:0 clamp(12px,3cqw,34px) 24px;box-sizing:border-box}
+.alchemy-lab .al-find{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding-block:10px 5px}
+#workspace-alchemy-panel .al-find input{flex:1 1 170px;background:var(--panel);color:var(--text);min-height:38px}
+#workspace-alchemy-panel .al-find button{color:var(--sky);font-size:13px}
+.alchemy-lab .al-catalog h3{font:normal 17px/1.2 var(--display,Georgia,serif);color:var(--accent);margin:16px 0 9px}
+.al-catalog .al-directories,.al-catalog .al-field-grid{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr))}
+#workspace-alchemy-panel .al-catalog .al-directory,#workspace-alchemy-panel .al-catalog .al-take{display:flex;gap:10px;align-items:center;min-width:0;text-align:left;padding:8px 12px;overflow-wrap:anywhere}
+#workspace-alchemy-panel .al-catalog .al-directory{background:linear-gradient(110deg,var(--panel2),color-mix(in srgb,var(--sky) 9%,var(--panel)));font:normal 18px var(--display,Georgia,serif);min-height:86px}
+.al-directory .al-glass{width:46px}
+.al-catalog .al-field-row{display:flex;align-items:stretch;min-width:0}
+#workspace-alchemy-panel .al-catalog .al-take{flex:1;min-height:62px;background:color-mix(in srgb,var(--panel) 92%,transparent)}
+#workspace-alchemy-panel .al-catalog .al-take:has(+button){border-radius:6px 0 0 6px}
+#workspace-alchemy-panel .al-catalog .al-take[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 10%,var(--panel))}
+#workspace-alchemy-panel .al-catalog .al-take:hover,#workspace-alchemy-panel .al-catalog .al-directory:hover{border-color:var(--sky);color:var(--sky)}
+.al-catalog .al-take small{font:12px/1.4 system-ui;display:block;color:var(--muted);margin-top:1px}
+.al-catalog .al-take .al-glyph{flex:none;width:34px;height:34px}
+.al-catalog b{font:normal 21px Georgia;color:var(--accent);margin-left:auto}
+#workspace-alchemy-panel .al-catalog .al-byte-view{border-left:none;border-radius:0 6px 6px 0;padding:6px;color:var(--sky);font-size:12px}
+#workspace-alchemy-panel .al-review-item[aria-current=true]{border-color:var(--accent);color:var(--accent)}
+.alchemy-lab .al-wide-bench .al-review{display:none}
+.alchemy-lab .al-focused .al-route{padding:8px 12px;gap:8px;overflow-wrap:anywhere;min-width:0;font-size:13px;border-bottom:1px solid var(--line)}
+#workspace-alchemy-panel .al-route .al-rail-toggle{font-size:12px;min-height:26px;padding:3px 8px;color:var(--sky)}
+.alchemy-lab[data-area=process] .al-review{flex-basis:clamp(208px,21%,278px)}
+.alchemy-lab[data-area=process] .al-scroll .al-tree:not(.al-compact){--arm:clamp(13px,2.5cqw,30px)}
+#workspace-alchemy-panel .alchemy-lab[data-area=process] .al-tree:not(.al-compact) button.al-vessel canvas{width:110px}
+@container(max-width:700px){
+ .alchemy-lab[data-area=process] .al-focused .al-review{flex-basis:30%}
+ .alchemy-lab[data-area=process] .al-focused.al-editing .al-review{flex-basis:20%}
+ .alchemy-lab .al-focused .al-route{padding:4px 8px}
+ .alchemy-lab .al-catalog h3{margin-top:10px}
+ #workspace-alchemy-panel .al-catalog .al-directory{min-height:58px}
+ .al-directory .al-glass{width:34px}
+}
+
+#workspace-alchemy-panel .al-review .al-reuse{font-size:12px;padding:4px 7px;margin:4px 0 4px 4px}
+#workspace-alchemy-panel .al-source-line .al-drop-input{min-height:26px;flex:0 0 25px;padding:0;border:0;font-size:19px;background:none;color:var(--muted)}
+#workspace-alchemy-panel .al-source-line .al-drop-input:hover{color:var(--accent)}
+.al-source-line .al-review-item{flex:1}

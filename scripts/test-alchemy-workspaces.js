@@ -3,7 +3,7 @@
 const assert=require('node:assert/strict');
 const {withEditor}=require('./test-alchemy-stages');
 
-async function verify({page,stage,act,click,review,code,tab}){
+async function verify({page,stage,act,click,review,code,tab,collect}){
   const checkbox=name=>review.getByRole('checkbox',{name:'Use '+name,exact:true});
   const fit=async()=>{
     for(const node of [review,page.locator('.al-stages')]){
@@ -24,6 +24,51 @@ async function verify({page,stage,act,click,review,code,tab}){
   }
   await fit();
 
+  // Search outside the current branch. Choosing a leaf adds exactly one
+  // temporary source, with neither a required Add nor an automatic save.
+  await stage(0);
+  await click('browse:Transaction','browse:Output');
+  assert(await act('take:value_sats').isVisible());
+  assert(!await act('take:nonce').isVisible());
+  const search=page.locator('#al-field-search');
+  await search.fill('nOnCe');
+  await act('take:nonce').waitFor();
+  assert(!await act('take:value_sats').isVisible());
+  await search.fill('');
+  assert(await act('take:value_sats').isVisible(),'Clearing search should restore the current branch');
+  await search.fill('Nonce');
+  await click('take:nonce');
+  assert(await checkbox('Nonce').isChecked());
+  assert.equal(await review.getByRole('checkbox').count(),1);
+  assert.equal(await tab(2).locator('.al-apparatus-count').textContent(),'0');
+  await stage(2);
+  const rack=page.locator('.al-vial-rack');
+  await rack.waitFor();
+  const vial=rack.locator('[data-al-action^="rack:"]');
+  assert.equal(await vial.count(),1);
+  await vial.click();
+  await page.locator('#al-name').waitFor();
+  await collect('selected_nonce');
+  const nonce='blocks\ningredient nonce\ncollect ';
+  assert.equal(await code(),nonce+'selected_nonce');
+  await rack.locator('[data-al-action="bottle:0"]').click();
+  assert.equal(await page.locator('#al-name').inputValue(),'selected_nonce');
+  await collect('renamed_nonce');
+  assert.equal(await code(),nonce+'renamed_nonce');
+  assert.equal(await tab(2).locator('.al-apparatus-count').textContent(),'1');
+  assert.deepEqual(await page.evaluate(()=>window.calls),[]);
+
+  await click('new');await stage(0);await click('browse:Transaction','browse:Output','take:decoded_output','take:value_sats');
+  assert.equal(await review.getByRole('checkbox').count(),2,'Explicit whole record coexists with a leaf');
+  await stage(1);await click('rail');assert(!await review.isVisible());await click('rail');assert(await review.isVisible());
+  await stage(0);await review.getByRole('button',{name:'Remove Amount from Extract'}).click();
+  assert.equal(await review.getByRole('checkbox').count(),1);
+  await click('browse:Transaction','browse:Output','inspect:value_sats');
+  assert(await act('field:source_offset_value_sats').isVisible());
+  await page.keyboard.press('Escape');
+  await click('browse:Output script','take:output_opcode');
+  await page.locator('#al-op-search').fill('checksig');await click('pick-opcode:172','add-picks');
+  assert.match(await review.innerText(),/checksig/i);
   const original=await page.evaluate(async()=>{await editor.open({recipeId:'split'});return window.saved.recipe});
   assert.equal(await code(),original);
   await stage(0);
@@ -86,5 +131,5 @@ async function verify({page,stage,act,click,review,code,tab}){
 
 (async()=>{
   for(const width of [1230,390])await withEditor(verify,{width,height:820});
-  console.log('PASS persistent stage navigation, missing sources, revision-safe restore and narrow-screen containment');
+  console.log('PASS hierarchical search, vial naming, editing, missing sources, revision-safe restore and narrow-screen containment');
 })().catch(error=>{console.error(error);process.exitCode=1});

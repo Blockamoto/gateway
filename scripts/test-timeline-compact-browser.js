@@ -8,6 +8,8 @@ if(out)fs.mkdirSync(out,{recursive:true});
 const pw=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright'));
 const original=fs.readFileSync(path.join(__dirname,'test-timeline-review-browser.js'),'utf8').replaceAll('\r\n','\n'),fragment=original.slice(original.indexOf('const html = '),original.indexOf('\n\nasync function main()'));
 const html=vm.runInNewContext(fragment+'\nhtml;')
+ .replace("if(action==='run/control')",`if(action==='run/control'&&window.holdControl)await new Promise(resolve=>{window.finishControl=resolve;});
+ if(action==='run/control')`)
  .replace("if(action==='run/start')",`if(action==='run/start'&&window.holdStart)await new Promise((_,reject)=>{window.rejectStart=()=>reject(Error('Fixture rejection'));});
  if(action==='run/start')`)
  .replace("if(action==='run/plan')",`if(action==='run/plan'&&window.holdPlan)await new Promise(resolve=>{window.releasePlan=resolve;});
@@ -122,11 +124,19 @@ const receipt={passed:false,fixture:true,starts:0,checks:[],requests:[],errors:[
     if(out)await page.screenshot({path:path.join(out,'compact-'+size.width+'.png')});
   }
   assert.equal(await page.evaluate(()=>fixtureCalls.filter(c=>c.action==='run/control').length),0);
-  await pause.tap();await resume.waitFor();
+  await page.evaluate(()=>{window.holdControl=true;});
+  await pause.tap();
+  await page.waitForFunction(()=>!!window.finishControl);
+  await scrubber.focus();
+  await page.evaluate(()=>{window.holdControl=false;finishControl();});
+  await resume.waitFor();
+  assert(await scrubber.evaluate(n=>n===document.activeElement),'Delayed response must respect a new focus target');
   await resume.focus();await page.keyboard.press('Enter');await pause.waitFor();
+  assert(await pause.evaluate(n=>n===document.activeElement),'Keyboard Resume should focus Pause');
   await stop.click();await compact.locator('#timeline-run-start').waitFor();
+  assert(await play.evaluate(n=>n===document.activeElement),'Stop should return focus to Play');
   assert.deepEqual(await page.evaluate(()=>fixtureCalls.filter(c=>c.action==='run/control').map(c=>c.body.action)),['pause','resume','cancel']);
-  receipt.checks.push('Touch Pause, keyboard Resume and pointer Stop use the active run.');
+  receipt.checks.push('Delayed Pause respects moved focus. Keyboard Resume and pointer Stop focus their replacements.');
   const calls=await page.evaluate(()=>fixtureCalls);receipt.starts=calls.filter(c=>c.action==='run/start').length;assert.equal(receipt.starts,0);assert.deepEqual(await page.evaluate(()=>timeline.getGlobalMarks()),initial.marks);assert.deepEqual(receipt.errors,[]);receipt.checks.push('All navigation/fit/view switches preserve global marks; compact layout fits320px; zero new runs.');receipt.passed=true;console.log(JSON.stringify(receipt));
  }catch(error){receipt.failure=error.stack;receipt.state=await page.evaluate(()=>({hierarchy:timeline.getHierarchy(),view:timeline.getView(),active:document.activeElement.outerHTML,calls:fixtureCalls,draft:timeline.getRunDraft(),feedback:document.getElementById('timeline-run-state')?.textContent,dialogs:[...document.querySelectorAll('dialog')].map(d=>d.textContent)}));if(out)await page.screenshot({path:path.join(out,'failure.png')});console.error(JSON.stringify(receipt.state));throw error;}finally{await browser.close();await new Promise(resolve=>server.close(resolve));if(out)fs.writeFileSync(path.join(out,'result.json'),JSON.stringify(receipt,null,2)+'\n');}
 })().catch(error=>{console.error(error);process.exitCode=1;});

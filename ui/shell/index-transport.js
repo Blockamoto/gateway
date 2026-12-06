@@ -294,7 +294,13 @@ window.GatewayIndexTransport = (() => {
         group.setAttribute('aria-label',name(id)+' · '+view.label+'. '+(view.reason||''));
       }
     }
+    const playback=[start,pause,resume,stop];
+    let pendingFocus=null;
     function update(value=getSnapshot?.()||snapshot){
+      // Disabling a focused control while waiting for a reply blurs it to the body.
+      const focused=doc.activeElement;
+      if(playback.includes(focused))pendingFocus=focused;
+      else if(focused!==doc.body)pendingFocus=null;
       const previous=snapshot.run;snapshot=value||{};if(integer(previous?.revision)&&integer(snapshot.run?.revision)&&previous.revision>snapshot.run.revision)snapshot={...snapshot,run:previous};const transport=snapshot.run;runState=transport?.run||null;
       if(!initialized&&transport?.prepared){for(const c of transport.prepared.consumers||[])if(c.recipe)consumers.set(c.index,{...c});if(!marks.in&&integer(transport.prepared.in))marks.in=point({height:transport.prepared.in,kind:'block'});if(!marks.out&&integer(transport.prepared.out))marks.out=point({height:transport.prepared.out,kind:'block'});initialized=true;}
 
@@ -305,6 +311,15 @@ window.GatewayIndexTransport = (() => {
       if(!busy)state.textContent=transport?.error||feedback||(runState?String(runState.state||'').replaceAll('_',' ')+(runState.reason?' · '+safeReason(runState.reason):'')+(dirty?' · Unsaved changes':saveVersion>savedVersion?' · Saving choices':''):'Arm tracks, set the global range, then review the start.');
       toolbar.dataset.runState=transport?.error?'error':runState?.state||'idle';signal.dataset.error=String(!!transport?.error||['failed','error','complete_with_errors'].includes(runState?.state));signal.hidden=!(transport?.error||feedback||runState);signal.title=state.textContent;signal.setAttribute('aria-label','Show indexing status: '+state.textContent);
       decorate();renderRunStatus();paint();
+      if(!busy&&pendingFocus){
+        const previousControl=pendingFocus;
+        pendingFocus=null;
+        if(!dead&&doc.activeElement===doc.body){
+          const available=button=>!button.hidden&&!button.disabled;
+          const next=available(previousControl)?previousControl:playback.find(available);
+          next?.focus({preventScroll:true});
+        }
+      }
       doc.dispatchEvent(new win.CustomEvent('gateway:raw-policy'));
     }
     function consumerStatus(id){const c=draftConsumer(id),p=runState?.consumers?.find(p=>p.index===id),admitted=runState?.request?.consumers?.find(p=>p.index===id),hint=admissionFeedback.get(id),active=['running','waiting','pausing','paused','queued'].includes(runState?.state);if(!active&&['cancelled','canceled','stopped'].includes(runState?.state))return{label:c.armed?'Selected':'Off',reason:'The run is stopped. Committed data is retained; a new Start uses the selected scope.'};if(hint)return{label:hint.state==='staged'?'Staged':hint.state==='joining'?(c.armed?'Joining…':'Stopping…'):hint.state==='failed'?'Failed':'Blocked',reason:hint.reason};if(active&&admitted?.armed&&!c.armed)return{label:'Change staged',reason:'The active run remains armed; this choice applies after a later review.'};if(p&&(admitted?.armed||['blocked','pending','failed','waiting','off'].includes(p.admission_state||p.state))){const state=['pending','blocked','off'].includes(p.admission_state)?p.admission_state:p.state||'pending',label=({pending:runState?.state==='paused'?'Queued · paused':'Joining…',ready:active?'Joining…':'Ready',running:runState?.state==='paused'?'Paused':'Indexing',waiting:runState?.state==='paused'?'Paused':'Waiting',blocked:'Blocked',failed:'Failed',complete:'Complete',completed:'Complete',off:'Off',paused:'Paused'})[state]||state.replaceAll('_',' ');return{label:(id==='blocks'&&state==='running'?'Backfill':label)+(integer(p.height)?' · block '+p.height.toLocaleString('en-GB'):''),reason:p.reason||p.error||''};}return{label:c.armed?'Selected':'Off',reason:c.armed?'Selected for the next Start. No indexing is active for this track.':'Saved data remains available.'};}

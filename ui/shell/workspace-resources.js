@@ -49,9 +49,27 @@ window.GatewayWorkspaceResources=(()=>{
     const bin=button('',review,'index-delete-button');bin.title='Review deletion of '+name;bin.setAttribute('aria-label',bin.title);bin.innerHTML='<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg>';
     const result=el('section',undefined,'index-delete-receipt');result.setAttribute('role','status');result.hidden=true;
     const panel=el('section',undefined,'panel index-delete-review');panel.hidden=true;panel.setAttribute('aria-label','Review index deletion');root.replaceChildren(bin,result,panel);
-    function showReceipt(value){if(!value)return;result.hidden=false;result.replaceChildren(el('strong',value.failed?'Deletion did not complete':value.cleanup_pending?'Index data detached; cleanup pending':'Index deletion complete'),el('p',value.note||'The selected owned scope was removed. Independent sources are preserved.','small'));for(const item of value.items||[]){result.append(el('p',(item.name||item.index)+': '+(item.note||item.status||item.operation||'Processed'),'small'));if(item.range)result.append(el('p','Applied inclusive blocks '+item.range.from+'–'+item.range.to,'small'));rawInventory(item.raw,result);}}
+    function showReceipt(value){if(!value)return;result.hidden=false;result.replaceChildren(el('strong',value.failed?'Deletion did not complete':value.cleanup_pending?'Index data detached; cleanup pending':'Index deletion complete'),el('p',value.note||'The selected owned scope was removed. Independent sources are preserved.','small'));for(const item of value.items||[]){result.append(el('p',(item.name||item.index)+': '+(item.note||item.status||item.operation||'Processed'),'small'));if(item.range)result.append(el('p','Applied inclusive blocks '+item.range.from+'–'+item.range.to,'small'));rawInventory(item.raw,result);list(result,'Kept',item.retained);}}
     const list=(holder,title,values,links=false)=>{if(!values?.length)return;holder.append(el('h4',title));const ul=el('ul');for(const value of values){const li=el('li',typeof value==='string'?value:[value.name||value.index,value.reason||value.note].filter(Boolean).join(' · '));if(links&&value.index){li.append(button('Open '+(value.name||value.index),()=>onInspect?.(value.index),'text-button'));if(!selected.includes(value.index))li.append(button('Include '+(value.name||value.index),()=>{selected.push(value.index);review();},'text-button'));}ul.append(li);}holder.append(ul);};
-    function rawInventory(value,holder){if(!value)return;const rows=[['Removable owned files',value.removable_files],['Removable owned bytes',value.removable_bytes],['Preserved files',value.retained_files],['Preserved bytes',value.retained_bytes]];const dl=el('dl',undefined,'kv');for(const[label,count]of rows)if(known(count))dl.append(el('dt',label),el('dd',number(count)));holder.append(dl);list(holder,'Preserved source reasons',Array.isArray(value.retained_reasons)?value.retained_reasons:[]);}
+    function rawInventory(value,holder){
+      if(!value)return;
+      const rows=[
+        ['Removable loose files',value.removable_files],['Removable loose bytes',value.removable_bytes],
+        ['Preserved loose files',value.retained_files],['Preserved loose bytes',value.retained_bytes]
+      ];
+      // A range can lose coverage while every byte of a shared segment stays on disk.
+      const segments=[
+        ['Segment-backed bodies',value.segment_bodies],
+        ['Logical bytes in selected bodies',value.segment_logical_bytes],
+        ['Physical segment bytes kept',value.segment_physical_retained_bytes],
+        ['Physical segment bytes marked for removal',value.segment_physical_removed_bytes]
+      ];
+      if(segments.some(([,count])=>known(count)&&count>0))rows.push(...segments);
+      const dl=el('dl',undefined,'kv');
+      for(const [label,count] of rows)if(known(count))dl.append(el('dt',label),el('dd',number(count)));
+      holder.append(dl);
+      list(holder,'Preserved source reasons',Array.isArray(value.retained_reasons)?value.retained_reasons:[]);
+    }
     function scopeItem(value,holder){rawInventory(value.raw,holder);if(value.range)holder.append(el('p','Exact inclusive blocks '+(value.range.from??'saved start')+'–'+(value.range.to??'saved end'),'small'));list(holder,'Will be removed',value.scope);list(holder,'Will be kept',value.retained);list(holder,'Dependent saved indexes',value.dependencies,true);list(holder,'Cannot delete yet',value.blockers);list(holder,'Available from independent sources',value.available_sources||value.sources);if(value.operation==='remove_track')holder.append(el('p','Whole deletion removes this custom track definition and its reviewed owned data.','small'));if(value.exists===false&&value.noop!==false)holder.append(el('p',value.operation==='remove_track'?'No owned saved data exists; the selected custom track definition will still be removed.':value.index==='blocks'?'No owned Raw blocks store exists in this scope. Green timeline coverage may still come from shared index sources, cache or external providers; those are preserved.':'No owned saved index data exists in this scope. The track definition remains available.','small'));}
     showReceipt(receipt);if(receipt?.items?.some(item=>item.operation==='remove_track'))bin.hidden=true;
     async function review(){if(busy)return;busy=true;bin.disabled=true;panel.hidden=false;panel.replaceChildren(el('p','Checking the exact saved-data scope…','small'));const ticket=++serial;try{const range=getRange?.(),query=new URLSearchParams();for(const id of selected)query.append('index',id);if(range?.from!==undefined)query.set('from',String(range.from));if(range?.to!==undefined)query.set('to',String(range.to));const value=await api('/api/v1/index/delete?'+query);if(dead||ticket!==serial)return;

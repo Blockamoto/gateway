@@ -54,7 +54,16 @@
    select=document.createElement('select');select.id='theme-select';select.setAttribute('aria-label','Appearance');
    for(const [value,text] of themes){const option=document.createElement('option');option.value=value;option.textContent=text;select.append(option)}
    const error=document.createElement('p');error.id='theme-error';error.className='update-error';error.setAttribute('role','alert');
-   select.addEventListener('change',()=>choose(select.value));panel.append(label,select,error);form.before(panel);
+   select.addEventListener('change',async()=>{
+    const focused=document.activeElement===select;
+    await choose(select.value);
+    // Disabling a pending choice drops keyboard focus in Chromium.
+    // Leave the next control alone if the user moved on during the save.
+    if(focused&&document.hasFocus()&&document.activeElement===document.body&&select.isConnected&&!select.disabled){
+     select.focus({preventScroll:true});
+    }
+   });
+   panel.append(label,select,error);form.before(panel);
   }
   select.value=saved;select.disabled=saving||loading;const error=document.getElementById('theme-error');if(error.textContent!==failure)error.textContent=failure;error.hidden=!failure;
  }

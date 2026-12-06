@@ -7,7 +7,7 @@ function playwright(){try{return require('playwright')}catch(error){const bundle
 function browserPath(chromium){const candidates=[process.env.GATEWAY_TEST_BROWSER,chromium.executablePath()];for(const base of [process.env['ProgramFiles(x86)'],process.env.ProgramFiles,process.env.LOCALAPPDATA].filter(Boolean)){candidates.push(path.join(base,'Microsoft','Edge','Application','msedge.exe'));candidates.push(path.join(base,'Google','Chrome','Application','chrome.exe'))}const found=candidates.find(p=>p&&fs.existsSync(p));if(!found)throw Error('No installed Chromium browser');return found}
 async function run(){
  let choice='',rejectSave=false,gate=null,browser;const calls=[],errors=[],external=[];
- const html=embedded=>'<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/shell/style.css"><link rel="stylesheet" href="/shell/updates.css"><link rel="stylesheet" href="/shell/theme.css"><script src="/shell/theme.js"></script></head><body><main><section id="settings-body"><form id="settings-form"><section class="panel"><h1>Fixture settings</h1></section></form></section>'+(embedded?'':'<iframe src="/embedded" title="Embedded indexes"></iframe>')+'</main></body></html>';
+ const html=embedded=>'<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/shell/style.css"><link rel="stylesheet" href="/shell/updates.css"><link rel="stylesheet" href="/shell/theme.css"><script src="/shell/theme.js"></script></head><body><main><section id="settings-body"><form id="settings-form"><section class="panel"><h1>Fixture settings</h1><button type="button" id="another-setting">Other setting</button></section></form></section>'+(embedded?'':'<iframe src="/embedded" title="Embedded indexes"></iframe>')+'</main></body></html>';
  const servers=[0,1].map(()=>http.createServer(async(req,res)=>{
   const reply=(value,type='application/json',status=200)=>{res.writeHead(status,{'Content-Type':type,'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; frame-src 'self'; object-src 'none'"});res.end(typeof value==='string'?value:JSON.stringify(value))};
   if(req.url==='/'||req.url==='/embedded')return reply(html(req.url==='/embedded'),'text/html');
@@ -36,10 +36,21 @@ async function run(){
   choice='';await page.reload();await page.evaluate(()=>window.GatewayTheme.ready);assert.equal(choice,'dark','An existing explicit local preference migrates into an unconfigured profile');
   await page.frames()[1].evaluate(()=>GatewayTheme.ready);
   assert.equal(calls.filter(x=>x.method==='POST').length,writes+1,'Only the top-level shell migrates the preference');
-  let release;gate={promise:new Promise(resolve=>{release=resolve}),resolve:()=>release()};await page.locator('#theme-select').selectOption('light');await page.waitForFunction(()=>document.getElementById('theme-select').disabled);assert.equal(await page.locator('html').getAttribute('data-theme'),'dark','Pending save does not pretend a new choice is persisted');gate.resolve();gate=null;await page.waitForFunction(()=>document.documentElement.dataset.theme==='light');await page.frameLocator('iframe').locator('html[data-theme="light"]').waitFor();
-  rejectSave=true;await page.locator('#theme-select').selectOption('dark');await page.locator('#theme-error').getByText('Fixture disk unavailable',{exact:true}).waitFor();assert.equal(await page.locator('#theme-select').inputValue(),'light');assert.equal(await page.locator('html').getAttribute('data-theme'),'light');
+  const appearance=page.locator('#theme-select');
+  const hasFocus=()=>appearance.evaluate(select=>document.activeElement===select);
+  await appearance.focus();
+  let release;gate={promise:new Promise(resolve=>{release=resolve}),resolve:()=>release()};await page.locator('#theme-select').selectOption('light');await page.waitForFunction(()=>document.getElementById('theme-select').disabled);assert.equal(await page.locator('html').getAttribute('data-theme'),'dark','Pending save does not pretend a new choice is persisted');await page.locator('#another-setting').click();gate.resolve();gate=null;await page.waitForFunction(()=>document.documentElement.dataset.theme==='light');await page.frameLocator('iframe').locator('html[data-theme="light"]').waitFor();
+  assert(await page.locator('#another-setting').evaluate(el=>document.activeElement===el),'A delayed save must not steal focus');
+  rejectSave=true;
+  await appearance.focus();
+  await page.keyboard.press('ArrowDown');
+  await page.locator('#theme-error').getByText('Fixture disk unavailable',{exact:true}).waitFor();assert.equal(await page.locator('#theme-select').inputValue(),'light');assert.equal(await page.locator('html').getAttribute('data-theme'),'light');
+  assert(await hasFocus(),'A failed save should leave the selector focused for retry');
   rejectSave=false;
-  await page.locator('#theme-select').focus();await page.keyboard.press('End');await page.keyboard.press('Enter');
+  await page.keyboard.press('ArrowDown');
+  await page.locator('html[data-theme="dark"] #theme-select:enabled').waitFor();
+  assert(await hasFocus(),'Changing appearance should keep focus for the next arrow key');
+  await page.keyboard.press('ArrowDown');
   await page.frameLocator('iframe').locator('html[data-theme="observatory"]').waitFor();
   assert.equal(choice,'observatory');
   const standalone=await context.newPage();

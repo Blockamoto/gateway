@@ -84,11 +84,46 @@ class MemoryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"Invalid memory checkpoint"):
             records([event()],steps,state=KeyedState(lambda keys:dict.fromkeys(keys,False)))
 
+    def test_alias_lookup_before_and_after_write_keeps_row_order(self):
+        steps = ("memory names lookup owner -\ncollect prior\n"
+                 "memory names first asset amount if valid eq true\ncollect writes\n"
+                 "memory names lookup owner -\ncollect current")
+        events = [dict(event(owner="later"),asset="early"), dict(event(owner="later"),asset="later"),
+                  dict(event(owner="early"),asset="last"), {"asset":"a","amount":"1","valid":True}]
+        results = records(events, steps)
+        def statuses(name):
+            return [json.loads(r["value"])["memory_status"] for r in results if r["bottle"] == name]
+        self.assertEqual(statuses("prior"), ["missing","missing","found","missing_key"])
+        self.assertEqual(statuses("current"), ["missing","found","found","missing_key"])
+        self.assertEqual(statuses("writes"), ["inserted"]*4)
+
+    def test_composite_alias_preserves_namespace_and_first_valid_checkpoint(self):
+        steps = ("memory registry first asset,owner amount if valid eq true\ncollect writes\n"
+                 "memory registry lookup asset,op -\ncollect queries")
+        store = {}
+        state = KeyedState(lambda keys: {k:store.get(k) for k in keys})
+        events = [event("a", valid=False), event("a","0"), event("a","1"),
+                  dict(event("a",valid=False),asset="OTHER")]
+        result = records(events, steps, state=state)
+        self.assertEqual([json.loads(r["value"])["memory_status"] for r in result],
+                         ["skipped","inserted","exists","skipped","missing","found","found","missing"])
+        store.update(json.loads(json.dumps(state.changes)))
+        resumed = KeyedState(lambda keys: {k:store.get(k) for k in keys})
+        row = records([event("a",owner="b",valid=False)],steps,state=resumed,height=1)[1]
+        self.assertEqual(json.loads(row["value"])["memory_status"],"found")
+        self.assertEqual(json.loads(row["value"])["memory_after"],0)
+        self.assertFalse(resumed.changes)
+
     def test_bad_configuration(self):
         for step in ("memory bad! add asset amount", "memory a lookup asset amount",
                      "memory a first asset valid", "memory a put asset,asset amount",
                      "memory a add asset amount if valid gt true", "memory a put asset missing",
-                     "memory a put asset amount\nmemory a lookup owner -",
+                     "memory a put asset amount\nmemory a put owner amount",
+                     "memory a put asset amount\nmemory a lookup valid -",
+                     "memory a lookup asset -\nmemory a first valid amount",
+                     "memory a put asset amount\nmemory a lookup asset,owner -",
+                     "memory a put asset,owner amount\nmemory a lookup owner,asset -",
+                     "memory a lookup asset,owner -\nmemory a lookup op,amount -\nmemory a lookup amount,op -",
                      "memory a put asset amount\nfilter valid eq true\nmemory a lookup asset -"):
             with self.subTest(step=step), self.assertRaises(ValueError):
                 records([event()],step+"\ncollect c")

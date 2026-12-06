@@ -649,3 +649,18 @@ body.indexes-workspace .index-timeline,.index-timeline{--track-label:260px;--tim
  #timeline-inspector-panel .timeline-selection-meta{grid-template-columns:repeat(auto-fit,minmax(min(100%,128px),1fr));gap:10px}
 }
 @media(forced-colors:active){.inspector-rail>.mapped{background:Highlight;forced-color-adjust:none}.inspector-rail>.mixed{border:1px dashed CanvasText}}
+/* The moving scan marker has no bearing on saved coverage. */
+.presentation-lane:has(.recipe-scan-bubbles){position:relative}
+.recipe-scan-bubbles{position:absolute;pointer-events:none;z-index:1;width:0;height:0;color:var(--sky)}
+.recipe-scan-bubbles::before,.recipe-scan-bubbles::after{
+  content:"";position:absolute;bottom:1px;left:-4px;width:5px;height:5px;
+  border-radius:50%;border:1px solid currentColor;background:color-mix(in srgb,currentColor 22%,transparent);
+  box-shadow:inset 1px 1px 1px #fff8;animation:recipe-effervescence 1.65s ease-out infinite;
+}
+.recipe-scan-bubbles::after{left:0;width:3px;height:3px;animation-delay:-.8s;animation-duration:1.35s}
+@keyframes recipe-effervescence{
+  0%{opacity:0;transform:translateY(0) scale(.5)}
+  22%{opacity:.95}65%{opacity:.75;transform:translate(-1px,-8px)}
+  100%{opacity:0;transform:translate(1px,-15px) scale(1.1)}
+}
+@media(prefers-reduced-motion:reduce),(forced-colors:active){.recipe-scan-bubbles{display:none}}

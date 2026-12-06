@@ -128,6 +128,25 @@ def memory_rule(args, kinds, parse_literal):
     return MemoryRule(store, action, keys, value, tuple(condition))
 
 
+def bind_memory(stores, path, rule, kinds):
+    """Bind key slots by type and position, even for lookups before the first write."""
+    signature = tuple(kinds[name] for name in rule.keys)
+    if rule.store not in stores:
+        stores[rule.store] = (path, signature, {}, None)
+    source, expected, positions, writer = stores[rule.store]
+    if source != path:
+        raise ValueError("Use one source per memory store. Put conditions on adjacent memory steps")
+    if signature != expected:
+        raise ValueError("Memory keys must match in count and type at each position")
+    for pos, name in enumerate(rule.keys):
+        if positions.setdefault(name, pos) != pos:
+            raise ValueError("Keep shared memory key fields in the same order")
+    if rule.action != "lookup":
+        if writer is not None and writer != rule.keys:
+            raise ValueError("Use the same ordered key fields for writes. Only lookups may use aliases")
+        stores[rule.store] = (source, expected, positions, rule.keys)
+
+
 def _memory_change(rule, fields, found, before):
     if rule.condition:
         name, op, literal = rule.condition
@@ -159,9 +178,13 @@ def memory_rows(rows, keyed, program, budget, reader_format):
         raise ValueError("Memory exceeds the intermediate row budget")
     outputs = [[] for _ in program]
     # Group keys before evaluating to use the checkpoint's bulk lookup path.
-    stores = {rule.store:rule.keys for _, rule in program}
+    # Aliases select different source columns. Only the ordered values enter
+    # the digest, keeping earlier checkpoints and same-key recipes compatible.
     keys = {}
-    for store, names in stores.items():
+    for _, rule in program:
+        store, names = rule.store, rule.keys
+        if (store, names) in keys:
+            continue
         batch = []
         for row in rows:
             parts = [row["_fields"].get(k) for k in names]
@@ -173,8 +196,10 @@ def memory_rows(rows, keyed, program, budget, reader_format):
                     raise ValueError("Memory key budget exceeded")
                 key = f"memory/{store}/" + hashlib.sha256(raw).hexdigest()
             batch.append(key)
-        keys[store] = batch
-        keyed.load(k for k in batch if k is not None)
+        keys[store, names] = batch
+    keyed.load(k for batch in keys.values() for k in batch if k is not None)
+    jobs = [(output, parent, rule, keys[rule.store, rule.keys])
+            for output, (parent, rule) in zip(outputs, program)]
 
     for index, row in enumerate(rows):
         # Preserve extra reader metadata and structured fields (e.g. ranges).
@@ -182,9 +207,9 @@ def memory_rows(rows, keyed, program, budget, reader_format):
             original = dict(_alchemy_reader=reader_format, **row["_fields"])
         else:
             original = json.loads(row["value"])
-        for output, (parent, rule) in zip(outputs, program):
+        for output, parent, rule, batch in jobs:
             fields = row["_fields"] if parent is None else outputs[parent][-1]["_fields"]
-            key = keys[rule.store][index]
+            key = batch[index]
             prior = keyed.values.get(key)
             if prior is not None and (type(prior) is not int or not 0 <= prior < 2**64):
                 raise ValueError("Invalid memory checkpoint")

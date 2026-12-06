@@ -31,7 +31,7 @@ async function run({page,act,click,code,collect,open,stage,item}){
   assert.equal(await code(),result.replace('received add','received first'));
   await click('op:memory');await input('store').fill('received');
   await choose('key','txid');await click('apply-memory');
-  assert.match(await page.locator('#al-alert').innerText(),/different source or key/);
+  assert.match(await page.locator('#al-alert').innerText(),/needs 2 key fields/);
   await input('store').fill('another');
   await choose('if','memory_applied');
   await choose('literal','false');

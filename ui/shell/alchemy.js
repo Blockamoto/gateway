@@ -165,8 +165,18 @@ function memoryRule(step){
   const [,store,action,key='',value,,field,comparison,literal]=words(step);
   return {store,action,keys:key.split(','),value,field,comparison,literal};
 }
-// Adjacent updates form one ordered program. Reusing a store after a
-// filter or with another key would mix different streams of records.
+// Names can vary on reads, but key slots are typed and ordered. In
+// particular, the editor displays both hashes and byte strings as hex.
+function memoryKind(source,key){
+  const scalar=info([...source,'field '+key]);
+  if(scalar.hash)return 'hash256';
+  if(scalar.numeric)return scalar.unsigned?'uint':'int';
+  return scalar.type==='hex'?'bytes':scalar.type;
+}
+function memoryMapping(rule,writeKeys){
+  if(!writeKeys||rule.action!=='lookup')return '';
+  return rule.keys.map((key,i)=>key+' → '+writeKeys[i]).join(' · ');
+}
 function checkMemoryStores(paths){
   const stores=new Map();
   for(const p of paths){
@@ -174,13 +184,29 @@ function checkMemoryStores(paths){
     p.forEach((step,i)=>{
       if(!step.startsWith('memory ')){start=undefined;return}
       start??=i;
-      const {store,keys}=memoryRule(step);
-      const identity=JSON.stringify([p.slice(0,start),keys]);
-      if(stores.has(store)&&stores.get(store)!==identity)
-        throw Error('Memory '+store+' already uses a different source or key. Use the same key fields and put conditions on adjacent memory steps, or choose another name.');
-      stores.set(store,identity);
+      const {store,keys,action}=memoryRule(step),source=p.slice(0,start);
+      const spec=stores.get(store)??{source,kinds:keys.map(k=>memoryKind(source,k)),slots:new Map()};
+      if(!equal(spec.source,source))
+        throw Error('Memory '+store+' requires the same source and filters. Put conditions on adjacent memory steps.');
+      if(keys.length!==spec.kinds.length)
+        throw Error('Memory '+store+' needs '+spec.kinds.length+' key field'+(spec.kinds.length===1?'':'s')+' in the same order.');
+      keys.forEach((key,index)=>{
+        if(spec.slots.has(key)){
+          if(spec.slots.get(key)!==index)throw Error('Keep '+key+' in key position '+(spec.slots.get(key)+1)+' for '+store+'.');
+          return;
+        }
+        const expected=spec.kinds[index],actual=memoryKind(source,key);
+        if(actual!==expected)throw Error('Key '+(index+1)+' in '+store+' must match the stored type ('+expected+'). '+key+' has type '+actual+'.');
+        spec.slots.set(key,index);
+      });
+      if(action!=='lookup'){
+        if(spec.writes&&!equal(keys,spec.writes))throw Error('Writes to '+store+' must use '+spec.writes.join(' + ')+'. Only lookups can use other fields.');
+        spec.writes=keys;
+      }
+      stores.set(store,spec);
     });
   }
+  return stores;
 }
 function validateMemory(path,step){
   if(info(path).type!=='record')throw Error('Choose a record before adding memory.');
@@ -1329,12 +1355,21 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
         add(review,'p','Choose an input in Extract before adding a calculation.');
         button(review,'Choose Bitcoin fields',()=>chooseStage(0),'primary');return;
       }
+      const writers=new Map();
+      for(const p of model.steps)if(p.at(-1).startsWith('memory ')){
+        const rule=memoryRule(p.at(-1));
+        if(rule.action!=='lookup')writers.set(rule.store,rule.keys);
+      }
       for(const [title,items] of [['Inputs',model.sources],['Operations',model.steps]]){
         if(items.length)add(review,'h3',title);
         for(const p of items)if(!blocked(p)){
           const step=p.at(-1),op=words(step)[0];
           const b=item(p,p.length===1?fieldLabel(field(p[0])):processes[op]||friendly(op),null,
             (p.length===1?titles[groupFor(field(p[0]))]:fieldLabel(field(p[0]))+' · '+describe(step))+(kept(p)>=0?' · Collected':''));
+          if(op==='memory'){
+            const rule=memoryRule(step),mapping=memoryMapping(rule,writers.get(rule.store));
+            if(mapping)add(b,'small',mapping);
+          }
           b.title=caption(p);b.setAttribute('aria-current',String(equal(path,p)));
         }
       }
@@ -2286,6 +2321,12 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     message(existing?'Already collected as '+existing.name+'. Selected its branch.':'Added '+b.name+'. Choose Collect to keep its results.');
   }
   let category='';
+  const memoryKeys=()=>['','-1','-2','-3'].map(s=>id('memory-key'+s).value).filter(Boolean);
+  function checkMemoryDraft(next,editing){
+    const all=[...bottles.map(b=>b.path),...tips];
+    const updated=all.map(p=>editing&&prefix(path,p)?[...next,...p.slice(path.length)]:p);
+    return checkMemoryStores([...updated,next]);
+  }
   function chooser(){
     controls.hidden=panel==='rest'||panel==='continue';
     if(controls.hidden){controls.replaceChildren();return}
@@ -2431,7 +2472,8 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
           '<details class="al-memory-extra" '+(rule.keys.length>1?'open':'')+'><summary>Combine up to four key fields</summary><div class="al-memory">'+
           [1,2,3].map(i=>select('memory-key-'+i,'Key '+(i+1),[['','None'],...keys],rule.keys[i])).join('')+'</div></details>'+
           '<div class="al-memory">'+select('memory-if','Apply when',[['','Always'],...entries],rule.field)+'<div id="al-memory-test"></div></div>'+
-          note('Each key remembers one unsigned whole number across blocks. Use the same name and key fields to read it again. A missing key starts at zero.')+
+          '<p id="al-memory-map" class="al-note" role="status" aria-live="polite"></p>'+
+          note('Each key stores one unsigned whole number. Lookups can use different fields of the same types in the same order. Check Memory found to distinguish a missing key from zero.')+
           note('Extract a field to see the value before or after, whether the key was found, whether the action applied, or its status.')+
           btn('apply-memory',editing?'Update memory':'Connect memory','primary');
         const showAction=()=>{id('memory-value').parentElement.hidden=id('memory-action').value==='lookup'};
@@ -2441,7 +2483,26 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
             (type==='bool'?select('memory-literal','Value',[['true','True'],['false','False']],literal):
             '<label>'+(type==='hex'?'Value (hex)':'Value')+'<input id="al-memory-literal" autocomplete="off" value="'+esc(literal)+'"></label>'):'';
         };
-        id('memory-action').onchange=showAction;showAction();
+        const showMapping=()=>{
+          const store=id('memory-store').value.trim(),action=id('memory-action').value,keys=memoryKeys();
+          const summary=id('memory-map');
+          summary.removeAttribute('data-error');
+          summary.textContent='';
+          if(!identifier.test(store))return;
+          try{
+            if(new Set(keys).size!==keys.length)throw Error('Choose distinct key fields.');
+            const step=['memory',store,action,keys.join(','),'-'].join(' ');
+            const spec=checkMemoryDraft([...source,step],editing).get(store);
+            summary.textContent=action==='lookup'?
+              memoryMapping({keys,action},spec.writes)||'No write to '+store+' on this bench yet.':
+              'Store '+store+' by '+keys.join(' + ')+'.';
+          }catch(error){
+            summary.dataset.error='true';summary.textContent=error.message;
+          }
+        };
+        id('memory-store').oninput=showMapping;
+        for(const k of ['key','key-1','key-2','key-3'])id('memory-'+k).onchange=showMapping;
+        id('memory-action').onchange=()=>{showAction();showMapping()};showAction();showMapping();
         id('memory-if').onchange=()=>showCondition(false);showCondition(true);
         return
       }
@@ -3217,7 +3278,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     if(cmd==='edit-memory'){panel='config';op=cmd;render();return}
     if(cmd==='apply-memory'){
       const store=id('memory-store').value.trim(),action=id('memory-action').value;
-      const keys=['','-1','-2','-3'].map(s=>id('memory-key'+s).value).filter(Boolean);
+      const keys=memoryKeys();
       const value=action==='lookup'?'-':id('memory-value').value;
       const key=id('memory-if').value,literal=id('memory-literal')?.value.trim();
       if(!identifier.test(store))throw Error('Start the memory name with a lowercase letter. Use only lowercase letters, digits and underscores.');
@@ -3225,9 +3286,10 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       const step=['memory',store,action,keys.join(','),value,...(key?['if',key,id('memory-compare').value,literal]:[])].join(' ');
       const editing=op==='edit-memory',source=editing?path.slice(0,-1):path;
       validateMemory(source,step);
-      const next=[...source,step],all=[...bottles.map(b=>b.path),...tips];
-      checkMemoryStores([next,...all.map(p=>editing&&prefix(path,p)?[...next,...p.slice(path.length)]:p)]);
+      const next=[...source,step];
+      checkMemoryDraft(next,editing);
       if(editing){
+        const all=[...bottles.map(b=>b.path),...tips];
         if(!equal(path,next)){
           if(all.some(p=>prefix(next,p)))throw Error('That memory step already has a branch. Select its flask to continue.');
           for(const p of all.filter(p=>prefix(path,p)))p[path.length-1]=step;

@@ -631,3 +631,5 @@
 #workspace-alchemy-panel #al-memory-test{display:contents}
 #workspace-alchemy-panel .al-memory-extra summary{cursor:pointer;font-size:13px;padding-block:5px;color:var(--accent)}
 #workspace-alchemy-panel .al-memory~button{margin-top:10px}
+#workspace-alchemy-panel #al-memory-map{overflow-wrap:anywhere;font-weight:600;color:var(--sky)}
+#workspace-alchemy-panel #al-memory-map[data-error]{color:var(--accent)}

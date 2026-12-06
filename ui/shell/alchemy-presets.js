@@ -163,7 +163,7 @@
     return validateRules(JSON.parse(atob(token.replaceAll('-','+').replaceAll('_','/'))));
   }
   const kinds={...operations.inscriptions.kinds,sequence_number:'int'};
-  const parentKinds={claimed_parents:'text',verified_parents:'text',parent_verified:'bool',parent_id:'text',invalid_parent_count:'uint'};
+  const parentKinds={claimed_parent_id:'text',claimed_parents:'text',verified_parents:'text',parent_verified:'bool',parent_id:'text',invalid_parent_count:'uint'};
   const positionFields=c=>Object.fromEntries(Object.entries(c.parent_tag?{...kinds,...parentKinds}:kinds).map(([key,v])=>[c.names[key]||key,v]));
   function renderRules(box,c){
     box.replaceChildren();

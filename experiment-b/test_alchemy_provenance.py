@@ -66,6 +66,8 @@ class ProvenanceTests(unittest.TestCase):
         good, mixed = self.apply(2, (CHILD, [(PARENT,0)], [(10,"51")],
             claim(two, one, two) + claim(one, ref(PARENT,2), ref(CHILD), b"x", one+b"\x00")))
         self.assertTrue(good["parent_verified"])
+        self.assertEqual(good["claimed_parent_id"], "")
+        self.assertEqual(mixed["claimed_parent_id"], "")
         self.assertEqual(json.loads(good["claimed_parents"]), [PARENT+"i1",PARENT+"i0",PARENT+"i1"])
         self.assertEqual(json.loads(good["verified_parents"]), [PARENT+"i1",PARENT+"i0"])
         self.assertFalse(mixed["parent_verified"])
@@ -93,6 +95,57 @@ class ProvenanceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             alchemy.plan(instructions("blocks\nstate from 0\ningredient decoded_tx\n"+
                                       step()+"\nfield parent_id\ncollect parents"))
+
+    def test_registration_is_independent_of_spend_across_moves_and_restarts(self):
+        # Only two-byte bodies register. A child needs both evidence checks.
+        recipe = ("blocks\nstate from 0\ningredient decoded_tx\n" +
+                  step(parent_tag="03", names={"inscription_id":"position_id"}) +
+                  "\nmemory registry first position_id height if body_length eq 2"
+                  "\nmemory registry lookup claimed_parent_id -\ncollect checks"
+                  "\nfilter parent_verified eq true\nfilter memory_found eq true"
+                  "\nfield position_id\ncollect accepted")
+        plan, definition = alchemy.plan(instructions(recipe))
+        early, unregistered, unpaid, late, other = (c*64 for c in "12345")
+        reward = subsidy(1)
+        blocks = [
+            block(1, ("cb1", [], [(10,"51")]*4 + [(reward-40,"51")])),
+            block(2, ("cb2", [], [(reward,"51")]),
+                  (early, [("cb1",0)], [(10,"51")]),
+                  (PARENT, [("cb1",1)], [(10,"51")]),
+                  (MOVED, [(PARENT,0)], [(10,"51")]),
+                  (CHILD, [(MOVED,0)], [(10,"51")]),
+                  (unregistered, [("cb1",2)], [(10,"51")])),
+            block(3, ("cb3", [], [(reward,"51")]),
+                  (unpaid, [("cb1",3)], [(10,"51")]),
+                  (late, [(CHILD,0)], [(10,"51")]),
+                  (other, [(unregistered,0)], [(10,"51")]))]
+        witness(blocks[1],1,0,claim(ref(PARENT)))
+        witness(blocks[1],2,0,TEXT)
+        witness(blocks[1],4,0,claim(ref(PARENT)))
+        witness(blocks[1],5,0,claim())
+        witness(blocks[2],1,0,claim(ref(PARENT)))
+        witness(blocks[2],2,0,claim(ref(PARENT)))
+        witness(blocks[2],3,0,claim(ref(unregistered)))
+
+        def replay(restart):
+            rows, saved, state = [], {}, KeyedState()
+            for height, b in enumerate(blocks, 1):
+                if restart:
+                    state = KeyedState(lambda keys:{k:saved.get(k) for k in keys})
+                rows.extend(alchemy.run_block(plan,definition,b"",height,b,{},
+                            dict(work=10000,out=1000,bytes=1000000),state))
+                saved.update(json.loads(json.dumps(state.changes)))
+            return rows
+
+        rows = replay(False)
+        self.assertEqual(rows, replay(True))
+        checks = {r["txid"]:json.loads(r["value"]) for r in rows if r["bottle"]=="checks"}
+        for txid, registered, verified in [(early,False,False),(CHILD,True,True),
+                                            (unpaid,True,False),(late,True,True),(other,False,True)]:
+            self.assertEqual(checks[txid]["memory_found"], registered)
+            self.assertEqual(checks[txid]["parent_verified"], verified)
+        self.assertEqual(checks[late]["memory_after"], 2)
+        self.assertEqual([r["value"] for r in rows if r["bottle"]=="accepted"], [CHILD+"i0",late+"i0"])
 
     def test_recipe_filter_and_checkpoint(self):
         plan, spec = alchemy.plan(instructions("blocks\nstate from 0\ningredient decoded_tx\n"+

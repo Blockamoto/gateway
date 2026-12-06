@@ -2,14 +2,20 @@
 
 ## Registration checks
 
-The experimental 0.8.0 bench can [verify a parent spend and update Memory](ALCHEMY-MEMORY.md). A recipe still cannot register an ID under one field and look it up using a different field on the same input. Proof of a spend alone does not establish eligibility under a recipe's rules.
+The experimental 0.8.0 bench can [check a registration and verify a spend independently](ALCHEMY-MEMORY.md#require-both-registration-and-proof-of-spend). Lookups support compatible fields in the same ordered stream. Writes retain a single key definition per store. A separate stream still needs a defined join and ordering rule.
 
-**Proposed next change** — allow a named memory to match compatible keys from different fields on the same ordered record stream. Keep the existing syntax and saved recipes working. Leave joins between independent streams for a separate design.
+## Collections and balances
 
-1. Let a registration write its own position ID. Allow a later row to look it up by its claimed parent ID. Require the same key count, order and compatible types. Show the key mapping in Process and flag mismatches before a run.
-2. Keep the spend check and registry lookup visible as independent results. Accept a child only if the parent was already registered and the spend is verified. Missing history must stop validation before it can be confused with an absent registration.
-3. Test earlier and later transactions within one block, a moved parent, a spent but unregistered parent, a registered but unspent parent, a failed first attempt and a restart between blocks. Compare continuous and checkpointed results.
-4. Reopen existing recipes, measure lookup time and memory against the current implementation, and verify the same results in desktop and narrow layouts before publishing a preview.
+**Proposed design.** Open Collections inside Table from the existing Timeline vial. Keep the recipe revision, selected range and source coordinates visible. Use the same record schema in the field picker, the grid and saved-input selection.
+
+1. **Changes** shows one named collection across a block range. Pin the revision and page by height and stable row position. Show coverage gaps separately from checked blocks with zero matches. Join related rows only through explicit source coordinates or declared keys.
+2. **Balances** shows a complete snapshot at a chosen block, including inactive holders. Define the key fields and units in the recipe. Allow balances by asset and holder, with optional available, reserved and total columns. Offer a link to the changes for that key.
+3. Retain an enumerable mapping from stored keys to their original fields for snapshot-enabled collections. Current hashed keys alone cannot recover holder names. Keep an exact checkpoint reference and chain hash. Require a verified prior state and continuous changes to the requested height. If either is missing, show the last verified height and the missing range.
+4. Test inactive accounts, a genuine zero, pending transfers, a missing block, a changed chain and a restart. Compare the snapshot with a replay before enabling it for a migrated index.
+
+## Upgrade from 0.7.9
+
+The [index migration audit](080-INDEX-MIGRATION.md) maps legacy definitions and profiles to recipes, lists gaps and proposes a reversible migration manifest. No importer is enabled by this plan.
 
 ## Earlier 0.7.9 scope
 

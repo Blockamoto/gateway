@@ -76,6 +76,7 @@ class ParentEvidenceTests(unittest.TestCase):
                 self.assertEqual((row["outpoint"], row["offset"]), (child["txid"] + ":1", 0))
                 self.assertEqual(json.loads(row["claimed_parents"]), [PARENT])
                 self.assertEqual(json.loads(row["verified_parents"]), [PARENT] if valid else [])
+                self.assertEqual(row["claimed_parent_id"], PARENT)
                 self.assertEqual(row["parent_id"], PARENT if valid else "")
                 self.assertIs(row["parent_verified"], valid)
                 self.assertEqual(row["invalid_parent_count"], int(not valid))

@@ -27,6 +27,7 @@ MODES = {"inscriptions": dict(
     offset="uint", location="text", content_type="text", body_length="uint", body="bytes",
 )}
 PARENT_KINDS = dict(claimed_parents="text", verified_parents="text", parent_id="text",
+                    claimed_parent_id="text",
                     parent_verified="bool", invalid_parent_count="uint")
 _COUNTERS = ("ord/blessed", "ord/cursed", "ord/sequence", "ord/unbound", "ord/lost")
 
@@ -242,7 +243,11 @@ def transition(block, height, keyed, modes, budget, *, funding=None, ruleset=Non
             claims = env["parents"]
             verified = list(dict.fromkeys(ref for ref in claims if ref in spent_ids))
             invalid = env["malformed"] + sum(ref not in spent_ids for ref in claims)
+            # A registry can check a single claim independently of the spend.
+            # Never pick an arbitrary parent from malformed or mixed claims.
+            single = not env["malformed"] and len(set(claims)) == 1
             row.update(claimed_parents=compact(claims), verified_parents=compact(verified),
+                       claimed_parent_id=claims[0] if single else "",
                        parent_id=verified[0] if verified else "", invalid_parent_count=invalid,
                        parent_verified=bool(verified) and not invalid)
             status.append(row["inscription_id"])

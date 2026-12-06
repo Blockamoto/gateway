@@ -47,7 +47,7 @@ In **Process**, select a record and choose **Memory**. From a blank bench, one w
 | `memory_before`, `memory_after` | Values on either side of the action. Use the flags to distinguish an absent key from zero. |
 | `memory_status` | Lookups report `found` or `missing`. Writes report `inserted`, `updated` or `exists`. Check `skipped`, `missing_key`, `invalid_value`, `insufficient` and `overflow` before counting accepted changes. |
 
-Memory belongs to a recipe revision and its checkpoint history. Use the same input path and ordered key fields when sharing a named store. Adjacent rules run in source row order. A shared step feeding several collections writes once. A gap in prior coverage needs a compatible checkpoint or replay.
+Memory belongs to a recipe revision and its checkpoint history. Use the same input path for a named store. Writes share one ordered key definition. Lookups may select other fields with matching types in the same positions. Adjacent rules run in source row order. A shared step feeding several collections writes once. A gap in prior coverage needs a compatible checkpoint or replay.
 
 ## Verify a claimed parent before writing
 
@@ -64,4 +64,28 @@ The tracker follows the parent's position through spends. The child transaction 
 
 The [parent evidence test](../experiment-b/test_alchemy_parent_evidence.py) checks the original child transaction in block 843701 against the documented prior position and both funding amounts. It repeats the check with an unrelated parent ID and expects rejection. Run it from `experiment-b` with `python -B -m unittest test_alchemy_parent_evidence`.
 
-See the [next planned change](GATEWAY-ROADMAP.md#registration-checks) for the distinction between a spend and a prior registration.
+## Require both registration and proof of spend
+
+In the position rules choose **Position ID and number** and set the parent tag to `03`. Choose which positions qualify for registration. The following fragment uses a two-byte body as a deliberately simple example condition. Replace that condition with your actual registration rule. These lines go after the generated `number_positions` step.
+
+```text
+memory registry first position_id height if body_length eq 2
+memory registry lookup claimed_parent_id -
+collect checks
+filter parent_verified eq true
+filter memory_found eq true
+field position_id
+collect accepted
+```
+
+The first step records a qualifying position's height. The second uses the same registry to check the claimed ID. Process shows the lookup mapping as `claimed_parent_id → position_id`. A lookup only reads data that has reached that step in source order. Later transactions cannot validate earlier claims.
+
+The checks vial preserves both decisions. A registration without a spend fails, as does a spend without a registration. The accepted vial contains just the qualifying child IDs. The single-claim field is empty if the claim is absent, malformed or identifies multiple distinct parents. Inspect the list fields for multi-parent rules.
+
+A rule that writes before it reads can see its own write. For a rule that needs strictly previous state, put the lookup first and collect its result before the write. The independent spend check in this example also prevents a self-claim from passing.
+
+## Browse a collection
+
+A named vial can hold one scalar per result or a whole record. A single recipe can collect several vials. In Timeline, expand the recipe and open a vial in Table. The saved fields view shows one block at a time. Expand a whole Memory record to see both the input fields and the outcome. A block may be fully checked even when a filter emits no rows.
+
+A list of changes cannot show every current holder without earlier state. See the [Collections and balances plan](GATEWAY-ROADMAP.md#collections-and-balances).

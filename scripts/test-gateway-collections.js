@@ -72,4 +72,9 @@ for(const [title,kinds] of [['Distribute a count',GatewayAlchemyPresets.allocati
 const ordered='blocks\nstate from 0\ningredient decoded_tx\nledger satline last first first\ncollect custom';
 assert.ok(describe({recipe:ordered})[0].recordKeys.includes('source_stride'));
 assert.ok(!describe({recipe:ordered.replace(' last first first','')})[0].recordKeys.includes('source_stride'));
+const memory='blocks\nstate from 0\ningredient decoded_tx\nledger outputs\nmemory totals add vout value_sats\nfilter memory_applied eq true\ncollect updates\nfield memory_after\ncollect total';
+const [updates,total]=describe({recipe:memory});
+const columns=childrenOf(updates).map(f=>f.source);
+for(const key of ['vout','value_sats','memory_found','memory_before','memory_after','memory_applied','memory_status'])assert(columns.includes(key),key);
+assert.deepEqual(childrenOf(total),[]);
 console.log('PASS collection identities, levels and nested stored field paths.');

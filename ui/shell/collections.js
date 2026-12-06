@@ -27,6 +27,10 @@
            steps.slice(projection+1).every(s=>/^(filter |since |between )/.test(s)))result.opcode=true;
         // Only a whole parsed record can expand. A field projection or a
         // reduction after the last parser has its own scalar result.
+        const memoryAt=steps.findLastIndex(step=>step.startsWith('memory '));
+        if(memoryAt>=0&&steps.slice(memoryAt+1).every(step=>/^(filter |first by |since |between )/.test(step))){
+          result.recordKeys=Object.keys(global.GatewayAlchemy.recordFields(path));
+        }
         const parsedAt=steps.findLastIndex(step=>step.startsWith('parse '));
         if(parsedAt>=0&&steps.slice(parsedAt+1).every(step=>/^(filter |first by |since |between )/.test(step))){
           result.recordKeys=Object.keys(global.GatewayAlchemy.recordFields(path));

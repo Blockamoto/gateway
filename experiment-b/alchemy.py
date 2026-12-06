@@ -290,8 +290,7 @@ def plan(lines):
                     def parse_literal(kind, comparison, literal):
                         return predicate(Stream(stream.level, kind, stream.field), [comparison, literal])[1]
                     rule = operations.memory_rule(args, kinds, parse_literal)
-                    if stores.setdefault(rule.store, (path, rule.keys)) != (path, rule.keys):
-                        raise ValueError("Use one source and key per memory store. Put conditions on adjacent memory steps")
+                    operations.bind_memory(stores, path, rule, kinds)
                     program = programs.setdefault(path, [])
                     node = (parent, rule)
                     if node not in program:

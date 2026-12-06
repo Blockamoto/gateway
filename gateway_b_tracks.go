@@ -76,7 +76,7 @@ func (e bTrackEntry) canRun() bool {
 	// interpreter may run its own recipes but never inherits older revisions.
 	previous := false
 	for _, version := range []string{priorTableInterpreter, sparseTableInterpreter, blockFieldsInterpreter,
-		alchemyInterpreter, extendedAlchemyInterpreter, bottleInterpreter, structureInterpreter, ledgerInterpreter, parseInterpreter, progressInterpreter, sourceSpanInterpreter, instructionInterpreter, instructionFieldInterpreter, sharedScriptInterpreter, opcodeSetInterpreter, operationInterpreter, rangeInterpreter, colourInterpreter, allocationInterpreter, positionInterpreter, counterInterpreter, portableCounterInterpreter, directFieldInterpreter, savedFieldInterpreter, memoryInterpreter} {
+		alchemyInterpreter, extendedAlchemyInterpreter, bottleInterpreter, structureInterpreter, ledgerInterpreter, parseInterpreter, progressInterpreter, sourceSpanInterpreter, instructionInterpreter, instructionFieldInterpreter, sharedScriptInterpreter, opcodeSetInterpreter, operationInterpreter, rangeInterpreter, colourInterpreter, allocationInterpreter, positionInterpreter, counterInterpreter, portableCounterInterpreter, directFieldInterpreter, savedFieldInterpreter, memoryInterpreter, registrationInterpreter} {
 		if version == current {
 			return previous
 		}
@@ -93,6 +93,9 @@ const savedFieldInterpreter = "3265e5fe5037223fbafb2632febd81077635cc8639a35d7a6
 
 // Keyed recipe memory and opt-in parent verification preserve prior recipe defaults.
 const memoryInterpreter = "25dba36ff3f121cc17d67721a6b07be6b34d71348ff6f4c10758ec308632c896"
+
+// Compatible key aliases and a separate claimed parent ID for registration checks.
+const registrationInterpreter = "97b5146988903a619c960e8c4c74dddb5036ee5a5baefa88bcc5375a6648c0c9"
 
 // Git stores the same Python sources with LF endings in a fresh checkout.
 const portableCounterInterpreter = "d4c110873a6bd57873fb22463c8ece58dbb9ebd85e20cb7815f5e8ea9af63008"

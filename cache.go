@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -424,7 +425,7 @@ func (a *app) enforceCacheLimitPolicy(force bool) {
 	capMB := a.settings.StorageCapMB
 	enabled := a.settings.CacheBlocks
 	a.settingsMu.RUnlock()
-	if (!enabled && !force) || capMB == 0 {
+	if (!enabled && !force) || capMB <= 0 || capMB > math.MaxInt64>>20 {
 		return
 	}
 	limit := capMB * 1024 * 1024
@@ -467,9 +468,13 @@ func (a *app) enforceCacheLimitPolicy(force bool) {
 	// knowledge remains useful and can always be rechecked against Bitcoin.
 	a.cacheMu.Lock()
 	for hash, entry := range a.cacheIndex.Blocks {
-		if _, err := os.Stat(filepath.Join(a.dataDir, "blocks", "raw", entry.Prefix+".block")); err != nil {
+		if _, err := os.Stat(filepath.Join(a.dataDir, "blocks", "raw", entry.Prefix+".block")); os.IsNotExist(err) {
 			delete(a.cacheIndex.Blocks, hash)
-			delete(a.cacheIndex.Heights, strconv.FormatInt(entry.Height, 10))
+			// Another block at the same height may still be cached after a fork.
+			height := strconv.FormatInt(entry.Height, 10)
+			if a.cacheIndex.Heights[height] == hash {
+				delete(a.cacheIndex.Heights, height)
+			}
 		}
 	}
 	a.cacheMu.Unlock()

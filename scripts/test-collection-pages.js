@@ -49,7 +49,12 @@ async function check(browser,width){
     const field=page.getByLabel('Exact value');
     await field.fill('slow');
     const pending=page.waitForRequest(r=>r.url().includes('value=slow'));
-    await button('Show').click();await pending;await field.fill('changed');
+    await button('Show').click();await pending;
+    await button('Cancel lookup').click();late?.();
+    assert.equal(await field.inputValue(),'slow');assert.equal(await rows.count(),0);
+    await page.getByText('Lookup cancelled.',{exact:false}).waitFor();
+    const again=page.waitForRequest(r=>r.url().includes('value=slow'));
+    await button('Show').click();await again;await field.fill('changed');
     late?.();await button('Show').click();await rows.nth(39).waitFor();
     assert.equal(await field.inputValue(),'changed');
     await button('Close').click();
@@ -60,6 +65,33 @@ async function check(browser,width){
     });
     await button('Open Alchemy').click();
     assert(await page.evaluate(()=>window.opened&&!document.querySelector('dialog[open]')));
+    await page.addScriptTag({path:path.join(__dirname,'..','ui','shell','collection-balances.js')});
+    await page.evaluate(()=>{
+      const root=document.createElement('main');document.body.append(root);
+      GatewayCollectionBalances.choices=()=>[{id:'totals',mode:'memory',label:'Totals',key:'holder'}];
+      window.balanceReads=[];
+      const api=async url=>{
+        const q=new URL(url,location.href).searchParams;
+        const cursor=q.get('cursor'),offset=q.has('offset')?Number(q.get('offset')):Number(cursor||0);
+        balanceReads.push([cursor,q.get('offset')]);
+        if(cursor&&window.expireBalance)throw Error('Snapshot expired');
+        return {index:'example',collection:'totals',revision:'r',height:41,state:'ready',checked_through:41,
+          keys:['holder'],mode:'memory',origin:0,changes:101,block_hash:'checked',offset,count:101,
+          rows:Array.from({length:Math.min(50,101-offset)},(_,i)=>({key:['Holder '+(offset+i)],total:'1',changed:41})),
+          page_cursor:offset?'back-'+offset:undefined,next:offset<100?String(offset+50):undefined};
+      };
+      GatewayCollectionBalances.mount({root,entry:{id:'example',revision:'r'},height:41,api});
+    });
+    const holder=n=>page.getByText('Holder '+n,{exact:true}).waitFor();
+    await holder(0);await button('Next page').click();await holder(50);
+    await button('Next page').click();await holder(100);
+    await button('Previous page').click();await holder(50);
+    await button('Next page').click();await holder(100);
+    await button('First page').click();await holder(0);
+    assert.deepEqual(await page.evaluate(()=>balanceReads.slice(-3)),[['back-100','50'],['100',null],['back-100','0']]);
+    await page.evaluate(()=>window.expireBalance=true);
+    await button('Next page').click();await button('Restart from page one').click();await holder(0);
+    assert.deepEqual(await page.evaluate(()=>balanceReads.at(-1)),[null,null]);
     assert.deepEqual(errors,[]);
     console.log('PASS',width,'forward, backward, changed snapshot, restart, cancelled request');
   }finally{late?.();await page.close()}

@@ -177,6 +177,9 @@ func (a *app) handleBTrackBrowser(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if snapshot.Name != "" {
+			if cursor == bSnapshotFirstPage {
+				cursor = ""
+			}
 			after, err := bSnapshotAfter(unit, snapshot.Name, cursor)
 			if err != nil {
 				jsonError(w, 400, err)
@@ -187,7 +190,9 @@ func (a *app) handleBTrackBrowser(w http.ResponseWriter, r *http.Request) {
 				jsonError(w, 409, err)
 				return
 			}
-			page.Next = signBSnapshotPage(s, h, hash, unit, purpose, page.Next)
+			sign := bSnapshotSigner(s, h, hash, unit, purpose, q.Get("cursor"))
+			reply["first_cursor"] = sign(bSnapshotFirstPage)
+			page.Next = sign(page.Next)
 			reply["snapshot"], reply["page"] = snapshot, page
 			respond()
 			return

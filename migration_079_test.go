@@ -52,8 +52,8 @@ func migration079Fixture(t *testing.T) *app {
 	}
 	return &app{dataDir: root, headersPath: file}
 }
-func TestMigration079SparseRoundtrip(t *testing.T) {
-	a := migration079Fixture(t)
+func migration079RetainOne(t *testing.T, a *app) {
+	t.Helper()
 	raw := mainnetBlockOne(t)
 	hash := hash256(raw[:80])
 	digest := sha256.Sum256(raw)
@@ -84,6 +84,12 @@ func TestMigration079SparseRoundtrip(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(a.dataDir, "indexes", "legacy-ledger"), 0700); err != nil {
 		t.Fatal(err)
 	}
+}
+func TestMigration079SparseRoundtrip(t *testing.T) {
+	a := migration079Fixture(t)
+	migration079RetainOne(t, a)
+	raw := mainnetBlockOne(t)
+	hash := hash256(raw[:80])
 	before := migration079Files(t, a.dataDir)
 	stage := filepath.Join(t.TempDir(), "comparison")
 	run := func(command string, expected bool) migration079Manifest {
@@ -253,6 +259,25 @@ func TestMigration079SpendDirection(t *testing.T) {
 		t.Fatal(err)
 	}
 	tx := block.Transactions[1]
+	old := t.TempDir()
+	legacy := migration079WriteFrozen(t, old, migration079Spender170, false)
+	headers, err := os.ReadFile(a.headersPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := findIndexDefinition("txo-spender")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := &indexStore{profileRoot: old, definition: d, dir: filepath.Join(old, "indexes", "browse", "txo-spender")}
+	fields, err := bTXIOSources(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hit, n, err := migration079CompareHeight(reader, store, fields, migration079Member{Commit: legacy.Checkpoint.Commitment}, headers, 170, []bTrackRange{{Start: 170, End: 170}})
+	if err != nil || !hit || n != 1 {
+		t.Fatal("legacy spend comparison", hit, n, err)
+	}
 	point := tx.Inputs[0].PrevTxID + ":0"
 	for _, query := range []string{"outpoint=" + point, "height=170&tx_index=1&input_index=0"} {
 		v := txioTestQuery(t, reopened, e, "from=170&to=170&"+query, 200)

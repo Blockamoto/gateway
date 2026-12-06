@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"os"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 )
@@ -70,6 +73,47 @@ func TestBLookupSparsePacks(t *testing.T) {
 	q.Value = r.Transactions[0].ID
 	q.Offset = 6*count - 1
 	run("warm paged hit", 0, 6*count)
+	// Compare exactly the same single-row page with and without its pin.
+	// Both read all coverage metadata and materialize the selected source.
+	fresh, err := a.lookupBTrack(ctx, q)
+	if err != nil || fresh.digestPages != 18 || len(fresh.Matches) != 1 {
+		t.Fatal(err, fresh)
+	}
+	q.Snapshot = fresh.Snapshot
+	paged, err := a.lookupBTrack(ctx, q)
+	if err != nil || paged.digestPages != 0 || paged.Total != fresh.Total || paged.Snapshot != fresh.Snapshot || len(paged.Matches) != 1 || paged.Matches[0].Row != fresh.Matches[0].Row {
+		t.Fatal(err, paged)
+	}
+	t.Logf("exact digest pages read: fresh=%d pinned=%d", fresh.digestPages, paged.digestPages)
+	q.Offset = 0
+	paged, err = a.lookupBTrack(ctx, q)
+	if err != nil || paged.digestPages != 0 || len(paged.Matches) != 1 || paged.Matches[0].Height != 1 {
+		t.Fatal(err, paged)
+	}
+	// Damage a non-returned pack in place. Its data page must be checked
+	// and rebuilt, even though it still has the original directory.
+	path := lookupIndexPath(s, q, 32)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data[0] ^= 1
+	if err = os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	changed := time.Now().Add(-time.Hour)
+	if err = os.Chtimes(path, changed, changed); err != nil {
+		t.Fatal(err)
+	}
+	repaired, err := a.lookupBTrack(ctx, q)
+	if err != nil || repaired.Built != 1 || repaired.Total != fresh.Total || repaired.digestPages != 7 {
+		t.Fatal(err, repaired)
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if v, err := a.lookupBTrack(canceled, q); !errors.Is(err, context.Canceled) || v.Total != 0 {
+		t.Fatal("canceled cached page", v, err)
+	}
 	fields, err := bTXIOSources(e)
 	if err != nil {
 		t.Fatal(err)
@@ -82,7 +126,18 @@ func TestBLookupSparsePacks(t *testing.T) {
 			t.Fatal(err, v)
 		}
 	}
-	q.Value = "absent"
+	// A pinned page still has to authenticate its returned source rows.
+	idx, _, err := s.readIndex(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.writeSlot(ctx, 0, idx.Slots[1].Offset, []byte("!"), false); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := a.lookupBTrack(ctx, q); err == nil || v.Total != 0 {
+		t.Fatal("accepted damaged materialized result", v, err)
+	}
+	q.Offset = 6*count - 1
 	if err = os.Truncate(s.groupPath(32, ".pack"), 0); err != nil {
 		t.Fatal(err)
 	}
@@ -101,6 +156,40 @@ func TestBLookupAlternatingWindows(t *testing.T) {
 		got, err := a.lookupBTrack(context.Background(), q)
 		if err != nil || got.Total != 1 || len(got.Matches) != 1 || got.Matches[0].Height != h || i >= 2 && got.Built != 0 {
 			t.Fatal("alternating window", h, got, err)
+		}
+	}
+}
+
+// Interleave readers and writers across the eviction boundary. Counts must
+// never be returned for the key that previously occupied a recycled slot.
+func TestBLookupMemoBounded(t *testing.T) {
+	var m bLookupMemo
+	var workers sync.WaitGroup
+	for n := 0; n < 4; n++ {
+		workers.Add(1)
+		go func(start int) {
+			defer workers.Done()
+			for i := start; i < bLookupMemoLimit+1000; i += 4 {
+				var k [32]byte
+				binary.LittleEndian.PutUint64(k[:8], uint64(i))
+				var counts bLookupCounts
+				counts.Present = true
+				counts.Rows[31] = i + 1
+				m.put(k, counts)
+				if got, ok := m.get(k); ok && (!got.Present || got.Rows[31] != i+1) {
+					t.Errorf("wrong memo key %d", i)
+					return
+				}
+			}
+		}(n)
+	}
+	workers.Wait()
+	if len(m.index) != bLookupMemoLimit || len(m.ring) != bLookupMemoLimit || m.next != 1000 {
+		t.Fatal(len(m.index), len(m.ring), m.next)
+	}
+	for key, i := range m.index {
+		if m.ring[i].key != key {
+			t.Fatal("stale memo index")
 		}
 	}
 }

@@ -36,6 +36,7 @@ type bLookupMatch struct {
 }
 
 type bLookupResult struct {
+	digestPages  int            // internal I/O accounting, excluded from the HTTP response
 	Snapshot     string         `json:"snapshot,omitempty"`
 	Matches      []bLookupMatch `json:"matches"`
 	Total        int            `json:"total"`

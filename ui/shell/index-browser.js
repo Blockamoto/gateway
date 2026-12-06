@@ -175,7 +175,7 @@ window.GatewayIndexBrowser=(()=>{
       if([...view.options].some(o=>o.value===current))view.value=current;
     }
     function snapshotPage(cursor='',previous=[]){
-      const node={kind:'snapshot',params:{snapshot:view.value,cursor},previous};
+      const node={kind:'snapshot',params:{snapshot:view.value,...(cursor?{cursor}:{})},previous};
       block.snapshot?.controller?.abort();
       block.snapshot=node;load(node);
     }
@@ -190,13 +190,19 @@ window.GatewayIndexBrowser=(()=>{
         row(restart?pageButton('Restart from page one','restart',()=>snapshotPage()):pageButton('Retry','retry',()=>load(node)),node.error);
         return;
       }
-      if(!node.data){messageRow('Reading saved outputs…',0);return}
+      if(!node.data){
+        const cancel=pageButton('Cancel check','cancel',()=>{
+          view.value='';view.onchange();view.focus();
+        });
+        row(cancel,node.params.cursor?'Reading saved outputs…':'Checking saved history through block '+block.params.height+'…');
+        return;
+      }
       const {coins,next}=node.data.page;
       status.textContent='Saved snapshot · '+(selected()?.name||selected()?.title||selectedID)+' · after block '+node.data.height;
       const mode=node.data.snapshot.mode;
       const controls=el('div',undefined,'index-browser-controls');
       if(node.previous.length)controls.append(pageButton('Previous page','previous',()=>snapshotPage(node.previous.at(-1),node.previous.slice(0,-1))));
-      if(next)controls.append(pageButton('Next page','next',()=>snapshotPage(next,[...node.previous,node.params.cursor])));
+      if(next)controls.append(pageButton('Next page','next',()=>snapshotPage(next,[...node.previous,node.params.cursor||node.data.first_cursor||''])));
       const name=view.selectedOptions[0].textContent;
       row(name,'After block '+node.data.height,'Page '+(node.previous.length+1));
       if(!coins.length)messageRow(next||node.previous.length?'No unspent outputs on this page.':'No unspent outputs at this height.',0);

@@ -145,9 +145,10 @@ func buildLookupIndex(ctx context.Context, s *bTrackStore, e bTrackEntry, p bTra
 }
 
 type bLookupCounts struct {
-	Rows    [bTrackPackHeights]int
-	Present bool
-	reuse   *bLookupDirectory // only set after validating an incomplete directory
+	digestPages int
+	Rows        [bTrackPackHeights]int
+	Present     bool
+	reuse       *bLookupDirectory // only set after validating an incomplete directory
 }
 
 func lookupIndexCounts(ctx context.Context, path, identity string, p bTrackPackIndex, q bLookupQuery, first, last int64) (bLookupCounts, error) {
@@ -184,11 +185,26 @@ func lookupIndexCounts(ctx context.Context, path, identity string, p bTrackPackI
 		return out, err
 	}
 	sum := sha256.Sum256(raw)
-	var d bLookupDirectory
-	if !bytes.Equal(footer[4:], sum[:]) || json.Unmarshal(raw, &d) != nil || d.Identity != identity {
+	if !bytes.Equal(footer[4:], sum[:]) {
 		return out, errLookupMiss
 	}
 	digest := sha256.Sum256([]byte(q.Value))
+	var key [32]byte
+	if !q.List && !q.TXIO {
+		key = bLookupMemoKey(path, identity, sum, digest, first, last, stat.ModTime().UnixNano(), stat.Size())
+		// Only exact page requests can reuse counts. Fresh queries verify
+		// candidate pages. Every path still checks the source inventory,
+		// selected headers, snapshot identity and materialized results.
+		if q.Snapshot != "" {
+			if hit, ok := bLookupPages.get(key); ok {
+				return hit, ctx.Err()
+			}
+		}
+	}
+	var d bLookupDirectory
+	if json.Unmarshal(raw, &d) != nil || d.Identity != identity {
+		return out, errLookupMiss
+	}
 	target := fmt.Sprintf("%x", digest)
 	var offset int64
 	partial := false
@@ -223,6 +239,7 @@ func lookupIndexCounts(ctx context.Context, path, identity string, p bTrackPackI
 			if target < page.First || target > page.Last {
 				continue
 			}
+			out.digestPages++
 			buf := make([]byte, page.Count*32)
 			if _, err = f.ReadAt(buf, page.Start); err != nil {
 				return out, err
@@ -242,6 +259,12 @@ func lookupIndexCounts(ctx context.Context, path, identity string, p bTrackPackI
 	if partial {
 		out.reuse = &d
 		return out, errLookupMiss
+	}
+	if err = ctx.Err(); err != nil {
+		return out, err
+	}
+	if !q.List && !q.TXIO {
+		bLookupPages.put(key, out)
 	}
 	return out, nil
 }
@@ -267,6 +290,8 @@ func lookupPackCounts(ctx context.Context, s *bTrackStore, e bTrackEntry, p bTra
 	if err != nil {
 		return bLookupCounts{}, false, err
 	}
+	priorReads := counts.digestPages
 	counts, err = lookupIndexCounts(ctx, path, identity, p, q, first, last)
+	counts.digestPages += priorReads
 	return counts, true, err
 }

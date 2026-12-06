@@ -31,12 +31,28 @@ func bSnapshotPageMAC(s *bTrackStore, height int64, hash, unit, purpose, expiry,
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
+// First-page returns have a signed, nonempty marker. An absent cursor
+// always means a fresh lookup and must still verify the full history.
+const bSnapshotFirstPage = "first"
+
 func signBSnapshotPage(s *bTrackStore, height int64, hash, unit, purpose, cursor string) string {
-	if cursor == "" {
-		return ""
+	return bSnapshotSigner(s, height, hash, unit, purpose, "")(cursor)
+}
+
+// All links in a table session share the original expiry. Following Next
+// and Previous cannot indefinitely renew an earlier history check.
+// verifiedToken, when present, has already passed openBSnapshotPage.
+func bSnapshotSigner(s *bTrackStore, height int64, hash, unit, purpose, verifiedToken string) func(string) string {
+	expiry, _, _ := strings.Cut(verifiedToken, ".")
+	if verifiedToken == "" {
+		expiry = strconv.FormatInt(time.Now().Add(5*time.Minute).Unix(), 10)
 	}
-	expiry := strconv.FormatInt(time.Now().Add(5*time.Minute).Unix(), 10)
-	return expiry + "." + bSnapshotPageMAC(s, height, hash, unit, purpose, expiry, cursor) + "." + cursor
+	return func(cursor string) string {
+		if cursor == "" {
+			return ""
+		}
+		return expiry + "." + bSnapshotPageMAC(s, height, hash, unit, purpose, expiry, cursor) + "." + cursor
+	}
 }
 
 func openBSnapshotPage(s *bTrackStore, height int64, hash, unit, purpose, token string) (string, error) {

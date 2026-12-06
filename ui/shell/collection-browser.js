@@ -142,12 +142,19 @@
     };
     async function run(offset=0,snapshot=''){
       reset();const signal=controller.signal;
+      const cancel=button('Cancel lookup',()=>{
+        if(signal.aborted)return;
+        reset();note.textContent='Lookup cancelled. Your selection is unchanged.';
+        tools.querySelector('.cb-go')?.focus();
+      });
+      if(mode!=='Balances')results.append(cancel);
       try{
         const e=entry(),bounds=range(),term=value.value;
         note.textContent='Checking saved blocks…';
         if(mode==='Sats'){
           const height=bounds.to??options.height??e.coverage?.at(-1)?.end_height;
           if(!Number.isSafeInteger(height))throw Error('Enter a block height for this snapshot.');
+          note.textContent='Checking saved history through block '+fmt(height)+'…';
           const q=new URLSearchParams({recipe:e.id,revision:e.revision,height});
           const s=sat.value.trim(),m=/^([a-f0-9]{64}:\d+):(\d+)$/i.exec(s);
           if(m){q.set('outpoint',m[1].toLowerCase());q.set('offset',m[2])}
@@ -225,7 +232,7 @@
         if(signal.aborted)return;
         note.textContent=err.message;
         if(snapshot&&err.status===409)results.replaceChildren(button('Restart from page one',()=>run()));
-      }
+      }finally{cancel.remove()}
     }
     function selectTab(name){
       mode=name;reset();tools.replaceChildren();

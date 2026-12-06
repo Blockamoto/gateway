@@ -50,6 +50,20 @@ Use the staged recipe ID and revision from the receipt for collection searches a
 
 A gap can hide a creation or a spend. A recorded input still identifies its prevout when the funding block is absent. The amount and script of that prevout require the creation record. An empty spend list by itself never proves an output is unspent. The importer does not reconstruct complete balances, UTXO membership, sat ranges, inscription history, witness columns or derived protocol state.
 
+## Compare old sparse answers with staged collections
+
+Stop both profiles, then run the optional read-only check against a completed v2 or v3 stage.
+
+~~~powershell
+.\Gateway.exe migrate-079 compare -source D:\Gateway079 -stage E:\GatewayComparison
+~~~
+
+The command first runs normal verification. It then reads the original published singleton receipts under `indexes/browse/tx-locator` and `indexes/browse/txo-spender`. Transaction point windows take precedence over older point leaves and the singleton head. The tool validates receipt identities, record digests and selected block anchors. It compares transaction IDs at absolute positions and, for every overlapping spending block, the spending transaction, input ordinal and referenced TXID and output number. V3 uses the original immutable translation catalogue, including pending outpoints. A missing or corrupt required bridge, stale anchor or conflicting answer fails the check without changing either profile or its receipt.
+
+The **Locator** and **Spender** sections report independent coverage. **ComparedBlocks** counts shared heights, including a verified coinbase-only block with zero spend rows. **LegacyOnlyBlocks** counts old heights without a retained body in the staged projection. **StageOnlyBlocks** counts retained heights without that legacy receipt. **ComparedRows** counts equivalent transaction or spend answers. Each layer reports `matched` only for equal, nonempty coverage, `partial` for unequal coverage with some overlap, and `no_overlap` when no result can be compared. A successful command can still report gaps. The membership digest identifies the sparse evidence at comparison time. The receipt itself is unchanged.
+
+This is a comparison of selected stored facts. It does not validate locator acceleration files, native continuous chains, prior-output positions against missing funding blocks, optional TXIO value/script pages, balances or unspentness. An unsupported derived store cannot be converted through this check. Retiring the receipt prevents further comparisons.
+
 ## Withdraw a comparison
 
 ~~~powershell

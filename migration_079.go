@@ -351,7 +351,7 @@ func migration079Check(stage string, m migration079Manifest) error {
 
 func runMigration079(args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return fmt.Errorf("use migrate-079 inventory|stage|verify|rollback")
+		return fmt.Errorf("use migrate-079 inventory|stage|verify|compare|rollback")
 	}
 	flags := flag.NewFlagSet("migrate-079", flag.ContinueOnError)
 	sourceArg := flags.String("source", "", "read-only 0.7.9 data directory")
@@ -370,7 +370,7 @@ func runMigration079(args []string, out io.Writer) error {
 		if *stageArg != "" {
 			return fmt.Errorf("inventory does not write a stage")
 		}
-	case "stage", "verify", "rollback":
+	case "stage", "verify", "compare", "rollback":
 		stage, err = migration079Path(*stageArg)
 		if err != nil {
 			return err
@@ -391,7 +391,8 @@ func runMigration079(args []string, out io.Writer) error {
 	}
 	manifestPath := filepath.Join(stage, migration079Receipt)
 	var m migration079Manifest
-	if action == "verify" || action == "rollback" {
+	verifying := action == "verify" || action == "compare"
+	if verifying || action == "rollback" {
 		raw, err := recipeStoreReadBounded(manifestPath, 128<<20)
 		if err != nil {
 			return err
@@ -428,13 +429,13 @@ func runMigration079(args []string, out io.Writer) error {
 		return err
 	}
 	var legacy *migration079Inventory
-	if action != "verify" || m.Legacy != nil {
+	if !verifying || m.Legacy != nil {
 		legacy, err = migration079Inspect(source, headers)
 		if err != nil {
 			return err
 		}
 	}
-	if action == "verify" {
+	if verifying {
 		current, err := migration079Scan(source, headers, nil)
 		if err != nil {
 			return err
@@ -444,6 +445,13 @@ func runMigration079(args []string, out io.Writer) error {
 		}
 		if err := migration079Check(stage, m); err != nil {
 			return err
+		}
+		if action == "compare" {
+			report, err := migration079Compare(m, headers)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(out).Encode(report)
 		}
 		return json.NewEncoder(out).Encode(m)
 	}

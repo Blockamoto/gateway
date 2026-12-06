@@ -73,7 +73,7 @@
     const evidence=add(wrap,'p','','muted small');evidence.style.overflowWrap='anywhere';
     const body=add(wrap,'div');body.style.overflowX='auto';body.style.maxWidth='100%';
     const actions=add(wrap,'div','','cb-pager');
-    const button=(label,fn)=>{const b=add(actions,'button',label);b.type='button';b.onclick=fn};
+    const button=(label,fn)=>{const b=add(actions,'button',label);b.type='button';b.onclick=fn;return b};
     function render(reply){
       const {mode,keys,rows,count,offset,changes,origin,block_hash:hash}=reply;
       const fast=mode==='holdings';
@@ -94,17 +94,26 @@
           }
         }
       }
-      if(offset)button('First page',()=>load());
+      if(offset&&reply.page_cursor){
+        if(offset>50)button('First page',()=>load(reply.page_cursor,0));
+        button('Previous page',()=>load(reply.page_cursor,Math.max(0,offset-50)));
+      }else if(offset)button('First page',()=>load());
       if(reply.next)button('Next page',()=>load(reply.next));
     }
-    async function load(cursor){
+    async function load(cursor,offset){
       controller?.abort();controller=new AbortController();
       const {signal}=controller;
       const selected=input.value,fast=holdings.checked;
       actions.replaceChildren();body.replaceChildren();evidence.textContent='';
       status.textContent='Checking saved history through block '+height+'…';
+      const cancel=button('Cancel check',()=>{
+        if(dead||signal.aborted)return;
+        controller.abort();actions.replaceChildren();action.focus();
+        status.textContent='Check cancelled. Apply the filter to try again.';
+      });
       const query=new URLSearchParams({index:entry.id,revision:entry.revision,height,collection:selected,limit:50});
       if(filter.value)query.set('key',filter.value);
+      if(offset!=null)query.set('offset',offset);
       try{
         while(!dead&&!signal.aborted){
           if(cursor)query.set('cursor',cursor);
@@ -121,7 +130,8 @@
         if(dead||signal.aborted)return;
         body.replaceChildren();evidence.textContent='';
         status.textContent='Balances unavailable. '+error.message;
-      }
+        if(cursor)button('Restart from page one',()=>load());
+      }finally{cancel.remove()}
     }
     holdings.onchange=()=>load();
     input.onchange=()=>{

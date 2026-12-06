@@ -7,7 +7,29 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestBBalancesExpireAndEvict(t *testing.T) {
+	first := bBalanceKeep(&bBalanceSweep{Pin: "old"})
+	second := bBalanceKeep(&bBalanceSweep{Pin: "recent"})
+	bBalanceSessions.Lock()
+	bBalanceSessions.items[first].expires = time.Now().Add(-time.Minute)
+	bBalanceSessions.Unlock()
+	third := bBalanceKeep(&bBalanceSweep{Pin: "new"})
+	if _, err := bBalanceTake(first, "old"); err == nil {
+		t.Fatal("oldest cursor survived")
+	}
+	if b, err := bBalanceTake(second, "recent"); err != nil || b.idleTimer != nil {
+		t.Fatal("lost active sweep or left timer running")
+	}
+	bBalanceSessions.Lock()
+	bBalanceSessions.items[third].expires = time.Now().Add(-time.Minute)
+	bBalanceSessions.Unlock()
+	if _, err := bBalanceTake(third, "new"); err == nil {
+		t.Fatal("expired cursor survived delayed timer")
+	}
+}
 
 func TestBBalancesSelectedHistory(t *testing.T) {
 	ctx := context.Background()
@@ -82,6 +104,15 @@ func TestBBalancesSelectedHistory(t *testing.T) {
 		t.Fatal(last)
 	}
 	call(1, "balances", more, 409)
+	call(1, "balances", "&offset=0", 400)
+	back := "&cursor=" + last["page_cursor"].(string) + "&offset=0"
+	call(1, "balances", back+"&key=0", 409)
+	again := call(1, "balances", back, 200)
+	if again["offset"] != float64(0) || again["page_cursor"] != nil || again["rows"].([]any)[0].(map[string]any)["changed"] != float64(0) {
+		t.Fatal(again)
+	}
+	call(1, "balances", back, 409)
+	call(1, "balances", "&cursor="+again["next"].(string)+"&offset=2", 409)
 	if earlier := call(0, "balances", "", 200); earlier["count"] != float64(1) || earlier["next"] != nil {
 		t.Fatal(earlier)
 	}

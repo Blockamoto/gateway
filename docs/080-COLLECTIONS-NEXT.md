@@ -17,3 +17,14 @@ The first preview can find saved rows and follow them to their Bitcoin coordinat
 ## Next review
 
 Measure where large searches repeat work. Keep the earlier-history check on fresh queries and make lengthy verification visible and cancellable. Confirm active searches cannot replace newer requests. Keep full historical parity and migration recovery on the roadmap until backed by repeatable evidence.
+
+## Third checkpoint
+
+- 75 focused Go tests passed. The same page of the 6,150-row fixture required 18 candidate digest-page reads on a fresh lookup and zero on a pinned repeat. Both paths still checked coverage and materialized the requested source row. Damaging an auxiliary page caused one pack to rebuild. This measures reads of the search pages only.
+- Table can return to the verified first page within the original five-minute window. Balances can move back without recounting changes. Completed balance cursors expire after three idle minutes and only the two most recent idle sweeps are kept. Unknown or stale data still requires a new check.
+- The compiled client accepted all 46 presets. Edge at 1290 and 390 pixels passed cancel and retry against a delayed holdings request, the two-block fixture and position navigation. Separate simulated 101-holder tests covered going back, returning to the first page and recovering from expiry.
+- The read-only migration comparison checked frozen transaction and spend receipts, reported a missing body as a gap and rejected a rehashed incorrect transaction ID. The separate block 170 fixture compared its non-coinbase spend after reopening. Continuous legacy chains and acceleration files remain outside that evidence.
+
+## Next review after serving
+
+Check address and spend resolution when a funding block exists in only one index. Compare transaction IDs, values, scripts and direction against the retained source, keeping missing evidence unknown. Review the cost of range scans on denser data and whether keyboard navigation stays in the active results after a page change.

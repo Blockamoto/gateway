@@ -97,6 +97,8 @@ type bBalanceSweep struct {
 	Holders                         map[string]bBalanceRow
 	Sorted                          []string
 	Offset, Bytes                   int
+	expires                         time.Time
+	idleTimer                       *time.Timer
 }
 
 var bBalanceDecimal = regexp.MustCompile("^(0|[1-9][0-9]{0,19})([.][0-9]{1,18})?$")
@@ -374,6 +376,11 @@ func bBalanceTake(cursor, pin string) (*bBalanceSweep, error) {
 		return nil, fmt.Errorf("balance snapshot changed or expired. Reopen balances")
 	}
 	delete(bBalanceSessions.items, cursor)
+	b.idleTimer.Stop()
+	b.idleTimer = nil
+	if !time.Now().Before(b.expires) {
+		return nil, fmt.Errorf("balance snapshot expired. Reopen balances")
+	}
 	return b, nil
 }
 func bBalanceKeep(b *bBalanceSweep) string {
@@ -382,14 +389,19 @@ func bBalanceKeep(b *bBalanceSweep) string {
 	token := hex.EncodeToString(nonce[:])
 	bBalanceSessions.Lock()
 	if len(bBalanceSessions.items) >= 2 {
-		for key := range bBalanceSessions.items {
-			delete(bBalanceSessions.items, key)
-			break
+		var oldest string
+		for key, item := range bBalanceSessions.items {
+			if oldest == "" || item.expires.Before(bBalanceSessions.items[oldest].expires) {
+				oldest = key
+			}
 		}
+		bBalanceSessions.items[oldest].idleTimer.Stop()
+		delete(bBalanceSessions.items, oldest)
 	}
+	b.expires = time.Now().Add(3 * time.Minute)
+	b.idleTimer = time.AfterFunc(time.Until(b.expires), func() { bBalanceSessions.Lock(); delete(bBalanceSessions.items, token); bBalanceSessions.Unlock() })
 	bBalanceSessions.items[token] = b
 	bBalanceSessions.Unlock()
-	time.AfterFunc(3*time.Minute, func() { bBalanceSessions.Lock(); delete(bBalanceSessions.items, token); bBalanceSessions.Unlock() })
 	return token
 }
 
@@ -409,7 +421,7 @@ func (a *app) handleBSavedBalances(w http.ResponseWriter, r *http.Request, holdi
 	q := r.URL.Query()
 	for k, v := range q {
 		switch k {
-		case "index", "revision", "collection", "height", "cursor", "limit", "key":
+		case "index", "revision", "collection", "height", "cursor", "limit", "key", "offset":
 		default:
 			jsonError(w, 400, fmt.Errorf("unknown field %s", k))
 			return
@@ -427,6 +439,11 @@ func (a *app) handleBSavedBalances(w http.ResponseWriter, r *http.Request, holdi
 	limit, err := bBrowserNumber(q, "limit", 50)
 	if err != nil || limit < 1 || limit > 200 {
 		jsonError(w, 400, fmt.Errorf("limit must be 1 to 200"))
+		return
+	}
+	offset, err := bBrowserNumber(q, "offset", -1)
+	if err != nil || q.Has("offset") && (offset < 0 || q.Get("cursor") == "") {
+		jsonError(w, 400, fmt.Errorf("a page offset requires a verified balance cursor"))
 		return
 	}
 	e, err := readBTrackFile(a.dataDir, q.Get("index"), q.Get("revision"))
@@ -491,6 +508,18 @@ func (a *app) handleBSavedBalances(w http.ResponseWriter, r *http.Request, holdi
 	} else {
 		b = &bBalanceSweep{Pin: pin, Hash: hash, Filter: filter, Next: e.State.Origin, Choice: choice, Holders: map[string]bBalanceRow{}}
 	}
+	// Only completed sweeps may reposition. Never let an offset skip
+	// verification or skip changes while building the holder map.
+	if offset >= 0 {
+		if b.Sorted == nil || offset >= int64(len(b.Sorted)) {
+			jsonError(w, 409, fmt.Errorf("balance page unavailable. Reopen balances"))
+			return
+		}
+		b.Offset = int(offset)
+	} else if b.Sorted != nil && b.Offset >= len(b.Sorted) {
+		jsonError(w, 409, fmt.Errorf("no further balance page. Reopen balances"))
+		return
+	}
 	if holdings && b.Holdings == nil {
 		b.Holdings = &bHoldingsScan{}
 	}
@@ -531,9 +560,17 @@ func (a *app) handleBSavedBalances(w http.ResponseWriter, r *http.Request, holdi
 			delete(reply, "changes")
 			reply["unspent_outputs"] = b.Changes
 		}
+		hasPrevious := b.Offset > 0
 		b.Offset = end
-		if end < len(b.Sorted) {
-			reply["next"] = bBalanceKeep(b)
+		if hasPrevious || end < len(b.Sorted) {
+			// Both directions share one single-use token, even on the last page.
+			cursor := bBalanceKeep(b)
+			if hasPrevious {
+				reply["page_cursor"] = cursor
+			}
+			if end < len(b.Sorted) {
+				reply["next"] = cursor
+			}
 		}
 	}
 	writeJSON(w, reply)

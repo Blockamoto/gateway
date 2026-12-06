@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestBSnapshotProofBindings(t *testing.T) {
@@ -166,4 +168,105 @@ func TestBSatAndTXIOHistoryProof(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(409)
+}
+
+func TestBTableFirstPageProof(t *testing.T) {
+	ctx := context.Background()
+	a, blocks := transactionRunFixture(t)
+	defer a.registerBRecipeRoutes(http.NewServeMux())()
+	installBlockOneHeader063(t, a)
+	e, err := a.saveBTrack(ctx, bTrackEntry{ID: "table-first", Title: "Front", Recipe: "blocks\nstate from 0\ningredient decoded_tx\nledger utxo\ncollect live\ningredient decoded_tx\nledger addresses\ncollect addresses"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := openBTrackStore(a.dataDir, e.ID, e.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := s.keyedTree(ctx, bEmptyTree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes := map[string]json.RawMessage{}
+	for i := 0; i < 2; i++ {
+		txid := indexDigest(i)
+		point := txid + ":0"
+		changes["coin/"+point], _ = json.Marshal(map[string]any{"txid": txid, "vout": 0, "outpoint": point, "state": "unspent", "value_sats": i + 1})
+	}
+	root, err := applyTrackKeys(tree, changes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp := &bTrackCheckpoint{Root: bEmptyTree, Values: map[string]uint64{}}
+	for _, name := range e.State.Slots {
+		cp.Values[name] = 0
+	}
+	for _, h := range []int64{0, 1} {
+		if h == 1 {
+			cp.Root = root
+		}
+		raw, err := json.Marshal(bTrackResult{Height: h, Hash: blocks[h].Hash, Index: e.ID, Revision: e.Revision, Kind: e.Kind, Schema: e.Schema, Rows: []bTrackRow{}, Checkpoint: cp})
+		if err != nil {
+			t.Fatal(err)
+		}
+		unit, err := s.Publish(ctx, h, blocks[h].Hash, raw, bStoreTestGuard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cp.ParentHash, cp.ParentUnit = blocks[h].Hash, unit
+	}
+	type reply struct {
+		First string `json:"first_cursor"`
+		Page  bSnapshotPage
+	}
+	call := func(name, token string, status int) reply {
+		t.Helper()
+		url := "/api/v1/index/browser?height=1&index=" + e.ID + "&revision=" + e.Revision + "&snapshot=" + name + "&limit=1"
+		if token != "" {
+			url += "&cursor=" + token
+		}
+		w := indexInterfaceCall(http.HandlerFunc(a.handleBTrackBrowser), "GET", url, "")
+		var result reply
+		if w.Code != status || json.Unmarshal(w.Body.Bytes(), &result) != nil {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		if status == 200 && (result.First == "" || len(result.Page.Coins) != 1) {
+			t.Fatal(w.Body.String())
+		}
+		return result
+	}
+	first := call("live", "", 200)
+	if first.Page.Next == "" {
+		t.Fatal("missing next page")
+	}
+	call("live", bSnapshotFirstPage, 400)
+	call("live", first.First+"x", 400)
+	call("addresses", first.First, 400)
+	// The signature is authentic, but a changed expiry must not be renewed.
+	signAt := func(expiry string) string {
+		return expiry + "." + bSnapshotPageMAC(s, 1, cp.ParentHash, cp.ParentUnit, "table/live", expiry, bSnapshotFirstPage) + "." + bSnapshotFirstPage
+	}
+	call("live", signAt("1"), 400)
+	shorter := signAt(strconv.FormatInt(time.Now().Add(time.Minute).Unix(), 10))
+	reused := call("live", shorter, 200)
+	if reused.First != shorter || call("live", reused.Page.Next, 200).First != shorter {
+		t.Fatal("pagination extended proof lifetime")
+	}
+	// A gap after the first read is observable by a fresh lookup. Both
+	// directions of the existing immutable view remain usable until expiry.
+	idx, _, err := s.readIndex(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx.Slots[0] = nil
+	if err = s.commitIndex(idx); err != nil {
+		t.Fatal(err)
+	}
+	call("live", "", 409)
+	second := call("live", first.Page.Next, 200)
+	back := call("live", second.First, 200)
+	point := func(r reply) string { return string(r.Page.Coins[0]["outpoint"]) }
+	if point(first) == point(second) || point(first) != point(back) || back.Page.Next != first.Page.Next || first.First != second.First {
+		t.Fatal(first, second, back)
+	}
 }

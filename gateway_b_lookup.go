@@ -149,6 +149,7 @@ func (a *app) lookupBTrack(ctx context.Context, q bLookupQuery) (bLookupResult, 
 	slots := sha256.New()
 	var coordinate [8 + 64 + 64]byte
 	total, built, present := 0, 0, false
+	digestPages := 0
 	matches := []bLookupMatch{}
 	result, err := a.scanBLookupPacks(ctx, e, q.From, q.To, func(p bTrackPackIndex, s *bTrackStore, first, last int64) error {
 		for h := first; h <= last; h++ {
@@ -166,6 +167,7 @@ func (a *app) lookupBTrack(ctx context.Context, q bLookupQuery) (bLookupResult, 
 		if created {
 			built++
 		}
+		digestPages += counts.digestPages
 		present = present || counts.Present
 		for i, n := range counts.Rows {
 			if n == 0 {
@@ -216,6 +218,7 @@ func (a *app) lookupBTrack(ctx context.Context, q bLookupQuery) (bLookupResult, 
 	if q.Snapshot != "" && q.Snapshot != result.Snapshot {
 		return empty, fmt.Errorf("saved lookup changed, restart from the first page")
 	}
+	result.digestPages = digestPages
 	result.Matches, result.Total, result.Built, result.FieldPresent = matches, total, built, present
 	return result, nil
 }

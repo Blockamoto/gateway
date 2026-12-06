@@ -45,7 +45,7 @@ async function main(){
        }
        else if(name==='segments')coin.ranges=[[30,40]];
        else page.coins=[{address:'address-only'}];
-       return {...result,snapshot:{name},page};
+       return {...result,snapshot:{name},first_cursor:'verified-first',page};
      };
      window.saved=window.GatewayIndexBrowser.mountSaved({document,root:document.querySelector('main'),api,getRecipes,getHeight:()=>0});saved.activate('test');
    });
@@ -69,10 +69,18 @@ async function main(){
    assert(await previousPage.evaluate(el=>document.activeElement===el),'Keyboard focus fell off the last page');
    await p.keyboard.press('Enter');await body.getByText('previous:0').waitFor();
    assert(await nextPage.evaluate(el=>document.activeElement===el),'Keyboard focus fell off the first page');
+   assert.equal(await p.evaluate(()=>new URL(reads.at(-1),'http://localhost/').searchParams.get('cursor')),'verified-first');
    await p.evaluate(()=>{window.expired=true});
    await nextPage.click();await p.getByRole('button',{name:'Restart from page one'}).click();
    await body.getByText('previous:0').waitFor();
+   assert.equal(await p.evaluate(()=>new URL(reads.at(-1),'http://localhost/').searchParams.get('cursor')),null);
    await p.evaluate(()=>{window.expired=false;window.delaySnapshot='coins';window.finishSnapshot=null});
+   await nextPage.click();await p.waitForFunction(()=>!!window.finishSnapshot);
+   await p.getByRole('button',{name:'Cancel check'}).click();
+   assert.equal(await view.inputValue(),'');
+   assert(await p.evaluate(()=>{window.finishSnapshot();return window.oldSignal.aborted}));
+   await view.selectOption('coins');await body.getByText('previous:0').waitFor();
+   await p.evaluate(()=>{window.delaySnapshot='coins';window.finishSnapshot=null});
    await nextPage.focus();
    await p.keyboard.press('Enter');
    await p.waitForFunction(()=>!!window.finishSnapshot);

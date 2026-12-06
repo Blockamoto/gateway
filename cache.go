@@ -88,7 +88,20 @@ func (a *app) scanCacheIndex(deriveKnowledge bool) cacheIndex {
 }
 
 func (a *app) rebuildCacheIndex() {
-	idx := a.scanCacheIndex(a.legacyKnowledgeEnabled())
+	a.recoverCacheInventory(cacheIndex{})
+}
+
+func (a *app) recoverCacheInventory(saved cacheIndex) {
+	// Independent lookups can outlive their bodies. Keep them and their
+	// privacy flags together instead of deriving new records over them.
+	keep := len(saved.Tx) > 0 || len(saved.Spends) > 0
+	idx := a.scanCacheIndex(!keep && a.legacyKnowledgeEnabled())
+	if len(saved.Tx) > 0 {
+		idx.Tx, idx.PrivateTx = saved.Tx, saved.PrivateTx
+	}
+	if len(saved.Spends) > 0 {
+		idx.Spends, idx.PrivateSpends = saved.Spends, saved.PrivateSpends
+	}
 	a.cacheMu.Lock()
 	a.cacheIndex = idx
 	a.cacheMu.Unlock()
@@ -156,8 +169,11 @@ func (a *app) loadCacheIndex() {
 		a.rebuildCacheIndex()
 		return
 	}
+	// Keep defaults for older lookup maps, but distinguish an explicit
+	// empty inventory from a document that never supplied one.
 	idx := newCacheIndex()
-	if json.Unmarshal(b, &idx) != nil || idx.Schema != storageSchemaVersion || idx.Blocks == nil || idx.Tx == nil || idx.Spends == nil || idx.Heights == nil {
+	idx.Blocks = nil
+	if json.Unmarshal(b, &idx) != nil || idx.Schema != storageSchemaVersion {
 		a.rebuildCacheIndex()
 		return
 	}
@@ -166,6 +182,14 @@ func (a *app) loadCacheIndex() {
 	}
 	if idx.PrivateSpends == nil {
 		idx.PrivateSpends = map[string]bool{}
+	}
+	if idx.Blocks == nil {
+		a.recoverCacheInventory(idx)
+		return
+	}
+	if idx.Tx == nil || idx.Spends == nil || idx.Heights == nil {
+		a.rebuildCacheIndex()
+		return
 	}
 	idx.reconcileBodies(filepath.Join(a.dataDir, "blocks", "raw"))
 	a.cacheMu.Lock()

@@ -14,7 +14,7 @@ async function run(){
   let settings={core_disabled:true,core_mount_disabled:true,bitcoin_data_dir:'C:\\fixture-core',rpc_port:8332,network_disabled:false,cache_blocks:false,privacy_mode:true,share_cache:false,serve_data:false,onboarded:false,bitcoin_peers:[]};
   let progress={schema:2,stage:0,flow_stage:0,completed:false,integration_reviewed:false,browser:'edge',profile:'Default'},system={supported:true,run_on_startup:false,god_protocol:false,bitcoin_domain_rule:false};
   let indexDir='C:\\fixture-profile',filesFound=false,retention={enabled:false,revision:0,locked:false};
-  let native=false,headerHeight=1,measurePolling=false;const pollTimes={network:[],readiness:[]};
+  let native=false,headerHeight=1,measurePolling=false,networkFailure=false;const pollTimes={network:[],readiness:[]};
   const browserState=()=>({native_active:native,companion_path:'C:\\fixture\\browser-companion',namespaces:[{suffix:'.bitcoin'},{suffix:'.gateway'},{suffix:'.bitmap'}],browsers:[{id:'edge',name:'Edge',installed:true,native_registered:routingAttempt>0},{id:'chrome',name:'Chrome',installed:false,native_registered:false}]});
   const snapshot=()=>({index_directory:indexDir,mode:portable?'portable':'installed',portable_preview:portable,show_automatically:!progress.completed,settings,progress,system,browser:browserState(),core:{connected:false},core_store:{},retention,mounted_preparation:{block_files_found:filesFound},data_directory:'C:\\fixture-profile'});
   let failOpen,portable=false;
@@ -48,6 +48,7 @@ async function run(){
    if(url.pathname==='/api/v1/system/status')return reply(system);
    if(url.pathname==='/api/v1/browser/status')return reply(browserState());
    if(url.pathname==='/api/v1/browser/open-setup')return launchFailure?reply({error:'Selected browser launch unavailable'},404):reply({state:'manual_navigation_required',manual_url:'edge://extensions/'});
+   if(url.pathname==='/api/v1/network'&&networkFailure)return reply({error:'Network fixture unavailable'},503);
    if(url.pathname==='/api/v1/network')return reply({enabled:false,connected:0,gateway_connected:0,headers:{header_height:headerHeight,header_target_height:2,header_state:headerHeight===2?'current':'catching_up'}});
    if(['/api/v1/index/status','/api/v1/index/progress'].includes(url.pathname))return reply({definitions:[],live:[],instances:[],job:{}});
    if(url.pathname==='/api/v1/updates/status')return reply({state:'not_configured',configured:false,channels:[]});
@@ -57,7 +58,21 @@ async function run(){
   page.setDefaultTimeout(8000);
   await page.goto(origin);await page.locator('#gateway-setup[open]').waitFor();
   assert.equal(await page.locator('#setup-title').innerText(),'Your Bitcoin connection');assert.equal(await page.locator('#setup-explore').count(),0);assert.equal(await page.locator('#setup-core-options').isVisible(),false);assert.equal(mutations.length,0);
-  assert.equal(await page.locator('#header-warning').evaluate(el=>el.hidden),false,'Header warning is populated in the status popover');headerHeight=2;await page.waitForFunction(()=>document.querySelector('#header-warning').hidden);
+  assert.equal(await page.locator('#header-warning').evaluate(el=>el.hidden),false,'Header warning is populated in the status popover');
+  const observed=await page.evaluate(()=>GatewayNetworkSnapshot.observedAt);
+  networkFailure=true;
+  await page.waitForFunction(()=>document.getElementById('network-summary').textContent==='Connection status unavailable');
+  const failed=await page.evaluate(()=>{
+   document.dispatchEvent(new CustomEvent('gateway:index-status',{detail:{localIndexes:2,following:1}}));
+   document.dispatchEvent(new Event('gateway:dev-mode'));
+   const text=id=>document.getElementById(id).textContent;
+   return {observed:GatewayNetworkSnapshot.observedAt,summary:text('network-summary'),progress:text('header-progress'),
+    warning:!document.getElementById('header-warning').hidden,technical:text('network-technical')};
+  });
+  assert.deepEqual(failed,{observed,summary:'Connection status unavailable',progress:'Network fixture unavailable',warning:false,technical:''});
+  networkFailure=false;headerHeight=2;
+  await page.waitForFunction(before=>GatewayNetworkSnapshot.observedAt>before&&document.querySelector('#header-warning').hidden,observed);
+  assert.match(await page.locator('#network-summary').textContent(),/2 local indexes/);
   const headerLabels=await page.evaluate(()=>{
    const network=window.GatewayNetworkSnapshot.value,original={...network};
    const render=(changes={},headers={})=>{

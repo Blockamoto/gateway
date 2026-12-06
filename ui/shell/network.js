@@ -80,7 +80,20 @@
   }
  }
  function observeNetwork(n){window.GatewayNetworkSnapshot={value:n,observedAt:Date.now()};window.dispatchEvent(new Event('gateway:network-status'));renderNetwork(n);}
- async function poll(){try{if(document.body.dataset.panelVisible==='false')return;observeNetwork(await api('/api/v1/network'));await refreshReadiness()}catch(e){$('network-summary').textContent='Connection status unavailable';$('header-progress').textContent=e.message}finally{setTimeout(poll,2500)}}
+ async function poll(){
+  try{
+   if(document.body.dataset.panelVisible==='false')return;
+   observeNetwork(await api('/api/v1/network'));
+   await refreshReadiness();
+  }catch(e){
+   // Keep the timestamped observation for consumers, but never repaint it as live.
+   network=null;
+   setText($('network-summary'),'Connection status unavailable');
+   setText($('header-progress'),e.message);
+   setText($('network-technical'),'');
+   $('header-warning').hidden=true;
+  }finally{setTimeout(poll,2500)}
+ }
  function routingReady(){const sys=snapshot.system||{},installed=(snapshot.browser?.browsers||[]).filter(x=>x.installed);return !!sys.god_protocol&&!!sys.bitcoin_domain_rule&&installed.length>0&&installed.every(x=>x.native_registered)}
  function setText(node,text){if(node.textContent!==text)node.textContent=text}
  function renderBrowserState(){

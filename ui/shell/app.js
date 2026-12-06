@@ -93,7 +93,17 @@
  }
  function showIndexWorkspace(address,options){
   root=$('content');$('workspace-exception')?.remove();activateNav('indexes');root.classList.add('embed-host');
-  if(workspaceFrame){workspaceFrame.hidden=false;workspaceFrame.style.display='';if(workspaceFrame.parentElement!==root)root.append(workspaceFrame);workspaceFrame.contentWindow.postMessage({type:'gateway:workspace-visibility',visible:true},location.origin);workspaceFrame.contentWindow.postMessage({type:'gateway:workspace-address',address,...options},location.origin);return;}
+  if(workspaceFrame){
+   const resuming=workspaceFrame.hidden;
+   workspaceFrame.hidden=false;
+   workspaceFrame.style.display='';
+   if(workspaceFrame.parentElement!==root)root.append(workspaceFrame);
+   // A resume reloads index details and the Table. Normal navigation
+   // stays in the same visible workspace with its existing progress poll.
+   if(resuming)workspaceFrame.contentWindow.postMessage({type:'gateway:workspace-visibility',visible:true},location.origin);
+   workspaceFrame.contentWindow.postMessage({type:'gateway:workspace-address',address,...options},location.origin);
+   return;
+  }
   const frame=document.createElement('iframe');frame.id='indexes-module';frame.className='module-frame indexes-frame';frame.title='Gateway timeline workspace';frame.allow='fullscreen';frame.setAttribute('allowfullscreen','');const params=new URLSearchParams({embedded:'1',focus:address,navigationId:String(options.navigationId||sequence)});if(options.focus)params.set('focusPanel','1');if(options.serviceSection)params.set('serviceSection',options.serviceSection);if(options.table&&options.height!==null)params.set('height',options.height);frame.src='/indexes?'+params+(options.table?'#table':'');workspaceFrame=frame;root.replaceChildren(frame);
  }
  async function inspectTrack(id){

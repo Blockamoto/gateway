@@ -53,6 +53,8 @@ try{
   await compact.getByRole('button',{name:'Explore focused item',exact:true}).click();assert.deepEqual(await stage.evaluate(()=>timeline.getView()),{from:1,to:1,fit:false});await compact.getByRole('button',{name:'Return to parent',exact:true}).click();assert(await stage.evaluate(()=>timeline.getView().fit));assert.equal(await stage.evaluate(()=>timeline.getPlayhead()),1);
   await compact.getByRole('button',{name:'Explore focused item',exact:true}).click();await frame.locator('#timeline-scrollbar-horizontal .timeline-scroll-thumb').dblclick();assert(await stage.evaluate(()=>timeline.getView().fit));await frame.locator('#timeline-compact-scrubber').focus();await page.keyboard.press('Enter');await page.keyboard.press('ArrowUp');assert(await stage.evaluate(()=>timeline.getView().fit));result.checks.push('Actual chain single-block focus restores full fit by parent, scrollbar double-click and keyboard Up, retaining Block1.');
  }
+ const detailReads=()=>result.requests.filter(r=>r.path==='/api/v1/index/status').length;
+ const initialDetails=detailReads();
  await navigate('activity.gateway');
  await frame.locator('#workspace-resource-overview').getByRole('heading',{name:'Saved work',exact:true}).waitFor();
  for(const alias of ['storage.gateway','sync.gateway']){
@@ -65,6 +67,23 @@ try{
   await frame.locator('#timeline-indexes-tab[aria-selected="true"]').waitFor();
  }
  result.checks.push('Storage and sync addresses share the saved coverage view and return to Indexes.');
+ assert.equal(detailReads(),initialDetails,'Visible workspace navigation should not rebuild full index status');
+ const progress=page.waitForRequest(req=>req.url()===origin+'/api/v1/index/progress',{timeout:12000});
+ await progress;
+ const visibility=async visible=>page.locator('#indexes-module').evaluate((frame,visible)=>new Promise(resolve=>{
+  const child=frame.contentWindow;
+  const received=e=>{
+   if(e.data?.type!=='gateway:workspace-visibility')return;
+   child.removeEventListener('message',received);resolve();
+  };
+  child.addEventListener('message',received);
+  child.postMessage({type:'gateway:workspace-visibility',visible},location.origin);
+ }),visible);
+ await visibility(false);
+ const resumed=page.waitForResponse(res=>res.url()===origin+'/api/v1/index/status');
+ await visibility(true);await resumed;
+ assert.equal(detailReads(),initialDetails+1,'Resuming a hidden workspace still reads current details');
+ result.checks.push('Visible navigation reuses details, progress polling continues, and a genuine resume refreshes once.');
  // Block navigation can add a history entry. Establish two adjacent service pages.
  await navigate('peers.gateway');
  const peerFrame=frame.frameLocator('iframe[title="Peers workspace"]');

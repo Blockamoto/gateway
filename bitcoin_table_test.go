@@ -243,3 +243,72 @@ func TestTableCollectionFiltersBeforePaging(t *testing.T) {
 		}
 	}
 }
+
+func tableSavedFixture(t testing.TB, size int) *app {
+	t.Helper()
+	root := t.TempDir()
+	a := &app{dataDir: root, headersPath: filepath.Join(root, "headers.bin"), settings: appSettings{CoreDisabled: true, CoreMountDisabled: true, NetworkDisabled: true}}
+	header, err := hex.DecodeString(genesisHeaderHex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(a.headersPath, header, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < size; i++ {
+		id := "saved-" + strconv.Itoa(i)
+		e := bTrackEntry{ID: id, Title: id, Recipe: "blocks", Runnable: true, Kind: "blocks", Interpreter: bTrackInterpreter(), SemanticHash: indexDigest(id)}
+		e.Revision = bTrackRevision(e)
+		dir := bTrackDefinitionDir(root, id)
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		for _, file := range []string{"head", e.Revision} {
+			if err := atomicWriteJSON(filepath.Join(dir, file+".json"), e); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return a
+}
+
+func BenchmarkTableSavedSingleRecipe(b *testing.B) {
+	a := tableSavedFixture(b, 12)
+	h := http.HandlerFunc(a.handleTableSaved)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		res := indexInterfaceCall(h, "GET", "/api/v1/table/saved?height=0&recipe=saved-7", "")
+		var reply struct {
+			Coverage []struct{ Index, State string }
+		}
+		if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &reply) != nil || len(reply.Coverage) != 1 || reply.Coverage[0].Index != "saved-7" || reply.Coverage[0].State != "not_run" {
+			b.Fatal(res.Code, res.Body.String())
+		}
+	}
+}
+
+func TestTableSavedSingleRecipeIsolation(t *testing.T) {
+	a := tableSavedFixture(t, 2)
+	h := http.HandlerFunc(a.handleTableSaved)
+	path := filepath.Join(bTrackDefinitionDir(a.dataDir, "saved-1"), "head.json")
+	if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		query string
+		code  int
+		count int
+	}{
+		{"&recipe=saved-0", 200, 1},
+		{"&recipe=missing", 200, 0},
+		{"&recipe=saved-1", 500, 0},
+		{"", 500, 0},
+	} {
+		res := indexInterfaceCall(h, "GET", "/api/v1/table/saved?height=0"+tc.query, "")
+		var reply struct{ Coverage []struct{ Index string } }
+		if res.Code != tc.code || tc.code == 200 && (json.Unmarshal(res.Body.Bytes(), &reply) != nil || len(reply.Coverage) != tc.count || tc.count == 1 && reply.Coverage[0].Index != "saved-0") {
+			t.Errorf("%s: %d %s", tc.query, res.Code, res.Body.String())
+		}
+	}
+}

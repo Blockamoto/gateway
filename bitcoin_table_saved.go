@@ -1,12 +1,33 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"sort"
 	"strconv"
 )
+
+// Focused collections need only their own authenticated head and revision.
+// An unreadable sibling must not hide an otherwise readable collection.
+func (a *app) tableSavedTracks(ctx context.Context, recipe string) ([]bTrackEntry, error) {
+	if recipe == "" {
+		return a.bTrackHeads(ctx)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	entry, err := readBTrackFile(a.dataDir, recipe, "")
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return []bTrackEntry{entry}, nil
+}
 
 // A height-local view across recipe packs. Reads the one relevant slot of each
 // current revision, and needs neither a raw block nor a transaction lookup index.
@@ -68,7 +89,7 @@ func (a *app) handleTableSaved(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, 409, fmt.Errorf("block changed; reopen the height"))
 		return
 	}
-	tracks, err := a.bTrackHeads(ctx)
+	tracks, err := a.tableSavedTracks(ctx, recipe)
 	if err != nil {
 		jsonError(w, 500, err)
 		return
@@ -77,9 +98,6 @@ func (a *app) handleTableSaved(w http.ResponseWriter, r *http.Request) {
 	rows := []map[string]any{}
 	var total int64
 	for _, e := range tracks {
-		if recipe != "" && e.ID != recipe {
-			continue
-		}
 		c := map[string]any{"index": e.ID, "revision": e.Revision, "title": e.Title, "state": "not_run"}
 		coverage = append(coverage, c)
 		s, err := openBTrackStore(a.dataDir, e.ID, e.Revision)

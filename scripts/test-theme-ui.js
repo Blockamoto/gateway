@@ -22,6 +22,19 @@ async function run(){
   const context=await browser.newContext({hasTouch:true});const page=await context.newPage();page.setDefaultTimeout(7000);page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(!allowed.has(new URL(r.url()).origin))external.push(r.url())});
   await page.goto(origins[0]);await page.evaluate(()=>window.GatewayTheme.ready);assert.equal(await page.locator('html').getAttribute('data-theme'),'observatory');await page.frameLocator('iframe').locator('html[data-theme="observatory"]').waitFor();assert.equal(calls.filter(x=>x.method==='POST').length,0,'Default Observatory must not fabricate an explicit saved choice');
   await page.frames()[1].evaluate(()=>GatewayTheme.ready);
+  const lookups=await page.frames()[1].evaluate(async()=>{
+   const get=document.getElementById,host=document.createElement('div');
+   document.body.append(host);
+   await Promise.resolve();
+   let count=0;
+   document.getElementById=function(id){if(id==='settings-form')count++;return get.call(this,id)};
+   try{
+    for(let i=0;i<20;i++){host.textContent=String(i);await Promise.resolve()}
+    return count;
+   }finally{delete document.getElementById;host.remove()}
+  });
+  console.log('Appearance form lookups during unrelated updates',lookups);
+  assert.equal(lookups,0);
   const initialReads=calls.filter(x=>x.method==='GET').length;
   const frame=page.frames()[1];
   await frame.goto(origins[0]+'/embedded');await frame.evaluate(()=>GatewayTheme.ready);

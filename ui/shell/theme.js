@@ -42,7 +42,7 @@
   }catch(error){failure='Appearance could not be loaded: '+(error.message||String(error))}
   finally{loading=false;controls()}
  })();
- window.GatewayTheme={ready,choose,publish,current:()=>({theme:saved,failure})};
+ window.GatewayTheme={ready,choose,publish,mountSettings:controls,current:()=>({theme:saved,failure})};
  window.addEventListener('storage',event=>{if(event.key===key||event.key===null){apply(local()||fallback);controls()}});
  window.addEventListener('message',event=>{if(event.origin===location.origin&&event.source===parent&&event.data?.type==='gateway:theme'&&valid(event.data.theme)){failure='';synchronize(event.data.theme,false)}});
  function controls(){
@@ -67,5 +67,5 @@
   }
   select.value=saved;select.disabled=saving||loading;const error=document.getElementById('theme-error');if(error.textContent!==failure)error.textContent=failure;error.hidden=!failure;
  }
- document.addEventListener('DOMContentLoaded',()=>{controls();new MutationObserver(controls).observe(document.body,{childList:true,subtree:true})});
+ document.addEventListener('DOMContentLoaded',controls);
 })();

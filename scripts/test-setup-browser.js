@@ -351,6 +351,9 @@ async function run(){
   await panel.getByText('Settings saved.',{exact:true}).waitFor();
   await panel.locator('#settings-form button[type="submit"]:enabled').waitFor();
   assert.equal(await panel.getByText('Settings could not be saved',{exact:true}).count(),0);
+  assert.equal(await panel.locator('#theme-select').count(),1);
+  assert(await panel.getByRole('combobox',{name:'Appearance'}).isEnabled());
+  assert.equal(await panel.locator('.settings-sections [data-settings-section="updates"]').innerText(),'Updates');
   assert.equal(submissions(),initialWrites+2,'Retry must send exactly one additional request');
   assert.deepEqual(mutations.filter(x=>x.path==='/api/v1/settings').at(-1).body,{
    network_disabled:true,network_disabled_by_core:false,storage_cap_mb:0

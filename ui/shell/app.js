@@ -116,7 +116,10 @@
  const servingToggle=$('serve-data')?.closest('.index-switch')?.parentElement;
  if(servingToggle)servingToggle.insertAdjacentHTML('afterend',window.GatewayWorkspace.servingStatus(p.bitcoin_p2p));
  $('settings-body').insertAdjacentHTML('beforeend','<section id="updates-settings" data-settings-section="updates" class="panel mt"></section>');
- for(const [id,feature]of [['manual-peer','gateway-peerhood']]){const input=$(id);if(input&&featureLocked(feature)){input.disabled=true;if(input.type==='checkbox')input.checked=false;const group=input.closest('label')||input.closest('.field');if(group){group.title=lockMessage;group.insertAdjacentHTML('beforeend','<small class="block muted"><span class="observatory-lock" aria-hidden="true">🔒</span> '+lockMessage+'</small>');}}}window.GatewayWorkspace.organizeSettings(root);window.GatewayUpdates.mount($('updates-settings'));if(panelEmbedded&&panelSection==='updates')document.querySelector('.settings-sections [data-settings-section="updates"]')?.click();
+ for(const [id,feature]of [['manual-peer','gateway-peerhood']]){const input=$(id);if(input&&featureLocked(feature)){input.disabled=true;if(input.type==='checkbox')input.checked=false;const group=input.closest('label')||input.closest('.field');if(group){group.title=lockMessage;group.insertAdjacentHTML('beforeend','<small class="block muted"><span class="observatory-lock" aria-hidden="true">🔒</span> '+lockMessage+'</small>');}}}window.GatewayWorkspace.organizeSettings(root);
+ // Appearance sits outside the sections managed by Settings navigation.
+ window.GatewayTheme.mountSettings();
+ window.GatewayUpdates.mount($('updates-settings'));if(panelEmbedded&&panelSection==='updates')document.querySelector('.settings-sections [data-settings-section="updates"]')?.click();
 let managedPeers=settings.network_disabled_by_core===true;
  $('network-disabled').onchange=()=>{managedPeers=false};
  $('core-disabled').onchange=()=>{if(managedPeers)$('network-disabled').checked=!$('core-disabled').checked};

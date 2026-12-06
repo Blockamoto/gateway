@@ -2,6 +2,21 @@
 window.GatewayIndexBrowser=(()=>{
   const count=n=>Number.isSafeInteger(n)&&n>=0;
   const stateText={covered:'Checked',checked_empty:'Checked · no matching rows',not_run:'Not checked',corrupt:'Saved data needs attention'};
+  function recoveryGuide(container,page){
+    if(!page||!['range','block'].includes(page.pool)||!count(page.height))return;
+    const doc=container.ownerDocument,guide=doc.createElement('details'),title=doc.createElement('summary');
+    title.textContent='How to recover saved fields';
+    guide.append(title);
+    const folder=page.pool==='block'?'block-dex-v1':'range-dex-v1';
+    for(const text of [
+      'Check the index drive and recipe-workbench/'+folder+' for block '+page.height+'. Other recipes may share these fields. This check did not test raw block availability.',
+      'Before restoring, close Gateway and back up the profile and any separate index folder. Restore matching recipe definitions, results and shared fields together in a separate copy.',
+      'A manual repair needs verified source bytes and any required earlier state. It can affect shared data. Opening this view does not start a repair.'
+    ]){
+      const p=doc.createElement('p');p.textContent=text;guide.append(p);
+    }
+    container.append(guide);
+  }
   function mount({document:doc,root,sparsePolicy,getHeight,refreshRegistry}){
     let active=false;
     const inspector=window.GatewayTableFields.mount({document:doc,root,getHeight,sparsePolicy,onSaved:(id,height,show,revision)=>{
@@ -136,10 +151,11 @@ window.GatewayIndexBrowser=(()=>{
       }
       if(data.state==='corrupt'){
         messageRow(data.error||data.note||'Saved data could not be verified.',depth);
+        if(data.dex_page)recoveryGuide(row('Recovery','','',depth).cells[1],data.dex_page);
         if(node===block&&[data.block_hash,data.unit].every(value=>typeof value==='string'&&/^[0-9a-f]{64}$/.test(value))){
           const repair=button(node.repairing?'Repairing…':'Repair result',()=>repairResult(node));
           repair.disabled=!!node.repairing;repair.dataset.indexNode='block/repair';
-          row(repair,node.repairError||'Re-run this saved recipe for this block using verified source bytes.','',depth);
+          row(repair,node.repairError||(data.dex_page?'Recompute this result from verified source bytes and any required earlier state. Check your backup first.':'Re-run this saved recipe for this block using verified source bytes.'),'',depth);
         }
         return;
       }
@@ -333,5 +349,5 @@ window.GatewayIndexBrowser=(()=>{
       suspend(){active=false;reset();}
     };
   }
-  return {mount,mountSaved};
+  return {mount,mountSaved,recoveryGuide};
 })();

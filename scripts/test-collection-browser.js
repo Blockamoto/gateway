@@ -4,9 +4,10 @@ const assert=require('node:assert/strict'),path=require('node:path'),os=require(
 let chromium;
 try{({chromium}=require('playwright'))}catch{({chromium}=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')))}
 const savedOnly=process.argv.includes('--saved-only');
-const profile=path.resolve('build/review',savedOnly?'collections-no-bodies':'collections-candidate','profile');
+const incomplete=process.argv.includes('--missing-fields');
+const profile=path.resolve('build/review',incomplete?'collections-broken-dex':savedOnly?'collections-no-bodies':'collections-candidate','profile');
 const {url}=require(path.join(profile,'runtime.json'));
-if(savedOnly){
+if(savedOnly||incomplete){
  const fs=require('node:fs');
  assert(require(path.join(profile,'settings.json')).network_disabled);
  for(const folder of ['blocks','indexes/sources']){
@@ -41,6 +42,35 @@ const tx='4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b';
  await f.locator('body').evaluate(()=>window.GatewayCollectionBrowser.open());
  await select('Recipe',{label:'Collections QA'});
  await select('Collection','amounts');await select('Field','memory_after');
+ if(incomplete){
+   const writes=[];
+   p.on('request',r=>{if(r.url().includes('/browser/repair'))writes.push(r.url())});
+   const check=async target=>{
+     const guide=target.getByText('How to recover saved fields',{exact:true});
+     await guide.click();
+     await target.getByText(/Check the index drive and recipe-workbench\/block-dex-v1 for block 0/).waitFor();
+     assert.doesNotMatch(await target.innerText(),/[a-z]:[\\/]|\/Users\/|\/home\//i);
+   };
+   await fill('Through','1');await fill('Exact value','5000000000');
+   const pending=p.waitForResponse(r=>r.url().includes('/api/v1/index/lookup?'));
+   await button('Show').click();
+   const response=await pending;
+   assert.equal(response.status(),409);
+   const data=await response.json();
+   assert.equal(data.dex_page?.status,'missing',JSON.stringify(data).slice(0,400));
+   assert.equal(data.dex_page.pool,'block');
+   assert.equal(data.dex_page.height,0);
+   await check(box);
+   assert.equal(await box.locator('tbody tr').count(),0);
+   await button('Close').click();
+   await f.locator('body').evaluate(()=>document.dispatchEvent(new CustomEvent('gateway:inspect-recipe-output',{detail:{id:'qa-collection-pass',height:0}})));
+   const table=f.locator('#saved-results');
+   await check(table);
+   await table.getByText('Availability not checked').waitFor();
+   assert.deepEqual(writes,[]);assert.deepEqual(errors,[]);
+   console.log('PASS',width,'missing shared fields, no private paths or automatic repairs');
+   continue;
+ }
  await fill('Through','2');await fill('Exact value','5000000000');
  await box.getByLabel('Searchable',{exact:true}).check();
  await button('Show').click();await box.locator('tbody tr').nth(1).waitFor();

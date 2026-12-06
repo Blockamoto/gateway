@@ -198,9 +198,7 @@ func (w *bRecipeWorker) exchange(ctx context.Context, method, path string, body 
 }
 
 func bRecipeError(w http.ResponseWriter, status int, err error) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+	jsonError(w, status, err)
 }
 
 func (w *bRecipeWorker) serve(rw http.ResponseWriter, r *http.Request, method string) {

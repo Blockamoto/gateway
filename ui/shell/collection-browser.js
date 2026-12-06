@@ -11,7 +11,7 @@
   const api=async(url,{signal}={})=>{
     const r=await fetch(url,{signal,credentials:'same-origin'});
     const data=await r.json();
-    if(!r.ok||data.error)throw Object.assign(Error(data.error||'Saved data is unavailable.'),{status:r.status});
+    if(!r.ok||data.error)throw Object.assign(Error(data.error||'Saved data is unavailable.'),{status:r.status,dexPage:data.dex_page});
     return data;
   };
   const preference=(e,b,k)=>['gateway.search',e.id,e.revision,b.id,k].join('/');
@@ -119,6 +119,7 @@
         if(!active())return;
         body.replaceChildren();pager.replaceChildren();
         status.textContent='Saved rows unavailable. '+err.message;
+        global.GatewayIndexBrowser?.recoveryGuide?.(body,err.dexPage);
         if(err.status!==409&&err.status!==404)pager.append(button('Retry',()=>load(offset,snapshot)));
       }
     }
@@ -350,7 +351,8 @@
       }catch(err){
         if(signal.aborted)return;
         note.textContent=err.message;
-        if(snapshot&&err.status===409)results.append(button('Restart from page one',()=>run()));
+        global.GatewayIndexBrowser?.recoveryGuide?.(results,err.dexPage);
+        if(snapshot&&!err.dexPage&&err.status===409)results.append(button('Restart from page one',()=>run()));
       }finally{
         const restore=!signal.aborted&&doc.activeElement===cancel;
         cancel.remove();

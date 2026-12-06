@@ -271,7 +271,7 @@ func lookupIndexCounts(ctx context.Context, path, identity string, p bTrackPackI
 
 func lookupPackCounts(ctx context.Context, s *bTrackStore, e bTrackEntry, p bTrackPackIndex, q bLookupQuery, first, last int64) (bLookupCounts, bool, error) {
 	path := lookupIndexPath(s, q, p.First)
-	identity := indexDigest([]any{"lookup-v1", p.Checksum, q.Bottle, q.indexField(), q.TXIO})
+	identity := indexDigest([]any{"lookup-v1", p.Checksum, q.Bottle, q.indexField(), q.TXIO, bLookupDexStamp(s, p)})
 	lock := &bLookupLocks[(s.stripe+p.First/bTrackPackHeights)%int64(len(bLookupLocks))]
 	lock.Lock()
 	defer lock.Unlock()

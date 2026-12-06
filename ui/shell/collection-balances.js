@@ -132,7 +132,8 @@
         if(dead||signal.aborted)return;
         body.replaceChildren();evidence.textContent='';
         status.textContent='Balances unavailable. '+error.message;
-        if(cursor)button('Restart from page one',()=>load());
+        window.GatewayIndexBrowser?.recoveryGuide?.(body,error.dexPage);
+        if(cursor&&!error.dexPage)button('Restart from page one',()=>load());
       }finally{
         const restore=!dead&&!signal.aborted&&doc.activeElement===cancel;
         cancel.remove();

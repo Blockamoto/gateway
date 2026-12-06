@@ -130,6 +130,9 @@ func (a *app) handleBTrackBrowser(w http.ResponseWriter, r *http.Request) {
 	if readErr != nil {
 		reply["state"] = "corrupt"
 		reply["error"] = readErr.Error()
+		if page := bDexProblem(readErr); page != nil {
+			reply["dex_page"] = page
+		}
 		if unit != "" {
 			reply["unit"] = unit
 		}

@@ -10,6 +10,8 @@ The table below records the original audit. [Collections](ALCHEMY-COLLECTIONS.md
 
 The read-only comparison also checks overlapping sparse transaction and spend receipts against staged rows. It reports legacy-only and stage-only coverage separately. A matching receipt does not certify acceleration files, balances, unspentness or continuous stores.
 
+When checking a staged copy, retain its shared field pages with the track results. A receipt alone cannot establish readable values. See [Recovering saved fields](ALCHEMY-COLLECTIONS.md#recovering-saved-fields) before restoring a copy. A matching comparison of sparse records still leaves continuous stores and the original index recovery paths unverified.
+
 Spend links can now consult an independent direct output recipe for an amount and script. Both revisions and the two coverage windows remain distinct. The second recipe cannot establish unspent status. Validation of additional legacy side stores is still outstanding.
 
 ## Bitcoin and Ordinals

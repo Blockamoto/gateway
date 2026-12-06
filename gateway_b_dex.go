@@ -408,13 +408,13 @@ func (s *bTrackStore) readResult(ctx context.Context, height int64, slot *bTrack
 		pool := s.dexPool(page.Range)
 		data, err := pool.readSlot(ctx, first, &ref)
 		if err != nil {
-			return nil, fmt.Errorf("read DEX page: %w", err)
+			return nil, bDexReadError(page, err)
 		}
 		var cols []bColumn
 		if bytes.HasPrefix(data, []byte(bColumnMagic)) {
 			cols, err = bOpenColumns(data)
 			if err != nil {
-				return nil, err
+				return nil, page.problem("damaged")
 			}
 		}
 		for pos := range wanted[i] {
@@ -422,14 +422,14 @@ func (s *bTrackStore) readResult(ctx context.Context, height int64, slot *bTrack
 			if cols != nil {
 				n := pos >> bColumnBits
 				if int(n) >= len(cols) {
-					return nil, errBColumn
+					return nil, page.problem("damaged")
 				}
 				value, err = cols[n].value(pos&(bColumnRows-1), budget)
 			} else {
 				value, err = bDexValue(data, int(pos))
 			}
 			if err != nil {
-				return nil, err
+				return nil, page.problem("damaged")
 			}
 			budget -= len(value)
 			if budget < 0 {

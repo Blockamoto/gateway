@@ -45,6 +45,10 @@ func (a *app) handleHome(w http.ResponseWriter, r *http.Request) {
 func jsonError(w http.ResponseWriter, code int, err error) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
+	if page := bDexProblem(err); page != nil {
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error(), "dex_page": page})
+		return
+	}
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 }
 

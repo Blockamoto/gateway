@@ -147,6 +147,9 @@ func (s *bTrackStore) commitIndex(p bTrackPackIndex) error {
 	return atomicWriteBytes(path, data)
 }
 
+var errBTrackExtent = errors.New("Workbench result data missing from pack")
+var errBTrackChecksum = errors.New("Workbench result checksum mismatch")
+
 func (s *bTrackStore) readSlot(ctx context.Context, first int64, slot *bTrackPackSlot) (json.RawMessage, error) {
 	path := s.groupPath(first, ".pack")
 	if err := updateapply.CheckPath(path); err != nil {
@@ -161,8 +164,11 @@ func (s *bTrackStore) readSlot(ctx context.Context, first int64, slot *bTrackPac
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || slot.Offset+slot.Length > info.Size() {
-		return nil, fmt.Errorf("Workbench result data missing from pack")
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("Workbench result pack is not a regular file")
+	}
+	if slot.Offset+slot.Length > info.Size() {
+		return nil, errBTrackExtent
 	}
 	data := make([]byte, int(slot.Length))
 	for pos := 0; pos < len(data); {
@@ -176,7 +182,7 @@ func (s *bTrackStore) readSlot(ctx context.Context, first int64, slot *bTrackPac
 		pos = end
 	}
 	if recipeStoreHash(data) != slot.Unit {
-		return nil, fmt.Errorf("Workbench result checksum mismatch")
+		return nil, errBTrackChecksum
 	}
 	return data, ctx.Err()
 }

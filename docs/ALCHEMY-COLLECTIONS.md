@@ -36,8 +36,19 @@ For example, a spending input at block 101 can point back to an output from bloc
 
 A fresh holdings, sat or Table snapshot request verifies the saved units and their links back to the track origin. This initial check grows with the history. Table can reuse that verification in either direction for five minutes from the first page. Sat continuations have a five-minute window after each page. They still check the selected header and checkpoint. Start a fresh lookup to recheck the earlier files after a repair. Restarting Gateway also expires those continuations.
 
+## Recovering saved fields
+
+A recipe can report a checked block even when its saved values can no longer be read. In **Changes**, open **How to recover saved fields** for the affected height and storage folder. **Saved results** also shows the block hash, recipe revision and result ID. A missing page means the file was absent. Damage means a length, checksum or data check failed. An unreadable page calls for checking access to the index drive first. None of these proves that a raw Bitcoin block is missing or that the recipe found zero matches.
+
+1. Check the configured index location and drive access. A different collection may still work. Other recipes can depend on the same page.
+2. Close Gateway before copying data. Preserve the profile and any separate index folder together. Recipe definitions live under `recipe-workbench/track-definitions-v1` in the profile. The index folder contains `recipe-workbench/track-results-v1`, `block-dex-v1` and `range-dex-v1` under the same workbench directory. Keep the full directories, including checkpoint data and the pack and index files.
+3. Test a matching backup in an isolated copy. Mixing files from different snapshots can break references. If you choose **Repair result** in Saved results, Gateway needs verified source bytes for the selected block and any earlier state the recipe requires. An unavailable earlier checkpoint may need recovery first. Reading the error does not initiate repair.
+4. After restoration, start a fresh search. Verify the expected height, hash, revision and values. Check any other recipes that used the affected data.
+
 ## Checks for contributors
 
 Use a disposable offline test profile in `build/review/collections-candidate/profile` with headers and raw blocks 0 and 1. Start the test executable there, then run `node scripts/seed-collection-browser.js --seed-offline-qa` and `node scripts/test-collection-browser.js`. The fixture refuses other recipe definitions. The browser checks use Edge and Playwright at desktop and narrow widths. No test requires importing a user's indexes.
 
 For a saved-only check, stop the disposable candidate, then create a separate offline profile under `build/review/collections-no-bodies/profile`. Copy the fixture settings, header file and the three recipe-workbench directories `track-definitions-v1`, `track-results-v1` and `block-dex-v1`. Leave raw blocks and provider data out. Start the test executable with that profile and run `node scripts/test-collection-browser.js --saved-only`. The shared field pages are essential even when raw blocks are absent. Run `node scripts/test-saved-tx-detail.js` for paging and interrupted requests.
+
+For the missing-page test, create another disposable offline copy in `build/review/collections-broken-dex/profile` with the same headers, settings, definitions and results. Omit the shared field directories when copying. Start the preview there and run `node scripts/test-collection-browser.js --missing-fields`. The test checks both Collections and Saved results without requesting a repair.

@@ -368,6 +368,12 @@ window.GatewayWorkspace = (() => {
   const nav=document.createElement('nav');nav.className='settings-sections';nav.setAttribute('aria-label','Settings sections');
   const select=i=>{groups.forEach((g,n)=>g.hidden=n!==i);form.hidden=i>=2;[...nav.children].forEach((b,n)=>b.setAttribute('aria-pressed',String(n===i)))};
   groups.forEach((g,i)=>{const b=document.createElement('button');b.type='button';b.textContent=labels[i]||'Advanced';if(g.dataset.settingsSection)b.dataset.settingsSection=g.dataset.settingsSection;b.onclick=()=>select(i);nav.appendChild(b)});
+  // Native form validation also checks controls in hidden sections.
+  form.addEventListener('invalid',event=>{
+   if(event.target!==form.querySelector(':invalid'))return;
+   const index=groups.findIndex(group=>group.contains(event.target));
+   if(index>=0)select(index);
+  },true);
   body.prepend(nav);select(0);
  }
  return {home,connections,jobCard,visibleIndexStatus,organizeSettings,servingStatus};

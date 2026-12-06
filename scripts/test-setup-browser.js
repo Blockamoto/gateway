@@ -267,6 +267,22 @@ async function run(){
   await panel.locator('#network-disabled').focus();
   await page.keyboard.press('Space');
   await panel.getByRole('button',{name:'Privacy & storage',exact:true}).tap();
+  // Clearing a limit must not silently opt into unlimited storage.
+  const cap=panel.locator('#cache-cap'),writesBeforeValidation=mutations.length;
+  await cap.fill('');
+  await panel.getByRole('button',{name:'Data providers',exact:true}).click();
+  await panel.locator('#settings-form button[type="submit"]').click();
+  assert.equal(await cap.evaluate(n=>n.validity.valueMissing),true,'A new unlimited cache requires an explicit zero');
+  assert(await cap.isVisible(),'Reveal the invalid storage field before the browser focuses it');
+  assert(await cap.evaluate(n=>document.activeElement===n));
+  for(const invalid of ['-1','0.5']){
+   await cap.fill(invalid);
+   await panel.locator('#settings-form button[type="submit"]').click();
+   assert(await cap.evaluate(n=>!n.validity.valid));
+  }
+  assert.equal(mutations.length,writesBeforeValidation,'Invalid cache limits must not submit other edits');
+  assert.equal(settings.storage_cap_mb,512);
+  assert(await panel.locator('#network-disabled').isChecked());
   await panel.locator('#cache-cap').fill('0');
   const saveSettings=panel.locator('#settings-form button[type="submit"]');
   const submissions=()=>mutations.filter(x=>x.path==='/api/v1/settings').length;

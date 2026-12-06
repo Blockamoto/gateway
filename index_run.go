@@ -232,13 +232,6 @@ func indexRunDigest(d indexRunDocument) string { d.Checksum = ""; d.Error = ""; 
 // On Windows their read handle must close before atomic replacement of run.json.
 var indexRunFileMu sync.RWMutex
 
-func cloneIndexRunDocument(d indexRunDocument) indexRunDocument {
-	b, _ := json.Marshal(d)
-	var c indexRunDocument
-	_ = json.Unmarshal(b, &c)
-	return c
-}
-
 const indexRunMaxDocumentBytes = 1 << 20
 
 func readIndexRunDocument(root string) (indexRunDocument, error) {

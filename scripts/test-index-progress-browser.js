@@ -140,14 +140,33 @@ async function main(){
     window.progressObserver=new MutationObserver(entries=>{window.changes+=entries.length});
     window.progressObserver.observe(box.closest('#workspace-indexes-panel'),{attributes:true,childList:true,subtree:true,characterData:true});
    });
+   const runState=frame.locator('#timeline-run-state');
+   const clock=frame.locator('.timeline-observation-age');
+   await runState.evaluate(node=>{
+    window.rewrites={state:0,age:0,range:0};
+    const observers=[];
+    for(const [key,target] of [['state',node],['age',document.querySelector('.timeline-observation-age')],['range',document.getElementById('timeline-global-range')]]){
+     const observer=new MutationObserver(entries=>{rewrites[key]+=entries.length});
+     observer.observe(target,{childList:true,subtree:true,characterData:true});
+     observers.push(observer);
+    }
+    window.finishCounting=()=>{observers.forEach(observer=>observer.disconnect());return rewrites};
+   });
    for(let repeat=0;repeat<4;repeat++)await update(mapped);
+   const rewrites=await runState.evaluate(()=>finishCounting());
+   console.log('Repeated transport text changes',rewrites);
    const mutations=await progressBox.evaluate(()=>{progressObserver.disconnect();return window.changes});
    console.log('Repeated progress mutations',mutations);
    const age=frame.locator('.feature-observation');
    const aged=copy(mapped);
-   Object.assign(aged.observation,{details_age_milliseconds:14999,details_refreshing:true,details_observed_at:'2099-01-01T00:00:00Z'});
+   Object.assign(aged.observation,{mode:'progress',details_age_milliseconds:14999,details_refreshing:true,details_observed_at:'2099-01-01T00:00:00Z'});
    await update(aged);
    console.log('Checklist age',await age.innerText());
+   console.log('Transport age',await clock.textContent());
+   assert.deepEqual(rewrites,{state:0,age:0,range:0});
+   assert.equal(await clock.textContent(),'Coverage 14s old');
+   assert.equal(await clock.getAttribute('role'),'timer');
+   assert.equal(await runState.getAttribute('role'),'status');
    assert.match(await age.innerText(),/14 seconds ago.*refreshing/);
    assert.match(await metric('block-height').textContent(),/14 s old.*refreshing/);
    assert.equal(mutations,0,'Identical observations should leave all Overview content intact');
@@ -219,6 +238,7 @@ async function main(){
    run.state='complete_with_errors';
    await update(value);
    await known('blocks','run',100,/Completed with errors/);
+   assert.match(await runState.textContent(),/complete with errors/);
    assert.match(await metric('blocks','run').getByRole('progressbar').getAttribute('aria-valuetext'),/Completed with errors/);
    const hiddenBuilds=await runDetails.evaluate(()=>window.runBuilds);
    console.log('Hidden run detail builds',hiddenBuilds);

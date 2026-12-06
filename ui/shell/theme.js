@@ -11,8 +11,29 @@
  async function api(theme){const response=await fetch('/api/v1/appearance',theme===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({theme})});const value=await response.json();if(!response.ok)throw Error(value.error||'Appearance could not be saved.');if(theme!==undefined&&!valid(value.theme))throw Error('Gateway returned an invalid appearance choice.');return value}
  const legacy=local();apply(legacy||fallback);
  async function choose(theme){if(loading||saving||!valid(theme))return;saving=true;failure='';controls();try{const value=await api(theme);synchronize(value.theme)}catch(error){failure=error.message||String(error)}finally{saving=false;controls()}}
- const ready=(async()=>{try{const value=await api();if(valid(value.theme))synchronize(value.theme);else if(legacy){const migrated=await api(legacy);synchronize(migrated.theme)}else synchronize(valid(value.default)?value.default:fallback,false)}catch(error){failure='Appearance could not be loaded: '+(error.message||String(error))}finally{loading=false;controls()}})();
- window.GatewayTheme={ready,choose};
+ // A same-origin workspace shares its shell's profile and migration. A
+ // standalone page (or a frame without a Gateway shell) loads its own.
+ function parentTheme(){
+  try{return parent!==window&&parent.GatewayTheme}catch{return null}
+ }
+ const ready=(async()=>{
+  try{
+   const host=parentTheme();
+   if(host?.current){
+    await host.ready;
+    const current=host.current();
+    apply(current.theme);
+    failure=current.failure;
+    return;
+   }
+   const value=await api();
+   if(valid(value.theme))synchronize(value.theme);
+   else if(legacy){const migrated=await api(legacy);synchronize(migrated.theme)}
+   else synchronize(valid(value.default)?value.default:fallback,false);
+  }catch(error){failure='Appearance could not be loaded: '+(error.message||String(error))}
+  finally{loading=false;controls()}
+ })();
+ window.GatewayTheme={ready,choose,current:()=>({theme:saved,failure})};
  window.addEventListener('storage',event=>{if(event.key===key||event.key===null){apply(local()||fallback);controls()}});
  window.addEventListener('message',event=>{if(event.origin===location.origin&&event.source===parent&&event.data?.type==='gateway:theme'&&valid(event.data.theme)){apply(event.data.theme);controls()}});
  function controls(){

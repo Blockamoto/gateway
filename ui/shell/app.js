@@ -181,8 +181,28 @@ let managedPeers=settings.network_disabled_by_core===true;
  root.querySelectorAll('[data-system]').forEach(x=>x.onclick=()=>actionError(api('/api/v1/system/'+x.dataset.system,{enabled:x.dataset.enabled==='true'}).then(()=>showSettings())));
 
  }catch(e){notice(e.message,true)}}
- document.addEventListener('click',e=>{const route=e.target.closest('[data-route]');if(route){e.preventDefault();actionError(navigate(route.dataset.route,true,route.hasAttribute('data-updates-open')?'updates':null));return}const copy=e.target.closest('[data-copy]');if(copy)navigator.clipboard.writeText(copy.dataset.copy).then(()=>toast('Copied.')).catch(()=>notice('Clipboard unavailable on this origin. Select the displayed identifier to copy.',true));});
- $('address-form').onsubmit=e=>{e.preventDefault();$('address').blur();actionError(navigate($('address').value))};$('back').onclick=()=>history.back();$('copy-address').onclick=()=>navigator.clipboard.writeText(current).then(()=>toast('Resource address copied.')).catch(()=>notice('Select the address to copy it.',true));window.onpopstate=e=>actionError(navigate(e.state?.address||new URLSearchParams(location.search).get('resolve')||'.gateway',false));
+ document.addEventListener('click',e=>{const route=e.target.closest('[data-route]');if(route){e.preventDefault();actionError(navigate(route.dataset.route,true,route.hasAttribute('data-updates-open')?'updates':null));}});
+ $('address-form').onsubmit=e=>{e.preventDefault();$('address').blur();actionError(navigate($('address').value))};$('back').onclick=()=>history.back();
+ let copyNotice='',copyAttempt=0;
+ $('copy-address').onclick=async event=>{
+  const attempt=++copyAttempt,address=current,button=event.currentTarget;
+  try{
+   await navigator.clipboard.writeText(address);
+   if(attempt!==copyAttempt||address!==current)return;
+   if(copyNotice&&$('notice').textContent===copyNotice)notice('');
+   toast('Resource address copied.');
+  }catch{
+   if(attempt!==copyAttempt||address!==current)return;
+   const field=$('address');
+   if(field.value===address&&document.activeElement===button){
+    field.focus();
+    field.select();
+    copyNotice='Clipboard unavailable. Copy the selected address manually.';
+   }else copyNotice='Clipboard unavailable. Copy this address manually: '+address;
+   notice(copyNotice,true);
+  }
+ };
+ window.onpopstate=e=>actionError(navigate(e.state?.address||new URLSearchParams(location.search).get('resolve')||'.gateway',false));
  const headerControl=$('headers-pause');if(headerControl){headerControl.textContent='Inspect Headers track';headerControl.dataset.workspaceHeaders='true';headerControl.addEventListener('click',event=>{event.preventDefault();event.stopImmediatePropagation();actionError(inspectTrack('headers'));},true);}
  let panelHostState=null;
  function setWorkspacePanelMode(panel){if(panel&&!['inspector','viewport','timeline'].includes(panel))return;if(panel){if(!panelHostState)panelHostState=[...document.querySelectorAll('.topbar,.network-strip,#notice')].map(node=>[node,node.inert]);for(const[node]of panelHostState)node.inert=true;document.body.classList.add('workspace-panel-maximized');}else{document.body.classList.remove('workspace-panel-maximized');for(const[node,inert]of panelHostState||[])node.inert=inert;panelHostState=null;}}

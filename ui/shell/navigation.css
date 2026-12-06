@@ -55,6 +55,7 @@ body.indexes-workspace .main-shell>.topbar{
 /* The page caption yields to the real address for editing and copying. */
 .topbar #address-form{position:relative}
 .topbar #workspace-title{position:absolute;inset:0 16px;display:block;pointer-events:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center;line-height:30px;font-size:14px;font-weight:600;color:var(--text)}
+#notice{overflow-wrap:anywhere}
 .topbar #address-form:is(:focus-within,.editing-address) #workspace-title{display:none}
 .topbar #address-form:not(.has-resource):not(:focus-within):not(.editing-address) #address{opacity:0}
 .topbar #address-form.has-resource:not(:focus-within):not(.editing-address) #workspace-title{font-size:12px;line-height:14px;bottom:auto}

@@ -8,6 +8,10 @@ if(out)fs.mkdirSync(out,{recursive:true});
 const pw=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright'));
 const original=fs.readFileSync(path.join(__dirname,'test-timeline-review-browser.js'),'utf8').replaceAll('\r\n','\n'),fragment=original.slice(original.indexOf('const html = '),original.indexOf('\n\nasync function main()'));
 const html=vm.runInNewContext(fragment+'\nhtml;')
+ .replace("if(action==='run/start')",`if(action==='run/start'&&window.holdStart)await new Promise((_,reject)=>{window.rejectStart=()=>reject(Error('Fixture rejection'));});
+ if(action==='run/start')`)
+ .replace("if(action==='run/plan')",`if(action==='run/plan'&&window.holdPlan)await new Promise(resolve=>{window.releasePlan=resolve;});
+ if(action==='run/plan')`)
  .replace("if(action==='run/prepare')",`if(action==='recipe-tracks')return {recipes:[{id:'fixture-field',title:'Saved fields',revision:'a'.repeat(64),runnable:true,kind:'facts',coverage:[]}]};
  if(action==='run/prepare')`)
  .replace('timeline.render(fixtureState);',`if(location.hash==='#armed')fixtureState.run.prepared={in:20,out:80,consumers:[{index:'fixture-field',recipe:true,armed:true,live:false}]};timeline.render(fixtureState);`);
@@ -35,6 +39,45 @@ const receipt={passed:false,fixture:true,starts:0,checks:[],requests:[],errors:[
   const selectedCrumb=page.locator('#timeline-breadcrumbs [data-selected=true]');assert.match(await selectedCrumb.getAttribute('aria-label'),/^Selected Block 42/);assert.equal(await selectedCrumb.evaluate(n=>getComputedStyle(n).borderTopStyle),'dashed');assert.equal(await selectedCrumb.getAttribute('aria-current'),null,'Selection is separate from the current hierarchy level.');
   await compact.locator('#timeline-run-start').click();await page.getByRole('dialog',{name:'Choose where indexing starts'}).waitFor();assert((await page.evaluate(()=>fixtureCalls.slice(-3))).some(c=>c.action==='run/plan'));await page.getByRole('dialog',{name:'Choose where indexing starts'}).getByRole('button',{name:'Cancel start',exact:true}).click();
   assert.equal(await page.evaluate(()=>fixtureCalls.filter(c=>c.action==='run/start').length),0);receipt.checks.push('Compact Play reuses planner/review and Cancel starts no run.');
+  const play=compact.locator('#timeline-run-start'),review=page.locator('#timeline-start-review');
+  for(const dismiss of ['Escape','Cancel','touch']){
+    await play.click();
+    await review.waitFor();
+    await page.evaluate(()=>{window.holdPlan=true;window.releasePlan=null;});
+    const choice=review.getByRole('button',{name:'Start at Block 20',exact:true});
+    await choice.click();
+    await page.waitForFunction(()=>!!window.releasePlan);
+    assert(await choice.isDisabled());
+    const cancel=review.getByRole('button',{name:'Cancel start',exact:true});
+    if(dismiss==='Escape')await page.keyboard.press('Escape');
+    else if(dismiss==='Cancel')await cancel.click();
+    else await cancel.tap();
+    assert.equal(await review.count(),0,'Pending plan must dismiss via '+dismiss);
+    assert(await play.evaluate(n=>n===document.activeElement));
+    await page.evaluate(async()=>{window.holdPlan=false;releasePlan();await new Promise(resolve=>setTimeout(resolve,0));});
+    assert.equal(await page.evaluate(()=>fixtureCalls.filter(c=>c.action==='run/start').length),0);
+  }
+  receipt.checks.push('Escape, click and tap dismiss a delayed plan without dispatching a start.');
+  // A submitted start cannot be withdrawn. A rejection should restore the choices.
+  await play.click();
+  await page.evaluate(()=>{window.holdStart=true;});
+  const choice=review.getByRole('button',{name:'Start at Block 20',exact:true});
+  await choice.click();
+  await page.waitForFunction(()=>!!window.rejectStart);
+  await page.keyboard.press('Escape');
+  assert(await review.isVisible());
+  assert(await review.getByRole('button',{name:'Cancel start'}).isDisabled());
+  receipt.rejectedSubmissions=await page.evaluate(()=>fixtureCalls.filter(c=>c.action==='run/start').length);
+  assert.equal(receipt.rejectedSubmissions,1);
+  await page.evaluate(()=>rejectStart());
+  await review.getByText(/Fixture rejection/).waitFor();
+  assert(await choice.evaluate(n=>n===document.activeElement&&!n.disabled));
+  await page.keyboard.press('Escape');
+  await review.waitFor({state:'detached'});
+  receipt.checks.push('One submitted fixture start stays locked until rejection, then restores keyboard focus.');
+  await page.reload();
+  await page.waitForFunction(()=>timeline.registryReady());
+  await page.evaluate(()=>timeline.focus(42,true));
   await page.evaluate(()=>{history.pushState({address:'one.bitcoin'},'', '#resource-one');history.pushState({address:'two.bitcoin'},'', '#resource-two');});await compact.getByRole('button',{name:'Back',exact:true}).click();await page.waitForFunction(()=>location.hash==='#resource-one');await compact.getByRole('button',{name:'Forward',exact:true}).click();await page.waitForFunction(()=>location.hash==='#resource-two');
   await compact.getByRole('button',{name:'Next block',exact:true}).click();assert.equal(await page.evaluate(()=>timeline.getPlayhead()),43);await compact.getByRole('button',{name:'Previous block',exact:true}).click();assert.equal(await page.evaluate(()=>timeline.getPlayhead()),42);
   const ticks=await page.locator('.timeline-ruler-tick').evaluateAll(nodes=>[...new Set(nodes.map(n=>Number(n.dataset.height)))].sort((a,b)=>a-b));const next=ticks.find(n=>n>42);await compact.getByRole('button',{name:'Next ruler notch',exact:true}).click();assert.equal(await page.evaluate(()=>timeline.getPlayhead()),next);

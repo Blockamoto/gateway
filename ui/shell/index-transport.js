@@ -221,7 +221,7 @@ window.GatewayIndexTransport = (() => {
     function setMark(edge,value=currentPoint()){const p=point(value);if(!p){notify?.('This resource has no established timeline position. Select a known block or output location first.',true);return false;}const candidate={...marks,[edge]:p},range=project(candidate);if(!range.valid){notify?.(range.reason,true);return false;}marks=candidate;changed();return true;}
     function acceptGlobalResource(value){hasResource=true;lastPoint=point(value);paint();return lastPoint;}
     function setGlobalRange(from,to){if(!integer(from)||!integer(to)||to<from)return;marks={in:point({height:from,kind:'block'}),out:point({height:to,kind:'block'})};changed();}
-    function closeStartReview(){const prompt=startPrompt;if(!prompt)return;startPrompt=null;prompt.serial++;win.removeEventListener('keydown',prompt.escape,true);prompt.dialog.close();prompt.dialog.remove();if(!dead&&prompt.trigger?.isConnected)prompt.trigger.focus({preventScroll:true});}
+    function closeStartReview(){const prompt=startPrompt;if(!prompt)return;startPrompt=null;win.removeEventListener('keydown',prompt.escape,true);prompt.dialog.close();prompt.dialog.remove();if(!dead&&prompt.trigger?.isConnected)prompt.trigger.focus({preventScroll:true});}
     function genesisRequired(body,plan){return body.in===0&&plan?.requires_genesis===true;}
     function startScopeMatches(body,version,revision){
       if(dead||version!==saveVersion)return false;
@@ -239,15 +239,36 @@ window.GatewayIndexTransport = (() => {
       if(dead||startPrompt)return;
       const dialog=el('dialog',undefined,'timeline-locator-companion timeline-start-review'),title=el('h2','Choose where indexing starts'),intro=el('p','Choose a start block. Saved compatible coverage is reused.','small'),status=el('p','','small'),actions=el('div',undefined,'timeline-locator-companion-actions');
       dialog.id='timeline-start-review';title.id='timeline-start-review-title';dialog.setAttribute('aria-labelledby',title.id);status.setAttribute('role','status');dialog.append(title,intro,status,actions);
-      const prompt={dialog,trigger:start,serial:0,starting:false,version:saveVersion,revision:snapshot.run?.revision};startPrompt=prompt;
+      const prompt={dialog,trigger:start,phase:'ready',version:saveVersion,revision:snapshot.run?.revision};startPrompt=prompt;
       const cancel=button('Cancel','Cancel start',()=>closeStartReview());
       const options=startReviewChoices(initialPlan,body);
       for(const option of options){const label='Block '+option.height.toLocaleString('en-GB'),tracks=option.tracks.map(x=>name(x.index));const detail=[option.marked?'In point':'',...tracks].filter(Boolean).join(', ');const row=el('div',undefined,'timeline-start-option'),choose=button(label,'Start at '+label,async()=>{
-        if(prompt.starting)return;prompt.starting=true;for(const button of actions.querySelectorAll('button'))button.disabled=true;status.textContent='Checking this start…';const candidate={...copy(body),in:option.height};delete candidate.in_hash;
-        try{const guard=()=>startPrompt===prompt&&startScopeMatches(body,prompt.version,prompt.revision);if(!guard())throw Error('Selection changed. Close and press Play again.');const plan=await api('run/plan',candidate);if(startPrompt!==prompt)return;await executeReviewed(candidate,plan,guard);closeStartReview();}catch(error){if(startPrompt!==prompt)return;prompt.starting=false;for(const button of actions.querySelectorAll('button'))button.disabled=false;status.textContent='Cannot start: '+safeReason(error.message);}
+        if(startPrompt!==prompt||prompt.phase!=='ready')return;
+        prompt.phase='checking';
+        for(const button of actions.querySelectorAll('button'))button.disabled=button!==cancel;
+        cancel.focus({preventScroll:true});
+        status.textContent='Checking this start…';
+        const candidate={...copy(body),in:option.height};delete candidate.in_hash;
+        try{
+          const guard=()=>startPrompt===prompt&&startScopeMatches(body,prompt.version,prompt.revision);
+          if(!guard())throw Error('Selection changed. Close and press Play again.');
+          const plan=await api('run/plan',candidate);
+          if(startPrompt!==prompt)return;
+          prompt.phase='starting';
+          cancel.disabled=true;
+          status.textContent='Starting indexing…';
+          await executeReviewed(candidate,plan,guard);
+          if(startPrompt===prompt)closeStartReview();
+        }catch(error){
+          if(startPrompt!==prompt)return;
+          prompt.phase='ready';
+          for(const button of actions.querySelectorAll('button'))button.disabled=false;
+          status.textContent='Cannot start: '+safeReason(error.message);
+          choose.focus({preventScroll:true});
+        }
       });choose.dataset.height=String(option.height);row.append(choose);if(detail){const description=el('span',detail,'small');description.id='timeline-start-option-'+option.height;choose.setAttribute('aria-describedby',description.id);row.append(description);}actions.append(row);}
       actions.append(cancel);
-      const escape=event=>{if(event.key==='Escape'&&startPrompt===prompt&&!prompt.starting){event.preventDefault();event.stopImmediatePropagation();closeStartReview();}};prompt.escape=escape;win.addEventListener('keydown',escape,true);dialog.addEventListener('cancel',event=>{event.preventDefault();if(!prompt.starting)closeStartReview();});dialog.addEventListener('close',()=>{if(startPrompt===prompt&&!prompt.starting)closeStartReview();});doc.body.append(dialog);dialog.showModal();cancel.focus({preventScroll:true});
+      const escape=event=>{if(event.key==='Escape'&&startPrompt===prompt&&prompt.phase!=='starting'){event.preventDefault();event.stopImmediatePropagation();closeStartReview();}};prompt.escape=escape;win.addEventListener('keydown',escape,true);dialog.addEventListener('cancel',event=>{event.preventDefault();if(prompt.phase!=='starting')closeStartReview();});dialog.addEventListener('close',()=>{if(startPrompt===prompt&&prompt.phase!=='starting')closeStartReview();});doc.body.append(dialog);dialog.showModal();cancel.focus({preventScroll:true});
     }
     function decorate(){
       for(const row of root.querySelectorAll('.presentation-row[data-index]')){

@@ -10,6 +10,7 @@ async function main(){
    await p.setContent('<main id="saved-results"></main>');
    const root=path.join(__dirname,'..','ui','shell');
    await p.addStyleTag({path:path.join(root,'index-browser.css')});
+   await p.addScriptTag({path:path.join(root,'bitcoin-sheet.js')});
    await p.addScriptTag({path:path.join(root,'index-browser.js')});
    await p.evaluate(()=>{
      window.reads=[];
@@ -23,6 +24,12 @@ async function main(){
        const height=Number(q.get('height')),name=q.get('snapshot'),next=q.get('cursor');
        const snapshots=[{mode:'utxo',name:'coins'},{mode:'sat_ranges',name:'segments'},{mode:'addresses',name:'destinations',field:'address'}];
        const result={height,index:'test',revision:'r1',block_hash:'hash',state:'covered',unit:'unit1',snapshots,rows:[{fields:{change:'spent'}}]};
+       if(window.pageFixture){
+        const unit=window.stableUnit?'unit1':'unit2';
+        if(q.has('tx_index'))return {...result,unit,rows:[{fields:{field:window.stableUnit?'same-unit':'foreign-row'}}]};
+        if(q.get('offset')==='40')return {...result,unit,transactions:[{tx_index:40,txid:window.stableUnit?'same-tx':'foreign-tx'}]};
+        return {...result,next_offset:40,transactions:[{tx_index:0,txid:'first-tx'}]};
+       }
        if(!name)return result;
        const coin={outpoint:'previous:0',value_sats:10},page={coins:[coin]};
        if(!height)page.coins=[];
@@ -73,6 +80,27 @@ async function main(){
    await body.getByText('spent',{exact:true}).waitFor();
    await p.evaluate(other=>{registry.push(other);saved.refreshRecipes()},other);
    assert.equal(await producer.inputValue(),'test','A delayed update must respect manual selection');
+   // One height, block hash and recipe revision can be read again after repair.
+   // A nested result or the next page must still belong to the displayed unit.
+   await p.evaluate(()=>{window.pageFixture=true;saved.activate('test',41)});
+   const transaction=p.getByRole('button',{name:'Transaction 0',exact:true});
+   await transaction.click();
+   await p.waitForFunction(()=>document.querySelector('tbody').textContent.match(/changed|foreign-row/));
+   assert(!/foreign-row/.test(await body.innerText()),'Mixed a nested row from a replacement result into the old unit');
+   assert.match(await body.innerText(),/saved result changed/i);
+   await p.evaluate(()=>{window.stableUnit=true});
+   await p.getByRole('button',{name:'Retry'}).click();
+   await body.getByText('same-unit',{exact:true}).waitFor();
+   assert.match(await p.getByRole('status').innerText(),/Checked .*block 41/);
+   await p.evaluate(()=>{window.stableUnit=false});
+   await p.getByRole('button',{name:'Show more'}).click();
+   await p.waitForFunction(()=>document.querySelector('tbody').textContent.match(/changed|foreign-tx/));
+   assert(!/foreign-tx/.test(await body.innerText()),'Merged transactions from different results');
+   assert.match(await body.innerText(),/saved result changed/i);
+   await p.evaluate(()=>{window.stableUnit=true});
+   await p.getByRole('button',{name:'Retry'}).tap();
+   await body.getByText('same-tx',{exact:true}).waitFor();
+   assert.equal(await transaction.count(),1);
    assert.deepEqual(errors,[]);
    console.log('PASS recipe switching, delayed registry, current height, previous/next pages, sat interval, projected address, block changes and Genesis empty state');
  }finally{await browser.close()}

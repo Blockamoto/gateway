@@ -238,15 +238,16 @@ window.GatewayIndexBrowser=(()=>{
       if(!active||node.busy||!block)return;
       const current=serial,entry=selected(),controller=new AbortController();controllers.add(controller);
       const at=block.params.height,params=new URLSearchParams({height:at,index:entry.id,revision:entry.revision,...node.params,offset,limit:40});
+      const retry=!!node.error;
       node.busy=true;node.error='';render();
       try{
         const data=await api('browser?'+params,undefined,{signal:controller.signal});
         if(current!==serial)return;
         if(data.index!==entry.id||data.revision!==entry.revision||data.height!==at||!Object.hasOwn(stateText,data.state))throw Error('The response belongs to a different index, block or revision.');
         if(node!==block&&block.data?.block_hash!==data.block_hash)throw Error('The selected block changed. Choose Show block to reload.');
-        if(node.kind==='snapshot'&&(!data.page||data.unit!==block.data.unit||data.snapshot?.name!==node.params.snapshot||!Array.isArray(data.page.coins)))
+        if(block.data&&data.unit!==block.data.unit)throw Error('The saved result changed. Choose Show block to reload.');
+        if(node.kind==='snapshot'&&(!data.page||data.snapshot?.name!==node.params.snapshot||!Array.isArray(data.page.coins)))
           throw Error('The saved snapshot changed. Choose Show block to reload.');
-        if(node===block)updateViews(data);
         if(count(data.next_offset)&&data.next_offset<=offset)throw Error('The saved-field page did not advance.');
         if(offset&&node.data){
           const old=node.data;
@@ -255,8 +256,11 @@ window.GatewayIndexBrowser=(()=>{
           else if(node.kind==='transaction')for(const list of ['inputs','outputs'])data[list]=[...(old[list]||[]),...(data[list]||[])];
           else data.rows=[...(old.rows||[]),...(data.rows||[])];
         }
+        if(node===block)updateViews(data);
         node.data=data;
-        if(node===block)status.textContent=stateText[data.state]+' · '+(entry.name||entry.title||entry.id)+' · block '+at;
+        if(node===block||(retry&&!block.snapshot&&![...items.values()].some(item=>item.error))){
+          status.textContent=stateText[block.data.state]+' · '+(entry.name||entry.title||entry.id)+' · block '+at;
+        }
       }catch(error){if(current===serial&&error.name!=='AbortError'&&(node.kind!=='snapshot'||block.snapshot===node)){node.error=error.message;node.failedOffset=offset;status.textContent='Could not read saved index fields.';}}
       finally{controllers.delete(controller);node.busy=false;if(current===serial)render();}
     }

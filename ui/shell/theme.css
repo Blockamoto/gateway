@@ -12,7 +12,7 @@
 :is(.panel,.tile,.index-card,.gateway-setup,dialog){border-radius:20px;box-shadow:0 1px 0 #ffffff35 inset,0 8px 26px #172a2210}
 :is(button,input,select){border-radius:12px}
 :root:not([data-theme=dark],[data-theme=observatory]) .index-card[data-selected=true]{border-color:var(--accent)}
-#theme-select{display:block;min-width:220px;margin-top:12px}
+#theme-select{display:block;box-sizing:border-box;min-width:min(220px,100%);max-width:100%;margin-top:12px}
 @media(prefers-reduced-transparency:reduce){:root:not([data-theme=dark],[data-theme=observatory]) :is(.sidebar,.topbar,.network-strip,dialog){background:var(--panel);backdrop-filter:none}}
 
 /* Shared navigation: Home stays independent, workspaces live in the top bar. */

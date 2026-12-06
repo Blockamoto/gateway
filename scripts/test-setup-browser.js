@@ -239,6 +239,22 @@ async function run(){
   let panel=await mountSettings();
   await page.waitForTimeout(2750);
   assert.deepEqual(panelReads,[],'An idle Settings frame must not poll the hidden shell status bar');
+  // Available Settings widths in a 320px shell with the sidebar expanded or collapsed.
+  const settingsFrame=page.locator('#fixture-settings-frame');
+  const appearance=panel.getByRole('combobox',{name:'Appearance'});
+  for(const width of [176,274]){
+   await settingsFrame.evaluate((el,width)=>{el.style.width=width+'px'},width);
+   await appearance.focus();
+   const bounds=await appearance.evaluate(el=>{
+    const card=el.closest('#appearance-settings'),style=getComputedStyle(card);
+    const box=card.getBoundingClientRect(),field=el.getBoundingClientRect();
+    return {width:innerWidth,left:field.left-box.left-card.clientLeft-parseFloat(style.paddingLeft),
+     right:box.left+card.clientLeft+card.clientWidth-parseFloat(style.paddingRight)-field.right,
+     visible:field.right<=innerWidth&&field.width>0&&el===document.activeElement};
+   });
+   assert(bounds.visible&&bounds.left>=-1&&bounds.right>=-1,JSON.stringify(bounds));
+  }
+  await settingsFrame.evaluate(el=>{el.style.width='100vw'});
   assert.equal(await panel.locator('#cache-blocks').count(),0,'Settings has no second raw-body storage switch');
   assert.equal(await panel.locator('#browse-settings, #browse-tx-locator, #browse-inscriptions').count(),0,'Timeline Arm owns optional writes without independent Settings controls');
   await panel.getByRole('button',{name:'Privacy & storage',exact:true}).click();

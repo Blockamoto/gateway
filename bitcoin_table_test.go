@@ -192,12 +192,13 @@ func TestTableNestedTemporaryBlockAfterAnotherOpen(t *testing.T) {
 	}
 }
 
-func TestTableCollectionFiltersBeforePaging(t *testing.T) {
+func publishTableRecipe(t *testing.T, recipe string) (http.Handler, bTrackEntry, string) {
+	t.Helper()
 	a, blocks := transactionRunFixture(t)
 	closeWorker := a.registerBRecipeRoutes(http.NewServeMux())
-	defer closeWorker()
+	t.Cleanup(closeWorker)
 	ctx := context.Background()
-	entry, err := a.saveBTrack(ctx, bTrackEntry{ID: "table-bottles", Title: "Stored bottles", Recipe: "blocks\ningredient value_sats\ncollect sats\ningredient output_opcode\ncollect tokens"}, "")
+	entry, err := a.saveBTrack(ctx, bTrackEntry{ID: "table-bottles", Title: "Stored bottles", Recipe: recipe}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +214,32 @@ func TestTableCollectionFiltersBeforePaging(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := indexInterfaceHandler(a)
+	return indexInterfaceHandler(a), entry, unit
+}
+
+func TestTableSavedCounterIsNotATokenPosition(t *testing.T) {
+	h, entry, _ := publishTableRecipe(t, "blocks\ntransactions\noutputs\nnumber by tx_index from 1 as token_index\nselect token_index")
+	for _, filter := range []string{"", "&collection=token_index"} {
+		res := indexInterfaceCall(h, "GET", "/api/v1/table/saved?height=0&recipe="+entry.ID+filter, "")
+		var reply struct {
+			Rows []struct {
+				Fields map[string]int
+				Output *int `json:"output_index"`
+				Token  *int `json:"token_index"`
+			}
+		}
+		if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &reply) != nil || len(reply.Rows) != 1 {
+			t.Fatal(res.Code, res.Body.String())
+		}
+		row := reply.Rows[0]
+		if row.Fields["token_index"] != 1 || row.Output == nil || *row.Output != 0 || row.Token != nil {
+			t.Fatal("counter changed the saved output destination", res.Body.String())
+		}
+	}
+}
+
+func TestTableCollectionFiltersBeforePaging(t *testing.T) {
+	h, entry, unit := publishTableRecipe(t, "blocks\ningredient value_sats\ncollect sats\ningredient output_opcode\ncollect tokens")
 	for _, tc := range []struct {
 		key                     string
 		offset, expected, total int

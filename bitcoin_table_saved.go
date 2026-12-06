@@ -153,7 +153,8 @@ func (a *app) handleTableSaved(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			record := map[string]any{"index": e.ID, "revision": e.Revision, "title": e.Title, "fields": row.Fields}
-			if token := row.Fields["token_index"]; len(token) > 0 {
+			// Other recipes can name an ordinary counter token_index.
+			if token := row.Fields["token_index"]; (e.Kind == "alchemy" || e.Kind == "tokens") && len(token) > 0 {
 				record["token_index"] = token
 			}
 			if row.Tx != nil {

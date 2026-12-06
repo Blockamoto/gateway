@@ -53,6 +53,8 @@ try{
   await compact.getByRole('button',{name:'Explore focused item',exact:true}).click();assert.deepEqual(await stage.evaluate(()=>timeline.getView()),{from:1,to:1,fit:false});await compact.getByRole('button',{name:'Return to parent',exact:true}).click();assert(await stage.evaluate(()=>timeline.getView().fit));assert.equal(await stage.evaluate(()=>timeline.getPlayhead()),1);
   await compact.getByRole('button',{name:'Explore focused item',exact:true}).click();await frame.locator('#timeline-scrollbar-horizontal .timeline-scroll-thumb').dblclick();assert(await stage.evaluate(()=>timeline.getView().fit));await frame.locator('#timeline-compact-scrubber').focus();await page.keyboard.press('Enter');await page.keyboard.press('ArrowUp');assert(await stage.evaluate(()=>timeline.getView().fit));result.checks.push('Actual chain single-block focus restores full fit by parent, scrollbar double-click and keyboard Up, retaining Block1.');
  }
+ await navigate('activity.gateway');
+ await frame.locator('#workspace-resource-overview').getByRole('heading',{name:'Saved work',exact:true}).waitFor();
  for(const alias of ['storage.gateway','sync.gateway']){
   await navigate(alias);
   const overview=frame.locator('#workspace-resource-overview');

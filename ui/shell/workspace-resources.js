@@ -3,7 +3,7 @@ window.GatewayWorkspaceResources=(()=>{
   function mount({document:doc,explorer,timeline,status,inspect,onNavigate,onResolved,refresh,notify}){
     const records=new Map(),deleteReceipts=new Map();let serial=0,indexHealthy=true;
     const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
-    function stop(record){record.generation++;record.view?.teardown?.();record.view=null;record.homeAddress=null;for(const controller of record.controllers)controller.abort();record.controllers.clear();}
+    function stop(record){record.generation++;record.view?.teardown?.();record.view=null;record.saved=null;record.homeAddress=null;for(const controller of record.controllers)controller.abort();record.controllers.clear();}
     for(const name of ['overview']){const panel=el('section',undefined,'workspace-resource-panel');panel.id='workspace-resource-'+name;explorer.addPane(name,'Resource',panel);const record={name,panel,view:null,generation:0,controllers:new Set()};records.set(name,record);explorer.registerView(name,{deactivate:()=>stop(record)});}
     const indexesPanel=el('section',undefined,'workspace-indexes-panel');indexesPanel.id='workspace-indexes-panel';explorer.addToolPane('indexes','Overview',indexesPanel,{onSelect:()=>onNavigate('indexes.gateway')});records.set('indexes',{name:'indexes',panel:indexesPanel,view:null,generation:0,controllers:new Set()});
     const services=new Map();
@@ -146,6 +146,36 @@ window.GatewayWorkspaceResources=(()=>{
         if(box.children[position]!==entry.article)box.insertBefore(entry.article,box.children[position]||null);
       }
     }
+    // Saved work and coverage share the workspace poll. Updating their rows
+    // must not navigate, change history or restart the active resource.
+    function renderSaved(){
+      const saved=records.get('overview').saved;
+      if(!saved)return;
+      const value=status();
+      let lines;
+      if(!indexHealthy)lines=['Status unavailable. Waiting for the next update.'];
+      else if(!value)lines=['Loading…'];
+      else if(value.errors?.some(error=>String(error).startsWith(saved.activity?'queue:':'blocks:'))){
+        lines=[saved.activity?'Work queue unavailable.':'Saved coverage unavailable.'];
+      }else if(saved.activity){
+        const jobs=value.jobs?.length?value.jobs:value.job?.id?[value.job]:[];
+        lines=jobs.slice(0,50).map(job=>{
+          const committed=Number.isSafeInteger(job.height)&&job.height>=(job.from??0);
+          const progress=committed?'Committed through '+job.height:'No confirmed checkpoint';
+          return friendly(job.index)+' · '+(job.state||'unknown')+' · '+progress;
+        });
+        if(!lines.length)lines.push('No saved work to show.');
+      }else{
+        lines=(value.instances||[]).map(instance=>{
+          const ranges=(instance.coverage||[]).map(r=>r.from+'–'+r.to).join(', ');
+          return friendly(instance.definition)+' · '+(ranges||'Coverage unknown');
+        });
+        if(!lines.length)lines.push('No saved coverage to show.');
+      }
+      if(lines.length===saved.lines.length&&lines.every((line,i)=>line===saved.lines[i]))return;
+      saved.lines=lines;
+      saved.body.replaceChildren(...lines.map(line=>el('p',line,'small')));
+    }
     function overview(address){serial++;const home=['.gateway','home.gateway','gateway.gateway','indexes.gateway'].includes(address),record=records.get(home?'indexes':'overview');if(home){explorer.cancelResource?.();explorer.setTab('indexes',false);}else explorer.showResource('overview');stop(record);record.homeAddress=home?address:null;if(address==='bitcoin.gateway'){
         const welcome=el('section',undefined,'details-welcome');
         const actions=el('div',undefined,'details-start-actions');
@@ -158,11 +188,16 @@ window.GatewayWorkspaceResources=(()=>{
           el('p','Choose a block on the timeline or enter a height in the address bar to inspect its transactions, inputs and outputs.'),actions);
         record.panel.replaceChildren(welcome);
       }else record.panel.replaceChildren(el('h1',home?'Overview':'Details'),el('p',home?'Coverage measures saved blocks against a stated local-chain scope. Run progress measures committed blocks in one processing window. Unknown or incomplete evidence has no percentage. Inspect an index for its requirements and controls.':'Use the main address bar to explore resources. Select a track to inspect its saved coverage and controls.','small muted'));
-      if(address==='activity.gateway'){record.panel.append(el('h2','Saved work'));for(const job of (status()?.jobs||[]).slice(0,50))record.panel.append(el('p',friendly(job.index)+' · '+(job.state||'unknown')+' · committed '+(job.height??'unknown'),'small'));}
-      else if(['storage.gateway','sync.gateway'].includes(address)){record.panel.append(el('h2','Saved coverage'));for(const instance of status()?.instances||[])record.panel.append(el('p',friendly(instance.definition)+' · '+(instance.coverage||[]).map(r=>r.from+'–'+r.to).join(', '),'small'));record.panel.append(el('p','Select a track for its saved state, storage inspection and advanced settings. Global provider and cache configuration remains in Settings.','small muted'));}
+      if(['activity.gateway','storage.gateway','sync.gateway'].includes(address)){
+        const activity=address==='activity.gateway',body=el('div');
+        record.saved={activity,body,lines:[]};
+        record.panel.append(el('h2',activity?'Saved work':'Saved coverage'),body);
+        if(!activity)record.panel.append(el('p','Select a track for its saved state, storage inspection and advanced settings. Global provider and cache configuration remains in Settings.','small muted'));
+        renderSaved();
+      }
       if(home){renderIndexes(record);renderFeatures(record);}onResolved(address,{state:'landing'});
     }
-        return {overview,openService,health(ok,{render=true}={}){indexHealthy=ok===true;if(render){const record=records.get('indexes');if(record?.homeAddress)renderIndexes(record);}},updateStatus(){const record=records.get('indexes');if(record?.homeAddress){renderIndexes(record);renderFeatures(record);}},showIndexDelete,deleteSelection,suspend(){serial++;for(const record of records.values())stop(record);for(const record of services.values())serviceState(record,false);},teardown(){doc.removeEventListener('gateway:raw-policy',showSparse);for(const record of records.values()){stop(record);record.panel.remove();}for(const record of services.values())record.panel.remove();}};
+        return {overview,openService,health(ok,{render=true}={}){indexHealthy=ok===true;if(render){renderSaved();const record=records.get('indexes');if(record?.homeAddress)renderIndexes(record);}},updateStatus(){renderSaved();const record=records.get('indexes');if(record?.homeAddress){renderIndexes(record);renderFeatures(record);}},showIndexDelete,deleteSelection,suspend(){serial++;for(const record of records.values())stop(record);for(const record of services.values())serviceState(record,false);},teardown(){doc.removeEventListener('gateway:raw-policy',showSparse);for(const record of records.values()){stop(record);record.panel.remove();}for(const record of services.values())record.panel.remove();}};
   }
   return {mount};
 })();

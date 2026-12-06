@@ -1,26 +1,77 @@
 'use strict';
-// Exercise the shell's real Activity renderer with restored saved intent.
-const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const sandbox={window:{}};
+// Mount the production workspace against a minimal document. Status snapshots
+// arrive through the same projection and update callback as indexes.html.
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const sandbox={window:{addEventListener(){}}};
 vm.createContext(sandbox);
-vm.runInContext(fs.readFileSync('ui/shell/workspace.js','utf8'),sandbox);
-const source=fs.readFileSync('ui/shell/app.js','utf8'),start=source.indexOf('async function showIndexActivity()'),end=source.indexOf('async function showSettings()',start);
-assert(start>=0&&end>start,'Activity entry point must remain available');
-const summary={innerHTML:''},root={innerHTML:''};let status={},scheduled=0,reads=0,nextRefresh=null;
-Object.assign(sandbox,{sequence:1,root,heading:()=>'',notice:message=>{throw Error(message)},$:id=>{assert.equal(id,'index-job-summary');return summary;},api:async path=>{assert.equal(path,'/api/v1/index/progress');reads++;return status;},setTimeout:fn=>{nextRefresh=fn;scheduled++;return scheduled;}});
-vm.runInContext(source.slice(start,end),sandbox);
-async function run(){
- for(const index of ['bitmap-parcels','bitmap-parcels-canonical','bitmap-parcels-canonical-v2','bitmap-parcels-standard-v1','bitmap-parcels-'+'1'.repeat(32),'bitmap-parcel-chain-dev-v1']){
-  status={job:{id:'saved',index,state:'paused',height:792435,error:'Saved Parcel evidence is retained'}};
-  const before=JSON.stringify(status);await sandbox.showIndexActivity();
-  assert.doesNotMatch(summary.innerHTML,/parcel/i,'Activity hides every restored generation');assert.match(summary.innerHTML,/No index job started/);assert.equal(JSON.stringify(status),before);
- }
- status={definitions:[{id:'custom-alias',kind:'parcel'}],job:{id:'saved',index:'custom-alias',state:'paused'}};
- await sandbox.showIndexActivity();assert.doesNotMatch(summary.innerHTML,/custom-alias|parcel/i,'Kind metadata hides custom aliases');
- status={job:{id:'kept',index:'blocks',state:'paused',from:10,to:20,height:15}};
- await sandbox.showIndexActivity();assert.match(summary.innerHTML,/Raw Blocks/);assert.match(summary.innerHTML,/Committed through 15/);
- assert.equal(reads,8);assert.equal(scheduled,8,'Activity keeps its normal read-only refresh');
- status.job.height=18;await nextRefresh();assert.match(summary.innerHTML,/Committed through 18/,'Repeated lightweight polls display current job progress');assert.equal(reads,9);assert.equal(scheduled,9);
- console.log('Activity hidden-index checks PASS: restored generations/custom aliases absent; ordinary saved work retained; API documents unchanged.');
+for(const name of ['index-transport','workspace-resources']){
+ const file=path.resolve(__dirname,'../ui/shell',name+'.js');
+ vm.runInContext(fs.readFileSync(file,'utf8'),sandbox,{filename:file});
 }
-run().catch(error=>{console.error(error);process.exitCode=1;});
+class Element{
+ constructor(){this.children=[];this.text=''}
+ append(...nodes){this.children.push(...nodes)}
+ prepend(...nodes){this.children.unshift(...nodes)}
+ replaceChildren(...nodes){this.children=nodes;this.text=''}
+ set textContent(text){this.text=String(text);this.children=[]}
+ get textContent(){return this.text+this.children.map(n=>n.textContent).join(' ')}
+ setAttribute(){}
+}
+const doc={defaultView:sandbox.window,createElement:()=>new Element(),addEventListener(){},getElementById:()=>null};
+let panel,view,snapshot,resolutions=0;
+const explorer={
+ addPane(name,title,node){if(name==='overview')panel=node},
+ registerView(name,handlers){if(name==='overview')view=handlers},
+ addToolPane(){},showResource(){}
+};
+const workspace=sandbox.window.GatewayWorkspaceResources.mount({
+ document:doc,explorer,timeline:{},status:()=>snapshot,onResolved:()=>resolutions++
+});
+function publish(value){
+ const before=JSON.stringify(value);
+ snapshot=sandbox.window.GatewayIndexTransport.visibleSnapshot(value);
+ workspace.updateStatus();
+ assert.equal(JSON.stringify(value),before,'Rendering must preserve saved evidence');
+}
+const definitions=[{id:'blocks',name:'Raw Blocks'},{id:'custom-alias',kind:'parcel'}];
+const hidden=['bitmap-parcels','bitmap-parcels-canonical','bitmap-parcels-canonical-v2','bitmap-parcels-standard-v1','bitmap-parcels-'+'1'.repeat(32),'bitmap-parcel-chain-dev-v1','custom-alias'];
+const jobs=hidden.map(index=>({id:'saved',index,state:'paused',height:792435,error:'Saved Parcel evidence is retained'}));
+const job={id:'kept',index:'blocks',state:'paused',from:10,to:20,height:15};
+publish({definitions,jobs:[...jobs,job],job:jobs[0]});
+workspace.overview('activity.gateway');
+assert.doesNotMatch(panel.textContent,/parcel|custom-alias/i);
+assert.match(panel.textContent,/Raw Blocks.*15/);
+publish({definitions,jobs:[...jobs,{...job,height:18}]});
+assert.match(panel.textContent,/Raw Blocks.*18/,'Activity should update without reopening');
+assert.doesNotMatch(panel.textContent,/parcel|custom-alias|15/i);
+publish({definitions,jobs,job});
+assert.match(panel.textContent,/Raw Blocks.*15/,'Show a visible current job when no visible queue remains');
+publish({definitions,job:{...job,height:9}});
+assert.match(panel.textContent,/No confirmed checkpoint/);
+publish({definitions,errors:['queue: unreadable']});
+assert.match(panel.textContent,/queue unavailable/);
+publish({definitions,jobs,job:jobs[0]});
+assert.doesNotMatch(panel.textContent,/parcel|custom-alias|Raw Blocks/i);
+assert.match(panel.textContent,/No saved work/);
+for(const alias of ['storage.gateway','sync.gateway']){
+ const coverage=to=>({definitions,instances:[{definition:'blocks',coverage:[{from:0,to}]}]});
+ publish(coverage(15));
+ workspace.overview(alias);
+ assert.match(panel.textContent,/Raw Blocks.*0–15/);
+ publish(coverage(18));
+ assert.match(panel.textContent,/Raw Blocks.*0–18/);
+ publish({definitions,errors:['blocks: unreadable']});
+ assert.match(panel.textContent,/coverage unavailable/);
+ workspace.health(false);
+ assert.match(panel.textContent,/unavailable/i);
+ workspace.health(true,{render:false});
+ publish(coverage(20));
+ assert.doesNotMatch(panel.textContent,/unavailable/i);
+ assert.match(panel.textContent,/Raw Blocks.*0–20/);
+ view.deactivate();
+ const previous=panel.textContent;
+ publish(coverage(30));
+ assert.equal(panel.textContent,previous,'A closed panel must stop updating');
+}
+assert.equal(resolutions,3,'Refreshes must not navigate');
+console.log('Saved work and coverage PASS: filtered jobs, fresher snapshots, recovery and deactivation.');

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"./internal/updateapply"
 )
 
 type cachedBlockEntry struct {
@@ -414,7 +416,6 @@ func (a *app) cacheStats() (int64, int) {
 type cacheEviction struct {
 	Prefix string
 	MTime  time.Time
-	Size   int64
 }
 
 func (a *app) enforceCacheLimit() {
@@ -436,35 +437,52 @@ func (a *app) enforceCacheLimitPolicy(force bool) {
 	if usage <= limit {
 		return
 	}
-	rawDir := filepath.Join(a.dataDir, "blocks", "raw")
-	entries, _ := os.ReadDir(rawDir)
+	root, err := filepath.Abs(filepath.Join(a.dataDir, "blocks"))
+	if err != nil {
+		return
+	}
+	rawDir := filepath.Join(root, "raw")
+	hexDir := filepath.Join(root, "hex")
+	jsonDir := filepath.Join(root, "json")
+	for _, dir := range []string{rawDir, hexDir, jsonDir} {
+		if updateapply.CheckPath(dir) != nil {
+			return
+		}
+	}
+	entries, err := os.ReadDir(rawDir)
+	if err != nil {
+		return
+	}
 	var c []cacheEviction
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".block") {
+		prefix, ok := strings.CutSuffix(e.Name(), ".block")
+		if !ok || prefix == "" {
 			continue
 		}
 		info, err := e.Info()
-		if err != nil {
+		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		prefix := strings.TrimSuffix(e.Name(), ".block")
-		var size int64
-		for _, part := range []struct{ dir, ext string }{{"raw", ".block"}, {"hex", ".hex"}, {"json", ".json"}} {
-			if st, err := os.Stat(filepath.Join(a.dataDir, "blocks", part.dir, prefix+part.ext)); err == nil {
-				size += st.Size()
-			}
-		}
-		c = append(c, cacheEviction{Prefix: prefix, MTime: info.ModTime(), Size: size})
+		c = append(c, cacheEviction{Prefix: prefix, MTime: info.ModTime()})
 	}
 	sort.Slice(c, func(i, j int) bool { return c[i].MTime.Before(c[j].MTime) })
+	remove := func(path string) bool {
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || os.Remove(path) != nil {
+			return false
+		}
+		usage -= info.Size()
+		return true
+	}
 	for _, e := range c {
 		if usage <= limit {
 			break
 		}
-		for _, part := range []struct{ dir, ext string }{{"raw", ".block"}, {"hex", ".hex"}, {"json", ".json"}} {
-			_ = os.Remove(filepath.Join(a.dataDir, "blocks", part.dir, e.Prefix+part.ext))
+		// A locked block still owns its companions and counts toward the cap.
+		if remove(filepath.Join(rawDir, e.Prefix+".block")) {
+			remove(filepath.Join(hexDir, e.Prefix+".hex"))
+			remove(filepath.Join(jsonDir, e.Prefix+".json"))
 		}
-		usage -= e.Size
 	}
 	// Raw possession and derived index knowledge are deliberately separate in
 	// v0.3.6. Eviction removes block-body possession, but verified tx/spend

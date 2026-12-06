@@ -118,3 +118,25 @@ func TestCacheStatsReflectsCurrentFiles(t *testing.T) {
 	}
 	check(0)
 }
+
+func TestCacheLimitPreservesNonFileCompanion(t *testing.T) {
+	a := &app{dataDir: t.TempDir(), cacheIndex: newCacheIndex(), knowledgeClosing: true, settings: appSettings{CacheBlocks: true, StorageCapMB: 1}}
+	root := filepath.Join(a.dataDir, "blocks")
+	sidecar := filepath.Join(root, "json", "old.json")
+	raw := filepath.Join(root, "raw", "old.block")
+	for _, dir := range []string{sidecar, filepath.Dir(raw)} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(raw, make([]byte, 2<<20), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a.enforceCacheLimit()
+	if _, err := os.Stat(raw); !os.IsNotExist(err) {
+		t.Fatal("expected raw block eviction", err)
+	}
+	if info, err := os.Stat(sidecar); err != nil || !info.IsDir() {
+		t.Fatal("eviction removed an unrelated directory", err)
+	}
+}

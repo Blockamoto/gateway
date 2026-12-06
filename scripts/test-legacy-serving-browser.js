@@ -1,5 +1,5 @@
 'use strict';
-// Render the default skin served by the optional skin directory with read-only API fixtures. No
+// Render the default skin served by the optional skin directory with isolated API fixtures. No
 // real listener, installed profile, stored data or network settings are changed.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const root=path.resolve(__dirname,'..');
@@ -71,7 +71,51 @@ async function run(){
   assert.equal(await notice.locator('b').innerText(),'OFF');assert(!/\bport \d/.test(text));assert(!text.includes(hostile),'Stopping clears stale error text');
   assert.deepEqual(mutations,[],'Reading Advanced controls must not mutate settings or stored data');
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
-  console.log('PASS: Advanced controls shows actual serving ports, automatic fallback, unavailable errors and off state; errors are escaped and settings remain unchanged.');
+  // Exercise Save against an in-memory responder only.
+  const saves=[];let fail=false;
+  await page.route('**/api/v1/settings',route=>{
+   const request=route.request();
+   assert.equal(request.method(),'POST');
+   const edit=request.postDataJSON();
+   saves.push(edit);
+   if(fail)return route.fulfill({status:500,json:{error:'Fixture save failed'}});
+   Object.assign(fixture.settings,edit);
+   return route.fulfill({json:fixture});
+  });
+  const cap=page.locator('#cap');
+  await cap.fill('256');
+  fixture.settings.share_cache=false;
+  fixture.bitcoin_p2p={requested:true,enabled:true,listen_port:48449};
+  await page.evaluate(()=>refreshStatus());
+  assert.match(await notice.innerText(),/48,?449/);
+  assert(await cap.evaluate(node=>document.activeElement===node));
+  const retained=await cap.inputValue();
+  console.log('Cache draft after polling',retained);
+  await cap.fill('');
+  await page.evaluate(()=>saveSettings());
+  console.log('Requests after blank cache limit',saves.length);
+  assert.equal(saves.length,0,'Blank must not select unlimited storage');
+  assert.equal(retained,'256','Status refresh must preserve a pending cache limit');
+  for(const input of ['-1','0.5']){
+   await cap.fill(input);await page.evaluate(()=>saveSettings());
+   assert.equal(saves.length,0);
+  }
+  await cap.fill('0');await page.evaluate(()=>saveSettings());
+  assert.equal(saves.length,1);
+  assert.deepEqual(saves[0],{storage_cap_mb:0},'Keep unrelated preferences that changed during editing');
+  assert.equal(await page.locator('#shareCache').isChecked(),false);
+  assert(!Object.hasOwn(saves[0],'cache_blocks'));
+  await page.evaluate(()=>{window.alert=message=>window.fixtureAlert=message});
+  await cap.fill('128');
+  fail=true;await page.evaluate(()=>saveSettings());
+  assert.equal(await page.evaluate(()=>window.fixtureAlert),'Fixture save failed');
+  await page.evaluate(()=>refreshStatus());
+  assert.equal(await cap.inputValue(),'128');
+  assert(await page.locator('#saveSettings').isEnabled());
+  fail=false;await page.evaluate(()=>saveSettings());
+  assert.deepEqual(saves.slice(1),[{storage_cap_mb:128},{storage_cap_mb:128}]);
+  assert.deepEqual(errors,[]);assert.deepEqual(unexpected,[]);assert.deepEqual(mutations,[]);
+  console.log('PASS: Advanced controls shows actual serving ports, automatic fallback, unavailable errors and off state; escaped errors, draft retention and explicit cache limits.');
  }finally{await browser.close()}
 }
 run().catch(error=>{console.error(error);process.exitCode=1});

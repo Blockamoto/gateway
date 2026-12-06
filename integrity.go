@@ -80,6 +80,15 @@ func verifyWitnessCommitment(txs []transactionView) (bool, error) {
 	return true, nil
 }
 func atomicWriteBytes(path string, b []byte) error {
+	return atomicWriteFile(path, func(f *os.File) error {
+		_, err := f.Write(b)
+		return err
+	})
+}
+
+// The callback can stream large replacements without buffering a second copy.
+// This helper owns closing the file and removing it on every failed write.
+func atomicWriteFile(path string, write func(*os.File) error) error {
 	if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {
 		return e
 	}
@@ -89,7 +98,7 @@ func atomicWriteBytes(path string, b []byte) error {
 	}
 	name := f.Name()
 	defer os.Remove(name)
-	if _, e = f.Write(b); e != nil {
+	if e = write(f); e != nil {
 		f.Close()
 		return e
 	}

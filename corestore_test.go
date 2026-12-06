@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -258,5 +259,111 @@ func TestCoreStoreSidecarIsBoundToSelectedBlocksDirectory(t *testing.T) {
 	}
 	if _, err := a2.mountedCoreLocationByHash(genesisHashDisplay); err == nil {
 		t.Fatal("stale locator survived restart after Core-store switch")
+	}
+}
+
+func TestCoreStoreInterruptedAppend(t *testing.T) {
+	a := &app{dataDir: t.TempDir()}
+	dir := t.TempDir()
+	name := coreBlkFileName(0)
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("source"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	first := coreBlockLocator{Offset: 8, Length: 285, Height: -1}
+	second := coreBlockLocator{Offset: 301, Length: 312, Height: -1}
+	next := strings.Repeat("b", 64)
+	one, err := encodeCoreLocator(genesisHashDisplay, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	two, err := encodeCoreLocator(next, second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := append([]byte(coreIndexMagic), one...)
+	want := append(bytes.Clone(before), two...)
+	for _, tail := range []int{0, 1, 3, coreIndexRecordSize - 1} {
+		if err := os.WriteFile(a.coreStoreIndexPath(), append(bytes.Clone(before), two[:tail]...), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.appendCoreLocators(map[string]coreBlockLocator{next: second}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(a.coreStoreIndexPath())
+		if err != nil || !bytes.Equal(got, want) {
+			t.Errorf("tail %d left %d bytes, expected %d", tail, len(got), len(want))
+		}
+		store := coreBlockStore{BlocksDir: dir, ByHash: map[string]coreBlockLocator{}, Manifest: coreStoreManifest{Files: map[string]coreStoreFileState{name: {}}}}
+		if err := a.loadCoreStoreIndexInto(&store); err != nil || len(store.ByHash) != 2 || store.ByHash[genesisHashDisplay] != first || store.ByHash[next] != second {
+			t.Errorf("tail %d lost a locator on restart", tail)
+		}
+	}
+	bad := []byte("other-version")
+	if err := os.WriteFile(a.coreStoreIndexPath(), bad, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.appendCoreLocators(map[string]coreBlockLocator{next: second}); err == nil {
+		t.Fatal("incompatible locator accepted")
+	}
+	if got, err := os.ReadFile(a.coreStoreIndexPath()); err != nil || !bytes.Equal(got, bad) {
+		t.Fatal("incompatible file changed")
+	}
+}
+
+func TestCoreStoreRewriteCleanup(t *testing.T) {
+	for _, stage := range []string{"encode", "replace"} {
+		t.Run(stage, func(t *testing.T) {
+			a := &app{dataDir: t.TempDir()}
+			path := a.coreStoreIndexPath()
+			hash := "bad"
+			if stage == "replace" {
+				hash = genesisHashDisplay
+				if err := os.Mkdir(path, 0700); err != nil {
+					t.Fatal(err)
+				}
+				path = filepath.Join(path, "keep")
+			}
+			if err := os.WriteFile(path, []byte("original"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			a.coreStore.ByHash = map[string]coreBlockLocator{hash: {Offset: 8, Length: 285}}
+			if err := a.rewriteCoreStoreIndex(); err == nil {
+				t.Fatal("expected rewrite failure")
+			}
+			if got, err := os.ReadFile(path); err != nil || string(got) != "original" {
+				t.Fatal("original destination changed")
+			}
+			if files, err := os.ReadDir(a.dataDir); err != nil || len(files) != 1 {
+				t.Fatalf("failed rewrite left extra files: %v, %v", files, err)
+			}
+		})
+	}
+}
+
+func TestCoreStoreRewriteMatchesAppend(t *testing.T) {
+	a := &app{dataDir: t.TempDir()}
+	a.coreStore.ByHash = map[string]coreBlockLocator{
+		genesisHashDisplay:      {Offset: 8, Length: 285},
+		strings.Repeat("e", 64): {FileNum: 1, Offset: 64, Length: 333, Height: -1},
+	}
+	if err := a.appendCoreLocators(a.coreStore.ByHash); err != nil {
+		t.Fatal(err)
+	}
+	path := a.coreStoreIndexPath()
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+".tmp", []byte("unrelated"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.rewriteCoreStoreIndex(); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {
+		t.Fatal("rewriting changed the locator format or order")
+	}
+	if other, err := os.ReadFile(path + ".tmp"); err != nil || string(other) != "unrelated" {
+		t.Fatal("rewrite took ownership of an existing file")
 	}
 }

@@ -301,6 +301,11 @@ func ensureCoreIndexFile(path string) error {
 	if _, err := f.ReadAt(magic, 0); err != nil || string(magic) != coreIndexMagic {
 		return fmt.Errorf("existing Core locator sidecar has an incompatible format")
 	}
+	// The reader ignores an interrupted final record. Resume on that same
+	// boundary or every subsequent locator will decode at the wrong offset.
+	if tail := (st.Size() - int64(len(magic))) % coreIndexRecordSize; tail != 0 {
+		return f.Truncate(st.Size() - tail)
+	}
 	return nil
 }
 
@@ -316,8 +321,14 @@ func (a *app) appendCoreLocators(rows map[string]coreBlockLocator) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	w := bufio.NewWriterSize(f, 1<<20)
+	if err := writeCoreLocators(bufio.NewWriterSize(f, 1<<20), rows); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+func writeCoreLocators(w *bufio.Writer, rows map[string]coreBlockLocator) error {
 	keys := make([]string, 0, len(rows))
 	for h := range rows {
 		keys = append(keys, h)
@@ -343,40 +354,13 @@ func (a *app) rewriteCoreStoreIndex() error {
 	}
 	a.coreStoreMu.RUnlock()
 
-	tmp := a.coreStoreIndexPath() + ".tmp"
-	f, err := os.Create(tmp)
-	if err != nil {
-		return err
-	}
-	w := bufio.NewWriterSize(f, 1<<20)
-	if _, err := w.WriteString(coreIndexMagic); err != nil {
-		f.Close()
-		return err
-	}
-	keys := make([]string, 0, len(rows))
-	for h := range rows {
-		keys = append(keys, h)
-	}
-	sort.Strings(keys)
-	for _, h := range keys {
-		b, err := encodeCoreLocator(h, rows[h])
-		if err != nil {
-			f.Close()
+	return atomicWriteFile(a.coreStoreIndexPath(), func(f *os.File) error {
+		w := bufio.NewWriterSize(f, 1<<20)
+		if _, err := w.WriteString(coreIndexMagic); err != nil {
 			return err
 		}
-		if _, err := w.Write(b); err != nil {
-			f.Close()
-			return err
-		}
-	}
-	if err := w.Flush(); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp, a.coreStoreIndexPath())
+		return writeCoreLocators(w, rows)
+	})
 }
 
 func (a *app) saveCoreStoreManifest() error {

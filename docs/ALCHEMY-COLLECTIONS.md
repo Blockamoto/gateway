@@ -10,6 +10,8 @@ Tick **Searchable** to include that field in top-bar queries such as `find 50000
 
 For transaction ID searches, Gateway groups matching rows by block height and transaction index. If three recipes saved the same payment, the position appears once with all its sources. The same ID at different heights produces separate positions. Conflicting block hashes at the same height suppress the navigation buttons. The native lookup fallback uses the same grouping.
 
+Search checks up to twelve collections from the same recipe revision and block range together. Each collection keeps its own match count, coverage and paging information. If a group fails, Search tries the sources individually and identifies any unavailable ones. Cancelling a search stops these retries.
+
 Select **Saved values** beside a transaction position to read the collected data without requesting a raw block. Choose a source under **Saved collection**. **Source details** identifies the transaction, selected block hash, recipe revision and saved result. Gateway checks those identities again for each page. Long values are previews up to 4,096 UTF-8 bytes. **Back to results** or Escape returns to the same search. The separate position button still opens the Bitcoin view, which may need a block source.
 
 Expand **Coverage by collection** to see the checked ranges, gaps and unavailable sources. Search previews up to 200 distinct positions per collection. **View saved rows** starts a fresh query in Changes with the selected field and range, where you can page through the underlying rows. A filtered recipe can establish a match within what it saved. An absence there does not rule out a transaction elsewhere.
@@ -39,6 +41,8 @@ A fresh holdings, sat or Table snapshot request verifies the saved units and the
 ## Recovering saved fields
 
 A recipe can report a checked block even when its saved values can no longer be read. In **Changes**, open **How to recover saved fields** for the affected height and storage folder. **Saved results** also shows the block hash, recipe revision and result ID. A missing page means the file was absent. Damage means a length, checksum or data check failed. An unreadable page calls for checking access to the index drive first. None of these proves that a raw Bitcoin block is missing or that the recipe found zero matches.
+
+An error naming `track-results-v1` means the recipe's own result pack could not be read. The error identifies the affected block. Restoring only shared fields cannot replace a missing receipt.
 
 1. Check the configured index location and drive access. A different collection may still work. Other recipes can depend on the same page.
 2. Close Gateway before copying data. Preserve the profile and any separate index folder together. Recipe definitions live under `recipe-workbench/track-definitions-v1` in the profile. The index folder contains `recipe-workbench/track-results-v1`, `block-dex-v1` and `range-dex-v1` under the same workbench directory. Keep the full directories, including checkpoint data and the pack and index files.

@@ -247,15 +247,15 @@ func (a *app) scanBLookupPacks(ctx context.Context, e bTrackEntry, from, to int6
 		// coverage. Check only the extents inside this query's window.
 		path := store.groupPath(base, ".pack")
 		if err = updateapply.CheckPath(path); err != nil {
-			return empty, err
+			return empty, bResultPackError(first, err)
 		}
 		info, err := os.Stat(path)
 		if err != nil {
-			return empty, err
+			return empty, bResultPackError(first, err)
 		}
-		for _, slot := range p.Slots[first-base : last-base+1] {
+		for i, slot := range p.Slots[first-base : last-base+1] {
 			if slot != nil && (!info.Mode().IsRegular() || slot.Offset+slot.Length > info.Size()) {
-				return empty, fmt.Errorf("saved result pack is incomplete at height %d", base)
+				return empty, bResultPackError(first+int64(i), errBTrackExtent)
 			}
 		}
 		if err = a.checkBLookupPack(ctx, p, first, last, priorHeight, priorHash); err != nil {

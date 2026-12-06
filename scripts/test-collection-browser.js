@@ -120,7 +120,19 @@ const tx='4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b';
  assert.equal(await box.locator('.cb-results table').count(),0);
  await select('Funding recipe','');assert.equal(await box.locator('.cb-results table').count(),0);
  await button('Close').click();await command('find 5000000000');await box.locator('tbody tr').nth(1).waitFor();
+ const txRequests=[];
+ const recordLookup=req=>{
+   const q=new URL(req.url()).searchParams;
+   if(q.get('distinct')==='transaction')txRequests.push([q.get('index'),q.getAll('bottle')]);
+ };
+ p.on('request',recordLookup);
  await button('Close').click();await command('find '+tx);await box.locator('tbody tr').first().waitFor();
+ p.off('request',recordLookup);
+ for(const id of ['qa-collection-pass','qa-funding']){
+   const requests=txRequests.filter(([index])=>index===id);
+   assert.equal(requests.length,1,JSON.stringify(txRequests));
+   assert(requests[0][1].length>1,JSON.stringify(txRequests));
+ }
  assert.equal(await box.locator('tbody tr').count(),1);
  for(const title of ['Collections QA','Funding QA','Input references QA'])assert((await box.locator('tbody').innerText()).includes(title));
  assert.match(await note.innerText(),/1 saved transaction position\./);
@@ -166,8 +178,11 @@ const tx='4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b';
    if(params.get('distinct')!=='transaction')return route.continue();
    const height=params.get('index')==='qa-funding'?1:0;
    const block_hash=(height?'a':conflict&&params.get('index')==='qa-inputs-only'?'b':'c').repeat(64);
-   await route.fulfill({json:{distinct:'transaction',from:0,to:1,covered:2,missing:0,total:1,field_present:true,
-     matches:[{height,block_hash,tx_index:0,txid:tx,unit:'1'.repeat(64)}]}});
+   const bottles=params.getAll('bottle');
+   const result={distinct:'transaction',from:0,to:1,covered:2,missing:0,total:1,field_present:true,snapshot:'2'.repeat(64),
+     matches:[{height,block_hash,tx_index:0,txid:tx,unit:'1'.repeat(64)}]};
+   await route.fulfill({json:bottles.length===1?result:{index:params.get('index'),revision:params.get('revision'),
+     results:bottles.map(bottle=>({bottle,result}))}});
  });
  await f.locator('body').evaluate((_,query)=>window.GatewayCollectionBrowser.open({query,txid:true}),tx);
  await box.locator('tbody tr').nth(1).waitFor();

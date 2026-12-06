@@ -136,3 +136,89 @@ func bCollectionSearchFixture(b *testing.B, recipes, vials int) (*app, []bLookup
 	}
 	return a, queries, paths, txs[63].ID
 }
+
+// BenchmarkBCollectionSearchGroup compares the same twelve collections and
+// the same pinned revision in both paths. Match row numbers differ by vial,
+// so a swapped response is detectable even though all vials share a TXID.
+func BenchmarkBCollectionSearchGroup(b *testing.B) {
+	a, queries, paths, hit := bCollectionSearchFixture(b, 1, 12)
+	ctx := context.Background()
+	bottles := make([]string, len(queries))
+	for i, q := range queries {
+		bottles[i] = q.Bottle
+	}
+	for _, mode := range []string{"build-miss", "warm-miss", "warm-hit"} {
+		b.Run("1x12/"+mode, func(b *testing.B) {
+			q := queries[0]
+			q.Bottle = ""
+			q.Value = indexDigest("absent")
+			want := 0
+			if mode == "warm-hit" {
+				q.Value = hit
+				want = 1
+			}
+			// Capture the expected per-vial snapshot independently. Also primes the
+			// disposable indexes when running only the grouped sub-benchmark.
+			baseline := make([]bLookupResult, len(bottles))
+			for i, name := range bottles {
+				single := q
+				single.Bottle = name
+				v, err := a.lookupBTrack(ctx, single)
+				if err != nil || v.Total != want || len(v.Matches) != want || !recipeStoreHashValid(v.Snapshot) {
+					b.Fatalf("baseline %s: %v %+v", name, err, v)
+				}
+				baseline[i] = v
+			}
+			for _, method := range []string{"serial", "grouped"} {
+				b.Run(method, func(b *testing.B) {
+					b.ReportAllocs()
+					b.ResetTimer()
+					for n := 0; n < b.N; n++ {
+						if mode == "build-miss" {
+							b.StopTimer()
+							for _, path := range paths {
+								if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+									b.Fatal(err)
+								}
+							}
+							b.StartTimer()
+						}
+						var results []bLookupResult
+						var err error
+						if method == "grouped" {
+							results, err = a.lookupBTransactionGroup(ctx, q, bottles)
+						} else {
+							results = make([]bLookupResult, len(bottles))
+							for i, name := range bottles {
+								single := q
+								single.Bottle = name
+								results[i], err = a.lookupBTrack(ctx, single)
+								if err != nil {
+									break
+								}
+							}
+						}
+						if err != nil || len(results) != len(bottles) {
+							b.Fatalf("%d responses: %v", len(results), err)
+						}
+						for i, v := range results {
+							ref := baseline[i]
+							if v.Snapshot != ref.Snapshot || v.Distinct != q.Distinct || v.Total != want || len(v.Matches) != want || v.Covered != 1 || v.Missing != 0 || !v.FieldPresent {
+								b.Fatalf("result differs for %s: %+v", bottles[i], v)
+							}
+							if want == 1 {
+								m := v.Matches[0]
+								if m.TxID != hit || m.TxIndex == nil || *m.TxIndex != 63 || m.Row != ref.Matches[0].Row || m.Unit != ref.Matches[0].Unit {
+									b.Fatalf("source differs for %s", bottles[i])
+								}
+							}
+						}
+					}
+					b.StopTimer()
+					b.ReportMetric(float64(len(bottles)), "vials/op")
+					b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*len(bottles)), "ns/vial")
+				})
+			}
+		})
+	}
+}

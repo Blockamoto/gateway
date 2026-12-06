@@ -66,6 +66,20 @@ Saved transaction searches previously offered a Bitcoin position plus a collecti
 - 82 focused Go tests passed, including missing, truncated and checksum-damaged pages in both pools after warming a negative search. The offline build accepted 46 presets. At 1290 and 390 pixels, Edge passed with two raw blocks, with only saved fields, and with missing shared pages. The incomplete fixture showed recovery guidance without an absolute path or repair request. Restoring matching field files to the stopped disposable copy recovered both expected rows without raw blocks. Continuous legacy indexes and full-chain parity remain unverified.
 - The new BenchmarkBCollectionSearch compares serial searches across 64 synthetic source transactions. With 12 collections in a single recipe, a warm hit allocated about 55 MB versus 7.34 MB for 12 single-collection recipes. Median elapsed times on the busy test host were 1195 ms and 481 ms respectively. This is a diagnostic comparison, not a release threshold.
 
+## Pass 8 · Grouped transaction searches
+
+Exact source TXID searches now share the selected-chain scan across up to twelve collections from one revision and range. Readers retain one decoded height at a time. Cold sidecar generation and result materialisation each share reads across sibling collections. Every collection retains its own counts, paging identity and saved units. A failed group falls back to individual searches unless cancelled. Missing or truncated recipe result packs identify the affected height without exposing a filesystem path.
+
+Three runs of three searches each with 64 synthetic transactions and 12 collections yielded these medians on the same Windows host. Allocations are cumulative bytes per search. Times exclude network and browser work.
+
+| Search | Serial | Grouped | Allocated, serial | Allocated, grouped |
+| --- | ---: | ---: | ---: | ---: |
+| Build indexes, no match | 862 ms | 297 ms | 56.40 MB | 5.75 MB |
+| Warm, no match | 288 ms | 45 ms | 1.37 MB | 0.41 MB |
+| Warm, matching | 477 ms | 70 ms | 56.11 MB | 4.98 MB |
+
+84 focused Go tests passed. Grouped and individual results agreed across partial ranges, absent witness rows, repeated IDs, paging and invalidated headers. The browser unit test covered 28 collections in five requests and cancellation during fallback. The compiled client accepted 46 drafts. Edge at 1290 and 390 pixels verified one grouped request per multi-collection recipe, duplicate positions, hash conflicts and drill-down both with and without raw bodies. These small fixtures do not establish full-chain throughput or migration parity.
+
 ## Next review
 
-Group exact source transaction searches by recipe revision and range. Decode a matching result once per height, then distribute evidence to the requested collections. Preserve independent coverage, position conflicts, cancellation and stale-header checks. Compare allocations with the serial benchmark before changing the UI path. Continue checking path privacy for missing result receipts and migration parity for continuous stores.
+Prioritise read-only comparison of continuous 0.7.9 transaction locator evidence. The current comparison only reads sparse browse receipts. Inspect the original head, storage layout and linked checkpoint chain separately. Stream one batch at a time, reject gaps, stale anchors and mismatched IDs, and report unavailable or unsupported layouts explicitly. Never create or repair source files. Prove unchanged source and stage bytes with disposable profiles. Keep acceleration files, continuous spends, optional value and script layers and full-chain parity marked unverified until independently tested.

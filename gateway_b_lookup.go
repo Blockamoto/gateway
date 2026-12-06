@@ -153,102 +153,151 @@ func (a *app) lookupBTrack(ctx context.Context, q bLookupQuery) (bLookupResult, 
 	if q.Snapshot != "" && !recipeStoreHashValid(q.Snapshot) || !recipeStoreHashValid(q.Revision) || !bLookupField.MatchString(q.Bottle) || q.Field != "" && q.Field != bSourceTxID && !bLookupField.MatchString(q.Field) || q.Limit < 1 || q.Limit > 200 || q.Offset < 0 || len(q.Value) > 64<<10 || !utf8.ValidString(q.Value) {
 		return empty, fmt.Errorf("choose a saved revision, collection and valid lookup parameters")
 	}
-	e, err := readBTrackFile(a.dataDir, q.Index, q.Revision)
+	results, err := a.lookupBPages(ctx, q, []string{q.Bottle})
 	if err != nil {
 		return empty, err
 	}
-	if e.Kind != "alchemy" {
-		return empty, fmt.Errorf("choose an Alchemy collection")
+	return results[0], nil
+}
+
+func (q bLookupQuery) validateGroup(bottles []string) error {
+	if !q.validDistinct() || q.Position != nil || q.Snapshot != "" || q.Offset != 0 || len(bottles) < 2 || len(bottles) > 12 || !readableBTrackID(q.Index) || !recipeStoreHashValid(q.Revision) || q.Limit < 0 || q.Limit > 200 || q.From < -1 || q.To < -1 || q.From > 2147483647 || q.To > 2147483647 || q.To >= 0 && q.From > q.To {
+		return fmt.Errorf("choose 2 to 12 collections and one exact source transaction without pagination")
 	}
-	declared := false
+	seen := make(map[string]bool, len(bottles))
+	for _, name := range bottles {
+		if !bLookupField.MatchString(name) || seen[name] {
+			return fmt.Errorf("choose distinct collection names")
+		}
+		seen[name] = true
+	}
+	return nil
+}
+
+func (a *app) lookupBTransactionGroup(ctx context.Context, q bLookupQuery, bottles []string) ([]bLookupResult, error) {
+	if err := q.validateGroup(bottles); err != nil {
+		return nil, err
+	}
+	if q.Limit == 0 {
+		q.Limit = 40
+	}
+	return a.lookupBPages(ctx, q, bottles)
+}
+
+// A group is one selected-chain scan. Sidecars, counts, limits, and snapshot
+// identities stay per collection so a later single-collection page can resume.
+func (a *app) lookupBPages(ctx context.Context, q bLookupQuery, bottles []string) ([]bLookupResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	e, err := readBTrackFile(a.dataDir, q.Index, q.Revision)
+	if err != nil {
+		return nil, err
+	}
+	if e.Kind != "alchemy" {
+		return nil, fmt.Errorf("choose an Alchemy collection")
+	}
+	declared := make(map[string]bool)
 	for _, line := range strings.Split(e.Recipe, "\n") {
 		args := strings.Fields(line)
-		if len(args) >= 2 && args[0] == "collect" && args[1] == q.Bottle {
-			declared = true
-			break
+		if len(args) >= 2 && args[0] == "collect" {
+			declared[args[1]] = true
 		}
 	}
-	if !declared {
-		return empty, fmt.Errorf("unknown collection %q", q.Bottle)
+	queries := make([]bLookupQuery, len(bottles))
+	results := make([]bLookupResult, len(bottles))
+	for i, name := range bottles {
+		if !declared[name] {
+			return nil, fmt.Errorf("unknown collection %q", name)
+		}
+		queries[i] = q
+		queries[i].Bottle = name
+		results[i].Matches = []bLookupMatch{}
 	}
 	if q.Position != nil {
-		return a.lookupBPosition(ctx, e, q)
+		results[0], err = a.lookupBPosition(ctx, e, q)
+		return results, err
 	}
-	// Bind the source slots in height order, not pack offsets or cache
-	// checksums. Repairs with identical content and adjacent publications
-	// outside the requested range must leave existing pages usable.
+	// Bind the source slots in height order, not pack offsets or cache checksums.
 	slots := sha256.New()
 	var coordinate [8 + 64 + 64]byte
-	total, built, present := 0, 0, false
-	digestPages := 0
-	matches := []bLookupMatch{}
-	result, err := a.scanBLookupPacks(ctx, e, q.From, q.To, func(p bTrackPackIndex, s *bTrackStore, first, last int64) error {
-		for h := first; h <= last; h++ {
-			if slot := p.Slots[h-p.First]; slot != nil {
-				binary.LittleEndian.PutUint64(coordinate[:8], uint64(h))
-				copy(coordinate[8:72], slot.BlockHash)
-				copy(coordinate[72:], slot.Unit)
-				slots.Write(coordinate[:])
-			}
-		}
-		counts, created, err := lookupPackCounts(ctx, s, e, p, q, first, last)
+	coverage, err := a.scanBLookupPacks(ctx, e, q.From, q.To, func(p bTrackPackIndex, s *bTrackStore, first, last int64) error {
+		reader := bLookupReader{store: s, entry: e, pack: p}
+		counts, err := reader.counts(ctx, queries, first, last)
 		if err != nil {
 			return err
 		}
-		if created {
-			built++
+		for j, count := range counts {
+			if count.built {
+				results[j].Built++
+			}
+			results[j].digestPages += count.digestPages
+			results[j].FieldPresent = results[j].FieldPresent || count.Present
 		}
-		digestPages += counts.digestPages
-		present = present || counts.Present
-		for i, n := range counts.Rows {
-			if n == 0 {
+		for h := first; h <= last; h++ {
+			i := h - p.First
+			slot := p.Slots[i]
+			if slot == nil {
 				continue
 			}
-			if total+n > q.Offset && len(matches) < q.Limit {
-				r, err := readBLookupResult(ctx, e, p.First+int64(i), p.Slots[i], s)
-				if err != nil {
-					return err
+			binary.LittleEndian.PutUint64(coordinate[:8], uint64(h))
+			copy(coordinate[8:72], slot.BlockHash)
+			copy(coordinate[72:], slot.Unit)
+			slots.Write(coordinate[:])
+			for j, query := range queries {
+				n := counts[j].Rows[i]
+				if n == 0 {
+					continue
 				}
-				seen := 0
-				err = visitLookupValues(ctx, q, r, func(m bLookupMatch) error {
-					if !q.List && m.Value != q.Value {
-						return nil
+				result := &results[j]
+				if result.Total+n > query.Offset && len(result.Matches) < query.Limit {
+					r, err := reader.read(ctx, int(i))
+					if err != nil {
+						return err
 					}
-					if total+seen >= q.Offset && len(matches) < q.Limit {
-						if q.Distinct == bDistinctTransaction {
-							m.Unit = p.Slots[i].Unit
+					seen := 0
+					err = visitLookupValues(ctx, query, r, func(m bLookupMatch) error {
+						if !query.List && m.Value != query.Value {
+							return nil
 						}
-						m.preview()
-						matches = append(matches, m)
+						if result.Total+seen >= query.Offset && len(result.Matches) < query.Limit {
+							if query.Distinct == bDistinctTransaction {
+								m.Unit = slot.Unit
+							}
+							m.preview()
+							result.Matches = append(result.Matches, m)
+						}
+						seen++
+						return nil
+					})
+					if err != nil {
+						return err
 					}
-					seen++
-					return nil
-				})
-				if err != nil {
-					return err
+					if seen != n {
+						return fmt.Errorf("saved lookup index differs from source at height %d", r.Height)
+					}
 				}
-				if seen != n {
-					return fmt.Errorf("saved lookup index differs from source at height %d", r.Height)
-				}
+				result.Total += n
 			}
-			total += n
 		}
-		return nil
+		return ctx.Err()
 	})
 	if err != nil {
-		return empty, err
+		return nil, err
 	}
-	// Offset and limit are deliberately excluded so the caller can page
-	// the same exact search or collection with any page size.
-	result.Snapshot = indexDigest([]any{"b-lookup-snapshot-v1", q.Index, q.Revision, q.Bottle,
-		q.indexField(), q.List, q.Value, q.From, q.To, result.From, result.To, slots.Sum(nil)})
-	if q.Snapshot != "" && q.Snapshot != result.Snapshot {
-		return empty, fmt.Errorf("saved lookup changed, restart from the first page")
+	digest := slots.Sum(nil)
+	for i, query := range queries {
+		result := &results[i]
+		result.From, result.To = coverage.From, coverage.To
+		result.Covered, result.Missing, result.FirstMissing = coverage.Covered, coverage.Missing, coverage.FirstMissing
+		result.Snapshot = indexDigest([]any{"b-lookup-snapshot-v1", query.Index, query.Revision, query.Bottle,
+			query.indexField(), query.List, query.Value, query.From, query.To, result.From, result.To, digest})
+		if query.Snapshot != "" && query.Snapshot != result.Snapshot {
+			return nil, fmt.Errorf("saved lookup changed, restart from the first page")
+		}
+		result.Distinct = query.Distinct
 	}
-	result.Distinct = q.Distinct
-	result.digestPages = digestPages
-	result.Matches, result.Total, result.Built, result.FieldPresent = matches, total, built, present
-	return result, nil
+	return results, nil
 }
 
 func (a *app) handleBLookup(w http.ResponseWriter, r *http.Request) {
@@ -272,7 +321,7 @@ func (a *app) handleBLookup(w http.ResponseWriter, r *http.Request) {
 			jsonError(w, 400, fmt.Errorf("unknown lookup parameter %q", k))
 			return
 		}
-		if len(v) != 1 {
+		if len(v) != 1 && k != "bottle" {
 			jsonError(w, 400, fmt.Errorf("one %s required", k))
 			return
 		}
@@ -311,6 +360,23 @@ func (a *app) handleBLookup(w http.ResponseWriter, r *http.Request) {
 		case "offset":
 			query.Offset = int(max(int64(0), n))
 		}
+	}
+	if bottles := q["bottle"]; len(bottles) > 1 {
+		if err := query.validateGroup(bottles); err != nil {
+			jsonError(w, 400, err)
+			return
+		}
+		results, err := a.lookupBTransactionGroup(r.Context(), query, bottles)
+		if err != nil {
+			jsonError(w, 409, err)
+			return
+		}
+		rows := make([]map[string]any, len(results))
+		for i, result := range results {
+			rows[i] = map[string]any{"bottle": bottles[i], "result": result}
+		}
+		writeJSON(w, map[string]any{"index": query.Index, "revision": query.Revision, "results": rows})
+		return
 	}
 	result, err := a.lookupBTrack(r.Context(), query)
 	if err != nil {

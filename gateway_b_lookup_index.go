@@ -41,110 +41,175 @@ func lookupIndexPath(s *bTrackStore, q bLookupQuery, base int64) string {
 	return filepath.Join(s.dir, "lookup-v1", indexDigest([]any{q.Bottle, q.indexField(), q.TXIO}), recipeStoreHeightKey(base)+".keys")
 }
 
-func buildLookupIndex(ctx context.Context, s *bTrackStore, e bTrackEntry, p bTrackPackIndex, q bLookupQuery, first, last int64, path, identity string, reuse *bLookupDirectory) error {
-	d := bLookupDirectory{Identity: identity}
-	if err := updateapply.CheckPath(path); err != nil {
-		return err
+// Request-local scratch. Never cache a decoded result across packs or requests.
+// Both cold sidecar builds and matching pages advance in height order.
+type bLookupReader struct {
+	store  *bTrackStore
+	entry  bTrackEntry
+	pack   bTrackPackIndex
+	slot   *bTrackPackSlot
+	result bTrackResult
+}
+
+func (reader *bLookupReader) read(ctx context.Context, i int) (bTrackResult, error) {
+	slot := reader.pack.Slots[i]
+	if slot != reader.slot {
+		reader.slot = nil
+		reader.result = bTrackResult{}
+		r, err := readBLookupResult(ctx, reader.entry, reader.pack.First+int64(i), slot, reader.store)
+		if err != nil {
+			return bTrackResult{}, err
+		}
+		reader.slot, reader.result = slot, r
 	}
-	return atomicWriteFile(path, func(f *os.File) error {
-		// Extending a checked partial index must not evict the last window
-		// or decode blocks outside the requested range. Copy validated pages
-		// from the same pack generation, closing before atomic replacement.
-		var previous *os.File
-		if reuse != nil {
-			var err error
-			previous, err = os.Open(path)
-			if err != nil {
+	return reader.result, ctx.Err()
+}
+
+type bLookupBuild struct {
+	query          bLookupQuery
+	path           string
+	directory      bLookupDirectory
+	reuse          *bLookupDirectory
+	file, previous *os.File
+	offset         int64
+}
+
+// Stage at most twelve atomic sidecars under the existing pack lock. Opening
+// them together lets every writer consume the same verified slot before the
+// next one is decoded. An interrupted publication can leave independent valid
+// sidecars but cannot change the track or return partial search results.
+func (reader *bLookupReader) build(ctx context.Context, builds []*bLookupBuild, first, last int64) error {
+	var open func(int) error
+	open = func(n int) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if n == len(builds) {
+			for i := range reader.pack.Slots {
+				for _, b := range builds {
+					if err := b.writeSlot(ctx, reader, i, first, last); err != nil {
+						return err
+					}
+				}
+			}
+			return ctx.Err()
+		}
+		b := builds[n]
+		if err := updateapply.CheckPath(b.path); err != nil {
+			return err
+		}
+		return atomicWriteFile(b.path, func(f *os.File) error {
+			b.file = f
+			if b.reuse != nil {
+				old, err := os.Open(b.path)
+				if err != nil {
+					return errLookupMiss
+				}
+				defer old.Close()
+				b.previous = old
+			}
+			if err := open(n + 1); err != nil {
+				return err
+			}
+			return b.finish(ctx)
+		})
+	}
+	return open(0)
+}
+
+func (b *bLookupBuild) writeSlot(ctx context.Context, reader *bLookupReader, i int, first, last int64) error {
+	reuse, d, previous, f, q := b.reuse, &b.directory, b.previous, b.file, b.query
+	p := &reader.pack
+	slot := p.Slots[i]
+	if reuse != nil && reuse.Included[i] {
+		d.Included[i] = true
+		for _, page := range reuse.Pages[i] {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			data := make([]byte, page.Count*32)
+			if _, err := previous.ReadAt(data, page.Start); err != nil || recipeStoreHash(data) != page.Sum {
 				return errLookupMiss
 			}
-			defer previous.Close()
-		}
-		var offset int64
-		for i, slot := range p.Slots {
-			if reuse != nil && reuse.Included[i] {
-				d.Included[i] = true
-				for _, page := range reuse.Pages[i] {
-					if err := ctx.Err(); err != nil {
-						return err
-					}
-					data := make([]byte, page.Count*32)
-					if _, err := previous.ReadAt(data, page.Start); err != nil || recipeStoreHash(data) != page.Sum {
-						return errLookupMiss
-					}
-					if _, err := f.Write(data); err != nil {
-						return err
-					}
-					page.Start = offset
-					offset += int64(len(data))
-					d.Pages[i] = append(d.Pages[i], page)
-				}
-				continue
-			}
-			h := p.First + int64(i)
-			if slot == nil || h < first || h > last {
-				continue
-			}
-			r, err := readBLookupResult(ctx, e, h, slot, s)
-			if err != nil {
+			if _, err := f.Write(data); err != nil {
 				return err
 			}
-			d.Included[i] = true
-			hashes := make([][32]byte, 0, min(len(r.Rows), 100000))
-			visit := func(m bLookupMatch) error {
-				if len(hashes) >= 200000 {
-					return fmt.Errorf("lookup row budget exceeded")
-				}
-				hashes = append(hashes, sha256.Sum256([]byte(m.Value)))
-				return nil
-			}
-			if q.TXIO {
-				err = visitBTXIOKeys(ctx, e, r, visit)
-			} else {
-				err = visitLookupValues(ctx, q, r, visit)
-			}
-			if err != nil {
-				return err
-			}
-			sort.Slice(hashes, func(i, j int) bool { return bytes.Compare(hashes[i][:], hashes[j][:]) < 0 })
-			for len(hashes) > 0 {
-				if err = ctx.Err(); err != nil {
-					return err
-				}
-				n := min(len(hashes), bLookupPageSize)
-				buf := make([]byte, n*32)
-				for j := 0; j < n; j++ {
-					copy(buf[j*32:], hashes[j][:])
-				}
-				if _, err = f.Write(buf); err != nil {
-					return err
-				}
-				d.Pages[i] = append(d.Pages[i], bLookupPage{First: fmt.Sprintf("%x", hashes[0]), Last: fmt.Sprintf("%x", hashes[n-1]), Sum: recipeStoreHash(buf), Start: offset, Count: n})
-				offset += int64(len(buf))
-				hashes = hashes[n:]
-			}
+			page.Start = b.offset
+			b.offset += int64(len(data))
+			d.Pages[i] = append(d.Pages[i], page)
 		}
-		raw, err := json.Marshal(d)
-		if err != nil {
+		return nil
+	}
+	h := p.First + int64(i)
+	if slot == nil || h < first || h > last {
+		return nil
+	}
+	r, err := reader.read(ctx, i)
+	if err != nil {
+		return err
+	}
+	d.Included[i] = true
+	hashes := make([][32]byte, 0, min(len(r.Rows), 100000))
+	visit := func(m bLookupMatch) error {
+		if len(hashes) >= 200000 {
+			return fmt.Errorf("lookup row budget exceeded")
+		}
+		hashes = append(hashes, sha256.Sum256([]byte(m.Value)))
+		return nil
+	}
+	if q.TXIO {
+		err = visitBTXIOKeys(ctx, reader.entry, r, visit)
+	} else {
+		err = visitLookupValues(ctx, q, r, visit)
+	}
+	if err != nil {
+		return err
+	}
+	sort.Slice(hashes, func(i, j int) bool { return bytes.Compare(hashes[i][:], hashes[j][:]) < 0 })
+	for len(hashes) > 0 {
+		if err = ctx.Err(); err != nil {
 			return err
 		}
-		if len(raw) > bLookupMaxDirectory {
-			return fmt.Errorf("lookup directory too large")
+		n := min(len(hashes), bLookupPageSize)
+		buf := make([]byte, n*32)
+		for j := 0; j < n; j++ {
+			copy(buf[j*32:], hashes[j][:])
 		}
-		if _, err = f.Write(raw); err != nil {
+		if _, err = f.Write(buf); err != nil {
 			return err
 		}
-		var footer [36]byte
-		binary.LittleEndian.PutUint32(footer[:4], uint32(len(raw)))
-		sum := sha256.Sum256(raw)
-		copy(footer[4:], sum[:])
-		if _, err = f.Write(footer[:]); err != nil {
-			return err
-		}
-		return ctx.Err()
-	})
+		d.Pages[i] = append(d.Pages[i], bLookupPage{First: fmt.Sprintf("%x", hashes[0]), Last: fmt.Sprintf("%x", hashes[n-1]), Sum: recipeStoreHash(buf), Start: b.offset, Count: n})
+		b.offset += int64(len(buf))
+		hashes = hashes[n:]
+	}
+
+	return nil
+}
+
+func (b *bLookupBuild) finish(ctx context.Context) error {
+	d, f := &b.directory, b.file
+	raw, err := json.Marshal(d)
+	if err != nil {
+		return err
+	}
+	if len(raw) > bLookupMaxDirectory {
+		return fmt.Errorf("lookup directory too large")
+	}
+	if _, err = f.Write(raw); err != nil {
+		return err
+	}
+	var footer [36]byte
+	binary.LittleEndian.PutUint32(footer[:4], uint32(len(raw)))
+	sum := sha256.Sum256(raw)
+	copy(footer[4:], sum[:])
+	if _, err = f.Write(footer[:]); err != nil {
+		return err
+	}
+	return ctx.Err()
 }
 
 type bLookupCounts struct {
+	built       bool
 	digestPages int
 	Rows        [bTrackPackHeights]int
 	Present     bool
@@ -270,28 +335,62 @@ func lookupIndexCounts(ctx context.Context, path, identity string, p bTrackPackI
 }
 
 func lookupPackCounts(ctx context.Context, s *bTrackStore, e bTrackEntry, p bTrackPackIndex, q bLookupQuery, first, last int64) (bLookupCounts, bool, error) {
-	path := lookupIndexPath(s, q, p.First)
-	identity := indexDigest([]any{"lookup-v1", p.Checksum, q.Bottle, q.indexField(), q.TXIO, bLookupDexStamp(s, p)})
+	reader := bLookupReader{store: s, entry: e, pack: p}
+	counts, err := reader.counts(ctx, []bLookupQuery{q}, first, last)
+	if err != nil {
+		return bLookupCounts{}, false, err
+	}
+	return counts[0], counts[0].built, nil
+}
+
+func (reader *bLookupReader) counts(ctx context.Context, queries []bLookupQuery, first, last int64) ([]bLookupCounts, error) {
+	s, p := reader.store, reader.pack
 	lock := &bLookupLocks[(s.stripe+p.First/bTrackPackHeights)%int64(len(bLookupLocks))]
 	lock.Lock()
 	defer lock.Unlock()
 	if err := ctx.Err(); err != nil {
-		return bLookupCounts{}, false, err
+		return nil, err
 	}
-	counts, err := lookupIndexCounts(ctx, path, identity, p, q, first, last)
-	if !errors.Is(err, errLookupMiss) {
-		return counts, false, err
+	stamp := bLookupDexStamp(s, p)
+	out := make([]bLookupCounts, len(queries))
+	var builds []*bLookupBuild
+	var pending []int
+	for i, q := range queries {
+		path := lookupIndexPath(s, q, p.First)
+		identity := indexDigest([]any{"lookup-v1", p.Checksum, q.Bottle, q.indexField(), q.TXIO, stamp})
+		counts, err := lookupIndexCounts(ctx, path, identity, p, q, first, last)
+		out[i] = counts
+		if errors.Is(err, errLookupMiss) {
+			builds = append(builds, &bLookupBuild{query: q, path: path, directory: bLookupDirectory{Identity: identity}, reuse: counts.reuse})
+			pending = append(pending, i)
+		} else if err != nil {
+			return nil, err
+		}
 	}
-	err = buildLookupIndex(ctx, s, e, p, q, first, last, path, identity, counts.reuse)
-	if counts.reuse != nil && errors.Is(err, errLookupMiss) {
-		// Corrupt cached pages are disposable. Rebuild just this window.
-		err = buildLookupIndex(ctx, s, e, p, q, first, last, path, identity, nil)
+	if len(builds) == 0 {
+		return out, nil
+	}
+	err := reader.build(ctx, builds, first, last)
+	if errors.Is(err, errLookupMiss) {
+		// A damaged old sidecar cannot supply copied pages. Rebuild only
+		// the requested window and discard all partial writer state.
+		for _, b := range builds {
+			*b = bLookupBuild{query: b.query, path: b.path, directory: bLookupDirectory{Identity: b.directory.Identity}}
+		}
+		err = reader.build(ctx, builds, first, last)
 	}
 	if err != nil {
-		return bLookupCounts{}, false, err
+		return nil, err
 	}
-	priorReads := counts.digestPages
-	counts, err = lookupIndexCounts(ctx, path, identity, p, q, first, last)
-	counts.digestPages += priorReads
-	return counts, true, err
+	for n, i := range pending {
+		b := builds[n]
+		counts, err := lookupIndexCounts(ctx, b.path, b.directory.Identity, p, b.query, first, last)
+		if err != nil {
+			return nil, err
+		}
+		counts.built = true
+		counts.digestPages += out[i].digestPages
+		out[i] = counts
+	}
+	return out, nil
 }

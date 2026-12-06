@@ -41,8 +41,9 @@
     }
     return list;
   }
-  function lookup(e,b,k,value,range,offset=0){
+  function lookup(e,b,k,value,range,offset=0,additional=[]){
     const p=new URLSearchParams({index:e.id,revision:e.revision,bottle:b.id,field:k,limit:40,offset,...range});
+    for(const target of additional)p.append('bottle',target.b.id);
     if(value!=='')p.set('value',value);
     return '/api/v1/index/lookup?'+p;
   }
@@ -431,6 +432,53 @@
       if(entries.length&&(options.query||options.bottle))run();
     }).catch(err=>{if(!initial.aborted)note.textContent=err.message});
   }
+  // sources() emits the vials for each recipe together. Bounds and the
+  // exact transaction ID are fixed for one search. Keep the original order.
+  function* transactionGroups(targets){
+    let group=[];
+    for(const t of targets){
+      const first=group[0];
+      if(first&&(group.length===12||t.e.id!==first.e.id||t.e.revision!==first.e.revision||
+          t.k!==sourceID||first.k!==sourceID)){
+        yield group;group=[];
+      }
+      group.push(t);
+    }
+    if(group.length)yield group;
+  }
+  function verifyPositions(d,id,bounds){
+    if(d.distinct!=='transaction'||!Array.isArray(d.matches)||!Number.isSafeInteger(d.total)||
+       d.total<d.matches.length||d.matches.length&&(!Number.isSafeInteger(d.from)||d.from<0||
+         !Number.isSafeInteger(d.to)||d.to<d.from||d.to>2147483647||!(d.covered>0)||
+         bounds.from!=null&&d.from<bounds.from||bounds.to!=null&&d.to>bounds.to)||d.matches.some(r=>r.txid!==id||!Number.isSafeInteger(r.height)||r.height<0||
+         !Number.isSafeInteger(r.tx_index)||r.tx_index<0||!/^[0-9a-f]{64}$/.test(r.block_hash)||!/^[0-9a-f]{64}$/.test(r.unit)||
+         r.height<d.from||r.height>d.to))throw Error('Unverified transaction positions.');
+    return d;
+  }
+  async function readPositionGroup(group,id,read,range){
+    const [{e,b,k},...additional]=group;
+    try{
+      const batch=await read(lookup(e,b,k,id,range,0,additional));
+      if(batch.index!==e.id||batch.revision!==e.revision||
+         !Array.isArray(batch.results)||batch.results.length!==group.length)return null;
+      // Validate the entire envelope before using a single position. A stale
+      // or reordered group cannot attach a saved unit to the wrong vial.
+      return batch.results.map(({bottle,result},i)=>{
+        if(bottle!==group[i].b.id||typeof result.snapshot!=='string'||!/^[a-f0-9]{64}$/.test(result.snapshot)||
+           typeof result.field_present!=='boolean'||!Number.isSafeInteger(result.covered)||result.covered<0||
+           !Number.isSafeInteger(result.missing)||result.missing<0||!Number.isSafeInteger(result.from)||
+           !Number.isSafeInteger(result.to)||!Array.isArray(result.matches)||result.matches.length>range.limit||
+           result.matches.length&&!result.field_present)
+          throw Error('Invalid grouped transaction lookup.');
+        return verifyPositions(result,id,range);
+      });
+    }catch(err){
+      if(err.name==='AbortError')throw err;
+      // A failed group is retried individually so one unreadable collection
+      // cannot suppress the other sources or hide their coverage.
+      return null;
+    }
+  }
   // One position may be recorded by many vials. Keep every source and
   // never elect a winner when two revisions disagree about a block.
   async function transactionPositions(id,targets,read,bounds={},progress=()=>{}){
@@ -438,34 +486,33 @@
     if(!/^[a-f0-9]{64}$/.test(id))throw Error('Enter a 64-digit hexadecimal transaction ID.');
     const positions=new Map(),hashes=new Map(),reports=[];
     let incomplete=false,conflict=false;
-    for(const {e,b,k} of targets){
-      const source={id:e.id,title:e.title,revision:e.revision,bottle:b.id,collection:b.label};
-      progress(reports.length+1,targets.length,source);
-      try{
-        const query=lookup(e,b,k,id,{...bounds,limit:200,distinct:'transaction'});
-        const d=await read(query);
-        if(d.distinct!=='transaction'||!Array.isArray(d.matches)||!Number.isSafeInteger(d.total)||
-           d.total<d.matches.length||d.matches.length&&(!Number.isSafeInteger(d.from)||d.from<0||
-             !Number.isSafeInteger(d.to)||d.to<d.from||d.to>2147483647||!(d.covered>0)||
-             bounds.from!=null&&d.from<bounds.from||bounds.to!=null&&d.to>bounds.to)||d.matches.some(r=>r.txid!==id||!Number.isSafeInteger(r.height)||r.height<0||
-             !Number.isSafeInteger(r.tx_index)||r.tx_index<0||!/^[0-9a-f]{64}$/.test(r.block_hash)||!/^[0-9a-f]{64}$/.test(r.unit)||
-             r.height<d.from||r.height>d.to))throw Error('Unverified transaction positions.');
-        const partial=!!(d.missing||!d.covered||!d.field_present||d.total>d.matches.length||e.coverage_error);
-        incomplete||=partial;
-        const limit=d.total>d.matches.length?' · Showing '+fmt(d.matches.length)+' of '+fmt(d.total)+' positions':'';
-        const report={...source,coverage:coverage(d)+limit,total:d.total,partial};
-        reports.push(report);
-        for(const row of d.matches){
-          const key=row.height+'/'+row.tx_index;
-          if(hashes.has(row.height)&&hashes.get(row.height)!==row.block_hash)conflict=true;
-          hashes.set(row.height,row.block_hash);
-          if(!positions.has(key))positions.set(key,{row,sources:[]});
-          const group=positions.get(key);
-          if(!group.sources.some(s=>s.id===report.id&&s.bottle===report.bottle))group.sources.push({...report,unit:row.unit});
+    const range={...bounds,limit:200,distinct:'transaction'};
+    for(const group of transactionGroups(targets)){
+      let batch;
+      for(const [i,{e,b,k}] of group.entries()){
+        const source={id:e.id,title:e.title,revision:e.revision,bottle:b.id,collection:b.label};
+        progress(reports.length+1,targets.length,source);
+        try{
+          if(i===0&&group.length>1)batch=await readPositionGroup(group,id,read,range);
+          const d=batch?batch[i]:verifyPositions(await read(lookup(e,b,k,id,range)),id,bounds);
+          const partial=!!(d.missing||!d.covered||!d.field_present||d.total>d.matches.length||e.coverage_error);
+          incomplete||=partial;
+          const limit=d.total>d.matches.length?' · Showing '+fmt(d.matches.length)+' of '+fmt(d.total)+' positions':'';
+          const report={...source,coverage:coverage(d)+limit,total:d.total,partial};
+          reports.push(report);
+          for(const row of d.matches){
+            const key=row.height+'/'+row.tx_index;
+            if(hashes.has(row.height)&&hashes.get(row.height)!==row.block_hash)conflict=true;
+            hashes.set(row.height,row.block_hash);
+            if(!positions.has(key))positions.set(key,{row,sources:[]});
+            const position=positions.get(key);
+            if(!position.sources.some(s=>s.id===report.id&&s.revision===report.revision&&s.bottle===report.bottle))
+              position.sources.push({...report,unit:row.unit});
+          }
+        }catch(err){
+          if(err.name==='AbortError')throw err;
+          incomplete=true;reports.push({...source,error:err.message});
         }
-      }catch(err){
-        if(err.name==='AbortError')throw err;
-        incomplete=true;reports.push({...source,error:err.message});
       }
     }
     const rows=conflict?[]:[...positions.values()].sort((a,b)=>a.row.height-b.row.height||a.row.tx_index-b.row.tx_index);

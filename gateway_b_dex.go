@@ -349,16 +349,33 @@ func (s *bTrackStore) prepareResult(ctx context.Context, height int64, hash stri
 	return buf.Bytes(), recipeStoreHash(buf.Bytes()), nil
 }
 
+// A committed manifest references this recipe's own result pack. Report a
+// failure separately from missing shared fields or an unchecked height.
+func bResultPackError(height int64, err error) error {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	state := "unreadable"
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		state = "missing"
+	case errors.Is(err, errBTrackExtent), errors.Is(err, errBTrackChecksum), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, io.EOF):
+		state = "damaged"
+	}
+	return fmt.Errorf("saved result pack at height %d is %s (track-results-v1). Check the index drive and the matching recipe backup", height, state)
+}
+
 func (s *bTrackStore) readResult(ctx context.Context, height int64, slot *bTrackPackSlot) (json.RawMessage, error) {
 	first := bTrackFirst(height)
 	if slot.Receipt == "" {
-		return s.readSlot(ctx, first, slot)
+		data, err := s.readSlot(ctx, first, slot)
+		return data, bResultPackError(height, err)
 	}
 	meta := *slot
 	meta.Unit = meta.Receipt
 	raw, err := s.readSlot(ctx, first, &meta)
 	if err != nil {
-		return nil, err
+		return nil, bResultPackError(height, err)
 	}
 	z := flate.NewReader(bytes.NewReader(raw))
 	defer z.Close()

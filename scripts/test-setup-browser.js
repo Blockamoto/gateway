@@ -52,6 +52,23 @@ async function run(){
   await page.goto(origin);await page.locator('#gateway-setup[open]').waitFor();
   assert.equal(await page.locator('#setup-title').innerText(),'Your Bitcoin connection');assert.equal(await page.locator('#setup-explore').count(),0);assert.equal(await page.locator('#setup-core-options').isVisible(),false);assert.equal(mutations.length,0);
   assert.equal(await page.locator('#header-warning').evaluate(el=>el.hidden),false,'Header warning is populated in the status popover');headerHeight=2;await page.waitForFunction(()=>document.querySelector('#header-warning').hidden);
+  const headerLabels=await page.evaluate(()=>{
+   const network=window.GatewayNetworkSnapshot.value,original={...network};
+   const render=(changes={},headers={})=>{
+    Object.assign(network,{enabled:true,connected:1,headers_user_paused:false,...changes,headers:{...original.headers,...headers}});
+    document.dispatchEvent(new Event('gateway:dev-mode'));
+    return document.querySelector('#network-summary').textContent.split('Headers: ')[1].split(' · ')[0];
+   };
+   try{
+    return [render({enabled:false}),render({headers_user_paused:true}),render({connected:0}),
+     render({},{error:'timeout'}),render({},{syncing:true}),render({},{header_target_height:3}),
+     render({},{header_state:'connecting'}),render()];
+   }finally{
+    delete network.headers_user_paused;Object.assign(network,original);
+    document.dispatchEvent(new Event('gateway:dev-mode'));
+   }
+  });
+  assert.deepEqual(headerLabels,['offline','paused','freshness unknown','error','syncing','behind','connecting','current']);
   const id=name=>page.locator('#setup-'+name),jump=async offset=>{
    const rail=page.locator('.rail-slot:not([hidden])'),active=await rail.evaluateAll(items=>items.findIndex(el=>el.classList.contains('centred')));
    await rail.nth(active+offset).locator('.rail-pick').click();

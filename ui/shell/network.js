@@ -38,10 +38,21 @@
  const checked=(id,label,value,note='')=>`<label class="check"><input type="checkbox" id="${id}" ${value?'checked':''}><span>${esc(label)}${note?`<small>${esc(note)}</small>`:''}</span></label>`;
  const field=(id,label,value,type='text')=>`<label class="field" for="${id}">${esc(label)}<input id="${id}" type="${type}" value="${esc(value??'')}"></label>`;
  const devMode=()=>sessionStorage.getItem('gateway.dev_mode')==='1';
+ function headerSummary(n,behind){
+  const h=n.headers||{};
+  if(h.header_state!=='current')return h.header_state||'starting';
+  // The last observation can outlive its peer or a change in sync policy.
+  if(n.enabled===false)return 'offline';
+  if(n.headers_user_paused)return 'paused';
+  if(h.error)return 'error';
+  if(h.syncing)return 'syncing';
+  if(behind)return 'behind';
+  return n.enabled===true&&n.connected>0?'current':'freshness unknown';
+ }
  function renderNetwork(n){
   network=n;const h=n.headers||{};
-  $('network-summary').textContent=`${n.enabled===false?'Outbound offline':'Bitcoin: '+num(n.connected||0)+' connections'} · Headers: ${h.header_state||'starting'}${indexStatus?' · '+num(indexStatus.localIndexes)+' local indexes · '+num(indexStatus.following)+' following new blocks':''}`;
   const warning=$('header-warning'),behind=Number.isFinite(h.header_target_height)&&Number.isFinite(h.header_height)&&h.header_target_height>h.header_height;
+  $('network-summary').textContent=`${n.enabled===false?'Outbound offline':'Bitcoin: '+num(n.connected||0)+' connections'} · Headers: ${headerSummary(n,behind)}${indexStatus?' · '+num(indexStatus.localIndexes)+' local indexes · '+num(indexStatus.following)+' following new blocks':''}`;
   if(warning)warning.hidden=!behind;
   const paused=n.headers_user_paused||(h.header_state==='paused'&&n.enabled!==false);$('headers-pause').textContent=$('headers-pause').dataset.workspaceHeaders==='true'?'Inspect Headers track':paused?'Resume headers':'Pause headers';$('headers-pause').dataset.action=paused?'resume':'pause';
   const technical=devMode()?n:{enabled:n.enabled,bitcoin_connected:n.connected,gateway_connected:n.gateway_connected,headers:h};

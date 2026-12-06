@@ -27,15 +27,17 @@ async function main(){
    window.fetch=async(url,opts)=>{
     calls.push([url,opts.method||'GET']);
     if(!url.startsWith('/api/v1/index/delete'))throw Error('Unexpected fixture route');
+    if(opts.method!=='POST'&&window.reviewResponse)return Response.json(window.reviewResponse);
+    if(opts.method==='POST'&&window.override)return Response.json(window.override);
     if(opts.method==='POST'&&window.lostReply)throw Error('Connection interrupted');
     if(opts.method==='POST')await new Promise(resolve=>{window.finishDelete=resolve});
-    return Response.json(opts.method==='POST'?{deleted:true,cleanup_pending:true,items:[item]}:{ready:true,review_id:'fixture',items:[item]});
+    return Response.json(opts.method==='POST'?{deleted:true,cleanup_pending:true,range:item.range,items:[item]}:{ready:true,review_id:'fixture',range:item.range,items:[item]});
    };
    const explorer={addPane(){},addToolPane(){},registerView(){},state:()=>({active:'inspector'})};
-   const timeline={getGlobalMarks:()=>({in:{height:10},out:{height:11}})};
+   const timeline={getGlobalMarks:()=>window.marks||{in:{height:10},out:{height:11}}};
    window.openReview=()=>{
     window.resources?.teardown();
-    window.resources=GatewayWorkspaceResources.mount({document,explorer,timeline,refresh:async()=>{window.refreshed=true;throw Error('Refresh offline')},status:()=>({definitions:[{id:'blocks'}]}),inspect(){}});
+    window.resources=GatewayWorkspaceResources.mount({document,explorer,timeline,refresh:async()=>{window.refreshed=true;throw Error('Refresh offline')},status:()=>({definitions:[{id:'blocks'},{id:'block-height'}]}),inspect(){}});
     resources.showIndexDelete('blocks','Raw Blocks');
    };
    openReview();
@@ -113,6 +115,41 @@ async function main(){
   assert(await review.isHidden());
   assert(await reviewButton.evaluate(b=>document.activeElement===b));
   assert.deepEqual(await page.evaluate(()=>calls.map(c=>c[1])),['GET','POST','GET','POST','GET','POST','GET']);
+  const invalidReplies=await page.evaluate(async()=>{
+   window.lostReply=false;
+   const item={index:'blocks',operation:'clear_data',range:{from:10,to:11}};
+   const valid={deleted:true,items:[item],range:item.range};
+   const results=[];
+   for(const reply of [{},{...valid,deleted:false},{...valid,items:[{...item,index:'headers'}]},
+    {...valid,items:[item,item]},{...valid,range:{from:1,to:11}},{...valid,items:[{...item,operation:'remove_track'}]}]){
+    window.override=reply;window.refreshed=false;
+    const root=document.querySelector('#index-delete-controls');
+    await root.querySelector('.index-delete-button').onclick();
+    await root.querySelector('.danger').onclick();
+    results.push([root.querySelector('.index-delete-receipt strong').textContent,window.refreshed]);
+   }
+   return results;
+  });
+  assert.deepEqual(invalidReplies,Array.from({length:6},()=>['Deletion not confirmed',false]));
+  const countBefore=await page.evaluate(()=>calls.length);
+  await page.evaluate(()=>{
+   window.reviewResponse={ready:true,review_id:'different',range:{from:0,to:11},items:[{index:'blocks',exists:true,operation:'prune_raw_bodies'}]};
+  });
+  await reviewButton.click();
+  await review.getByText(/does not match/).waitFor();
+  assert.equal(await confirm.count(),0);
+  assert.equal(await page.evaluate(()=>calls.length),countBefore+1);
+  await page.evaluate(()=>{
+   window.marks={in:{height:0}};
+   const items=['block-height','blocks'].map(index=>({index,exists:true,operation:'clear_data'}));
+   window.reviewResponse={ready:true,review_id:'batch',range:{from:0},items};
+   window.override={deleted:true,items:[...items].reverse(),range:{from:0}};
+   resources.showIndexDelete(null,'Both',{indices:['blocks','block-height']});
+  });
+  await page.getByRole('button',{name:'Review deletion of Both'}).tap();
+  await confirm.tap();
+  await receipt.getByText('Index deletion complete',{exact:true}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>calls.slice(-2).map(c=>c[1])),['GET','POST']);
   assert.deepEqual(requests,['http://127.0.0.1/']);
   assert.deepEqual(errors,[]);
   console.log('PASS segment storage review, pending cleanup and restored receipt');

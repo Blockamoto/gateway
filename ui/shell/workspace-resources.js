@@ -72,9 +72,24 @@ window.GatewayWorkspaceResources=(()=>{
     }
     function scopeItem(value,holder){rawInventory(value.raw,holder);if(value.range)holder.append(el('p','Exact inclusive blocks '+(value.range.from??'saved start')+'–'+(value.range.to??'saved end'),'small'));list(holder,'Will be removed',value.scope);list(holder,'Will be kept',value.retained);list(holder,'Dependent saved indexes',value.dependencies,true);list(holder,'Cannot delete yet',value.blockers);list(holder,'Available from independent sources',value.available_sources||value.sources);if(value.operation==='remove_track')holder.append(el('p','Whole deletion removes this custom track definition and its reviewed owned data.','small'));if(value.exists===false&&value.noop!==false)holder.append(el('p',value.operation==='remove_track'?'No owned saved data exists; the selected custom track definition will still be removed.':value.index==='blocks'?'No owned Raw blocks store exists in this scope. Green timeline coverage may still come from shared index sources, cache or external providers; those are preserved.':'No owned saved index data exists in this scope. The track definition remains available.','small'));}
     showReceipt(receipt);if(receipt?.items?.some(item=>item.operation==='remove_track'))bin.hidden=true;
+    function sameRange(a,b){
+      if(a==null||b==null)return a==null&&b==null;
+      return a.from===b.from&&a.to===b.to;
+    }
+    function matchesScope(value,range,reviewed){
+      if(!sameRange(value?.range,range)||!Array.isArray(value?.items)||value.items.length!==selected.length)return false;
+      const remaining=new Set(selected);
+      return value.items.every(item=>{
+        if(!remaining.delete(item?.index)||!item.operation)return false;
+        if(!reviewed)return true;
+        const prior=reviewed.find(row=>row.index===item.index);
+        return prior?.operation===item.operation&&sameRange(prior.range,item.range);
+      });
+    }
     async function review(){if(busy)return;busy=true;bin.disabled=true;panel.hidden=false;panel.replaceChildren(el('p','Checking the exact saved-data scope…','small'));const ticket=++serial;try{const range=getRange?.(),query=new URLSearchParams();for(const id of selected)query.append('index',id);if(range?.from!==undefined)query.set('from',String(range.from));if(range?.to!==undefined)query.set('to',String(range.to));const value=await api('/api/v1/index/delete?'+query);if(dead||ticket!==serial)return;
+      if(!matchesScope(value,range))throw Error('The review does not match the selected indexes and range. Review the selection again.');
       panel.replaceChildren(el('h3','Delete '+(selected.length>1?selected.length+' selected indexes':value.name||name)+' index data?'),el('p',value.note||'Only the reviewed scope is removed. Custom track removal and retained independent sources are listed below.','small'));
-      const items=value.items?.length?value.items:[value];if(items.length>1){for(const item of items){const section=el('section');section.append(el('h4',item.name||item.index));scopeItem(item,section);panel.append(section);}list(panel,'Cannot delete yet',value.blockers);}else scopeItem(items[0],panel);
+      const items=value.items;if(items.length>1){for(const item of items){const section=el('section');section.append(el('h4',item.name||item.index));scopeItem(item,section);panel.append(section);}list(panel,'Cannot delete yet',value.blockers);}else scopeItem(items[0],panel);
       const actions=el('div',undefined,'actions');
       const keep=button('Keep index',()=>{if(busy)return;serial++;panel.hidden=true;bin.focus();});
       actions.append(keep);
@@ -95,6 +110,9 @@ window.GatewayWorkspaceResources=(()=>{
             let removed;
             try{
               removed=await api('/api/v1/index/delete',{indices:selected,...(range?{range}:{}),review_id:value.review_id});
+              if(removed?.deleted!==true||!matchesScope(removed,range,items)){
+                throw Error('The response did not confirm the reviewed deletion.');
+              }
             }catch(error){
               if(dead||ticket!==serial)return;
               const failed=unconfirmed(error.message);

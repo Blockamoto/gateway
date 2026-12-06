@@ -100,12 +100,14 @@
  }
  async function saveCoreSettings(extra){
   const {settings}=await api('/api/v1/settings');
-  const next={...settings,...extra,...peerDefaults(settings,!extra.core_disabled)};
-  await api('/api/v1/settings',next);
-  snapshot.settings=next;
+  // Other workspaces can change privacy or storage between the read and save.
+  const edit={...extra,...peerDefaults(settings,!extra.core_disabled)};
+  const saved=await api('/api/v1/settings',edit);
+  snapshot.settings=saved.settings;
  }
  // Only undo an automatic Core default. A saved offline choice stays offline.
  function peerDefaults(s,rpc){
+  if(s.network_disabled===rpc&&!!s.network_disabled_by_core===rpc)return {};
   if(s.network_disabled&&!s.network_disabled_by_core)return {};
   if((s.onboarded||snapshot.progress.completed)&&rpc===!s.core_disabled)return {};
   return {network_disabled:rpc,network_disabled_by_core:rpc};

@@ -120,14 +120,27 @@ async function run(){
   // Hold the source save while clicking the newly centred scan control.
   let release;
   const paused=new Promise(resolve=>{release=resolve});
-  await page.route('**/api/v1/settings',async route=>{await paused;await route.fallback()});
+  const sourceSave=page.waitForRequest(r=>r.method()==='POST'&&r.url()===origin+'/api/v1/settings');
+  settings.storage_cap_mb=1024;
+  await page.route('**/api/v1/settings',async route=>{
+   if(route.request().method()==='POST')await paused;
+   await route.fallback();
+  });
   await page.reload();await id('pedestal').waitFor();
   await page.locator('.rail-pick[data-stage="2"]').click();
   assert.equal(await active(),'2');
   await id('blocks').click({timeout:1800});
   assert.equal(await id('blocks').isChecked(),true);
   assert.equal(await id('headers').isChecked(),false);
+  const sourceEdit=(await sourceSave).postDataJSON();
+  settings={...settings,storage_cap_mb:384,privacy_mode:false,network_disabled:true,bitcoin_peers:['127.0.0.1:18444']};
   release();await page.waitForFunction(()=>document.querySelector('#gateway-setup').getAttribute('aria-busy')==='false');
+  assert.equal(settings.storage_cap_mb,384);
+  assert.equal(settings.network_disabled,true,'Source save undid a new offline choice');
+  assert.equal(settings.privacy_mode,false,'Source save replaced a concurrent privacy edit');
+  assert.deepEqual(settings.bitcoin_peers,['127.0.0.1:18444']);
+  assert(!Object.hasOwn(sourceEdit,'privacy_mode')&&!Object.hasOwn(sourceEdit,'storage_cap_mb')&&!Object.hasOwn(sourceEdit,'bitcoin_peers'));
+  settings={...settings,privacy_mode:true,network_disabled:false,bitcoin_peers:[]};
   await page.unroute('**/api/v1/settings');
   await back();await back();
   filesFound=true;await page.reload();await id('pedestal').waitFor();

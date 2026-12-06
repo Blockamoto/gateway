@@ -22,7 +22,7 @@ try{
  });
  let peerReads=0;
  page.on('request',req=>{if(req.url()===origin+'/api/v1/peers?core=1')peerReads++;});
- await context.route('**/*',async route=>{const req=route.request(),url=new URL(req.url()),entry={method:req.method(),path:url.pathname};result.requests.push(entry);if(url.origin===origin&&['/api/v1/navigate','/api/v1/index/block-map','/api/v1/bitmap/view','/api/v1/bitmap/target-coverage'].includes(url.pathname)){result.intercepted_content.push(entry);return route.fulfill({status:404,contentType:'application/json',body:JSON.stringify({error:'No block content is supplied by this read-only navigation fixture.'})});}if(url.origin!==origin||req.method()!=='GET'||!(reads.has(url.pathname)||url.pathname.startsWith('/shell/'))){result.blocked.push(entry);return route.abort();}const name=url.pathname.replace('/shell/','');if(args.source&&['app.js','workspace.js','workspace-resources.js','network.js','timeline-explorer.js','index-timeline.js','index-timeline.css','index-transport.js','index-workspace.js'].includes(name))return route.fulfill({status:200,contentType:name.endsWith('.js')?'application/javascript':'text/css',body:fs.readFileSync(path.join(__dirname,'../ui/shell',name))});return route.continue();});
+ await context.route('**/*',async route=>{const req=route.request(),url=new URL(req.url()),entry={method:req.method(),path:url.pathname};result.requests.push(entry);if(url.origin===origin&&['/api/v1/navigate','/api/v1/index/block-map','/api/v1/bitmap/view','/api/v1/bitmap/target-coverage'].includes(url.pathname)){result.intercepted_content.push(entry);return route.fulfill({status:404,contentType:'application/json',body:JSON.stringify({error:'No block content is supplied by this read-only navigation fixture.'})});}if(url.origin!==origin||req.method()!=='GET'||!(reads.has(url.pathname)||url.pathname.startsWith('/shell/'))){result.blocked.push(entry);return route.abort();}const name=url.pathname.replace('/shell/','');if(args.source&&['app.js','style.css','sparse.css','theme.css','workspace.js','workspace-resources.js','network.js','timeline-explorer.js','index-timeline.js','index-timeline.css','index-transport.js','index-workspace.js'].includes(name))return route.fulfill({status:200,contentType:name.endsWith('.js')?'application/javascript':'text/css',body:fs.readFileSync(path.join(__dirname,'../ui/shell',name))});return route.continue();});
  await page.goto(origin+'/?resolve=indexes.gateway',{waitUntil:'domcontentloaded'});const frame=page.frameLocator('#indexes-module'),stage=frame.locator('#index-timeline'),compact=frame.locator('.timeline-compact-label');await compact.locator('#timeline-run-start').waitFor({state:'visible'});await frame.locator('#timeline-compact-scrubber').waitFor();
  const navigate=async address=>{await page.locator('#address').fill(address);await page.locator('#address-form').evaluate(n=>n.requestSubmit());await page.waitForFunction(address=>new URL(location.href).searchParams.get('resolve')===address&&document.getElementById('address').value===address,address);};
  await frame.locator('#index-timeline[data-healthy="true"]').waitFor();
@@ -55,6 +55,11 @@ try{
  }
  const detailReads=()=>result.requests.filter(r=>r.path==='/api/v1/index/status').length;
  const initialDetails=detailReads();
+ for(const address of ['.gateway','home.gateway','gateway.gateway']){
+  await navigate(address);
+  await frame.locator('#timeline-indexes-tab[aria-selected="true"]').waitFor();
+ }
+ result.checks.push('The brand address and both Home aliases select the shared Overview.');
  await navigate('activity.gateway');
  await frame.locator('#workspace-resource-overview').getByRole('heading',{name:'Saved work',exact:true}).waitFor();
  for(const alias of ['storage.gateway','sync.gateway']){

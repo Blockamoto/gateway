@@ -4,13 +4,6 @@
 window.GatewayWorkspace = (() => {
  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const num=v=>typeof v==='number'?v.toLocaleString('en-GB'):String(v??'unknown');
- const route=(address,label,primary=false)=>`<button class="${primary?'primary':'quiet'}" data-route="${esc(address)}">${esc(label)}</button>`;
- const hiddenIndex=value=>!['headers','blocks','block-height'].includes(typeof value==='string'?value:value?.index||value?.definition||value?.id);
- const visibleIndexText=value=>value;
- function visibleIndexStatus(value={}){
-  const definitions=value.definitions||[],visible=row=>!hiddenIndex(row,definitions),job=row=>!row||!visible(row)?{}:{...row,error:visibleIndexText(row.error),waiting_reason:visibleIndexText(row.waiting_reason)};
-  return {...value,definitions:definitions.filter(visible),instances:(value.instances||[]).filter(visible),live:(value.live||[]).filter(visible),jobs:(value.jobs||[]).filter(visible).map(job),job:job(value.job),errors:value.errors||[]};
- }
  function servingStatus(view){
   if(!view)return '';
   if(view.locked)return '<p class="small muted" data-bitcoin-serving-status><strong>Bitcoin serving is off in this version</strong></p>';
@@ -32,25 +25,6 @@ window.GatewayWorkspace = (() => {
    peerAliases.set(key,{id,label:colors[(id-1)%colors.length]+' '+birds[Math.floor((id-1)/colors.length)%birds.length]+' '+String(id).padStart(2,'0')});
   }
   return peerAliases.get(key);
- }
- function jobCard(j={}){j=hiddenIndex(j)?{}:{...j,error:visibleIndexText(j.error)};return `<section class="panel current-work"><div><div class="eyebrow">${j.id?'LATEST INDEX JOB':'READY WHEN YOU ARE'}</div><h2>${j.id?esc(({'blocks':'Raw Blocks','headers':'Headers'})[j.index]||j.index)+' <span class="badge">'+esc(j.state)+'</span>':'No index job started'}</h2><p class="muted">${j.id?'Blocks '+num(j.from)+'–'+num(j.to)+' · new raw bodies follow Raw Blocks · '+(j.height>=j.from?'Committed through '+num(j.height):'No block committed yet'):'Choose a bounded range. Reviewing a plan does not fetch data.'}</p>${j.error?'<p class="small muted">'+esc(j.error)+'</p>':''}</div><div class="actions">${route('indexes.gateway',j.id?(j.state==='complete'?'Inspect results':'Review job & resume'):'Review a plan →',true)}</div></section>`;}
- async function home(v){const {root,api,heading,isCurrent,schedule}=v;
-  root.innerHTML=heading('GATEWAY','What is live right now.','Resolve from the address bar. Maintain only what you choose.')+`
-   <section id="home-state" class="panel home-state" aria-live="polite"><span class="loader"></span>Reading current state…</section>
-   <div class="home-doorways grid two mt"><button class="tile" data-route="indexes.gateway"><span class="tile-symbol">▦</span><h3>Indexes</h3><p>What you have, what you keep live, and what you can get.</p><small>OPEN INDEXES →</small></button><button class="tile" data-route="peers.gateway"><span class="tile-symbol">⋈</span><h3>Peers</h3><p>Your connections and the data they can provide.</p><small>OPEN PEERS →</small></button></div>`;
-  async function load(){try{const [rawIndexes,p,n]=await Promise.all([api('/api/v1/index/status'),api('/api/v1/settings'),api('/api/v1/network')]);if(!isCurrent())return;const ix=visibleIndexStatus(rawIndexes);
-   const h=n.headers||{}, settings=p.settings||{}, live=(ix.live||[]).filter(x=>x.enabled), gateway=n.gateway_connected||0, bitcoin=n.connected||0;
-   const headerState=h.header_state||'unknown';
-   const headerFresh=headerState==='current'&&n.enabled===true&&bitcoin>0&&!settings.headers_paused&&!h.syncing&&!h.error;
-   const suffix=Number.isFinite(h.header_height)&&h.header_height>=0?' · '+num(h.header_height):'';
-   const headerText=headerFresh?'Headers caught up'+suffix:n.enabled===false?'Headers offline'+suffix:settings.headers_paused?'Headers paused'+suffix:headerState==='current'?'Header freshness unknown'+suffix:'Headers '+headerState.replaceAll('_',' ')+suffix;
-   const liveCurrent=x=>x.state==='synced'&&x.tip_fresh===true&&x.lag_known===true&&x.lag===0;
-   const liveText=live.length?live.map(x=>{const name=x.index==='blocks'?'Raw Blocks':'Headers';const state=liveCurrent(x)?'caught up':x.state==='synced'?'freshness unknown':String(x.state||'unknown').replaceAll('_',' ');return `${name} ${state}${x.lag_known&&x.lag>0?' · '+num(x.lag)+' blocks behind':''}`}).join(' · '):'Nothing is being maintained yet.';
-   const job=ix.job||{}, issues=(ix.errors||[]).map(String);
-   const text=`<div class="home-line"><span class="home-dot ${headerFresh?'ok':''}" aria-hidden="true"></span><strong>${esc(headerText)}</strong><small>${bitcoin?num(bitcoin)+' Bitcoin peer'+(bitcoin===1?'':'s')+' connected':'No Bitcoin peer currently connected'}</small></div><div class="home-line"><span class="home-dot ${live.length&&live.every(liveCurrent)?'ok':''}" aria-hidden="true"></span><strong>${esc(liveText)}</strong><small>${job.id?esc((job.index||'Index')+' job '+(job.state||'unknown')+(job.height>=0?' · through '+num(job.height):'')):'No index job running'}${job.error?'<br>'+esc(job.error):''}</small></div><div class="home-line"><span class="observatory-lock" aria-hidden="true">🔒</span><strong>Gateway peerhood is locked</strong><small>Bitcoin peers supply headers and blocks in this testing build. Additional peer features will be enabled separately.</small></div>${issues.length?'<p class="hint">'+esc(issues.join('; '))+'</p>':''}`;
-   const state=root.querySelector('#home-state');if(state.innerHTML!==text)state.innerHTML=text;
-  }catch(e){if(isCurrent())root.querySelector('#home-state').innerHTML=`<div class="home-line"><strong>Status unavailable</strong><small>${esc(e.message)}</small></div>`;}finally{if(isCurrent())schedule(load);}}
-  await load();
  }
  // The peers endpoint also includes pending handshakes and outbound attempts.
  const established=x=>['connected','fetching','active','feature_negotiated'].includes(x.state);
@@ -376,5 +350,5 @@ window.GatewayWorkspace = (() => {
   },true);
   body.prepend(nav);select(0);
  }
- return {home,connections,jobCard,visibleIndexStatus,organizeSettings,servingStatus};
+ return {connections,organizeSettings,servingStatus};
 })();

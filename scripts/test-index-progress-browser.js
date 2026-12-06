@@ -57,6 +57,18 @@ async function main(){
   if(process.argv.includes('--base-only')){
    await page.goto(origin+'/?resolve=indexes.gateway');
    await row('blocks').waitFor({state:'visible'});
+   const message=frame.locator('#message');
+   failStatus=true;
+   await update(base());
+   assert.match(await message.textContent(),/Status unavailable/);
+   assert.equal(await frame.locator('#index-timeline').getAttribute('data-healthy'),'false');
+   failStatus=false;
+   await update({...base(),errors:['source <script>unavailable</script>']});
+   assert.equal(await message.textContent(),'source <script>unavailable</script>');
+   assert.equal(await message.locator('script').count(),0);
+   await update(base());
+   assert.equal(await frame.locator('#index-timeline').getAttribute('data-healthy'),'true');
+   assert(await message.isHidden(),'Successful refresh clears the status error');
    const mapped=base();
    mapped.definitions.push(definition('block-height','Block Hashes'));
    const hashes=checkedTrack('block-height',0,[{from:0,to:199}]);

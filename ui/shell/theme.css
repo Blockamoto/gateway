@@ -1,7 +1,7 @@
 /* Shared shell/index appearance. Explicit dark choices retain the dark palette. */
 :root:not([data-theme=dark],[data-theme=observatory]){color-scheme:light;--bg:#f4f1e9;--panel:#fffdf8;--panel2:#ece9df;--line:#d1cec3;--text:#252f2c;--muted:#59645e;--mint:#365f48;--accent:#365f48;--sky:#28616b;--amber:#805512;--red:#a03430;--radius:20px;background:var(--bg);color:var(--text)}
 :root:not([data-theme=dark],[data-theme=observatory]) body{background:radial-gradient(ellipse at top left,#fffdf8 0,transparent 65%),var(--bg);color:var(--text)}
-:root:not([data-theme=dark],[data-theme=observatory]) :is(.sidebar,.topbar,.network-strip,.panel,.tile,.index-card,.gateway-setup,.setup-choice,.status-cell,.io,pre,input,select,textarea,.address-bar,.nav-item.active,.current-work,.workspace-hero,.home-state,.seek-hero,.seek-step-number,.coverage-track,dialog){background:var(--panel);color:var(--text);border-color:var(--line)}
+:root:not([data-theme=dark],[data-theme=observatory]) :is(.sidebar,.topbar,.network-strip,.panel,.tile,.index-card,.gateway-setup,.setup-choice,.status-cell,.io,pre,input,select,textarea,.address-bar,.nav-item.active,.workspace-hero,.seek-hero,.seek-step-number,.coverage-track,dialog){background:var(--panel);color:var(--text);border-color:var(--line)}
 :root:not([data-theme=dark],[data-theme=observatory]) :is(.sidebar,.topbar,.network-strip,dialog){background:#fffdf8e8;backdrop-filter:blur(18px)}
 :root:not([data-theme=dark],[data-theme=observatory]) :is(button,.badge,.status-pill,.hint,.setup-step,.record-details){background:var(--panel2);color:var(--text);border-color:var(--line)}
 :root:not([data-theme=dark],[data-theme=observatory]) :is(button.primary,.address-go){background:var(--accent);color:#fffdf8;border-color:var(--accent)}

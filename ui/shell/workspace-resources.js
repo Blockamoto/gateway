@@ -26,6 +26,7 @@ window.GatewayWorkspaceResources=(()=>{
     function showSparse(){
       const policy=timeline.sparseState?.();
       sparse.disabled=savingSparse||!policy||policy.disabled;
+      sparse.indeterminate=!savingSparse&&!!policy?.error;
       if(!savingSparse)sparse.checked=!!policy?.enabled;
       const note=savingSparse?'Saving...':sparseError||policy?.error||
         'Save blocks opened in Table or the timeline for offline use. Turning this off keeps previously saved blocks.';

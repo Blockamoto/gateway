@@ -424,22 +424,33 @@ window.GatewayIndexTransport = (() => {
     let visits=false,visitsBusy=true,visitsError='';
     async function visitPolicy(enabled){
       const options=enabled===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})};
+      options.signal=win.AbortSignal?.timeout?.(15000);
       const response=await win.fetch('/api/v1/settings/visited-blocks',options),data=await response.json();
-      if(!response.ok||typeof data.enabled!=='boolean')throw Error(data.error||'Could not read the visited blocks setting.');
+      if(!response.ok||typeof data?.enabled!=='boolean'||enabled!==undefined&&data.enabled!==enabled){
+        throw Error('Could not confirm the visited blocks setting.');
+      }
       visits=data.enabled;visitsError='';
     }
     function visitsReady(){
       visitsBusy=false;
       if(!dead)doc.dispatchEvent(new win.CustomEvent('gateway:raw-policy'));
     }
-    let visitsPending=visitPolicy().catch(error=>{visitsError=error.message;}).finally(visitsReady);
+    const unknownVisits='Could not confirm whether visited blocks are saved. Reload Gateway to check or choose a setting again.';
+    let visitsPending=visitPolicy().catch(()=>{visitsError=unknownVisits;}).finally(visitsReady);
     function sparseState(){
       return {enabled:visits,disabled:visitsBusy,error:visitsError};
     }
     async function setSparse(enabled){
       if(visitsBusy)throw Error('Wait for the visited blocks setting to finish saving.');
       visitsBusy=true;
-      visitsPending=visitPolicy(enabled).finally(visitsReady);
+      // A lost response can follow a successful write. Read back once
+      // before reporting the choice, without repeating the write.
+      visitsPending=visitPolicy(enabled).catch(async()=>{
+        if(dead)return;
+        try{await visitPolicy()}
+        catch{visitsError=unknownVisits;throw Error(unknownVisits)}
+        if(visits!==enabled)throw Error('Keep blocks I visit is still '+(visits?'on':'off')+'. Try again.');
+      }).finally(visitsReady);
       await visitsPending;
     }
     const result={update,paint,sparseState,setSparse,waitForChoices:()=>Promise.all([saveTail,visitsPending.catch(()=>{})]),getRunDraft:()=>copy(request()),showRunStatus:showStatus,setConsumerOptions,acceptGlobalResource,setGlobalRange,setMark,getGlobalMarks:()=>copy(marks),getGlobalRanges:()=>{const r=project(marks);return r.valid&&integer(r.in)&&integer(r.out)?[{from:r.in,to:r.out}]:[];},inspectIndex:(id,options)=>inspect?.(id,options),teardown(){dead=true;drag?.abort();win.removeEventListener('gateway:source-saved',sourceSaved);closeStartReview();historyHost.removeEventListener('gateway:resource-history',paintHistory);for(const control of [start,pause,resume,stop])control.remove();navigation.remove();historyControls.remove();doc.removeEventListener('keydown',shortcut,true);toolbar.remove();for(const layer of layers.values())layer.remove();}};

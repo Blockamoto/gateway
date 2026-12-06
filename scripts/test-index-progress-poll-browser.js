@@ -4,6 +4,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const root=path.resolve(__dirname,'..'),pw=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright'));
 const executablePath=[process.env.GATEWAY_TEST_BROWSER,pw.chromium.executablePath(),...['ProgramFiles(x86)','ProgramFiles','LOCALAPPDATA'].flatMap(k=>process.env[k]?[path.join(process.env[k],'Microsoft/Edge/Application/msedge.exe'),path.join(process.env[k],'Google/Chrome/Application/chrome.exe')]:[])].find(p=>p&&fs.existsSync(p));
 const assets=new Map(fs.readdirSync(path.join(root,'ui/shell'),{withFileTypes:true}).filter(f=>f.isFile()).map(f=>['/shell/'+f.name,fs.readFileSync(path.join(root,'ui/shell',f.name))]));
+const visitTest=process.argv.includes('--visits-only');
+let stored=false,saveMode='lost',readUnavailable=false;
 const origin='http://progress-poll.test',hash='a'.repeat(64),calls=[],errors=[];let phase='running',detailsPublished=false,fixtureJob=null,holdNext=false,release=null,observationsInFlight=0,maxObservationsInFlight=0;
 const run=()=>({schema:1,configured:true,revision:1,prepared:{in:0,out:10,consumers:[]},run:{id:'isolated-poll-fixture',state:phase,request:{in:0,out:10,consumers:[]},consumers:[],counts:{}}});
 const snapshot=()=>({definitions:[{id:'headers',name:'Headers',buildable:false,version:1,rules:[],dependencies:[]},{id:'blocks',name:'Raw Blocks',buildable:true,version:1,rules:[],dependencies:[],start_height:0}],instances:[],providers:detailsPublished?[{id:'blocks',provider:'gateway_cache',queryable:true,coverage:[{from:0,to:10}]}]:[],jobs:fixtureJob?[fixtureJob]:[],job:fixtureJob||{},live:[],browse:[],errors:[],run:run(),timeline:{tip_known:true,tip_height:10,tip_hash:hash,tracks:[{id:'headers',coverage:[{from:0,to:10}],coverage_complete:true},{id:'blocks',coverage:detailsPublished?[{from:0,to:10}]:[],coverage_complete:true,sources:detailsPublished?[{id:'gateway_cache',kind:'local_raw_blocks',ranges:[{from:0,to:10}]}]:[]}]},observation:{mode:'progress',details_observed_at:new Date().toISOString(),details_age_milliseconds:0,details_refreshing:false}});
@@ -13,6 +15,14 @@ const until=async(test,timeout=10000)=>{const deadline=Date.now()+timeout;while(
   if(u.pathname==='/indexes')return reply(assets.get('/shell/indexes.html').toString().replaceAll('__INDEX_NONCE__','fixture').replace('__INDEX_BOOTSTRAP__','{}'),'text/html');if(assets.has(u.pathname))return reply(assets.get(u.pathname),u.pathname.endsWith('.js')?'application/javascript':'text/css');if(u.pathname==='/favicon.ico')return reply('','image/x-icon');
   const row={path:u.pathname,method:request.method(),phase,at:performance.now()};calls.push(row);
   if(['/api/v1/index/status','/api/v1/index/progress'].includes(u.pathname)){observationsInFlight++;maxObservationsInFlight=Math.max(maxObservationsInFlight,observationsInFlight);try{if(holdNext&&u.pathname.endsWith('/progress')){holdNext=false;await new Promise(resolve=>release=resolve);}if(u.pathname.endsWith('/status')&&phase==='complete')detailsPublished=true;return await reply(snapshot());}finally{row.finished=performance.now();observationsInFlight--;}}
+  if(visitTest&&u.pathname==='/')return reply('<main>Settings</main>','text/html');
+  if(visitTest&&u.pathname==='/api/v1/settings/visited-blocks'){
+   if(request.method()==='GET')return readUnavailable?route.abort():reply({enabled:stored});
+   assert.equal(request.method(),'POST');
+   if(saveMode==='lost'||saveMode==='ok')stored=request.postDataJSON().enabled;
+   if(saveMode==='mismatch')return reply({enabled:stored});
+   return saveMode==='ok'?reply({enabled:stored}):route.abort();
+  }
   if(request.method()==='GET'){
    if(u.pathname==='/api/v1/index/layout/hierarchy')return reply({revision:0,nodes:[]});
    if(u.pathname==='/api/v1/index/recipe-tracks')return reply({recipes:[]});
@@ -23,6 +33,42 @@ const until=async(test,timeout=10000)=>{const deadline=Date.now()+timeout;while(
   if(u.pathname==='/api/v1/index/run/control'){assert.equal(request.postDataJSON().action,'pause');phase='paused';return reply(run());}
   throw Error('Unexpected fixture endpoint '+request.method()+' '+u.pathname);
  });
+ if(visitTest){
+  await page.setViewportSize({width:390,height:780});
+  await page.goto(origin+'/indexes?embedded=1&focus=settings.gateway');
+  const choice=page.locator('#workspace-sparse-indexing'),note=page.locator('#workspace-sparse-note');
+  await choice.waitFor();
+  const ready=()=>page.waitForFunction(()=>!document.querySelector('#workspace-sparse-indexing').disabled);
+  const requests=()=>calls.filter(c=>c.path.endsWith('/visited-blocks')).map(c=>c.method);
+  await ready();
+  await choice.focus();await page.keyboard.press('Space');await ready();
+  assert.equal(stored,true);
+  assert.equal(await choice.isChecked(),true,'Lost confirmation must not show saved visits as off');
+  assert.deepEqual(requests(),['GET','POST','GET']);
+  for(const mode of ['rejected','mismatch']){
+   saveMode=mode;await choice.click();await ready();
+   assert.equal(await choice.isChecked(),true);
+   assert.match(await note.innerText(),/still on/i);
+  }
+  readUnavailable=true;saveMode='lost';await choice.click();await ready();
+  assert.equal(stored,false);
+  assert(await choice.evaluate(n=>n.indeterminate),'Unverified selection must be visibly unknown');
+  assert.match(await note.innerText(),/could not confirm/i);
+  readUnavailable=false;saveMode='ok';await choice.click();await ready();
+  assert(!(await choice.evaluate(n=>n.indeterminate)));
+  assert.equal(await choice.isChecked(),stored);
+  assert.equal(requests().filter(method=>method==='POST').length,5,'Never repeat a storage write automatically');
+  readUnavailable=true;await page.reload();await choice.waitFor();await ready();
+  assert(await choice.evaluate(n=>n.indeterminate));
+  assert.match(await note.innerText(),/could not confirm/i);
+  readUnavailable=false;await page.reload();await choice.waitFor();await ready();
+  assert.equal(await choice.isChecked(),stored);
+  assert(!(await choice.evaluate(n=>n.indeterminate)));
+  assert.deepEqual(requests().slice(-2),['GET','GET']);
+  assert.deepEqual(errors,[]);
+  console.log('PASS visited-block preference readback, failed confirmations and explicit retry',requests());
+  return;
+ }
  const progress=()=>calls.filter(c=>c.path==='/api/v1/index/progress'),statuses=()=>calls.filter(c=>c.path==='/api/v1/index/status');
  await page.goto(origin+'/indexes?embedded=1&focus=indexes.gateway');await page.locator('#explorer-feature-checklist').waitFor();await until(()=>progress().length>=3);const first=progress().slice(0,3),intervals=first.slice(1).map((r,i)=>r.at-first[i].at);assert(intervals.every(ms=>ms>=800&&ms<2200),'Visible active progress polls are approximately one second apart');assert.equal(statuses().length,1,'Periodic polls never request a full status audit');
  holdNext=true;await until(()=>release!==null);const heldCount=progress().length;await page.evaluate(()=>{window.refreshBatch=Promise.all(Array.from({length:5},()=>refresh({progressOnly:true})));});await page.waitForTimeout(1700);assert.equal(progress().length,heldCount,'Slow observations do not overlap or accumulate interval polls');release();release=null;await page.evaluate(()=>window.refreshBatch);assert.equal(progress().length,heldCount+1,'Concurrent requests coalesce into one latest follow-up');assert.equal(maxObservationsInFlight,1);

@@ -295,7 +295,7 @@ func Test051HeaderControlPersistsWithoutDeletingData(t *testing.T) {
 		if w.Code != 200 {
 			t.Fatal(w.Code, w.Body.String())
 		}
-		s := a.loadSettings()
+		s := mustLoadSettings(t, a)
 		if s.HeadersPaused != (action == "pause") {
 			t.Fatal("setting not persisted")
 		}

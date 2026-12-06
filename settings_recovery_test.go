@@ -61,7 +61,7 @@ func TestSettingsReplaceCompleteFile(t *testing.T) {
 	if got, err := os.ReadFile(previous); err != nil || !bytes.Equal(before, got) {
 		t.Fatal("save modified the old file in place", err)
 	}
-	if saved := a.loadSettings(); saved.StorageCapMB != 55 || !saved.NetworkDisabled || !saved.PrivacyMode {
+	if saved := mustLoadSettings(t, a); saved.StorageCapMB != 55 || !saved.NetworkDisabled || !saved.PrivacyMode {
 		t.Fatal("saved choices did not survive restart")
 	}
 }
@@ -121,7 +121,7 @@ func TestSetupCompletionFailureCanResume(t *testing.T) {
 		t.Fatalf("retry returned %d", status)
 	}
 	restarted := &app{dataDir: a.dataDir}
-	saved := restarted.loadSettings()
+	saved := mustLoadSettings(t, restarted)
 	p := restarted.readSetup()
 	if !p.Completed || p.Profile != "Profile 2" || !saved.Onboarded || !saved.NetworkDisabled || !saved.PrivacyMode {
 		t.Fatal("retry did not survive restart")
@@ -153,12 +153,12 @@ func TestSettingsOlderFormPreservesNetworkChoices(t *testing.T) {
 		}
 	}
 	post(`{"core_disabled":true,"core_mount_disabled":true,"storage_cap_mb":512,"future_setting":1}`)
-	stored := a.loadSettings()
+	stored := mustLoadSettings(t, a)
 	if !stored.NetworkDisabled || !stored.PrivacyMode || !stored.HeadersPaused || !a.settings.Onboarded || stored.StorageCapMB != 512 {
 		t.Fatalf("partial save changed choices: offline=%t privacy=%t paused=%t onboarded=%t cap=%d", stored.NetworkDisabled, stored.PrivacyMode, stored.HeadersPaused, a.settings.Onboarded, stored.StorageCapMB)
 	}
 	post(`{"privacy_mode":false,"headers_paused":false,"storage_cap_mb":0}`)
-	stored = a.loadSettings()
+	stored = mustLoadSettings(t, a)
 	if stored.PrivacyMode || stored.HeadersPaused || !stored.NetworkDisabled || stored.StorageCapMB != 0 || !stored.CoreDisabled || !stored.CoreMountDisabled {
 		t.Fatal("explicit zero values must apply without clearing other settings")
 	}
@@ -199,8 +199,62 @@ func TestSettingsRejectSupersededSnapshot(t *testing.T) {
 	}
 	w = httptest.NewRecorder()
 	a.applySettingsRequest(w, r, []byte(`{"storage_cap_mb":12}`), a.settings)
-	stored := a.loadSettings()
+	stored := mustLoadSettings(t, a)
 	if w.Code != http.StatusOK || !stored.NetworkDisabled || !stored.HeadersPaused || stored.StorageCapMB != 12 {
 		t.Fatal("fresh request failed to preserve the concurrent edit")
+	}
+}
+
+func mustLoadSettings(t *testing.T, a *app) appSettings {
+	t.Helper()
+	s, err := a.loadSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestSettingsStartupReadFailure(t *testing.T) {
+	a := &app{dataDir: t.TempDir()}
+	if mustLoadSettings(t, a).Onboarded {
+		t.Fatal("missing settings skipped onboarding")
+	}
+	if err := os.Mkdir(a.settingsPath(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.loadSettings(); err == nil {
+		t.Fatal("unreadable settings treated as a new profile")
+	}
+	if err := os.Remove(a.settingsPath()); err != nil {
+		t.Fatal(err)
+	}
+	body := []byte(`{"network_disabled":true,"share_cache":false,"privacy_mode":true,"future_setting":null,"bitcoin_peers":null}`)
+	if err := os.WriteFile(a.settingsPath(), body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if s := mustLoadSettings(t, a); !s.Onboarded || !s.NetworkDisabled || s.ShareCache || !s.PrivacyMode {
+		t.Fatal("partial legacy settings changed")
+	}
+}
+
+func TestSettingsStartupDamage(t *testing.T) {
+	for name, body := range map[string]string{
+		"empty": "", "truncated": `{"network_disabled":true,`,
+		"wrong type":  `{"network_disabled":"sensitive","privacy_mode":true}`,
+		"null choice": `{"Network_Disabled": null}`, "array": "[]", "null": "null", "trailing": "{} {}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := &app{dataDir: t.TempDir()}
+			if err := os.WriteFile(a.settingsPath(), []byte(body), 0600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := a.loadSettings()
+			if err == nil || !strings.Contains(err.Error(), "settings.json") || strings.Contains(err.Error(), "sensitive") {
+				t.Fatal("expected a safe settings recovery message")
+			}
+			if got, err := os.ReadFile(a.settingsPath()); err != nil || string(got) != body {
+				t.Fatal("damaged settings changed")
+			}
+		})
 	}
 }

@@ -23,7 +23,7 @@ func TestUpgradeLocksServingAndPreservesPrivateChoices(t *testing.T) {
 			if err := os.WriteFile(private, []byte("private data must stay private"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			s := a.loadSettings()
+			s := mustLoadSettings(t, a)
 			if s.ServeData || s.ShareCache || !s.PrivacyMode {
 				t.Fatalf("upgrade enabled serving or changed private choices %+v", s)
 			}

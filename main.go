@@ -280,7 +280,8 @@ func main() {
 	if len(hashes) > 0 {
 		a.status.HashSnapshotTipHash = snapshot.TipHash
 	}
-	a.settings = a.loadSettings()
+	a.settings, err = a.loadSettings()
+	fatalIf(err)
 	a.initCoreBlockStore()
 	a.cacheIndex = newCacheIndex()
 	a.loadCacheIndex()

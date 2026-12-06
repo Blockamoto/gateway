@@ -127,13 +127,13 @@ func Test073RelatedInscriptionLocatorsAvailableAndOptional(t *testing.T) {
 
 func Test072InscriptionDefaultsPreserveExplicitChoice(t *testing.T) {
 	a := &app{dataDir: t.TempDir()}
-	if !a.loadSettings().OrdEnabled {
+	if !mustLoadSettings(t, a).OrdEnabled {
 		t.Fatal("fresh inscription profile did not enable viewing")
 	}
 	if err := os.WriteFile(a.settingsPath(), []byte(`{"ord_enabled":false}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if a.loadSettings().OrdEnabled {
+	if mustLoadSettings(t, a).OrdEnabled {
 		t.Fatal("upgrade overrode an explicit disabled choice")
 	}
 }

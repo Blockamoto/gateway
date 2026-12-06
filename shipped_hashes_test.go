@@ -72,7 +72,7 @@ func TestShippedHashProfileCanOptIntoHeaderVerification(t *testing.T) {
 	}
 	a.shippedHashes = append(zero[:], one[:]...)
 	a.primeHeaderStatus()
-	if !a.loadSettings().HeadersPaused {
+	if !mustLoadSettings(t, a).HeadersPaused {
 		t.Fatal("fresh hash profile automatically syncs full headers")
 	}
 	st := a.getStatus()
@@ -110,7 +110,7 @@ func TestShippedHashProfileCanOptIntoHeaderVerification(t *testing.T) {
 func TestDamagedShippedHashesKeepVerificationOptional(t *testing.T) {
 	dir := t.TempDir()
 	a := &app{dataDir: dir, headersPath: filepath.Join(dir, "headers.bin"), status: appStatus{HashSnapshotError: "snapshot digest mismatch"}}
-	if !a.loadSettings().HeadersPaused {
+	if !mustLoadSettings(t, a).HeadersPaused {
 		t.Fatal("damaged hash delivery automatically enabled historical sync")
 	}
 	a.primeHeaderStatus()

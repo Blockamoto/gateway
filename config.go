@@ -105,14 +105,29 @@ func defaultSettings() appSettings {
 
 func (a *app) settingsPath() string { return filepath.Join(a.dataDir, "settings.json") }
 
-func (a *app) loadSettings() appSettings {
+func (a *app) loadSettings() (appSettings, error) {
 	s := defaultSettings()
 	b, err := os.ReadFile(a.settingsPath())
 	hadSettings := err == nil
 	var savedFields map[string]json.RawMessage
+	if err != nil && !os.IsNotExist(err) {
+		return appSettings{}, err
+	}
 	if hadSettings {
-		_ = json.Unmarshal(b, &s)
-		_ = json.Unmarshal(b, &savedFields)
+		// A damaged profile must never start with network or sharing defaults.
+		invalid := errors.New("invalid settings.json. Repair the file or restore a known good copy before starting Gateway")
+		if json.Unmarshal(b, &savedFields) != nil || savedFields == nil || json.Unmarshal(b, &s) != nil {
+			return appSettings{}, invalid
+		}
+		// encoding/json silently ignores null when decoding a boolean.
+		for key, value := range savedFields {
+			switch strings.ToLower(key) {
+			case "network_disabled", "privacy_mode", "share_cache", "serve_data", "serve_gateway_data", "lan_discovery":
+				if string(value) == "null" {
+					return appSettings{}, invalid
+				}
+			}
+		}
 	}
 	if _, explicit := savedFields["headers_paused"]; !explicit && a.hasHashPackage() {
 		if _, err := os.Stat(a.headersPath); os.IsNotExist(err) {
@@ -145,7 +160,7 @@ func (a *app) loadSettings() appSettings {
 	// Local Satline is part of an available release, including upgrades with an
 	// old explicit false. Peer receiving and publication sharing stay separate.
 	s.SatlineEnabled = releaseFeatureAvailable("satline")
-	return s
+	return s, nil
 }
 
 func (a *app) saveSettings(s appSettings) error {

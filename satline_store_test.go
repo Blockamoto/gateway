@@ -99,7 +99,7 @@ func TestSatlineCompatibilitySettingsFollowReleaseAvailability(t *testing.T) {
 	if err := os.WriteFile(a.settingsPath(), []byte(`{"satline_enabled":false,"satline_use_peers":false,"satline_serve_published":false}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	s := a.loadSettings()
+	s := mustLoadSettings(t, a)
 	if s.SatlineEnabled != want || s.SatlineUsePeers || s.SatlineServePublished {
 		t.Fatalf("legacy false was not normalized independently of peer flags: %+v", s)
 	}

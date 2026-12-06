@@ -295,7 +295,7 @@ function closeSavedResults(){
   $('workspace-alchemy-panel').querySelector('.alchemy-lab').hidden=false;
 }
 document.addEventListener('gateway:inspect-recipe-output',event=>{
-  const {id,height}=event.detail||{};
+  const {id,height,revision}=event.detail||{};
   explorer.setTab('alchemy');
   const root=$('workspace-alchemy-panel');
   if(!savedBrowser){
@@ -309,7 +309,7 @@ document.addEventListener('gateway:inspect-recipe-output',event=>{
   root.querySelector('.alchemy-lab').hidden=true;
   $('al-inspection').hidden=false;
   root.scrollTop=0;
-  savedBrowser.activate(id,height);
+  savedBrowser.activate(id,height,revision);
   timeline.refreshRecipes();
 });
 document.addEventListener('gateway:recipe-registry',()=>savedBrowser?.refreshRecipes());

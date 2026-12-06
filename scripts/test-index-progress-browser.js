@@ -17,7 +17,8 @@ function rgb(text){const match=/rgba?\(([^)]+)\)/.exec(text);assert(match,'Compu
 function contrast(a,b){const luminance=rgb=>{const values=rgb.slice(0,3).map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;});return .2126*values[0]+.7152*values[1]+.0722*values[2];};const x=luminance(a),y=luminance(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);}
 async function main(){
  const browser=await pw.chromium.launch({headless:true,executablePath}),context=await browser.newContext({viewport:{width:1440,height:1000},reducedMotion:'reduce'}),page=await context.newPage(),calls=[],errors=[],blocked=[],checks=[],screens=[];
- let snapshot=base(),failStatus=false,savedRecipes=[];
+ let snapshot=base(),failStatus=false,savedRecipes=[],registryRevision=C;
+ const savedReads=[];
  page.setDefaultTimeout(12000);page.on('pageerror',e=>errors.push(e.message));
  await context.route('**/*',async route=>{
   const req=route.request(),url=new URL(req.url()),reply=(value,type='application/json',status=200)=>route.fulfill({status,contentType:type,body:type==='application/json'?JSON.stringify(value):value});
@@ -36,7 +37,12 @@ async function main(){
   if(['/api/v1/index/status','/api/v1/index/progress'].includes(url.pathname))return failStatus?reply({error:'Status fixture unavailable'},'application/json',503):reply(snapshot);
   if(url.pathname==='/api/v1/index/layout')return reply({schema:1,order:{},revision:0});
   if(url.pathname==='/api/v1/index/layout/hierarchy')return reply({revision:0,nodes:[]});
-  if(url.pathname==='/api/v1/index/recipe-tracks'&&process.argv.includes('--base-only'))return reply({recipes:['first','second','third'].map(id=>({id,revision:C,title:id,runnable:true}))});
+  if(url.pathname==='/api/v1/index/recipe-tracks'&&process.argv.includes('--base-only'))return reply({recipes:['first','second','third'].map(id=>({id,revision:registryRevision,title:id,runnable:true}))});
+  if(url.pathname==='/api/v1/index/browser'){
+   const request=Object.fromEntries(url.searchParams);
+   savedReads.push([request.index,request.revision,request.height]);
+   return reply({index:request.index,revision:request.revision,height:Number(request.height),state:'covered',block_hash:H,unit:B,rows:[{fields:{fixture:'saved result'}}]});
+  }
   if(url.pathname==='/api/v1/index/recipes')return reply(savedRecipes);
   if(url.pathname==='/api/v1/index/recipes/catalogue')return reply({version:1,sources:[],functions:[],steps:[]});
   if(url.pathname==='/api/v1/index/run')return reply(snapshot.run);
@@ -129,6 +135,16 @@ async function main(){
    live.consumers[0].state='failed';
    await update(active);
    assert.equal(await ruler.getAttribute('aria-description'),null);
+   // Open a new Table receipt while the workspace still knows the preceding revision.
+   const catalogueReads=()=>calls.filter(c=>c.path==='/api/v1/index/recipe-tracks').length;
+   const priorReads=catalogueReads();
+   registryRevision=B;
+   await frame.locator('#index-timeline').evaluate((_,revision)=>{
+    document.dispatchEvent(new CustomEvent('gateway:inspect-recipe-output',{detail:{id:'first',height:17,revision}}));
+   },B);
+   await frame.locator('#saved-results tbody').getByText('saved result',{exact:true}).waitFor();
+   assert.deepEqual(savedReads,[['first',B,'17']]);
+   assert.equal(catalogueReads()-priorReads,1);
    assert.deepEqual(calls.filter(c=>c.method!=='GET'),[]);
    assert.deepEqual(blocked,[]);assert.deepEqual(errors,[]);
    console.log('PASS partial run outcomes, hash mismatch and active recipe positions');

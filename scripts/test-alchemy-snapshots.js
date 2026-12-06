@@ -110,6 +110,18 @@ async function main(){
    await body.getByText('spent',{exact:true}).waitFor();
    await p.evaluate(other=>{registry.push(other);saved.refreshRecipes()},other);
    assert.equal(await producer.inputValue(),'test','A delayed update must respect manual selection');
+   const priorRevision=await p.evaluate(()=>{
+    const before=reads.length;
+    registry[0]={...registry[0],revision:'older'};
+    saved.activate('test',41,'r1');
+    return reads.length-before;
+   });
+   assert.equal(priorRevision,0,'Read fields for an old revision while waiting for the saved one');
+   assert.equal(await producer.inputValue(),'');
+   assert.match(await p.getByRole('status').innerText(),/revision/i);
+   await p.evaluate(()=>{registry[0]={...registry[0],revision:'r1'};saved.refreshRecipes()});
+   await body.getByText('spent',{exact:true}).waitFor();
+   assert.equal(await height.inputValue(),'41');
    // One height, block hash and recipe revision can be read again after repair.
    // A nested result or the next page must still belong to the displayed unit.
    await p.evaluate(()=>{window.pageFixture=true;saved.activate('test',41)});

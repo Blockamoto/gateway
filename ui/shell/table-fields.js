@@ -407,7 +407,7 @@ window.GatewayTableFields=(()=>{
         actions.append(saveRecipe,saveResult,toAlchemy);
         const help=make('p','Save recipe keeps the instructions. Save fields for this block also runs the recipe here and stores its results.','index-browser-status');
         panel.append(help,actions,status);draft.host.append(panel);
-        const viewSaved=draft.receipt&&button('View saved fields',()=>onSaved(draft.entry.id,draft.height,true));
+        const viewSaved=draft.receipt&&button('View saved fields',()=>onSaved(draft.entry.id,draft.height,true,draft.receipt.revision));
         if(viewSaved)actions.append(viewSaved);
         function edited(){
           // Preserve the saved revision for the next conditional write without

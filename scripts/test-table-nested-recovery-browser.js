@@ -13,7 +13,7 @@ async function main(){
     page.on('pageerror',e=>errors.push(e.message));
     await page.route('http://127.0.0.1/',route=>route.fulfill({contentType:'text/html',body:'<main></main>'}));
     await page.goto('http://127.0.0.1/');
-    for(const file of ['bitcoin-sheet.js','table-fields.js'])await page.addScriptTag({path:path.join(__dirname,'../ui/shell',file)});
+    for(const file of ['bitcoin-sheet.js','table-fields.js','index-browser.js'])await page.addScriptTag({path:path.join(__dirname,'../ui/shell',file)});
     const block={height:0,block_hash:'000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f'};
     await page.evaluate(block=>{
       const ready={...block,state:'ready',storage:'temporary',header:{offset:0,length:80},transaction_count:31};
@@ -66,7 +66,18 @@ async function main(){
         if(window.evicted)return Response.json({...block,state:'missing_body'});
         return Response.json({...ready,rows:[view==='inputs'?{input_index:0}:{output_index:0}],total:1});
       };
-      GatewayTableFields.mount({document,root:document.querySelector('main'),onSaved:()=>{},sparsePolicy:()=>false}).activate();
+      window.registryReads=0;window.opened=[];
+      const refreshRegistry=async()=>{
+        registryReads++;
+        if(window.delayRegistry)await new Promise(resolve=>{window.finishRegistry=resolve});
+      };
+      // The workspace owns the refresh when it opens the results inspector.
+      document.addEventListener('gateway:inspect-recipe-output',event=>{
+        opened.push(event.detail);
+        refreshRegistry();
+      });
+      window.table=GatewayIndexBrowser.mount({document,root:document.querySelector('main'),refreshRegistry,sparsePolicy:()=>false});
+      table.activate();
     },block);
     const button=name=>page.getByRole('button',{name,exact:true});
     await button('Sort Blocks by Height').click();
@@ -148,6 +159,18 @@ async function main(){
     const draft=page.locator('.table-field-draft').first(),scope=draft.getByLabel('Apply to');
     const save=button('Save fields for this block'),receipt=button('View saved fields');
     await save.click();await receipt.waitFor();
+    assert.equal(await page.evaluate(()=>registryReads),1,'Registration should refresh the catalogue');
+    await page.evaluate(()=>{window.delayRegistry=true});
+    await receipt.focus();await page.keyboard.press('Enter');
+    await page.waitForFunction(()=>!!window.finishRegistry);
+    const handoff=await page.evaluate(async()=>{
+      const immediate=opened.length;
+      table.suspend();table.activate();
+      window.delayRegistry=false;finishRegistry();
+      await new Promise(resolve=>requestAnimationFrame(resolve));
+      return {immediate,reads:registryReads,opened};
+    });
+    assert.deepEqual(handoff,{immediate:1,reads:2,opened:[{id:await page.evaluate(()=>writes[0].id),height:0,revision:'a'.repeat(64)}]});
     await scope.focus();await page.keyboard.press('Home');
     assert.equal(await scope.inputValue(),'all');
     assert.equal(await receipt.count(),0,'Changed scope retained the old result link');

@@ -4,9 +4,10 @@ window.GatewayIndexBrowser=(()=>{
   const stateText={covered:'Checked',checked_empty:'Checked · no matching rows',not_run:'Not checked',corrupt:'Saved data needs attention'};
   function mount({document:doc,root,sparsePolicy,getHeight,refreshRegistry}){
     let active=false;
-    const inspector=window.GatewayTableFields.mount({document:doc,root,getHeight,sparsePolicy,onSaved:async(id,h,show)=>{
-      await refreshRegistry?.();
-      if(show&&active)doc.dispatchEvent(new CustomEvent('gateway:inspect-recipe-output',{detail:{id,height:h}}));
+    const inspector=window.GatewayTableFields.mount({document:doc,root,getHeight,sparsePolicy,onSaved:(id,height,show,revision)=>{
+      if(!show)return refreshRegistry?.();
+      // The results inspector owns the catalogue refresh when it opens.
+      if(active)doc.dispatchEvent(new CustomEvent('gateway:inspect-recipe-output',{detail:{id,height,revision}}));
     }});
     return {
       activate(h){active=true;inspector.activate(h);},
@@ -32,7 +33,7 @@ window.GatewayIndexBrowser=(()=>{
     const head=el('thead'),columns=el('tr'),body=el('tbody');
     for(const name of ['Position or field','Saved value','Type']){const cell=el('th',name);cell.scope='col';columns.append(cell);}
     head.append(columns);table.append(head,body);wrap.append(table);root.replaceChildren(form,status,wrap);
-    let active=false,serial=0,block=null,selectedID='',pendingID='',revision='',autoHeight=true;
+    let active=false,serial=0,block=null,selectedID='',pendingID='',requestedRevision='',revision='',autoHeight=true;
     const controllers=new Set(),items=new Map();
     const recipes=()=>getRecipes?.()||[];
     const selected=()=>recipes().find(item=>item.id===producer.value);
@@ -41,9 +42,11 @@ window.GatewayIndexBrowser=(()=>{
       const previous=preferred||pendingID||producer.value,all=recipes(),options=all.map(item=>{const o=el('option',item.name||item.title||item.id);o.value=item.id;return o;});
       // A requested recipe can arrive after the inspector opens. Never
       // substitute the first recipe while waiting for the registry.
-      pendingID=previous&&!all.some(item=>item.id===previous)?previous:'';
+      const requested=all.find(item=>item.id===previous);
+      const mismatch=requestedRevision&&requested&&requested.revision!==requestedRevision;
+      pendingID=previous&&(!requested||mismatch)?previous:'';
       if(pendingID||!all.length){
-        const o=el('option',pendingID?'Recipe unavailable':'No saved recipes');
+        const o=el('option',mismatch?'Revision unavailable':pendingID?'Recipe unavailable':'No saved recipes');
         o.value='';o.disabled=true;options.unshift(o);
       }
       producer.replaceChildren(...options);
@@ -61,7 +64,7 @@ window.GatewayIndexBrowser=(()=>{
       if(active&&!block){
         if(entry)openBlock();
         else{
-          status.textContent=registryError||(pendingID?'The requested recipe is unavailable. Wait for the list to refresh or choose another recipe.':'Save a recipe and run it on a timeline track to see its saved fields here.');
+          status.textContent=registryError||(mismatch?'The saved revision is unavailable. Wait for the list to refresh or choose a recipe.':pendingID?'The requested recipe is unavailable. Wait for the list to refresh or choose another recipe.':'Save a recipe and run it on a timeline track to see its saved fields here.');
           render();
         }
       }
@@ -305,11 +308,12 @@ window.GatewayIndexBrowser=(()=>{
       reset();status.textContent='Reading saved index fields…';block=treeNode('block','block','Block '+h,{height:h});block.expanded=true;load(block);
     }
     form.onsubmit=event=>{event.preventDefault();autoHeight=false;openBlock();};
-    producer.onchange=()=>refreshRecipes(producer.value);
+    producer.onchange=()=>{requestedRevision='';refreshRecipes(producer.value);};
     height.oninput=()=>{autoHeight=false;};
     render();
     return {
-      activate(id,h){
+      activate(id,h,expectedRevision=''){
+        requestedRevision=expectedRevision;
         active=true;
         if(count(h)){height.value=String(h);autoHeight=false;}
         else if(id)autoHeight=true;

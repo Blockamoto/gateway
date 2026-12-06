@@ -45,7 +45,8 @@
     fields('Blocks','Block headers','Keep the six fields in each header.','decoded_header');
     fields('Blocks','Raw blocks','Keep every byte, including scripts and witness data.','raw_block');
     fields('Blocks','Block height and hash','Link each chain position to its block hash.','height','block_hash');
-    fields('Blocks','Fields','Expand the header and every transaction.','stored_block');
+    fields('Blocks','Fields','Collect the header, transaction count and transactions in three separate vials.',
+      'decoded_header','transaction_count','decoded_tx');
     fields('Transactions','Transaction locator','Find transaction IDs and their positions in a block.','txid');
     fields('Transactions','Output spender links','Read the previous transaction and output number at each input.','prev_txid','prev_vout');
     fields('Transactions','Output values','Keep amounts in satoshis at their output positions.','value_sats');
@@ -65,14 +66,6 @@
     if(full)all.push({group:'Inscriptions & Bitmap',title:'Inscription positions',description:'Keep the script byte offset of each match without its content.',
       recipe:full.recipe.replace(/collect inscriptions$/,'field script_offset\ncollect inscription_positions')});
     for(const draft of global.GatewayAlchemyProtocols?.messages()||[])all.push({group:'Inscriptions & Bitmap',...draft});
-    // Preserve the independently editable readers, and expose one shared
-    // transition for users who want both events and account changes.
-    const messages=all.find(t=>t.title==='BRC-20 messages');
-    if(messages)add('Protocols','BRC-20 index',
-      'Experimental classic four-byte tickers. Keep candidate messages, tracked activity and balance changes in separate vials. Requires spend history from Genesis.',[
-      'state from 0',...messages.recipe.split('\n').slice(1),
-      'ingredient decoded_tx','track brc20_events','collect brc20_events',
-      'ingredient decoded_tx','track brc20_balances','collect brc20_balances']);
     const numbered='number_positions '+encode(numbering);
     for(const [key,{step,title,description}] of Object.entries(operations)){
       // Saved readers keep their schema. New drafts expose the body match.
@@ -98,6 +91,30 @@
       ['ingredient height','allocate 2,3 first first last','collect distribution']);
     add('Sats','Custom coloured coins','Try blocks 0 to 1 to see the seed. On later spends reserve fees from the beginning, then distribute remaining units in reverse. This is a custom rule.',
       ['state from 0','ingredient decoded_tx',seed+'1000 amber','propagate last first first','collect custom_colours']);
+    // Compose the index from the same editable paths as each smaller draft.
+    // A shared state origin belongs at the top. Height gates stay on their branch.
+    function family(title,description,...names){
+      const variants=names.map(name=>all.find(t=>t.title===name));
+      if(variants.some(item=>!item))return; // Protocol readers can be absent in an embedded editor.
+      const steps=[],origins=new Set();
+      for(const item of variants){
+        const [, ...path]=item.recipe.split('\n');
+        if(path[0].startsWith('state from '))origins.add(path.shift());
+        steps.push(...path);
+      }
+      if(origins.size>1)throw Error('Incompatible history requirements for '+title);
+      for(const item of variants)item.parentTitle=title;
+      add('Protocols',title,description,[...origins,...steps]);
+    }
+    family('BRC-20 index',
+      'Experimental classic four-byte tickers. Keep candidate messages, tracked activity and balance changes in separate vials. Requires spend history from Genesis.',
+      'BRC-20 messages','BRC-20 activity','BRC-20 balance changes');
+    family('BRC-420 index',
+      'Collect deployments and recursive references separately. Mint candidates still require ownership, license and royalty checks.',
+      'BRC-420 deployments','BRC-420 mint candidates');
+    family('BRC 2.0 index',
+      'Collect programmable messages and withdrawal requests separately. Execution and balances are unchecked.',
+      'BRC 2.0 messages','BRC 2.0 withdrawals');
     return all;
   }
   const reasons={
@@ -167,6 +184,16 @@
       el.value=c[key]??'';return el;
     }
     make(box,'small','Follow marked positions through Bitcoin spends from Genesis. Matches come from an empty push, OP_IF, your marker, tag pairs and a body ending at OP_ENDIF.');
+    const labels=make(row('Field names'),'select');
+    labels.id='al-position-names';
+    labels.setAttribute('aria-label','Field names');
+    const count=Object.keys(c.names).length;
+    const current=count===0?'inscription':count===Object.keys(neutral).length?'position':'custom';
+    for(const [key,title] of [['position','Position ID and number'],['inscription','Inscription ID and inscription number'],['custom','Keep saved field names']]){
+      if(key==='custom'&&current!=='custom')continue;
+      const option=make(labels,'option',title);option.value=key;option.selected=key===current;
+    }
+    labels.onchange=()=>{box.dataset.names=JSON.stringify(labels.value===current?c.names:labels.value==='position'?neutral:{})};
     const source=row('Match witness data');
     const marker=field(source,'marker','Marker in hex');
     marker.placeholder='Hex bytes';

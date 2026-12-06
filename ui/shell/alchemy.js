@@ -797,7 +797,11 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     ['block_hash','txid','wtxid'].includes(f.id)?'hash':
     ['block_size','block_weight','tx_weight','stripped_size','tx_length'].includes(f.id)?'measure':
     f.id==='tx_stripped_bytes'?'encode':'calculate';
-  const fieldLabel=f=>({stripped_size:'Size without witness',tx_length:'Full size',coinbase:'Is coinbase?',has_witness:'Has witness?'})[f.id]||f.label;
+  const blockParts=['decoded_header','transaction_count','decoded_tx'];
+  const blockRecord=p=>p.length===1&&p[0]==='stored_block';
+  const isPart=p=>p.length===1&&blockParts.includes(p[0]);
+  const headerContext=k=>['height','halving_era','difficulty_period','subsidy_sats','block_hash'].includes(k);
+  const fieldLabel=f=>({stored_block:'Combined block record',stripped_size:'Size without witness',tx_length:'Full size',coinbase:'Is coinbase?',has_witness:'Has witness?'})[f.id]||f.label;
   function offerings(p){
     const root=!p.length,x=root?info(['raw_block']):info(p);
     const source=root||p.length===1&&p[0]==='stored_block'?'Block':p.length===1&&owner.get(p[0]);
@@ -805,7 +809,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     const add=(category,item)=>(byCategory[category]??=[]).push(item);
     if(source){
       for(const f of fields()){
-        if(derived(f)&&(f.group===source||source==='Header'&&f.id==='block_hash'||source==='Derived'&&f.group==='Block'))
+        if(derived(f)&&(f.group===source||source==='Header'&&headerContext(f.id)||source==='Raw'&&f.group==='Block'||source==='Derived'&&f.group==='Block'))
           add(fieldCategory(f),{field:f});
       }
     }else if(instructionPath(p)){
@@ -909,6 +913,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
   // Existing recipes can still load with their original branches untouched.
   function canNarrow(next){
     const conflict=p=>{
+      if(blockRecord(p)&&isPart(next))return false;
       const src=nativeInput(p)||sourcePath(p);
       return !equal(src,next)&&leadsTo(src,next);
     };
@@ -940,9 +945,10 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
   const nativeInput=p=>{
     const f=field(p[0]);
     if(!f||!derived(f))return null;
-    return [whole[groupFor(f)]||whole.Decoded];
+    if(f.group==='Block')return [headerContext(f.id)?whole.Header:whole.Raw];
+    return [whole[groupFor(f)]||whole.Raw];
   };
-  const dependsOn=(p,source)=>prefix(source,p)||!!(nativeInput(p)&&equal(nativeInput(p),source));
+  const dependsOn=(p,source)=>prefix(source,p)||blockRecord(p)&&isPart(source)||!!(nativeInput(p)&&equal(nativeInput(p),source));
   const blocked=p=>[...paused.values()].some(source=>dependsOn(p,source));
   const pauseLabel=p=>fieldLabel(field(p[0]))+(p.length>1?' · '+describe(p.at(-1)):'');
   // Re-selecting a station must not rebuild the bench, close the active
@@ -973,6 +979,10 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     for(const p of paths){
       const f=field(p[0]);
       if(!f)continue;
+      if(blockRecord(p)){
+        for(const key of blockParts)sources.set(JSON.stringify([key]),[key]);
+        continue;
+      }
       const input=nativeInput(p);
       if(input)sources.set(JSON.stringify(input),input);
       const n=sourcePath(p).length;
@@ -1018,8 +1028,56 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     reviewStage(reviewIndex);review.scrollTop=scroll;
   }
   let preferredVial='';
-  function processSources(model,version,add,button){
-    showRequirements(model,version,add,button);
+  // Reuse the actual library paths. A reader always needs its complete
+  // source, and choosing one must never replace a draft or silently save it.
+  let libraryPaths;
+  function addPresetSteps(model,add,button){
+    if(!libraryPaths){
+      const distinct=new Map();
+      for(const t of templates){
+        const {origin,bottles:outputs}=parse(t.recipe);
+        for(const b of outputs){
+          const p=visualPath(b);
+          if(p.length<2||!['decoded_tx','decoded_witness_script'].includes(p[0]))continue;
+          const key=JSON.stringify([origin,p]);
+          if(!distinct.has(key)||outputs.length===1)distinct.set(key,{p,origin,name:b.name,title:outputs.length===1?t.title:t.title+' / '+friendly(b.name)});
+        }
+      }
+      libraryPaths=[...distinct.values()];
+    }
+    const activeSource=k=>model.sources.some(s=>equal(s,[k])&&!blocked(s));
+    // Tracking spends needs complete transactions in addition to the witness
+    // script. Make that extra read explicit and retain both independent paths.
+    const extra=p=>p[0]==='decoded_tx'&&!activeSource('decoded_tx');
+    const choices=libraryPaths.filter(({p})=>activeSource(p[0])||
+      extra(p)&&activeSource('decoded_witness_script')&&!blocked(['decoded_tx'])&&p[1].startsWith('track '));
+    if(!choices.length)return;
+    const box=add(review,'details','','al-vial-source al-library-steps');
+    add(box,'summary','Use preset steps');
+    add(box,'p','Add a branch to a selected input. Choose what to keep in Collect.');
+    const select=add(box,'select','','');
+    select.setAttribute('aria-label','Preset steps');
+    for(const [i,{title,p}] of choices.entries())add(select,'option',title+' / '+fieldLabel(field(p[0]))).value=String(i);
+    const hint=add(box,'p','','al-vial-status');
+    const use=button(box,'Add branch',()=>{
+      const {p,origin,title,name}=choices[select.selectedIndex];
+      if(needsState(collection(p,''))){
+        if(hasStatefulPath()&&Number(id('origin').value)!==origin){
+          message('This branch requires a track starting at block '+origin+'. Use a separate recipe or change the track start.',true);return;
+        }
+        if(!hasStatefulPath())id('origin').value=id('from').value=id('to').value=origin;
+      }
+      pending.clear();picked=-1;path=p.slice();group=groupFor(field(p[0]));
+      keepTip(path);tipNames.set(JSON.stringify(path),name);panel='rest';clearTest();render();message(title+' added to Process. Choose a result in Collect.');
+    },'primary');
+    select.onchange=()=>{
+      const {p,origin}=choices[select.selectedIndex];
+      use.textContent=extra(p)?'Add Transactions and branch':'Add branch';
+      use.disabled=model.steps.some(s=>equal(s,p));
+      hint.textContent=use.disabled?'Already on the bench.':(extra(p)?'Also read complete transactions for spend history. ':'')+p.slice(1).map(s=>describe(s)).join(' / ')+
+        (needsState(collection(p,''))?' / History from block '+origin:'');
+    };
+    select.onchange();
   }
   // Each source is tied to one revision and one named bottle. The list is
   // discovery only. The runner verifies actual receipts and block hashes.
@@ -1053,7 +1111,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     const end=next?Math.min(to,next.start_height-1):to;
     return 'Insufficient history · missing '+(cursor===end?'block '+cursor:'blocks '+cursor+'–'+end)+'. Index the source recipe first.';
   }
-  function showRequirements(model,version,add,button){
+  function showRequirements(model,version,add,button,loadEntries){
     const active=model.sources.find(p=>savedInput(p[0]));
     const ref=active&&field(active[0]);
     const paths=[...tips,...bottles.map(visualPath)].filter(p=>!blocked(p));
@@ -1081,7 +1139,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     box.open=!!preferredVial;
     add(box,'summary',ref?'Change saved vial':'Use a saved vial');
     const status=add(box,'p','Finding collections…');
-    Promise.resolve().then(list).then(entries=>{
+    loadEntries().then(entries=>{
       if(version!==reviewVersion)return;
       const upstream=ref&&entries.find(e=>e.id===ref.track&&e.revision===ref.revision);
       if(report)report.textContent=(upstream?.title||'Pinned revision')+' · '+(valid?receiptStatus(upstream,start,to):'Check the range.');
@@ -1202,7 +1260,10 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
         });
       }
     }else if(index===1){
-      processSources(model,version,add,button);
+      let entries;
+      const loadEntries=()=>entries??=Promise.resolve().then(list);
+      showRequirements(model,version,add,button,loadEntries);
+      addPresetSteps(model,add,button);
       if(!model.sources.length&&!model.steps.length){
         add(review,'p','Choose an input in Extract before adding a calculation.');
         button(review,'Choose Bitcoin fields',()=>chooseStage(0),'primary');return;
@@ -1223,7 +1284,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       if(!candidates.length)return;
       add(review,'h3','Run from saved fields');
       const status=add(review,'p','Looking for matching collections…');
-      list().then(entries=>{
+      loadEntries().then(entries=>{
         if(version!==reviewVersion)return;
         const choices=[];
         for(const entry of entries){
@@ -1253,6 +1314,27 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
         },'primary');
       }).catch(()=>{if(version===reviewVersion)status.textContent='Saved collections unavailable.'});
     }else{
+      if(blockParts.every(k=>model.sources.some(p=>equal(p,[k])&&!blocked(p)))&&
+         (direct('stored_block')>=0||blockParts.every(k=>direct(k)>=0)||blockParts.every(k=>direct(k)<0))){
+        const packed=direct('stored_block')>=0;
+        const box=add(review,'div','','al-vial-source');
+        add(box,'p',packed?'One block record contains the header, transaction count and transactions.':'Keep the header, transaction count and transactions together in one record per block.');
+        button(box,packed?'Split into three vials':'Collect as one block record',()=>{
+          const remove=packed?['stored_block']:blockParts;
+          const keys=packed?blockParts:['stored_block'];
+          const prior=bottles.filter(b=>remove.some(k=>equal(visualPath(b),[k])));
+          const next=bottles.filter(b=>!prior.includes(b));
+          if(next.length+keys.length>16){message('Choose up to 16 collection bottles per recipe.',true);return}
+          if(prior.length&&!global.confirm('Replace '+prior.map(b=>b.name).join(', ')+' in this draft? Saved results stay unchanged.'))return;
+          for(const key of keys){
+            let name=key,i=2;
+            while(next.some(b=>b.name===name))name=key+'_'+i++;
+            next.push(collection([key],name));
+          }
+          bottles=next;tips=tips.filter(p=>!isPart(p)&&!blockRecord(p));
+          path=[];picked=-1;panel='rest';change();render();
+        },'primary');
+      }
       if(bottles.length)add(review,'h3','Collected · '+bottles.length);
       if(bottles.length&&exact()&&saved?.id&&saved.revision){
         button(review,'Process saved results',()=>{preferredVial=saved.id;chooseStage(1)},'al-use-vial');
@@ -1451,7 +1533,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
         lookup.set(JSON.stringify(p),n);
       }
       bottles.forEach((b,i)=>{
-        const n=lookup.get(JSON.stringify(visualPath(b)));
+        const n=blockRecord(visualPath(b))?root:lookup.get(JSON.stringify(visualPath(b)));
         if(n)(n.outputs??=[]).push(i);
       });
     }
@@ -1667,6 +1749,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       return children;
     }
     function attach(p,i){
+      if(reviewIndex===1&&blockRecord(p)){for(const key of blockParts)attach([key]);return}
       if(reviewIndex===0){
         p=nativeInput(p)||sourcePath(p);i=undefined;
       }
@@ -2879,9 +2962,11 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       const index=cmd==='unkeep'?direct(path[0]):cmd==='remove'?picked:Number(arg);
       const output=bottles[index];
       if(!output)return;
-      keepTip(visualPath(output));bottles.splice(index,1);
+      if(blockRecord(visualPath(output)))blockParts.forEach(key=>keepTip([key]));
+      else keepTip(visualPath(output));
+      bottles.splice(index,1);
       pending.clear();picked=-1;
-      if(cmd==='discard-output'){keepTip(path);path=[];group='Block';panel='rest'}
+      if(cmd==='discard-output'){if(!blockRecord(path))keepTip(path);path=[];group='Block';panel='rest'}
       else panel='continue';
       change();render();
       message('Removed '+output.name+' from the draft. Its source and other branches remain.');return
@@ -3299,11 +3384,16 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     const savedTab=tab==='Saved';
     const tabs=['Saved','Presets'].map(n=>btn('shelf:'+n,n,'','aria-pressed="'+(tab===n)+'"')).join('');
     const card=(key,item)=>'<button type="button" class="al-choice" data-al-action="'+esc(key)+'"><span>'+esc(item.title)+'</span><small>'+esc(item.description||'Open the saved recipe')+'</small></button>';
-    const groups=[...new Set(templates.map(t=>t.group))];
+    const groups=[...new Set(templates.filter(t=>!t.parentTitle).map(t=>t.group))];
+    const family=(item,i)=>{
+      const variants=templates.map((t,j)=>t.parentTitle===item.title?card('preset:'+j,t):'').join('');
+      const main=card('preset:'+i,item);
+      return variants?'<div class="al-preset-family">'+main+'<details><summary>Choose individual outputs</summary>'+variants+'</details></div>':main;
+    };
     controls.innerHTML='<div class="al-tools"><h2>Recipe library</h2><div class="al-row">'+tabs+btn('continue','Close')+'</div></div>'+
       (savedTab?(library.length?'<div class="al-grid">'+library.map((item,i)=>card('load:'+i,item)).join('')+'</div>':'<p class="al-note">No saved recipes yet. Choose a preset to start a draft.</p>'):
         '<p class="al-note">Open a preset to change its fields and processes. Save your own copy when ready.</p>'+
-        groups.map(g=>'<h3>'+esc(g)+'</h3><div class="al-grid">'+templates.map((item,i)=>item.group===g?card('preset:'+i,item):'').join('')+'</div>').join(''));
+        groups.map(g=>'<h3>'+esc(g)+'</h3><div class="al-grid">'+templates.map((item,i)=>item.group===g&&!item.parentTitle?family(item,i):'').join('')+'</div>').join(''));
     controls.scrollTop=0;
   }
   function showSaved(){

@@ -109,6 +109,7 @@ async function main(){
       for(const [i,p] of templates.entries()){
         await click('library');
         assert.equal(await act('preset:'+i).locator('span').textContent(),p.title);
+        if(p.parentTitle)await act('preset:'+i).locator('..').locator('summary').click();
         await click('preset:'+i);
         assert.equal(await page.locator('#al-title').inputValue(),p.title);
         assert.equal(await code(),p.recipe,p.title);

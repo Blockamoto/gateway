@@ -158,3 +158,9 @@
 .alchemy-lab .al-review .al-vial-source .primary {margin-bottom:6px}
 .alchemy-lab .al-review .al-warning {color:var(--accent)}
 .alchemy-lab .al-vessel>.al-vial-glass{width:72px;height:80px;display:block;pointer-events:none}
+.al-preset-family{display:grid;align-content:start;min-width:0;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.al-preset-family summary{cursor:pointer;color:var(--accent);font-size:12px;padding:8px 10px}
+.al-preset-family summary:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
+.al-preset-family details[open]{display:grid;gap:4px;padding:0 5px 5px}
+.al-preset-family .al-choice{width:100%;min-width:0}
+.al-library-steps .al-vial-status{overflow-wrap:anywhere}

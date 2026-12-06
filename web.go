@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	pathpkg "path"
@@ -235,7 +236,8 @@ func (a *app) handleSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	var s appSettings
 	var payload json.RawMessage
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+	decoder := json.NewDecoder(r.Body)
+	if err := decoder.Decode(&payload); err != nil {
 		jsonError(w, 400, err)
 		return
 	}
@@ -244,7 +246,10 @@ func (a *app) handleSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var supplied map[string]json.RawMessage
-	_ = json.Unmarshal(payload, &supplied)
+	if err := json.Unmarshal(payload, &supplied); err != nil || supplied == nil || decoder.Decode(new(json.RawMessage)) != io.EOF {
+		jsonError(w, http.StatusBadRequest, fmt.Errorf("expected a single settings object"))
+		return
+	}
 	a.settingsMu.RLock()
 	old := a.settings
 	a.settingsMu.RUnlock()
@@ -337,15 +342,16 @@ func (a *app) handleSettings(w http.ResponseWriter, r *http.Request) {
 			jsonError(w, 400, err)
 			return
 		}
-	} else {
-		a.source.stopServer()
 	}
-	a.settingsMu.Lock()
-	a.settings = s
-	a.settingsMu.Unlock()
-	if err := a.saveSettings(s); err != nil {
+	if err := a.updateSettings(func(next *appSettings) { *next = s }); err != nil {
+		if bitcoinListenerEnabled(s) && !bitcoinListenerEnabled(old) {
+			a.source.stopServer()
+		}
 		jsonError(w, 500, err)
 		return
+	}
+	if !bitcoinListenerEnabled(s) {
+		a.source.stopServer()
 	}
 	if old.CoreMountDisabled != s.CoreMountDisabled || old.BitcoinDataDir != s.BitcoinDataDir || old.BitcoinBlocksDir != s.BitcoinBlocksDir {
 		a.reconfigureCoreBlockStore()

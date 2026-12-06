@@ -155,7 +155,21 @@ func (a *app) saveSettings(s appSettings) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(a.settingsPath(), b, 0600)
+	return atomicWriteBytes(a.settingsPath(), b)
+}
+
+// Keep readers on the last saved choices until the replacement succeeds.
+// The callback only edits the copy and must not acquire settingsMu.
+func (a *app) updateSettings(edit func(*appSettings)) error {
+	a.settingsMu.Lock()
+	defer a.settingsMu.Unlock()
+	next := a.settings
+	edit(&next)
+	if err := a.saveSettings(next); err != nil {
+		return err
+	}
+	a.settings = next
+	return nil
 }
 
 func detectBitcoinDataDir() string {

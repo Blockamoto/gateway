@@ -2,14 +2,15 @@
 
 Gateway is a Bitcoin block explorer that retrieves the blocks you ask for. Explore blocks, transactions, inputs, outputs and positions within outputs without downloading the whole blockchain. Bitcoin Core is optional.
 
-This branch is **0.7.8, a local portable development preview** with fixed canonical
-Bitmap Districts Standard V1. Parcels and Bitmap chains are disabled pending
-further validation. Use the
-[portable testing guide](docs/TESTING-0.7.8.md). The preview starts a separate
-profile, supports ordinary live Bitcoin block acquisition, and disables
-application updates at build time. No installer or release publication is needed.
+## Experimental 0.8.0 preview
 
-**[v0.7.7: Sats is the public prerelease](https://github.com/Blockamoto/gateway/releases/tag/v0.7.7).** It adds ordinal identities, live ordered Sat ranges and saved-location navigation to the existing indexes. Satline history tracing is deferred for this version. See [the feature breakdown](docs/SATS-FEATURES-0.7.7.md) and [current status](docs/STATUS.md) for scope, validation and updater delivery status.
+This branch develops the Alchemy bench. Start with the [two-block Memory walkthrough](docs/ALCHEMY-MEMORY.md) to test a running total, inspect a saved value and configure spend-verified parent links. See the [roadmap](docs/GATEWAY-ROADMAP.md#registration-checks) for remaining validation work.
+
+The experimental branch is separate from the 0.8.0 fallback. For packaged builds, check the [release status](docs/STATUS.md) and the instructions for your installed version.
+
+## Earlier portable builds
+
+The [0.7.8 portable testing guide](docs/TESTING-0.7.8.md) and [0.7.7 Sats feature breakdown](docs/SATS-FEATURES-0.7.7.md) describe earlier releases.
 
 TXIO connects inputs to their original outputs and outputs to their spending inputs. Blocks retain compact transaction order metadata and verified durable serialized bodies; compatible legacy conversion keeps the old copies and does not immediately reclaim their disk space. Addresses provides balances at the saved UTXO checkpoint and optional sparse output history, using shared output facts. Sats adds individual locations, address UTXO ranges and known inscription holdings at compatible checkpoints, with explicit coverage limits. See [Sats](docs/SATS-INDEX.md), [Addresses](docs/ADDRESSES-INDEX.md), [UTXO state](docs/UTXO-INDEX.md) and [indexing](docs/INDEXING.md).
 

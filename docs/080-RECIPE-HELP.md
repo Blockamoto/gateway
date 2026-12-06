@@ -1,5 +1,7 @@
 # Recipe learning and reference system
 
+For the experimental Alchemy bench, use [Memory and parent links](ALCHEMY-MEMORY.md). The instructions below cover the earlier Recipe tab and Wizard.
+
 Open the **Recipe** tab. The graph opens on the left and the **Recipe Guide**
 opens on the right. Its first action opens the **Wizard**. The tools toolbar
 contains **File**, **Edit**, **Recipes**, **Flow**, **Find**, **JSON**,

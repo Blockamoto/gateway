@@ -1,5 +1,18 @@
 # Gateway roadmap
 
+## Registration checks
+
+The experimental 0.8.0 bench can [verify a parent spend and update Memory](ALCHEMY-MEMORY.md). A recipe still cannot register an ID under one field and look it up using a different field on the same input. Proof of a spend alone does not establish eligibility under a recipe's rules.
+
+**Proposed next change** — allow a named memory to match compatible keys from different fields on the same ordered record stream. Keep the existing syntax and saved recipes working. Leave joins between independent streams for a separate design.
+
+1. Let a registration write its own position ID. Allow a later row to look it up by its claimed parent ID. Require the same key count, order and compatible types. Show the key mapping in Process and flag mismatches before a run.
+2. Keep the spend check and registry lookup visible as independent results. Accept a child only if the parent was already registered and the spend is verified. Missing history must stop validation before it can be confused with an absent registration.
+3. Test earlier and later transactions within one block, a moved parent, a spent but unregistered parent, a registered but unspent parent, a failed first attempt and a restart between blocks. Compare continuous and checkpointed results.
+4. Reopen existing recipes, measure lookup time and memory against the current implementation, and verify the same results in desktop and narrow layouts before publishing a preview.
+
+## Earlier 0.7.9 scope
+
 The 0.7.9 prerelease candidate builds on the published [0.7.8 Districts release](https://github.com/Blockamoto/gateway/releases/tag/v0.7.8). It adds validated Bitmap Parcels, explicit evidence-route and dependency setup, coordinated indexing and Live following. Missing or unsupported Parcel proof remains pending; existing experimental records are preserved. Full-mainnet Parcel throughput and Live behavior have not been established by bounded tests. This roadmap describes scope, not promised delivery dates. See [status](STATUS.md) and the release acceptance record for publication and validation evidence.
 
 ## Historical development: timeline workspace and Bitmap

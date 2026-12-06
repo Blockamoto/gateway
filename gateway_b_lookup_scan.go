@@ -14,6 +14,7 @@ import (
 )
 
 type bLookupQuery struct {
+	Distinct                              string
 	Snapshot                              string
 	Index, Revision, Bottle, Field, Value string
 	From, To                              int64
@@ -36,6 +37,7 @@ type bLookupMatch struct {
 }
 
 type bLookupResult struct {
+	Distinct     string         `json:"distinct,omitempty"`
 	digestPages  int            // internal I/O accounting, excluded from the HTTP response
 	Snapshot     string         `json:"snapshot,omitempty"`
 	Matches      []bLookupMatch `json:"matches"`

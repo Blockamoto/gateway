@@ -41,3 +41,13 @@ The [Spend links workflow](ALCHEMY-COLLECTIONS.md#spend-links-and-sats) now supp
 ## Next review
 
 Investigate resolution from the top bar when several recipes cover the same transaction. Check how repeated transaction IDs, filtered sources, gaps and competing saved positions are shown. Measure cold and repeat searches at higher density. Preserve evidence about which revision supplied an answer, especially if the original block is absent.
+
+## Fifth checkpoint
+
+- The saved transaction fallback used to stop at the first qualifying row. It now groups all checked collections by block and transaction position. Each match retains its recipe, revision and collection. A disagreement about a block hash at a shared height blocks navigation. Incomplete sources are identified, and each collection preview is limited to 200 positions.
+- A deterministic fixture with two occurrences and 1,025 outputs per occurrence returned two positions. The distinct lookup read two candidate digest pages compared with six for the unchanged row lookup. A pinned continuation read zero candidate digest pages. This does not measure total disk I/O or full-chain latency.
+- All 79 focused Go checks passed. The compiled Edge checks at 1290 and 390 pixels used three real saved recipes for one Genesis position. A mocked second occurrence remained separate. Simulated conflicting hashes removed the position buttons. The clean preview accepted all 46 presets. The standalone source checks also covered cancellation, malformed coordinates, unavailable sources and truncated results.
+
+## Next review
+
+Review how the app handles a saved position when its raw block is unavailable. Check whether a user can still reach the saved fields, which data is available in Table and whether returning to search preserves the original selection. Keep source-revision and header checks on every jump. Measure the work of searching multiple large collections before adding further caching.

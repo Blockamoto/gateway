@@ -38,7 +38,7 @@ var bLookupLocks [64]sync.Mutex
 var errLookupMiss = errors.New("lookup needs indexing")
 
 func lookupIndexPath(s *bTrackStore, q bLookupQuery, base int64) string {
-	return filepath.Join(s.dir, "lookup-v1", indexDigest([]any{q.Bottle, q.Field, q.TXIO}), recipeStoreHeightKey(base)+".keys")
+	return filepath.Join(s.dir, "lookup-v1", indexDigest([]any{q.Bottle, q.indexField(), q.TXIO}), recipeStoreHeightKey(base)+".keys")
 }
 
 func buildLookupIndex(ctx context.Context, s *bTrackStore, e bTrackEntry, p bTrackPackIndex, q bLookupQuery, first, last int64, path, identity string, reuse *bLookupDirectory) error {
@@ -271,7 +271,7 @@ func lookupIndexCounts(ctx context.Context, path, identity string, p bTrackPackI
 
 func lookupPackCounts(ctx context.Context, s *bTrackStore, e bTrackEntry, p bTrackPackIndex, q bLookupQuery, first, last int64) (bLookupCounts, bool, error) {
 	path := lookupIndexPath(s, q, p.First)
-	identity := indexDigest([]any{"lookup-v1", p.Checksum, q.Bottle, q.Field, q.TXIO})
+	identity := indexDigest([]any{"lookup-v1", p.Checksum, q.Bottle, q.indexField(), q.TXIO})
 	lock := &bLookupLocks[(s.stripe+p.First/bTrackPackHeights)%int64(len(bLookupLocks))]
 	lock.Lock()
 	defer lock.Unlock()

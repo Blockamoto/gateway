@@ -360,20 +360,24 @@ window.GatewayTimelineExplorer = (() => {
         if(saved){
           const ticket=generation,status=element('p','Checking saved transaction IDs…','small muted');
           status.setAttribute('role','status');box.append(status);
-          saved(query.slice(0,64).toLowerCase(),path=>api(path,undefined,ticket)).then(({row,title,collection,incomplete,checked})=>{
+          saved(query.slice(0,64).toLowerCase(),path=>api(path,undefined,ticket),(n,total)=>{
+            if(!current(ticket)||!box.isConnected)throw new DOMException('Superseded selection','AbortError');
+            status.textContent='Checking saved transaction collections · '+n+' of '+total;
+          }).then(result=>{
             if(!current(ticket)||!box.isConnected)return;
-            if(!row){
-              status.textContent=incomplete?'Some saved ranges could not be checked.':checked?'No match in the saved ranges.':'No saved transaction collections yet.';
-              return;
+            status.textContent=window.GatewayCollectionBrowser.transactionSummary(result);
+            for(const {row,sources} of result.positions){
+              const jump=element('button','Block '+number(row.height)+' · Transaction '+number(row.tx_index));
+              jump.type='button';
+              jump.onclick=()=>{
+                setTab('index');
+                doc.dispatchEvent(new CustomEvent('gateway:table-position',{detail:{row:{height:row.height,block_hash:row.block_hash,txIndex:row.tx_index,kind:'transaction'}}}));
+              };
+              const group=element('div'),details=element('details');
+              details.append(element('summary',sources.length+' saved source'+(sources.length===1?'':'s')));
+              for(const s of sources)details.append(element('p',s.title+' · '+s.collection+' · Revision '+s.revision.slice(0,10)+' · '+s.coverage,'small muted'));
+              group.append(jump,details);box.append(group);
             }
-            status.textContent='Saved match in '+title+' · '+collection+'. ';
-            const jump=element('button','Block '+number(row.height)+' · Transaction '+number(row.tx_index));
-            jump.type='button';
-            jump.onclick=()=>{
-              setTab('index');
-              doc.dispatchEvent(new CustomEvent('gateway:table-position',{detail:{row:{height:row.height,block_hash:row.block_hash,txIndex:row.tx_index,kind:'transaction'}}}));
-            };
-            status.append(jump);
           }).catch(()=>{if(current(ticket))status.textContent='Saved ranges could not be checked.'});
         }
       }

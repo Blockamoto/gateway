@@ -32,6 +32,9 @@ func lookupScalar(raw json.RawMessage) (string, bool) {
 }
 
 func visitLookupValues(ctx context.Context, q bLookupQuery, r bTrackResult, visit func(bLookupMatch) error) error {
+	if q.Distinct == bDistinctTransaction {
+		return visitBLookupTransactions(ctx, q.Bottle, r, visit)
+	}
 	for i, row := range r.Rows {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -119,6 +122,9 @@ func visitLookupValues(ctx context.Context, q bLookupQuery, r bTrackResult, visi
 
 func (a *app) lookupBTrack(ctx context.Context, q bLookupQuery) (bLookupResult, error) {
 	var empty bLookupResult
+	if q.Distinct != "" && !q.validDistinct() {
+		return empty, errBLookupDistinct
+	}
 	if q.Limit == 0 {
 		q.Limit = 40
 	}
@@ -214,10 +220,11 @@ func (a *app) lookupBTrack(ctx context.Context, q bLookupQuery) (bLookupResult, 
 	// Offset and limit are deliberately excluded so the caller can page
 	// the same exact search or collection with any page size.
 	result.Snapshot = indexDigest([]any{"b-lookup-snapshot-v1", q.Index, q.Revision, q.Bottle,
-		q.Field, q.List, q.Value, q.From, q.To, result.From, result.To, slots.Sum(nil)})
+		q.indexField(), q.List, q.Value, q.From, q.To, result.From, result.To, slots.Sum(nil)})
 	if q.Snapshot != "" && q.Snapshot != result.Snapshot {
 		return empty, fmt.Errorf("saved lookup changed, restart from the first page")
 	}
+	result.Distinct = q.Distinct
 	result.digestPages = digestPages
 	result.Matches, result.Total, result.Built, result.FieldPresent = matches, total, built, present
 	return result, nil
@@ -239,7 +246,7 @@ func (a *app) handleBLookup(w http.ResponseWriter, r *http.Request) {
 	}
 	for k, v := range q {
 		switch k {
-		case "index", "revision", "bottle", "field", "value", "from", "to", "limit", "offset", "snapshot":
+		case "index", "revision", "bottle", "field", "value", "from", "to", "limit", "offset", "snapshot", "distinct":
 		default:
 			jsonError(w, 400, fmt.Errorf("unknown lookup parameter %q", k))
 			return
@@ -253,7 +260,11 @@ func (a *app) handleBLookup(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, 400, fmt.Errorf("invalid lookup snapshot"))
 		return
 	}
-	query := bLookupQuery{Snapshot: q.Get("snapshot"), Index: q.Get("index"), Revision: q.Get("revision"), Bottle: q.Get("bottle"), Field: q.Get("field"), Value: q.Get("value"), List: !q.Has("value")}
+	query := bLookupQuery{Distinct: q.Get("distinct"), Snapshot: q.Get("snapshot"), Index: q.Get("index"), Revision: q.Get("revision"), Bottle: q.Get("bottle"), Field: q.Get("field"), Value: q.Get("value"), List: !q.Has("value")}
+	if q.Has("distinct") && !query.validDistinct() {
+		jsonError(w, 400, errBLookupDistinct)
+		return
+	}
 	for _, key := range []string{"from", "to", "limit", "offset"} {
 		n, err := bBrowserNumber(q, key, -1)
 		if err != nil {

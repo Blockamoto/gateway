@@ -81,6 +81,9 @@ const tx='4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b';
  await select('Funding recipe','');assert.equal(await box.locator('.cb-results table').count(),0);
  await button('Close').click();await command('find 5000000000');await box.locator('tbody tr').nth(1).waitFor();
  await button('Close').click();await command('find '+tx);await box.locator('tbody tr').first().waitFor();
+ assert.equal(await box.locator('tbody tr').count(),1);
+ for(const title of ['Collections QA','Funding QA','Input references QA'])assert((await box.locator('tbody').innerText()).includes(title));
+ assert.match(await note.innerText(),/1 saved transaction position\./);
  assert(await box.evaluate(n=>n.scrollWidth<=n.clientWidth+1));
  await box.locator('tbody button').first().click();await box.waitFor({state:'hidden'});
  // Simulate an unavailable native locator. The saved index still knows the position.
@@ -89,7 +92,28 @@ const tx='4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b';
  const saved=f.locator('.timeline-hash-requirements button').filter({hasText:'Block 0'});
  await saved.first().waitFor({state:'attached'});
  assert.match(await saved.first().textContent(),/Transaction 0/);
+ assert.equal(await saved.count(),1);
+ const panel=f.locator('.timeline-hash-requirements');
+ assert.match(await panel.locator('details').textContent(),/Funding QA/);
  await p.unroute('**/api/v1/navigate');
+ // Simulate a second canonical occurrence, then a reorg between sources.
+ let conflict=false;
+ await p.route('**/api/v1/index/lookup?*',async route=>{
+   const params=new URL(route.request().url()).searchParams;
+   if(params.get('distinct')!=='transaction')return route.continue();
+   const height=params.get('index')==='qa-funding'?1:0;
+   const block_hash=(height?'a':conflict&&params.get('index')==='qa-inputs-only'?'b':'c').repeat(64);
+   await route.fulfill({json:{distinct:'transaction',from:0,to:1,covered:2,missing:0,total:1,field_present:true,
+     matches:[{height,block_hash,tx_index:0,txid:tx}]}});
+ });
+ await f.locator('body').evaluate((_,query)=>window.GatewayCollectionBrowser.open({query,txid:true}),tx);
+ await box.locator('tbody tr').nth(1).waitFor();
+ assert.equal(await box.locator('tbody tr').count(),2);
+ assert.match(await note.innerText(),/2 saved transaction positions/);
+ conflict=true;await box.locator('.cb-go').click();
+ await box.getByText(/disagree about the block hash/).waitFor();
+ assert.equal(await box.locator('tbody button').count(),0);
+ await button('Close').click();
  assert.deepEqual(errors,[]);
  console.log('PASS',width,'collection lookup, gaps, balances, sat positions, spend links, top-bar search and position jump');
  }catch(e){console.error(width,errors,(await box.count())?(await box.innerText()).slice(0,550):await p.title());throw e}

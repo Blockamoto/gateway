@@ -8,6 +8,10 @@ Choose one collection and an optional scalar field inside its records. Leave the
 
 Tick **Searchable** to include that field in top-bar queries such as `find 5000000000`. This preference belongs to the current browser origin. A 64-digit hexadecimal query following `find` searches eligible transaction ID sources automatically. Use Search → Searchable fields for another kind of 64-digit key. If ordinary transaction resolution fails, choose **Search saved transaction IDs**. A saved coordinate can identify a transaction even if the original block is unavailable.
 
+For transaction ID searches, Gateway groups matching rows by block height and transaction index. If three recipes saved the same payment, the position appears once with all its sources. The same ID at different heights produces separate positions. Conflicting block hashes at the same height suppress the navigation buttons. The native lookup fallback uses the same grouping.
+
+Expand **Coverage by collection** to see the checked ranges, gaps and unavailable sources. Search previews up to 200 distinct positions per collection. **View saved rows** starts a fresh query in Changes with the selected field and range, where you can page through the underlying rows. A filtered recipe can establish a match within what it saved. An absence there does not rule out a transaction elsewhere.
+
 The first exact lookup builds local search files on demand for saved packs. Subsequent searches check the source and reuse matching files. Changing a range or filter starts a new search. When a saved result changes between pages, use **Restart from page one** to read the latest results. The browser shows up to 40 rows per page, or the first three matches per collection in cross-collection search. Click a collection header for the full paged list. A repeated page can reuse match counts for unchanged search files. Fresh searches recheck candidate pages. Choose **Cancel lookup** to stop a search while keeping the selection. Long values may be abbreviated. The original collection stays intact.
 
 ## Balances

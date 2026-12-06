@@ -281,7 +281,14 @@ async function run(){
   assert.equal(await panel.locator('#cache-blocks').count(),0,'Settings has no second raw-body storage switch');
   assert.equal(await panel.locator('#browse-settings, #browse-tx-locator, #browse-inscriptions').count(),0,'Timeline Arm owns optional writes without independent Settings controls');
   await panel.getByRole('button',{name:'Privacy & storage',exact:true}).click();
-  assert.match(await panel.locator('#raw-storage-authority').innerText(),/Explorer and index requests/);
+  const note=panel.locator('#raw-storage-authority');
+  await note.scrollIntoViewIfNeeded();
+  assert(await note.evaluate(n=>n.scrollWidth<=n.clientWidth+1),'Storage guidance fits narrow Settings');
+  const retentionNote=await note.innerText();
+  assert.match(retentionNote,/Raw Blocks.*Explorer and index requests/);
+  assert.match(retentionNote,/Keep blocks I visit.*Table.*timeline.*Raw Blocks is off/);
+  assert.match(retentionNote,/already saved.*Core files/);
+  assert.doesNotMatch(retentionNote,/Off uses them temporarily/);
   assert.equal(await panel.locator('#private-mode').getAttribute('role'),'switch');
   assert.equal(await panel.locator('#serve-gateway-data').isDisabled(),true);
   assert.equal(await panel.locator('#serve-data').isChecked(),true);

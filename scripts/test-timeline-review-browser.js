@@ -115,6 +115,32 @@ async function main() {
           assert.equal(await slider.getAttribute('aria-valuetext'),'Block '+value);
           assert((await slider.getAttribute('title')).includes('Block '+value));
         }
+        const gestures=await handles.last().evaluate(async handle=>{
+          const ruler=handle.closest('#timeline-ruler');
+          const send=(target,type,pointerId,clientX)=>target.dispatchEvent(new PointerEvent(type,{pointerId,clientX,bubbles:true,isPrimary:true,button:0}));
+          const saves=()=>fixtureCalls.filter(c=>c.action==='run/prepare').length;
+          const before=saves(),height=()=>timeline.getGlobalMarks().out.height;
+          send(handle,'pointerdown',31,100);
+          send(ruler,'pointermove',31,105);
+          const moved=height();
+          send(ruler,'pointercancel',53,105);
+          const unrelated=height();
+          send(ruler,'pointercancel',31,105);
+          const cancelled=height();
+          send(handle,'pointerdown',32,100);
+          send(ruler,'pointerup',32,100);
+          send(handle,'pointerdown',33,100);
+          send(ruler,'pointermove',33,104);
+          send(ruler,'lostpointercapture',33,104);
+          const lost=height();
+          await new Promise(resolve=>setTimeout(resolve,0));
+          return {moved,unrelated,cancelled,lost,extra:saves()-before};
+        });
+        assert(gestures.moved>to);
+        assert.equal(gestures.unrelated,gestures.moved,'Another pointer cannot undo this drag');
+        assert.equal(gestures.cancelled,to);
+        assert.equal(gestures.lost,to);
+        assert.equal(gestures.extra,0,'Cancelled drags and simple presses must not save');
         const {x,y}=targets[1];
         await page.mouse.move(x,y); await page.mouse.down(); await page.mouse.move(x,y+2); await page.mouse.up();
         assert.equal(await handles.last().getAttribute('aria-valuenow'),String(to),'Vertical motion preserves the exact Out');

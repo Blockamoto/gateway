@@ -185,6 +185,7 @@ window.GatewayIndexTransport = (() => {
     const summary=el('span','','timeline-transport-description'),state=el('span','','timeline-transport-description'),signal=el('span',undefined,'timeline-transport-status'),reviewBox=el('div',undefined,'timeline-run-details');const observationAge=el('span','','timeline-observation-age');observationAge.hidden=true;observationAge.setAttribute('role','status');summary.id='timeline-global-range';state.id='timeline-run-state';state.setAttribute('role','status');state.setAttribute('aria-live','polite');signal.id='timeline-run-status-icon';signal.tabIndex=0;signal.setAttribute('role','button');signal.onclick=()=>showStatus();signal.onkeydown=event=>{if(['Enter',' '].includes(event.key)){event.preventDefault();showStatus();}};signal.innerHTML='<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8">'+artwork('status','<circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v1"/>')+'</svg>';signal.hidden=true;reviewBox.id='timeline-run-details';reviewBox.hidden=false;toolbar.setAttribute('aria-describedby',summary.id+' '+state.id);
     const runPanel=el('section',undefined,'workspace-resource-panel timeline-run-panel');runPanel.id='timeline-run-panel';runPanel.hidden=true;runPanel.append(el('h2','Indexing status'),reviewBox);root.querySelector('#timeline-inspector').append(runPanel);toolbar.append(actions,navigation,markActions,signal,observationAge,readout,summary,state);const slot=root.querySelector('#timeline-transport-slot');if(slot)slot.append(toolbar);else root.querySelector('.timeline-editor').prepend(toolbar);
     const layers=new Map();
+    let drag;
     const knownTrack=id=>baseTrack(id)||!!timeline.getRecipe?.(id);
     function name(id){return timeline.getRecipe?.(id)?.name||(snapshot.definitions||[]).find(item=>item.id===id)?.name||id;}
     function draftConsumer(id){
@@ -346,7 +347,39 @@ window.GatewayIndexTransport = (() => {
           handle.setAttribute('aria-valuetext',value);
           handle.title=name+' · '+value+'. Drag or use the arrow keys to adjust. Right-click or press Delete to clear.';
           handle.oncontextmenu=event=>{event.preventDefault();event.stopPropagation();marks[edge]=null;changed();};handle.onkeydown=event=>{if(['Delete','Backspace'].includes(event.key)){event.preventDefault();event.stopPropagation();marks[edge]=null;changed();return;}if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();event.stopPropagation();const n=event.key==='Home'?0:event.key==='End'?nav.maximum:Math.max(0,Math.min(nav.maximum,at+(event.key==='ArrowLeft'?-1:1)));setMark(edge,timeline.pointAt(n));};
-          handle.onpointerdown=event=>{event.stopPropagation();if(event.button!==0)return;event.preventDefault();const target=host,pointer=event.pointerId,initial=copy(marks),move=e=>{if(e.pointerId!==pointer)return;const n=Math.max(v.from,Math.min(v.to,at+Math.round((e.clientX-event.clientX)*span/rect.width))),p=point(timeline.pointAt(n));if(!p)return;const next={...marks,[edge]:p};if(project(next).valid){marks=next;paint();}},end=e=>{if(e.pointerId!==pointer)return;target.removeEventListener('pointermove',move);target.removeEventListener('pointerup',end);target.removeEventListener('pointercancel',cancel);try{target.releasePointerCapture(pointer);}catch{}changed();},cancel=e=>{marks=initial;end(e);};target.addEventListener('pointermove',move);target.addEventListener('pointerup',end);target.addEventListener('pointercancel',cancel);try{target.setPointerCapture(pointer);}catch{}};
+          handle.onpointerdown=event=>{
+            event.stopPropagation();
+            if(event.button!==0||drag)return;
+            event.preventDefault();
+            drag=new win.AbortController();
+            const pointer=event.pointerId,initial=marks[edge];
+            const move=e=>{
+              if(e.pointerId!==pointer)return;
+              const n=Math.max(v.from,Math.min(v.to,at+Math.round((e.clientX-event.clientX)*span/rect.width)));
+              const p=n===at?initial:point(timeline.pointAt(n));
+              if(!p)return;
+              const next={...marks,[edge]:p};
+              if(project(next).valid){marks=next;paint();}
+            };
+            const end=e=>{
+              if(e.pointerId!==pointer)return;
+              if(e.type==='lostpointercapture'&&e.target!==host)return;
+              drag.abort();
+              drag=null;
+              if(host.hasPointerCapture(pointer))host.releasePointerCapture(pointer);
+              if(e.type!=='pointerup'){
+                marks={...marks,[edge]:initial};
+                paint();
+              }else if(marks[edge]!==initial)changed();
+            };
+            // A capture request can fail or be interrupted outside the ruler.
+            const options={signal:drag.signal,capture:true};
+            win.addEventListener('pointermove',move,options);
+            win.addEventListener('pointerup',end,options);
+            win.addEventListener('pointercancel',end,options);
+            host.addEventListener('lostpointercapture',end,options);
+            try{host.setPointerCapture(pointer);}catch{}
+          };
         }
       }
     }
@@ -394,7 +427,7 @@ window.GatewayIndexTransport = (() => {
       visitsPending=visitPolicy(enabled).finally(visitsReady);
       await visitsPending;
     }
-    const result={update,paint,sparseState,setSparse,waitForChoices:()=>Promise.all([saveTail,visitsPending.catch(()=>{})]),getRunDraft:()=>copy(request()),showRunStatus:showStatus,setConsumerOptions,acceptGlobalResource,setGlobalRange,setMark,getGlobalMarks:()=>copy(marks),getGlobalRanges:()=>{const r=project(marks);return r.valid&&integer(r.in)&&integer(r.out)?[{from:r.in,to:r.out}]:[];},inspectIndex:(id,options)=>inspect?.(id,options),teardown(){dead=true;win.removeEventListener('gateway:source-saved',sourceSaved);closeStartReview();historyHost.removeEventListener('gateway:resource-history',paintHistory);for(const control of [start,pause,resume,stop])control.remove();navigation.remove();historyControls.remove();doc.removeEventListener('keydown',shortcut,true);toolbar.remove();for(const layer of layers.values())layer.remove();}};
+    const result={update,paint,sparseState,setSparse,waitForChoices:()=>Promise.all([saveTail,visitsPending.catch(()=>{})]),getRunDraft:()=>copy(request()),showRunStatus:showStatus,setConsumerOptions,acceptGlobalResource,setGlobalRange,setMark,getGlobalMarks:()=>copy(marks),getGlobalRanges:()=>{const r=project(marks);return r.valid&&integer(r.in)&&integer(r.out)?[{from:r.in,to:r.out}]:[];},inspectIndex:(id,options)=>inspect?.(id,options),teardown(){dead=true;drag?.abort();win.removeEventListener('gateway:source-saved',sourceSaved);closeStartReview();historyHost.removeEventListener('gateway:resource-history',paintHistory);for(const control of [start,pause,resume,stop])control.remove();navigation.remove();historyControls.remove();doc.removeEventListener('keydown',shortcut,true);toolbar.remove();for(const layer of layers.values())layer.remove();}};
     update(getSnapshot?.()||{});return result;
   }
   return {point,compare,project,owner,processingAvailable,visibleSnapshot,includeConsumer,executionRequest,rangePolicy,startReviewChoices,startReviewOutcome,stagedProgressText,headerControlState,mount};

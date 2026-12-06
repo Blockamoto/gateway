@@ -207,7 +207,9 @@ async function verify({page,stage,act,click,review,code,tab,collect,open}){
   await page.keyboard.press('Escape');
   await click('browse:Output script');
   assert(!await act('take:output_opcode').isVisible());
-  await click('browse:Output script','take:output_opcode');
+  await click('browse:Output script');
+  assert(await page.locator('.ab-bench').isVisible());
+  assert(await page.locator('.al-controls.ab-script-panel').isVisible());
   await page.locator('#al-op-search').fill('checksig');await click('pick-opcode:172','add-picks');
   assert.match(await review.innerText(),/checksig/i);
   const original=await page.evaluate(async()=>{await editor.open({recipeId:'split'});return window.saved.recipe});

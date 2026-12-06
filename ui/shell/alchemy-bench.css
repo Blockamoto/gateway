@@ -115,3 +115,34 @@
 #workspace-alchemy-panel .ab-bench .ab-item:is(:hover,:focus-within) button.ab-drop{opacity:1;pointer-events:auto}
 #workspace-alchemy-panel .ab-bench button.ab-drop:is(:hover,:focus-visible){color:var(--brass);border-color:currentColor}
 @media(hover:none){#workspace-alchemy-panel .ab-bench button.ab-drop{opacity:1;pointer-events:auto}}
+
+/* Keep the vertical extraction bench mounted behind the script inspector. */
+.alchemy-lab .al-scene:has(>.ab-script-panel){position:relative}
+#workspace-alchemy-panel .al-scene>.al-controls.ab-script-panel{
+  position:absolute;z-index:8;inset:12px 12px auto auto;
+  width:min(368px,calc(100% - 24px));max-height:calc(100% - 24px);overflow:auto;
+  box-sizing:border-box;padding:14px;border:1px solid var(--pipe);border-radius:16px;
+  background:var(--panel);box-shadow:inset 0 0 0 3px var(--bg),0 10px 32px #0006;
+  overscroll-behavior:contain;cursor:auto
+}
+.ab-script-panel .al-tools h2{font-size:16px;overflow-wrap:anywhere}
+.ab-script-panel .al-tools{margin-bottom:8px}
+.ab-script-panel #al-op-list{max-height:min(35vh,300px)}
+.ab-script-panel #al-op-chosen{max-height:72px}
+.ab-script-panel .al-choice{width:100%;margin:3px 0;text-align:left}
+.ab-script-panel .al-add-row{display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--panel);padding-top:8px}
+.ab-item[data-opcode]{width:146px}
+.ab-item[data-opcode] .ab-name{font:600 12px/1.4 ui-monospace,monospace;letter-spacing:.01em}
+#workspace-alchemy-panel .al-controls.ab-script-panel:has(#al-op-list){
+  display:flex;flex-direction:column
+}
+.ab-script-panel :is(.al-tools,.al-op-search,.al-add-row){flex:none}
+.ab-script-panel #al-op-list{min-height:64px;flex:1 1 auto}
+.ab-script-panel #al-op-chosen:not(:empty){min-height:30px}
+.ab-script-panel .ab-op-bytes summary{cursor:pointer;padding:10px 2px;color:var(--brass)}
+.ab-script-panel .al-choice small{display:block;margin-top:3px}
+@media(max-width:760px){
+  #workspace-alchemy-panel .al-scene>.al-controls.ab-script-panel{inset:auto 6px 6px;width:calc(100% - 12px);max-height:80%;padding:10px}
+  .alchemy-lab .al-focused:has(.ab-script-panel) .al-review{flex-basis:18%}
+  .ab-script-panel #al-op-list{max-height:26vh}
+}

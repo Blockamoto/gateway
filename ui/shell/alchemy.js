@@ -588,7 +588,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     const unsaved=unfinishedPaths().length;
     action('save').title=unsaved?'Save collected branches only. Temporary flasks stay on the bench.':'Save recipe';
     if(unsaved)add.title+=' · Only collected branches go on the timeline';
-    action('test').disabled=busy||paused.size>0||(!path.length&&!bottles.length&&!unsaved);
+    action('test').disabled=busy||paused.size>0||((!path.length||scriptPopup())&&!bottles.length&&!unsaved);
     action('new').disabled=action('library').disabled=busy;
     q('.al-state').hidden=!needsState({path})&&!hasStatefulPath();
     id('title').disabled=id('origin').disabled=id('from').disabled=id('to').disabled=busy;
@@ -602,6 +602,30 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
   let replacing='',arrival='';
   const pending=new Set();
   let opcodeDraft;
+  const scriptGroup=g=>!!whole[g]&&instructionPath([whole[g]]);
+  const scriptPopup=()=>panel==='script-parts'||(panel==='opcodes'&&opcodeDraft?.bench);
+  function pickScript(g){
+    const key=whole[g],existing=new Set();
+    for(const source of stageModel().sources){
+      if(source[0]!==key||!source[1]?.startsWith('opcodes '))continue;
+      for(const code of selectionCodes(words(source[1])[1]))existing.add(code);
+    }
+    fieldSearch='';unpackAt='';group=g;path=[key];pending.clear();picked=-1;
+    opcodeDraft={bench:true,key,existing,selected:new Set()};
+    panel='opcodes';render();id('op-search').focus({preventScroll:true});
+  }
+  function availableParts(step){
+    const codes=selectionCodes(words(step)[1]);
+    const pushes=!codes.length||codes.some(n=>n<=78);
+    const prefix=!codes.length||codes.some(n=>n>=76&&n<=78);
+    return [...(pushes?['push','push_length']:[]),...(prefix?['push_prefix']:[]),
+      'opcode','token_bytes','token_offset','token_length','token_index'];
+  }
+  function openParts(p){
+    path=p.slice();group=groupFor(field(p[0]));unpackAt='';fieldSearch='';
+    panel='script-parts';render();
+    controls.querySelector('button:not(:disabled)')?.focus({preventScroll:true});
+  }
   function openOpcodes(key,editing=false){
     const step=editing?path.at(-1):'opcodes all';
     opcodeDraft={key,editing,back:panel,selected:new Set(selectionCodes(words(step)[1]))};
@@ -617,13 +641,17 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       const n=Number(row.dataset.code);
       row.hidden=!!query&&n!==exact&&!row.dataset.terms.includes(query);
       if(!row.hidden)count++;
-      row.setAttribute('aria-pressed',String(selected.has(n)));
+      const existing=opcodeDraft.existing?.has(n);
+      row.disabled=!!existing;
+      row.setAttribute('aria-pressed',String(existing||selected.has(n)));
     }
     if(search)list.scrollTop=0;
     id('op-empty').hidden=count>0;
-    action('all-opcodes').setAttribute('aria-pressed',String(!selected.size));
+    if(opcodeDraft.bench)action('all-opcodes').disabled=!selected.size;
+    else action('all-opcodes').setAttribute('aria-pressed',String(!selected.size));
     id('op-chosen').innerHTML=[...selected].map(n=>btn('drop-opcode:'+n,scriptOps.name(n)+' ×','','aria-label="Remove '+scriptOps.name(n)+'"')).join('');
-    id('op-count').textContent=selected.size?selected.size+' selected':'All opcodes';
+    id('op-count').textContent=selected.size?selected.size+' selected':opcodeDraft.bench?'Choose opcodes':'All opcodes';
+    if(opcodeDraft.bench)controls.querySelector('[data-al-action="add-picks"]').disabled=!selected.size;
   }
   function opcodePicker(header){
     const buttons=Object.entries(opcodeNames).map(([key,name])=>{
@@ -631,12 +659,12 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       return '<button type="button" data-al-action="pick-opcode:'+key+'" data-code="'+key+'" data-terms="'+
         esc([name,hex,key,hint].join(' ').toLowerCase())+'"><strong>'+esc(name)+'</strong><span>'+key+' · '+hex+'</span><small>'+esc(hint)+'</small></button>';
     });
-    controls.innerHTML=header('Choose opcodes',btn('back-opcodes','Back'))+
+    controls.innerHTML=header(opcodeDraft.bench?titles[group]+' · Opcodes':'Choose opcodes',btn('back-opcodes',opcodeDraft.bench?'Cancel':'Back'))+
       '<div class="al-op-search"><input id="al-op-search" type="search" placeholder="Find by name, number or hex" aria-label="Find opcodes" spellcheck="false" autocomplete="off">'+
-      btn('all-opcodes','All opcodes')+'</div><div id="al-op-chosen" aria-label="Selected opcodes"></div>'+
+      btn('all-opcodes',opcodeDraft.bench?'Clear':'All opcodes')+'</div><div id="al-op-chosen" aria-label="Selected opcodes"></div>'+
       '<div id="al-op-list" role="group" aria-label="Bitcoin Script opcodes">'+buttons.join('')+'</div>'+
       '<p id="al-op-empty" hidden>No matching opcodes. Try a name like OP_RETURN.</p>'+
-      '<div class="al-add-row"><span id="al-op-count" role="status"></span>'+btn('add-picks',opcodeDraft.editing?'Update':'Add','primary')+(opcodeDraft.editing?'':btn('add-and-collect','Add and collect'))+'</div>';
+      '<div class="al-add-row"><span id="al-op-count" role="status"></span>'+btn('add-picks',opcodeDraft.editing?'Update':'Add','primary')+(opcodeDraft.editing||opcodeDraft.bench?'':btn('add-and-collect','Add and collect'))+'</div>';
     updateOpcodeList();
   }
   // Each group has one enclosing Bitcoin record. Keep this presentation path
@@ -831,7 +859,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     }
   }
   stageBar.addEventListener('click',e=>e.stopPropagation());
-  const extractStep=s=>/^(slice |instruction |opcodes )/.test(s);
+  const extractStep=s=>/^(slice |instruction |opcodes )/.test(s)&&!/^instruction (is_push|token_error)$/.test(s);
   function sourcePath(p){
     let n=1;
     while(n<p.length&&extractStep(p[n]))n++;
@@ -919,6 +947,11 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       workspace.classList.add('al-editing');
       pending.clear();path=p.slice();group=p.length?groupFor(field(p[0])):'Block';
       picked=-1;panel='continue';drawerOpen=false;view='preview';render();
+      if(index===0&&instructionPath(p)){
+        if(p.length===1)pickScript(group);
+        else if(p.at(-1).startsWith('opcodes '))openParts(p);
+        return;
+      }
       if(action)handle(action).catch(e=>message(e.message,true));
       else stage.querySelector('.al-outlet button')?.focus({preventScroll:true});
     };
@@ -1193,7 +1226,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     }
     const leaf=f=>owner.has(f.id)?record(owner.get(f.id)):ensure(record(groupFor(f)),'f'+f.id,{f});
     const groups=g=>Object.keys(parentOf).filter(k=>parentOf[k]===g&&!['Decoded','Derived','Raw'].includes(k));
-    const parts=g=>fields().filter(f=>!owner.has(f.id)&&!f.hidden&&f.id!=='decoded_block'&&!derived(f)&&groupFor(f)===g&&(g!=='Block'||f.id==='transaction_count'));
+    const parts=g=>scriptGroup(g)?[]:fields().filter(f=>!owner.has(f.id)&&!f.hidden&&f.id!=='decoded_block'&&!derived(f)&&groupFor(f)===g&&(g!=='Block'||f.id==='transaction_count'));
     if(scope){
       for(const g of groups(scope))record(g).choice=true;
       for(const f of parts(scope))leaf(f).choice=true;
@@ -1202,7 +1235,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     for(const p of model.sources){
       const f=field(p[0]);
       let n=leaf(f);
-      for(const step of p.slice(1))n=ensure(n,'s'+step,{step});
+      for(const [i,step] of p.slice(1).entries())n=ensure(n,'s'+step,{step,origin:p.slice(0,i+2)});
       n.path=p;lookup.set(JSON.stringify(p),n);
     }
     if(overview){
@@ -1222,7 +1255,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       const children=n.children.filter(mark);
       n.parent=children.length>0;
       n.terminal=!n.parent&&!!n.path&&!blocked(n.path);
-      const total=n.g?groups(n.g).length+parts(n.g).length:0;
+      const total=scriptGroup(n.g)?256:n.g?groups(n.g).length+parts(n.g).length:n.step?.startsWith('opcodes ')?availableParts(n.step).length:0;
       n.share=n.parent&&total?Math.min(1,children.length/total):1;
       return n.parent||!!n.path;
     }
@@ -1236,11 +1269,13 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     let id=0;
     function draw(n,parent='',side=false){
       const key=++id,g=n.g,p=n.path,f=n.f||field(whole[g]),block=g==='Block',active=!!p&&!blocked(p);
-      const idx=p?flowPaths.push(p)-1:-1;
-      const label=block?'Block':g?titles[g]:n.derived?fieldLabel(field(p[0])):n.step?processes[words(n.step)[0]]||friendly(words(n.step)[0]):fieldLabel(f);
-      const detail=n.step&&!n.derived?describe(n.step):'';
+      const opcode=!side&&n.step?.startsWith('opcodes ');
+      const projection=!side&&n.step?.startsWith('instruction ');
+      const idx=p||n.origin?flowPaths.push(p||n.origin)-1:-1;
+      const label=opcode||projection?describe(n.step):block?'Block':g?titles[g]:n.derived?fieldLabel(field(p[0])):n.step?processes[words(n.step)[0]]||friendly(words(n.step)[0]):fieldLabel(f);
+      const detail=n.step&&!n.derived&&!opcode&&!projection?describe(n.step):'';
       const kind=g?.includes('script')?'Script':g|| (f?.id==='transaction_count'?'count':'field');
-      const action=g?'browse:'+g:n.step?'flow:'+idx:'take:'+f.id;
+      const action=g?'browse:'+g:opcode?'unpack-op:'+idx:n.step?'flow:'+idx:'take:'+f.id;
       const fill=n.parent?1-n.share:1;
       const before=previousFill.get(action);
       const moving=!side&&!block&&(n.parent||n.terminal)&&before!=null&&Number(before)!==fill;
@@ -1248,18 +1283,18 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       const guide=block&&!scope&&!opened&&!model.sources.length;
       const picture=block?art.box(opened,opened&&!lastLid):side?'<canvas data-kind="'+esc(n.derived?fieldCategory(field(p[0])):words(n.step)[0])+'" aria-hidden="true"></canvas>':art.vessel(kind,n.terminal||n.parent);
       const large=block||g&&g!=='Raw'||n.f?.id==='transaction_count';
-      const name=esc(label);
+      const name=opcode?esc(label).replaceAll('_','_<wbr>'):esc(label);
       const options=[];
       if(n.f?.sourceBytes&&!/^(input|output|witness)_opcode$/.test(n.f.id))options.push(btn('inspect:'+n.f.id,'Bytes','ab-byte','aria-label="Original bytes and offset for '+name+'"'));
       if(p&&!side&&!n.step&&!n.parent)options.push(btn('flow:'+idx,blocked(p)?'Paused':'Process ›','ab-proceed'));
-      if(p&&n.step&&!side&&instructionPath(p))options.push(btn('parts:'+idx,'Fields','ab-byte'));
-      if(p?.at(-1).startsWith('opcodes '))options.push(btn('repick:'+idx,'Edit opcodes','ab-byte'));
+      if(opcode&&words(n.step)[1].includes(','))options.push(btn('repick:'+idx,'Edit group','ab-byte'));
       const interactive='<button type="button" class="ab-glass" data-al-action="'+esc(action)+'" '+(block?'data-open="'+opened+'" data-ajar="'+(!opened&&scope==='Block')+'" ':'')+
         (g?'aria-expanded="'+(scope===g||n.children.length>0)+'"'+(!block&&scope!==g&&!n.children.length?' title="Open '+name+' to reveal fields"':''):'aria-pressed="'+active+'"')+' aria-label="'+esc((overview&&n.choice&&!p&&!n.parent?'Extract ':'')+label+(detail?' · '+detail:''))+'">'+
         '<span class="ab-art">'+picture+'</span><span class="ab-name">'+(overview&&n.choice&&!p&&!n.parent?'<small>Extract</small>':'')+name+(g&&!block&&active&&scope!==g&&!n.children.length?'<i class="ab-unfold" aria-hidden="true">⌄</i>':'')+'</span>'+
         (detail?'<span class="ab-detail">'+esc(detail)+'</span>':'')+'</button>';
       const item='<div class="ab-item'+(large?' ab-large':'')+(block?' ab-box':'')+(n.terminal?' ab-active ab-terminal':n.parent?' ab-parent':'')+(p&&!active?' ab-muted':'')+(n.choice&&!p&&!n.parent?' ab-choice':'')+(focusGlass===action?' ab-arrive':'')+
         (moving?' ab-level-change':'')+(fill===0?' ab-drained':'')+
+        (opcode?'" data-opcode="'+esc(words(n.step)[1]):'')+
         '" data-port="'+key+'" data-feed="'+parent+'" data-axis="'+(side?'across':'down')+'">'+interactive+
         (n.terminal?btn('drop-source:'+idx,'×','ab-drop','aria-label="Remove '+name+' from the bench"'):'')+
         (options.length?'<div class="ab-options">'+options.join('')+'</div>':'')+
@@ -1358,6 +1393,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     const children=Object.keys(parentOf).filter(g=>!['Decoded','Derived','Raw'].includes(g)&&(term?match(titles[g]):parentOf[g]===scope));
     section(term?'Matching groups':'Explore',children.map(branch),'al-directories');
     const available=fields().filter(f=>!owner.has(f.id)&&!f.hidden&&f.id!=='decoded_block'&&!derived(f)&&
+      (!scriptGroup(groupFor(f))||f.id.endsWith('_opcode'))&&
       (term?match([f.id,fieldLabel(f),title(groupFor(f))].join(' ')):groupFor(f)===scope));
     section(term?'Matching fields':'Fields',available.map(f=>leaf(f)),'al-field-grid');
     {
@@ -1390,11 +1426,14 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
   }
   function graph(){
     const roots=[];nodes=[];
-    const browser=reviewIndex<=0&&global.GatewayAlchemyUnpack&&['rest','source','continue'].includes(panel);
+    const popup=reviewIndex<=0&&scriptPopup();
+    controls.classList.toggle('ab-script-panel',!!popup);
+    const browser=reviewIndex<=0&&global.GatewayAlchemyUnpack&&(popup||['rest','source','continue'].includes(panel));
     stage.classList.toggle('ab-bench',!!browser);
     if(browser){
       stage.classList.remove('al-station-flat','al-pulse','al-compact','al-empty');
-      controls.hidden=true;controls.replaceChildren();q('.al-scene').append(controls);
+      if(!popup){controls.hidden=true;controls.replaceChildren()}
+      const scene=q('.al-scene');if(controls.parentElement!==scene)scene.append(controls);
       arrival='';benchView();return;
     }
     const rack=reviewIndex===2&&panel!=='bottle'&&global.GatewayAlchemyRack;
@@ -1895,6 +1934,20 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     const select=(k,label,values,val)=>'<label>'+esc(label)+'<select id="al-'+k+'">'+opts(values,val)+'</select></label>';
     const note=t=>'<p class="al-note">'+esc(t)+'</p>';
     if(panel==='opcodes'){opcodePicker(header);return}
+    if(panel==='script-parts'){
+      const available=availableParts(path.at(-1));
+      const sources=stageModel().sources;
+      const part=k=>{
+        const [label,hint]=instructionParts[k];
+        const used=sources.some(s=>prefix([...path,'instruction '+k],s));
+        return '<button type="button" class="al-choice" data-al-action="part:'+k+'" '+(used?'disabled':'')+'><span>'+label+(used?' ✓':'')+'</span><small>'+hint+'</small></button>';
+      };
+      controls.innerHTML=header(esc(describe(path.at(-1))),btn('back-opcodes','Close'))+
+        (available.includes('push')?part('push'):'')+
+        '<details class="ab-op-bytes"><summary>Bytes and positions</summary>'+
+        available.filter(k=>k!=='push').map(part).join('')+'</details>';
+      return
+    }
     if(panel==='fields'){
       const all=savedFields();
       controls.innerHTML=header('Saved fields',btn('level:Block','Back'))+
@@ -2365,6 +2418,15 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       return
     }
     if(cmd==='library'||cmd==='presets'){closeReview();updateStages()}
+    if(cmd==='back-opcodes'&&scriptPopup()){dismissBubble(true);return}
+    if(cmd==='unpack-op'){openParts(flowPaths[Number(arg)]);return}
+    if(cmd==='part'&&panel==='script-parts'){
+      if(!instructionField(path[0],arg)||['is_push','token_error'].includes(arg))return;
+      const next=[...path,'instruction '+arg];
+      if(!canNarrow(next))return;
+      keepTip(next);clearTest();focusGlass='browse:'+group;
+      path=[];panel='rest';render();return
+    }
     if(cmd==='flow'||cmd==='parts'||cmd==='repick'){
       const selected=flowPaths[Number(arg)];
       if(!selected)return;
@@ -2383,6 +2445,9 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     if(cmd==='browse'||cmd==='fold'){
       fieldSearch='';pending.clear();picked=-1;panel='rest';path=[];
       unpackAt=cmd==='fold'?'':arg;group=unpackAt||'Block';
+      if(unpackAt&&scriptGroup(group)&&stageModel().sources.some(p=>within(group,p))){
+        pickScript(group);return
+      }
       if(unpackAt&&whole[group]&&!['Raw','Decoded','Derived'].includes(group)){
         // Selecting a record gives a temporary input. Drilling through it
         // replaces it with the selected children.
@@ -2402,7 +2467,10 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       group=groupFor(f);
       picked=-1;pending.clear();
       if(cmd==='inspect'){path=[arg];panel='origin';render();return}
-      if(/^(input|output|witness)_opcode$/.test(arg)){path=[];panel='source';openOpcodes(arg);return}
+      if(/^(input|output|witness)_opcode$/.test(arg)){
+        if(reviewIndex<=0){pickScript(group);return}
+        path=[];panel='source';openOpcodes(arg);return
+      }
       const p=[arg],key=JSON.stringify(p);
       if(stageModel().sources.some(t=>equal(t,p))&&!blocked(p)){
         if(bottles.some(b=>dependsOn(visualPath(b),p))||tips.some(t=>!equal(t,p)&&dependsOn(t,p)))paused.set(key,p);
@@ -2476,7 +2544,14 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       const codes=[...opcodeDraft.selected].sort((a,b)=>a-b);
       return 'opcodes '+(codes.length&&codes.length<256?codes.join(','):'all');
     }
-    if(cmd==='edit-opcodes'){openOpcodes(null,true);return}
+    if(cmd==='edit-opcodes'){
+      if(path.at(-1)?.startsWith('opcodes ')&&selectionCodes(words(path.at(-1))[1]).length===1){
+        const script=groupFor(field(path[0]));
+        if(reviewIndex>0)chooseStage(0);
+        pickScript(script);return
+      }
+      openOpcodes(null,true);return
+    }
     if(panel==='opcodes'){
       if(cmd==='back-opcodes'){
         panel=opcodeDraft.back;render();
@@ -2491,6 +2566,12 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
         if(cmd==='all-opcodes'){set.clear();id('op-search').value=''}
         else if(set.has(n))set.delete(n);else if(cmd==='pick-opcode')set.add(n);
         updateOpcodeList(cmd==='all-opcodes');return
+      }
+      if(cmd==='add-picks'&&opcodeDraft.bench){
+        const chosen=[...opcodeDraft.selected].map(n=>[opcodeDraft.key,'opcodes '+n]);
+        if(!chosen.length||!canNarrow(chosen[0]))return;
+        chosen.forEach(keepTip);clearTest();focusGlass='browse:'+group;
+        panel='rest';path=[];render();return
       }
       if(cmd==='add-picks'||cmd==='add-and-collect'){
         if(!opcodeDraft.editing){
@@ -2770,6 +2851,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     }
     if(cmd==='instruction'&&instructionPath(path)&&instructionField(path[0],arg)){connect('instruction '+arg);return}
     if(cmd==='project'){connect('field '+arg);return}
+    if(cmd==='test'&&scriptPopup()){await test(false,[]);return}
     if(cmd==='test'){await test(!browsingParent()&&!bottles.some(b=>prefix(path,visualPath(b))));return}
     if(cmd==='previous'||cmd==='next'){
       if(!result)return;
@@ -2943,6 +3025,11 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
   }
   function dismissBubble(restoreFocus=false){
     if(busy||drawerOpen||stage.classList.contains('al-station-flat'))return;
+    if(scriptPopup()){
+      const ownerGroup=group;panel='rest';path=[];unpackAt='';render();
+      if(restoreFocus)action('browse:'+ownerGroup)?.focus({preventScroll:true});
+      return
+    }
     if(stage.classList.contains('ab-bench')&&unpackAt&&!fieldSearch){
       const previous=unpackAt;
       unpackAt='';panel='rest';graph();

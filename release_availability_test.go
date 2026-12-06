@@ -170,7 +170,7 @@ func Test066SavedDerivedWorkCannotResume(t *testing.T) {
 			t.Fatal("saved queue resumed", job)
 		}
 	}
-	views, err := a.indexLiveViews()
+	views, err := a.indexLiveViews(nil)
 	if err != nil {
 		t.Fatal(err)
 	}

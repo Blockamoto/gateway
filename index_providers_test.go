@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -264,4 +265,46 @@ func TestIndexProvidersSatlineRequiresActualPublication(t *testing.T) {
 	check(false) // An empty publication cannot answer any segment request.
 	a.settings.SatlineEnabled = false
 	check(false)
+}
+
+func TestIndexStatusReadsOneBlocksAnchor(t *testing.T) {
+	a := prepareLiveTestApp063(t)
+	cp := buildGenesisBlockIndex066(t, a)
+	var calls atomic.Int32
+	settings, closeRPC := fakeCoreRPCWithLookup(t, cp.Height, cp.BlockHash, func() string {
+		if calls.Add(1) == 1 {
+			return cp.BlockHash
+		}
+		return strings.Repeat("a", 64)
+	})
+	defer closeRPC()
+	settings.CoreMountDisabled, settings.NetworkDisabled = true, true
+	a.settingsMu.Lock()
+	a.settings = settings
+	a.settingsMu.Unlock()
+	for i, want := range []string{"selected_chain", "stale_reorg_resume_required"} {
+		view := a.indexStatus()
+		row := indexProviderRow(t, view.Providers, "blocks", "gateway_committed_index")
+		foundLive := false
+		for _, live := range view.Live {
+			if live.Index == "blocks" {
+				foundLive = live.ChainState == want
+			}
+		}
+		if !foundLive || calls.Load() != int32(i+1) || len(view.Instances) != 1 || view.Instances[0].Verification != "locally_derived; "+want || row.Queryable != (i == 0) || len(row.Coverage) != 1-i {
+			t.Fatalf("poll %d: %d anchor lookups, queryable=%t, coverage=%v, instances=%+v", i+1, calls.Load(), row.Queryable, row.Coverage, view.Instances)
+		}
+	}
+	store, err := indexStoreHead(a.dataDir, "blocks")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(store.dir, "head.json"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	view := a.indexStatus()
+	row := indexProviderRow(t, view.Providers, "blocks", "gateway_committed_index")
+	if row.Queryable || len(view.Instances) != 0 || !strings.Contains(strings.Join(view.Errors, " "), "blocks:") || calls.Load() != 2 {
+		t.Fatal("damaged Blocks head lost its error or advertised committed coverage")
+	}
 }

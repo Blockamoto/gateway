@@ -13,6 +13,11 @@ import (
 
 func fakeCoreRPC(t *testing.T, height int64, hash string) (appSettings, func()) {
 	t.Helper()
+	return fakeCoreRPCWithLookup(t, height, hash, func() string { return hash })
+}
+
+func fakeCoreRPCWithLookup(t *testing.T, height int64, hash string, lookup func() string) (appSettings, func()) {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -40,7 +45,7 @@ func fakeCoreRPC(t *testing.T, height int64, hash string) (appSettings, func()) 
 				json.NewEncoder(w).Encode(map[string]any{"result": nil, "error": map[string]any{"code": -8, "message": "height out of range"}, "id": "bod"})
 				return
 			}
-			result = hash
+			result = lookup()
 		case "getblockchaininfo":
 			result = map[string]any{"blocks": height, "headers": height, "bestblockhash": hash, "pruned": false, "initialblockdownload": false}
 		case "getindexinfo":

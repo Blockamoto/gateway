@@ -128,8 +128,27 @@ func (a *app) saveIndexJob(j indexJob) error {
 	a.indexJob = cloneIndexJob(j)
 	return a.updateQueuedJobLocked(j)
 }
+
+// One request must describe the same committed head and chain selection in
+// provider coverage, Live and instance details. Never reuse it across polls.
+type indexHeadObservation struct {
+	store *indexStore
+	chain string
+	err   error
+}
+
+func (a *app) observeIndexHead(id string) indexHeadObservation {
+	store, err := indexStoreHead(a.dataDir, id)
+	head := indexHeadObservation{store: store, err: err}
+	if err == nil && store.checkpoint != nil {
+		head.chain = a.indexChainState(store.checkpoint)
+	}
+	return head
+}
+
 func (a *app) indexStatus() indexStatusView {
-	out := indexStatusView{Definitions: indexDefinitions(), Providers: a.indexProviderViews(), Instances: []indexInstance{}, Live: []indexLiveView{}, Job: a.indexJobSnapshot()}
+	blocks := a.observeIndexHead("blocks")
+	out := indexStatusView{Definitions: indexDefinitions(), Providers: a.indexProvidersWithBlocks(blocks), Instances: []indexInstance{}, Live: []indexLiveView{}, Job: a.indexJobSnapshot()}
 	out.Run = a.indexRunSnapshot()
 	if state, err := readBlocksBodyMigration(a.dataDir); err != nil {
 		out.Errors = append(out.Errors, "Blocks migration: "+err.Error())
@@ -146,12 +165,12 @@ func (a *app) indexStatus() indexStatusView {
 	if queueErr != nil {
 		out.Errors = append(out.Errors, "queue: "+queueErr.Error())
 	}
-	if live, err := a.indexLiveViews(); err != nil {
+	if live, err := a.indexLiveViews(&blocks); err != nil {
 		out.Errors = append(out.Errors, "live: "+err.Error())
 	} else {
 		out.Live = live
 	}
-	s, err := indexStoreHead(a.dataDir, "blocks")
+	s, err := blocks.store, blocks.err
 	if err != nil {
 		out.Errors = append(out.Errors, "blocks: "+err.Error())
 	} else if s.checkpoint != nil {
@@ -159,7 +178,7 @@ func (a *app) indexStatus() indexStatusView {
 			Mode: s.head.Mode, Definition: s.definition.ID, Version: s.definition.Version,
 			Network: s.definition.Network, Coverage: []heightInterval{{s.checkpoint.From, s.checkpoint.Height}}, Gaps: []heightInterval{},
 			Completeness: "recorded_contiguous_range; history_rechecked_on_resume",
-			Verification: "locally_derived; " + a.indexChainState(s.checkpoint),
+			Verification: "locally_derived; " + blocks.chain,
 			Provenance:   "Verified Bitcoin blocks", Retention: s.head.Retention, Queryable: true,
 			Serveable: a.indexPublicationMatches("blocks", s.checkpoint), Checkpoint: s.checkpoint, Note: a.indexInstanceNote(s),
 		})

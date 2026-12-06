@@ -63,6 +63,10 @@ type indexProviderState struct {
 // resolution. Core inspection uses the existing short-lived status cache and
 // bounded local status RPCs; a configured provider is not assumed connected.
 func (a *app) indexProviderViews() []indexProviderView {
+	return a.indexProvidersWithBlocks(a.observeIndexHead("blocks"))
+}
+
+func (a *app) indexProvidersWithBlocks(head indexHeadObservation) []indexProviderView {
 	a.settingsMu.RLock()
 	s := a.settings
 	a.settingsMu.RUnlock()
@@ -72,7 +76,8 @@ func (a *app) indexProviderViews() []indexProviderView {
 	}
 	local := indexProviderState{}
 	local.BitcoinPeersAvailable = !s.NetworkDisabled && a.network != nil && len(a.network.listSessions()) > 0
-	if store, err := indexStoreHead(a.dataDir, "blocks"); err == nil && store.checkpoint != nil && a.indexChainState(store.checkpoint) == "selected_chain" {
+	if head.chain == "selected_chain" {
+		store := head.store
 		local.CommittedBlocks = []heightInterval{{From: store.checkpoint.From, To: store.checkpoint.Height}}
 	}
 	local.CoreHeaderServing = a.currentBitcoinServing().Archival

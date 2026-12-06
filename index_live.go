@@ -384,6 +384,10 @@ func (a *app) indexTipFreshness() (chainAuthorityView, bool, string) {
 }
 
 func (a *app) indexLiveView(id string, policy indexLivePolicy) indexLiveView {
+	return a.indexLiveViewWithBlocks(id, policy, nil)
+}
+
+func (a *app) indexLiveViewWithBlocks(id string, policy indexLivePolicy, blocks *indexHeadObservation) indexLiveView {
 	view := indexLiveView{Stopped: policy.Stopped, Index: id, Enabled: policy.Enabled, Paused: policy.Paused, Retention: policy.Retention, State: "off", CheckpointHeight: -1, TipHeight: -1, Updated: policy.Updated}
 	if err := requireReleaseIndexRequest(indexBuildRequest{Index: id, Outputs: policy.Outputs, RetainSatHistory: policy.RetainSatHistory, ConventionalIDs: policy.ConventionalIDs}); err != nil {
 		view.Enabled, view.On, view.Paused = false, false, true
@@ -407,14 +411,20 @@ func (a *app) indexLiveView(id string, policy indexLivePolicy) indexLiveView {
 	if policy.InitialFrom != nil {
 		view.InitialFrom = *policy.InitialFrom
 	}
-	s, err := indexStoreHead(a.dataDir, id)
-	if err != nil {
-		view.State, view.Error = "error", err.Error()
+	var head indexHeadObservation
+	if id == "blocks" && blocks != nil {
+		head = *blocks
+	} else {
+		head = a.observeIndexHead(id)
+	}
+	if head.err != nil {
+		view.State, view.Error = "error", head.err.Error()
 		return view
 	}
+	s := head.store
 	if s.checkpoint != nil {
 		view.CheckpointHeight = s.checkpoint.Height
-		view.ChainState = a.indexChainState(s.checkpoint)
+		view.ChainState = head.chain
 	}
 	authority, fresh, reason := a.indexTipFreshness()
 	if id == "sat-state" && s.checkpoint != nil {
@@ -531,7 +541,7 @@ func (a *app) indexLiveView(id string, policy indexLivePolicy) indexLiveView {
 	return view
 }
 
-func (a *app) indexLiveViews() ([]indexLiveView, error) {
+func (a *app) indexLiveViews(blocks *indexHeadObservation) ([]indexLiveView, error) {
 	policies, err := a.indexLivePolicies()
 	if err != nil {
 		return nil, err
@@ -543,7 +553,7 @@ func (a *app) indexLiveViews() ([]indexLiveView, error) {
 	sort.Strings(ids)
 	views := make([]indexLiveView, 0, len(ids))
 	for _, id := range ids {
-		views = append(views, a.indexLiveView(id, policies[id]))
+		views = append(views, a.indexLiveViewWithBlocks(id, policies[id], blocks))
 	}
 	return views, nil
 }

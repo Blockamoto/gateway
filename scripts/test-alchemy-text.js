@@ -28,7 +28,19 @@ async function check({page,click,act,code}){
     assert(await act('save').isDisabled());
   }
   await click('collapse','code');assert.match(await box.inputValue(),/collect totals/);
-  await click('revert-text');assert.equal(await box.inputValue(),original);
+  await click('compare-text');
+  const originalBox=await box.elementHandle();
+  await act('revert-text').focus();await page.keyboard.press('Enter');
+  assert.equal(await box.inputValue(),original);
+  assert(await box.evaluate(n=>n===document.activeElement),'Return keyboard focus to the restored text');
+  assert(await originalBox.evaluate(n=>n.isConnected),'Keep the original editor and its comparison open');
+  assert(await page.locator('#al-text-base').isVisible());
+  assert(await error.isHidden());
+  assert.equal(await box.getAttribute('aria-invalid'),null);
+  assert(await act('revert-text').isDisabled());
+  await page.keyboard.press('Control+End');await page.keyboard.type(' ');
+  assert.equal(await box.inputValue(),original+' ');
+  assert.deepEqual(await calls(),[]);
   await box.fill(totals);await click('apply-text');
   assert.equal(await code(),totals);assert.deepEqual(await calls(),[]);
   assert.equal(await page.locator('#al-title').inputValue(),'Renamed draft');

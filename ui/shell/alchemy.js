@@ -2457,6 +2457,13 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     id('recipe-text').value=textDraft?.text??recipe;
     actions();
   }
+  function updateTextDraft(box,recipe){
+    const text=box.value;
+    textDraft=text===recipe?null:{text,base:textDraft?.base??recipe};
+    box.removeAttribute('aria-invalid');id('text-error').hidden=true;
+    q('.al-summary').textContent=textDraft?'Unapplied changes':'Recipe text';
+    message();actions();
+  }
   async function applyText(){
     if(!textDraft)return;
     const draft=textDraft,box=id('recipe-text'),error=id('text-error');
@@ -2930,7 +2937,11 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       base.hidden=!base.hidden;toggle.setAttribute('aria-expanded',String(!base.hidden));
       toggle.textContent=(base.hidden?'Show':'Hide')+' current bench recipe';return
     }
-    if(cmd==='revert-text'){textDraft=null;message();results();return}
+    if(cmd==='revert-text'){
+      const box=id('recipe-text'),recipe=current();
+      box.value=recipe;updateTextDraft(box,recipe);
+      box.focus();return
+    }
     if(cmd==='apply-text'){await applyText();return}
     if(['new','load','preset'].includes(cmd)&&hasDraft()&&!global.confirm('Discard the unsaved recipe draft and temporary flasks?'))return;
     if(cmd==='new'){reset();root.scrollTop=0;return}
@@ -3461,13 +3472,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     }
   });
   el.addEventListener('input',e=>{
-    if(e.target===id('recipe-text')){
-      const text=e.target.value,recipe=current();
-      textDraft=text===recipe?null:{text,base:textDraft?.base??recipe};
-      e.target.removeAttribute('aria-invalid');id('text-error').hidden=true;
-      q('.al-summary').textContent=textDraft?'Unapplied changes':'Recipe text';
-      message();actions();return
-    }
+    if(e.target===id('recipe-text'))return updateTextDraft(e.target,current());
     if(e.target===id('field-search')){
       fieldSearch=e.target.value;
       if(fieldSearch.trim())searchBench();

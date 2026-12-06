@@ -374,24 +374,25 @@ func (a *app) listBTracks(ctx context.Context) ([]bTrackListing, error) {
 	out := make([]bTrackListing, 0, len(heads))
 	for _, e := range heads {
 		list := bTrackListing{bTrackEntry: e, Coverage: []bTrackRange{}}
+		// The authenticated recipe lives in the profile. Its result packs may
+		// be on a disconnected drive, so report coverage separately.
 		store, err := openBTrackStore(a.dataDir, e.ID, e.Revision)
-		if err != nil {
-			return nil, err
+		if err == nil {
+			var anchors []recipeCoverageAnchor
+			anchors, err = store.Coverage(ctx, 0, 2147483647, 4097)
+			if err == nil && len(anchors) > 0 {
+				if len(anchors) > 4096 {
+					list.Truncated = true
+					anchors = anchors[:4096]
+				}
+				list.Coverage, err = a.bTrackSelectedRanges(ctx, anchors)
+			}
 		}
-		anchors, err := store.Coverage(ctx, 0, 2147483647, 4097)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		if err != nil {
 			list.CoverageError = err.Error()
-		} else {
-			if len(anchors) > 4096 {
-				list.Truncated = true
-				anchors = anchors[:4096]
-			}
-			if len(anchors) > 0 {
-				list.Coverage, err = a.bTrackSelectedRanges(ctx, anchors)
-				if err != nil {
-					list.CoverageError = err.Error()
-				}
-			}
 		}
 		out = append(out, list)
 	}

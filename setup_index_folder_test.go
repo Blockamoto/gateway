@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -55,5 +56,81 @@ func TestGatewayIndexFolder(t *testing.T) {
 		if _, err := setGatewayIndexFolder(other, dir); err == nil {
 			t.Fatalf("accepted %q", dir)
 		}
+	}
+}
+
+func TestDisconnectedIndexFolderKeepsRecipeDefinitions(t *testing.T) {
+	profile, external := t.TempDir(), t.TempDir()
+	if _, err := setGatewayIndexFolder(profile, external); err != nil {
+		t.Fatal(err)
+	}
+	root, err := gatewayIndexRoot(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Dir(root) != external || !strings.HasPrefix(filepath.Base(root), "Gateway-index-") {
+		t.Fatal("unexpected test container")
+	}
+	a := &app{dataDir: profile}
+	closeWorker := a.registerBRecipeRoutes(http.NewServeMux())
+	defer closeWorker()
+	ctx := context.Background()
+	entry, err := a.saveBTrack(ctx, bTrackEntry{ID: "saved-output", Title: "Saved output", Recipe: "blocks\ntransactions\noutputs\nselect value_sats"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(offline bool) {
+		t.Helper()
+		restarted := &app{dataDir: profile}
+		r := setupFolderRequest("GET", "")
+		r.URL.Path = "/api/v1/index/recipe-tracks"
+		w := httptest.NewRecorder()
+		restarted.handleBTracks(w, r)
+		if w.Code != 200 {
+			t.Fatalf("listing: %d %s", w.Code, w.Body.String())
+		}
+		var result struct {
+			Recipes []bTrackListing `json:"recipes"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || len(result.Recipes) == 0 {
+			t.Fatal("recipe list", err, w.Body.String())
+		}
+		var got bTrackListing
+		for _, item := range result.Recipes {
+			if item.ID == entry.ID {
+				got = item
+			}
+		}
+		if got.ID != entry.ID || got.Revision != entry.Revision || got.Recipe != entry.Recipe || got.Coverage == nil || len(got.Coverage) != 0 || (got.CoverageError != "") != offline {
+			t.Fatalf("incorrect listing: %+v", got)
+		}
+	}
+	check(false)
+	detached := root + ".offline"
+	if err := os.Rename(root, detached); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	if _, err := openBTrackStore(profile, entry.ID, entry.Revision); err == nil {
+		t.Fatal("storage unexpectedly fell back to the profile")
+	}
+	if _, err := os.Stat(filepath.Join(profile, "recipe-workbench", "track-results-v1")); !os.IsNotExist(err) {
+		t.Fatal("unexpected local result directory", err)
+	}
+	if err := os.Rename(detached, root); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := a.listBTracks(cancelled); err != context.Canceled {
+		t.Fatal("cancelled listing", err)
+	}
+	head := filepath.Join(bTrackDefinitionDir(profile, entry.ID), "head.json")
+	if err := os.WriteFile(head, []byte(`{"id":"wrong"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.listBTracks(ctx); err == nil {
+		t.Fatal("corrupt definition must still fail")
 	}
 }

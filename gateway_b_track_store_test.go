@@ -8,6 +8,7 @@ import (
 	"os"
 	"reflect"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -233,5 +234,58 @@ func TestBTrackStoreIncompleteTailAndConcurrentWriters(t *testing.T) {
 	}
 	for h := int64(4); h < 14; h++ {
 		bStoreTestRead(t, s, h, indexDigest(h), "[]")
+	}
+}
+
+// Signal once the entry check has observed a live context. Holding the pack
+// lock prevents the operation from reading the index before cancellation.
+type bStoreEntryContext struct {
+	context.Context
+	checks  atomic.Int32
+	checked chan struct{}
+}
+
+func (c *bStoreEntryContext) Err() error {
+	err := c.Context.Err()
+	if c.checks.Add(-1) == 0 {
+		close(c.checked)
+	}
+	return err
+}
+
+func TestBTrackStoreCancelBeforeGroupRead(t *testing.T) {
+	for _, op := range []string{"read", "coverage", "repair"} {
+		t.Run(op, func(t *testing.T) {
+			s := bStoreTestOpen(t, t.TempDir())
+			parent, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			ctx := &bStoreEntryContext{Context: parent, checked: make(chan struct{})}
+			ctx.checks.Store(1)
+			if op == "coverage" {
+				ctx.checks.Store(2) // Window check, then the first group visit.
+			}
+			lock := s.groupLock(0)
+			lock.Lock()
+			done := make(chan error, 1)
+			go func() {
+				var err error
+				switch op {
+				case "read":
+					_, _, _, err = s.Read(ctx, 0, indexDigest(0))
+				case "coverage":
+					_, err = s.Coverage(ctx, 0, 31, 32)
+				case "repair":
+					data := json.RawMessage("[]")
+					err = s.Repair(ctx, 0, indexDigest(0), recipeStoreHash(data), data, bStoreTestGuard)
+				}
+				done <- err
+			}()
+			<-ctx.checked
+			cancel()
+			lock.Unlock()
+			if err := <-done; !errors.Is(err, context.Canceled) {
+				t.Fatalf("%s reported %v after cancellation", op, err)
+			}
+		})
 	}
 }

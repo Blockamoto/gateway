@@ -230,6 +230,19 @@ func bTrackCheckPoint(ctx context.Context, height int64, blockHash string) error
 	return ctx.Err()
 }
 
+// Recheck after waiting for the group lock and after disk I/O. An
+// interrupted lookup must not be reported as a gap or a changed repair target.
+func (s *bTrackStore) readLockedIndex(ctx context.Context, first int64) (bTrackPackIndex, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return bTrackPackIndex{}, false, err
+	}
+	p, exists, err := s.readIndex(first)
+	if err == nil {
+		err = ctx.Err()
+	}
+	return p, exists, err
+}
+
 // found=true with an error identifies a damaged committed result. The digest
 // remains available to a repair caller. Other slots in the pack are independent.
 func (s *bTrackStore) Read(ctx context.Context, height int64, blockHash string) (json.RawMessage, string, bool, error) {
@@ -240,7 +253,7 @@ func (s *bTrackStore) Read(ctx context.Context, height int64, blockHash string) 
 	lock := s.groupLock(first)
 	lock.RLock()
 	defer lock.RUnlock()
-	p, _, err := s.readIndex(first)
+	p, _, err := s.readLockedIndex(ctx, first)
 	if err != nil {
 		return nil, "", false, err
 	}
@@ -273,10 +286,7 @@ func (s *bTrackStore) Publish(ctx context.Context, height int64, blockHash strin
 		lock := s.groupLock(first)
 		lock.Lock()
 		defer lock.Unlock()
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		p, exists, err := s.readIndex(first)
+		p, exists, err := s.readLockedIndex(ctx, first)
 		if err != nil {
 			return err
 		}
@@ -342,7 +352,7 @@ func (s *bTrackStore) Repair(ctx context.Context, height int64, blockHash, expec
 		lock := s.groupLock(first)
 		lock.Lock()
 		defer lock.Unlock()
-		p, _, err := s.readIndex(first)
+		p, _, err := s.readLockedIndex(ctx, first)
 		if err != nil {
 			return err
 		}
@@ -401,7 +411,7 @@ func (s *bTrackStore) Coverage(ctx context.Context, from, to int64, limit int) (
 		}
 		lock := s.groupLock(base)
 		lock.RLock()
-		p, _, err := s.readIndex(base)
+		p, _, err := s.readLockedIndex(ctx, base)
 		lock.RUnlock()
 		if err != nil {
 			return err

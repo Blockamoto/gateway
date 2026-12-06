@@ -1,12 +1,15 @@
 package main
 
 import (
+	"crypto/sha256"
 	"embed"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -96,6 +99,11 @@ func (a *app) serveGatewayShell(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src "+frame+"; frame-ancestors "+ancestors+"; object-src 'none'; base-uri 'none'; form-action 'self'")
 	fmt.Fprint(w, html)
 }
+
+// Only allowlisted, immutable embedded assets have validators. Keep just the
+// digest per file, never a second copy of the shell or a session response.
+var shellAssetTags sync.Map
+
 func (a *app) handleShellAsset(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(r.URL.Path, "/shell/")
 	switch name {
@@ -118,10 +126,23 @@ func (a *app) handleShellAsset(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	b, e := gatewayShell.ReadFile("ui/shell/" + name)
+	file, e := gatewayShell.Open("ui/shell/" + name)
 	if e != nil {
 		http.NotFound(w, r)
 		return
+	}
+	defer file.Close()
+	// embed.FS guarantees seeking on regular files.
+	content := file.(io.ReadSeeker)
+	tag, ok := shellAssetTags.Load(name)
+	if !ok {
+		digest := sha256.New()
+		if _, err := io.Copy(digest, content); err != nil {
+			http.Error(w, "Gateway asset unavailable", http.StatusInternalServerError)
+			return
+		}
+		tag = fmt.Sprintf(`"%x"`, digest.Sum(nil))
+		shellAssetTags.Store(name, tag)
 	}
 	ct := "text/css; charset=utf-8"
 	if name == "recipe-help.html" {
@@ -140,8 +161,10 @@ func (a *app) handleShellAsset(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", ct)
 	w.Header().Set("Cache-Control", "no-cache")
-	w.Write(b)
+	w.Header().Set("ETag", tag.(string))
+	http.ServeContent(w, r, name, time.Time{}, content)
 }
+
 func (a *app) handleNavigate(w http.ResponseWriter, r *http.Request) {
 	var q struct {
 		Address string `json:"address"`

@@ -92,3 +92,50 @@ func TestSettingsControlFailureDoesNotApply(t *testing.T) {
 		})
 	}
 }
+
+func TestSetupCompletionFailureCanResume(t *testing.T) {
+	a := listenerTestProfile(t)
+	before := []byte(`{"schema":2,"stage":4,"flow_stage":1,"browser":"edge","profile":"Profile 2","future_field":42}`)
+	if err := os.WriteFile(a.setupPath(), before, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(a.settingsPath(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	complete := func() int {
+		w := httptest.NewRecorder()
+		a.handleSetup(w, httptest.NewRequest(http.MethodPost, "/api/v1/setup", strings.NewReader(`{"action":"complete"}`)))
+		return w.Code
+	}
+	if status := complete(); status != http.StatusInternalServerError {
+		t.Fatalf("failed completion returned %d", status)
+	}
+	after, err := os.ReadFile(a.setupPath())
+	if err != nil || !bytes.Equal(after, before) || a.settings.Onboarded || a.readSetup().Completed {
+		t.Fatalf("failed completion changed progress: onboarded=%t completed=%t read=%v", a.settings.Onboarded, a.readSetup().Completed, err)
+	}
+	if err := os.Remove(a.settingsPath()); err != nil {
+		t.Fatal(err)
+	}
+	if status := complete(); status != http.StatusOK {
+		t.Fatalf("retry returned %d", status)
+	}
+	restarted := &app{dataDir: a.dataDir}
+	saved := restarted.loadSettings()
+	p := restarted.readSetup()
+	if !p.Completed || p.Profile != "Profile 2" || !saved.Onboarded || !saved.NetworkDisabled || !saved.PrivacyMode {
+		t.Fatal("retry did not survive restart")
+	}
+}
+
+func TestSetupCompletionFailureWithoutPriorProgress(t *testing.T) {
+	a := listenerTestProfile(t)
+	if err := os.Mkdir(a.settingsPath(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	a.handleSetup(w, httptest.NewRequest(http.MethodPost, "/api/v1/setup", strings.NewReader(`{"action":"complete"}`)))
+	if _, err := os.Stat(a.setupPath()); !os.IsNotExist(err) || a.settings.Onboarded || w.Code != http.StatusInternalServerError {
+		t.Fatalf("failed completion left progress behind: status %d, stat %v", w.Code, err)
+	}
+}

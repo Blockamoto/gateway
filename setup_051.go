@@ -217,6 +217,40 @@ func (a *app) setupSnapshot() map[string]any {
 	}
 	return map[string]any{"retention": retention, "portable_preview": portablePreviewBuild != "", "browser_routing_note": previewRoutingNote, "progress": progress, "mode": mode, "version": appVersion, "data_directory": a.dataDir, "index_directory": gatewayIndexSelection(a.dataDir), "show_automatically": !settings.Onboarded && !progress.Completed, "settings": settings.public(), "core": inspectCore(settings), "core_store": a.coreStoreStatusView(), "mounted_preparation": mountedPreparationInfo(settings), "browser": browser, "native_host_registered": a.nativeHostReady(progress.Browser), "system": a.systemStatus(), "headers": a.getStatus(), "network": network, "pending": pending, "note": "Completing setup records your choices. Connectivity, browser approval and data readiness remain separate live states."}
 }
+
+// Caller holds setupMu until both completion records agree. Keep the exact
+// prior document for rollback, including fields from newer Gateway versions.
+func (a *app) saveSetupProgress(progress setupProgress, complete bool) error {
+	path := a.setupPath()
+	b, err := json.MarshalIndent(progress, "", "  ")
+	if err != nil {
+		return err
+	}
+	if !complete {
+		return atomicWriteBytes(path, b)
+	}
+	previous, readErr := os.ReadFile(path)
+	if readErr != nil && !os.IsNotExist(readErr) {
+		return readErr
+	}
+	if err = atomicWriteBytes(path, b); err != nil {
+		return err
+	}
+	if err = a.updateSettings(func(s *appSettings) { s.Onboarded = true }); err == nil {
+		return nil
+	}
+	var rollback error
+	if os.IsNotExist(readErr) {
+		rollback = os.Remove(path)
+	} else {
+		rollback = atomicWriteBytes(path, previous)
+	}
+	if rollback != nil {
+		return fmt.Errorf("could not finish setup (%w) or restore progress (%v)", err, rollback)
+	}
+	return err
+}
+
 func (a *app) handleSetup(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "GET" {
 		writeJSON(w, a.setupSnapshot())
@@ -332,22 +366,11 @@ func (a *app) handleSetup(w http.ResponseWriter, r *http.Request) {
 			s.IntegrationReviewed = true
 		}
 		s.Updated = time.Now().UTC()
-		b, _ := json.MarshalIndent(s, "", "  ")
-		e := atomicWriteBytes(a.setupPath(), b)
+		e := a.saveSetupProgress(s, q.Action == "complete")
 		a.setupMu.Unlock()
 		if e != nil {
 			jsonError(w, 500, e)
 			return
-		}
-		if q.Action == "complete" {
-			a.settingsMu.Lock()
-			a.settings.Onboarded = true
-			settings := a.settings
-			a.settingsMu.Unlock()
-			if e = a.saveSettings(settings); e != nil {
-				jsonError(w, 500, e)
-				return
-			}
 		}
 	default:
 		jsonError(w, 400, fmt.Errorf("unsupported setup action"))

@@ -49,6 +49,11 @@ async function main(){
         if(!view)return Response.json(ready);
         if(view==='transactions'){
           const offset=Number(searchParams.get('offset'));
+          if(window.pagingAttempts){
+            pagingAttempts.push(offset);
+            if(window.holdPage)await new Promise(resolve=>window.finishPage=resolve);
+            if(pagingAttempts.length===1)return Response.json({error:'Temporary page failure'},{status:503});
+          }
           const rows=Array.from({length:offset?1:30},(_,i)=>({tx_index:offset+i,txid:(offset+i+1).toString(16).padStart(64,'0')}));
           return Response.json({...ready,rows,total:31});
         }
@@ -118,12 +123,32 @@ async function main(){
     await page.evaluate(()=>{window.delayChildren=true;window.pending=[];});
     await tx.click();
     await page.waitForFunction(()=>pending.length===2);
-    await button('Next Transactions').click();
-    await button('Transaction 30').waitFor();
+    await page.evaluate(()=>{window.pagingAttempts=[]});
+    await button('Next Transactions').focus();await page.keyboard.press('Enter');
+    await page.getByText('Temporary page failure',{exact:true}).waitFor();
+    const retry=button('Retry Transactions');
+    assert(await retry.isVisible(),'Failed page has no direct retry');
+    assert(await retry.evaluate(node=>document.activeElement===node));
     assert(await page.evaluate(()=>pending.every(item=>item.signal.aborted)));
+    await page.keyboard.press('Enter');
+    await button('Transaction 30').waitFor();
+    assert.deepEqual(await page.evaluate(()=>pagingAttempts),[30,30]);
+    assert(await retry.isHidden());
+    assert(await button('Previous Transactions').evaluate(node=>document.activeElement===node));
     await page.evaluate(()=>{pending.forEach(item=>item.resolve());window.pending=[];});
     await button('Previous Transactions').click();
     assert.deepEqual(await page.evaluate(()=>posts),[],'Previous page requested a block');
+    await tx.waitFor();
+    await page.evaluate(()=>{window.holdPage=true});
+    await button('Next Transactions').focus();await page.keyboard.press('Enter');
+    await page.waitForFunction(()=>!!window.finishPage);
+    const other=button('Block 0');
+    await other.focus();
+    await page.evaluate(()=>{window.holdPage=false;window.finishPage()});
+    await button('Transaction 30').waitFor();
+    assert(await other.evaluate(node=>document.activeElement===node),'A late page must not steal moved focus');
+    await button('Previous Transactions').tap();
+    await tx.waitFor();
     await tx.click();
     await page.waitForFunction(()=>pending.length===2);
     await button('Block 0').click();
@@ -134,7 +159,7 @@ async function main(){
     assert.deepEqual(await page.evaluate(()=>posts),[],'Collapsed block requested a recovery');
     await page.evaluate(()=>{window.delayChildren=false;});
     await button('Block 0').click();
-    await page.getByText('Block bytes unavailable. Select Apply to retry.',{exact:true}).first().waitFor();
+    await page.getByText('Block bytes unavailable. Select Retry to check again.',{exact:true}).first().waitFor();
     await tx.click();
     await tx.click();
     await button('Input 0 · transaction 0').waitFor();
@@ -148,7 +173,7 @@ async function main(){
     await page.evaluate(()=>{window.changed=false;window.evicted=true;});
     await page.getByRole('button',{name:/^Filter Inputs by /}).first().click();
     await button('Apply Inputs').click();
-    await page.getByText('Block bytes unavailable. Select Apply to retry.',{exact:true}).waitFor();
+    await page.getByText('Block bytes unavailable. Select Retry to check again.',{exact:true}).waitFor();
     assert.deepEqual(await page.evaluate(()=>posts),[block,block]);
     await page.evaluate(()=>{window.evicted=false;window.delayChildren=true;window.pending=[];});
     await button('Transaction 1').click();

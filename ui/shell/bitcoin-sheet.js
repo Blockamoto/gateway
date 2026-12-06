@@ -82,7 +82,9 @@ window.GatewayBitcoinSheet=(()=>{
       query={};sort=primary;order='asc';leaveJump();load(0);
     });
     reset.hidden=true;
-    pager.append(el('strong',name),status,reset,prev,next);
+    const retry=button('Retry','Retry '+name);
+    retry.hidden=true;
+    pager.append(el('strong',name),status,reset,retry,prev,next);
     if(fieldsButton)pager.append(fieldsButton);
     if(mode)pager.append(mode);
     footer.append(pager);
@@ -501,14 +503,22 @@ window.GatewayBitcoinSheet=(()=>{
       const local=flight;
       const abort=()=>local.abort();
       signal.addEventListener('abort',abort,{once:true});
-      if(!quiet){prev.disabled=next.disabled=true;status.textContent='Loading…';}
+      const origin=doc.activeElement;
+      const restore=target=>{
+        if(!quiet&&[prev,next,retry].includes(origin)&&(doc.activeElement===doc.body||doc.activeElement===origin))
+          target?.focus({preventScroll:true});
+      };
+      if(!quiet){
+        prev.disabled=next.disabled=true;retry.hidden=true;retry.onclick=null;
+        status.textContent='Loading…';
+      }
       const params=new URLSearchParams({...coords,...query,offset:start,limit:pageSize,sort,order});
       if(!blocks)params.set('view',kind);
       try{
         const data=await request((blocks?'/api/v1/table/blocks?':'/api/v1/table/block?')+params,undefined,local.signal);
         if(signal.aborted||ticket!==serial)return;
         if(!blocks&&(data.height!==coords.height||data.block_hash!==coords.block_hash))throw Error('The selected block changed. Refresh the table.');
-        if(!blocks&&data.state!=='ready')throw Error('Block bytes unavailable. Select Apply to retry.');
+        if(!blocks&&data.state!=='ready')throw Error('Block bytes unavailable. Select Retry to check again.');
         if(!Array.isArray(data.rows)||!Number.isSafeInteger(data.total))throw Error('Invalid Table response.');
         if(quiet&&start>0&&start>=data.total)return load(Math.max(0,Math.floor((data.total-1)/pageSize)*pageSize),true);
         const samePage=quiet&&!body.hidden&&start===offset&&data.rows.length===displayed.length&&
@@ -540,13 +550,24 @@ window.GatewayBitcoinSheet=(()=>{
         status.replaceChildren(el('span',summary),time);
         requestAnimationFrame(()=>{time.textContent=' · '+Math.round(performance.now()-begin)+' ms';});
         prev.disabled=start===0;next.disabled=start+shown>=total;body.hidden=!shown;
+        const orderOfFocus=origin===prev?[prev,next]:[next,prev];
+        restore(orderOfFocus.find(button=>!button.disabled)||header.querySelector('button'));
         if(!quiet&&panel){
           const delta=sheet.getBoundingClientRect().top-panel.getBoundingClientRect().top-panel.clientTop;
           if(delta<0)panel.scrollTop+=delta;
         }
       }catch(err){
         if(local.signal.aborted||ticket!==serial)return;
-        if(!quiet){status.textContent=err.message;body.hidden=true;}
+        if(!quiet){
+          status.textContent=err.message;body.hidden=true;
+          if(!blocks){
+            // Hidden child requests must not recover block bytes behind an error.
+            for(const key of opened.keys())dropExpansion(key);
+            retry.hidden=false;
+            retry.onclick=()=>{if(!signal.aborted&&ticket===serial)load(start)};
+            restore(retry);
+          }
+        }
       }finally{
         signal.removeEventListener('abort',abort);
         if(flight===local){

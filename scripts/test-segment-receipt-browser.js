@@ -87,6 +87,21 @@ async function main(){
   await verify(receipt);
   assert.deepEqual(await page.evaluate(()=>calls.map(c=>c[1])),['GET','POST']);
   const reviewButton=page.getByRole('button',{name:'Review deletion of Raw Blocks'});
+  // Leaving while the POST is outstanding must not restore an earlier success.
+  await page.evaluate(()=>{window.finishDelete=null;window.refreshed=false;openReview()});
+  await reviewButton.click();await confirm.click();
+  await page.waitForFunction(()=>!!window.finishDelete);
+  await page.evaluate(()=>openReview());
+  assert.match(await receipt.innerText(),/Deletion not confirmed/);
+  assert.match(await receipt.innerText(),/10–11/);
+  assert.doesNotMatch(await receipt.innerText(),/cleanup pending|Applied inclusive/);
+  await page.evaluate(async()=>{
+   window.finishDelete();
+   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  });
+  assert.match(await receipt.innerText(),/Deletion not confirmed/);
+  assert.equal(await page.evaluate(()=>window.refreshed),false);
+  assert.deepEqual(await page.evaluate(()=>calls.map(c=>c[1])),['GET','POST','GET','POST']);
   await page.evaluate(()=>{window.lostReply=true});
   await reviewButton.click();await confirm.click();
   await receipt.getByText('Deletion not confirmed').waitFor();
@@ -97,7 +112,7 @@ async function main(){
   await reviewButton.click();await keep.click();
   assert(await review.isHidden());
   assert(await reviewButton.evaluate(b=>document.activeElement===b));
-  assert.deepEqual(await page.evaluate(()=>calls.map(c=>c[1])),['GET','POST','GET','POST','GET']);
+  assert.deepEqual(await page.evaluate(()=>calls.map(c=>c[1])),['GET','POST','GET','POST','GET','POST','GET']);
   assert.deepEqual(requests,['http://127.0.0.1/']);
   assert.deepEqual(errors,[]);
   console.log('PASS segment storage review, pending cleanup and restored receipt');

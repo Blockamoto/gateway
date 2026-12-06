@@ -84,13 +84,20 @@ window.GatewayWorkspaceResources=(()=>{
           busy=deleting=bin.disabled=keep.disabled=confirm.disabled=true;
           const pending=el('p','Deletion submitted. Waiting for confirmation…','small');
           pending.setAttribute('role','status');panel.append(pending);
+          const scope=range?'blocks '+(range.from??'saved start')+'–'+(range.to??'saved end'):'the reviewed scope';
+          const unconfirmed=reason=>({failed:true,indices:[...selected],...(range?{range}:{}),
+            note:reason+' The request covered '+scope+'. Check saved coverage and review the exact scope again before retrying.'});
+          // Closing the inspector can cancel the read after the server commits.
+          // Never show an earlier success as the result of this submission.
+          result.hidden=true;
+          onReceipt?.(unconfirmed('No confirmation was recorded.'));
           try{
             let removed;
             try{
               removed=await api('/api/v1/index/delete',{indices:selected,...(range?{range}:{}),review_id:value.review_id});
             }catch(error){
               if(dead||ticket!==serial)return;
-              const failed={failed:true,indices:[...selected],...(range?{range}:{}),note:error.message+' Check saved coverage and review the exact scope again before retrying.'};
+              const failed=unconfirmed(error.message);
               keep.textContent='Close review';
               showReceipt(failed);onReceipt?.(failed);
               panel.append(el('p',failed.note,'small bitmap-validation-issue'));

@@ -15,9 +15,14 @@ try{
  result.before=await observe();assert(!['running','waiting','queued','pausing'].includes(result.before.run.run?.state),'Preview must have no active indexing run.');
  assert(!(result.before.run.prepared?.consumers||[]).some(c=>c.armed),'This read-only journey requires unarmed browse consumers.');
  page.on('pageerror',e=>result.errors.push(e.message));
+ const panelStatusReads=[];
+ page.on('request',req=>{
+  const path=new URL(req.url()).pathname;
+  if(['/api/v1/setup','/api/v1/network'].includes(path)&&new URL(req.frame().url()).searchParams.get('workspace-panel')==='peers')panelStatusReads.push(path);
+ });
  let peerReads=0;
  page.on('request',req=>{if(req.url()===origin+'/api/v1/peers?core=1')peerReads++;});
- await context.route('**/*',async route=>{const req=route.request(),url=new URL(req.url()),entry={method:req.method(),path:url.pathname};result.requests.push(entry);if(url.origin===origin&&['/api/v1/navigate','/api/v1/index/block-map','/api/v1/bitmap/view','/api/v1/bitmap/target-coverage'].includes(url.pathname)){result.intercepted_content.push(entry);return route.fulfill({status:404,contentType:'application/json',body:JSON.stringify({error:'No block content is supplied by this read-only navigation fixture.'})});}if(url.origin!==origin||req.method()!=='GET'||!(reads.has(url.pathname)||url.pathname.startsWith('/shell/'))){result.blocked.push(entry);return route.abort();}const name=url.pathname.replace('/shell/','');if(args.source&&['app.js','timeline-explorer.js','index-timeline.js','index-timeline.css','index-transport.js','index-workspace.js'].includes(name))return route.fulfill({status:200,contentType:name.endsWith('.js')?'application/javascript':'text/css',body:fs.readFileSync(path.join(__dirname,'../ui/shell',name))});return route.continue();});
+ await context.route('**/*',async route=>{const req=route.request(),url=new URL(req.url()),entry={method:req.method(),path:url.pathname};result.requests.push(entry);if(url.origin===origin&&['/api/v1/navigate','/api/v1/index/block-map','/api/v1/bitmap/view','/api/v1/bitmap/target-coverage'].includes(url.pathname)){result.intercepted_content.push(entry);return route.fulfill({status:404,contentType:'application/json',body:JSON.stringify({error:'No block content is supplied by this read-only navigation fixture.'})});}if(url.origin!==origin||req.method()!=='GET'||!(reads.has(url.pathname)||url.pathname.startsWith('/shell/'))){result.blocked.push(entry);return route.abort();}const name=url.pathname.replace('/shell/','');if(args.source&&['app.js','network.js','timeline-explorer.js','index-timeline.js','index-timeline.css','index-transport.js','index-workspace.js'].includes(name))return route.fulfill({status:200,contentType:name.endsWith('.js')?'application/javascript':'text/css',body:fs.readFileSync(path.join(__dirname,'../ui/shell',name))});return route.continue();});
  await page.goto(origin+'/?resolve=indexes.gateway',{waitUntil:'domcontentloaded'});const frame=page.frameLocator('#indexes-module'),stage=frame.locator('#index-timeline'),compact=frame.locator('.timeline-compact-label');await compact.locator('#timeline-run-start').waitFor({state:'visible'});await frame.locator('#timeline-compact-scrubber').waitFor();
  const navigate=async address=>{await page.locator('#address').fill(address);await page.locator('#address-form').evaluate(n=>n.requestSubmit());await page.waitForFunction(address=>new URL(location.href).searchParams.get('resolve')===address&&document.getElementById('address').value===address,address);};
  await frame.locator('#index-timeline[data-healthy="true"]').waitFor();
@@ -76,6 +81,7 @@ try{
  await page.waitForFunction(()=>document.getElementById('address').value==='peers.gateway');
  await frame.locator('#timeline-peers-tab[aria-selected="true"]').waitFor();
  await loaded.first().waitFor({state:'attached'});
+ assert.deepEqual(panelStatusReads,[],'Peers must not repeat the shell status and setup reads');
  assert.equal(peerReads,2,'Returning after a hidden interval refreshes Peers once');
  result.checks.push('One Peers request on open, drawer preserved on repeated visibility, one refresh on return.');
  await compact.getByRole('button',{name:'Forward',exact:true}).click();

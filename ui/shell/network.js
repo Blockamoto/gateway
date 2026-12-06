@@ -9,6 +9,8 @@
  let core=false,recipe=null;
  const steps=()=>[0,1,2,3,4,5];
  const event=(type,detail)=>window.dispatchEvent(new CustomEvent(type,{detail}));
+ const embeddedPanel=document.body.classList.contains('workspace-service-document');
+ let readinessTimer;
  let snapshot=null,network=null,indexStatus=null,stage=0,working=false,previousFocus=null,readinessBusy=false,routingFailure=false;
  async function api(path,body){const ctl=new AbortController(),timer=path.endsWith('/folder')?null:setTimeout(()=>ctl.abort(),body?.action==='browser-routing'?120000:15000);try{const r=await fetch(path,{signal:ctl.signal,...(body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})});const v=await r.json();if(!r.ok)throw Error(v.error||r.statusText);return v}finally{clearTimeout(timer)}}
  function error(e){$('setup-error').textContent=e.message||String(e);$('setup-error').hidden=false;}
@@ -437,11 +439,17 @@
    routingFailure=false;$('setup-error').hidden=true;
    if(!$('gateway-setup').querySelector('.passage-stars'))$('gateway-setup').insertAdjacentHTML('afterbegin',sky());
    render();if(!$('gateway-setup').open)$('gateway-setup').showModal();
+   // Embedded Settings has no status bar. It only needs browser readiness
+   // checks while the user is actually in Setup.
+   if(embeddedPanel&&!readinessTimer)readinessTimer=setInterval(()=>{
+    if(document.body.dataset.panelVisible!=='false')refreshReadiness();
+   },2500);
    centreRail();if(target==='browser')$('setup-companion').click();
    $('setup-title').focus();
   }catch(e){$('header-progress').textContent=e.message}
  }
  function close(completed=false){
+  clearInterval(readinessTimer);readinessTimer=null;
   resetPointer();$('gateway-setup').close();previousFocus?.focus({preventScroll:true});
   event('gateway:enter',{completed});
  }
@@ -510,11 +518,12 @@
  $('headers-retry').onclick=async()=>{try{await api('/api/v1/headers',{action:'retry'});observeNetwork(await api('/api/v1/network'))}catch(e){$('header-progress').textContent=e.message}};
  document.addEventListener('gateway:dev-mode',()=>{if(network)renderNetwork(network)});
  document.addEventListener('gateway:index-status',event=>{indexStatus=event.detail;if(network)renderNetwork(network)});
+ if(embeddedPanel)return;
  poll();
  api('/api/v1/setup').then(async s=>{
   snapshot=s;
   const query=new URLSearchParams(location.search);
-  if(!document.body.classList.contains('workspace-service-document')&&(s.show_automatically||query.get('setup')==='1')){
+  if(s.show_automatically||query.get('setup')==='1'){
     await open(undefined,s);
   }
  }).catch(()=>{}).finally(()=>event('gateway:setup-ready',{open:$('gateway-setup').open}));

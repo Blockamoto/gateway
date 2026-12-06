@@ -217,6 +217,11 @@ async function run(){
   await next();await page.locator('#setup-enter').press('Enter');await page.locator('#gateway-setup').waitFor({state:'hidden'});
   assert.equal(progress.completed,true);assert.equal(mutations.slice(beforeSkip).some(x=>x.body?.action==='browser-routing'||x.path.includes('/browser/')||x.body?.action==='retention'),false);
   settings.serve_data=true; // Pre-existing opt-in for the independent Settings test.
+  const panelReads=[];
+  page.on('request',req=>{
+   const path=new URL(req.url()).pathname;
+   if(req.method()==='GET'&&['/api/v1/setup','/api/v1/network'].includes(path)&&new URL(req.frame().url()).searchParams.get('workspace-panel')==='settings')panelReads.push(path);
+  });
   async function mountSettings(){
    await page.evaluate(()=>{
     document.querySelector('#fixture-settings-frame')?.remove();
@@ -232,6 +237,8 @@ async function run(){
   settings.network_disabled=false;
   settings.headers_paused=false;
   let panel=await mountSettings();
+  await page.waitForTimeout(2750);
+  assert.deepEqual(panelReads,[],'An idle Settings frame must not poll the hidden shell status bar');
   assert.equal(await panel.locator('#cache-blocks').count(),0,'Settings has no second raw-body storage switch');
   assert.equal(await panel.locator('#browse-settings, #browse-tx-locator, #browse-inscriptions').count(),0,'Timeline Arm owns optional writes without independent Settings controls');
   await panel.getByRole('button',{name:'Privacy & storage',exact:true}).click();
@@ -273,6 +280,16 @@ async function run(){
   assert.equal(await panel.locator('#serve-data').isChecked(),false);
   assert.equal(await panel.locator('[data-bitcoin-serving-status]').innerText(),'Bitcoin serving is off in this version');
   assert.equal(await panel.locator('#network-disabled').isEnabled(),true,'The serving lock does not lock outbound connections');
+  await panel.getByRole('button',{name:'Browser access',exact:true}).click();
+  await panel.getByRole('button',{name:'Set up browser access',exact:true}).click();
+  await panel.locator('#companion-options').waitFor();
+  const beforePoll=panelReads.length;
+  await page.waitForTimeout(3100);
+  assert(panelReads.length>beforePoll&&panelReads.every(path=>path==='/api/v1/setup'),'Embedded Setup still checks browser readiness');
+  await panel.locator('#setup-close').click();
+  const afterClose=panelReads.length;
+  await page.waitForTimeout(2750);
+  assert.equal(panelReads.length,afterClose,'Closed Setup must stop its readiness checks');
   assert.deepEqual(mutations.filter(x=>x.path==='/api/v1/system/startup').map(x=>x.body),[{enabled:true}],'Only the explicit sign-in request should run, with no automatic retries');assert.deepEqual(errors,[]);
   console.log('Gateway setup browser: PASS (adaptive carousel, folder selection, pedestal rotation, hover magnification, immediate switching during save and cube retention preview, arch, legacy progress, Core-only reuse, explicit routing consent, browser-specific partial failure/retry, read-only polling, launch copy/fallback, independent Bitcoin serving, private switches, preserved choices, cancellation/save failure, reduced motion, narrow scroll containment, direct entry).');
  }finally{await browser.close();await new Promise(r=>server.close(r))}

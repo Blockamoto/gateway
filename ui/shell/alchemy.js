@@ -2934,10 +2934,6 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       const i=Number(arg);showChunk(i,Number(id('chunk-'+i).dataset.page)+(cmd==='chunk-next'?1:-1));return
     }
     if(cmd==='fingerprint'){await showFingerprint();return}
-    if(cmd==='copy-value'){
-      await global.navigator.clipboard.writeText(result.rows[Number(arg)].value);message('Value copied.');return
-    }
-    if(cmd==='copy'){await global.navigator.clipboard.writeText(id('recipe-text').value);message('Recipe copied.');return}
     if(cmd==='compare-text'){
       const base=id('text-base'),toggle=action('compare-text');
       base.hidden=!base.hidden;toggle.setAttribute('aria-expanded',String(!base.hidden));
@@ -3460,7 +3456,20 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     if(a==='delete-rule'){
       button.closest('.al-rule').remove();id('reader-preset').value='';return
     }
-    openTicket++;
+    const ticket=++openTicket;
+    // Clipboard permission can resolve after another action has locked the editor.
+    // A copy owns its feedback only, never the bench's busy state.
+    if(a==='copy'||a.startsWith('copy-value:')){
+      const recipe=a==='copy';
+      try{
+        const text=recipe?id('recipe-text').value:result.rows[Number(a.split(':')[1])].value;
+        await global.navigator.clipboard.writeText(text);
+        if(ticket===openTicket)message(recipe?'Recipe copied.':'Value copied.');
+      }catch{
+        if(ticket===openTicket)message(recipe?'Clipboard unavailable. Select the recipe text to copy it manually.':'Clipboard unavailable. The whole value was not copied.',true);
+      }
+      return;
+    }
     try{
       const job=handle(a);active=a;
       if(['apply-text','next','previous','library','presets','test','add','save','saved','read','edit-reader','op:structure','test-reader','test-parser'].includes(a)||a.startsWith('load:')){busy=true;actions()}

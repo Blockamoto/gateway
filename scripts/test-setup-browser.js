@@ -141,6 +141,14 @@ async function run(){
   await page.mouse.move(1,1);await readout('Headers only',/MB/);
   await id('blocks').focus();await readout('Raw blocks',/GB/);
   await id('headers').focus();await readout('Headers only',/MB/);
+  for(const extra of [{altKey:true},{ctrlKey:true},{metaKey:true},{shiftKey:true},{isComposing:true},{cancelled:true}]){
+   const state=await id('headers').evaluate((n,options)=>{
+    const event=new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true,cancelable:true,...options});
+    if(options.cancelled)event.preventDefault();
+    return {handled:!n.dispatchEvent(event),focused:document.activeElement===n,checked:n.getAttribute('aria-checked')};
+   },extra);
+   assert.deepEqual(state,{handled:!!extra.cancelled,focused:true,checked:'true'},'Storage changed for '+JSON.stringify(extra));
+  }
   await id('blocks').click();assert.equal(await id('headers').isChecked(),false);
   await id('headers').hover();await readout('Headers only',/MB/);
   await page.mouse.move(1,1);await readout('Raw blocks',/GB/);

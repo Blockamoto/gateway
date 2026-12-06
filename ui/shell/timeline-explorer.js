@@ -113,6 +113,7 @@ window.GatewayTimelineExplorer = (() => {
     inspectorTab.addEventListener('click',()=>selectTab('inspector'));
     explorerTab.addEventListener('click',()=>selectTab('explorer'));
     tabs.addEventListener('keydown',event=>{
+      if(event.defaultPrevented||event.isComposing||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return;
       if(!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
       event.preventDefault();const keys=[...tabs.querySelectorAll('[role=tab]')].filter(tab=>!tab.hidden).map(tab=>[...panes].find(([,entry])=>entry.tab===tab)?.[0]).filter(Boolean),at=keys.findIndex(key=>panes.get(key).tab===event.target.closest('[role=tab]')),name=event.key==='Home'?keys[0]:event.key==='End'?keys.at(-1):keys[(at+(['ArrowLeft','ArrowUp'].includes(event.key)?-1:1)+keys.length)%keys.length];selectTab(name);panes.get(name).tab.focus();
     });

@@ -264,6 +264,7 @@
    el.onclick=()=>select(key);
   }
   vessel.onkeydown=e=>{
+   if(e.defaultPrevented||e.isComposing||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;
    if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))return;
    e.preventDefault();const target=recipe.blocks?'headers':'blocks';select(target);$('setup-'+target).focus();
   };
@@ -498,7 +499,7 @@
  $('setup-close').onclick=()=>{if(!working)close()};
  $('gateway-setup').addEventListener('cancel',e=>{e.preventDefault();if(!working)close()});
  $('gateway-setup').addEventListener('keydown',e=>{
-  if(working||routingFailure||e.defaultPrevented||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;
+  if(working||routingFailure||e.defaultPrevented||e.isComposing||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;
   if(e.target.closest('input,textarea,select,summary,details,[role=radiogroup]'))return;
   const dir=e.key==='ArrowLeft'?-1:e.key==='ArrowRight'?1:0;
   if(dir){e.preventDefault();const seq=steps();move(seq[seq.indexOf(stage)+dir])}

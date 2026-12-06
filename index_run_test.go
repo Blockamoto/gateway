@@ -560,7 +560,7 @@ func TestTimelineRunOffAtAddressAndUTXOPublication(t *testing.T) {
 func TestTimelineRunCancelledIntentCannotBeResumedFromStaleSnapshot(t *testing.T) {
 	a := runTestApp(t)
 	zero := int64(0)
-	req := indexRunRequest{In: &zero, Consumers: []indexRunSelection{{Index: "tx-locator", Armed: true, Live: true}}}
+	req := indexRunRequest{In: &zero, Consumers: []indexRunSelection{{Index: "blocks", Armed: true, Live: true}}}
 	p, err := a.planIndexRun(context.Background(), req)
 	if err != nil || !p.Ready {
 		t.Fatal(p, err)
@@ -598,13 +598,13 @@ func TestTimelineRunAPIStagesOnlyAndRejectsForeignOrPerConsumerBounds(t *testing
 	if foreign.Code != 403 {
 		t.Fatal("private run settings exposed", foreign.Code)
 	}
-	for _, body := range []string{`{"in":0,"out":1,"consumers":[{"index":"tx-locator","armed":true,"from":0}]}`, `{"consumers":[{"index":"tx-locator","armed":true,"retention":"retain"}]}`} {
+	for _, body := range []string{`{"in":0,"out":1,"consumers":[{"index":"blocks","armed":true,"from":0}]}`, `{"consumers":[{"index":"blocks","armed":true,"retention":"retain"}]}`} {
 		w := indexInterfaceCall(handler, "POST", "/api/v1/index/run/prepare", body)
 		if w.Code != 400 {
 			t.Fatal("accepted a competing range or raw policy", w.Code, w.Body.String())
 		}
 	}
-	w := indexInterfaceCall(handler, "POST", "/api/v1/index/run/prepare", `{"in":0,"out":1,"consumers":[{"index":"tx-locator","armed":true,"live":true}]}`)
+	w := indexInterfaceCall(handler, "POST", "/api/v1/index/run/prepare", `{"in":0,"out":1,"consumers":[{"index":"blocks","armed":true,"live":true}]}`)
 	var prepared indexRunDocument
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &prepared) != nil || !prepared.Configured || prepared.Run != nil {
 		t.Fatal(w.Code, w.Body.String())
@@ -615,7 +615,7 @@ func TestTimelineRunAPIStagesOnlyAndRejectsForeignOrPerConsumerBounds(t *testing
 	if active {
 		t.Fatal("staging controls started an index worker")
 	}
-	w = indexInterfaceCall(handler, "POST", "/api/v1/index/run/start", `{"request":{"in":0,"out":1,"consumers":[{"index":"tx-locator","armed":true}]},"plan_id":"stale"}`)
+	w = indexInterfaceCall(handler, "POST", "/api/v1/index/run/start", `{"request":{"in":0,"out":1,"consumers":[{"index":"blocks","armed":true}]},"plan_id":"stale"}`)
 	if w.Code != 409 {
 		t.Fatal("unreviewed run started", w.Code, w.Body.String())
 	}

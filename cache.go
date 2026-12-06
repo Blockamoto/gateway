@@ -3,9 +3,11 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -93,6 +95,61 @@ func (a *app) rebuildCacheIndex() {
 	a.scheduleKnowledgeSave()
 }
 
+func (idx *cacheIndex) forgetBody(hash string, entry cachedBlockEntry) {
+	delete(idx.Blocks, hash)
+	// Another block at the same height may still be cached after a fork.
+	height := strconv.FormatInt(entry.Height, 10)
+	if idx.Heights[height] == hash {
+		delete(idx.Heights, height)
+	}
+}
+
+// A crash after eviction can leave a valid index describing missing bodies.
+// Read names in batches and only modify the index after a complete listing.
+func (idx *cacheIndex) reconcileBodies(dir string) {
+	if len(idx.Blocks) == 0 {
+		return
+	}
+	key := func(name string) string {
+		if runtime.GOOS == "windows" {
+			return strings.ToLower(name)
+		}
+		return name
+	}
+	missing := make(map[string]struct{}, len(idx.Blocks))
+	for _, entry := range idx.Blocks {
+		missing[key(entry.Prefix)] = struct{}{}
+	}
+	f, err := os.Open(dir)
+	if err != nil && !os.IsNotExist(err) {
+		return
+	}
+	if f != nil {
+		defer f.Close()
+		for len(missing) > 0 {
+			entries, err := f.ReadDir(256)
+			if err != nil && err != io.EOF {
+				return
+			}
+			for _, e := range entries {
+				if prefix, ok := strings.CutSuffix(key(e.Name()), ".block"); ok && e.Type().IsRegular() {
+					delete(missing, prefix)
+				}
+			}
+			if err == io.EOF {
+				break
+			}
+		}
+	}
+	if len(missing) > 0 {
+		for hash, entry := range idx.Blocks {
+			if _, absent := missing[key(entry.Prefix)]; absent {
+				idx.forgetBody(hash, entry)
+			}
+		}
+	}
+}
+
 func (a *app) loadCacheIndex() {
 	b, err := os.ReadFile(a.cacheIndexPath())
 	if err != nil {
@@ -110,6 +167,7 @@ func (a *app) loadCacheIndex() {
 	if idx.PrivateSpends == nil {
 		idx.PrivateSpends = map[string]bool{}
 	}
+	idx.reconcileBodies(filepath.Join(a.dataDir, "blocks", "raw"))
 	a.cacheMu.Lock()
 	a.cacheIndex = idx
 	a.cacheMu.Unlock()
@@ -502,12 +560,7 @@ func (a *app) enforceCacheLimitPolicy(force bool) {
 	a.cacheMu.Lock()
 	for hash, entry := range a.cacheIndex.Blocks {
 		if _, err := os.Stat(filepath.Join(a.dataDir, "blocks", "raw", entry.Prefix+".block")); os.IsNotExist(err) {
-			delete(a.cacheIndex.Blocks, hash)
-			// Another block at the same height may still be cached after a fork.
-			height := strconv.FormatInt(entry.Height, 10)
-			if a.cacheIndex.Heights[height] == hash {
-				delete(a.cacheIndex.Heights, height)
-			}
+			a.cacheIndex.forgetBody(hash, entry)
 		}
 	}
 	a.cacheMu.Unlock()

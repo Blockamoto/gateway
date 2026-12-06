@@ -192,3 +192,79 @@ func TestCacheRebuildSeparatesBodiesFromMetadata(t *testing.T) {
 		})
 	}
 }
+
+func TestCacheLoadReconcilesMissingBodies(t *testing.T) {
+	a := &app{dataDir: t.TempDir(), cacheIndex: newCacheIndex(), knowledgeClosing: true, settings: appSettings{ShareCache: true}}
+	dir := filepath.Join(a.dataDir, "blocks", "raw")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, prefix := range []string{"orphan", "retained", "directory"} {
+		v := blockView{Height: 6, Hash: indexDigest(prefix), Transactions: []transactionView{{TxID: indexDigest("tx-" + prefix)}}}
+		if prefix == "directory" {
+			v.Height = 9
+		}
+		indexBlockInto(&a.cacheIndex, v, prefix)
+		if err := os.WriteFile(filepath.Join(dir, prefix+".block"), []byte("body"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := a.saveCacheIndex(); err != nil {
+		t.Fatal(err)
+	}
+	for _, prefix := range []string{"orphan", "directory"} {
+		if err := os.Remove(filepath.Join(dir, prefix+".block")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, "directory.block"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	a.loadCacheIndex()
+	idx := a.cacheIndex
+	if len(idx.Blocks) != 1 || a.publicCacheBlockCount() != 1 || idx.Heights["6"] != indexDigest("retained") || idx.Heights["9"] != "" {
+		t.Errorf("stale bodies after restart: %d, heights %v", len(idx.Blocks), idx.Heights)
+	}
+	if len(idx.Tx) != 3 {
+		t.Error("lost independent lookup knowledge")
+	}
+	if err := os.Remove(filepath.Join(dir, "retained.block")); err != nil {
+		t.Fatal(err)
+	}
+	a.loadCacheIndex()
+	if size, bodies := a.cacheStats(); size != 0 || bodies != 0 || len(a.cacheIndex.Heights) != 0 {
+		t.Errorf("empty raw cache reported %d blocks and %d bytes", bodies, size)
+	}
+}
+
+func TestCacheLoadPartialListingPreservesIndex(t *testing.T) {
+	idx := newCacheIndex()
+	indexBlockInto(&idx, blockView{Hash: indexDigest(7), Height: 7}, "retained")
+	unavailable := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(unavailable, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	idx.reconcileBodies(unavailable)
+	if len(idx.Blocks) != 1 {
+		t.Fatal("a failed directory read was mistaken for an empty cache")
+	}
+	idx.reconcileBodies(filepath.Join(t.TempDir(), "absent"))
+	if len(idx.Blocks) != 0 || len(idx.Heights) != 0 {
+		t.Fatal("missing directory still advertised cached blocks")
+	}
+}
+
+func BenchmarkCacheIndexReopen(b *testing.B) {
+	a, _ := cacheUsageFixture(b)
+	if err := a.saveCacheIndex(); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		a.loadCacheIndex()
+		if len(a.cacheIndex.Blocks) != 100 {
+			b.Fatal("healthy cache lost blocks")
+		}
+	}
+}

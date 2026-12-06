@@ -4,7 +4,7 @@ const {chromium}=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-pri
 async function main(){
  const browser=await chromium.launch({channel:process.env.GATEWAY_TEST_BROWSER||'msedge'});
  try{
-   const p=await browser.newPage({viewport:{width:1024,height:740}});
+   const p=await browser.newPage({hasTouch:true,viewport:{width:1024,height:740}});
    p.setDefaultTimeout(3500);
    const errors=[];p.on('pageerror',e=>errors.push(e.message));
    await p.setContent('<main id="saved-results"></main>');
@@ -12,9 +12,13 @@ async function main(){
    await p.addStyleTag({path:path.join(root,'index-browser.css')});
    await p.addScriptTag({path:path.join(root,'index-browser.js')});
    await p.evaluate(()=>{
-     const getRecipes=()=>[{id:'test',title:'Ledger',revision:'r1',coverage:[{start_height:0,end_height:41}],state:{ledger:true}}];
+     window.reads=[];
+     window.registry=[{id:'test',title:'Ledger',revision:'r1',coverage:[{start_height:0,end_height:41}],state:{ledger:true}}];
+     const getRecipes=()=>window.registry;
      const api=async url=>{
+       reads.push(url);
        const q=new URL(url,'http://localhost/').searchParams;
+       if(q.get('index')==='other'&&q.get('revision')==='r2')return {index:'other',revision:'r2',height:Number(q.get('height')),state:'covered',block_hash:'second',rows:[{fields:{change:'received'}}]};
        if(q.get('revision')!=='r1'||q.get('index')!=='test')throw Error('lost revision');
        const height=Number(q.get('height')),name=q.get('snapshot'),next=q.get('cursor');
        const snapshots=[{mode:'utxo',name:'coins'},{mode:'sat_ranges',name:'segments'},{mode:'addresses',name:'destinations',field:'address'}];
@@ -27,7 +31,7 @@ async function main(){
        else page.coins=[{address:'address-only'}];
        return {...result,snapshot:{name},page};
      };
-     window.GatewayIndexBrowser.mountSaved({document,root:document.querySelector('main'),api,getRecipes,getHeight:()=>0}).activate('test');
+     window.saved=window.GatewayIndexBrowser.mountSaved({document,root:document.querySelector('main'),api,getRecipes,getHeight:()=>0});saved.activate('test');
    });
    const view=p.locator('#index-browser-view'),body=p.locator('tbody');
    assert.equal(await p.locator('#index-browser-height').inputValue(),'41');
@@ -39,10 +43,38 @@ async function main(){
    await view.selectOption('destinations');await body.getByText('address-only').waitFor();
    assert(!/previous:0|spent/.test(await body.innerText()));
    await view.selectOption('');await body.getByText('spent',{exact:true}).waitFor();
-   await p.locator('#index-browser-height').fill('0');await p.getByRole('button',{name:'Show block'}).click();
+   const producer=p.locator('#index-browser-producer'),height=p.locator('#index-browser-height');
+   const other={id:'other',revision:'r2',title:'Second recipe'};
+   await p.evaluate(other=>{registry.push(other);saved.refreshRecipes()},other);
+   const count=await p.evaluate(()=>reads.length);
+   await height.fill('');
+   await producer.focus();await p.keyboard.press('ArrowDown');
+   assert.equal(await producer.inputValue(),'other');
+   assert.match(await p.getByRole('status').innerText(),/whole block height/);
+   assert(!/spent/.test(await body.innerText()),'Old rows remained under the new recipe');
+   assert.equal(await body.getByRole('button').count(),0);
+   assert.equal(await p.evaluate(()=>reads.length),count);
+   await producer.selectOption('test');
+   await p.locator('#index-browser-height').fill('0');await p.getByRole('button',{name:'Show block'}).tap();
    await view.selectOption('coins');await body.getByText('No unspent outputs at this height.').waitFor();
+   const before=await p.evaluate(()=>{registry.pop();const n=reads.length;saved.activate('other',17);return n});
+   assert.equal(await p.evaluate(()=>reads.length),before,'A missing recipe must not read another recipe');
+   assert.equal(await producer.inputValue(),'');
+   assert.equal(await height.isDisabled(),true);
+   await p.evaluate(other=>{registry.push(other);saved.refreshRecipes()},other);
+   await body.getByText('received',{exact:true}).waitFor();
+   assert.equal(await producer.inputValue(),'other');
+   assert.equal(await height.inputValue(),'17');
+   assert.equal(await p.evaluate(()=>reads.length),before+1);
+   await p.evaluate(()=>{registry.pop();saved.refreshRecipes()});
+   assert.equal(await producer.inputValue(),'');
+   assert(!/received/.test(await body.innerText()));
+   await producer.selectOption('test');
+   await body.getByText('spent',{exact:true}).waitFor();
+   await p.evaluate(other=>{registry.push(other);saved.refreshRecipes()},other);
+   assert.equal(await producer.inputValue(),'test','A delayed update must respect manual selection');
    assert.deepEqual(errors,[]);
-   console.log('PASS current height, previous/next pages, sat interval, projected address, block changes and Genesis empty state');
+   console.log('PASS recipe switching, delayed registry, current height, previous/next pages, sat interval, projected address, block changes and Genesis empty state');
  }finally{await browser.close()}
 }
 main().catch(e=>{console.error(e);process.exitCode=1});

@@ -32,15 +32,22 @@ window.GatewayIndexBrowser=(()=>{
     const head=el('thead'),columns=el('tr'),body=el('tbody');
     for(const name of ['Position or field','Saved value','Type']){const cell=el('th',name);cell.scope='col';columns.append(cell);}
     head.append(columns);table.append(head,body);wrap.append(table);root.replaceChildren(form,status,wrap);
-    let active=false,serial=0,block=null,selectedID='',revision='',autoHeight=true;
+    let active=false,serial=0,block=null,selectedID='',pendingID='',revision='',autoHeight=true;
     const controllers=new Set(),items=new Map();
     const recipes=()=>getRecipes?.()||[];
     const selected=()=>recipes().find(item=>item.id===producer.value);
-    function reset(){viewLabel.hidden=true;view.replaceChildren();serial++;for(const c of controllers)c.abort();controllers.clear();items.clear();block=null;}
+    function reset(){body.replaceChildren();viewLabel.hidden=true;view.replaceChildren();serial++;for(const c of controllers)c.abort();controllers.clear();items.clear();block=null;}
     function refreshRecipes(preferred){
-      const previous=preferred||producer.value,all=recipes(),options=all.map(item=>{const o=el('option',item.name||item.title||item.id);o.value=item.id;return o;});
-      if(!all.length){const o=el('option','No saved recipes');o.value='';options.push(o);}
-      producer.replaceChildren(...options);producer.value=all.some(item=>item.id===previous)?previous:all[0]?.id||'';
+      const previous=preferred||pendingID||producer.value,all=recipes(),options=all.map(item=>{const o=el('option',item.name||item.title||item.id);o.value=item.id;return o;});
+      // A requested recipe can arrive after the inspector opens. Never
+      // substitute the first recipe while waiting for the registry.
+      pendingID=previous&&!all.some(item=>item.id===previous)?previous:'';
+      if(pendingID||!all.length){
+        const o=el('option',pendingID?'Recipe unavailable':'No saved recipes');
+        o.value='';o.disabled=true;options.unshift(o);
+      }
+      producer.replaceChildren(...options);
+      producer.value=pendingID?'':previous||all[0]?.id||'';
       const entry=selected(),ranges=entry?.coverage||[],registryError=getRegistryError?.()||'';
       producer.disabled=!all.length;show.disabled=height.disabled=!entry;
       if(entry?.id!==selectedID||entry?.revision!==revision){
@@ -51,7 +58,13 @@ window.GatewayIndexBrowser=(()=>{
           height.value=String(count(focus)?focus:ranges[0]?.start_height??0);
         }
       }
-      if(active&&!block){if(entry)openBlock();else{status.textContent=registryError||'Save a recipe and run it on a timeline track to see its saved fields here.';render();}}
+      if(active&&!block){
+        if(entry)openBlock();
+        else{
+          status.textContent=registryError||(pendingID?'The requested recipe is unavailable. Wait for the list to refresh or choose another recipe.':'Save a recipe and run it on a timeline track to see its saved fields here.');
+          render();
+        }
+      }
     }
     function treeNode(key,kind,label,params={},initial=null){
       let node=items.get(key);
@@ -274,7 +287,7 @@ window.GatewayIndexBrowser=(()=>{
         active=true;
         if(count(h)){height.value=String(h);autoHeight=false;}
         else if(id)autoHeight=true;
-        selectedID='';reset();refreshRecipes(id);
+        pendingID='';selectedID='';reset();refreshRecipes(id);
       },
       refreshRecipes(){if(active)refreshRecipes();},
       suspend(){active=false;reset();}

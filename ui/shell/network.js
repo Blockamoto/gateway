@@ -438,8 +438,13 @@
   }catch{}
   return p.flow_stage===1?4:p.flow_stage===2?2:0;
  }
- async function open(target,initial){
-  previousFocus=document.activeElement;
+ let opening=false;
+ async function open(trigger,initial){
+  if(opening)return;
+  opening=true;
+  const target=trigger?.dataset.gatewaySetup;
+  previousFocus=trigger||document.activeElement;
+  $('setup-open-error')?.remove();
   try{
    snapshot=initial||await api('/api/v1/setup');
    const s=snapshot.settings,p=snapshot.progress,blocks=!!snapshot.retention.enabled;
@@ -457,7 +462,14 @@
    },2500);
    centreRail();if(target==='browser')$('setup-companion').click();
    $('setup-title').focus();
-  }catch(e){$('header-progress').textContent=e.message}
+  }catch(e){
+   if($('gateway-setup').open)return error(e);
+   if(!trigger?.isConnected){$('header-progress').textContent=e.message;return}
+   const message=document.createElement('p');
+   message.id='setup-open-error';message.setAttribute('role','alert');
+   message.textContent='Could not open Setup. '+e.message+' Try again.';
+   trigger.after(message);
+  }finally{opening=false}
  }
  function close(completed=false){
   clearInterval(readinessTimer);readinessTimer=null;
@@ -514,7 +526,10 @@
    close(true);
   });
  }
- document.addEventListener('click',e=>{if(e.target.closest('[data-gateway-setup]')){e.preventDefault();open(e.target.closest('[data-gateway-setup]').dataset.gatewaySetup)}});
+ document.addEventListener('click',e=>{
+  const trigger=e.target.closest('[data-gateway-setup]');
+  if(trigger){e.preventDefault();open(trigger)}
+ });
  $('setup-close').onclick=()=>{if(!working)close()};
  $('gateway-setup').addEventListener('cancel',e=>{e.preventDefault();if(!working)close()});
  $('gateway-setup').addEventListener('keydown',e=>{

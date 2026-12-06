@@ -17,6 +17,7 @@ async function run(){
   let native=false,headerHeight=1,measurePolling=false;const pollTimes={network:[],readiness:[]};
   const browserState=()=>({native_active:native,companion_path:'C:\\fixture\\browser-companion',namespaces:[{suffix:'.bitcoin'},{suffix:'.gateway'},{suffix:'.bitmap'}],browsers:[{id:'edge',name:'Edge',installed:true,native_registered:routingAttempt>0},{id:'chrome',name:'Chrome',installed:false,native_registered:false}]});
   const snapshot=()=>({index_directory:indexDir,mode:'installed',show_automatically:!progress.completed,settings,progress,system,browser:browserState(),core:{connected:false},core_store:{},retention,mounted_preparation:{block_files_found:filesFound},data_directory:'C:\\fixture-profile'});
+  let failOpen;
   page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/*',async route=>{
    const request=route.request(),url=new URL(request.url()),method=request.method(),body=method==='POST'?request.postDataJSON():null;
@@ -29,6 +30,11 @@ async function run(){
    if(url.pathname==='/api/v1/setup/index-folder'){indexDir=body.directory;return reply({index_directory:indexDir})}
    if(url.pathname==='/api/v1/setup/folder')return reply({path:'C:\\new-'+body.kind});
    if(url.pathname==='/api/v1/setup'){
+    if(failOpen&&method==='GET'){
+     const gate=failOpen;failOpen=null;
+     await gate;
+     return reply({error:'Unavailable <fixture>'},503);
+    }
     if(body?.action==='browser-routing'){routingAttempt++;system={...system,god_protocol:true,bitcoin_domain_rule:routingAttempt>1};return reply({...snapshot(),integration_result:{complete:routingAttempt>1,steps:[{id:'edge',name:'Edge native host',success:true},{id:'namespaces',name:'Gateway browser namespaces',success:routingAttempt>1,error:routingAttempt===1?'Administrator cancelled':''}]}})}
     if(body?.action==='retention')throw Error('Setup unexpectedly requested a standalone raw track');
     if(recipeFailure&&body?.first_recipe)return reply({error:'Recipe unavailable'},500);
@@ -350,7 +356,29 @@ async function run(){
   assert.equal(await panel.locator('[data-bitcoin-serving-status]').innerText(),'Bitcoin serving is off in this version');
   assert.equal(await panel.locator('#network-disabled').isEnabled(),true,'The serving lock does not lock outbound connections');
   await panel.getByRole('button',{name:'Browser access',exact:true}).click();
-  await panel.getByRole('button',{name:'Set up browser access',exact:true}).click();
+  const openBrowser=panel.getByRole('button',{name:'Set up browser access',exact:true});
+  const beforeOpen=mutations.length;
+  let releaseFailedOpen;
+  failOpen=new Promise(resolve=>{releaseFailedOpen=resolve});
+  await openBrowser.focus();
+  const beforeReads=panelReads.length;
+  await openBrowser.press('Enter');
+  await openBrowser.press('Enter');
+  releaseFailedOpen();
+  const openError=panel.getByRole('alert').filter({hasText:'Unavailable <fixture>'});
+  await openError.waitFor({timeout:4000});
+  assert.equal(await panel.locator('#gateway-setup').isVisible(),false);
+  assert.equal(await openError.locator('fixture').count(),0);
+  assert(await openBrowser.evaluate(button=>button===document.activeElement));
+  assert.equal(mutations.length,beforeOpen);
+  assert.equal(panelReads.length,beforeReads+1,'Repeated Enter must share the pending request');
+  await openBrowser.press('Enter');
+  await panel.locator('#companion-options').waitFor();
+  assert.equal(await openError.count(),0);
+  await page.keyboard.press('Escape');
+  await panel.locator('#gateway-setup').waitFor({state:'hidden'});
+  assert(await openBrowser.evaluate(button=>button===document.activeElement));
+  await openBrowser.click();
   await panel.locator('#companion-options').waitFor();
   const beforePoll=panelReads.length;
   await page.waitForTimeout(3100);

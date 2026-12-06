@@ -74,7 +74,7 @@
     progress:{...owner.progress,navigation_at:fresh.progress.navigation_at,navigation_address:fresh.progress.navigation_address}};
    renderBrowserState();
   }catch(e){
-   if(current())$('setup-browser-state').textContent='Readiness unavailable: '+e.message;
+   if(current())setText($('setup-browser-state'),'Readiness unavailable: '+e.message);
   }finally{
    if(readinessOwner===owner)readinessOwner=null;
   }
@@ -82,21 +82,32 @@
  function observeNetwork(n){window.GatewayNetworkSnapshot={value:n,observedAt:Date.now()};window.dispatchEvent(new Event('gateway:network-status'));renderNetwork(n);}
  async function poll(){try{if(document.body.dataset.panelVisible==='false')return;observeNetwork(await api('/api/v1/network'));await refreshReadiness()}catch(e){$('network-summary').textContent='Connection status unavailable';$('header-progress').textContent=e.message}finally{setTimeout(poll,2500)}}
  function routingReady(){const sys=snapshot.system||{},installed=(snapshot.browser?.browsers||[]).filter(x=>x.installed);return !!sys.god_protocol&&!!sys.bitcoin_domain_rule&&installed.length>0&&installed.every(x=>x.native_registered)}
+ function setText(node,text){if(node.textContent!==text)node.textContent=text}
  function renderBrowserState(){
-  if(!snapshot||!$('setup-browser-state'))return;const b=snapshot.browser||{},sys=snapshot.system||{},selected=$('setup-browser')?.value||snapshot.progress.browser,registration=(b.browsers||[]).find(x=>x.id===selected);
-  const routed=routingReady();$('setup-routing').textContent=routed?'Repair Gateway browser routing':'Enable Gateway browser routing';$('setup-routing').disabled=working||sys.supported===false;
-  $('setup-disable-routing').hidden=!(sys.god_protocol||sys.bitcoin_domain_rule||(b.browsers||[]).some(x=>x.native_registered));
-  $('setup-routing-state').textContent=routed?'Native hosts, Gateway links and browser namespaces are registered.':`Gateway links: ${sys.god_protocol?'registered':'not registered'} · namespaces: ${sys.bitcoin_domain_rule?'registered':'not registered'}.`;
-  $('setup-browser-list').innerHTML=(b.browsers||[]).map(x=>`<li><strong>${esc(x.name)}</strong> · ${!x.installed?'not detected':x.native_registered?'native host registered':'native host needs registration'}</li>`).join('');
-  const p=snapshot.progress,delivered=p.navigation_at&&!p.navigation_at.startsWith('0001');
-  $('setup-browser-state').textContent=b.native_active?`Authenticated native exchange observed${b.companion_browser?' ('+b.companion_browser+')':''}. ${delivered?'Latest companion delivery: '+p.navigation_address+'.':'Next: open 0.bitcoin from the companion and check its displayed resource.'}`:registration?.native_registered?'Next: load the companion in the selected browser profile, then open its toolbar panel and choose Open Gateway. Waiting for an authenticated native exchange.':'Next: enable browser routing to register the native host, then install the companion below.';
-  if(snapshot.portable_preview===true){
-   const button=$('setup-routing'),section=button.closest('details');button.disabled=true;button.textContent='Production routing is unavailable in this preview';$('setup-disable-routing').hidden=true;$('setup-disable-routing').disabled=true;
+  if(!snapshot||!$('setup-browser-state'))return;
+  const b=snapshot.browser||{},sys=snapshot.system||{},p=snapshot.progress;
+  const selected=$('setup-browser')?.value||p.browser,button=$('setup-routing'),disable=$('setup-disable-routing');
+  const preview=snapshot.portable_preview===true;
+  button.disabled=preview||working||sys.supported===false;
+  disable.hidden=preview||!(sys.god_protocol||sys.bitcoin_domain_rule||(b.browsers||[]).some(x=>x.native_registered));
+  disable.disabled=preview;
+  if(preview){
+   const section=button.closest('details');
    const guidance=snapshot.browser_routing_note||'For the isolated Companion trial, follow browser-companion/TESTING-PREVIEW.md beside this preview. Installed routing is unchanged.';
-   $('setup-routing-state').textContent=guidance;$('setup-browser-state').textContent='Use this preview’s separate Companion instructions and default profile. A real authenticated connection and displayed resource establish readiness.';
-   if(section){section.querySelector('summary').textContent='Preview companion';section.querySelector('p').textContent=guidance;}
+   setText(button,'Production routing is unavailable in this preview');
+   setText($('setup-routing-state'),guidance);
+   setText($('setup-browser-state'),'Use this preview’s separate Companion instructions and default profile. A real authenticated connection and displayed resource establish readiness.');
+   if(section){setText(section.querySelector('summary'),'Preview companion');setText(section.querySelector('p'),guidance)}
+  }else{
+   const routed=routingReady(),registration=(b.browsers||[]).find(x=>x.id===selected);
+   const delivered=p.navigation_at&&!p.navigation_at.startsWith('0001');
+   setText(button,routed?'Repair Gateway browser routing':'Enable Gateway browser routing');
+   setText($('setup-routing-state'),routed?'Native hosts, Gateway links and browser namespaces are registered.':`Gateway links: ${sys.god_protocol?'registered':'not registered'} · namespaces: ${sys.bitcoin_domain_rule?'registered':'not registered'}.`);
+   setText($('setup-browser-state'),b.native_active?`Authenticated native exchange observed${b.companion_browser?' ('+b.companion_browser+')':''}. ${delivered?'Latest companion delivery: '+p.navigation_address+'.':'Next: open 0.bitcoin from the companion and check its displayed resource.'}`:registration?.native_registered?'Next: load the companion in the selected browser profile, then open its toolbar panel and choose Open Gateway. Waiting for an authenticated native exchange.':'Next: enable browser routing to register the native host, then install the companion below.');
   }
-  $('setup-browser-fallback').textContent=({edge:'edge',brave:'brave',chrome:'chrome',chromium:'chrome'}[selected]||'chrome')+'://extensions/';
+  const list=$('setup-browser-list'),html=(b.browsers||[]).map(x=>`<li><strong>${esc(x.name)}</strong> · ${!x.installed?'not detected':x.native_registered?'native host registered':'native host needs registration'}</li>`).join('');
+  if(list.innerHTML!==html)list.innerHTML=html;
+  setText($('setup-browser-fallback'),({edge:'edge',brave:'brave',chrome:'chrome',chromium:'chrome'}[selected]||'chrome')+'://extensions/');
  }
  async function saveCoreSettings(extra){
   const {settings}=await api('/api/v1/settings');

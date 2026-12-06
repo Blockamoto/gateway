@@ -16,8 +16,8 @@ async function run(){
   let indexDir='C:\\fixture-profile',filesFound=false,retention={enabled:false,revision:0,locked:false};
   let native=false,headerHeight=1,measurePolling=false;const pollTimes={network:[],readiness:[]};
   const browserState=()=>({native_active:native,companion_path:'C:\\fixture\\browser-companion',namespaces:[{suffix:'.bitcoin'},{suffix:'.gateway'},{suffix:'.bitmap'}],browsers:[{id:'edge',name:'Edge',installed:true,native_registered:routingAttempt>0},{id:'chrome',name:'Chrome',installed:false,native_registered:false}]});
-  const snapshot=()=>({index_directory:indexDir,mode:'installed',show_automatically:!progress.completed,settings,progress,system,browser:browserState(),core:{connected:false},core_store:{},retention,mounted_preparation:{block_files_found:filesFound},data_directory:'C:\\fixture-profile'});
-  let failOpen;
+  const snapshot=()=>({index_directory:indexDir,mode:portable?'portable':'installed',portable_preview:portable,show_automatically:!progress.completed,settings,progress,system,browser:browserState(),core:{connected:false},core_store:{},retention,mounted_preparation:{block_files_found:filesFound},data_directory:'C:\\fixture-profile'});
+  let failOpen,portable=false;
   page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/*',async route=>{
    const request=route.request(),url=new URL(request.url()),method=request.method(),body=method==='POST'?request.postDataJSON():null;
@@ -236,8 +236,24 @@ async function run(){
   assert.equal(await id('startup').getAttribute('aria-checked'),'false');
   assert.equal(await id('routing').isVisible(),false);
   await id('companion').click();
+  await page.evaluate(()=>{
+   const selection=getSelection();
+   selection.selectAllChildren(document.getElementById('setup-routing-state'));
+   window.registrationSelection=selection.toString();
+   window.readinessEdits=0;
+   window.readinessObserver=new MutationObserver(items=>{readinessEdits+=items.length});
+   readinessObserver.observe(document.getElementById('companion-options'),{childList:true,characterData:true,subtree:true});
+  });
   const mutationCount=mutations.length;measurePolling=true;const pollDeadline=Date.now()+20000;while((pollTimes.network.length<4||pollTimes.readiness.length<4)&&Date.now()<pollDeadline)await page.waitForTimeout(100);measurePolling=false;assert.equal(pollTimes.network.length>=4&&pollTimes.readiness.length>=4,true,'four consecutive readiness polls observed');assert.equal(mutations.length,mutationCount,'readiness polling is read-only');
   const pollIntervals=Object.fromEntries(Object.entries(pollTimes).map(([name,times])=>[name,times.slice(1,4).map((time,i)=>Math.round(time-times[i]))]));if(out)fs.writeFileSync(path.join(out,'poll-cadence.json'),JSON.stringify({scope:'Real Chromium request timestamps; isolated instantaneous API fixtures; no Windows integration or block throughput measured',configured_delay_ms:2500,intervals_ms:pollIntervals},null,2));console.log('Setup polling intervals ms: '+JSON.stringify(pollIntervals));
+  const unchanged=await page.evaluate(()=>{
+   readinessObserver.disconnect();
+   const selected=!!registrationSelection&&getSelection().toString()===registrationSelection;
+   getSelection().removeAllRanges();
+   return {edits:readinessEdits,selected};
+  });
+  console.log('Unchanged readiness text',unchanged);
+  assert.deepEqual(unchanged,{edits:0,selected:true});
   // Hold a readiness response from before the routing change until both writes finish.
   await page.evaluate(()=>{
    const fetch=window.fetch;
@@ -442,6 +458,7 @@ async function run(){
   await page.keyboard.press('Escape');
   await panel.locator('#gateway-setup').waitFor({state:'hidden'});
   assert(await openBrowser.evaluate(button=>button===document.activeElement));
+  portable=true;
   await openBrowser.click();
   await panel.locator('#companion-options').waitFor();
   await checkBrowser.evaluate(async()=>{window.failOldCheck();await window.pendingCheck});
@@ -449,6 +466,11 @@ async function run(){
   const beforePoll=panelReads.length;
   await page.waitForTimeout(3100);
   assert(panelReads.length>beforePoll&&panelReads.every(path=>path==='/api/v1/setup'),'Embedded Setup still checks browser readiness');
+  assert(await panel.locator('#setup-routing').isDisabled());
+  assert(await panel.locator('#setup-disable-routing').isHidden());
+  assert.match(await panel.locator('#setup-routing-state').textContent(),/TESTING-PREVIEW/);
+  assert.match(await panel.locator('#setup-browser-state').textContent(),/separate Companion instructions/);
+  assert.equal(mutations.length,beforeOpen,'Reopening Setup must never enable or disable installed routing');
   await panel.locator('#setup-close').click();
   const afterClose=panelReads.length;
   await page.waitForTimeout(2750);

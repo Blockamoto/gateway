@@ -461,7 +461,9 @@ window.GatewayTableFields=(()=>{
         const data=await request(url,body,signal);
         signal.throwIfAborted();
         check(data);
-        if(data.state!=='missing_body')return data;
+        // A collapsed block keeps its draft and sheet for reopening. Let the
+        // sheet offer its normal retry instead of fetching bytes while hidden.
+        if(data.state!=='missing_body'||!panel.isConnected)return data;
         if(recovery===previous&&!alreadyLoading){
           const flight={done:false};
           recovery=flight;
@@ -477,13 +479,13 @@ window.GatewayTableFields=(()=>{
         signal.throwIfAborted();
         return request(url,body,signal);
       }
-      function nested(parent,kind,coords,base={}){
+      function nested(parent,kind,coords,base={},signal=AbortSignal.any([controller.signal,sessionSignal])){
         const tokens=kind==='script';
         const rowFor=data=>({block_hash:current.block_hash,...base,...data});
         // Only selected rows need to outlive a page of the sheet.
         const pageDrafts=new WeakMap();
         window.GatewayBitcoinSheet.mount({
-          parent,kind,hiddenFields,coords:{height:current.height,block_hash:current.block_hash,...coords},request:nestedRequest,signal:AbortSignal.any([controller.signal,sessionSignal]),
+          parent,kind,hiddenFields,coords:{height:current.height,block_hash:current.block_hash,...coords},request:nestedRequest,signal,
           selectRow:(data,wait)=>selectRow(coordinates({height:current.height,block_hash:current.block_hash,
             transaction_count:current.transaction_count,...(tokens?base.row:base),...data}),wait),
           describe:data=>tokens?'Token '+data.token_index:position(kind,rowFor(data)),
@@ -513,16 +515,16 @@ window.GatewayTableFields=(()=>{
             }
             cell.append(checkbox(draft,key));
           },
-          expand:(section,data)=>{
+          expand:(section,data,childSignal)=>{
             const row=rowFor(data);
             const tx={tx_index:row.tx_index,txid:row.txid,output_count:row.output_count};
             if(kind==='transactions'){
-              nested(section,'inputs',{tx_index:row.tx_index},tx);
-              nested(section,'outputs',{tx_index:row.tx_index},tx);
+              nested(section,'inputs',{tx_index:row.tx_index},tx,childSignal);
+              nested(section,'outputs',{tx_index:row.tx_index},tx,childSignal);
             }else{
               const selector={...coords,[ordinal[kind]]:row[ordinal[kind]]};
-              if(kind==='inputs')nested(section,'witnesses',selector,{...tx,input_index:row.input_index});
-              nested(section,'script',selector,{owner:kind,row});
+              if(kind==='inputs')nested(section,'witnesses',selector,{...tx,input_index:row.input_index},childSignal);
+              nested(section,'script',selector,{owner:kind,row},childSignal);
             }
           }
         });

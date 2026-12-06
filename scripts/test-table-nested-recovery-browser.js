@@ -16,9 +16,11 @@ async function main(){
     for(const file of ['bitcoin-sheet.js','table-fields.js'])await page.addScriptTag({path:path.join(__dirname,'../ui/shell',file)});
     const block={height:0,block_hash:'000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f'};
     await page.evaluate(block=>{
-      const ready={...block,state:'ready',storage:'temporary',header:{offset:0,length:80},transaction_count:1};
+      const ready={...block,state:'ready',storage:'temporary',header:{offset:0,length:80},transaction_count:31};
       const counts={inputs:0,outputs:0};
       window.posts=[];
+      window.pending=[];
+      window.delayChildren=true;
       let release;
       const recovered=new Promise(resolve=>{release=resolve;});
       window.fetch=async(url,options)=>{
@@ -39,7 +41,16 @@ async function main(){
           return Response.json(ready);
         }
         if(!view)return Response.json(ready);
-        if(view==='transactions')return Response.json({...ready,rows:[{tx_index:0,txid:'1'.repeat(64)}],total:1});
+        if(view==='transactions'){
+          const offset=Number(searchParams.get('offset'));
+          const rows=Array.from({length:offset?1:30},(_,i)=>({tx_index:offset+i,txid:(offset+i+1).toString(16).padStart(64,'0')}));
+          return Response.json({...ready,rows,total:31});
+        }
+        if(window.delayChildren){
+          // Deliberately return late even when the browser has aborted the GET.
+          await new Promise(resolve=>pending.push({resolve,signal:options.signal}));
+          return Response.json({...block,state:'missing_body'});
+        }
         if(++counts[view]===1){
           // Outputs return after the inputs have already completed their recovery.
           if(view==='outputs')await recovered;
@@ -69,7 +80,40 @@ async function main(){
     await page.evaluate(()=>{window.savedMode='empty';});
     await reload.tap();await saved.waitFor({state:'hidden'});
     await page.setViewportSize({width:1280,height:720});
-    await button('Transaction 0').click();
+    const tx=button('Transaction 0');
+    await tx.tap();
+    await page.waitForFunction(()=>pending.length===2);
+    await tx.focus();await page.keyboard.press('Enter');
+    assert.equal(await tx.getAttribute('aria-expanded'),'false');
+    await page.evaluate(async()=>{
+      window.delayChildren=false;
+      pending.forEach(item=>item.resolve());
+      await new Promise(resolve=>setTimeout(resolve,0));
+    });
+    assert.deepEqual(await page.evaluate(()=>posts),[],'Collapsed transaction requested a block');
+    assert(await page.evaluate(()=>pending.every(item=>item.signal.aborted)));
+    await page.evaluate(()=>{window.delayChildren=true;window.pending=[];});
+    await tx.click();
+    await page.waitForFunction(()=>pending.length===2);
+    await button('Next Transactions').click();
+    await button('Transaction 30').waitFor();
+    assert(await page.evaluate(()=>pending.every(item=>item.signal.aborted)));
+    await page.evaluate(()=>{pending.forEach(item=>item.resolve());window.pending=[];});
+    await button('Previous Transactions').click();
+    assert.deepEqual(await page.evaluate(()=>posts),[],'Previous page requested a block');
+    await tx.click();
+    await page.waitForFunction(()=>pending.length===2);
+    await button('Block 0').click();
+    await page.evaluate(async()=>{
+      pending.forEach(item=>item.resolve());
+      await new Promise(resolve=>setTimeout(resolve,0));
+    });
+    assert.deepEqual(await page.evaluate(()=>posts),[],'Collapsed block requested a recovery');
+    await page.evaluate(()=>{window.delayChildren=false;});
+    await button('Block 0').click();
+    await page.getByText('Block bytes unavailable. Select Apply to retry.',{exact:true}).first().waitFor();
+    await tx.click();
+    await tx.click();
     await button('Input 0 · transaction 0').waitFor();
     await button('Output 0 · transaction 0').waitFor();
     assert.deepEqual(await page.evaluate(()=>posts),[block]);
@@ -83,8 +127,18 @@ async function main(){
     await button('Apply Inputs').click();
     await page.getByText('Block bytes unavailable. Select Apply to retry.',{exact:true}).waitFor();
     assert.deepEqual(await page.evaluate(()=>posts),[block,block]);
+    await page.evaluate(()=>{window.evicted=false;window.delayChildren=true;window.pending=[];});
+    await button('Transaction 1').click();
+    await button('Transaction 2').click();
+    await page.waitForFunction(()=>pending.length===4);
+    await button('Transaction 1').click();
+    assert.deepEqual(await page.evaluate(()=>pending.map(item=>item.signal.aborted)),[true,true,false,false]);
+    await page.evaluate(()=>{window.delayChildren=false;pending.forEach(item=>item.resolve());});
+    await button('Input 0 · transaction 2').waitFor();
+    await button('Output 0 · transaction 2').waitFor();
+    assert.deepEqual(await page.evaluate(()=>posts),[block,block,block]);
     assert.deepEqual(errors,[]);
-    console.log('PASS shared recovery, pinned block identity and bounded retries');
+    console.log('PASS collapse, pagination, visible sibling recovery, pinned block identity and bounded retries');
   }finally{await browser.close();}
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

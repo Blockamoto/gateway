@@ -131,6 +131,12 @@ window.GatewayBitcoinSheet=(()=>{
     let sort=primary,order='asc',offset=0,query={},serial=0,flight,autofocus=initialHeight;
     let displayed=[],lastTotal,refreshPending=false;
     const opened=new Map(),blockViews=new Map(),targets=new Map();
+    function dropExpansion(identity){
+      const entry=opened.get(identity);
+      entry.controller?.abort();
+      entry.child.remove();
+      opened.delete(identity);
+    }
     let ready,returnView;
     const back=button('Return to filters','Return to '+name+' filters',()=>{
       if(!returnView)return;
@@ -412,18 +418,19 @@ window.GatewayBitcoinSheet=(()=>{
         function open(){
           if(!opened.has(identity)){
             const child=view?.panel||el('div',undefined,'sheet-expanded');
-            opened.set(identity,child);inner.append(child);
+            const entry={child,controller:view?null:new AbortController()};
+            opened.set(identity,entry);inner.append(child);
             toggle.setAttribute('aria-expanded','true');
-            if(view)child.ready=view.open();else expand(child,data);
+            if(view)entry.ready=view.open();
+            else expand(child,data,AbortSignal.any([signal,entry.controller.signal]));
           }
-          const child=opened.get(identity);
-          return Promise.resolve(child.ready).then(()=>child);
+          const {child,ready}=opened.get(identity);
+          return Promise.resolve(ready).then(()=>child);
         }
         targets.set(pos,{line,data,open,inner});
         function closeRow(){
           view?.close();
-          opened.get(identity).remove();
-          opened.delete(identity);
+          dropExpansion(identity);
           toggle.setAttribute('aria-expanded','false');
         }
         const toggle=button('',describe(data),()=>{
@@ -467,12 +474,12 @@ window.GatewayBitcoinSheet=(()=>{
           }
         }
         paintCells();
-        if(opened.has(identity))inner.append(opened.get(identity));
+        if(opened.has(identity))inner.append(opened.get(identity).child);
         fragment.append(line,detail);
         if(autofocus===pos&&!opened.has(identity))open();
       }
       autofocus=undefined;
-      for(const key of opened.keys())if(!visible.has(key))opened.delete(key);
+      for(const key of opened.keys())if(!visible.has(key))dropExpansion(key);
       for(const [key,view] of blockViews){
         if(!visible.has(key)&&!view.hasDraft()){view.dispose();blockViews.delete(key);}
       }

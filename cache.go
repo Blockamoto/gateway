@@ -396,8 +396,11 @@ func (a *app) publicCacheBlockCount() int {
 func (a *app) cacheStats() (int64, int) {
 	var total int64
 	root := filepath.Join(a.dataDir, "blocks")
-	_ = filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
-		if err == nil && info != nil && !info.IsDir() {
+	_ = filepath.WalkDir(root, func(_ string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return nil
+		}
+		if info, err := entry.Info(); err == nil {
 			total += info.Size()
 		}
 		return nil

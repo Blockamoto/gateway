@@ -7,7 +7,13 @@ async function check({page,act,stage,review,click,open,code,collect}){
       {id:'ledger',title:'Ledger',revision:'abcd',recipe:GatewayAlchemy.templates().find(t=>t.title==='BRC-20 index').recipe}];
   });
   await page.locator('#al-from').fill('0');await page.locator('#al-to').fill('2');
+  await page.locator('#al-from').fill('');
   await stage(1);
+  await review.getByText('Use a saved vial',{exact:true}).click();
+  assert.match(await review.locator('.al-vial-status').innerText(),/Choose a valid test range/);
+  assert(await review.getByRole('button',{name:'Use as input'}).isDisabled());
+  assert.equal(await page.locator('#al-from').inputValue(),'');
+  await page.locator('#al-from').fill('0');
   await review.getByText('Use a saved vial',{exact:true}).click();
   const select=review.getByLabel('Indexed collection');
   await select.selectOption({label:'Split amounts · large by tx'});

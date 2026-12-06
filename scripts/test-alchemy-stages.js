@@ -18,11 +18,11 @@ async function withEditor(run,viewport={width:1230,height:820}){
     await page.addStyleTag({path:path.join(shell,'alchemy-bench.css')});
     for(const name of ['script-opcodes','alchemy-fields','alchemy-protocols','alchemy-presets','alchemy-apparatus','alchemy-rack','alchemy-unpack','alchemy'])await page.addScriptTag({path:path.join(shell,name+'.js')});
     await page.evaluate(()=>{
-      window.calls=[];
+      window.calls=[];window.coverageCalls=[];
       window.saved={title:'Split amounts',id:'split',revision:'original',
         recipe:'blocks\ningredient value_sats\ncollect amounts\nfilter ge 1000\nsum by tx\ncollect large_by_tx\nbranch amounts\nfilter le 999\nsum by block\ncollect small_by_block\ningredient nonce\ncollect nonce'};
 
-      window.editor=GatewayAlchemy.mount({root:document.querySelector('div'),coverage:async({fields,from,to})=>fields.map(field=>({field,status:'partial',gaps:[{from:3,to:4}],sources:['Saved amounts']})),list:async()=>window.vialFixtures||[{title:'Amounts',id:'amounts',revision:'abc',recipe:'blocks\ningredient value_sats\ncollect amounts'}],
+      window.editor=GatewayAlchemy.mount({root:document.querySelector('div'),coverage:async({fields,from,to})=>{coverageCalls.push({from,to});return fields.map(field=>({field,status:'partial',gaps:[{from:3,to:4}],sources:['Saved amounts']}))},list:async()=>window.vialFixtures||[{title:'Amounts',id:'amounts',revision:'abc',recipe:'blocks\ningredient value_sats\ncollect amounts'}],
         load:async id=>{if(id!=='split')throw Error('Unexpected recipe');return {...window.saved}},
         preview:async q=>{window.calls.push({kind:'test',...q});return {rows:[],count:0,page_size:25,offset:0}},
         save:async q=>{window.calls.push({kind:'save',...q});return {...q,revision:'updated'}},
@@ -78,6 +78,15 @@ async function main(){
       assert.match(await tab(2).innerText(),/0/);
       await review.locator('[data-coverage=partial]').first().waitFor();
       assert.match(await review.innerText(),/Missing 3–4/);
+      const requests=await page.evaluate(()=>coverageCalls.length);
+      for(const value of ['','1e0','-1','2147483648']){
+        await page.locator('#al-from').fill(value);
+        assert.match(await review.innerText(),/Choose a valid test range/);
+        assert.equal(await review.locator('[data-coverage=partial]').count(),0);
+        assert.equal(await page.evaluate(()=>coverageCalls.length),requests);
+      }
+      await page.locator('#al-from').fill('0');
+      await review.locator('[data-coverage=partial]').first().waitFor();
       await stage(1);await item('Amount').click();
       await click('filter');await page.locator('#al-condition').selectOption('ge');await page.locator('#al-value').fill('1000');
       await click('connect','calculate','op:sum');await page.locator('#al-level').selectOption('tx');await click('connect');

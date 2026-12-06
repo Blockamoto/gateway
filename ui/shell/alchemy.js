@@ -1050,9 +1050,9 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     const ref=active&&field(active[0]);
     const paths=[...tips,...bottles.map(visualPath)].filter(p=>!blocked(p));
     const stateful=paths.some(p=>needsState(collection(p,'')));
-    const from=Number(id('from').value),to=Number(id('to').value),origin=Number(id('origin').value||0);
+    const {from,to,valid:rangeValid}=reviewRange(),origin=parseHeight(id('origin').value);
     const start=stateful?origin:from;
-    const valid=[from,to,start].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=2147483647)&&from<=to&&start<=to;
+    const valid=rangeValid&&start<=to;
     let report;
     if(paths.length){
       const details=add(review,'details','','al-requirements');
@@ -1063,8 +1063,8 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       add(details,'p',valid?'Test input · '+(start===to?'block '+to:'blocks '+start+'–'+to):'Choose a valid test range.');
       const ranges=new Set(paths.filter(p=>p.some(isGate)).map(p=>gateStart(p)+'–'+(gateEnd(p)===Infinity?'ongoing':gateEnd(p))));
       for(const r of ranges)add(details,'p','Branch range · '+r);
-      if(stateful)add(details,'p','History from block '+origin+'. Timeline runs can resume from a matching checkpoint. Tests start at the origin.');
-      if(stateful&&from!==origin)add(details,'p','Insufficient history for this test. Set From to '+origin+'.','al-warning');
+      if(stateful&&Number.isFinite(origin))add(details,'p','History from block '+origin+'. Timeline runs can resume from a matching checkpoint. Tests start at the origin.');
+      if(stateful&&valid&&from!==origin)add(details,'p','Insufficient history for this test. Set From to '+origin+'.','al-warning');
       if(ref)report=add(details,'p','Checking the pinned collection…','al-vial-status');
       else add(details,'p','Uses Bitcoin data. Missing blocks may be fetched for a test.');
     }
@@ -1088,11 +1088,11 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       const hint=add(box,'p','','al-vial-status');
       const update=()=>{
         const {entry,p}=choices[select.selectedIndex];
-        hint.textContent=from<=to?receiptStatus(entry,from,to):'Choose a valid test range.';
+        hint.textContent=rangeValid?receiptStatus(entry,from,to):'Choose a valid test range.';
         if(p.some(isGate))hint.textContent+=' Source range '+gateStart(p)+'–'+(gateEnd(p)===Infinity?'ongoing':gateEnd(p))+'.';
       };
       select.onchange=update;update();
-      button(box,'Use as input',()=>{
+      const use=button(box,'Use as input',()=>{
         const {src,label}=choices[select.selectedIndex];
         if(hasDraft()&&!global.confirm('Start a new recipe using '+label+'? This replaces your unsaved draft.'))return;
         reset();path=[src];keepTip(path);group='Collected';panel='continue';
@@ -1100,6 +1100,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
         id('title').value=field(src).label+' analysis';
         reviewIndex=1;workspace.classList.add('al-focused');render();
       },'primary');
+      use.disabled=!rangeValid;
     }).catch(()=>{if(version===reviewVersion){status.textContent='Saved collections unavailable.';if(report)report.textContent='Coverage unknown.'}});
   }
   function reviewStage(index){
@@ -1159,8 +1160,8 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       button(review,'Choose Bitcoin fields',()=>handle('browse:Block'),'primary');
       button(review,'Saved fields',()=>open([],'fields'),'al-reuse');
       if(!model.sources.length){add(review,'p','Choose a vessel, then click it again to unpack its fields.');return}
-      const from=Number(id('from').value),to=Number(id('to').value);
-      const valid=Number.isInteger(from)&&Number.isInteger(to)&&from>=0&&from<=to;
+      const {from,to,valid}=reviewRange();
+      if(!valid)add(review,'p','Choose a valid test range.','al-warning');
       add(review,'h3',valid?'Saved field coverage · '+from.toLocaleString('en-US')+'–'+to.toLocaleString('en-US'):'Saved field coverage');
       const labels=new Map();
       for(const p of model.sources){
@@ -2591,9 +2592,17 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     if(!applied)id('from').value=id('to').value=stateful?recipe.origin:included||!bottles.length?height:floor;
     group='Block';arrival='';drawerOpen=false;dirty=!!applied;saved=entry;panel='continue';picked=-1;view='preview';q('.al-live').hidden=true;track=null;lastActivity='';render()
   }
+  function parseHeight(v){
+    return /^\d+$/.test(v)&&Number(v)<=2147483647?Number(v):NaN;
+  }
+  function reviewRange(){
+    const from=parseHeight(id('from').value),to=parseHeight(id('to').value);
+    return {from,to,valid:from<=to};
+  }
   function validateHeight(v){
-    if(!/^\d+$/.test(v)||!Number.isSafeInteger(Number(v))||Number(v)>2147483647)throw new Error('Enter a whole block height.');
-    return Number(v)
+    const n=parseHeight(v);
+    if(!Number.isFinite(n))throw new Error('Enter a whole block height.');
+    return n;
   }
   async function test(single,sample=path,source=null){
     const from=validateHeight(id('from').value),to=validateHeight(id('to').value);

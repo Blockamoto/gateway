@@ -1,7 +1,7 @@
 'use strict';
 window.GatewayWorkspaceResources=(()=>{
   function mount({document:doc,explorer,timeline,status,inspect,onNavigate,onResolved,refresh,notify}){
-    const records=new Map(),deleteReceipts=new Map();let serial=0,indexHealthy=true;
+    const records=new Map(),deleteReceipts=new Map();let indexHealthy=true;
     const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
     function stop(record){record.generation++;record.view?.teardown?.();record.view=null;record.saved=null;record.homeAddress=null;for(const controller of record.controllers)controller.abort();record.controllers.clear();}
     for(const name of ['overview']){const panel=el('section',undefined,'workspace-resource-panel');panel.id='workspace-resource-'+name;explorer.addPane(name,'Resource',panel);const record={name,panel,view:null,generation:0,controllers:new Set()};records.set(name,record);explorer.registerView(name,{deactivate:()=>stop(record)});}
@@ -35,7 +35,7 @@ window.GatewayWorkspaceResources=(()=>{
     };
     function serviceState(record,visible){record.visible=visible;record.revision++;if(record.frame)record.frame.contentWindow.postMessage({type:'gateway:workspace-service-state',visible,revision:record.revision,section:record.section},doc.defaultView.location.origin);}
     doc.defaultView.addEventListener('gateway:workspace-tab',event=>{for(const record of services.values())if(record.visible&&event.detail.active!==record.name)serviceState(record,false);});
-    function openService(name,options={}){serial++;explorer.cancelResource?.();const record=services.get(name);if(!record)return;record.section=options.section||null;explorer.setTab(name,false);serviceState(record,true);if(!record.frame){const frame=el('iframe',undefined,'workspace-service-frame');frame.title=(name==='peers'?'Peers':'Settings')+' workspace';const params=new URLSearchParams({resolve:name+'.gateway','workspace-panel':name,panelRevision:String(record.revision)});if(record.section)params.set('panelSection',record.section);frame.src='/?'+params;frame.addEventListener('load',()=>serviceState(record,explorer.state().active===name));record.frame=frame;record.panel.append(frame);}onResolved(name+'.gateway',{state:'workspace'});}
+    function openService(name,options={}){explorer.cancelResource?.();const record=services.get(name);if(!record)return;record.section=options.section||null;explorer.setTab(name,false);serviceState(record,true);if(!record.frame){const frame=el('iframe',undefined,'workspace-service-frame');frame.title=(name==='peers'?'Peers':'Settings')+' workspace';const params=new URLSearchParams({resolve:name+'.gateway','workspace-panel':name,panelRevision:String(record.revision)});if(record.section)params.set('panelSection',record.section);frame.src='/?'+params;frame.addEventListener('load',()=>serviceState(record,explorer.state().active===name));record.frame=frame;record.panel.append(frame);}onResolved(name+'.gateway',{state:'workspace'});}
     doc.defaultView.addEventListener('message',event=>{if(event.origin!==doc.defaultView.location.origin)return;const record=[...services.values()].find(item=>item.frame?.contentWindow===event.source);if(!record||!record.visible||explorer.state().active!==record.name||event.data?.revision!==record.revision)return;if(event.data.type==='gateway:workspace-service-navigate'){const address=event.data.address;if(typeof address==='string'&&address.length<=1024&&!/[\x00-\x1f]/.test(address))onNavigate(address);}if(event.data.type==='gateway:workspace-service-shortcut'){const layout=doc.getElementById('index-timeline')?.gatewayPanelLayout;if(event.data.key==='Escape')layout?.restore();else if(event.data.code==='Backquote')layout?.toggle('inspector');}});
     const runPanel=doc.getElementById('timeline-run-panel');if(runPanel){explorer.addPane('run','Resource',runPanel);doc.addEventListener('gateway:timeline-run-status',()=>explorer.showResource('run'));}
     const inspectorPanel=doc.getElementById('timeline-inspector-panel');
@@ -258,7 +258,7 @@ window.GatewayWorkspaceResources=(()=>{
       saved.lines=lines;
       saved.body.replaceChildren(...lines.map(line=>el('p',line,'small')));
     }
-    function overview(address){serial++;const home=['.gateway','home.gateway','gateway.gateway','indexes.gateway'].includes(address),record=records.get(home?'indexes':'overview');if(home){explorer.cancelResource?.();explorer.setTab('indexes',false);}else explorer.showResource('overview');stop(record);record.homeAddress=home?address:null;if(address==='bitcoin.gateway'){
+    function overview(address){const home=['.gateway','home.gateway','gateway.gateway','indexes.gateway'].includes(address),record=records.get(home?'indexes':'overview');if(home){explorer.cancelResource?.();explorer.setTab('indexes',false);}else explorer.showResource('overview');stop(record);record.homeAddress=home?address:null;if(address==='bitcoin.gateway'){
         const welcome=el('section',undefined,'details-welcome');
         const actions=el('div',undefined,'details-start-actions');
         const genesis=el('button','Open block 0','primary');genesis.type='button';genesis.id='details-genesis';
@@ -279,7 +279,29 @@ window.GatewayWorkspaceResources=(()=>{
       }
       if(home){renderIndexes(record);renderFeatures(record);}onResolved(address,{state:'landing'});
     }
-        return {overview,openService,health(ok,{render=true}={}){indexHealthy=ok===true;if(render){renderSaved();const record=records.get('indexes');if(record?.homeAddress)renderIndexes(record);}},updateStatus(){renderSaved();const record=records.get('indexes');if(record?.homeAddress){renderIndexes(record);renderFeatures(record);}},showIndexDelete,deleteSelection,suspend(){serial++;for(const record of records.values())stop(record);for(const record of services.values())serviceState(record,false);},teardown(){doc.removeEventListener('gateway:raw-policy',showSparse);for(const record of records.values()){stop(record);record.panel.remove();}for(const record of services.values())record.panel.remove();}};
+    // Status is shared across tabs. Each landing page reads the latest
+    // snapshot when it opens, so hidden panels need no projection or DOM work.
+    function renderStatus(includeFeatures){
+      if(!records.get('overview').panel.hidden)renderSaved();
+      const record=records.get('indexes');
+      if(!record.homeAddress||record.panel.hidden)return;
+      renderIndexes(record);
+      if(includeFeatures)renderFeatures(record);
+    }
+    return {
+      overview,openService,showIndexDelete,deleteSelection,
+      health(ok,{render=true}={}){indexHealthy=ok===true;if(render)renderStatus(false);},
+      updateStatus(){renderStatus(true);},
+      suspend(){
+        for(const record of records.values())stop(record);
+        for(const record of services.values())serviceState(record,false);
+      },
+      teardown(){
+        doc.removeEventListener('gateway:raw-policy',showSparse);
+        for(const record of records.values()){stop(record);record.panel.remove();}
+        for(const record of services.values())record.panel.remove();
+      }
+    };
   }
   return {mount};
 })();

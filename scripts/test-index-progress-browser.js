@@ -108,6 +108,32 @@ async function main(){
    console.log('Repeated progress mutations',mutations);
    assert.equal(mutations,0,'Identical observations should leave the displayed progress rows intact');
    assert(await explanation.evaluate(el=>el.parentElement.open&&document.activeElement===el));
+   const overview=frame.locator('#workspace-indexes-panel');
+   await frame.locator('#timeline-index-tab').click();
+   await overview.waitFor({state:'hidden'});
+   await settle();
+   await overview.evaluate(panel=>{
+    const stats=window.offscreenWork={mutations:0,models:0,features:0};
+    const observer=new MutationObserver(changes=>{stats.mutations+=changes.length});
+    observer.observe(panel,{attributes:true,childList:true,subtree:true,characterData:true});
+    const progress=window.GatewayIndexProgress,features=window.GatewayExplorerFeatures;
+    window.GatewayIndexProgress={...progress,describe(...args){stats.models++;return progress.describe(...args)}};
+    window.GatewayExplorerFeatures={...features,project(...args){stats.features++;return features.project(...args)}};
+    window.endObservation=()=>{
+     observer.disconnect();window.GatewayIndexProgress=progress;window.GatewayExplorerFeatures=features;
+     return stats;
+    };
+   });
+   const changed=copy(mapped);
+   changed.definitions.find(d=>d.id==='blocks').name='Updated in Table';
+   await update(changed);
+   changed.definitions.find(d=>d.id==='blocks').name='Latest from Table';
+   await update(changed);
+   const offscreen=await overview.evaluate(()=>endObservation());
+   console.log('Hidden Overview work',offscreen);
+   await frame.locator('#timeline-indexes-tab').click();
+   await row('blocks').getByRole('button',{name:'Inspect Latest from Table'}).waitFor();
+   assert.deepEqual(offscreen,{mutations:0,models:0,features:0});
    const reordered=copy(mapped);
    reordered.definitions.reverse();
    const renamed=reordered.definitions.find(d=>d.id==='blocks');

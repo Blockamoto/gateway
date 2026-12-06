@@ -272,17 +272,13 @@ func (a *app) handleSetup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case "pause-mounted":
-		a.coreStoreMu.Lock()
-		a.coreScanStop = true
-		a.coreStoreMu.Unlock()
-		a.settingsMu.Lock()
-		a.settings.PrepareMountedFiles = false
-		s := a.settings
-		a.settingsMu.Unlock()
-		if e := a.saveSettings(s); e != nil {
+		if e := a.updateSettings(func(s *appSettings) { s.PrepareMountedFiles = false }); e != nil {
 			jsonError(w, 500, e)
 			return
 		}
+		a.coreStoreMu.Lock()
+		a.coreScanStop = true
+		a.coreStoreMu.Unlock()
 	case "save", "complete", "reopen":
 		if f := q.FirstRecipe; f != nil && (q.Action != "save" || !(f.Headers || f.Blocks) || f.FullHistory && !f.Blocks) {
 			jsonError(w, 400, fmt.Errorf("choose Headers only or Raw blocks for the Base recipe"))

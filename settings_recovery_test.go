@@ -65,3 +65,30 @@ func TestSettingsReplaceCompleteFile(t *testing.T) {
 		t.Fatal("saved choices did not survive restart")
 	}
 }
+
+func TestSettingsControlFailureDoesNotApply(t *testing.T) {
+	for _, action := range []string{"pause", "resume", "start", "pause-mounted"} {
+		t.Run(action, func(t *testing.T) {
+			a := listenerTestProfile(t)
+			a.settings.HeadersPaused = action != "pause"
+			a.settings.MaintainHeaderMirror = false
+			a.settings.PrepareMountedFiles = true
+			old := a.settings
+			if err := os.Mkdir(a.settingsPath(), 0700); err != nil {
+				t.Fatal(err)
+			}
+			w := httptest.NewRecorder()
+			handler, path := a.handleHeaderControl, "/api/v1/headers"
+			if action == "pause-mounted" {
+				handler, path = a.handleSetup, "/api/v1/setup"
+			}
+			handler(w, httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"action":"`+action+`"}`)))
+			if w.Code != http.StatusInternalServerError {
+				t.Fatalf("status %d", w.Code)
+			}
+			if a.settings.HeadersPaused != old.HeadersPaused || a.settings.MaintainHeaderMirror != old.MaintainHeaderMirror || !a.settings.PrepareMountedFiles || a.coreScanStop {
+				t.Fatalf("failed %s changed live settings or scan state", action)
+			}
+		})
+	}
+}

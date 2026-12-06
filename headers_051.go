@@ -389,14 +389,12 @@ func (a *app) handleHeaderControl(w http.ResponseWriter, r *http.Request) {
 	}
 	switch q.Action {
 	case "pause", "resume", "start":
-		a.settingsMu.Lock()
-		a.settings.HeadersPaused = q.Action == "pause"
-		if q.Action != "pause" {
-			a.settings.MaintainHeaderMirror = true
-		}
-		s := a.settings
-		a.settingsMu.Unlock()
-		if e := a.saveSettings(s); e != nil {
+		if e := a.updateSettings(func(s *appSettings) {
+			s.HeadersPaused = q.Action == "pause"
+			if !s.HeadersPaused {
+				s.MaintainHeaderMirror = true
+			}
+		}); e != nil {
 			jsonError(w, 500, e)
 			return
 		}

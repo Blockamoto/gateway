@@ -174,3 +174,33 @@ func TestSettingsRejectedEditPreservesPeerSlices(t *testing.T) {
 		t.Fatal("rejected edit changed live peers")
 	}
 }
+
+func TestSettingsRejectSupersededSnapshot(t *testing.T) {
+	a := listenerTestProfile(t)
+	a.settings.NetworkDisabled = false
+	previous := a.settings
+	// A second control saves after decoding starts but before validation ends.
+	if err := a.updateSettings(func(s *appSettings) {
+		s.NetworkDisabled = true
+		s.HeadersPaused = true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(a.settingsPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/settings", nil)
+	a.applySettingsRequest(w, r, []byte(`{"storage_cap_mb":12}`), previous)
+	after, err := os.ReadFile(a.settingsPath())
+	if err != nil || w.Code != http.StatusConflict || !bytes.Equal(before, after) || !a.settings.NetworkDisabled || !a.settings.HeadersPaused {
+		t.Fatalf("stale save returned %d, disk changed %t, offline %t, paused %t", w.Code, !bytes.Equal(before, after), a.settings.NetworkDisabled, a.settings.HeadersPaused)
+	}
+	w = httptest.NewRecorder()
+	a.applySettingsRequest(w, r, []byte(`{"storage_cap_mb":12}`), a.settings)
+	stored := a.loadSettings()
+	if w.Code != http.StatusOK || !stored.NetworkDisabled || !stored.HeadersPaused || stored.StorageCapMB != 12 {
+		t.Fatal("fresh request failed to preserve the concurrent edit")
+	}
+}

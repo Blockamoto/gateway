@@ -249,10 +249,14 @@ func (a *app) handleSettings(w http.ResponseWriter, r *http.Request) {
 	// the live peer lists through the decoder's slice reuse.
 	a.settingsMu.RLock()
 	old := a.settings
+	a.settingsMu.RUnlock()
+	a.applySettingsRequest(w, r, payload, old)
+}
+
+func (a *app) applySettingsRequest(w http.ResponseWriter, r *http.Request, payload json.RawMessage, old appSettings) {
 	s := old
 	s.BitcoinPeers = append([]string(nil), old.BitcoinPeers...)
 	s.GatewayBootstrapPeers = append([]string(nil), old.GatewayBootstrapPeers...)
-	a.settingsMu.RUnlock()
 	if err := json.Unmarshal(payload, &s); err != nil {
 		jsonError(w, 400, err)
 		return
@@ -345,9 +349,13 @@ func (a *app) handleSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := a.updateSettings(func(next *appSettings) { *next = s }); err != nil {
+	if err := a.updateSettingsFrom(&old, func(next *appSettings) { *next = s }); err != nil {
 		if bitcoinListenerEnabled(s) && !bitcoinListenerEnabled(old) {
 			a.source.stopServer()
+		}
+		if err == errSettingsChanged {
+			jsonError(w, http.StatusConflict, err)
+			return
 		}
 		jsonError(w, 500, err)
 		return

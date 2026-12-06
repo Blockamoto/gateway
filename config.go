@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strconv"
 	"strings"
@@ -161,8 +162,19 @@ func (a *app) saveSettings(s appSettings) error {
 // Keep readers on the last saved choices until the replacement succeeds.
 // The callback only edits the copy and must not acquire settingsMu.
 func (a *app) updateSettings(edit func(*appSettings)) error {
+	return a.updateSettingsFrom(nil, edit)
+}
+
+var errSettingsChanged = errors.New("settings changed during validation. Review the latest settings and try again")
+
+// Full replacements must still match the snapshot used for validation.
+// Small edits can instead operate on the current value under the lock.
+func (a *app) updateSettingsFrom(base *appSettings, edit func(*appSettings)) error {
 	a.settingsMu.Lock()
 	defer a.settingsMu.Unlock()
+	if base != nil && !reflect.DeepEqual(a.settings, *base) {
+		return errSettingsChanged
+	}
 	next := a.settings
 	edit(&next)
 	if err := a.saveSettings(next); err != nil {

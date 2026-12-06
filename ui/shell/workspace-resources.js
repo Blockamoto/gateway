@@ -2,6 +2,8 @@
 window.GatewayWorkspaceResources=(()=>{
   function mount({document:doc,explorer,timeline,status,inspect,onNavigate,onResolved,refresh,notify}){
     const records=new Map(),deleteReceipts=new Map();let indexHealthy=true;
+    const lifetime=new AbortController();
+    const listen=(target,type,handler)=>target.addEventListener(type,handler,{signal:lifetime.signal});
     const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
     function stop(record){record.generation++;record.view?.teardown?.();record.view=null;record.saved=null;record.homeAddress=null;for(const controller of record.controllers)controller.abort();record.controllers.clear();}
     for(const name of ['overview']){const panel=el('section',undefined,'workspace-resource-panel');panel.id='workspace-resource-'+name;explorer.addPane(name,'Resource',panel);const record={name,panel,view:null,generation:0,controllers:new Set()};records.set(name,record);explorer.registerView(name,{deactivate:()=>stop(record)});}
@@ -25,7 +27,7 @@ window.GatewayWorkspaceResources=(()=>{
       if(sparseNote.textContent!==note)sparseNote.textContent=note;
     }
     showSparse();
-    doc.addEventListener('gateway:raw-policy',showSparse);
+    listen(doc,'gateway:raw-policy',showSparse);
     sparse.onchange=async()=>{
       const enabled=sparse.checked;
       savingSparse=true;sparseError='';showSparse();
@@ -34,10 +36,10 @@ window.GatewayWorkspaceResources=(()=>{
       finally{savingSparse=false;showSparse();}
     };
     function serviceState(record,visible){record.visible=visible;record.revision++;if(record.frame)record.frame.contentWindow.postMessage({type:'gateway:workspace-service-state',visible,revision:record.revision,section:record.section},doc.defaultView.location.origin);}
-    doc.defaultView.addEventListener('gateway:workspace-tab',event=>{for(const record of services.values())if(record.visible&&event.detail.active!==record.name)serviceState(record,false);});
-    function openService(name,options={}){explorer.cancelResource?.();const record=services.get(name);if(!record)return;record.section=options.section||null;explorer.setTab(name,false);serviceState(record,true);if(!record.frame){const frame=el('iframe',undefined,'workspace-service-frame');frame.title=(name==='peers'?'Peers':'Settings')+' workspace';const params=new URLSearchParams({resolve:name+'.gateway','workspace-panel':name,panelRevision:String(record.revision)});if(record.section)params.set('panelSection',record.section);frame.src='/?'+params;frame.addEventListener('load',()=>serviceState(record,explorer.state().active===name));record.frame=frame;record.panel.append(frame);}onResolved(name+'.gateway',{state:'workspace'});}
-    doc.defaultView.addEventListener('message',event=>{if(event.origin!==doc.defaultView.location.origin)return;const record=[...services.values()].find(item=>item.frame?.contentWindow===event.source);if(!record||!record.visible||explorer.state().active!==record.name||event.data?.revision!==record.revision)return;if(event.data.type==='gateway:workspace-service-navigate'){const address=event.data.address;if(typeof address==='string'&&address.length<=1024&&!/[\x00-\x1f]/.test(address))onNavigate(address);}if(event.data.type==='gateway:workspace-service-shortcut'){const layout=doc.getElementById('index-timeline')?.gatewayPanelLayout;if(event.data.key==='Escape')layout?.restore();else if(event.data.code==='Backquote')layout?.toggle('inspector');}});
-    const runPanel=doc.getElementById('timeline-run-panel');if(runPanel){explorer.addPane('run','Resource',runPanel);doc.addEventListener('gateway:timeline-run-status',()=>explorer.showResource('run'));}
+    listen(doc.defaultView,'gateway:workspace-tab',event=>{for(const record of services.values())if(record.visible&&event.detail.active!==record.name)serviceState(record,false);});
+    function openService(name,options={}){explorer.cancelResource?.();const record=services.get(name);if(!record)return;record.section=options.section||null;explorer.setTab(name,false);serviceState(record,true);if(!record.frame){const frame=el('iframe',undefined,'workspace-service-frame');frame.title=(name==='peers'?'Peers':'Settings')+' workspace';const params=new URLSearchParams({resolve:name+'.gateway','workspace-panel':name,panelRevision:String(record.revision)});if(record.section)params.set('panelSection',record.section);frame.src='/?'+params;listen(frame,'load',()=>serviceState(record,explorer.state().active===name));record.frame=frame;record.panel.append(frame);}onResolved(name+'.gateway',{state:'workspace'});}
+    listen(doc.defaultView,'message',event=>{if(event.origin!==doc.defaultView.location.origin)return;const record=[...services.values()].find(item=>item.frame?.contentWindow===event.source);if(!record||!record.visible||explorer.state().active!==record.name||event.data?.revision!==record.revision)return;if(event.data.type==='gateway:workspace-service-navigate'){const address=event.data.address;if(typeof address==='string'&&address.length<=1024&&!/[\x00-\x1f]/.test(address))onNavigate(address);}if(event.data.type==='gateway:workspace-service-shortcut'){const layout=doc.getElementById('index-timeline')?.gatewayPanelLayout;if(event.data.key==='Escape')layout?.restore();else if(event.data.code==='Backquote')layout?.toggle('inspector');}});
+    const runPanel=doc.getElementById('timeline-run-panel');if(runPanel){explorer.addPane('run','Resource',runPanel);listen(doc,'gateway:timeline-run-status',()=>explorer.showResource('run'));}
     const inspectorPanel=doc.getElementById('timeline-inspector-panel');
     const deletePanel=el('section');deletePanel.id='index-delete-controls';deletePanel.hidden=true;inspectorPanel?.prepend(deletePanel);const deleteRecord={name:'delete-index',panel:deletePanel,view:null,generation:0,controllers:new Set()};records.set('delete-index',deleteRecord);
     function api(record){const generation=record.generation;return async(path,data)=>{const controller=new AbortController();record.controllers.add(controller);try{const response=await fetch(path,{credentials:'same-origin',signal:controller.signal,...(data!==undefined?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{})});let value;try{value=await response.json();}catch{throw Error('Gateway returned an unreadable resource response.');}if(generation!==record.generation)throw new DOMException('Superseded resource','AbortError');if(!response.ok)throw Error(value.error||'Resource unavailable');return value;}finally{record.controllers.delete(controller);}};}
@@ -297,7 +299,7 @@ window.GatewayWorkspaceResources=(()=>{
         for(const record of services.values())serviceState(record,false);
       },
       teardown(){
-        doc.removeEventListener('gateway:raw-policy',showSparse);
+        lifetime.abort();
         for(const record of records.values()){stop(record);record.panel.remove();}
         for(const record of services.values())record.panel.remove();
       }

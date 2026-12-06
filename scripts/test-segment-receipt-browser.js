@@ -33,7 +33,9 @@ async function main(){
     if(opts.method==='POST')await new Promise(resolve=>{window.finishDelete=resolve});
     return Response.json(opts.method==='POST'?{deleted:true,cleanup_pending:true,range:item.range,items:[item]}:{ready:true,review_id:'fixture',range:item.range,items:[item]});
    };
-   const explorer={addPane(){},addToolPane(){},registerView(){},state:()=>({active:'inspector'})};
+   const run=document.createElement('section');run.id='timeline-run-panel';document.body.append(run);
+   window.runOpens=0;
+   const explorer={addPane(){},addToolPane(){},registerView(){},showResource(name){if(name==='run')window.runOpens++},state:()=>({active:'inspector'})};
    const timeline={getGlobalMarks:()=>window.marks||{in:{height:10},out:{height:11}}};
    window.openReview=()=>{
     window.resources?.teardown();
@@ -150,6 +152,16 @@ async function main(){
   await confirm.tap();
   await receipt.getByText('Index deletion complete',{exact:true}).waitFor();
   assert.deepEqual(await page.evaluate(()=>calls.slice(-2).map(c=>c[1])),['GET','POST']);
+  const opens=await page.evaluate(()=>{
+   const notify=()=>document.dispatchEvent(new CustomEvent('gateway:timeline-run-status'));
+   notify();
+   const mounted=window.runOpens;
+   resources.teardown();
+   notify();
+   return [mounted,window.runOpens-mounted];
+  });
+  console.log('Run panel callbacks while mounted and after teardown',opens);
+  assert.deepEqual(opens,[1,0]);
   assert.deepEqual(requests,['http://127.0.0.1/']);
   assert.deepEqual(errors,[]);
   console.log('PASS segment storage review, pending cleanup and restored receipt');

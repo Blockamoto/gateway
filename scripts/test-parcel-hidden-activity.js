@@ -2,7 +2,7 @@
 // Mount the production workspace against a minimal document. Status snapshots
 // arrive through the same projection and update callback as indexes.html.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
-const sandbox={window:{addEventListener(){}}};
+const sandbox={AbortController,window:{addEventListener(){}}};
 vm.createContext(sandbox);
 for(const name of ['index-transport','workspace-resources']){
  const file=path.resolve(__dirname,'../ui/shell',name+'.js');

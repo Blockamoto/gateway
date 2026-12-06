@@ -390,14 +390,14 @@
   if(stage===1){
    const directory=$('setup-index-dir').value.trim();
    if(!directory)throw Error('Choose a folder for Gateway indexes.');
+   const mount=core&&$('setup-mount').checked,rpc=core&&$('setup-core-rpc').checked;
+   if(core&&!mount&&!rpc)throw Error('Choose Core RPC, block files, or both to continue.');
    if(directory!==(snapshot.index_directory??snapshot.data_directory)){
     const saved=await api('/api/v1/setup/index-folder',{directory});
     snapshot.index_directory=saved.index_directory;
     $('setup-index-dir').value=saved.index_directory;
    }
    if(!core)return;
-   const mount=$('setup-mount').checked,rpc=$('setup-core-rpc').checked;
-   if(!mount&&!rpc)throw Error('Choose Core RPC, block files, or both to continue.');
    await saveCoreSettings({core_disabled:!rpc,core_mount_disabled:!mount,prepare_mounted_files:mount,
     bitcoin_data_dir:$('setup-core-dir').value.trim(),
     ...(mount?{bitcoin_blocks_dir:$('setup-block-dir').value.trim()}:{}),

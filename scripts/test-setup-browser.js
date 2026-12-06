@@ -143,11 +143,19 @@ async function run(){
   assert.equal(await id('core-rpc').isChecked(),true);
   await id('choose-blocks').click();
   await id('mount').uncheck();await id('core-rpc').uncheck();
+  const originalFolder=indexDir,attemptStart=mutations.length;
+  const folderWrites=()=>mutations.slice(attemptStart).filter(x=>x.path==='/api/v1/setup/index-folder').length;
   await next();await id('error').getByText(/Choose Core RPC/).waitFor();
+  assert.equal(folderWrites(),0,'An invalid Core selection must not create or switch the index folder');
+  assert.equal(indexDir,originalFolder);
+  assert.equal(mutations.slice(attemptStart).filter(x=>x.path==='/api/v1/settings').length,0);
+  assert((await id('index-dir').inputValue()).endsWith('new-gateway'));
+
   await id('core-rpc').check();assert.equal(await id('rpc').isVisible(),true);assert.equal(await id('block-dir').isVisible(),false);
   await id('core-rpc').uncheck();await id('mount').check();
   settingsFailure=true;await next();await id('error').getByText(/Settings could not/).waitFor();
   settingsFailure=false;await next();await id('headers').waitFor();
+  assert.equal(folderWrites(),1,'Retry after a settings failure must reuse the saved index folder');
   assert(indexDir.endsWith('new-gateway'));assert.equal(settings.core_disabled,true);assert.equal(settings.core_mount_disabled,false);assert.equal(settings.network_disabled,false,"Files-only Core keeps direct peers enabled");
   assert.equal(settings.prepare_mounted_files,true);assert(settings.bitcoin_blocks_dir.endsWith('new-blocks'));
   assert.equal(await id('headers').isChecked(),true);assert.equal(await id('blocks').isChecked(),false);

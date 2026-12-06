@@ -24,12 +24,30 @@ async function verify({page,act,open,click}){
   await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>window.copiedHash=text}}));
   await page.locator('#al-copy-fingerprint').click();
   assert.equal(await page.evaluate(()=>window.copiedHash),sha(recipe));
+  assert.equal(await page.locator('#al-fingerprint-status').textContent(),'Copied');
   await page.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});
   await page.locator('#al-title').fill('Renamed');await page.locator('#al-from').fill('123');
   await show(recipe,/Portable/);
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+    writeText:text=>new Promise(resolve=>{window.pendingHash=text;window.finishHash=resolve})
+  }}));
+  await page.locator('#al-copy-fingerprint').click();
+  assert.equal(await page.evaluate(()=>window.pendingHash),sha(recipe));
   await page.locator('#al-close-fingerprint').click();
   await page.setViewportSize({width:390,height:844});
   await open(local);await show(local,/Local fingerprint/);
+  await page.evaluate(()=>window.finishHash());
+  assert.equal(await page.locator('#al-fingerprint-status').textContent(),'','A previous copy must not claim the new hash was copied');
+  assert.equal(await hash.inputValue(),sha(local));
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+    writeText:()=>new Promise((_,reject)=>{window.denyHash=reject})
+  }}));
+  await page.locator('#al-copy-fingerprint').click();
+  await page.keyboard.press('Escape');
+  await show(local,/Local fingerprint/);
+  await page.evaluate(()=>window.denyHash(Error('denied')));
+  assert.equal(await page.locator('#al-fingerprint-status').textContent(),'');
+  assert(await page.locator('#al-close-fingerprint').evaluate(el=>document.activeElement===el));
   await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:undefined}));
   await page.locator('#al-copy-fingerprint').click();
   assert(await hash.evaluate(e=>e.selectionStart===0&&e.selectionEnd===64));

@@ -434,12 +434,15 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
   identity.addEventListener('click',event=>event.stopPropagation());
   identity.addEventListener('keydown',event=>event.stopPropagation());
   id('close-fingerprint').onclick=()=>identity.close();
+  let fingerprintCopy=0;
   id('copy-fingerprint').onclick=async()=>{
-    const status=id('fingerprint-status');
+    const status=id('fingerprint-status'),attempt=++fingerprintCopy;
+    status.textContent='';
     try{
       await global.navigator.clipboard.writeText(digestBox.value);
-      status.textContent='Copied';
+      if(identity.open&&attempt===fingerprintCopy)status.textContent='Copied';
     }catch{
+      if(!identity.open||attempt!==fingerprintCopy)return;
       digestBox.focus();digestBox.select();
       status.textContent='Hash selected. Use Copy.';
     }
@@ -451,6 +454,8 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     id('fingerprint-scope').textContent=result.local?
       'Local fingerprint. This recipe pins a saved collection by its local ID and revision.':
       'Portable fingerprint. Matching hashes identify the same normalized recipe text.';
+    // Permission prompts can outlive the dialog that requested the copy.
+    fingerprintCopy++;
     digestBox.value=result.sha256;
     id('fingerprint-status').textContent='';
     identity.showModal();

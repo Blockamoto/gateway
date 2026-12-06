@@ -184,7 +184,20 @@ let navigationContext={id:workspaceHostNavigationId,historyMode:'replace',focus:
 function focusedAddress(value){return value.address||value.query||(value.kind==='transaction'&&Number.isSafeInteger(value.txIndex)?value.txIndex+'.'+value.height+'.bitcoin':value.height+'.bitcoin');}
 function publishWorkspaceIntent(){if(parent!==window)parent.postMessage({type:'gateway:workspace-intent',navigationId:workspaceHostNavigationId},location.origin);}
 document.addEventListener('gateway:workspace-tab-intent',()=>{publishWorkspaceIntent();if(!workspaceReady){initialNavigationSuperseded=true;pendingAddress=null;}});
-function publishAddress(address,resolved=true){if(!['.gateway','home.gateway','gateway.gateway','indexes.gateway','peers.gateway','settings.gateway','alchemy.gateway'].includes(address))lastResourceAddress=address;if(parent!==window){parent.postMessage({type:'gateway:workspace-focused',address,resolved,historyMode:navigationContext.published?'replace':navigationContext.historyMode,...(Number.isSafeInteger(navigationContext.id)?{navigationId:navigationContext.id}:{})},location.origin);}navigationContext.published=true;if(navigationContext.focus){navigationContext.focus=false;requestAnimationFrame(()=>{const panel=document.querySelector('#timeline-inspector [role="tabpanel"]:not([hidden])'),heading=panel?.querySelector('h1,h2');if(heading){heading.tabIndex=-1;heading.focus({preventScroll:true});}});}}
+function publishAddress(address,resolved=true){if(!['.gateway','home.gateway','gateway.gateway','indexes.gateway','peers.gateway','settings.gateway','alchemy.gateway'].includes(address))lastResourceAddress=address;if(parent!==window){parent.postMessage({type:'gateway:workspace-focused',address,resolved,historyMode:navigationContext.published?'replace':navigationContext.historyMode,...(Number.isSafeInteger(navigationContext.id)?{navigationId:navigationContext.id}:{})},location.origin);}navigationContext.published=true;
+ if(!navigationContext.focus)return;
+ navigationContext.focus=false;
+ const context=navigationContext,previous=document.activeElement;
+ requestAnimationFrame(()=>{
+  // A later navigation or a new edit in the shell owns focus now.
+  if(context!==navigationContext||document.activeElement!==previous)return;
+  const frame=window.frameElement,host=frame?.ownerDocument;
+  if(host&&host.activeElement!==host.body&&host.activeElement!==frame)return;
+  const panel=document.querySelector('#timeline-inspector [role="tabpanel"]:not([hidden])');
+  const heading=panel?.querySelector('h1,h2');
+  if(heading){heading.tabIndex=-1;heading.focus({preventScroll:true});}
+ });
+}
 function publishFocus(value){if(Number.isSafeInteger(value.height)&&value.height>=0)publishAddress(focusedAddress(value),value.resolved===true);}
 // A temporary view must be requested again on the next visit after arming.
 let sparseWasOn=false,revisitTemporary=false;

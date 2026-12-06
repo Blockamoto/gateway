@@ -8,7 +8,7 @@
  const devMode=()=>sessionStorage.getItem('gateway.dev_mode')==='1';
  function applyDevMode(){document.body.classList.toggle('dev-mode',devMode());document.dispatchEvent(new Event('gateway:dev-mode'));}
  applyDevMode();
- let current='.gateway',sequence=0,settings=null,activityTimer=null,workspaceFrame=null,addressEdited=false,addressEditRevision=0,workspaceNavigationId=0,workspaceEchoAllowed=false;
+ let current='.gateway',sequence=0,settings=null,activityTimer=null,workspaceFrame=null,addressEdited=false,workspaceNavigationId=0,workspaceEchoAllowed=false;
  // The shell owns resource addresses. Help articles and other child frames
  // have their own histories and must not consume a timeline Back or Forward.
  const navigation=window.navigation;
@@ -51,7 +51,7 @@
   $('address-form').setAttribute('aria-label',label);
   document.title=label+' · Gateway';
  }
- $('address').addEventListener('input',()=>{addressEdited=true;addressEditRevision++;$('address-form').classList.add('editing-address')});
+ $('address').addEventListener('input',()=>{addressEdited=true;$('address-form').classList.add('editing-address')});
  $('address').addEventListener('keydown',e=>{
   if(e.key==='Escape'){e.preventDefault();addressEdited=false;$('address').value=current;$('address-form').classList.remove('editing-address');$('address').blur()}
  });
@@ -68,7 +68,7 @@
  window.GatewayUpdates.start({api,currentVersion:boot.version});
  function actionError(p){Promise.resolve(p).catch(e=>notice(e.message,true));}
  function activateNav(module){document.body.classList.toggle('indexes-workspace',module==='indexes');document.querySelectorAll('.nav-item').forEach(b=>{const route=b.dataset.route||'';const key=route==='.gateway'?'home':route.split('.')[0];const active=key===module;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});root.classList.remove('embed-host');}
- async function navigate(address,history=true,inputRevision=null,serviceSection=null){
+ async function navigate(address,history=true,serviceSection=null){
   dismissArrival();
   address=String(address||'.gateway').trim();
   if(/^(recipes?|recipe-editor)\.gateway$/i.test(address)||(!history&&/^#recipes?$/.test(location.hash)))address='alchemy.gateway';
@@ -178,8 +178,8 @@ let managedPeers=settings.network_disabled_by_core===true;
  root.querySelectorAll('[data-system]').forEach(x=>x.onclick=()=>actionError(api('/api/v1/system/'+x.dataset.system,{enabled:x.dataset.enabled==='true'}).then(()=>showSettings())));
 
  }catch(e){notice(e.message,true)}}
- document.addEventListener('click',e=>{const route=e.target.closest('[data-route]');if(route){e.preventDefault();actionError(navigate(route.dataset.route,true,null,route.hasAttribute('data-updates-open')?'updates':null));return}const copy=e.target.closest('[data-copy]');if(copy)navigator.clipboard.writeText(copy.dataset.copy).then(()=>toast('Copied.')).catch(()=>notice('Clipboard unavailable on this origin. Select the displayed identifier to copy.',true));});
- $('address-form').onsubmit=e=>{e.preventDefault();$('address').blur();actionError(navigate($('address').value,true,addressEditRevision))};$('back').onclick=()=>history.back();$('copy-address').onclick=()=>navigator.clipboard.writeText(current).then(()=>toast('Resource address copied.')).catch(()=>notice('Select the address to copy it.',true));window.onpopstate=e=>actionError(navigate(e.state?.address||new URLSearchParams(location.search).get('resolve')||'.gateway',false));
+ document.addEventListener('click',e=>{const route=e.target.closest('[data-route]');if(route){e.preventDefault();actionError(navigate(route.dataset.route,true,route.hasAttribute('data-updates-open')?'updates':null));return}const copy=e.target.closest('[data-copy]');if(copy)navigator.clipboard.writeText(copy.dataset.copy).then(()=>toast('Copied.')).catch(()=>notice('Clipboard unavailable on this origin. Select the displayed identifier to copy.',true));});
+ $('address-form').onsubmit=e=>{e.preventDefault();$('address').blur();actionError(navigate($('address').value))};$('back').onclick=()=>history.back();$('copy-address').onclick=()=>navigator.clipboard.writeText(current).then(()=>toast('Resource address copied.')).catch(()=>notice('Select the address to copy it.',true));window.onpopstate=e=>actionError(navigate(e.state?.address||new URLSearchParams(location.search).get('resolve')||'.gateway',false));
  const headerControl=$('headers-pause');if(headerControl){headerControl.textContent='Inspect Headers track';headerControl.dataset.workspaceHeaders='true';headerControl.addEventListener('click',event=>{event.preventDefault();event.stopImmediatePropagation();actionError(inspectTrack('headers'));},true);}
  let panelHostState=null;
  function setWorkspacePanelMode(panel){if(panel&&!['inspector','viewport','timeline'].includes(panel))return;if(panel){if(!panelHostState)panelHostState=[...document.querySelectorAll('.topbar,.network-strip,#notice')].map(node=>[node,node.inert]);for(const[node]of panelHostState)node.inert=true;document.body.classList.add('workspace-panel-maximized');}else{document.body.classList.remove('workspace-panel-maximized');for(const[node,inert]of panelHostState||[])node.inert=inert;panelHostState=null;}}
@@ -213,7 +213,7 @@ let managedPeers=settings.network_disabled_by_core===true;
    return;
   }
   if(e.data?.type==='gateway:workspace-panel-mode'){const frame=$('indexes-module');if(frame&&e.source===frame.contentWindow&&(!e.data.panel||!frame.hidden&&frame.style.display!=='none')){setWorkspacePanelMode(e.data.panel);frame.contentWindow.postMessage({type:'gateway:workspace-panel-host-state',panel:e.data.panel},location.origin);}return;}
-  if(e.data?.type==='gateway:workspace-intent'){const frame=$('indexes-module');if(frame&&e.source===frame.contentWindow&&!frame.hidden&&frame.style.display!=='none'&&document.activeElement===frame&&Number.isSafeInteger(e.data.navigationId)&&e.data.navigationId===workspaceNavigationId){addressEdited=false;$('address-form').classList.remove('editing-address');addressEditRevision++;sequence++;workspaceEchoAllowed=true;}return;}
+  if(e.data?.type==='gateway:workspace-intent'){const frame=$('indexes-module');if(frame&&e.source===frame.contentWindow&&!frame.hidden&&frame.style.display!=='none'&&document.activeElement===frame&&Number.isSafeInteger(e.data.navigationId)&&e.data.navigationId===workspaceNavigationId){addressEdited=false;$('address-form').classList.remove('editing-address');sequence++;workspaceEchoAllowed=true;}return;}
   if(e.data?.type==='gateway:workspace-focused'){
    const frame=$('indexes-module'),address=e.data.address;
    if(!frame||frame.hidden||frame.style.display==='none'||e.source!==frame.contentWindow||typeof address!=='string'||!address||address.length>1024||/[\x00-\x1f]/.test(address))return;

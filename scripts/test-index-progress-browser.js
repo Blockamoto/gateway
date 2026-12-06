@@ -75,6 +75,27 @@ async function main(){
    });
    assert.deepEqual(restored,{stopped:true,resumed:true,overview:true,tab:true});
    assert.equal(detailCount(),beforeRestore+1,'Restored page must read fresh details once');
+   // Begin the next edit before the previous panel's animation frame.
+   const address=page.locator('#address');
+   await address.fill('activity.gateway');
+   await address.evaluate(input=>{
+    input.form.requestSubmit();
+    input.focus();input.value='storage.gate';
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+   });
+   await frame.getByRole('heading',{name:'Saved work',exact:true}).waitFor();
+   await settle();
+   assert.equal(await address.inputValue(),'storage.gate');
+   assert(await address.evaluate(input=>input===document.activeElement),'A resolved panel must not steal a newer address edit');
+   await page.keyboard.type('way');
+   await page.keyboard.press('Enter');
+   const details=frame.locator('#workspace-resource-overview');
+   await details.getByRole('heading',{name:'Saved coverage',exact:true}).waitFor();
+   await settle();
+   assert(await details.locator('h1').evaluate(n=>n===document.activeElement),'Normal address submission still focuses the destination');
+   await address.fill('indexes.gateway');await address.press('Enter');
+   await row('blocks').waitFor({state:'visible'});
+   await settle();
    const message=frame.locator('#message');
    failStatus=true;
    await update(base());

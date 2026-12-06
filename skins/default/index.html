@@ -99,7 +99,16 @@ async function saveSettings(){
  }catch(e){alert(e.message);return}finally{button.disabled=false}
  renderStatus();renderSettings();updatePrivacyButton()
 }
-async function togglePrivacy(){if(!p2p)return;let b=$('privacyBtn');b.disabled=true;try{let base=p2p.settings;base.privacy_mode=!base.privacy_mode;base.rpc_password='';p2p=await api('/api/v1/settings',base);updatePrivacyButton();renderSettings()}catch(e){alert(e.message)}finally{b.disabled=false}}
+async function togglePrivacy(){
+ const button=$('privacyBtn');
+ if(!p2p||button.disabled)return;
+ button.disabled=true;
+ try{
+  p2p=await api('/api/v1/settings',{privacy_mode:!p2p.settings.privacy_mode});
+  updatePrivacyButton();
+  renderSettings()
+ }catch(e){alert(e.message)}finally{button.disabled=false}
+}
 $('privacyBtn').onclick=togglePrivacy;$('settingsBtn').onclick=()=>{$('drawer').classList.add('open');refreshStatus()};$('closeDrawer').onclick=()=>$('drawer').classList.remove('open');
 function selectOnboard(join){onboardServe=join;$('joinChoice').classList.toggle('selected',join);$('localChoice').classList.toggle('selected',!join)}
 $('joinChoice').onclick=()=>selectOnboard(true);$('localChoice').onclick=()=>selectOnboard(false);$('onboardContinue').onclick=async()=>{let b=$('onboardContinue');b.disabled=true;b.textContent='STARTING…';$('onboardStatus').textContent='Saving settings and starting your node…';try{let base=(await api('/api/v1/p2p/status')).settings;base.serve_data=onboardServe;base.onboarded=true;base.storage_cap_mb=Number($('welcomeCap').value||1024);base.bitcoin_data_dir=$('welcomeDataDir').value.trim();base.rpc_password='';p2p=await api('/api/v1/settings',base);$('onboardStatus').textContent='Ready.';$('onboard').classList.remove('show');renderStatus();renderSettings();updatePrivacyButton()}catch(e){$('onboardStatus').textContent=e.message||String(e);b.disabled=false;b.textContent='CONTINUE'}};

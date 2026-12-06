@@ -114,6 +114,17 @@ async function run(){
   assert(await page.locator('#saveSettings').isEnabled());
   fail=false;await page.evaluate(()=>saveSettings());
   assert.deepEqual(saves.slice(1),[{storage_cap_mb:128},{storage_cap_mb:128}]);
+  const privacy=page.locator('#privacyBtn');
+  assert.equal(await privacy.innerText(),'PUBLIC LOOKUPS');
+  fixture.settings.storage_cap_mb=512;
+  fail=true;await page.evaluate(()=>togglePrivacy());
+  assert.equal(await privacy.innerText(),'PUBLIC LOOKUPS');
+  assert(await privacy.isEnabled());
+  fail=false;await page.evaluate(()=>togglePrivacy());
+  console.log('Privacy edits after failure and retry',saves.slice(-2).map(edit=>edit.privacy_mode));
+  assert.deepEqual(saves.slice(-2),[{privacy_mode:true},{privacy_mode:true}]);
+  assert.equal(await privacy.innerText(),'PRIVATE MODE');
+  assert.equal(await cap.inputValue(),'512','Privacy cannot revert a concurrent storage change');
   assert.deepEqual(errors,[]);assert.deepEqual(unexpected,[]);assert.deepEqual(mutations,[]);
   console.log('PASS: Advanced controls shows actual serving ports, automatic fallback, unavailable errors and off state; escaped errors, draft retention and explicit cache limits.');
  }finally{await browser.close()}

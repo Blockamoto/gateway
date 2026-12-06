@@ -20,6 +20,23 @@ async function verify({page,act,open,click}){
     assert.equal(await hash.inputValue(),sha(recipe));assert.match(await dialog.innerText(),scope);
     assert(await dialog.evaluate(e=>e.scrollWidth<=e.clientWidth&&e.getBoundingClientRect().right<=innerWidth));
   };
+  await page.evaluate(()=>{
+    const digest=crypto.subtle.digest.bind(crypto.subtle);
+    crypto.subtle.digest=async(...args)=>{
+      const bytes=await digest(...args);
+      await new Promise(resolve=>window.finishDigest=resolve);
+      return bytes;
+    };
+  });
+  await click('fingerprint');await page.waitForFunction(()=>!!window.finishDigest);
+  await click('code');await page.locator('#al-recipe-text').focus();
+  await page.evaluate(async()=>{
+    delete crypto.subtle.digest;window.finishDigest();
+    await new Promise(resolve=>requestAnimationFrame(resolve));
+  });
+  assert(await dialog.isHidden(),'An earlier fingerprint must not open over the editor');
+  assert(await page.locator('#al-recipe-text').evaluate(node=>document.activeElement===node));
+  await click('collapse');
   await show(recipe,/Portable fingerprint/);
   await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>window.copiedHash=text}}));
   await page.locator('#al-copy-fingerprint').click();

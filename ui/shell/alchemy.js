@@ -447,10 +447,10 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       status.textContent='Hash selected. Use Copy.';
     }
   };
-  async function showFingerprint(){
+  async function showFingerprint(ticket){
     const recipe=current();
     const result=await fingerprint(recipe);
-    if(recipe!==current()||textDraft||!identity.isConnected)return;
+    if(ticket!==openTicket||!visible||recipe!==current()||textDraft||!identity.isConnected)return;
     id('fingerprint-scope').textContent=result.local?
       'Local fingerprint. This recipe pins a saved collection by its local ID and revision.':
       'Portable fingerprint. Matching hashes identify the same normalized recipe text.';
@@ -2933,7 +2933,6 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     if(cmd==='chunk-next'||cmd==='chunk-prev'){
       const i=Number(arg);showChunk(i,Number(id('chunk-'+i).dataset.page)+(cmd==='chunk-next'?1:-1));return
     }
-    if(cmd==='fingerprint'){await showFingerprint();return}
     if(cmd==='compare-text'){
       const base=id('text-base'),toggle=action('compare-text');
       base.hidden=!base.hidden;toggle.setAttribute('aria-expanded',String(!base.hidden));
@@ -3457,16 +3456,20 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       button.closest('.al-rule').remove();id('reader-preset').value='';return
     }
     const ticket=++openTicket;
-    // Clipboard permission can resolve after another action has locked the editor.
-    // A copy owns its feedback only, never the bench's busy state.
-    if(a==='copy'||a.startsWith('copy-value:')){
+    // These browser operations can finish after the user starts editing or saving.
+    // They own their feedback only, never the bench's busy state.
+    if(a==='fingerprint'||a==='copy'||a.startsWith('copy-value:')){
       const recipe=a==='copy';
+      message();
       try{
+        if(a==='fingerprint'){await showFingerprint(ticket);return}
         const text=recipe?id('recipe-text').value:result.rows[Number(a.split(':')[1])].value;
         await global.navigator.clipboard.writeText(text);
         if(ticket===openTicket)message(recipe?'Recipe copied.':'Value copied.');
-      }catch{
-        if(ticket===openTicket)message(recipe?'Clipboard unavailable. Select the recipe text to copy it manually.':'Clipboard unavailable. The whole value was not copied.',true);
+      }catch(error){
+        if(ticket!==openTicket)return;
+        if(a==='fingerprint')message(error.message||String(error),true);
+        else message(recipe?'Clipboard unavailable. Select the recipe text to copy it manually.':'Clipboard unavailable. The whole value was not copied.',true);
       }
       return;
     }

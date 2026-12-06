@@ -168,11 +168,15 @@ func bTrackDefinitionDir(root, id string) string {
 	return filepath.Join(bTrackDefinitions(root), recipeStoreHash([]byte(id)))
 }
 
-func readBTrackFile(root, id, revision string) (bTrackEntry, error) {
-	var e bTrackEntry
+func readableBTrackID(id string) bool {
 	// An earlier release allowed users to save this now-reserved ID.
 	// Its authenticated revisions and rows remain available for reading.
-	if (!validBTrackID(id) && id != blockHeightIndex) || revision != "" && !recipeStoreHashValid(revision) {
+	return validBTrackID(id) || id == blockHeightIndex
+}
+
+func readBTrackFile(root, id, revision string) (bTrackEntry, error) {
+	var e bTrackEntry
+	if !readableBTrackID(id) || revision != "" && !recipeStoreHashValid(revision) {
 		return e, fmt.Errorf("invalid Workbench recipe identity")
 	}
 	name := "head"
@@ -187,11 +191,18 @@ func readBTrackFile(root, id, revision string) (bTrackEntry, error) {
 	if err = json.Unmarshal(raw, &e); err != nil {
 		return e, err
 	}
-	if e.ID != id || !recipeStoreHashValid(e.SemanticHash) || e.Revision != bTrackRevision(e) || revision != "" && e.Revision != revision {
+	if e.ID != id {
+		return e, fmt.Errorf("saved Workbench recipe integrity check failed")
+	}
+	return verifyBTrackFile(root, e, revision)
+}
+
+func verifyBTrackFile(root string, e bTrackEntry, revision string) (bTrackEntry, error) {
+	if !recipeStoreHashValid(e.SemanticHash) || e.Revision != bTrackRevision(e) || revision != "" && e.Revision != revision {
 		return e, fmt.Errorf("saved Workbench recipe integrity check failed")
 	}
 	if revision == "" {
-		revisionEntry, err := readBTrackFile(root, id, e.Revision)
+		revisionEntry, err := readBTrackFile(root, e.ID, e.Revision)
 		if err != nil {
 			return e, fmt.Errorf("saved Workbench head has an unavailable revision: %v", err)
 		}
@@ -348,14 +359,14 @@ func (a *app) bTrackHeads(ctx context.Context) ([]bTrackEntry, error) {
 		if err != nil {
 			return nil, err
 		}
-		var head struct{ ID string }
+		var head bTrackEntry
 		if err = json.Unmarshal(raw, &head); err != nil {
 			return nil, err
 		}
-		if recipeStoreHash([]byte(head.ID)) != d.Name() {
+		if !readableBTrackID(head.ID) || recipeStoreHash([]byte(head.ID)) != d.Name() {
 			return nil, fmt.Errorf("recipe head identity mismatch")
 		}
-		e, err := readBTrackFile(a.dataDir, head.ID, "")
+		e, err := verifyBTrackFile(a.dataDir, head, "")
 		if err != nil {
 			return nil, err
 		}

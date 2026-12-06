@@ -87,7 +87,7 @@ func (a *app) handleTableSaved(w http.ResponseWriter, r *http.Request) {
 			c["state"], c["error"] = "corrupt", err.Error()
 			continue
 		}
-		raw, _, found, err := s.Read(ctx, h, hash)
+		raw, unit, found, err := s.Read(ctx, h, hash)
 		if err != nil {
 			c["state"], c["error"] = "corrupt", err.Error()
 			continue
@@ -100,7 +100,7 @@ func (a *app) handleTableSaved(w http.ResponseWriter, r *http.Request) {
 			c["state"], c["error"] = "corrupt", "saved identity mismatch"
 			continue
 		}
-		c["row_count"], c["state"] = len(result.Rows), "covered"
+		c["unit"], c["row_count"], c["state"] = unit, len(result.Rows), "covered"
 		if len(result.Rows) == 0 {
 			c["state"] = "checked_empty"
 		}

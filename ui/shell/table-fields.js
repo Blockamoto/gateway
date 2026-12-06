@@ -325,10 +325,16 @@ window.GatewayTableFields=(()=>{
             const params=new URLSearchParams({height:h,offset,limit:30});if(blockHash)params.set('block_hash',blockHash);
             const data=await request('/api/v1/table/saved?'+params,undefined,signal);
             if(ticket!==savedRequest||signal.aborted)return;
-            if(data.height!==h||!hash(data.block_hash)||(blockHash&&blockHash!==data.block_hash)||!Array.isArray(data.rows)||!Array.isArray(data.coverage))throw Error('Saved result identity changed. Reopen the block.');
+            if(data.height!==h||!hash(data.block_hash)||(blockHash&&blockHash!==data.block_hash)||!Array.isArray(data.rows)||!Array.isArray(data.coverage)){
+              wrap.hidden=true;body.replaceChildren();
+              throw Error('Saved result identity changed. Reopen the block to refresh.');
+            }
             blockHash=data.block_hash;
             const stamp=JSON.stringify(data.coverage.map(c=>[c.index,c.revision,c.state,c.unit,c.row_count]));
-            if(offset&&stamp!==revisionSet)throw Error('Saved recipes changed. Reopen the block to refresh.');
+            if(offset&&stamp!==revisionSet){
+              wrap.hidden=true;body.replaceChildren();
+              throw Error('Saved results changed. Reload saved fields to see the current rows.');
+            }
             revisionSet=stamp;
             // A successful response may still contain unreadable saved recipes.
             const unreadable=data.coverage.filter(c=>c.state==='corrupt').length;

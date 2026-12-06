@@ -39,7 +39,7 @@ async function main(){
           if(window.savedMode==='empty')return Response.json({...block,rows:[],coverage:[{state:'not_run'},{state:'checked_empty'}],total:0});
           const offset=Number(searchParams.get('offset'));
           const rows=[{index:'healthy',title:'Good recipe',fields:{amount:offset+1}}];
-          return Response.json({...block,rows,coverage:[broken,{index:'healthy',state:'covered',row_count:2}],total:2,...(offset?{}:{next_offset:1})});
+          return Response.json({...block,rows,coverage:[broken,{index:'healthy',state:'covered',row_count:2,revision:'r1',unit:window.replacement?'new':'old'}],total:2,...(offset?{}:{next_offset:1})});
         }
         if(pathname.endsWith('/fetch')){
           posts.push(JSON.parse(options.body));
@@ -88,6 +88,12 @@ async function main(){
     assert.doesNotMatch(await saved.innerText(),/private-fixture-path/);
     await page.evaluate(()=>{window.savedMode='mixed';});
     await reload.focus();await page.keyboard.press('Enter');
+    await saved.getByText('amount = 1').waitFor();
+    await page.evaluate(()=>{window.replacement=true});
+    await button('Show more saved rows').click();
+    await saved.getByText(/changed/).waitFor();
+    assert.doesNotMatch(await saved.innerText(),/amount = [12]/,'Rows from a replaced unit remained visible');
+    await reload.click();
     await saved.getByText('amount = 1').waitFor();
     await button('Show more saved rows').click();
     await saved.getByText('amount = 2').waitFor();

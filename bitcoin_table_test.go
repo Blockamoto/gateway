@@ -209,7 +209,8 @@ func TestTableCollectionFiltersBeforePaging(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = store.Publish(ctx, 0, genesisHashDisplay, payload, bStoreTestGuard); err != nil {
+	unit, err := store.Publish(ctx, 0, genesisHashDisplay, payload, bStoreTestGuard)
+	if err != nil {
 		t.Fatal(err)
 	}
 	h := indexInterfaceHandler(a)
@@ -221,7 +222,8 @@ func TestTableCollectionFiltersBeforePaging(t *testing.T) {
 	} {
 		res := indexInterfaceCall(h, "GET", "/api/v1/table/saved?height=0&recipe="+entry.ID+"&collection="+tc.key+"&limit=1&offset="+strconv.Itoa(tc.offset), "")
 		var reply struct {
-			Rows []struct {
+			Coverage []struct{ Index, Revision, Unit string }
+			Rows     []struct {
 				Fields struct {
 					Bottle string
 					Value  int
@@ -232,6 +234,9 @@ func TestTableCollectionFiltersBeforePaging(t *testing.T) {
 		}
 		if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &reply) != nil || reply.Total != tc.total || len(reply.Rows) != 1 || reply.Rows[0].Fields.Value != tc.expected || reply.Rows[0].Fields.Bottle != tc.key {
 			t.Fatal(res.Code, res.Body.String())
+		}
+		if len(reply.Coverage) != 1 || reply.Coverage[0].Index != entry.ID || reply.Coverage[0].Revision != entry.Revision || reply.Coverage[0].Unit != unit {
+			t.Fatalf("saved result identity missing on %s page %d", tc.key, tc.offset)
 		}
 		if tc.key == "tokens" && (reply.Rows[0].Token == nil || *reply.Rows[0].Token != tc.offset) {
 			t.Fatal("lost token location", res.Body.String())

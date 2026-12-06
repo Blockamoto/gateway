@@ -31,6 +31,31 @@ func lookupScalar(raw json.RawMessage) (string, bool) {
 	return string(raw), true // keep exact decimal digits and boolean spelling
 }
 
+func bLookupRowIdentity(r bTrackResult, i int) (bLookupMatch, error) {
+	row := r.Rows[i]
+	m := bLookupMatch{Height: r.Height, Hash: r.Hash, Row: i, TxIndex: row.Tx, InputIndex: row.Input, OutputIndex: row.Output, ItemIndex: row.Item}
+	m.TxID, _ = lookupScalar(row.Fields["txid"])
+	if token := row.Fields["token_index"]; len(token) > 0 && string(token) != "null" {
+		if json.Unmarshal(token, &m.TokenIndex) != nil || m.TokenIndex == nil || *m.TokenIndex < 0 {
+			return m, fmt.Errorf("invalid token index at height %d", r.Height)
+		}
+	}
+
+	return m, nil
+}
+
+func (m *bLookupMatch) preview() {
+	if len(m.Value) > 4096 {
+		cut := 4096
+		for !utf8.RuneStart(m.Value[cut]) {
+			cut--
+		}
+		m.Value = strings.Clone(m.Value[:cut])
+		m.Truncated = true
+	}
+
+}
+
 func visitLookupValues(ctx context.Context, q bLookupQuery, r bTrackResult, visit func(bLookupMatch) error) error {
 	if q.Distinct == bDistinctTransaction {
 		return visitBLookupTransactions(ctx, q.Bottle, r, visit)
@@ -43,12 +68,9 @@ func visitLookupValues(ctx context.Context, q bLookupQuery, r bTrackResult, visi
 		if name != q.Bottle {
 			continue
 		}
-		m := bLookupMatch{Height: r.Height, Hash: r.Hash, Row: i, TxIndex: row.Tx, InputIndex: row.Input, OutputIndex: row.Output, ItemIndex: row.Item}
-		m.TxID, _ = lookupScalar(row.Fields["txid"])
-		if token := row.Fields["token_index"]; len(token) > 0 && string(token) != "null" {
-			if json.Unmarshal(token, &m.TokenIndex) != nil || m.TokenIndex == nil || *m.TokenIndex < 0 {
-				return fmt.Errorf("invalid token index at height %d", r.Height)
-			}
+		m, err := bLookupRowIdentity(r, i)
+		if err != nil {
+			return err
 		}
 		if q.Field == bSourceTxID {
 			if row.Tx == nil || *row.Tx < 0 {
@@ -149,6 +171,9 @@ func (a *app) lookupBTrack(ctx context.Context, q bLookupQuery) (bLookupResult, 
 	if !declared {
 		return empty, fmt.Errorf("unknown collection %q", q.Bottle)
 	}
+	if q.Position != nil {
+		return a.lookupBPosition(ctx, e, q)
+	}
 	// Bind the source slots in height order, not pack offsets or cache
 	// checksums. Repairs with identical content and adjacent publications
 	// outside the requested range must leave existing pages usable.
@@ -190,14 +215,10 @@ func (a *app) lookupBTrack(ctx context.Context, q bLookupQuery) (bLookupResult, 
 						return nil
 					}
 					if total+seen >= q.Offset && len(matches) < q.Limit {
-						if len(m.Value) > 4096 {
-							cut := 4096
-							for !utf8.RuneStart(m.Value[cut]) {
-								cut--
-							}
-							m.Value = strings.Clone(m.Value[:cut])
-							m.Truncated = true
+						if q.Distinct == bDistinctTransaction {
+							m.Unit = p.Slots[i].Unit
 						}
+						m.preview()
 						matches = append(matches, m)
 					}
 					seen++
@@ -246,7 +267,7 @@ func (a *app) handleBLookup(w http.ResponseWriter, r *http.Request) {
 	}
 	for k, v := range q {
 		switch k {
-		case "index", "revision", "bottle", "field", "value", "from", "to", "limit", "offset", "snapshot", "distinct":
+		case "index", "revision", "bottle", "field", "value", "from", "to", "limit", "offset", "snapshot", "distinct", "position_height", "position_tx", "position_hash", "position_txid", "position_unit":
 		default:
 			jsonError(w, 400, fmt.Errorf("unknown lookup parameter %q", k))
 			return
@@ -261,6 +282,11 @@ func (a *app) handleBLookup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	query := bLookupQuery{Distinct: q.Get("distinct"), Snapshot: q.Get("snapshot"), Index: q.Get("index"), Revision: q.Get("revision"), Bottle: q.Get("bottle"), Field: q.Get("field"), Value: q.Get("value"), List: !q.Has("value")}
+	query.Position, err = parseBLookupPosition(q)
+	if err != nil {
+		jsonError(w, 400, err)
+		return
+	}
 	if q.Has("distinct") && !query.validDistinct() {
 		jsonError(w, 400, errBLookupDistinct)
 		return

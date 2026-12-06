@@ -376,7 +376,10 @@ window.GatewayTimelineExplorer = (() => {
               const group=element('div'),details=element('details');
               details.append(element('summary',sources.length+' saved source'+(sources.length===1?'':'s')));
               for(const s of sources)details.append(element('p',s.title+' · '+s.collection+' · Revision '+s.revision.slice(0,10)+' · '+s.coverage,'small muted'));
-              group.append(jump,details);box.append(group);
+              const values=element('button','Saved values');
+              values.type='button';
+              values.onclick=()=>window.GatewayCollectionBrowser.openSavedPosition(row,sources);
+              group.append(jump,values,details);box.append(group);
             }
           }).catch(()=>{if(current(ticket))status.textContent='Saved ranges could not be checked.'});
         }

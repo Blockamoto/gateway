@@ -4,6 +4,14 @@
   background:var(--panel); color:var(--text); box-shadow:0 20px 72px #0005;
   font:14px/1.45 system-ui,sans-serif; font-variant-numeric:tabular-nums;
 }
+.cb-saved-position{width:min(780px,94vw);overflow-wrap:anywhere}
+.cb-saved-position details{max-height:18vh;overflow:auto}
+.cb-saved-position summary{cursor:pointer}
+.cb-saved-position details small{margin-top:5px}
+.cb-saved-position .cb-results{min-height:60px}
+.cb-saved-position table{table-layout:fixed}
+.cb-saved-position th:first-child{width:28%}
+.collection-browser td button+button{margin-top:5px}
 .collection-browser::backdrop{background:#07161988;backdrop-filter:blur(3px)}
 .collection-browser[open]{display:flex;flex-direction:column;gap:14px}
 .collection-browser header,.collection-browser .cb-tabs,.collection-browser .cb-pager{display:flex;flex-wrap:wrap;align-items:center;gap:6px}

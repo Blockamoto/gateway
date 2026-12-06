@@ -3,7 +3,17 @@
 const assert=require('node:assert/strict'),path=require('node:path'),os=require('node:os');
 let chromium;
 try{({chromium}=require('playwright'))}catch{({chromium}=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')))}
-const {url}=require(path.resolve('build/review/collections-candidate/profile/runtime.json'));
+const savedOnly=process.argv.includes('--saved-only');
+const profile=path.resolve('build/review',savedOnly?'collections-no-bodies':'collections-candidate','profile');
+const {url}=require(path.join(profile,'runtime.json'));
+if(savedOnly){
+ const fs=require('node:fs');
+ assert(require(path.join(profile,'settings.json')).network_disabled);
+ for(const folder of ['blocks','indexes/sources']){
+   const dir=path.join(profile,folder);
+   if(fs.existsSync(dir))assert(!fs.readdirSync(dir,{recursive:true}).some(name=>name.endsWith('.block')));
+ }
+}
 assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(url));
 const tx='4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b';
 (async()=>{
@@ -13,7 +23,7 @@ const tx='4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b';
  const p=await b.newPage({viewport:{width,height:860},reducedMotion:'reduce'});
  p.setDefaultTimeout(10000);
  const errors=[];p.on('pageerror',e=>errors.push(e.message));
- const f=p.frameLocator('#indexes-module'),box=f.locator('.collection-browser[open]');
+ const f=p.frameLocator('#indexes-module'),box=f.locator('.collection-browser[open]:not(.cb-saved-position)');
  const button=name=>box.getByRole('button',{name,exact:true}).first();
  const select=(name,v)=>box.getByRole('combobox',{name,exact:true}).first().selectOption(v);
  const fill=(name,v)=>box.getByLabel(name,{exact:true}).first().fill(v);
@@ -85,6 +95,26 @@ const tx='4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b';
  for(const title of ['Collections QA','Funding QA','Input references QA'])assert((await box.locator('tbody').innerText()).includes(title));
  assert.match(await note.innerText(),/1 saved transaction position\./);
  assert(await box.evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+ const detail=f.getByRole('dialog',{name:'Saved transaction',exact:true});
+ const detailRows=detail.locator('tbody tr');
+ const readFunding=async()=>{
+   await detailRows.first().waitFor();
+   const selector=detail.getByRole('combobox',{name:'Saved collection'});
+   const choice=await selector.locator('option').filter({hasText:/Funding QA · Sats paid/}).first().getAttribute('value');
+   await selector.selectOption(choice);
+   await detail.getByText('5000000000',{exact:true}).waitFor();
+   assert.match(await detail.locator('tbody').innerText(),/Output 0/);
+   assert(await detail.evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+   await detail.getByRole('button',{name:'Back to results'}).click();
+   await detail.waitFor({state:'hidden'});
+ };
+ const native=[];
+ p.on('request',req=>{if(/\/api\/v1\/(navigate|block|index\/block-map)(?:\?|$)/.test(req.url()))native.push(req.url())});
+ const launch=button('Saved values');
+ await launch.click();await readFunding();
+ assert.equal(await box.getByLabel('Exact value').inputValue(),tx);
+ assert(await launch.evaluate(n=>n===document.activeElement));
+ assert.deepEqual(native,[]);
  await box.locator('tbody button').first().click();await box.waitFor({state:'hidden'});
  // Simulate an unavailable native locator. The saved index still knows the position.
  await p.route('**/api/v1/navigate',route=>route.fulfill({status:404,json:{error:'No native locator'}}));
@@ -95,6 +125,9 @@ const tx='4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b';
  assert.equal(await saved.count(),1);
  const panel=f.locator('.timeline-hash-requirements');
  assert.match(await panel.locator('details').textContent(),/Funding QA/);
+ native.length=0;
+ await panel.getByRole('button',{name:'Saved values',includeHidden:true}).evaluate(n=>n.click());
+ await readFunding();assert.deepEqual(native,[]);
  await p.unroute('**/api/v1/navigate');
  // Simulate a second canonical occurrence, then a reorg between sources.
  let conflict=false;
@@ -104,7 +137,7 @@ const tx='4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b';
    const height=params.get('index')==='qa-funding'?1:0;
    const block_hash=(height?'a':conflict&&params.get('index')==='qa-inputs-only'?'b':'c').repeat(64);
    await route.fulfill({json:{distinct:'transaction',from:0,to:1,covered:2,missing:0,total:1,field_present:true,
-     matches:[{height,block_hash,tx_index:0,txid:tx}]}});
+     matches:[{height,block_hash,tx_index:0,txid:tx,unit:'1'.repeat(64)}]}});
  });
  await f.locator('body').evaluate((_,query)=>window.GatewayCollectionBrowser.open({query,txid:true}),tx);
  await box.locator('tbody tr').nth(1).waitFor();
@@ -115,7 +148,7 @@ const tx='4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b';
  assert.equal(await box.locator('tbody button').count(),0);
  await button('Close').click();
  assert.deepEqual(errors,[]);
- console.log('PASS',width,'collection lookup, gaps, balances, sat positions, spend links, top-bar search and position jump');
+ console.log('PASS',width,savedOnly?'saved-only':'two-block','collection lookup, gaps, balances, sat positions, spend links, top-bar search, saved values and position jump');
  }catch(e){console.error(width,errors,(await box.count())?(await box.innerText()).slice(0,550):await p.title());throw e}
  finally{await p.close()}
  }

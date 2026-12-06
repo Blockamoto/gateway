@@ -14,6 +14,7 @@ import (
 )
 
 type bLookupQuery struct {
+	Position                              *bLookupPosition
 	Distinct                              string
 	Snapshot                              string
 	Index, Revision, Bottle, Field, Value string
@@ -23,6 +24,7 @@ type bLookupQuery struct {
 }
 
 type bLookupMatch struct {
+	Unit        string `json:"unit,omitempty"`
 	Height      int64  `json:"height"`
 	Hash        string `json:"block_hash"`
 	Row         int    `json:"row"`

@@ -26,9 +26,9 @@ func (q bLookupQuery) indexField() string {
 
 // Transactions is an ordered, possibly sparse inventory. Its slice offset is
 // not the Bitcoin transaction index. Validate every contributing row, even
-// repeated ones, and emit a single representative in transaction order.
+// repeated ones, before accepting a distinct transaction or its saved rows.
 // Never consult the collected message's own "txid" field.
-func visitBLookupTransactions(ctx context.Context, bottle string, r bTrackResult, visit func(bLookupMatch) error) error {
+func visitBLookupSourceRows(ctx context.Context, bottle string, r bTrackResult, visit func(int, int) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -41,7 +41,7 @@ func visitBLookupTransactions(ctx context.Context, bottle string, r bTrackResult
 		return invalid
 	}
 	byIndex := make(map[int]int, len(r.Transactions))
-	first := make([]int, len(r.Transactions))
+
 	last := -1
 	for i, tx := range r.Transactions {
 		if err := ctx.Err(); err != nil {
@@ -74,9 +74,25 @@ func visitBLookupTransactions(ctx context.Context, bottle string, r bTrackResult
 				return invalid
 			}
 		}
+		if err := visit(i, j); err != nil {
+			return err
+		}
+	}
+	return ctx.Err()
+}
+
+func visitBLookupTransactions(ctx context.Context, bottle string, r bTrackResult, visit func(bLookupMatch) error) error {
+	if len(r.Transactions) > 100000 {
+		return fmt.Errorf("invalid source transaction count at height %d", r.Height)
+	}
+	first := make([]int, len(r.Transactions))
+	if err := visitBLookupSourceRows(ctx, bottle, r, func(i, j int) error {
 		if first[j] == 0 {
 			first[j] = i + 1
 		}
+		return nil
+	}); err != nil {
+		return err
 	}
 	for i, n := range first {
 		if n == 0 {

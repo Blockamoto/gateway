@@ -20,7 +20,7 @@ const recipe = (id, char, ...bottles) => ({
 const first = recipe('one', '1', vial('ids', 'tx', 'txid'), vial('counts', 'block', 'tx_count'));
 const second = recipe('two', '2', vial('payments', 'output', 'decoded_output'));
 const position = (height, tx_index, hash = height.toString(16).padStart(64, '0')) =>
-  ({txid, height, tx_index, block_hash: hash});
+  ({txid, height, tx_index, block_hash: hash, unit:'8'.repeat(64)});
 const result = (...matches) => ({
   distinct: 'transaction', total: matches.length, matches, snapshot: 'b'.repeat(64),
   from: 0, to: 100, covered: 101, missing: 0, field_present: true

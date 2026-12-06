@@ -51,3 +51,15 @@ Investigate resolution from the top bar when several recipes cover the same tran
 ## Next review
 
 Review how the app handles a saved position when its raw block is unavailable. Check whether a user can still reach the saved fields, which data is available in Table and whether returning to search preserves the original selection. Keep source-revision and header checks on every jump. Measure the work of searching multiple large collections before adding further caching.
+
+## Sixth checkpoint
+
+Saved transaction searches previously offered a Bitcoin position plus a collection-wide query. The position could require the original block. **Saved values** now reads the exact transaction within the chosen collection. Each page checks the revision, result identity, current block hash, transaction ID and index. The search stays mounted behind the dialog.
+
+- 80 focused Go tests passed. The position test included sparse transaction indexes, mismatched evidence, a payload claiming a different transaction ID, large integers, pagination and a changed header. The compiled offline client accepted 46 presets.
+- Edge at 1290 and 390 pixels opened saved values from Collections and the native lookup fallback. The test repeated in an isolated profile with headers and saved recipe data only. No raw body or navigation request was needed for the detail view. Omitting the shared Block DEX pages in an earlier fixture correctly prevented reading the values. These pages are required by the saved receipt.
+- The standalone dialog test checked keyboard focus, source changes, a delayed response, a wrong result ID, changed page signatures and stale-page errors. The display still limits long values to a 4 KiB preview. Full-chain performance and general legacy migration remain unverified.
+
+## Next review
+
+Review saved-data recovery and backup clarity. Distinguish missing shared field pages from missing raw bodies in user-facing errors. Avoid disclosing local paths, avoid automatic repair and keep independent healthy collections usable. Check how to show exactly which data would be needed for a repair. Measure the cost of searching many saved collections before introducing a cache.

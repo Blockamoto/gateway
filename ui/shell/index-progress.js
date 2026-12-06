@@ -100,7 +100,8 @@
     }
     if(consumer.state==='off'||consumer.admission_state==='off')return null;
     const selection=record.request?.consumers?.find(c=>c.index===def.id),live=selection?.live===true&&record.request?.out==null;
-    const last=['complete','cancelled','failed'].includes(record.state),label=last?'Last run':live?'Live window':'Run window';
+    const outcomes={complete:'Completed',complete_with_errors:'Completed with errors',cancelled:'Cancelled',failed:'Failed'};
+    const last=Object.hasOwn(outcomes,record.state),label=last?'Last run':live?'Live window':'Run window';
     const recipe=def.savedRecipe===true;
     if(recipe){
       const binding=consumer.recipe_binding;
@@ -121,10 +122,12 @@
     if(!height(from)||!height(to)||to>record.target_height)return unknown(label,'unknown','Scope unknown','The admitted consumer window is unavailable or does not match the run target.');
     if(from>to)return unknown(label,'not-applicable','No applicable blocks','This consumer has no applicable blocks in the admitted window.');
     if(live&&!last&&to!==record.target_height)return unknown(label,'waiting','Live target advancing','The live consumer window is being updated to the current run target.');
-    if(!selection||selection.armed!==true&&selection.live!==true||!['ready','running','waiting','waiting_for_consumer','paused','pausing','complete','cancelled','failed'].includes(consumer.state)||!['running','waiting','paused','pausing','complete','cancelled','failed'].includes(record.state))return unknown(label,'unknown','Run status unavailable','An admitted consumer and known run state are required.');
+    if(!selection||selection.armed!==true&&selection.live!==true||!['ready','running','waiting','waiting_for_consumer','paused','pausing','complete','cancelled','failed'].includes(consumer.state)||(!last&&!['running','waiting','paused','pausing'].includes(record.state)))return unknown(label,'unknown','Run status unavailable','An admitted consumer and known run state are required.');
     const paused=['paused','pausing'].includes(record.state)||['paused','pausing'].includes(consumer.state);
-    const state=last?record.state:paused?'paused':live?'live':consumer.state;
-    const statusLabel=last?({complete:'Completed',cancelled:'Cancelled',failed:'Failed'})[record.state]:paused?'Paused':live?'Live window':consumer.state==='complete'?'Window complete':consumer.state.startsWith('waiting')?'Waiting':consumer.state==='failed'?'Failed':'Running';
+    const finished=Object.hasOwn(outcomes,consumer.state);
+    const state=last?record.state:finished?consumer.state:paused?'paused':live?'live':consumer.state;
+    const statusLabel=last?outcomes[record.state]:consumer.state==='complete'?'Window complete':
+      finished?outcomes[consumer.state]:paused?'Paused':live?'Live window':consumer.state.startsWith('waiting')?'Waiting':'Running';
     if(recipe){
       // Workbench Next verifies and skips already-published units without
       // incrementing reused_blocks. Only the cursor measures the scan position.

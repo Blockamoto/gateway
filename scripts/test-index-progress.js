@@ -106,6 +106,23 @@ check('saved recipe run identity must match its currently saved definition',()=>
   assert.equal(describe(recipe,f).run.percent,25);recipe.revision='r2';assert.equal(describe(recipe,f).run.known,false);
   recipe.revision='r1';recipe.semantic_hash=A;assert.equal(describe(recipe,f).run.known,false);
 });
+check('a failed sibling does not erase a verified Raw Blocks checkpoint',()=>{
+  const f=fixture(),r=f.run.run,c=r.consumers[0];
+  r.state='complete_with_errors';r.request.consumers[0].index='blocks';
+  Object.assign(c,{index:'blocks',state:'complete',height:199,block_hash:H});
+  r.consumers.push({index:'other',state:'failed'});
+  const p=runProgress({id:'blocks'},f);
+  assert.deepEqual([p.label,p.statusLabel,p.completed,p.total],['Last run','Completed with errors',100,100]);
+  c.block_hash=A;
+  assert.equal(runProgress({id:'blocks'},f).known,false);
+});
+check('a failed live recipe is not reported as running',()=>{
+  const f=fixture(),r=f.run.run,c=r.consumers[0];
+  r.request.out=null;r.request.consumers[0].live=true;
+  Object.assign(c,{state:'failed',recipe_revision:'r1',range_mode:'sparse'});
+  const p=runProgress({...def,savedRecipe:true,revision:'r1'},f);
+  assert.equal(p.statusLabel,'Failed');assert.equal(p.state,'failed');
+});
 check('historical live windows report their terminal outcome',()=>{
   const f=fixture(),r=f.run.run;r.request.out=null;r.request.consumers[0].live=true;
   for(const [state,label] of [['complete','Completed'],['failed','Failed'],['cancelled','Cancelled']]){r.state=state;const p=describe(def,f).run;assert.equal(p.label,'Last run');assert.equal(p.statusLabel,label);assert.match(p.detail,/no longer active/);}

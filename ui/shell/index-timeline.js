@@ -495,7 +495,9 @@ window.GatewayIndexTimeline = (() => {
     function drawCompactProgress(ctx,w,h,dark){
       compactScrubber.removeAttribute('aria-description');
       if(!snapshot.run?.run)return;
-      const active=(snapshot.run.run.consumers||[]).map(c=>recipePosition(recipes.get(c.index))).filter(Boolean);
+      const active=(snapshot.run.run.consumers||[])
+        .filter(c=>!['complete','failed','cancelled'].includes(c.state))
+        .map(c=>recipePosition(recipes.get(c.index))).filter(Boolean);
       if(!active.length)return;
       const progress=active[0];
       if(active.length===1)drawScan(ctx,navView(),w,h,progress,dark);

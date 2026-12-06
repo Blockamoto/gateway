@@ -36,6 +36,7 @@ async function main(){
   if(['/api/v1/index/status','/api/v1/index/progress'].includes(url.pathname))return failStatus?reply({error:'Status fixture unavailable'},'application/json',503):reply(snapshot);
   if(url.pathname==='/api/v1/index/layout')return reply({schema:1,order:{},revision:0});
   if(url.pathname==='/api/v1/index/layout/hierarchy')return reply({revision:0,nodes:[]});
+  if(url.pathname==='/api/v1/index/recipe-tracks'&&process.argv.includes('--base-only'))return reply({recipes:['first','second','third'].map(id=>({id,revision:C,title:id,runnable:true}))});
   if(url.pathname==='/api/v1/index/recipes')return reply(savedRecipes);
   if(url.pathname==='/api/v1/index/recipes/catalogue')return reply({version:1,sources:[],functions:[],steps:[]});
   if(url.pathname==='/api/v1/index/run')return reply(snapshot.run);
@@ -53,6 +54,36 @@ async function main(){
  const unknown=async(id,kind='coverage',text)=>{const m=metric(id,kind);await m.waitFor({state:'visible'});assert.equal(await m.getAttribute('data-progress-known'),'false');assert.equal(await m.getByRole('progressbar').count(),0);assert(!/%/.test(await m.locator('.index-progress-value').innerText()));assert.equal(await m.locator('progress[aria-valuenow]').count(),0);if(text)assert.match(await m.textContent(),text);return m;};
  const shot=async filename=>{const file=path.join(out,filename);await page.screenshot({path:file,fullPage:true});screens.push({file:filename,sha256:digest(fs.readFileSync(file))});};
  try{
+  if(process.argv.includes('--base-only')){
+   await page.goto(origin+'/?resolve=indexes.gateway');
+   await row('blocks').waitFor({state:'visible'});
+   const value=running(),run=value.run.run;
+   run.request.consumers[0].index='blocks';
+   Object.assign(run.consumers[0],{index:'blocks',state:'complete',height:199,block_hash:H});
+   run.state='complete_with_errors';
+   await update(value);
+   await known('blocks','run',100,/Completed with errors/);
+   assert.match(await metric('blocks','run').getByRole('progressbar').getAttribute('aria-valuetext'),/Completed with errors/);
+   run.consumers[0].block_hash=OTHER;
+   await update(value);await unknown('blocks','run',/chain|hash/i);
+   const active=running(),live=active.run.run;
+   live.request.out=null;live.request.consumers=[];live.consumers=[];
+   for(const [index,state] of [['first','running'],['second','failed'],['third','complete']]){
+    live.request.consumers.push({index,armed:true,recipe:true,live:true});
+    live.consumers.push({index,state,recipe_revision:C,from:100,to:199,height:124,range_mode:'sparse'});
+   }
+   await update(active);
+   const ruler=frame.locator('#timeline-compact-scrubber');
+   await ruler.waitFor();
+   assert.match(await ruler.getAttribute('aria-description')||'',/Block 124/);
+   live.consumers[0].state='failed';
+   await update(active);
+   assert.equal(await ruler.getAttribute('aria-description'),null);
+   assert.deepEqual(calls.filter(c=>c.method!=='GET'),[]);
+   assert.deepEqual(blocked,[]);assert.deepEqual(errors,[]);
+   console.log('PASS partial run outcomes, hash mismatch and active recipe positions');
+   return;
+  }
   await page.goto(origin+'/?resolve=indexes.gateway');await row('tx-locator').waitFor({state:'visible'});const iframe=await page.locator('#indexes-module').elementHandle();
   assert.equal(await frame.locator('#index-timeline').getAttribute('data-timeline-collapsed'),'true','Per-index bars are on the visible Indexes overview without expanding the timeline');
   await known('tx-locator','coverage',50,/50.*100|100.*199/);await known('inscriptions','coverage',0);await unknown('blocks');checks.push('First visible Indexes overview shows known50/100 coverage, exact empty inventory0%, and unavailable Raw inventory without a numeric claim.');

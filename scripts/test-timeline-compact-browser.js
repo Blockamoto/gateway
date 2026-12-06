@@ -136,6 +136,29 @@ const receipt={passed:false,fixture:true,starts:0,checks:[],requests:[],errors:[
   assert.deepEqual(await page.evaluate(()=>timeline.getView()),{from:0,to:999999,fit:true});assert.equal(await page.evaluate(()=>timeline.getPlayhead()),42);receipt.checks.push('Parent and handle fit preserve selection through chain/transaction/output/five-billion-sat scopes.');
   await page.evaluate(()=>timeline.zoomIntoFocus());await thumb.locator('.start').dblclick();assert.equal(await page.evaluate(()=>timeline.getView().fit),true,'Edge double-click fits chain too');
   const identity=await compact.locator('#timeline-run-start').evaluateHandle(n=>n);await pull.click();assert.equal(await pull.getAttribute('aria-expanded'),'true');assert(await page.locator('#timeline-mark-in').isVisible());assert(await page.locator('#timeline-fit').isVisible());assert(await page.locator('#workspace-timeline-fullscreen').isVisible());assert.equal(await page.locator('.timeline-transport-actions #timeline-run-start').evaluate((n,old)=>n===old,identity),true,'Same real Play button is retained in expanded view');
+  const selection=await page.evaluate(()=>{
+    const current=structuredClone(fixtureState);
+    current.observation={mode:'progress',details_age_milliseconds:0};
+    timeline.select('blocks');
+    timeline.render(current);
+    const stat=label=>[...document.querySelectorAll('#timeline-selection-meta .timeline-stat')].find(cell=>cell.firstChild.textContent===label).lastChild;
+    const tip=stat('Local header tip'),before=tip.textContent;
+    const selection=getSelection();
+    selection.selectAllChildren(tip);
+    for(let i=1;i<=4;i++){
+      current.observation.details_age_milliseconds=i*1000;
+      timeline.render(current);
+    }
+    const result={retained:tip===stat('Local header tip'),selected:selection.toString()===before&&before.length>0,age:stat('Coverage detail snapshot').textContent};
+    selection.removeAllRanges();
+    current.timeline.tip_height++;
+    timeline.render(current);
+    result.updated=stat('Local header tip').textContent!==before;
+    timeline.render(fixtureState);
+    return result;
+  });
+  console.log('Inspector selection',JSON.stringify(selection));
+  assert.deepEqual(selection,{retained:true,selected:true,age:'4.0 seconds old',updated:true});
   await page.evaluate(()=>{
     window.resizeWrites=[];
     const set=Storage.prototype.setItem;

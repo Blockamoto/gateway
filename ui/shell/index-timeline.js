@@ -733,7 +733,22 @@ window.GatewayIndexTimeline = (() => {
     }
     editor.addEventListener('wheel',wheel,{passive:false});
     function focusSelection(){returnParent(-1);const m=current();if(!m)return;const rs=selectedRanges(),r=rs.length?{from:rs[0].from,to:rs.at(-1).to}:m.coverage.length?{from:m.coverage[0].from,to:m.coverage.at(-1).to}:null;if(!r)return;const padding=r.to===r.from?4:Math.max(1,Math.round((r.to-r.from+1)*.04));view=clampView({from:Math.max(0,r.from-padding),to:Math.min(extent,r.to+padding)},extent);fit=false;redraw();}
-    function setMeta(values){meta.replaceChildren();for(const [label,value] of values){const cell=el('div',undefined,'timeline-stat');cell.append(el('span',label),el('strong',value));meta.append(cell);}}
+    function setMeta(values){
+      // A changing observation age must not clear a selection in another statistic.
+      const cells=new Map([...meta.children].map(cell=>[cell.firstChild.textContent,cell]));
+      const labels=new Set(values.map(([label])=>label));
+      for(const [label,cell] of cells)if(!labels.has(label))cell.remove();
+      let next=meta.firstChild;
+      for(const [label,value] of values){
+        let cell=cells.get(label);
+        if(!cell){
+          cell=el('div',undefined,'timeline-stat');
+          cell.append(el('span',label),el('strong',value));
+        }else if(cell.lastChild.textContent!==value)cell.lastChild.textContent=value;
+        if(cell!==next)meta.insertBefore(cell,next);
+        next=cell.nextSibling;
+      }
+    }
     // Draw the full height domain independently of timeline zoom and the playhead.
     // A striped bin contains both mapped and unmapped heights, even for a one-block hole.
     let lastMap='';

@@ -499,14 +499,13 @@ window.GatewayBitcoinSheet=(()=>{
       if(flight){refreshPending=true;return;}
       return load(failedPage??offset,true);
     }
-    async function load(start,quiet=false){
+    async function load(start,quiet=false,origin=doc.activeElement){
       reflectControls();
       const ticket=++serial,begin=performance.now();
       flight?.abort();flight=new AbortController();
       const local=flight;
       const abort=()=>local.abort();
       signal.addEventListener('abort',abort,{once:true});
-      const origin=doc.activeElement;
       const restore=target=>{
         if((!quiet||origin===retry)&&[prev,next,retry].includes(origin)&&(doc.activeElement===doc.body||doc.activeElement===origin))
           target?.focus({preventScroll:true});
@@ -522,8 +521,12 @@ window.GatewayBitcoinSheet=(()=>{
         if(signal.aborted||ticket!==serial)return;
         if(!blocks&&(data.height!==coords.height||data.block_hash!==coords.block_hash))throw Error('The selected block changed. Refresh the table.');
         if(!blocks&&data.state!=='ready')throw Error('Block bytes unavailable. Select Retry to check again.');
-        if(!Array.isArray(data.rows)||!Number.isSafeInteger(data.total))throw Error('Invalid Table response.');
-        if(quiet&&start>0&&start>=data.total)return load(Math.max(0,Math.floor((data.total-1)/pageSize)*pageSize),true);
+        if(!Array.isArray(data.rows)||!Number.isSafeInteger(data.total)||data.total<0)throw Error('Invalid Table response.');
+        // The last page can disappear between clicking Next and reading the result.
+        if(start>0&&start>=data.total){
+          const last=Math.max(0,Math.floor((data.total-1)/pageSize)*pageSize);
+          return load(last,quiet,origin);
+        }
         const samePage=quiet&&!body.hidden&&start===offset&&data.rows.length===displayed.length&&
           data.rows.every((row,i)=>row.block_hash===displayed[i].block_hash&&row.height===displayed[i].height);
         if(samePage){

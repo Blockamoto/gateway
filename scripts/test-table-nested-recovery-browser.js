@@ -35,6 +35,7 @@ async function main(){
         if(pathname.endsWith('/blocks')&&window.blockPages){
           const offset=Number(searchParams.get('offset'));
           blockPages.push(offset);
+          if(window.shrunk)return Response.json({rows:offset?[]:[block],total:1});
           if(window.failPage&&offset===30)return Response.json({error:'Blocks page failed'},{status:503});
           const rows=Array.from({length:offset?1:30},(_,i)=>({height:offset+i,block_hash:(offset+i+1).toString(16).padStart(64,'0')}));
           return Response.json({rows,total:31});
@@ -115,6 +116,17 @@ async function main(){
     await refresh();await button('Block 30').waitFor();
     assert(await retryBlocks.isHidden());
     assert(await button('Previous Blocks').evaluate(node=>document.activeElement===node));
+    await button('Previous Blocks').click();await button('Block 0').waitFor();
+    await page.evaluate(()=>{window.shrunk=true;window.blockPages=[]});
+    await button('Next Blocks').focus();await page.keyboard.press('Enter');
+    await page.waitForFunction(()=>blockPages.length>0&&!document.querySelector('.sheet-listing > .sheet-footer .sheet-page-status').textContent.includes('Loading'));
+    const afterShrink=await page.evaluate(()=>blockPages);
+    console.log('Requested offsets after the page disappeared',afterShrink);
+    assert.deepEqual(afterShrink,[30,0]);
+    await button('Block 0').waitFor();
+    assert(await button('Next Blocks').isDisabled());
+    assert(await button('Previous Blocks').isDisabled());
+    assert(await button('Sort Blocks by Height').evaluate(node=>document.activeElement===node));
     await page.evaluate(()=>{window.blockPages=null});
     await refresh();
     await button('Block 0').waitFor();

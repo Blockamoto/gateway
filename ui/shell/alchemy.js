@@ -1235,6 +1235,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
           if(score>best){best=score;select.value=String(i)}
         });
         button(review,'Run from index',async()=>{
+          if(busy)return;
           const {entry,p}=choices[select.selectedIndex];
           try{
             busy=true;active='test';actions();
@@ -2605,6 +2606,8 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     return n;
   }
   async function test(single,sample=path,source=null){
+    if(textDraft)throw Error('Apply or revert your recipe text before testing.');
+    if(paused.size)throw Error('Restore paused inputs in Extract before testing.');
     const from=validateHeight(id('from').value),to=validateHeight(id('to').value);
     const only=single||!bottles.length;
     const temporary=only?(sample.length?[sample]:unfinishedPaths()).map((p,i)=>collection(p,i?'sample_'+(i+1):'sample')):[];
@@ -2667,7 +2670,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     if(busy)return;
     message();
     const [cmd,arg]=a.split(':');
-    if(paused.size&&['save','add','test','test-reader','test-parser'].includes(cmd))throw Error('Restore paused inputs in Extract before running or saving.');
+    if(paused.size&&['save','add'].includes(cmd))throw Error('Restore paused inputs in Extract before running or saving.');
     if(cmd==='station'){
       const destination=Number(arg),source=path.slice();
       chooseStage(destination);

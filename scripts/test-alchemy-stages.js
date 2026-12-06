@@ -105,6 +105,17 @@ async function main(){
       await click('filter');await page.locator('#al-value').fill('2000');
       await tab(1).dblclick();assert.equal(await page.locator('#al-value').inputValue(),'2000');
       await page.keyboard.press('Escape');
+      const edited='blocks\ningredient nonce\ncollect nonce';
+      await click('code');
+      await page.locator('#al-recipe-text').fill(edited);
+      await click('collapse');
+      assert(await act('test').isDisabled());
+      await review.getByText('Run from index',{exact:true}).click();
+      assert.equal(await page.evaluate(()=>window.savedRequest),undefined,'Unapplied text must block saved-index tests');
+      assert.match(await page.locator('#al-alert').innerText(),/apply or revert/i);
+      await click('code');
+      assert.equal(await page.locator('#al-recipe-text').inputValue(),edited);
+      await click('revert-text','collapse');
       await review.getByText('Run from index',{exact:true}).click();
       await page.locator('.al-summary').filter({hasText:'Saved · Amounts'}).waitFor();
       const saved=await page.evaluate(()=>window.savedRequest);

@@ -8,13 +8,15 @@ const args={};for(let i=2;i<process.argv.length;i+=2)args[process.argv[i].replac
 const out=path.resolve(args.out);fs.mkdirSync(out,{recursive:true});const runtime=JSON.parse(fs.readFileSync(path.resolve(args.profile,'runtime.json'),'utf8').replace(/^\uFEFF/,'')),origin=new URL(runtime.url).origin;
 assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin));
 const pw=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')),result={passed:false,compiled:!args.source,source_override:!!args.source,requests:[],intercepted_content:[],blocked:[],errors:[],checks:[]};
-(async()=>{const browser=await pw.chromium.launch({headless:true,executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'}),context=await browser.newContext({viewport:{width:1440,height:1000},serviceWorkers:'block',reducedMotion:'reduce',extraHTTPHeaders:{'X-Gateway-Token':runtime.token}}),page=await context.newPage();page.setDefaultTimeout(20000);
+(async()=>{const browser=await pw.chromium.launch({headless:true,executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'}),context=await browser.newContext({hasTouch:true,viewport:{width:1440,height:1000},serviceWorkers:'block',reducedMotion:'reduce',extraHTTPHeaders:{'X-Gateway-Token':runtime.token}}),page=await context.newPage();page.setDefaultTimeout(20000);
 const api=async route=>{const response=await context.request.get(origin+route);assert(response.ok(),route);return response.json();},observe=async()=>({run:await api('/api/v1/index/run'),network:await api('/api/v1/network')});
 const reads=new Set(['/','/indexes','/favicon.ico','/api/v1/index/status','/api/v1/index/progress','/api/v1/index/run','/api/v1/index/recipe-tracks','/api/v1/settings/visited-blocks','/api/v1/index/recipes','/api/v1/index/recipes/catalogue','/api/v1/index/recipes/help-reference','/api/v1/index/layout','/api/v1/index/layout/hierarchy','/api/v1/index/block-map','/api/v1/index/query','/api/v1/bitmap/view','/api/v1/status','/api/v1/network','/api/v1/peers','/api/v1/setup','/api/v1/settings','/api/v1/appearance','/api/v1/updates/status']);
 try{
  result.before=await observe();assert(!['running','waiting','queued','pausing'].includes(result.before.run.run?.state),'Preview must have no active indexing run.');
  assert(!(result.before.run.prepared?.consumers||[]).some(c=>c.armed),'This read-only journey requires unarmed browse consumers.');
  page.on('pageerror',e=>result.errors.push(e.message));
+ let peerReads=0;
+ page.on('request',req=>{if(req.url()===origin+'/api/v1/peers?core=1')peerReads++;});
  await context.route('**/*',async route=>{const req=route.request(),url=new URL(req.url()),entry={method:req.method(),path:url.pathname};result.requests.push(entry);if(url.origin===origin&&['/api/v1/navigate','/api/v1/index/block-map','/api/v1/bitmap/view','/api/v1/bitmap/target-coverage'].includes(url.pathname)){result.intercepted_content.push(entry);return route.fulfill({status:404,contentType:'application/json',body:JSON.stringify({error:'No block content is supplied by this read-only navigation fixture.'})});}if(url.origin!==origin||req.method()!=='GET'||!(reads.has(url.pathname)||url.pathname.startsWith('/shell/'))){result.blocked.push(entry);return route.abort();}const name=url.pathname.replace('/shell/','');if(args.source&&['app.js','index-timeline.js','index-timeline.css','index-transport.js','index-workspace.js'].includes(name))return route.fulfill({status:200,contentType:name.endsWith('.js')?'application/javascript':'text/css',body:fs.readFileSync(path.join(__dirname,'../ui/shell',name))});return route.continue();});
  await page.goto(origin+'/?resolve=indexes.gateway',{waitUntil:'domcontentloaded'});const frame=page.frameLocator('#indexes-module'),stage=frame.locator('#index-timeline'),compact=frame.locator('.timeline-compact-label');await compact.locator('#timeline-run-start').waitFor({state:'visible'});await frame.locator('#timeline-compact-scrubber').waitFor();
  const navigate=async address=>{await page.locator('#address').fill(address);await page.locator('#address-form').evaluate(n=>n.requestSubmit());await page.waitForFunction(address=>new URL(location.href).searchParams.get('resolve')===address&&document.getElementById('address').value===address,address);};
@@ -47,10 +49,35 @@ try{
   await compact.getByRole('button',{name:'Explore focused item',exact:true}).click();await frame.locator('#timeline-scrollbar-horizontal .timeline-scroll-thumb').dblclick();assert(await stage.evaluate(()=>timeline.getView().fit));await frame.locator('#timeline-compact-scrubber').focus();await page.keyboard.press('Enter');await page.keyboard.press('ArrowUp');assert(await stage.evaluate(()=>timeline.getView().fit));result.checks.push('Actual chain single-block focus restores full fit by parent, scrollbar double-click and keyboard Up, retaining Block1.');
  }
  // Block navigation can add a history entry. Establish two adjacent service pages.
- await navigate('peers.gateway');await navigate('indexes.gateway');
+ await navigate('peers.gateway');
+ const peerFrame=frame.frameLocator('iframe[title="Peers workspace"]');
+ const loaded=peerFrame.locator('body[data-panel-visible=true] #peer-empty:not([hidden]),body[data-panel-visible=true] #peer-list:not([hidden])');
+ await loaded.first().waitFor({state:'attached'});
+ assert.equal(peerReads,1,'Opening Peers should load once');
+ const drawer=peerFrame.locator('#peer-drawer');
+ const summary=drawer.locator('summary').first();
+ await summary.focus();await page.keyboard.press('Enter');
+ await frame.locator('iframe[title="Peers workspace"]').evaluate(async iframe=>{
+   const child=iframe.contentWindow;
+   const handled=new Promise(resolve=>child.addEventListener('message',resolve,{once:true}));
+   child.postMessage({type:'gateway:workspace-service-state',visible:true,revision:2},location.origin);
+   await handled;
+ });
+ assert(await drawer.evaluate(n=>n.open),'Repeated visibility should preserve the open drawer');
+ assert(await summary.evaluate(n=>n===document.activeElement),'Visibility update lost keyboard focus');
+ await page.setViewportSize({width:320,height:640});
+ await summary.tap();
+ assert.equal(await drawer.evaluate(n=>n.open),false);
+ await page.setViewportSize({width:1440,height:1000});
+ assert.equal(peerReads,1);
+ await navigate('indexes.gateway');
+ await peerFrame.locator('body[data-panel-visible=false]').waitFor({state:'attached'});
  await compact.getByRole('button',{name:'Back',exact:true}).click();
  await page.waitForFunction(()=>document.getElementById('address').value==='peers.gateway');
  await frame.locator('#timeline-peers-tab[aria-selected="true"]').waitFor();
+ await loaded.first().waitFor({state:'attached'});
+ assert.equal(peerReads,2,'Returning after a hidden interval refreshes Peers once');
+ result.checks.push('One Peers request on open, drawer preserved on repeated visibility, one refresh on return.');
  await compact.getByRole('button',{name:'Forward',exact:true}).click();
  await page.waitForFunction(()=>document.getElementById('address').value==='indexes.gateway');
  await frame.locator('#timeline-indexes-tab[aria-selected="true"]').waitFor();

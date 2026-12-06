@@ -129,7 +129,22 @@ let managedPeers=settings.network_disabled_by_core===true;
  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!statusPopover?.hidden){e.preventDefault();closeStatus(true);}});
  window.addEventListener('message',e=>{
   if(e.origin!==location.origin)return;
-  if(panelEmbedded&&e.source===parent&&e.data?.type==='gateway:workspace-service-state'){panelVisible=e.data.visible===true;document.body.dataset.panelVisible=String(panelVisible);panelRevision=e.data.revision;panelSection=e.data.section||null;if(!panelVisible){if(activityTimer)clearTimeout(activityTimer);activityTimer=null;}else{if(panelName==='peers')actionError(showPeers());if(panelName==='settings'&&panelSection==='updates')document.querySelector('.settings-sections [data-settings-section="updates"]')?.click();}return;}
+  if(panelEmbedded&&e.source===parent&&e.data?.type==='gateway:workspace-service-state'){
+   const wasVisible=panelVisible;
+   panelVisible=e.data.visible===true;
+   document.body.dataset.panelVisible=String(panelVisible);
+   panelRevision=e.data.revision;
+   panelSection=e.data.section||null;
+   if(!panelVisible){
+    if(activityTimer)clearTimeout(activityTimer);
+    activityTimer=null;
+   }else{
+    // Initial navigation already renders Peers. Refresh only when returning to the panel.
+    if(panelName==='peers'&&!wasVisible)actionError(showPeers());
+    if(panelName==='settings'&&panelSection==='updates')document.querySelector('.settings-sections [data-settings-section="updates"]')?.click();
+   }
+   return;
+  }
   if(e.data?.type==='gateway:page-title'){
    const frame=$('indexes-module');
    if(frame&&!frame.hidden&&e.source===frame.contentWindow)pageTitle(e.data.tab);

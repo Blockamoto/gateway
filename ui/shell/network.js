@@ -374,7 +374,7 @@
     <strong>Enter Gateway</strong><small>Open your workspace</small>
    </button>`;
  }
- function render(){
+ function render(expandBrowser){
   const p=snapshot.progress,sys=snapshot.system||{},b=snapshot.browser||{};
   const rail=$('setup-index'),body=$('setup-body');
   rail.replaceChildren();body.replaceChildren();
@@ -407,13 +407,18 @@
   readyControls();
   {
    const companion=$('setup-companion'),options=$('companion-options');
+   function showOptions(expanded){
+    options.hidden=!expanded;
+    companion.setAttribute('aria-expanded',String(expanded));
+    companion.querySelector('small').textContent=expanded?'Hide options':'Optional · Set up';
+    if(expanded)$('setup-body').scrollTop=0;
+   }
+   // Direct entry already has the Setup response that opened this dialog.
+   if(expandBrowser)showOptions(true);
    companion.onclick=()=>{
     if(routingFailure&&!options.hidden)return;
-    options.hidden=!options.hidden;
-
-    companion.setAttribute('aria-expanded',String(!options.hidden));
-    companion.querySelector('small').textContent=options.hidden?'Optional · Set up':'Hide options';
-    if(!options.hidden){refreshReadiness();$('setup-body').scrollTop=0}
+    showOptions(options.hidden);
+    if(!options.hidden)refreshReadiness();
    };
    $('setup-browser').value=p.browser||'chrome';renderBrowserState();$('setup-browser').onchange=renderBrowserState;
    const configure=enabled=>task(async()=>{const result=await api('/api/v1/setup',{action:'browser-routing',enabled,consent:true});snapshot=result;routingFailure=!result.integration_result?.complete;renderBrowserState();$('setup-routing-result').innerHTML=(result.integration_result?.steps||[]).map(x=>`<p class="${x.success?'small':'setup-error'}">${esc(x.name)}: ${x.success?'saved':esc(x.error||'needs attention')}</p>`).join('')+(routingFailure?'<button id="setup-accept-partial" type="button">Keep partial browser access and continue</button>':'');if($('setup-accept-partial'))$('setup-accept-partial').onclick=()=>{routingFailure=false;readyControls()};});
@@ -496,13 +501,13 @@
    pendingFrom=stage;resetPointer();
    routingFailure=false;$('setup-error').hidden=true;
    if(!$('gateway-setup').querySelector('.passage-stars'))$('gateway-setup').insertAdjacentHTML('afterbegin',sky());
-   render();if(!$('gateway-setup').open)$('gateway-setup').showModal();
+   render(target==='browser');if(!$('gateway-setup').open)$('gateway-setup').showModal();
    // Embedded Settings has no status bar. It only needs browser readiness
    // checks while the user is actually in Setup.
    if(embeddedPanel&&!readinessTimer)readinessTimer=setInterval(()=>{
     if(document.body.dataset.panelVisible!=='false')refreshReadiness();
    },2500);
-   centreRail();if(target==='browser')$('setup-companion').click();
+   centreRail();
    $('setup-title').focus();
   }catch(e){
    if($('gateway-setup').open)return error(e);

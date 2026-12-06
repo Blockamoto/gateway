@@ -471,6 +471,8 @@ async function run(){
   await openBrowser.press('Enter');
   await panel.locator('#companion-options').waitFor();
   assert.equal(await openError.count(),0);
+  assert.equal(panelReads.length,beforeReads+2,'Direct browser entry must reuse the opening Setup response');
+  assert.equal(await panel.locator('#setup-companion').getAttribute('aria-expanded'),'true');
   const checkBrowser=panel.locator('#setup-check-browser');
   await checkBrowser.evaluate(async button=>{
    const original=window.fetch;
@@ -479,11 +481,7 @@ async function run(){
     window.fetch=original;
     return new Promise((_,reject)=>window.failOldCheck=()=>reject(Error('Old session')));
    };
-   // Let the automatic check on open finish first.
-   for(let i=0;i<60&&!window.failOldCheck;i++){
-    window.pendingCheck=button.onclick();
-    if(!window.failOldCheck)await new Promise(resolve=>setTimeout(resolve,20));
-   }
+   window.pendingCheck=button.onclick();
    if(!window.failOldCheck)throw Error('Could not hold a setup readiness response');
   });
   await page.keyboard.press('Escape');

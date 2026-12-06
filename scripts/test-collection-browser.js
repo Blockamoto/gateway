@@ -1,0 +1,70 @@
+'use strict';
+// Read-only check against the dedicated two-block developer fixture.
+const assert=require('node:assert/strict'),path=require('node:path'),os=require('node:os');
+let chromium;
+try{({chromium}=require('playwright'))}catch{({chromium}=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')))}
+const {url}=require(path.resolve('build/review/collections-candidate/profile/runtime.json'));
+assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(url));
+const tx='4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b';
+(async()=>{
+ const b=await chromium.launch({channel:'msedge'});
+ try{
+ for(const width of [1290,390]){
+ const p=await b.newPage({viewport:{width,height:860},reducedMotion:'reduce'});
+ p.setDefaultTimeout(10000);
+ const errors=[];p.on('pageerror',e=>errors.push(e.message));
+ const f=p.frameLocator('#indexes-module'),box=f.locator('.collection-browser[open]');
+ const button=name=>box.getByRole('button',{name,exact:true}).first();
+ const select=(name,v)=>box.getByRole('combobox',{name,exact:true}).first().selectOption(v);
+ const fill=(name,v)=>box.getByLabel(name,{exact:true}).first().fill(v);
+ const note=box.locator('.cb-note');
+ const command=async s=>{await p.locator('#address').fill(s);await p.locator('#address').press('Enter')};
+ try{
+ await p.goto(url+'/?resolve=collections.gateway');await box.waitFor();
+ await box.locator('select').first().waitFor();
+ const rejected=async(detail,reason)=>{
+   await f.locator('body').evaluate((_,arg)=>window.GatewayCollectionBrowser.open(arg),detail);
+   await box.getByText(reason).waitFor();await button('Close').click();
+ };
+ await rejected({id:'qa-collection-pass',revision:'replaced',bottle:'ids'},/recipe has changed/);
+ await rejected({id:'qa-collection-pass',bottle:'removed'},/collection is unavailable/);
+ await f.locator('body').evaluate(()=>window.GatewayCollectionBrowser.open());
+ await select('Collection','amounts');await select('Field','memory_after');
+ await fill('Through','2');await fill('Exact value','5000000000');
+ await box.getByLabel('Searchable',{exact:true}).check();
+ await button('Show').click();await box.locator('tbody tr').nth(1).waitFor();
+ assert.match(await note.innerText(),/first gap at 2/);
+ await button('Balances').click();await fill('As of block','1');await button('Show').click();
+ await box.locator('.collection-balances tbody tr').nth(1).waitFor();
+ await select('Collection','owners');await button('Show').click();
+ await box.getByText(/Address UTXOs · satoshis/).waitFor();
+ await box.getByLabel('Unspent holdings only').check();
+ await box.getByText(/Checkpoint holdings for recognised addresses/).waitFor();
+ await box.getByLabel('Unspent holdings only').uncheck();
+ await box.getByText(/Address UTXOs · satoshis/).waitFor();
+ await button('Sats').click();await fill('Sat or position','9999999999');await button('Show').click();
+ await box.getByText('Sat 9,999,999,999',{exact:true}).waitFor();
+ const position=await box.locator('.cb-results p').first().innerText();assert.match(position,/^[0-9a-f]{64}:0:4999999999$/);
+ await fill('Sat or position',position);await button('Show').click();
+ await box.getByText('Sat 9,999,999,999',{exact:true}).waitFor();
+ await button('Spend links').click();await fill('Through','1');await fill('Position',tx+':0');
+ await button('Show').click();await box.getByText('unspendable',{exact:true}).waitFor();
+ assert.match(await box.locator('.cb-results').innerText(),/5000000000/);
+ await button('Close').click();await command('find 5000000000');await box.locator('tbody tr').nth(1).waitFor();
+ await button('Close').click();await command('find '+tx);await box.locator('tbody tr').first().waitFor();
+ assert(await box.evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+ await box.locator('tbody button').first().click();await box.waitFor({state:'hidden'});
+ // Simulate an unavailable native locator. The saved index still knows the position.
+ await p.route('**/api/v1/navigate',route=>route.fulfill({status:404,json:{error:'No native locator'}}));
+ await command(tx);
+ const saved=f.locator('.timeline-hash-requirements button').filter({hasText:'Block 0'});
+ await saved.first().waitFor({state:'attached'});
+ assert.match(await saved.first().textContent(),/Transaction 0/);
+ await p.unroute('**/api/v1/navigate');
+ assert.deepEqual(errors,[]);
+ console.log('PASS',width,'collection lookup, gaps, balances, sat positions, spend links, top-bar search and position jump');
+ }catch(e){console.error(width,errors,(await box.count())?(await box.innerText()).slice(0,550):await p.title());throw e}
+ finally{await p.close()}
+ }
+ }finally{await b.close()}
+})().catch(e=>{console.error(e);process.exitCode=1});

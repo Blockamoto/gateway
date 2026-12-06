@@ -35,7 +35,7 @@
         if(parsedAt>=0&&steps.slice(parsedAt+1).every(step=>/^(filter |first by |since |between )/.test(step))){
           result.recordKeys=Object.keys(global.GatewayAlchemy.recordFields(path));
         }
-        if(/^(resolve|track|number_positions) /.test(steps[0])&&steps.slice(1).every(s=>/^(filter |first by |since |between )/.test(s))){
+        if(/^(resolve|track|number_positions) /.test(steps[0])&&steps.slice(1).every(s=>/^(link_claims |filter |first by |since |between )/.test(s))){
           result.recordKeys=Object.keys(global.GatewayAlchemy.recordFields(path));
         }
         if(steps[0]?.startsWith('mark ')&&steps.slice(1).every(s=>/^propagate(?: |$)/.test(s)||/^(filter |first by |since |between )/.test(s))){

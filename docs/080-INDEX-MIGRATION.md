@@ -4,6 +4,10 @@ Scope covers the [0.7.9 catalogue][catalog] at `60a085a` and the experimental Al
 
 The catalogue has **15 literal definitions, 9 fixed Bitmap profiles and 2 lookup-only definitions**, plus dynamic profile instances. The [release gates][gate] and [Bitmap capabilities][caps] override catalogue build flags. The [Timeline layout][layout] also exposes projections with different names. The rows below account for those distinctions.
 
+## Experimental follow-up
+
+The table below records the original audit. [Collections](ALCHEMY-COLLECTIONS.md) now has exact saved-value lookup, bidirectional spend navigation, historical holder balances and sat position queries. A separate [staging command](080-MIGRATION-CLI.md) inventories older data and verifies supported imports without switching profiles. The District and Parcel examples now use original bytes. The new linked-claim recipe checks the winning registration, parent spend, target transaction count and first eligible pair. Fixture results alone cannot establish full-chain parity.
+
 ## Bitcoin and Ordinals
 
 The suggested names come from [Alchemy templates](../ui/shell/alchemy-presets.js), [ledger labels](../ui/shell/alchemy.js#L113), [ledger transitions](../experiment-b/alchemy_ledger.py) and [snapshot eligibility](../gateway_b_snapshot.go#L21). “Field match” means the recipe can collect that data. “Partial” flags missing or unproven service behaviour.

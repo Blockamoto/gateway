@@ -59,7 +59,7 @@ window.GatewayBitcoinSheet=(()=>{
     if(Number.isSafeInteger(input))return 'i'+input+'.'+parent;
     return Number.isSafeInteger(output)?output+'.'+parent:parent;
   }
-  function mount({parent,kind,coords={},mode,hint,fieldsButton,hiddenFields,onPage,selectRow,request,signal,initialHeight,expand,describe,keep,prepareBlock}){
+  function mount({parent,kind,coords={},mode,hint,fieldsButton,collectionsButton,hiddenFields,onPage,selectRow,request,signal,initialHeight,expand,describe,keep,prepareBlock}){
     const doc=parent.ownerDocument;
     function el(tag,text,cls){
       const n=doc.createElement(tag);
@@ -89,6 +89,7 @@ window.GatewayBitcoinSheet=(()=>{
     retry.hidden=true;
     pager.append(el('strong',name),status,reset,retry,prev,next);
     if(fieldsButton)pager.append(fieldsButton);
+    if(collectionsButton)pager.append(collectionsButton);
     if(mode)pager.append(mode);
     footer.append(pager);
     if(hint)footer.append(hint);

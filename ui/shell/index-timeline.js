@@ -62,6 +62,23 @@ window.GatewayIndexTimeline = (() => {
     const state=saved.state==='rebuilding'?'rebuilding map':'mapping incomplete';
     return (height(saved.observed_blocks)&&saved.observed_blocks>0?'At least '+blockCount(saved.observed_blocks)+' saved · ':'Saved-body total unknown · ')+state;
   }
+  // Local availability can overlap. Keep each source separate from the
+  // recipe's checked rows, and never count advertised provider ranges.
+  function bodyEvidence(model,picks){
+    const selected=normalizeRanges(picks),length=count(selected);
+    if(!model||!length)return [];
+    const names={gateway_indexed_raw_bodies:'Saved Raw bodies',gateway_retained_sources:'Private source blocks',
+      gateway_cache:'Temporary cache',gateway_archive:'Local archive',core_mount:'Mounted Bitcoin files'};
+    const rows=[];
+    for(const source of model.sources||[]){
+      if(source.kind!=='local_raw_blocks'||!Object.hasOwn(names,source.id))continue;
+      const ranges=normalizeRanges(source.ranges||[]);
+      const n=length-count(subtractRanges(selected,ranges));
+      if(n||source.id==='gateway_indexed_raw_bodies')rows.push([names[source.id],
+        (source.complete===false&&n<length?'At least ':'')+format(n)+' / '+format(length)]);
+    }
+    return rows;
+  }
   function coveragePartitionRows(model) {
     return [['committed_records','Committed run coverage'],['browse_records','Viewed block facts']].flatMap(([kind,label])=>{
       const sources=(model.sources||[]).filter(source=>source.kind===kind),ranges=normalizeRanges(sources.flatMap(source=>source.ranges||[]));
@@ -844,7 +861,11 @@ window.GatewayIndexTimeline = (() => {
         if(observation?.mode==='progress')rows.push(['Coverage detail snapshot',Number.isFinite(observation.details_age_milliseconds)?(observation.details_age_milliseconds/1000).toFixed(1)+' seconds old'+(observation.details_refreshing?' · refreshing':''):'Age unavailable']);
         rows.push(['Local header tip',format(snapshot.timeline?.tip_height)]);
         setMeta(rows);
-      }else setMeta([['Selection',blockCount(length)],['Available locally',format(available)+' / '+format(length)],['Coverage',available===length?'Complete':available?'Partial':m.complete?'Not stored':'Not established']]);
+      }else{
+        const blockTrack=(snapshot.definitions||[]).find(def=>def.id==='blocks');
+        const evidence=(d.savedRecipe||d.id==='blocks'||d.id==='headers')&&blockTrack?bodyEvidence(trackModel(blockTrack,snapshot),picks):[];
+        setMeta([['Selection',blockCount(length)],[d.savedRecipe?'Checked by recipe':'Available locally',format(available)+' / '+format(length)],['Coverage',available===length?'Complete':available?'Partial':m.complete?'Not stored':'Not established'],...evidence]);
+      }
       controls.hidden=false;switches.hidden=true;
       on.input.checked=m.on;live.input.checked=m.live;on.input.disabled=live.input.disabled=!healthy||busy||m.locked||!d.buildable;
       on.input.setAttribute('aria-label',d.id+' On');live.input.setAttribute('aria-label',d.id+' Live');
@@ -930,5 +951,5 @@ window.GatewayIndexTimeline = (() => {
     }
     return result;
   }
-  return {normalizeRanges,subtractRanges,combineCoverage,coveragePartitionRows,previewBoundary,toggleBlock,selectBlock,selectionMarkers,nearestMarker,clampView,coverageBins,trackModel,indexBounds,established,rulerStep,rulerNotch,rulerMarks,mount};
+  return {normalizeRanges,subtractRanges,combineCoverage,bodyEvidence,coveragePartitionRows,previewBoundary,toggleBlock,selectBlock,selectionMarkers,nearestMarker,clampView,coverageBins,trackModel,indexBounds,established,rulerStep,rulerNotch,rulerMarks,mount};
 })();

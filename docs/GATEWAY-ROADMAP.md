@@ -6,7 +6,7 @@ The experimental 0.8.0 bench can [check a registration and verify a spend indepe
 
 ## Collections and balances
 
-**Proposed design.** Open Collections inside Table from the existing Timeline vial. Keep the recipe revision, selected range and source coordinates visible. Use the same record schema in the field picker, the grid and saved-input selection.
+The [experimental Collections browser](ALCHEMY-COLLECTIONS.md) supports range browsing, exact searches, spend links, sat positions and balances. Remaining work includes direct address snapshots, broader record support, and the following acceptance checks.
 
 1. **Changes** shows one named collection across a block range. Pin the revision and page by height and stable row position. Show coverage gaps separately from checked blocks with zero matches. Join related rows only through explicit source coordinates or declared keys.
 2. **Balances** shows a complete snapshot at a chosen block, including inactive holders. Define the key fields and units in the recipe. Allow balances by asset and holder, with optional available, reserved and total columns. Offer a link to the changes for that key.
@@ -15,7 +15,7 @@ The experimental 0.8.0 bench can [check a registration and verify a spend indepe
 
 ## Upgrade from 0.7.9
 
-The [index migration audit](080-INDEX-MIGRATION.md) maps legacy definitions and profiles to recipes, lists gaps and proposes a reversible migration manifest. No importer is enabled by this plan.
+The [index migration audit](080-INDEX-MIGRATION.md) maps legacy definitions and profiles to recipes, lists gaps and proposes a reversible migration manifest. The [offline staging tool](080-MIGRATION-CLI.md) handles a limited subset. Existing profiles remain independent.
 
 ## Earlier 0.7.9 scope
 

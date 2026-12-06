@@ -1,0 +1,290 @@
+// A read-only view of named Alchemy results. Each request pins a recipe revision.
+(function(global){
+  'use strict';
+  const doc=global.document;
+  const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n};
+  const button=(text,fn)=>{const n=el('button',text);n.type='button';n.onclick=fn;return n};
+  const label=(text,n)=>{const l=el('label',text);n.setAttribute('aria-label',text);l.append(n);return l};
+  const option=(select,value,title)=>{const n=el('option',title);n.value=value;select.append(n)};
+  const input=(placeholder,numeric=false)=>{const n=el('input');n.placeholder=placeholder;if(numeric)n.inputMode='numeric';return n};
+  const fmt=n=>Number.isSafeInteger(n)?n.toLocaleString('en-US'):'—';
+  const api=async(url,{signal}={})=>{
+    const r=await fetch(url,{signal,credentials:'same-origin'});
+    const data=await r.json();
+    if(!r.ok||data.error)throw Error(data.error||'Saved data is unavailable.');
+    return data;
+  };
+  const preference=(e,b,k)=>['gateway.search',e.id,e.revision,b.id,k].join('/');
+  function included(e,b,k){
+    try{return localStorage.getItem(preference(e,b,k))==='yes'}catch{return false}
+  }
+  const sourceID='@source_txid';
+  const txSource=b=>['tx','input','output','witness','token'].includes(b.level)||['txid','decoded_tx','decoded_input','decoded_output','decoded_witness'].includes(b.source)?sourceID:null;
+  function keysFor(b){
+    const keys=new Set(b.recordKeys||[]);
+    for(const child of GatewayCollections.childrenOf(b)){
+      if(!/^decoded_/.test(child.source))keys.add(child.path[0]);
+    }
+    if(txSource(b))keys.add(sourceID);
+    return keys;
+  }
+  function sources(entries,txOnly){
+    const list=[];
+    for(const e of entries){
+      if(!e.coverage?.length&&!e.coverage_truncated&&!e.coverage_error)continue;
+      for(const b of GatewayCollections.describe(e)){
+        const tx=txSource(b);
+        const keys=new Set(txOnly?[]:['',...keysFor(b)].filter(k=>included(e,b,k)));
+        if(tx!==null&&txOnly)keys.add(tx);
+        for(const k of keys)list.push({e,b,k});
+      }
+    }
+    return list;
+  }
+  function lookup(e,b,k,value,range,offset=0){
+    const p=new URLSearchParams({index:e.id,revision:e.revision,bottle:b.id,field:k,limit:40,offset,...range});
+    if(value!=='')p.set('value',value);
+    return '/api/v1/index/lookup?'+p;
+  }
+  function coverage(d){
+    if(!d.covered&&!d.missing)return 'No saved coverage for this selection.';
+    return 'Blocks '+fmt(d.from)+'–'+fmt(d.to)+' · '+fmt(d.covered)+' checked'+
+      (d.missing?' · '+fmt(d.missing)+' missing, first gap at '+fmt(d.first_missing):' · Complete within this range');
+  }
+  let current;
+  function close(){current?.close()}
+  function open(options={}){
+    close();
+    const dialog=el('dialog',null,'collection-browser');
+    current=dialog;dialog.setAttribute('aria-label','Collections');
+    const header=el('header'),tabs=el('div',null,'cb-tabs'),tools=el('div',null,'cb-tools');
+    const note=el('div','Loading saved recipes…','cb-note'),results=el('div',null,'cb-results');
+    note.setAttribute('role','status');header.append(el('h2','Collections'),button('Close',()=>dialog.close()));
+    dialog.append(header,tabs,tools,note,results);doc.body.append(dialog);
+    let controller=new AbortController(),balances,entries=[],mode='Changes';
+    const recipe=el('select'),vial=el('select'),field=el('select'),check=el('input');
+    const from=input('First saved',true),to=input('Last saved',true),value=input('All saved rows'),point=input('Transaction ID:output'),direction=el('select');
+    const sat=input('Sat number or TXID:vout:offset');
+    option(direction,'output','Output → spends');option(direction,'input','Input → output');
+    value.value=options.query||'';check.type='checkbox';
+    const searchAll=el('select');option(searchAll,'fields','Searchable fields');option(searchAll,'tx','Transaction IDs');
+    if(options.txid||/^[a-f0-9]{64}$/i.test(value.value))searchAll.value='tx';
+    function stop(){controller.abort();balances?.destroy();balances=null;controller=new AbortController()}
+    dialog.onclose=()=>{stop();dialog.remove();if(current===dialog)current=null};
+    dialog.showModal();
+    const entry=()=>entries[Number(recipe.value)];
+    const bottles=()=>GatewayCollections.describe(entry());
+    const selected=()=>bottles().find(b=>b.id===vial.value);
+    function reset(){stop();results.replaceChildren();note.textContent=''}
+    function range(){
+      const q={};
+      for(const [key,n] of [['from',from],['to',to]]){
+        if(key==='from'&&['Balances','Sats'].includes(mode))continue;
+        const t=n.value.trim();if(!t)continue;
+        if(!/^\d+$/.test(t)||Number(t)>2147483647)throw Error('Use whole block heights from zero.');
+        q[key]=Number(t);
+      }
+      if(q.from!=null&&q.to!=null&&q.from>q.to)throw Error('The start must be at or below the end.');
+      return q;
+    }
+    function showPosition(r){
+      const address=GatewayBitcoinSheet.blocator(r);
+      const link=button(address,()=>{
+        dialog.close();
+        doc.dispatchEvent(new CustomEvent('gateway:table-position',{detail:{row:{
+          height:r.height,block_hash:r.block_hash,txIndex:r.tx_index,inputIndex:r.input_index,outputIndex:r.output_index,
+          itemIndex:r.item_index,tokenIndex:r.token_index,kind:r.token_index!=null?'script':r.item_index!=null?'witness':r.input_index!=null?'input':r.output_index!=null?'output':r.tx_index!=null?'transaction':'block'
+        }}}));
+      });
+      link.title=(r.item_index!=null||r.token_index!=null?'Open containing Bitcoin position ':'Open Bitcoin position ')+address;
+      return link;
+    }
+    function renderRows(host,rows,links=false,bottle=vial.value){
+      const table=el('table'),heading=table.createTHead().insertRow();
+      for(const text of links?['Position','Transaction','Amount (sats)','Output script']:['Position','Value'])heading.append(el('th',text));
+      const body=table.createTBody();
+      for(const r of rows||[]){
+        const tr=body.insertRow(),cell=tr.insertCell();cell.append(showPosition(r));
+        if(r.item_index!=null)cell.append(el('small','Witness '+r.item_index));
+        if(r.token_index!=null)cell.append(el('small','Token '+r.token_index));
+        if(links){
+          tr.insertCell().textContent=r.txid||'—';tr.insertCell().textContent=r.value_sats??'—';tr.insertCell().textContent=r.script_pubkey??'—';
+        }else{
+          const out=tr.insertCell();
+          if(r.truncated||!global.GatewayBottleTable?.mount(out,r.value,bottle))out.textContent=String(r.value??'—')+(r.truncated?'… (preview)':'');
+        }
+      }
+      host.append(table);
+    }
+    function fieldChanged(){
+      reset();
+      const b=selected();check.disabled=!b;check.checked=!!b&&included(entry(),b,field.value);
+      note.textContent=b?'Revision '+entry().revision.slice(0,10)+' · Leave the value blank to browse. First search builds a local lookup.':'No collected vials in this recipe.';
+    }
+    function vialChanged(){
+      const b=selected();field.replaceChildren();option(field,'','Whole value');
+      const keys=b?keysFor(b):new Set();
+      for(const key of keys)option(field,key,key===sourceID?'Source transaction ID':key.replaceAll('_',' '));
+      if(keys.has(options.field))field.value=options.field;
+      fieldChanged();
+    }
+    function populate(){
+      vial.replaceChildren();
+      for(const b of bottles())option(vial,b.id,b.label);
+      if(bottles().some(b=>b.id===options.bottle))vial.value=options.bottle;
+      vialChanged();
+    }
+    check.onchange=()=>{
+      const key=preference(entry(),selected(),field.value);
+      try{if(check.checked)localStorage.setItem(key,'yes');else localStorage.removeItem(key);
+        note.textContent=check.checked?'Included in top-bar searches on this device. Type find followed by a value.':'Removed from top-bar searches. The saved data is unchanged.';
+      }catch{check.checked=false;note.textContent='Search preferences could not be stored.'}
+    };
+    async function run(offset=0){
+      reset();const signal=controller.signal;
+      try{
+        const e=entry(),bounds=range(),term=value.value;
+        note.textContent='Checking saved blocks…';
+        if(mode==='Sats'){
+          const height=bounds.to??options.height??e.coverage?.at(-1)?.end_height;
+          if(!Number.isSafeInteger(height))throw Error('Enter a block height for this snapshot.');
+          const q=new URLSearchParams({recipe:e.id,revision:e.revision,height});
+          const s=sat.value.trim(),m=/^([a-f0-9]{64}:\d+):(\d+)$/i.exec(s);
+          if(m){q.set('outpoint',m[1].toLowerCase());q.set('offset',m[2])}
+          else if(/^\d+$/.test(s))q.set('sat',s);
+          else throw Error('Enter a sat number or a transaction ID followed by :output:offset.');
+          let d,scanned=0;
+          do{
+            d=await api('/api/v1/index/sat-position?'+q,{signal});if(signal.aborted)return;
+            if(d.state!=='continue')break;
+            if(!d.next||d.next===q.get('cursor'))throw Error('The snapshot stopped advancing. Try again.');
+            q.set('cursor',d.next);scanned+=d.scanned;
+            note.textContent=fmt(scanned)+' live outputs checked…';
+          }while(true);
+          note.textContent='As of block '+fmt(height)+' · Revision '+e.revision.slice(0,10);
+          if(d.state!=='found'){
+            results.append(el('p',d.state==='not_live'?'No live position at this height.':'No verified snapshot at this height. The position is unknown.'));return;
+          }
+          results.append(el('strong','Sat '+fmt(d.sat)),el('p',d.outpoint+':'+d.offset),el('p','Output value '+fmt(d.value_sats)+' sats · Created at block '+fmt(d.created_height)));
+          return;
+        }
+        if(mode==='Balances'){
+          const height=bounds.to??options.height??e.coverage?.at(-1)?.end_height;
+          if(!Number.isSafeInteger(height))throw Error('Enter a block height for the balance snapshot.');
+          if(!vial.value)throw Error('Collect a supported balance record first.');
+          note.textContent='As of block '+fmt(height)+' · Revision '+e.revision.slice(0,10);
+          balances=GatewayCollectionBalances.mount({root:results,entry:e,height,api,collection:vial.value});return;
+        }
+        if(mode==='Spend links'){
+          const p=new URLSearchParams({recipe:e.id,revision:e.revision,...bounds});
+          if(direction.value==='output')p.set('outpoint',point.value.trim().toLowerCase());
+          else{
+            const m=/^i(\d+)\.(\d+)\.(\d+)(?:\.bitcoin)?$/i.exec(point.value.trim());
+            if(!m)throw Error('Enter an input position such as i0.2.800000.');
+            p.set('input_index',m[1]);p.set('tx_index',m[2]);p.set('height',m[3]);
+          }
+          const d=await api('/api/v1/index/txio?'+p,{signal});if(signal.aborted)return;
+          note.textContent=coverage(d);
+          results.append(el('strong',d.state==='unknown'?'Unknown · no proof of an unspent output':d.state),el('p',d.outpoint||'No saved link at this position.'));
+          for(const [name,rows] of [['Created by',d.creations],['Spent by',d.spends]])if(rows?.length){results.append(el('h3',name));renderRows(results,rows,true)}
+          return;
+        }
+        if(mode==='Search'){
+          if(!term)throw Error('Enter an exact value to search.');
+          const tx=searchAll.value==='tx',targets=sources(entries,tx);
+          if(!targets.length)throw Error(tx?'No indexed transaction collections.':'In Changes, tick Searchable on a field to include it here.');
+          let count=0,unknown=0;
+          for(const {e,b,k} of targets){
+            if(signal.aborted)return;
+            const title=[e.title,b.label,k===sourceID?'Source transaction ID':k].filter(Boolean).join(' · ');
+            try{
+              const d=await api(lookup(e,b,k,tx?term.trim().toLowerCase():term,bounds),{signal});if(signal.aborted)return;
+              count+=d.total;if(d.missing||!d.covered||k&&!d.field_present)unknown++;
+              const line=button(title+' · '+fmt(d.total)+' matches',()=>{
+                recipe.value=String(entries.indexOf(e));selectTab('Changes');vial.value=b.id;vialChanged();field.value=k;fieldChanged();if(tx)value.value=term.trim().toLowerCase();run();
+              });
+              results.append(line,el('p',coverage(d)+(k&&!d.field_present?' · No saved values for this field':'')));if(d.matches?.length)renderRows(results,d.matches.slice(0,3),false,b.id);
+            }catch(err){if(signal.aborted)return;unknown++;results.append(el('p',title+' · '+err.message))}
+          }
+          note.textContent=fmt(count)+' matching rows across '+targets.length+' collections'+(unknown?' · '+unknown+' with incomplete or unavailable coverage':' · Saved ranges only');return;
+        }
+        const b=selected();if(!b)throw Error('Choose a saved collection.');
+        const d=await api(lookup(e,b,field.value,term,bounds,offset),{signal});if(signal.aborted)return;
+        note.textContent=coverage(d)+(field.value&&!d.field_present?' · No saved values for this field':'')+' · '+fmt(d.total)+' matches · Revision '+e.revision.slice(0,10);
+        if(!d.matches?.length){results.append(el('p',!d.covered?'No blocks checked in this range.':d.missing?'No matches in checked blocks. Unchecked blocks remain unknown.':'No matching rows in this checked range.'));return}
+        renderRows(results,d.matches);
+        const pages=el('div',null,'cb-pager');
+        if(offset)pages.append(button('Previous',()=>run(Math.max(0,offset-40))));
+        pages.append(el('span',fmt(offset+1)+'–'+fmt(offset+d.matches.length)+' of '+fmt(d.total)));
+        if(offset+d.matches.length<d.total)pages.append(button('Next',()=>run(offset+d.matches.length)));
+        results.append(pages);
+      }catch(err){if(!signal.aborted)note.textContent=err.message}
+    }
+    function selectTab(name){
+      mode=name;reset();tools.replaceChildren();
+      for(const b of tabs.children)b.setAttribute('aria-pressed',String(b.textContent===mode));
+      if(!entries.length){note.textContent='Save a recipe in Alchemy and run it on the Timeline to browse its collections.';return}
+      if(mode!=='Search')tools.append(label('Recipe',recipe));
+      if(mode==='Changes'){
+        populate();const include=label('Searchable',check);include.className='cb-check';
+        tools.append(label('Collection',vial),label('Field',field),include);
+      }else if(mode==='Sats'){
+        tools.append(label('Sat or position',sat));
+        note.textContent='Choose a recipe that collects whole sat ranges. Look up a sat number or enter TXID:output:offset.';
+      }else if(mode==='Search')tools.append(label('Search in',searchAll));
+      else if(mode==='Balances'){
+        vial.replaceChildren();for(const c of GatewayCollectionBalances.choices(entry()))option(vial,c.id,c.label);
+        tools.append(label('Collection',vial));note.textContent=vial.value?'Leave the height blank to use the playhead or latest saved block.':'No supported balance collection in this recipe.';
+      }else{
+        tools.append(label('Start from',direction),label('Position',point));
+        note.textContent='Use a recipe with whole transactions, inputs or both previous output fields.';
+      }
+      if(!['Balances','Sats'].includes(mode))tools.append(label('From',from));
+      tools.append(label(['Balances','Sats'].includes(mode)?'As of block':'Through',to));
+      if(mode==='Changes'||mode==='Search')tools.append(label('Exact value',value));
+      const go=button(mode==='Search'?'Search':'Show',()=>run());go.className='cb-go';tools.append(go);
+      results.replaceChildren();
+    }
+    recipe.onchange=()=>selectTab(mode);
+    direction.onchange=()=>{point.value='';point.placeholder=direction.value==='input'?'i0.2.800000':'Transaction ID:output';reset()};
+    vial.onchange=()=>mode==='Changes'?vialChanged():reset();field.onchange=fieldChanged;
+    for(const control of [value,point,sat,from,to,searchAll])control.oninput=()=>reset();
+    tools.onkeydown=e=>{if(e.key==='Enter'&&e.target.tagName==='INPUT'&&e.target!==check){e.preventDefault();run()}};
+    const initial=controller.signal;
+    api('/api/v1/index/recipe-tracks',{signal:initial}).then(data=>{
+      if(initial.aborted)return;
+      entries=(data.recipes||[]).filter(e=>e.kind==='alchemy');
+      entries.forEach((e,i)=>option(recipe,String(i),e.title));
+      const index=entries.findIndex(e=>e.id===options.id);
+      if(options.id&&(index<0||options.revision&&entries[index].revision!==options.revision))
+        throw Error('This recipe has changed or is unavailable. Reopen its current collection.');
+      if(index>=0)recipe.value=String(index);
+      if(options.bottle){
+        const b=bottles().find(b=>b.id===options.bottle);
+        if(!b)throw Error('This collection is unavailable in the selected revision.');
+        if(options.field&&!keysFor(b).has(options.field))throw Error('This field cannot be searched individually. Open the whole collection in Table.');
+      }
+      for(const title of ['Changes','Balances','Spend links','Sats','Search'])tabs.append(button(title,()=>selectTab(title)));
+      selectTab(options.query?'Search':'Changes');
+      if(entries.length&&(options.query||options.bottle))run();
+    }).catch(err=>{if(!initial.aborted)note.textContent=err.message});
+  }
+  // Native resolution may lack a containing block. Offer the first verified
+  // saved coordinate and keep the full search available for duplicate IDs.
+  async function findTransaction(id,read){
+    const data=await read('/api/v1/index/recipe-tracks');
+    const targets=sources((data.recipes||[]).filter(e=>e.kind==='alchemy'),true);
+    targets.sort((a,b)=>Number(b.b.source==='txid')-Number(a.b.source==='txid'));
+    let incomplete=false;
+    for(const {e,b,k} of targets){
+      try{
+        const d=await read(lookup(e,b,k,id,{limit:1}));
+        const row=d.matches?.[0];
+        if(row&&row.txid===id&&Number.isSafeInteger(row.tx_index))return {row,title:e.title,collection:b.label};
+        if(d.missing||!d.covered||!d.field_present||row)incomplete=true;
+      }catch(err){if(err.name==='AbortError')throw err;incomplete=true}
+    }
+    return {incomplete,checked:targets.length};
+  }
+  global.GatewayCollectionBrowser={open,close,findTransaction};
+})(window);

@@ -9,13 +9,19 @@ import json
 from pathlib import Path
 import unittest
 
+import alchemy
+import alchemy_operations as ops
+from engine import instructions
 from alchemy_ledger import KeyedState
-from alchemy_ord import DEFAULT_RULES, MODES, transition
+from test_alchemy_linked_claims import RULE, recipe
+from alchemy_ord import DEFAULT_RULES, MODES, transition, _envelopes
 from bitcoin import ParsedBlock, parse_block
 
 
 EVIDENCE = Path(__file__).resolve().parents[1] / "docs" / "bitmap-evidence" / "parcel-0-0"
 DIGESTS = {
+    0: "5299fac924b5a2fc19a88876a0042c19ac4d11fe69c3f66e47516e26185f9e99",
+    792435: "7d43ce185049a994e0e5c1241b13823773a5d9da37679353c596465a472594fa",
     841922: "36f57cdaaffaa6c30295c9c104a631c6fd4403c02dfb9f63c60aad81d04c2c82",
     843701: "5f0995e64da6a9648c802f08d268ab4c9be56f8433d3570f7c93d7b5bcfe997c",
 }
@@ -62,6 +68,19 @@ class ParentEvidenceTests(unittest.TestCase):
         self.assertEqual((move["spending_input"], move["source_offset"]), (0, 0))
         key = "ord/out/" + move["source_outpoint"]
 
+        # Bounded policy inputs, explicitly separate from a history checkpoint.
+        # Decode the actual District body and target count from their pinned blocks.
+        origin = read(792435)
+        tx, = [tx for tx in origin.transactions if tx["txid"] == PARENT[:64]]
+        stack = [w["data"] for w in origin.witness if w["tx_index"] == tx["tx_index"] and w["input_index"] == 0]
+        envelope, = _envelopes(stack, parent_tag=b"\\x03")
+        self.assertEqual(bytes.fromhex(envelope["body"]), b"0.bitmap")
+        registration = dict(envelope, tx_index=tx["tx_index"], position_id=PARENT)
+        steps, _ = alchemy.plan(instructions(recipe(dict(RULE, start=792435), start=792435)))
+        config = steps[2][1]
+        counts = len(read(0).transactions)
+        self.assertEqual(counts, 1)
+
         # Change only the prior marker. The observed spend and witness stay intact.
         for marker, valid in [(PARENT, True), ("ab"*32 + "i0", False)]:
             with self.subTest(marker=marker):
@@ -80,3 +99,10 @@ class ParentEvidenceTests(unittest.TestCase):
                 self.assertEqual(row["parent_id"], PARENT if valid else "")
                 self.assertIs(row["parent_verified"], valid)
                 self.assertEqual(row["invalid_parent_count"], int(not valid))
+                registry = KeyedState()
+                registry.put("tx_count/0", counts)
+                self.assertEqual(ops._claim_decisions([registration], config, 792435, registry), [])
+                decision, = ops._claim_decisions([dict(row, position_id=CHILD)], config, height, registry)
+                self.assertEqual(decision["registered_id"], PARENT)
+                self.assertEqual(decision["claim_status"], "accepted" if valid else "parent_mismatch")
+                self.assertIs(decision["claim_valid"], valid)

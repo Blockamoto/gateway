@@ -270,6 +270,11 @@ def plan(lines):
                     args, kinds = operations.position_config(args[0])
                     keyed = True
                     stream = Stream("tx", "record", stream.field, structure=operations.Record(kinds))
+                elif op == "link_claims":
+                    if len(args) != 1 or steps[-1][0] != "number_positions":
+                        raise ValueError("Link claims directly after Number marked positions")
+                    args, kinds = operations.claim_config(args[0], steps[-1][1], stream.structure.kinds)
+                    stream = Stream("tx", "record", stream.field, structure=operations.Record(kinds))
                 elif op in ("track", "resolve"):
                     if len(args) != 1 or lines[n-2] != ["ingredient", "decoded_tx"]:
                         raise ValueError("Choose complete transactions for this reader")
@@ -669,6 +674,8 @@ def _run_steps(steps, height, block_hash, budget, *, selected=None, definition=N
             continue
         elif op == "number_positions":
             rows = projections[("positions", args["id"])]
+        elif op == "link_claims":
+            rows = projections[("claims", args["id"])]
         elif op == "allocate":
             rows = operations.distribute(rows, budget, *args)
         elif op == "ledger":

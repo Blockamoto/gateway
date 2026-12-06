@@ -6,11 +6,46 @@
     fields:[{tag:'01',name:'content_type',type:'utf8'}]};
   // Active single-slot registry from bitmapChainRegistryFor(bitmap-district-chain-dev-v1).
   const registry='850b7e6b4fa103c3016caf284e3b8e76c5a6183e108fa887f42f30d6db301428';
-  const rule={pattern:'{district}.bitmap',media:'text/plain',media_field:'content_type',max_height:'district',charset:'declared'};
+  const rule={pattern:'{district}.bitmap',media:'text/plain',media_field:'content_type',max_height:'district',charset:'bytes'};
   const district={...base,name:'Read district claims',body_rule:rule};
   const canonical={...district,name:'Read exact district bytes',body_rule:{...rule,charset:'bytes'}};
   const parcel={...base,name:'Read parcel candidates',fields:[...base.fields,{tag:'03',name:'parent',type:'ref'}],
     body_rule:{...rule,pattern:'{parcel}.{district}.bitmap',max_height:''}};
+  const linkConfig={registry_pattern:'{district}.bitmap',claim_pattern:'{parcel}.{district}.bitmap',
+    registry_key:'district',item_key:'parcel',media:'text/plain',start:792435};
+  const linkOutputs={registered_id:'text',target_count:'uint',parent_matches:'bool',within_target:'bool',
+    claim_status:'text',claim_valid:'bool',claim_winner_id:'text'};
+  function validateLink(c){
+    const key=k=>typeof k==='string'&&/^[a-z][a-z0-9_]{0,47}$/.test(k);
+    if(!c||Object.keys(c).sort().join()!==Object.keys(linkConfig).sort().join()||
+        !Number.isSafeInteger(c.start)||c.start<0||c.start>2147483647)
+      throw Error('Choose a starting height and the two claim patterns.');
+    const keys=[c.registry_key,c.item_key];
+    const reserved=new Set(['memory_found','memory_applied','memory_before','memory_after','memory_status',
+      'match_index','script_offset','item_index','token_index','pairs','has_body','diagnostics','trace','trace_truncated']);
+    if(keys[0]===keys[1]||keys.some(k=>!key(k)||reserved.has(k)||Object.hasOwn(linkOutputs,k)))
+      throw Error('Choose two distinct capture names.');
+    if(typeof c.media!=='string'||(c.media&&!/^[!#$%&'*+.^_\x60|~a-zA-Z0-9-]+\/[!#$%&'*+.^_\x60|~a-zA-Z0-9-]+$/.test(c.media)))
+      throw Error('Choose a media type or leave it blank.');
+    for(const [pattern,n] of [[c.registry_pattern,1],[c.claim_pattern,2]]){
+      if(typeof pattern!=='string'||!/^[ -~]{1,256}$/.test(pattern))throw Error('Use a printable ASCII pattern.');
+      const captures=captureFields(pattern,new Set());
+      if(captures.length!==n||captures.some(([name,kind])=>kind!=='number'||!keys.slice(0,n).includes(name)))
+        throw Error('Match the registration number in both patterns and the item number in the child pattern.');
+    }
+    return c;
+  }
+  function linkKinds(c){
+    validateLink(c);
+    return {...linkOutputs,[c.registry_key]:'uint',[c.item_key]:'uint'};
+  }
+  function linkedPreset(){
+    const positions={...global.GatewayPositionRules.defaults(),marker:'6f7264',parent_tag:'03',start:792435};
+    return {title:'Bitmap parcel claims',group:'Inscriptions & Bitmap',
+      description:'From Genesis, check the first District registration, transaction bounds and the parent spend. Keep the decisions and first eligible Parcels. Experimental.',
+      recipe:['blocks','state from 0','ingredient decoded_tx','number_positions '+token(positions),
+        'link_claims '+token(linkConfig),'collect parcel_checks','filter claim_valid eq true','collect parcels'].join('\n')};
+  }
   function token(value){
     const bytes=new TextEncoder().encode(JSON.stringify(value));
     return btoa(Array.from(bytes,b=>String.fromCharCode(b)).join('')).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
@@ -25,9 +60,9 @@
     example(base,'Inscriptions example','Inscriptions','inscriptions',
       'Read inscription envelopes from witness script candidates. Keep the tags, joined content and source positions.'),
     example(district,'Bitmap districts','Bitmap districts','districts',
-      'From block 792435, keep the first eligible claim per district. Read declared plain-text encodings and check the reveal height.','district'),
+      'From block 792435, keep the first eligible claim per district. Match exact ASCII bytes in text/plain, ignore the charset and check the reveal height.','district'),
     example(parcel,'Bitmap parcel candidates','Bitmap parcel candidates','parcel_candidates',
-      'Read parcel numbers and declared parent IDs. Parent provenance and the target transaction count still need verification.'),
+      'Match exact ASCII bytes and read the first declared parent. Use Bitmap parcel claims to check the winning district, parent spend and transaction count.'),
     example(canonical,'Bitmap district chain','Bitmap district chain','district_chain',
       'Commit exact-byte district matches from the first 0.bitmap, including empty blocks. Uses the legacy registry. This does not certify the input history.','district',registry)
   ];
@@ -57,6 +92,7 @@
       {name:'first_value',path:['attributes',0,'value'],type:'text'}
     ];
     return [
+      ...(global.GatewayPositionRules?[linkedPreset()]:[]),
       {title:'SRC-20 messages',group:'Protocols',description:'Read deploy, mint and transfer fields from Stamps. Message data only, without balance checks.',
         recipe:['blocks','ingredient decoded_tx','resolve stamps','filter protocol eq SRC-20','field content',
           'parse json '+token([...brc20,...['amt','max','lim','dec'].map(key=>({name:key+'_units',path:[key],type:'uint'}))]),'collect src20_messages'].join('\n')},
@@ -129,5 +165,5 @@
     if(charset==='declared'&&!media)throw Error('Set a media type to read the declared charset.');
     return {body_rule:{pattern,media,media_field,max_height,charset}};
   }
-  global.GatewayAlchemyProtocols={presets,editor,fields,read,registry,messages,referenceRecipe};
+  global.GatewayAlchemyProtocols={presets,editor,fields,read,registry,messages,referenceRecipe,linkConfig,linkKinds,validateLink};
 })(window);

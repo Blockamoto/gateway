@@ -351,6 +351,32 @@ window.GatewayTimelineExplorer = (() => {
       if(!/^[0-9a-f]{64}(?:\.bitcoin)?$/i.test(query))return;
       const box=element('section',undefined,'panel timeline-hash-requirements');
       box.append(element('h3','Transaction hash lookup'),element('p','Enter the transaction position and block height, or use a configured provider that knows the block containing this transaction.'));
+      if(window.GatewayCollectionBrowser){
+        const search=element('button','Search saved transaction IDs');
+        search.type='button';
+        search.onclick=()=>window.dispatchEvent(new CustomEvent('gateway:collection-browser',{detail:{query:query.slice(0,64).toLowerCase(),txid:true}}));
+        box.append(search);
+        const saved=window.GatewayCollectionBrowser.findTransaction;
+        if(saved){
+          const ticket=generation,status=element('p','Checking saved transaction IDs…','small muted');
+          status.setAttribute('role','status');box.append(status);
+          saved(query.slice(0,64).toLowerCase(),path=>api(path,undefined,ticket)).then(({row,title,collection,incomplete,checked})=>{
+            if(!current(ticket)||!box.isConnected)return;
+            if(!row){
+              status.textContent=incomplete?'Some saved ranges could not be checked.':checked?'No match in the saved ranges.':'No saved transaction collections yet.';
+              return;
+            }
+            status.textContent='Saved match in '+title+' · '+collection+'. ';
+            const jump=element('button','Block '+number(row.height)+' · Transaction '+number(row.tx_index));
+            jump.type='button';
+            jump.onclick=()=>{
+              setTab('index');
+              doc.dispatchEvent(new CustomEvent('gateway:table-position',{detail:{row:{height:row.height,block_hash:row.block_hash,txIndex:row.tx_index,kind:'transaction'}}}));
+            };
+            status.append(jump);
+          }).catch(()=>{if(current(ticket))status.textContent='Saved ranges could not be checked.'});
+        }
+      }
       explorer.append(box);
     }
     async function navigate(address,{blockHint,tableRow}={}) {
@@ -369,7 +395,7 @@ window.GatewayTimelineExplorer = (() => {
           if(record.resolution_state==='located_bytes_unavailable'){
             focused={height:record.height,index:'blocks',locationOnly:true};viewKind='transaction';explorer.dataset.resource='transaction';explorer.dataset.state='located_bytes_unavailable';explorer.setAttribute('aria-busy','false');
             const box=element('section',undefined,'panel'),heading=element('h2','Transaction '+number(index)),note=element('p',record.note||'The transaction location is known, but its block bytes are unavailable.','hint');note.setAttribute('role','status');box.append(heading,note);const fields=element('div');fields.innerHTML=pairs([['Transaction ID',record.txid],['Block height',number(record.height)],['Transaction position',number(index)],['Block hash',record.block_hash],['Locator source',record.locator_peer],['Verification',record.verification_state]]);box.append(fields);
-            const retry=element('button','Fetch block and retry');retry.type='button';retry.id='timeline-explorer-retry';retry.onclick=()=>{onNavigateIntent?.({kind:'transaction',height:record.height,txIndex:index});navigate(query,{blockHint});};box.append(retry);explorer.replaceChildren(box);painter?.message('Location known; block bytes unavailable. Retry when a Bitcoin provider has this block.','located_bytes_unavailable');onEntity?.({kind:'transaction',height:record.height,txIndex:index,address:value.coordinate||value.query||query,resolved:true});return record;
+            const retry=element('button','Fetch block and retry');retry.type='button';retry.id='timeline-explorer-retry';retry.onclick=()=>{onNavigateIntent?.({kind:'transaction',height:record.height,txIndex:index});navigate(query,{blockHint,tableRow});};box.append(retry);explorer.replaceChildren(box);painter?.message('Location known; block bytes unavailable. Retry when a Bitcoin provider has this block.','located_bytes_unavailable');onEntity?.({kind:'transaction',height:record.height,txIndex:index,address:value.coordinate||value.query||query,resolved:true});return record;
           }
           focused={height:record.height,index:'blocks'};const block={height:record.height,hash:record.block_hash,transaction_count:null,transactions:[]};loaded={block,elapsed:result.elapsed_ms};
           const nextEntity={fromTable:!!tableRow,height:record.height,txIndex:index,kind:value.focus_kind||'transaction',inputIndex:value.focus_kind==='input'?value.focus_index:undefined,outputIndex:['output','satpoint'].includes(value.focus_kind)?value.focus_index:undefined,satOffset:value.focus_offset};

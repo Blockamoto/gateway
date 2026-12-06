@@ -183,7 +183,13 @@ window.GatewayTableFields=(()=>{
       state.setAttribute('role','status');
       const bar=make('div',undefined,'sheet-collection-heading');
       const clear=button('Close',()=>{closeCollection();fieldsButton.focus({preventScroll:true})});
-      bar.append(title,state,clear);
+      bar.append(title,state);
+      let revision;
+      const fieldPath=focused.path;
+      const browse=button(fieldPath?.length?'Browse whole collection':'Browse range',()=>window.GatewayCollectionBrowser.open({id,revision,bottle:key,height:h}));
+      browse.disabled=true;
+      if(window.GatewayCollectionBrowser)bar.append(browse);
+      bar.append(clear);
       if(!quiet){focusStamp=undefined;focusPanel.replaceChildren(bar)}
       const params=new URLSearchParams({recipe:id,collection:key,height:h,block_hash:target.data.block_hash,offset,limit:collectionPageSize});
       request('/api/v1/table/saved?'+params,undefined,signal).then(data=>{
@@ -195,6 +201,8 @@ window.GatewayTableFields=(()=>{
           focusOffset=offset=0;
         }
         const c=data.coverage.find(c=>c.index===id);
+        revision=c?.revision;
+        browse.disabled=!revision||c.state==='corrupt';
         const stamp=JSON.stringify([data.block_hash,c?.revision,c?.state,c?.row_count,c?.unit,data.total,offset]);
         if(quiet&&focusStamp===stamp)return;
         focusStamp=stamp;
@@ -287,6 +295,7 @@ window.GatewayTableFields=(()=>{
       listing.replaceChildren();
       sheet=window.GatewayBitcoinSheet.mount({
         parent:listing,kind:'blocks',mode,hint,fieldsButton,hiddenFields,request,
+        collectionsButton:window.GatewayCollectionBrowser&&button('Collections',()=>window.GatewayCollectionBrowser.open({height:getHeight?.()})),
         onPage:rows=>{if(focused&&rows.length)showCollection(rows.some(r=>r.height===focusHeight)?focusHeight:rows[0].height)},signal:session.signal,initialHeight,
         describe:row=>'Block '+row.height,selectRow:(data,wait)=>selectRow(coordinates(data),wait),
         prepareBlock:row=>mountBlock(row,session.signal)

@@ -11,8 +11,13 @@ for (const file of ['index-cards.js','index-timeline.js']) {
   vm.runInNewContext(fs.readFileSync(path.join(root,'ui/shell',file),'utf8'),sandbox,{filename:file});
 }
 const {normalizeRanges,subtractRanges,coveragePartitionRows,previewBoundary,toggleBlock,selectBlock,selectionMarkers,nearestMarker,clampView,coverageBins,trackModel,indexBounds,established,rulerMarks,rulerNotch} = sandbox.window.GatewayIndexTimeline;
-const {combineCoverage}=sandbox.window.GatewayIndexTimeline;
+const {combineCoverage,bodyEvidence}=sandbox.window.GatewayIndexTimeline;
 const plain = value => JSON.parse(JSON.stringify(value));
+assert.deepEqual(plain(bodyEvidence({sources:[
+  {kind:'local_raw_blocks',id:'gateway_indexed_raw_bodies',complete:false,ranges:[{from:5,to:5}]},
+  {kind:'local_raw_blocks',id:'core_mount',complete:true,ranges:[{from:5,to:7},{from:6,to:8}]},
+  {kind:'provider_reported',id:'gateway_cache',ranges:[{from:0,to:12}]}
+]},[{from:5,to:6},{from:8,to:8},{from:6,to:6}])),[['Saved Raw bodies','At least 1 / 3'],['Mounted Bitcoin files','3 / 3']]);
 const valid = range => range && Number.isSafeInteger(range.from) && Number.isSafeInteger(range.to) && range.from >= 0 && range.to >= range.from;
 function asSet(ranges) {
   const set = new Set();

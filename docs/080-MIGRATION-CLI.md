@@ -1,0 +1,48 @@
+# Isolated 0.7.9 import
+
+This offline CLI reads a stopped 0.7.9 profile, leaving the original in place. The supported formats match the mainnet header and retained body writers in revision 60a085a. Format recognition does not prove which executable created a particular directory.
+
+## Run the comparison
+
+Use a new destination under an existing parent folder. The commands below use example Windows paths. Replace the executable name with the local Gateway binary if it differs.
+
+~~~powershell
+.\Gateway.exe migrate-079 inventory -source D:\Gateway079
+.\Gateway.exe migrate-079 stage -source D:\Gateway079 -stage E:\GatewayComparison
+.\Gateway.exe migrate-079 verify -source D:\Gateway079 -stage E:\GatewayComparison
+~~~
+
+Inventory prints JSON and does not write a manifest. Stage creates a separate profile under E:\GatewayComparison\profile. Allow enough disk space for new retained bodies, the selected header file and the Alchemy collection. Body conversion needs the normal Alchemy Python 3.10+ runtime. A large import reads the entire retained history more than once.
+
+Only trust a completed comparison when verified-079.json exists and verify succeeds. A failure can leave a partial directory without a receipt. Choose a new directory for another attempt. The command never switches the active profile. To inspect the copy, explicitly point a separate Gateway instance at the staged profile. Opening it for normal use can change its data and invalidate later comparisons.
+
+## What is verified
+
+- The Genesis-first headers/headers.bin file must contain complete 80-byte Bitcoin mainnet headers. Verification includes proof of work, difficulty, links and timestamps. An outstanding append marker blocks the import. The file limit is 160 MiB.
+- Each published, unpruned height slot in indexes/blocks/segments-v3 must have a valid GWC3 catalogue checksum, selected header, GWRAW3 frame, payload digest and verified block structure. Only these retained bodies are re-emitted. Missing coverage stays missing. Unpublished frames, hash-only references, caches and external providers are excluded.
+- The v2 receipt records separate ordered digests of blocks, transaction IDs and input/output facts. It counts all inputs, non-coinbase spend references and outputs. Verification opens each saved collection and compares IDs, positions, prevouts, sat amounts and locking scripts with the decoded retained blocks. It repeats the source inventory and compares counts, coverage and digests. This is structural block verification, without full script consensus validation.
+- InventoryOnly names other index folders. Their contents, settings, secrets, execution state, protocol rule sets, legacy reverse indexes and historical checkpoints stay with the old installation. No completion flags are copied. A headers-only source produces a headers-only staging profile. This tool rejects older receipt versions. Use a fresh stage to generate the expanded projection.
+
+## Inspect the projected data
+
+The editable recipe **Imported transaction links and outputs** creates five collections. Each row retains the source block hash and position.
+
+| Collection | Value | Position |
+| --- | --- | --- |
+| transaction_ids | Transaction ID | Transaction |
+| previous_ids | Referenced transaction ID | Spending transaction and input |
+| previous_outputs | Referenced output number | Spending transaction and input |
+| amounts | Integer satoshis | Creating transaction and output |
+| locking_scripts | Exact scriptPubKey bytes in hex | Creating transaction and output |
+
+Use the staged recipe ID and revision from the receipt for collection searches and TXIO queries. The normal lookup APIs build their own search files on demand. For example, query `/api/v1/index/txio?recipe=ID&revision=REV&outpoint=TXID:0&from=0&to=170` to find a creation and any observed spend. Use `height=170&tx_index=1&input_index=0` in place of `outpoint=TXID:0` to follow a spending input back to its reference. A coinbase input carries a null prevout and never counts as a spend.
+
+A gap can hide a creation or a spend. A recorded input still identifies its prevout when the funding block is absent. The amount and script of that prevout require the creation record. An empty spend list by itself never proves an output is unspent. The importer does not reconstruct complete balances, UTXO membership, sat ranges, inscription history, witness columns or derived protocol state.
+
+## Withdraw a comparison
+
+~~~powershell
+.\Gateway.exe migrate-079 rollback -stage E:\GatewayComparison
+~~~
+
+Rollback renames the verified receipt to retired-079.json. Both profiles stay intact. It does not delete the staging data or change any app settings. Continue using the original profile for 0.7.9. The checksum detects changes to the receipt and is not a digital signature.

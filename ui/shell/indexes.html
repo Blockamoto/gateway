@@ -22,6 +22,7 @@ if(window===window.top){
 <link rel="stylesheet" href="/shell/index-help.css">
 <link rel="stylesheet" href="/shell/index-presentation.css">
 <link rel="stylesheet" href="/shell/index-browser.css">
+<link rel="stylesheet" href="/shell/collection-browser.css">
 <link rel="stylesheet" href="/shell/transmutation.css">
 <link rel="stylesheet" href="/shell/explorer-features.css">
 <link rel="stylesheet" href="/shell/transaction-flow-layout.css">
@@ -60,6 +61,8 @@ main{max-width:1440px;margin:auto;padding:32px;min-width:0}.embedded main{paddin
 <script src="/shell/sheet-sizing.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/bitcoin-sheet.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/transmutation.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/collection-balances.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/collection-browser.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/table-fields.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/index-timeline.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/index-workspace.js" nonce="__INDEX_NONCE__"></script>
@@ -260,6 +263,12 @@ async function navigateWorkspace(value,options={}){
  timeline.cancelPendingNavigation();
  timeline.acceptGlobalResource?.({resource:'pending',address});
  navigationContext={id:Number.isSafeInteger(options.navigationId)?options.navigationId:workspaceHostNavigationId,historyMode:options.historyMode||'push',focus:options.focus===true,published:false};
+ if(/^find\s+\S/i.test(address)||address==='collections.gateway'){
+   explorer.cancelResource();openLinkedTable();
+   window.GatewayCollectionBrowser.open({query:address==='collections.gateway'?'':address.slice(5).trim()});
+   publishAddress(address);return;
+ }
+ window.GatewayCollectionBrowser.close();
  if(options.table){openLinkedTable(options.height);return;}
  if(['alchemy.gateway','recipe.gateway','recipes.gateway','recipe-editor.gateway'].includes(address)){explorer.cancelResource();closeSavedResults();explorer.setTab('alchemy');publishAddress('alchemy.gateway');return;}
  if(['settings.gateway','peers.gateway'].includes(address)){resources.openService(address.split('.')[0],{section:options.serviceSection});return;}
@@ -295,6 +304,9 @@ resources=window.GatewayWorkspaceResources.mount({document,explorer,timeline,sta
 const browserPanel=document.createElement('section');
 browserPanel.id='indexed-fields-panel';
 const indexBrowser=window.GatewayIndexBrowser.mount({document,root:browserPanel,sparsePolicy:async()=>{await timeline.waitForChoices?.();return timeline.sparseState?.().enabled;},getHeight:timeline.getPlayhead,refreshRegistry:timeline.refreshRecipes});
+window.addEventListener('gateway:collection-browser',event=>{
+  explorer.setTab('index');window.GatewayCollectionBrowser.open(event.detail);
+});
 explorer.addToolPane('index','Table',browserPanel,{onSelect:()=>indexBrowser.activate()});
 window.addEventListener('gateway:show-collection',event=>{
   if(event.detail?.recipeId&&event.detail?.collection)explorer.setTab('index');

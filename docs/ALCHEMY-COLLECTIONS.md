@@ -1,0 +1,29 @@
+# Working with saved Alchemy results
+
+Save a recipe, arm it in Timeline and run it over the required blocks. Open **Table → Collections** or enter `collections.gateway` in the top bar. Each request uses a particular recipe revision. An earlier revision's coverage cannot fill a gap in a newer one.
+
+## Changes and Search
+
+Choose one collection and an optional scalar field inside its records. Leave the exact value blank to browse. Block bounds include both endpoints and default to the saved extent. A checked block can have zero matches. Missing blocks remain unknown. Click a position to open it in Table. Positions on different vials can differ, even within one transaction.
+
+Tick **Searchable** to include that field in top-bar queries such as `find 5000000000`. This preference belongs to the current browser origin. A 64-digit hexadecimal query following `find` searches eligible transaction ID sources automatically. Use Search → Searchable fields for another kind of 64-digit key. If ordinary transaction resolution fails, choose **Search saved transaction IDs**. A saved coordinate can identify a transaction even if the original block is unavailable.
+
+The first exact lookup builds local search files on demand for saved packs. Subsequent searches check the source and reuse matching files. The browser shows up to 40 rows per page, or the first three matches per collection in cross-collection search. Click a collection header for the full paged list. Long values may be abbreviated. The original collection stays intact.
+
+## Balances
+
+Choose a whole BRC-20 balance change record, an Address UTXOs ledger or a whole Memory record with one writer for that store. Select **As of block** and press **Show**. Enter an exact ticker, address or first key to limit results. The sweep reads continuous saved changes from the recipe origin. It keeps the last value for each key even if it did not change at the selected height. The view refuses broken history, incompatible sources and stale snapshots. Expired pages can be reopened. A large set may require a narrower filter.
+
+For address ledgers, **Unspent holdings only** checks the saved range and reads the checkpoint directly. It skips inactive addresses and omits last-change heights. Clearing the box returns to the historical sweep.
+
+These results inherit the underlying recipe's rules. The experimental BRC-20 tracker covers classic tickers. A complete history for a recipe cannot by itself prove agreement with another indexer.
+
+## Spend links and Sats
+
+**Spend links** accepts a transaction ID and output number separated by a colon, or a spending input such as `i0.2.800000` (input 0 in transaction 2 of block 800000). It uses saved transaction coordinates and previous output references. Values and scripts appear when retained. A missing spender alone leaves status unknown. A verified unspent checkpoint can establish that an output remained live at the selected height.
+
+**Sats** requires an unfiltered Sat ranges ledger from Genesis. Enter a sat number or `TXID:output:offset` and the snapshot height. The output direction uses a keyed lookup. Searching by sat number scans live ranges in bounded pages and may take time. Leaving the view cancels that search. No live position and no verified snapshot are distinct results.
+
+## Checks for contributors
+
+Use a disposable offline test profile in `build/review/collections-candidate/profile` with headers and raw blocks 0 and 1. Start the test executable there, then run `node scripts/seed-collection-browser.js --seed-offline-qa` and `node scripts/test-collection-browser.js`. The fixture refuses other recipe definitions. The browser checks use Edge and Playwright at desktop and narrow widths. No test requires importing a user's indexes.

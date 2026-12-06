@@ -137,6 +137,10 @@ type app struct {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "migrate-079" {
+		fatalIf(runMigration079(os.Args[2:], os.Stdout))
+		return
+	}
 	verifyBootstrap := flag.Bool("verify-release-bootstrap", false, "check the packaged hash snapshot and update provisioning without opening a profile")
 	verifyHashSource := flag.String("verify-hash-source", "", "validate release hash records against this genesis-first mainnet header source")
 	dataFlag := flag.String("data", "", "Gateway data directory (optional custom profile)")

@@ -76,6 +76,17 @@ function counterStart(text){
     throw Error('Enter a whole number from −9223372036854775808 to 9223372036854775807.');
   return text;
 }
+const claimStep=step=>step?.startsWith('link_claims ');
+function claimRules(source,config){
+  if(!positionStep(source))throw Error('Link claims immediately after numbering marked positions.');
+  const rules=global.GatewayPositionRules.decode(words(source)[1]);
+  if(!rules.parent_tag)throw Error('Set a parent tag in Edit rules before linking claims.');
+  protocols.validateLink(config);
+  if(config.start<Math.max(rules.start,rules.number_from||0))throw Error('Start checking claims at or after position numbering begins.');
+  const fields=global.GatewayPositionRules.fields(rules);
+  if(Object.keys(protocols.linkKinds(config)).some(k=>Object.hasOwn(fields,k)||Object.hasOwn(memoryFields,k)))throw Error('Use distinct names for claim, Memory and position fields.');
+  return config;
+}
 const positionStep=step=>step?.startsWith('number_positions ');
 const operationOf=step=>positionStep(step)?{title:'Number marked positions',kinds:global.GatewayPositionRules.fields(global.GatewayPositionRules.decode(words(step)[1]))}:
   step?.startsWith('allocate ')?{title:'Distribution',kinds:global.GatewayAlchemyPresets.allocationKinds}:
@@ -101,7 +112,7 @@ const codecs={
   'decode hex':['text','hex','Hex','Read hexadecimal text as bytes'],
   'decode base64':['text','hex','Base64','Read Base64 text as bytes']
 };
-const processes={memory:'Memory',unseen:'First time seen?',number_positions:'Number marked positions',allocate:'Distribute',mark:'Mark an output',propagate:'Propagate',encode:'Encode',decode:'Decode',resolve:'Decode',track:'Track',tally:'Running count',opcodes:'Opcode filter',instruction:'Instruction field',parse:'Parse',since:'Height range',between:'Height range',sequence:'Counter',commit:'Commit results',ledger:'Track outputs',first:'First occurrence',structure:'Read structure',field:'Extract field',slice:'Slice bytes',sum:'Sum',count:'Count',min:'Minimum',max:'Maximum',filter:'Filter',btc:'To BTC',measure:'Byte length',hash256:'Double SHA-256'};
+const processes={link_claims:'Link claims',memory:'Memory',unseen:'First time seen?',number_positions:'Number marked positions',allocate:'Distribute',mark:'Mark an output',propagate:'Propagate',encode:'Encode',decode:'Decode',resolve:'Decode',track:'Track',tally:'Running count',opcodes:'Opcode filter',instruction:'Instruction field',parse:'Parse',since:'Height range',between:'Height range',sequence:'Counter',commit:'Commit results',ledger:'Track outputs',first:'First occurrence',structure:'Read structure',field:'Extract field',slice:'Slice bytes',sum:'Sum',count:'Count',min:'Minimum',max:'Maximum',filter:'Filter',btc:'To BTC',measure:'Byte length',hash256:'Double SHA-256'};
 // The engine encodes cross-block sums as a collection suffix. Render that
 // suffix as an explicit terminal Sum vessel, preserving the on-disk recipe.
 const ranges={difficulty:'Difficulty period',halving:'Halving era',every:'Every N blocks',running:'Running total'};
@@ -228,6 +239,11 @@ function validateMemory(path,step){
 }
 function recordFields(p){
   const fields=baseRecordFields(p);
+  const claim=p.findLastIndex(claimStep);
+  if(claim>p.lastIndexOf(recordSource(p))){
+    const kinds=protocols.linkKinds(claimRules(p[claim-1],decodeReader(p[claim])));
+    for(const [key,type] of Object.entries(kinds))fields[key]=({uint:'number',int:'number',bytes:'hex',hash256:'hex'})[type]||type;
+  }
   return p.slice(p.lastIndexOf(recordSource(p))+1).some(step=>step.startsWith('memory '))?{...fields,...memoryFields}:fields;
 }
 function baseRecordFields(p){
@@ -400,6 +416,10 @@ function parse(text){
       }
       if(['resolve','track'].includes(op)&&(path.length!==1||path[0]!=='decoded_tx'||!operationOf(line)))throw Error('Choose Transactions before reading this protocol.');
       if(['encode','decode'].includes(op)&&(!Object.hasOwn(codecs,line)||codecs[line][0]!==info(path).type))throw Error('Choose a matching text or byte source for this conversion.');
+      if(op==='link_claims'){
+        if(!hasOrigin||origin!==0||!arg||rest.length)throw Error('Link claims requires complete position history from Genesis.');
+        claimRules(path.at(-1),decodeReader(line));
+      }
       if(op==='number_positions'){
         if(origin!==0||path.length!==1||path[0]!=='decoded_tx'||!arg||rest.length)throw Error('Number marked positions on complete transactions from Genesis.');
         global.GatewayPositionRules.decode(arg);
@@ -455,6 +475,7 @@ function describe(step){
   if(op==='resolve'||op==='track')return operationOf(step).title;
   if(op==='encode'||op==='decode')return codecs[step][2];
   if(op==='tally')return 'By '+friendly(group);
+  if(op==='link_claims')return decodeReader(step).claim_pattern;
   if(op==='number_positions')return 'From Genesis';
   if(op==='unseen'||op==='first')return 'By '+friendly(group);
   if(op==='commit')return 'Chain by '+friendly(group);
@@ -907,6 +928,8 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     }
     const op=(category,key,hint)=>add(category,{action:'op:'+key,title:parserLabels[key]||processes[key],hint});
     if(root||source==='Transaction'||source==='Output')op('track','mark','Label an output or a range of sats within it');
+    if(positionStep(p.at(-1))&&protocols?.linkConfig&&global.GatewayPositionRules.decode(words(p.at(-1))[1]).parent_tag)
+      op('check','link_claims','Verify parent registration, its spend, the target count and the first valid claim');
     if(markStep(p.at(-1)))add('track',{action:'propagate',title:'Propagate',hint:'Follow the marked sats through later spends from Genesis'});
     if(root||source==='Transaction'){
       // Protocol recipes live in the library. Only Bitcoin sources belong here.
@@ -1485,7 +1508,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     }
     return !b.suffix||info(p).numeric;
   }
-  const viewInTable=i=>i>=0&&exact()?btn('table:'+i,'View in Table','al-table-link','title="Open the saved results for '+esc(bottles[i].name)+' in Table"'):'';
+  const viewInTable=i=>i>=0&&exact()?(global.GatewayCollectionBrowser?btn('search-vial:'+i,'Search collection','al-table-link'):'')+btn('table:'+i,'View in Table','al-table-link','title="Open the saved results for '+esc(bottles[i].name)+' in Table"'):'';
   let fieldSearch='',shelfPaths=[];
   // The overview and extractor are two projections of the same ingredient tree.
   // Opening the box exposes choices. Only an actual field changes the lid.
@@ -1915,6 +1938,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
             (completeWitness(path)?btn('read','Read structure'):'')+
             (sequenceStep(path.at(-1))?btn('edit-counter','Edit counter'):'')+
             (positionStep(path.at(-1))?btn('edit-positions','Edit rules'):'')+
+            (claimStep(path.at(-1))?btn('edit-claims','Edit claims'):'')+
             (scriptReader(path)?btn('edit-reader','Edit rules'):'')+
             (allocatable(path.at(-1))?btn('edit-allocation','Edit allocation'):'')+
             (markStep(path.at(-1))||propagates(path.at(-1))?btn('edit-mark','Edit mark'):'')+
@@ -2516,6 +2540,15 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
           btn('apply-counter','Update counter','primary');
         return
       }
+      if(op==='link_claims'||op==='edit-claims'){
+        const editing=op==='edit-claims',config=editing?decodeReader(path.at(-1)):protocols.linkConfig;
+        const labels={registry_pattern:'Registration pattern',claim_pattern:'Claim pattern',registry_key:'Block height key',item_key:'Transaction index key',media:'Media type',start:'First eligible block'};
+        controls.innerHTML=header('Link claims',back)+note('Each registration names a block. A claim must spend the registered parent and name a transaction within that block. The first valid pair wins.')+
+          Object.entries(labels).map(([k,label])=>'<label>'+label+'<input id="al-claim-'+k+'" value="'+esc(String(config[k]))+'" spellcheck="false"></label>').join('')+
+          note('Use braces around each decimal key in the patterns. Claims are checked against the original bytes.')+
+          btn('apply-claims',editing?'Update claims':'Link claims','primary');
+        return
+      }
       if(op==='number_positions'||op==='edit-positions'){
         const rules=global.GatewayPositionRules,editing=op==='edit-positions';
         const config=editing?rules.decode(words(path.at(-1))[1]):rules.defaults();
@@ -2625,7 +2658,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       return
     }
     if(panel==='bottle'||panel==='save-field'){
-      const prev=bottles[picked],suggestion=tipNames.get(JSON.stringify(path))||(path.at(-1).startsWith('instruction ')?words(path.at(-1))[1]:scriptReader(path)?'matches':path.at(-1).startsWith('field ')?words(path.at(-1))[1]:path.length===1?(savedInput(path[0])?field(path[0]).column||field(path[0]).bottle:path[0]):markStep(path.at(-1))?words(path.at(-1))[5]:propagates(path.at(-1))?'propagated':path.at(-1).startsWith('allocate ')?'distribution':positionStep(path.at(-1))?'positions':operationOf(path.at(-1))?words(path.at(-1))[1]:rangeOf(path)?'sum_'+interval(collection(path,'')).toLowerCase().replace(/ /g,'_'):words(path.at(-1))[0]+'_'+x.level).replace(/[^a-z0-9_]/g,'_');
+      const prev=bottles[picked],suggestion=tipNames.get(JSON.stringify(path))||(path.at(-1).startsWith('instruction ')?words(path.at(-1))[1]:scriptReader(path)?'matches':path.at(-1).startsWith('field ')?words(path.at(-1))[1]:path.length===1?(savedInput(path[0])?field(path[0]).column||field(path[0]).bottle:path[0]):markStep(path.at(-1))?words(path.at(-1))[5]:propagates(path.at(-1))?'propagated':path.at(-1).startsWith('allocate ')?'distribution':positionStep(path.at(-1))?'positions':claimStep(path.at(-1))?'claims':operationOf(path.at(-1))?words(path.at(-1))[1]:rangeOf(path)?'sum_'+interval(collection(path,'')).toLowerCase().replace(/ /g,'_'):words(path.at(-1))[0]+'_'+x.level).replace(/[^a-z0-9_]/g,'_');
       let name=suggestion,k=2;while(bottles.some(b=>b.name===name))name=suggestion+'_'+k++;
       const input='<label>Field name<input id="al-name" maxlength="48" value="'+esc(prev?.name||name)+'"></label>';
       if(panel==='save-field'){
@@ -3324,16 +3357,25 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       }
       panel='continue';picked=-1;view='preview';render();return
     }
+    if(cmd==='edit-claims'){panel='config';op=cmd;render();return}
     if(cmd==='edit-positions'){panel='config';op=cmd;render();return}
-    if(cmd==='apply-positions'){
+    if(cmd==='apply-positions'||cmd==='apply-claims'){
       const rules=global.GatewayPositionRules;
-      const step='number_positions '+rules.encode(rules.read(id('position-rules')));
-      if(op==='edit-positions'){
+      let step;
+      if(cmd==='apply-claims'){
+        const config=Object.fromEntries(Object.keys(protocols.linkConfig).map(k=>[k,id('claim-'+k).value.trim()]));
+        if(!/^(0|[1-9][0-9]*)$/.test(config.start))throw Error('Enter a whole starting height from zero.');
+        config.start=Number(config.start);
+        step='link_claims '+encodeReader(claimRules(path.at(op==='edit-claims'?-2:-1),config));
+        if(op!=='edit-claims'){connect(step);return}
+      }else step='number_positions '+rules.encode(rules.read(id('position-rules')));
+      if(op==='edit-positions'||op==='edit-claims'){
         const affected=[...bottles.map(b=>b.path),...tips].filter(p=>prefix(path,p));
         const next=[...path.slice(0,-1),step];
         if(!equal(path,next)){
           const before=recordFields(path),after=recordFields(next);
           for(const p of affected)for(const child of p.slice(path.length)){
+            if(claimStep(child))claimRules(step,decodeReader(child));
             if(/^(commit by |parse |allocate )/.test(child))break;
             const key=dependencyFields(child).find(k=>before[k]!==after[k]);
             if(key)throw Error('A connected branch uses '+friendly(key)+'. Keep that field or remove the branch first.');
@@ -3430,6 +3472,11 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       if(temporary)message((cmd==='add'?'Timeline updated. ':'')+'Only collected branches were saved. '+temporary+
         (temporary===1?' temporary branch stays':' temporary branches stay')+' on this bench.');
       render();showSaved();return
+    }
+    if(cmd==='search-vial'){
+      const bottle=bottles[Number(arg)];
+      if(!bottle||!exact())throw new Error('Save this draft first.');
+      global.dispatchEvent(new global.CustomEvent('gateway:collection-browser',{detail:{id:saved.id,revision:saved.revision,bottle:bottle.name}}));return
     }
     if(cmd==='table'){
       const bottle=bottles[Number(arg)];
@@ -4020,7 +4067,7 @@ function glass(c,kind,full,selected,phase=1){
   }
 
   const filter=kind==='filter'||kind==='first',meter=['count','measure','sequence','tally'].includes(kind);
-  const track=['memory','track','ledger','number_positions','propagate','mark'].includes(kind);
+  const track=['link_claims','memory','track','ledger','number_positions','propagate','mark'].includes(kind);
   const crystal=['hash','hash256','commit'].includes(kind);
   const cone=['sum','min','max','calculate','allocate'].includes(kind);
   const reader=['parse','json','cbor','structure','decode','encode','resolve','field','instruction','opcodes'].includes(kind);

@@ -101,13 +101,13 @@ const codecs={
   'decode hex':['text','hex','Hex','Read hexadecimal text as bytes'],
   'decode base64':['text','hex','Base64','Read Base64 text as bytes']
 };
-const processes={unseen:'First time seen?',number_positions:'Number marked positions',allocate:'Distribute',mark:'Mark an output',propagate:'Propagate',encode:'Encode',decode:'Decode',resolve:'Decode',track:'Track',tally:'Running count',opcodes:'Opcode filter',instruction:'Instruction field',parse:'Parse',since:'Height range',between:'Height range',sequence:'Counter',commit:'Commit results',ledger:'Track outputs',first:'First occurrence',structure:'Read structure',field:'Extract field',slice:'Slice bytes',sum:'Sum',count:'Count',min:'Minimum',max:'Maximum',filter:'Filter',btc:'To BTC',measure:'Byte length',hash256:'Double SHA-256'};
+const processes={memory:'Memory',unseen:'First time seen?',number_positions:'Number marked positions',allocate:'Distribute',mark:'Mark an output',propagate:'Propagate',encode:'Encode',decode:'Decode',resolve:'Decode',track:'Track',tally:'Running count',opcodes:'Opcode filter',instruction:'Instruction field',parse:'Parse',since:'Height range',between:'Height range',sequence:'Counter',commit:'Commit results',ledger:'Track outputs',first:'First occurrence',structure:'Read structure',field:'Extract field',slice:'Slice bytes',sum:'Sum',count:'Count',min:'Minimum',max:'Maximum',filter:'Filter',btc:'To BTC',measure:'Byte length',hash256:'Double SHA-256'};
 // The engine encodes cross-block sums as a collection suffix. Render that
 // suffix as an explicit terminal Sum vessel, preserving the on-disk recipe.
 const ranges={difficulty:'Difficulty period',halving:'Halving era',every:'Every N blocks',running:'Running total'};
 const rangeOf=p=>p.at(-1)?.startsWith('range ')?p.at(-1).slice(6):'';
 const visualPath=b=>b.suffix?[...b.path,'range '+b.suffix]:b.path.slice();
-const needsState=b=>!!b.suffix||b.path.some(s=>/^(?:ledger |track |number_positions |propagate(?: |$)|first by |unseen by |tally by |sequence |range )/.test(s));
+const needsState=b=>!!b.suffix||b.path.some(s=>/^(?:ledger |track |number_positions |propagate(?: |$)|first by |unseen by |tally by |sequence |memory |range )/.test(s));
 const fromGenesis=p=>p.some(step=>propagates(step)||/^(?:track|ledger|number_positions) /.test(step));
 const ledgerMode=p=>p.find(step=>step.startsWith('ledger '))?.split(' ')[1];
 const ledgers={
@@ -153,7 +153,58 @@ function parserRules(step){
   return validateParser(decodeReader('parse '+token));
 }
 function recordSource(p){return p.findLast(s=>/^(?:structure |parse |ledger |resolve |track |number_positions |mark |propagate(?: |$)|allocate |commit by )/.test(s))}
+const memoryFields={memory_found:'bool',memory_applied:'bool',memory_before:'number',memory_after:'number',memory_status:'text'};
+const memoryActions={lookup:'Look up',first:'Set if absent',put:'Set',add:'Add',subtract:'Subtract'};
+const memoryValue=type=>['number','sats','text'].includes(type);
+function memoryComparisons(type){
+  const comparisons=[['eq','Equals'],['ne','Does not equal']];
+  if(type==='number'||type==='sats')comparisons.push(['gt','Greater than'],['ge','At least'],['lt','Less than'],['le','At most']);
+  return comparisons;
+}
+function memoryRule(step){
+  const [,store,action,key='',value,,field,comparison,literal]=words(step);
+  return {store,action,keys:key.split(','),value,field,comparison,literal};
+}
+// Adjacent updates form one ordered program. Reusing a store after a
+// filter or with another key would mix different streams of records.
+function checkMemoryStores(paths){
+  const stores=new Map();
+  for(const p of paths){
+    let start;
+    p.forEach((step,i)=>{
+      if(!step.startsWith('memory ')){start=undefined;return}
+      start??=i;
+      const {store,keys}=memoryRule(step);
+      const identity=JSON.stringify([p.slice(0,start),keys]);
+      if(stores.has(store)&&stores.get(store)!==identity)
+        throw Error('Memory '+store+' already uses a different source or key. Use the same key fields and put conditions on adjacent memory steps, or choose another name.');
+      stores.set(store,identity);
+    });
+  }
+}
+function validateMemory(path,step){
+  if(info(path).type!=='record')throw Error('Choose a record before adding memory.');
+  const {store,action,keys,value,field,comparison,literal}=memoryRule(step);
+  const parts=words(step),fields=recordFields(path);
+  if(!store||!identifier.test(store))throw Error('Use a memory name of up to 48 lowercase letters, digits and underscores, starting with a letter.');
+  if(!Object.hasOwn(memoryActions,action)||!(parts.length===5||parts.length===9&&parts[5]==='if'))throw Error('Choose a memory action, key and value, with an optional condition.');
+  if(Object.keys(baseRecordFields(path)).some(key=>Object.hasOwn(memoryFields,key)))throw Error('Rename the input fields reserved for memory results.');
+  if(keys.length>4||new Set(keys).size!==keys.length||keys.some(k=>!Object.hasOwn(fields,k)||Object.hasOwn(memoryFields,k)))throw Error('Choose one to four distinct input fields as the key.');
+  if(action==='lookup'?value!=='-':!Object.hasOwn(fields,value)||!memoryValue(fields[value]))throw Error('Choose a numeric field or text containing a whole number.');
+  if(field){
+    const type=fields[field];
+    if(!Object.hasOwn(fields,field)||!memoryComparisons(type).some(([op])=>op===comparison))throw Error('Choose an available condition field and comparison.');
+    if(type==='bool'&&!['true','false'].includes(literal))throw Error('Choose true or false.');
+    if((type==='number'||type==='sats')&&!/^-?\d{1,30}$/.test(literal))throw Error('Enter a whole number for the condition.');
+    if(type==='hex'&&!/^(?:[0-9a-fA-F]{2})+$/.test(literal))throw Error('Enter complete hex bytes for the condition.');
+    if(type==='hex'&&info([...path,'field '+field]).hash&&literal.length!==64)throw Error('Enter the full 32-byte hash for the condition.');
+  }
+}
 function recordFields(p){
+  const fields=baseRecordFields(p);
+  return p.slice(p.lastIndexOf(recordSource(p))+1).some(step=>step.startsWith('memory '))?{...fields,...memoryFields}:fields;
+}
+function baseRecordFields(p){
   const source=recordSource(p);
   const reader=operationOf(source);
   if(reader)return Object.fromEntries(Object.entries(reader.kinds).map(([key,kind])=>[key,
@@ -258,9 +309,9 @@ function compile(bottles,origin){
   let last=[];
   for(const {path,name,suffix} of bottles){
     let at;
-    // A saved counter is an existing sequence, even when a separate
+    // A saved counter or memory update is a shared step, even when a separate
     // ingredient has intervened. Reuse it instead of numbering rows again.
-    const numbered=seen.findLast(b=>!b.suffix&&b.path.some(step=>step.startsWith('sequence '))&&prefix(b.path,path));
+    const numbered=seen.findLast(b=>!b.suffix&&b.path.some(step=>/^(sequence|memory) /.test(step))&&prefix(b.path,path));
     // Readers and trackers need complete transactions as their immediate input.
     if(!numbered&&/^(?:resolve|track|ledger|mark|number_positions) /.test(path[1])&&last[1]!==path[1]&&
        !(markStep(path[1])&&seen.some(b=>!b.suffix&&b.path.length>=2&&prefix(b.path,path)))){
@@ -291,7 +342,8 @@ function parse(text){
   if(lines.shift()!=='blocks')throw new Error('This saved recipe uses a legacy format. Its saved results remain available on the timeline.');
   let path=[],origin=0;
   const bottles=[];
-  if(/^state from \d+$/.test(lines[0]))origin=Number(words(lines.shift())[2]);
+  const hasOrigin=/^state from \d+$/.test(lines[0]);
+  if(hasOrigin)origin=Number(words(lines.shift())[2]);
   const input=lines[0]?.startsWith('source ')?vialField(lines.shift()):null;
   for(const line of lines){
     const [op,arg,...rest]=words(line);
@@ -326,6 +378,10 @@ function parse(text){
         if(origin!==0||path.length!==1||path[0]!=='decoded_tx'||!arg||rest.length)throw Error('Number marked positions on complete transactions from Genesis.');
         global.GatewayPositionRules.decode(arg);
       }
+      if(op==='memory'){
+        if(!hasOrigin)throw Error('Add state from <height> immediately after blocks before using memory.');
+        validateMemory(path,line);
+      }
       if(['unseen','first','tally'].includes(op)&&(arg!=='by'||rest.length!==1||info(path).type!=='record'||!Object.hasOwn(recordFields(path),rest[0])))throw Error('Choose an available record field as the key.');
       if(op==='parse'){
         if(info(path).hash||!canParse(arg,info(path).type))throw Error('Choose bytes or JSON text before parsing.');
@@ -343,6 +399,7 @@ function parse(text){
     else throw new Error('Alchemy cannot edit these steps. Its saved results remain available on the timeline.');
   }
   if(!bottles.length||!equal(bottles.at(-1).path,path))throw new Error('No completed Alchemy path found.');
+  checkMemoryStores(bottles.map(b=>b.path));
   return {origin,bottles};
 }
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -350,6 +407,10 @@ const btn=(a,label,cls='',extra='')=>'<button type="button" data-al-action="'+es
 const opts=(items,sel)=>items.map(([k,n])=>'<option value="'+esc(k)+'" '+(String(sel)===k?'selected':'')+'>'+esc(n)+'</option>').join('');
 function describe(step){
   const [op,v,group]=words(step);
+  if(op==='memory'){
+    const rule=memoryRule(step);
+    return memoryActions[rule.action]+' · '+rule.store+' by '+rule.keys.join(' + ')+(rule.value==='-'?'':' · '+rule.value)+(rule.field?' if '+rule.field+' '+rule.comparison+' '+rule.literal:'');
+  }
   if(op==='structure')return decodeReader(step).name;
   if(op==='parse')return v.toUpperCase()+' · '+parserRules(step).map(f=>friendly(f.name)).join(', ');
   if(op==='opcodes'){
@@ -1823,7 +1884,8 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
             (allocatable(path.at(-1))?btn('edit-allocation','Edit allocation'):'')+
             (markStep(path.at(-1))||propagates(path.at(-1))?btn('edit-mark','Edit mark'):'')+
             (path.at(-1).startsWith('parse ')?btn('edit-parser','Edit fields'):'')+
-            (info(path).type==='record'?btn('op:field','Extract field'):'')+
+            (path.at(-1).startsWith('memory ')?btn('edit-memory','Edit memory'):'')+
+            (input.type==='record'?btn('op:field','Extract field')+btn('op:memory','Memory','','title="Look up or update a value for each key across blocks"'):'')+
             (rangeOf(path)?'':btn('filter',reviewIndex===1&&instructionPath(path)?'Filter opcodes':'Filter')+categoryButtons(path)+btn('op:since',isGate(path.at(-1))?'Edit height range':'Height range'))+
             btn('branch','Branch','','title="Start another path and keep existing collections"')+
             (path.length>1?btn('undo','Back one step'):'')+
@@ -2056,8 +2118,8 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     for(const p of affected){
       for(const step of p.slice(path.length)){
         if(/^(parse |commit by |ledger |resolve |track |structure |allocate )/.test(step))break;
-        const key=dependencyField(step);
-        if(key&&before[key]!==after[key])throw Error('A connected branch uses '+friendly(key)+'. Remove it before renaming this field or changing its type.');
+        const key=dependencyFields(step).find(k=>before[k]!==after[k]);
+        if(key)throw Error('A connected branch uses '+friendly(key)+'. Remove it before renaming this field or changing its type.');
       }
     }
     if(!equal(path,next)){
@@ -2066,8 +2128,13 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     }
     path=next;arrival=path.at(-1);panel='continue';picked=-1;view='preview';render();
   }
-  function dependencyField(step){
-    return /^(?:first by |unseen by |tally by |field )([a-z][a-z0-9_]*)$/.exec(step)?.[1]||/^filter ([a-z][a-z0-9_]*) (?:eq|le|ge|contains) /.exec(step)?.[1];
+  function dependencyFields(step){
+    if(step.startsWith('memory ')){
+      const {keys,value,field}=memoryRule(step);
+      return [...keys,value,field].filter(k=>k&&k!=='-');
+    }
+    const key=/^(?:first by |unseen by |tally by |field )([a-z][a-z0-9_]*)$/.exec(step)?.[1]||/^filter ([a-z][a-z0-9_]*) (?:eq|le|ge|contains) /.exec(step)?.[1];
+    return key?[key]:[];
   }
   function applyReader(){
     const next=readerPath();
@@ -2077,8 +2144,8 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       for(const p of affected){
         for(const step of p.slice(path.length)){
           if(/^(commit by |parse |allocate )/.test(step))break;
-          const key=dependencyField(step);
-          if(key&&after[key]!==before[key])throw Error('The '+friendly(key)+' branch uses this field. Remove its collection before changing the name or type.');
+          const key=dependencyFields(step).find(k=>before[k]!==after[k]);
+          if(key)throw Error('The '+friendly(key)+' branch uses this field. Remove its collection before changing the name or type.');
         }
       }
       for(const p of affected)p[path.length-1]=next.at(-1);
@@ -2151,8 +2218,8 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
         const removed=shared?['stride','source_stride']:['source_step','origin_step'];
         for(const p of affected)for(const child of p.slice(path.length)){
           if(/^(commit by |parse |allocate )/.test(child))break;
-          const field=dependencyField(child);
-          if(removed.includes(field))throw Error('Remove the branch using '+field+' before returning to Ord order.');
+          const field=dependencyFields(child).find(k=>removed.includes(k));
+          if(field)throw Error('Remove the branch using '+field+' before returning to Ord order.');
         }
       }
       for(const p of affected)p[path.length-1]=shared?'ledger '+ledgerMode(p)+(policy===ordOrder?'':' '+policy):step;
@@ -2348,6 +2415,36 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     const x=info(path);
     const back=btn('continue','Cancel');
     if(panel==='config'){
+      if(op==='memory'||op==='edit-memory'){
+        const editing=op==='edit-memory',source=editing?path.slice(0,-1):path;
+        const fields=recordFields(source),entries=Object.keys(fields).map(k=>[k,friendly(k)]);
+        const keys=entries.filter(([k])=>!Object.hasOwn(memoryFields,k));
+        const values=entries.filter(([k])=>memoryValue(fields[k]));
+        const rule=editing?memoryRule(path.at(-1)):{action:'lookup',keys:[],value:values.find(([k])=>fields[k]!=='text')?.[0]};
+        const stores=new Set([...bottles.map(b=>b.path),...tips,path].flatMap(p=>p.filter(step=>step.startsWith('memory ')).map(step=>memoryRule(step).store)));
+        controls.innerHTML=header(editing?'Edit memory':'Memory',back)+
+          '<div class="al-memory"><label>Memory name<input id="al-memory-store" maxlength="48" autocomplete="off" spellcheck="false" list="al-memory-stores" placeholder="balances" value="'+esc(rule.store)+'"></label>'+
+          '<datalist id="al-memory-stores">'+Array.from(stores,k=>'<option value="'+esc(k)+'"></option>').join('')+'</datalist>'+
+          select('memory-action','Action',Object.entries(memoryActions),rule.action)+
+          select('memory-key','Key field',keys,rule.keys[0])+
+          select('memory-value','Value field',values,rule.value)+'</div>'+
+          '<details class="al-memory-extra" '+(rule.keys.length>1?'open':'')+'><summary>Combine up to four key fields</summary><div class="al-memory">'+
+          [1,2,3].map(i=>select('memory-key-'+i,'Key '+(i+1),[['','None'],...keys],rule.keys[i])).join('')+'</div></details>'+
+          '<div class="al-memory">'+select('memory-if','Apply when',[['','Always'],...entries],rule.field)+'<div id="al-memory-test"></div></div>'+
+          note('Each key remembers one unsigned whole number across blocks. Use the same name and key fields to read it again. A missing key starts at zero.')+
+          note('Extract a field to see the value before or after, whether the key was found, whether the action applied, or its status.')+
+          btn('apply-memory',editing?'Update memory':'Connect memory','primary');
+        const showAction=()=>{id('memory-value').parentElement.hidden=id('memory-action').value==='lookup'};
+        const showCondition=initial=>{
+          const key=id('memory-if').value,type=fields[key],literal=initial?rule.literal:'';
+          id('memory-test').innerHTML=key?select('memory-compare','Comparison',memoryComparisons(type),initial?rule.comparison:'eq')+
+            (type==='bool'?select('memory-literal','Value',[['true','True'],['false','False']],literal):
+            '<label>'+(type==='hex'?'Value (hex)':'Value')+'<input id="al-memory-literal" autocomplete="off" value="'+esc(literal)+'"></label>'):'';
+        };
+        id('memory-action').onchange=showAction;showAction();
+        id('memory-if').onchange=()=>showCondition(false);showCondition(true);
+        return
+      }
       if(op==='edit-counter'){
         const [,direction,initial]=words(path.at(-1));
         controls.innerHTML=header('Edit counter',back)+
@@ -3117,6 +3214,30 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       if(!/^[0-9a-f]{64}$/.test(hash))throw Error('Enter a 32-byte registry hash in hex.');
       connect('commit by '+words(path.at(-1))[2]+' '+hash);return
     }
+    if(cmd==='edit-memory'){panel='config';op=cmd;render();return}
+    if(cmd==='apply-memory'){
+      const store=id('memory-store').value.trim(),action=id('memory-action').value;
+      const keys=['','-1','-2','-3'].map(s=>id('memory-key'+s).value).filter(Boolean);
+      const value=action==='lookup'?'-':id('memory-value').value;
+      const key=id('memory-if').value,literal=id('memory-literal')?.value.trim();
+      if(!identifier.test(store))throw Error('Start the memory name with a lowercase letter. Use only lowercase letters, digits and underscores.');
+      if(key&&(!literal||/\s/.test(literal)))throw Error('Enter one condition value without spaces.');
+      const step=['memory',store,action,keys.join(','),value,...(key?['if',key,id('memory-compare').value,literal]:[])].join(' ');
+      const editing=op==='edit-memory',source=editing?path.slice(0,-1):path;
+      validateMemory(source,step);
+      const next=[...source,step],all=[...bottles.map(b=>b.path),...tips];
+      checkMemoryStores([next,...all.map(p=>editing&&prefix(path,p)?[...next,...p.slice(path.length)]:p)]);
+      if(editing){
+        if(!equal(path,next)){
+          if(all.some(p=>prefix(next,p)))throw Error('That memory step already has a branch. Select its flask to continue.');
+          for(const p of all.filter(p=>prefix(path,p)))p[path.length-1]=step;
+          path=next;arrival=step;change();clearTest();
+        }
+        panel='continue';picked=-1;view='preview';render();return
+      }
+      if(!hasStatefulPath()&&!needsState({path}))id('origin').value=id('from').value=id('to').value=gateStart(path);
+      connect(step);return
+    }
     if(cmd==='edit-counter'){panel='config';op=cmd;render();return}
     if(cmd==='apply-counter'){
       const direction=id('counter-direction').value,initial=id('counter-start').value.trim();
@@ -3152,8 +3273,8 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
           const before=recordFields(path),after=recordFields(next);
           for(const p of affected)for(const child of p.slice(path.length)){
             if(/^(commit by |parse |allocate )/.test(child))break;
-            const key=dependencyField(child);
-            if(key&&before[key]!==after[key])throw Error('A connected branch uses '+friendly(key)+'. Keep that field or remove the branch first.');
+            const key=dependencyFields(child).find(k=>before[k]!==after[k]);
+            if(key)throw Error('A connected branch uses '+friendly(key)+'. Keep that field or remove the branch first.');
           }
           if([...bottles.map(b=>b.path),...tips].some(p=>prefix(next,p)))throw Error('These rules already have a branch. Select its flask to continue.');
           for(const p of affected)p[path.length-1]=step;
@@ -3837,7 +3958,7 @@ function glass(c,kind,full,selected,phase=1){
   }
 
   const filter=kind==='filter'||kind==='first',meter=['count','measure','sequence','tally'].includes(kind);
-  const track=['track','ledger','number_positions','propagate','mark'].includes(kind);
+  const track=['memory','track','ledger','number_positions','propagate','mark'].includes(kind);
   const crystal=['hash','hash256','commit'].includes(kind);
   const cone=['sum','min','max','calculate','allocate'].includes(kind);
   const reader=['parse','json','cbor','structure','decode','encode','resolve','field','instruction','opcodes'].includes(kind);

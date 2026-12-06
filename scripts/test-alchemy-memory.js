@@ -1,0 +1,52 @@
+'use strict';
+// Exercise the shared Process editor. Engine tests check numerical results.
+const assert=require('node:assert/strict');
+const {withEditor}=require('./test-alchemy-stages');
+async function run({page,act,click,code,collect,open,stage,item}){
+  page.setDefaultTimeout(6500);
+  const input=name=>page.locator('#al-memory-'+name);
+  const choose=(name,value)=>input(name).selectOption(value);
+  await stage(0);await click('browse:Transaction');
+  await stage(1);await item('Transactions').click();
+  await click('track','operation:prevouts','op:memory');
+  assert(!await input('value').isVisible());
+  await input('store').fill('received');
+  await choose('action','add');await choose('key','previous_txid');
+  await choose('value','value_sats');await choose('if','value_sats');
+  await choose('compare','ge');await input('literal').fill('100');
+  await page.locator('.al-memory-extra summary').click();
+  await choose('key-1','previous_txid');await click('apply-memory');
+  assert.match(await page.locator('#al-alert').innerText(),/distinct/);
+  await choose('key-1','previous_vout');
+  assert(await page.locator('.al-controls').evaluate(e=>e.scrollWidth<=e.clientWidth+2));
+  await click('apply-memory');await stage(2);await item('Temporary branch').click();await collect('results');await stage(1);await item('received').click();
+  await click('op:field','project:memory_after');await stage(2);await item('Temporary branch').click();await collect('ending');
+  const result=await code();
+  assert.match(result,/^blocks\nstate from 0\ningredient decoded_tx\ntrack prevouts\nmemory received add previous_txid,previous_vout value_sats if value_sats ge 100\ncollect results\nfield memory_after\ncollect ending$/);
+  await open(result);assert.equal(await code(),result);
+  await stage(1);await item('received').click();await click('edit-memory');
+  assert.equal(await input('key-1').inputValue(),'previous_vout');
+  assert.equal(await input('literal').inputValue(),'100');
+  await choose('action','first');await click('apply-memory');
+  assert.equal(await code(),result.replace('received add','received first'));
+  await click('op:memory');await input('store').fill('received');
+  await choose('key','txid');await click('apply-memory');
+  assert.match(await page.locator('#al-alert').innerText(),/different source or key/);
+  await input('store').fill('another');
+  await choose('if','memory_applied');
+  await choose('literal','false');
+  assert.equal(await input('key').locator('[value="memory_status"]').count(),0);
+  await click('apply-memory');await stage(2);await item('Temporary branch').click();await collect('checked');
+  const linked=await code();
+  assert.match(linked,/branch results\nmemory another lookup txid - if memory_applied eq false\ncollect checked$/);
+  await open(linked);assert.equal(await code(),linked);
+  await click('code');
+  await page.locator('#al-recipe-text').fill(linked.replace('lookup txid','lookup absent'));
+  await click('apply-text');await page.locator('#al-text-error').waitFor();
+  assert.match(await page.locator('#al-text-error').innerText(),/key/);
+  await click('revert-text','collapse');assert.equal(await code(),linked);
+}
+(async()=>{
+  for(const width of [1230,390])await withEditor(run,{width,height:820});
+  console.log('PASS memory actions from a blank bench, compound keys, conditional writes, branching, edit and roundtrip on desktop and narrow screens');
+})().catch(e=>{console.error(e);process.exitCode=1});

@@ -76,7 +76,7 @@ func (e bTrackEntry) canRun() bool {
 	// interpreter may run its own recipes but never inherits older revisions.
 	previous := false
 	for _, version := range []string{priorTableInterpreter, sparseTableInterpreter, blockFieldsInterpreter,
-		alchemyInterpreter, extendedAlchemyInterpreter, bottleInterpreter, structureInterpreter, ledgerInterpreter, parseInterpreter, progressInterpreter, sourceSpanInterpreter, instructionInterpreter, instructionFieldInterpreter, sharedScriptInterpreter, opcodeSetInterpreter, operationInterpreter, rangeInterpreter, colourInterpreter, allocationInterpreter, positionInterpreter, counterInterpreter, portableCounterInterpreter, directFieldInterpreter, savedFieldInterpreter} {
+		alchemyInterpreter, extendedAlchemyInterpreter, bottleInterpreter, structureInterpreter, ledgerInterpreter, parseInterpreter, progressInterpreter, sourceSpanInterpreter, instructionInterpreter, instructionFieldInterpreter, sharedScriptInterpreter, opcodeSetInterpreter, operationInterpreter, rangeInterpreter, colourInterpreter, allocationInterpreter, positionInterpreter, counterInterpreter, portableCounterInterpreter, directFieldInterpreter, savedFieldInterpreter, memoryInterpreter} {
 		if version == current {
 			return previous
 		}
@@ -90,6 +90,9 @@ func (e bTrackEntry) canRun() bool {
 // Saved field evaluation keeps the live recipe and checkpoint formats unchanged.
 const directFieldInterpreter = "57cd45d7f9d2b8e99514cb48bb4df7d52ae0df201806d99d4a44553c6820a187"
 const savedFieldInterpreter = "3265e5fe5037223fbafb2632febd81077635cc8639a35d7a6589fa224f3b25e0"
+
+// Keyed recipe memory and opt-in parent verification preserve prior recipe defaults.
+const memoryInterpreter = "25dba36ff3f121cc17d67721a6b07be6b34d71348ff6f4c10758ec308632c896"
 
 // Git stores the same Python sources with LF endings in a fresh checkout.
 const portableCounterInterpreter = "d4c110873a6bd57873fb22463c8ece58dbb9ebd85e20cb7815f5e8ea9af63008"

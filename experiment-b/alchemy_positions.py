@@ -18,13 +18,16 @@ def _output_ends(outputs):
     return ends, total
 
 
-def follow(block, height, keyed, funding, events, prefix, *, active, create, merge, settle):
+def follow(block, height, keyed, funding, events, prefix, *, active, create, merge, settle,
+           inspect_inputs=None, merge_moving=None):
     """Follow sparse markers. Each event is (optional output-stream offset, data).
 
     create(data, tx, vin, ordinal, index, previous, value) returns a record,
     a list of fields for the position and whether it survives the spend.
     merge combines two statuses at one offset. settle(record, location,
     outpoint, offset) receives new records in stable settlement order.
+    inspect_inputs sees all prior statuses before any event in its transaction.
+    merge_moving can retain richer history than the occupancy-only merge.
     Fees settle last, after the subsidy and fees of preceding transactions.
     """
     txs = block.transactions
@@ -80,14 +83,18 @@ def follow(block, height, keyed, funding, events, prefix, *, active, create, mer
                 location = "burned" if out["script_pubkey"].startswith("6a") else "coinbase" if tx["coinbase"] else "output"
                 settle(row, location, point, pos - (bounds[output-1] if output else 0))
 
-    def remember(positions, pos, status):
-        positions[pos] = merge(positions[pos], status) if pos in positions else status
+    def remember(positions, pos, status, combine=merge):
+        positions[pos] = combine(positions[pos], status) if pos in positions else status
 
     for tx in txs[1:]:
         i = tx["tx_index"]
         ends, total_output = _output_ends(outputs[i])
         occupied, moving, floating = {}, {}, []
         total_input = index = 0
+        if inspect_inputs and i in events:
+            # Include later inputs and prior same-block spends, never marks
+            # created by this transaction itself.
+            inspect_inputs(mark[1:] for key in keys[i] for mark in (keyed.values.get(key) or ()))
         for vin, value in enumerate(inputs[i]):
             start = total_input
             total_input += value
@@ -99,7 +106,7 @@ def follow(block, height, keyed, funding, events, prefix, *, active, create, mer
                         raise ValueError("Tracked position exceeds funding output")
                     pos = start + offset
                     remember(occupied, pos, status)
-                    remember(moving, pos, status)
+                    remember(moving, pos, status, merge_moving or merge)
                 keyed.put(key, None)
             for ordinal, (pointer, data) in enumerate(events.get(i, {}).get(vin, ())):
                 pos = pointer if pointer is not None and 0 <= pointer < total_output else start
@@ -107,7 +114,7 @@ def follow(block, height, keyed, funding, events, prefix, *, active, create, mer
                 index += 1
                 remember(occupied, pos, status)
                 if retain:
-                    remember(moving, pos, status)
+                    remember(moving, pos, status, merge_moving or merge)
                 if pos < total_output:
                     floating.append((pos, row))
                 else:

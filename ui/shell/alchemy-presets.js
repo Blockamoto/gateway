@@ -131,11 +131,13 @@
   const counterKeys=['regular','flagged','sequence'];
   function defaultFirst(direction){return direction==='up'?'0':'-1'}
   function validateRules(c){
-    if(!c||Object.keys(c).some(k=>!Object.hasOwn(defaults(),k)&&!manualKeys.includes(k)))throw Error('Unknown position option.');
+    if(!c||Object.keys(c).some(k=>!Object.hasOwn(defaults(),k)&&!manualKeys.includes(k)&&k!=='parent_tag'))throw Error('Unknown position option.');
     for(const k of ['marker','pointer_tag','media_tag']){
       if(typeof c[k]!=='string'||!/^(?:[a-f0-9]{2})+$/.test(c[k])||c[k].length>(k==='marker'?1040:64))
         throw Error('Enter complete hex bytes for the marker and tags.');
     }
+    if(Object.hasOwn(c,'parent_tag')&&(typeof c.parent_tag!=='string'||!/^(?:[a-f0-9]{2}){1,32}$/.test(c.parent_tag)||[c.pointer_tag,c.media_tag].includes(c.parent_tag)))
+      throw Error('Use a distinct parent tag of 1 to 32 complete hex bytes.');
     if(c.pointer_tag===c.media_tag)throw Error('Use different tags for the position and media type.');
     for(const k of ['start','cutoff'])if(!Number.isSafeInteger(c[k])||c[k]<0||c[k]>2147483647)throw Error('Enter whole block heights from zero.');
     for(const k of ['regular','flagged','sequence'])if(!['up','down'].includes(c[k]))throw Error('Choose the counter directions.');
@@ -161,7 +163,8 @@
     return validateRules(JSON.parse(atob(token.replaceAll('-','+').replaceAll('_','/'))));
   }
   const kinds={...operations.inscriptions.kinds,sequence_number:'int'};
-  const positionFields=c=>Object.fromEntries(Object.entries(kinds).map(([key,v])=>[c.names[key]||key,v]));
+  const parentKinds={claimed_parents:'text',verified_parents:'text',parent_verified:'bool',parent_id:'text',invalid_parent_count:'uint'};
+  const positionFields=c=>Object.fromEntries(Object.entries(c.parent_tag?{...kinds,...parentKinds}:kinds).map(([key,v])=>[c.names[key]||key,v]));
   function renderRules(box,c){
     box.replaceChildren();
     box.dataset.names=JSON.stringify(c.names);
@@ -206,6 +209,9 @@
     marker.addEventListener('input',readable);readable();
     const tags=make(source.parentNode,'div','','al-row');
     field(tags,'pointer_tag','Position tag in hex');field(tags,'media_tag','Media tag in hex');
+    const links=row('Verify parent links');
+    field(links,'parent_tag','Parent tag in hex (optional)').placeholder='e.g. 03';
+    make(links.parentNode,'small','Leave blank to skip. A link is verified when an input spends the output carrying the claimed parent. Parent verified requires at least one claim and every claim to pass. Include earlier parent registrations in the matching range.');
     const heights=row('Block heights');
     field(heights,'start','First matching block','number');field(heights,'cutoff','Use regular counter from','number');
     make(heights.parentNode,'small','At the cutoff, flagged matches join the continuing regular count. Set it to zero to use one count throughout.');
@@ -249,6 +255,8 @@
       const el=box.querySelector('#al-position-'+k);
       c[k]=el.type==='number'?el.valueAsNumber:el.value.trim().toLowerCase();
     }
+    const parent=box.querySelector('#al-position-parent_tag').value.trim().toLowerCase();
+    if(parent)c.parent_tag=parent;
     for(const k of manualKeys){
       const el=box.querySelector('#al-position-'+k);
       if(el.validity.badInput)throw Error('Enter a whole block height.');

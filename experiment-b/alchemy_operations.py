@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import json
+import operator
 import re
 from dataclasses import dataclass
 
@@ -88,6 +89,120 @@ def tally(rows, keyed, name, step):
 @dataclass(frozen=True)
 class Record:
     kinds: dict
+
+
+MEMORY_KINDS = dict(memory_found="bool", memory_applied="bool", memory_before="uint",
+                    memory_after="uint", memory_status="text")
+COMPARISONS = {name: getattr(operator, name) for name in ("eq", "ne", "gt", "ge", "lt", "le")}
+
+
+@dataclass(frozen=True)
+class MemoryRule:
+    store: str
+    action: str
+    keys: tuple
+    value: str
+    condition: tuple = ()
+
+
+def memory_rule(args, kinds, parse_literal):
+    if len(args) not in (4, 8):
+        raise ValueError("Use memory <store> <lookup|first|put|add|subtract> <keys> <value|-> [if field comparison literal]")
+    store, action, names, value, *condition = args
+    keys = tuple(names.split(","))
+    if not re.fullmatch(r"[a-z][a-z0-9_]{0,47}", store) or action not in ("lookup", "first", "put", "add", "subtract"):
+        raise ValueError("Choose a lowercase memory name and a supported action")
+    if not 1 <= len(keys) <= 4 or len(set(keys)) != len(keys) or any(k not in kinds or k in MEMORY_KINDS for k in keys):
+        raise ValueError("Choose one to four distinct source fields as memory keys")
+    if action == "lookup":
+        if value != "-":
+            raise ValueError("Use - as the value for a memory lookup")
+    elif kinds.get(value) not in ("uint", "int", "text"):
+        raise ValueError("Choose an integer field or decimal integer text for the memory value")
+    if condition:
+        marker, name, op, literal = condition
+        if marker != "if" or name not in kinds or op not in COMPARISONS:
+            raise ValueError("Choose a source field and comparison for the memory condition")
+        comparison = {"ne":"eq", "gt":"ge", "lt":"le"}.get(op, op)
+        condition = (name, op, parse_literal(kinds[name], comparison, literal))
+    return MemoryRule(store, action, keys, value, tuple(condition))
+
+
+def _memory_change(rule, fields, found, before):
+    if rule.condition:
+        name, op, literal = rule.condition
+        if fields.get(name) is None or not COMPARISONS[op](fields[name], literal):
+            return "skipped", before
+    if rule.action == "lookup":
+        return ("found" if found else "missing"), before
+    if rule.action == "first" and found:
+        return "exists", before
+    value = fields.get(rule.value)
+    if isinstance(value, str) and re.fullmatch(r"0|[1-9][0-9]{0,19}", value):
+        value = int(value)
+    if type(value) is not int or not 0 <= value < 2**64:
+        return "invalid_value", before
+    if rule.action == "add":
+        if before + value >= 2**64:
+            return "overflow", before
+        value += before
+    elif rule.action == "subtract":
+        if not found or before < value:
+            return "insufficient", before
+        value = before - value
+    return ("updated" if found else "inserted"), value
+
+
+def memory_rows(rows, keyed, program, budget, reader_format):
+    """Evaluate adjacent rules per source row, never crediting a later row early."""
+    if len(rows) * len(program) > min(budget["work"], 150000):
+        raise ValueError("Memory exceeds the intermediate row budget")
+    outputs = [[] for _ in program]
+    # Group keys before evaluating to use the checkpoint's bulk lookup path.
+    stores = {rule.store:rule.keys for _, rule in program}
+    keys = {}
+    for store, names in stores.items():
+        batch = []
+        for row in rows:
+            parts = [row["_fields"].get(k) for k in names]
+            key = None
+            if None not in parts:
+                raw = alchemy_ledger.compact(parts).encode()
+                budget["memory_keys"] = budget.get("memory_keys", 64_000_000) - len(raw)
+                if budget["memory_keys"] < 0:
+                    raise ValueError("Memory key budget exceeded")
+                key = f"memory/{store}/" + hashlib.sha256(raw).hexdigest()
+            batch.append(key)
+        keys[store] = batch
+        keyed.load(k for k in batch if k is not None)
+
+    for index, row in enumerate(rows):
+        # Preserve extra reader metadata and structured fields (e.g. ranges).
+        if row["value"] is None:
+            original = dict(_alchemy_reader=reader_format, **row["_fields"])
+        else:
+            original = json.loads(row["value"])
+        for output, (parent, rule) in zip(outputs, program):
+            fields = row["_fields"] if parent is None else outputs[parent][-1]["_fields"]
+            key = keys[rule.store][index]
+            prior = keyed.values.get(key)
+            if prior is not None and (type(prior) is not int or not 0 <= prior < 2**64):
+                raise ValueError("Invalid memory checkpoint")
+            found, before = prior is not None, prior or 0
+            status, after = ("missing_key", before) if key is None else _memory_change(rule, fields, found, before)
+            applied = status in ("inserted", "updated")
+            if applied:
+                keyed.put(key, after)
+            result = dict(memory_status=status, memory_found=found, memory_applied=applied,
+                          memory_before=before, memory_after=after)
+            visible = {k:str(v) if type(v) is int and abs(v) >= 2**53 else v
+                       for k,v in {**original, **result}.items()}
+            value = alchemy_ledger.compact(visible)
+            budget["records"] = budget.get("records", 64_000_000) - len(value)
+            if budget["records"] < 0:
+                raise ValueError("Memory result budget exceeded")
+            output.append(dict(row, _fields={**fields, **result}, value=value))
+    return outputs
 
 
 TX = dict(tx_index="uint", txid="hash256", event="text")
@@ -296,6 +411,8 @@ def position_config(token):
     config = alchemy_ord.rules(config)
     identity = hashlib.sha256(json.dumps([config,names], sort_keys=True).encode()).hexdigest()
     kinds = dict(alchemy_ord.MODES["inscriptions"], sequence_number="int")
+    if "parent_tag" in config:
+        kinds.update(alchemy_ord.PARENT_KINDS)
     return dict(id=identity, rules=config, names=names), {names.get(k,k):v for k,v in kinds.items()}
 
 

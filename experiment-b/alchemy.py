@@ -160,6 +160,10 @@ def plan(lines):
     spec = source_spec(lines)
     stream, origin, collected = None, None, False
     steps, slots, saved = [], [], {}
+    # Intern paths so the same operation feeding several bottles executes
+    # once. A branch from a named bottle inherits that bottle's exact path.
+    paths, saved_paths, programs, stores = {}, {}, {}, {}
+    path, parent = None, None
     keyed = False
     sat_policy = None
     seed, saved_seeds, colours = None, {}, {}
@@ -173,6 +177,9 @@ def plan(lines):
                     raise ValueError("Put state from <height> immediately after blocks")
                 origin = int(args[1])
                 continue
+            if op not in ("branch", "collect", "memory"):
+                edge = (None if op == "ingredient" else (path, parent), tuple(lines[n-1]))
+                path, parent = paths.setdefault(edge, len(paths)), None
             if op not in ("mark", "propagate", "collect", "branch"):
                 seed = None
             if op in ("ingredient", "branch"):
@@ -193,6 +200,7 @@ def plan(lines):
                     stream = saved.get(args[0])
                     if not stream:
                         raise ValueError("Branch from an earlier per-block bottle")
+                    path, parent = saved_paths[args[0]]
                 collected = False
             elif not stream:
                 raise ValueError("Choose an ingredient first")
@@ -202,6 +210,7 @@ def plan(lines):
                 name, *mode = args
                 if not mode:
                     saved[name] = stream
+                    saved_paths[name] = (path, parent)
                     if seed is not None:
                         saved_seeds[name] = seed
                 else:
@@ -272,6 +281,26 @@ def plan(lines):
                             raise ValueError("Tracking spends requires state from 0")
                         keyed = True
                     stream = Stream("tx", "record", stream.field, structure=operations.Record(kinds))
+                elif op == "memory":
+                    if origin is None or stream.kind != "record":
+                        raise ValueError("Memory requires a record and state from <height>")
+                    kinds = stream.structure.kinds
+                    if parent is None and operations.MEMORY_KINDS.keys() & kinds.keys() and not isinstance(stream.structure, operations.Record):
+                        raise ValueError("Choose other names for reserved memory result fields")
+                    def parse_literal(kind, comparison, literal):
+                        return predicate(Stream(stream.level, kind, stream.field), [comparison, literal])[1]
+                    rule = operations.memory_rule(args, kinds, parse_literal)
+                    if stores.setdefault(rule.store, (path, rule.keys)) != (path, rule.keys):
+                        raise ValueError("Use one source and key per memory store. Put conditions on adjacent memory steps")
+                    program = programs.setdefault(path, [])
+                    node = (parent, rule)
+                    if node not in program:
+                        program.append(node)
+                    parent = program.index(node)
+                    args = (path, program, parent, getattr(stream.structure, "format", None))
+                    keyed = True
+                    stream = Stream(stream.level, "record", stream.field,
+                                    structure=operations.Record({**kinds, **operations.MEMORY_KINDS}))
                 elif op == "tally":
                     if (origin is None or len(args) != 2 or args[0] != "by" or stream.kind != "record"
                             or args[1] not in stream.structure.kinds):
@@ -600,6 +629,7 @@ def run_block(steps, definition, raw, height, block, state, budget, keyed=None):
 def _run_steps(steps, height, block_hash, budget, *, selected=None, definition=None,
                raw=None, block=None, state=None, keyed=None, ledger=None, projections=None):
     saved, rows, output = {}, [], []
+    memory = {}
     reused = {args[0] for op, args, _ in steps if op == "branch"}
     # The editor repeats an ingredient when sibling branches don't collect
     # their parent. Keep at most one unfiltered instruction vector per block.
@@ -651,6 +681,11 @@ def _run_steps(steps, height, block_hash, budget, *, selected=None, definition=N
             rows = projections[("colour", args["label"])]
         elif op in ("track", "resolve"):
             rows = projections[args[0]]
+        elif op == "memory":
+            path, program, position, reader_format = args
+            if path not in memory:
+                memory[path] = operations.memory_rows(rows, keyed, program, budget, reader_format)
+            rows = memory[path][position]
         elif op == "tally":
             rows = operations.tally(rows, keyed, *args)
         elif op in ("encode", "decode"):

@@ -68,7 +68,12 @@
   }
   $('setup-browser-fallback').textContent=({edge:'edge',brave:'brave',chrome:'chrome',chromium:'chrome'}[selected]||'chrome')+'://extensions/';
  }
- async function saveSettings(extra){const fresh=await api('/api/v1/settings');await api('/api/v1/settings',{...fresh.settings,...extra});snapshot.settings={...fresh.settings,...extra}}
+ async function saveCoreSettings(extra){
+  const {settings}=await api('/api/v1/settings');
+  const next={...settings,...extra,...peerDefaults(settings,!extra.core_disabled)};
+  await api('/api/v1/settings',next);
+  snapshot.settings=next;
+ }
  // Only undo an automatic Core default. A saved offline choice stays offline.
  function peerDefaults(s,rpc){
   if(s.network_disabled&&!s.network_disabled_by_core)return {};
@@ -366,7 +371,7 @@
  async function saveBrowser(){if($('setup-browser')){const saved=await api('/api/v1/setup',{action:'save',flow_stage:flowStages[4],browser:$('setup-browser').value,profile:$('setup-profile').value.trim()});snapshot.progress=saved.progress;}}
  async function saveStage(stage){
   if(stage===0&&!core){
-   await saveSettings({core_disabled:true,core_mount_disabled:true,prepare_mounted_files:false,...peerDefaults(snapshot.settings,false)});
+   await saveCoreSettings({core_disabled:true,core_mount_disabled:true,prepare_mounted_files:false});
   }
   if(stage===1){
    const directory=$('setup-index-dir').value.trim();
@@ -379,8 +384,7 @@
    if(!core)return;
    const mount=$('setup-mount').checked,rpc=$('setup-core-rpc').checked;
    if(!mount&&!rpc)throw Error('Choose Core RPC, block files, or both to continue.');
-   await saveSettings({core_disabled:!rpc,core_mount_disabled:!mount,prepare_mounted_files:mount,
-    ...peerDefaults(snapshot.settings,rpc),
+   await saveCoreSettings({core_disabled:!rpc,core_mount_disabled:!mount,prepare_mounted_files:mount,
     bitcoin_data_dir:$('setup-core-dir').value.trim(),
     ...(mount?{bitcoin_blocks_dir:$('setup-block-dir').value.trim()}:{}),
     ...(rpc?{rpc_port:Number($('setup-rpc').value)}:{})});

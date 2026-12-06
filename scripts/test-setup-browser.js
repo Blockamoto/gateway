@@ -158,7 +158,11 @@ async function run(){
   await page.setViewportSize({width:1280,height:900});
   await back();await back();await page.getByRole('button',{name:'Switch to Gateway'}).click();
   assert.equal(retention.enabled,false);
+  // A second workspace explicitly went offline while this setup page was open.
+  settings={...settings,network_disabled:true,network_disabled_by_core:false};
   await next();await id('index-dir').waitFor();
+  assert.equal(settings.network_disabled,true,'Continuing Setup respects the latest manual offline choice');
+  assert.equal(settings.network_disabled_by_core,false);
   assert.equal(await id('core-options').isVisible(),false);
   assert.equal(await id('index-dir').inputValue(),indexDir);
   await id('index-dir').fill('D:\\Manual');
@@ -169,7 +173,7 @@ async function run(){
   assert.equal(progress.completed,false);
   recipeFailure=false;await next();await id('startup').waitFor();
   assert.deepEqual(await page.evaluate(()=>window.GatewayFirstRecipe.load()),{hashes:true,headers:true,blocks:true,fullHistory:true});
-  assert.equal(settings.network_disabled,false);assert.equal(settings.prepare_mounted_files,false);
+  assert.equal(settings.network_disabled,true);assert.equal(settings.prepare_mounted_files,false);
   assert.equal(await page.locator('.centred').getAttribute('data-slot'),'3');
   await hoverMotion(id('startup'),'#setup-startup .sun');
   assert.equal(await id('startup').isChecked(),false,'fresh installed mode must not imply startup consent');

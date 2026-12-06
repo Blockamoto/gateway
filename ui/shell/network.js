@@ -52,14 +52,13 @@
  function renderNetwork(n){
   network=n;const h=n.headers||{};
   const warning=$('header-warning'),behind=Number.isFinite(h.header_target_height)&&Number.isFinite(h.header_height)&&h.header_target_height>h.header_height;
-  $('network-summary').textContent=`${n.enabled===false?'Outbound offline':'Bitcoin: '+num(n.connected||0)+' connections'} · Headers: ${headerSummary(n,behind)}${indexStatus?' · '+num(indexStatus.localIndexes)+' local indexes · '+num(indexStatus.following)+' following new blocks':''}`;
+  setText($('network-summary'),`${n.enabled===false?'Outbound offline':'Bitcoin: '+num(n.connected||0)+' connections'} · Headers: ${headerSummary(n,behind)}${indexStatus?' · '+num(indexStatus.localIndexes)+' local indexes · '+num(indexStatus.following)+' following new blocks':''}`);
   if(warning)warning.hidden=!behind;
-  const paused=n.headers_user_paused||(h.header_state==='paused'&&n.enabled!==false);$('headers-pause').textContent=$('headers-pause').dataset.workspaceHeaders==='true'?'Inspect Headers track':paused?'Resume headers':'Pause headers';$('headers-pause').dataset.action=paused?'resume':'pause';
+  const paused=n.headers_user_paused||(h.header_state==='paused'&&n.enabled!==false);setText($('headers-pause'),$('headers-pause').dataset.workspaceHeaders==='true'?'Inspect Headers track':paused?'Resume headers':'Pause headers');$('headers-pause').dataset.action=paused?'resume':'pause';
   const technical=devMode()?n:{enabled:n.enabled,bitcoin_connected:n.connected,gateway_connected:n.gateway_connected,headers:h};
-  $('network-technical').textContent=JSON.stringify(technical,null,2);
-  $('network-journey').innerHTML=`<p class="small muted">Bitcoin peers supply headers and requested blocks. Inspect individual peers and capabilities in Peers.</p>`;
+  setText($('network-technical'),JSON.stringify(technical,null,2));
   const speed=h.header_speed>0?`${num(Math.round(h.header_speed))} headers/s · `:'';
-  $('header-progress').textContent=`${speed}${h.header_source?'Source '+h.header_source:'No header source yet'} · ${h.header_target_height>0?'peer target estimate '+num(h.header_target_height):'target estimate unavailable'}${h.header_bootstrap_state?' · bundled baseline '+h.header_bootstrap_state:''}${h.header_last_progress?' · last progress '+new Date(h.header_last_progress).toLocaleTimeString():''}`;
+  setText($('header-progress'),`${speed}${h.header_source?'Source '+h.header_source:'No header source yet'} · ${h.header_target_height>0?'peer target estimate '+num(h.header_target_height):'target estimate unavailable'}${h.header_bootstrap_state?' · bundled baseline '+h.header_bootstrap_state:''}${h.header_last_progress?' · last progress '+new Date(h.header_last_progress).toLocaleTimeString():''}`);
  }
  async function refreshReadiness(){
   // A successful routing change or a reopened dialog owns a new snapshot.

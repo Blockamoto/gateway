@@ -132,6 +132,22 @@ async function run(){
   assert.equal(await page.locator('#source-route').count(),0);
   assert.equal(retention.enabled,false);
   await id('close').click();assert.equal(progress.completed,false);assert.equal(mutations.length,0,'cancel does not change setup');
+  await page.locator('#runtime-status').click();
+  await page.locator('#network-technical').evaluate(node=>{node.closest('details').open=true});
+  const technical=await page.locator('#network-technical').evaluate(node=>{
+   const selection=getSelection();
+   selection.selectAllChildren(node);
+   const initial=selection.toString(),observer=new MutationObserver(()=>{});
+   observer.observe(document.getElementById('network-details'),{subtree:true,childList:true,characterData:true});
+   for(let i=0;i<4;i++)document.dispatchEvent(new Event('gateway:dev-mode'));
+   const changes=observer.takeRecords().length;
+   observer.disconnect();
+   const selected=!!initial&&initial===selection.toString();
+   selection.removeAllRanges();
+   return {changes,selected};
+  });
+  console.log('Unchanged network details',technical);
+  assert.deepEqual(technical,{changes:0,selected:true});
   // Hold the source save while clicking the newly centred scan control.
   let release;
   const paused=new Promise(resolve=>{release=resolve});

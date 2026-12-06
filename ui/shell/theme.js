@@ -10,11 +10,20 @@
  function synchronize(value,cache=true){apply(value);if(cache)try{localStorage.setItem(key,saved)}catch{};for(const frame of document.querySelectorAll('iframe'))try{frame.contentWindow.postMessage({type:'gateway:theme',theme:saved},location.origin)}catch{};controls()}
  async function api(theme){const response=await fetch('/api/v1/appearance',theme===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({theme})});const value=await response.json();if(!response.ok)throw Error(value.error||'Appearance could not be saved.');if(theme!==undefined&&!valid(value.theme))throw Error('Gateway returned an invalid appearance choice.');return value}
  const legacy=local();apply(legacy||fallback);
- async function choose(theme){if(loading||saving||!valid(theme))return;saving=true;failure='';controls();try{const value=await api(theme);synchronize(value.theme)}catch(error){failure=error.message||String(error)}finally{saving=false;controls()}}
+ async function choose(theme){if(loading||saving||!valid(theme))return;saving=true;failure='';controls();try{const value=await api(theme);publish(value.theme)}catch(error){failure=error.message||String(error)}finally{saving=false;controls()}}
  // A same-origin workspace shares its shell's profile and migration. A
  // standalone page (or a frame without a Gateway shell) loads its own.
  function parentTheme(){
   try{return parent!==window&&parent.GatewayTheme}catch{return null}
+ }
+ // Settings can be two frames deep. Publish a confirmed profile change
+ // through the shell even if the browser cannot write local storage.
+ function publish(theme){
+  if(!valid(theme))return;
+  failure='';
+  const host=parentTheme();
+  if(host?.publish){apply(theme);controls();host.publish(theme)}
+  else synchronize(theme);
  }
  const ready=(async()=>{
   try{
@@ -33,9 +42,9 @@
   }catch(error){failure='Appearance could not be loaded: '+(error.message||String(error))}
   finally{loading=false;controls()}
  })();
- window.GatewayTheme={ready,choose,current:()=>({theme:saved,failure})};
+ window.GatewayTheme={ready,choose,publish,current:()=>({theme:saved,failure})};
  window.addEventListener('storage',event=>{if(event.key===key||event.key===null){apply(local()||fallback);controls()}});
- window.addEventListener('message',event=>{if(event.origin===location.origin&&event.source===parent&&event.data?.type==='gateway:theme'&&valid(event.data.theme)){apply(event.data.theme);controls()}});
+ window.addEventListener('message',event=>{if(event.origin===location.origin&&event.source===parent&&event.data?.type==='gateway:theme'&&valid(event.data.theme)){failure='';synchronize(event.data.theme,false)}});
  function controls(){
   const form=document.getElementById('settings-form');if(!form)return;
   let select=document.getElementById('theme-select');

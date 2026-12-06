@@ -55,7 +55,40 @@ async function run(){
   await page.frameLocator('iframe').locator('html[data-theme="light"]').waitFor();
   assert.equal(choice,'light');
   await standalone.close();
-  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log('Appearance UI: PASS (Observatory default, explicit profile save, embedded synchronization, changed-port and cleared-storage persistence, legacy migration, profile authority, pending and failed-save behavior; real Chromium/CSP).');
+  // Settings sits inside the workspace frame. A successful profile save
+  // must reach the shell even when storage events cannot be generated.
+  await page.addInitScript(()=>{
+   Object.defineProperty(window,'localStorage',{get(){throw new DOMException('Storage unavailable','SecurityError')}});
+  });
+  await page.reload();
+  await page.evaluate(()=>GatewayTheme.ready);
+  const workspace=page.frames()[1];
+  await workspace.evaluate(async()=>{
+   await GatewayTheme.ready;
+   const settings=document.createElement('iframe');
+   settings.src='/embedded';
+   document.body.append(settings);
+  });
+  const nested=page.frameLocator('iframe').frameLocator('iframe');
+  await nested.locator('html[data-theme="light"]').waitFor();
+  const prior=calls.length;
+  await nested.locator('#theme-select').selectOption('dark');
+  await nested.locator('html[data-theme="dark"]').waitFor();
+  assert.equal(choice,'dark');
+  await page.locator('html[data-theme="dark"]').waitFor();
+  await workspace.locator('html[data-theme="dark"]').waitFor();
+  assert.deepEqual(calls.slice(prior),[{method:'POST',body:{theme:'dark'}}]);
+  rejectSave=true;
+  await nested.locator('#theme-select').selectOption('light');
+  await nested.locator('#theme-error').getByText('Fixture disk unavailable',{exact:true}).waitFor();
+  assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
+  assert.equal(await nested.locator('#theme-select').inputValue(),'dark');
+  rejectSave=false;
+  await page.locator('#theme-select').selectOption('observatory');
+  await nested.locator('html[data-theme="observatory"]').waitFor();
+  assert(await nested.locator('#theme-error').isHidden());
+
+  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log('Appearance UI: PASS (Observatory default, explicit profile save, nested synchronization without browser storage, changed-port and cleared-storage persistence, legacy migration, profile authority, pending and failed-save behavior; real Chromium/CSP).');
  }finally{if(gate)gate.resolve();if(browser)await browser.close();await Promise.all(servers.map(server=>new Promise(resolve=>server.close(resolve))))}
 }
 run().catch(error=>{console.error(error.stack||error);process.exitCode=1});

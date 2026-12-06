@@ -170,6 +170,7 @@ window.GatewayTableFields=(()=>{
       if(focused&&focusPanel.isConnected&&!doc.hidden&&!root.closest('[hidden]'))showCollection(focusHeight,focusOffset,true,true);
       return sheet?.refresh();
     }
+    const collectionPageSize=30;
     function showCollection(h,offset=0,force=false,quiet=false){
       const target=sheet?.target(h);
       if(!focused||!target)return;
@@ -184,10 +185,15 @@ window.GatewayTableFields=(()=>{
       const clear=button('Close',()=>{closeCollection();fieldsButton.focus({preventScroll:true})});
       bar.append(title,state,clear);
       if(!quiet){focusStamp=undefined;focusPanel.replaceChildren(bar)}
-      const params=new URLSearchParams({recipe:id,collection:key,height:h,block_hash:target.data.block_hash,offset,limit:30});
+      const params=new URLSearchParams({recipe:id,collection:key,height:h,block_hash:target.data.block_hash,offset,limit:collectionPageSize});
       request('/api/v1/table/saved?'+params,undefined,signal).then(data=>{
         if(signal.aborted)return;
         if(data.block_hash!==target.data.block_hash||data.height!==h)throw Error('The selected block changed.');
+        // The saved result can shrink or disappear while a later page is open.
+        if(offset&&count(data.total)&&offset>=data.total){
+          if(data.total)return showCollection(h,Math.floor((data.total-1)/collectionPageSize)*collectionPageSize,true,quiet);
+          focusOffset=offset=0;
+        }
         const c=data.coverage.find(c=>c.index===id);
         const stamp=JSON.stringify([data.block_hash,c?.revision,c?.state,c?.row_count,c?.unit,data.total,offset]);
         if(quiet&&focusStamp===stamp)return;
@@ -212,7 +218,7 @@ window.GatewayTableFields=(()=>{
           else cell.textContent=typeof value==='number'?value.toLocaleString('en-US'):value==null?'—':typeof value==='object'?JSON.stringify(value):String(value);
         }
         wrap.append(table);focusPanel.append(wrap);
-        if(offset)bar.insertBefore(button('Previous',()=>showCollection(h,Math.max(0,offset-30),true)),clear);
+        if(offset)bar.insertBefore(button('Previous',()=>showCollection(h,Math.max(0,offset-collectionPageSize),true)),clear);
         if(count(data.next_offset))bar.insertBefore(button('Next',()=>showCollection(h,data.next_offset,true)),clear);
       }).catch(e=>{if(!signal.aborted){focusStamp=undefined;focusPanel.replaceChildren(bar);state.textContent=e.message}});
     }

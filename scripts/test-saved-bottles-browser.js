@@ -5,7 +5,8 @@ const {chromium}=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-pri
 async function main(){
   const browser=await chromium.launch({channel:process.env.GATEWAY_TEST_BROWSER||'msedge'});
   try{
-    const page=await browser.newPage();
+    const compact=process.argv.includes('--compact');
+    const page=await browser.newPage(compact?{viewport:{width:360,height:740},hasTouch:true}:{});
     page.setDefaultTimeout(5000);
     const errors=[];page.on('pageerror',e=>errors.push(e.message));
     await page.route('http://127.0.0.1/',r=>r.fulfill({contentType:'text/html',body:'<main></main><iframe></iframe>'}));
@@ -31,6 +32,12 @@ async function main(){
         if(pathname.endsWith('/recipe-tracks'))return Response.json({recipes:[entry]});
         if(pathname.endsWith('/saved')&&searchParams.has('recipe')){
           const key=searchParams.get('collection');
+          if(key==='paged'){
+            const offset=Number(searchParams.get('offset')),limit=Number(searchParams.get('limit')),total=window.collectionSize;
+            window.pageReads.push(offset);
+            const rows=Array.from({length:Math.max(0,Math.min(limit,total-offset))},(_,i)=>({tx_index:i+offset,fields:{paged:i+offset}}));
+            return Response.json({...block,coverage:[{index:'demo',title:'Offline',state:'covered',row_count:total}],rows,total,next_offset:offset+limit<total?offset+limit:null});
+          }
           const selected=key==='custom_field'?[{tx_index:0,output_index:0,fields:rows[0].fields}]:[];
           return Response.json({...block,coverage:[{index:'demo',title:'Offline',state:key==='missing'?'not_run':'covered'}],rows:selected,total:selected.length});
         }
@@ -39,7 +46,8 @@ async function main(){
         if(searchParams.get('view')==='transactions')return Response.json({...block,rows:[{tx_index:0,txid:'0'.repeat(64)}],total:1});
         return Response.json(block);
       };
-      GatewayTableFields.mount({document,root:document.querySelector('main'),sparsePolicy:()=>false}).activate();
+      window.table=GatewayTableFields.mount({document,root:document.querySelector('main'),sparsePolicy:()=>false});
+      window.table.activate();
     });
     const fields=page.getByRole('button',{name:'Fields',exact:true});
     await fields.click();
@@ -56,6 +64,28 @@ async function main(){
       await page.evaluate(collection=>window.dispatchEvent(new CustomEvent('gateway:show-collection',{detail:{recipeId:'demo',collection,height:0}})),collection);
       await focus.getByText(label,{exact:true}).waitFor();
     }
+    await page.evaluate(()=>{
+      window.pageReads=[];window.collectionSize=61;
+      window.dispatchEvent(new CustomEvent('gateway:show-collection',{detail:{recipeId:'demo',collection:'paged',height:0}}));
+    });
+    const next=focus.getByRole('button',{name:'Next'}),previous=focus.getByRole('button',{name:'Previous'});
+    const expectPage=label=>focus.getByText(label,{exact:true}).waitFor();
+    const resize=total=>page.evaluate(total=>{window.collectionSize=total;window.table.refresh()},total);
+    if(compact)await next.tap();else await next.click();
+    await next.press('Enter');
+    await expectPage('Saved · 61–61 of 61');
+    await resize(31);
+    await expectPage('Saved · 31–31 of 31');
+    assert.equal(await focus.locator('tbody tr').count(),1);
+    await previous.press('Space');
+    await expectPage('Saved · 1–30 of 31');
+    await next.click();
+    await expectPage('Saved · 31–31 of 31');
+    await resize(0);
+    await expectPage('Checked · no matches');
+    await resize(1);
+    await expectPage('Saved · 1–1 of 1');
+    assert.deepEqual(await page.evaluate(()=>window.pageReads),[0,30,60,60,30,0,30,30,0]);
     assert.equal(await page.evaluate(()=>window.bodyRequests),0);
     await focus.getByRole('button',{name:'Close'}).click();
     await page.getByRole('button',{name:'Block 0',exact:true}).click();

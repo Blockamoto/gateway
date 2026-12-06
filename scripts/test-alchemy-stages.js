@@ -2,7 +2,7 @@
 // Isolated editor, no network calls or persistent profile.
 const assert=require('node:assert/strict'),os=require('node:os'),path=require('node:path');
 const {chromium}=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright'));
-async function withEditor(run,viewport={width:1230,height:820}){
+async function withEditor(run,viewport={width:1230,height:820},{validateText=false}={}){
   const browser=await chromium.launch({channel:process.env.GATEWAY_TEST_BROWSER||'msedge'});
   try{
     const page=await browser.newPage({viewport,reducedMotion:'reduce'});
@@ -17,12 +17,13 @@ async function withEditor(run,viewport={width:1230,height:820}){
     await page.addStyleTag({path:path.join(shell,'alchemy-unpack.css')});
     await page.addStyleTag({path:path.join(shell,'alchemy-bench.css')});
     for(const name of ['script-opcodes','alchemy-fields','alchemy-protocols','alchemy-presets','alchemy-apparatus','alchemy-rack','alchemy-unpack','alchemy'])await page.addScriptTag({path:path.join(shell,name+'.js')});
-    await page.evaluate(()=>{
+    await page.evaluate(validateText=>{
       window.calls=[];window.coverageCalls=[];
       window.saved={title:'Split amounts',id:'split',revision:'original',
         recipe:'blocks\ningredient value_sats\ncollect amounts\nfilter ge 1000\nsum by tx\ncollect large_by_tx\nbranch amounts\nfilter le 999\nsum by block\ncollect small_by_block\ningredient nonce\ncollect nonce'};
 
       window.editor=GatewayAlchemy.mount({root:document.querySelector('div'),coverage:async({fields,from,to})=>{coverageCalls.push({from,to});return fields.map(field=>({field,status:'partial',gaps:[{from:3,to:4}],sources:['Saved amounts']}))},list:async()=>window.vialFixtures||[{title:'Amounts',id:'amounts',revision:'abc',recipe:'blocks\ningredient value_sats\ncollect amounts'}],
+        validateText:validateText?text=>window.validateFixture?.(text):undefined,
         load:async id=>{if(id!=='split')throw Error('Unexpected recipe');return {...window.saved}},
         preview:async q=>{window.calls.push({kind:'test',...q});return {rows:[],count:0,page_size:25,offset:0}},
         save:async q=>{window.calls.push({kind:'save',...q});return {...q,revision:'updated'}},
@@ -33,7 +34,7 @@ async function withEditor(run,viewport={width:1230,height:820}){
           return {rows:Array.from({length:26},(_,i)=>({height:0,value:i+1})),count:26,page_size:25,offset:0};
         },getHeight:()=>900000});
       window.editor.setVisible(true);
-    });
+    },validateText);
     const act=key=>page.locator('[data-al-action="'+key+'"]');
     const click=async(...keys)=>{for(const k of keys)await act(k).click()};
     const code=async()=>{await click('code');const t=await page.locator('.al-result pre').textContent();await click('collapse');return t};

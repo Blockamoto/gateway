@@ -674,6 +674,9 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     action('code').title=textDraft?'Recipe text has unapplied changes':'Recipe text';
     if(textDraft)action('save').title=action('add').title='Apply or revert your recipe text first.';
     if(id('recipe-text')){
+      const summary=q('.al-summary');
+      const status=busy&&active==='apply-text'?'Checking recipe…':textDraft?'Unapplied changes':'Recipe text';
+      if(summary.textContent!==status)summary.textContent=status;
       id('recipe-text').readOnly=busy;
       action('apply-text').disabled=action('revert-text').disabled=busy||!textDraft;
       action('copy').disabled=busy||!id('recipe-text').value.trim();
@@ -2443,9 +2446,8 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
   }
   // Text edits remain separate from the live graph until the visual parser
   // and the worker's read-only planner agree that this is an Alchemy recipe.
-  function textEditor(host,summary){
+  function textEditor(host){
     const recipe=current();
-    summary.textContent=textDraft?'Unapplied changes':'Recipe text';
     host.innerHTML='<div class="al-text-panel">'+
       '<label for="al-recipe-text">Edit or paste a recipe. Apply changes the bench without saving or running it.</label>'+
       '<textarea id="al-recipe-text" aria-label="Recipe text" aria-describedby="al-text-error" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" placeholder="blocks&#10;ingredient value_sats&#10;sum by tx&#10;collect totals"></textarea>'+
@@ -2461,7 +2463,6 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     const text=box.value;
     textDraft=text===recipe?null:{text,base:textDraft?.base??recipe};
     box.removeAttribute('aria-invalid');id('text-error').hidden=true;
-    q('.al-summary').textContent=textDraft?'Unapplied changes':'Recipe text';
     message();actions();
   }
   async function applyText(){
@@ -2513,7 +2514,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     const host=q('.al-result'),summary=q('.al-summary');
     if(view==='preview'&&!result)drawerOpen=false;
     syncDrawer();
-    if(view==='code'){textEditor(host,summary);return}
+    if(view==='code'){textEditor(host);return}
     if(!result){
       summary.textContent='';host.replaceChildren();return
     }

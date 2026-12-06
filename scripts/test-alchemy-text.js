@@ -11,6 +11,22 @@ async function check({page,click,act,code}){
   await click('code');await box.fill(totals);await click('copy');
   assert.equal(await page.evaluate(()=>window.copy),totals);
   assert(await act('test').isDisabled());
+  await page.evaluate(()=>{window.validateFixture=()=>new Promise((resolve,reject)=>{window.rejectCheck=()=>reject(Error('Line 2: Earlier text failed'))})});
+  await click('apply-text');
+  await page.waitForFunction(()=>!!window.rejectCheck);
+  const status=page.locator('.al-summary');
+  assert(!(await box.isEditable()));
+  assert(await act('apply-text').isDisabled());
+  assert.equal(await status.innerText(),'Checking recipe…');
+  await page.evaluate(()=>{delete window.validateFixture;window.rejectCheck()});
+  await error.waitFor({state:'visible'});
+  assert.equal(await error.innerText(),'Line 2: Earlier text failed');
+  assert(await box.isEditable());
+  assert.equal(await status.innerText(),'Unapplied changes');
+  assert.equal(await box.inputValue(),totals);
+  assert.equal(await box.evaluate(n=>n.value.slice(n.selectionStart,n.selectionEnd)),'ingredient value_sats');
+  assert(await box.evaluate(n=>n===document.activeElement));
+  assert.deepEqual(await calls(),[]);
   await click('apply-text');assert(!(await box.isVisible()));
   assert.equal(await code(),totals);assert.deepEqual(await calls(),[]);
   assert(await act('test').isEnabled());
@@ -52,6 +68,6 @@ async function check({page,click,act,code}){
   await click('code');await box.fill(pinned);await click('apply-text');assert.equal(await code(),pinned);
 }
 (async()=>{
-  for(const width of [1230,390])await withEditor(check,{width,height:820});
+  for(const width of [1230,390])await withEditor(check,{width,height:820},{validateText:true});
   console.log('PASS paste, copy, apply, validation, draft retention, revert, pinned vial, saved revision and narrow-screen editing');
 })().catch(error=>{console.error(error);process.exitCode=1});

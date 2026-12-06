@@ -139,3 +139,38 @@ func TestSetupCompletionFailureWithoutPriorProgress(t *testing.T) {
 		t.Fatalf("failed completion left progress behind: status %d, stat %v", w.Code, err)
 	}
 }
+
+func TestSettingsOlderFormPreservesNetworkChoices(t *testing.T) {
+	a := listenerTestProfile(t)
+	a.settings.HeadersPaused = true
+	a.settings.Onboarded = true
+	post := func(body string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		a.handleSettings(w, httptest.NewRequest(http.MethodPost, "/api/v1/settings", strings.NewReader(body)))
+		if w.Code != http.StatusOK {
+			t.Fatalf("settings status %d", w.Code)
+		}
+	}
+	post(`{"core_disabled":true,"core_mount_disabled":true,"storage_cap_mb":512,"future_setting":1}`)
+	stored := a.loadSettings()
+	if !stored.NetworkDisabled || !stored.PrivacyMode || !stored.HeadersPaused || !a.settings.Onboarded || stored.StorageCapMB != 512 {
+		t.Fatalf("partial save changed choices: offline=%t privacy=%t paused=%t onboarded=%t cap=%d", stored.NetworkDisabled, stored.PrivacyMode, stored.HeadersPaused, a.settings.Onboarded, stored.StorageCapMB)
+	}
+	post(`{"privacy_mode":false,"headers_paused":false,"storage_cap_mb":0}`)
+	stored = a.loadSettings()
+	if stored.PrivacyMode || stored.HeadersPaused || !stored.NetworkDisabled || stored.StorageCapMB != 0 || !stored.CoreDisabled || !stored.CoreMountDisabled {
+		t.Fatal("explicit zero values must apply without clearing other settings")
+	}
+}
+
+func TestSettingsRejectedEditPreservesPeerSlices(t *testing.T) {
+	a := listenerTestProfile(t)
+	a.settings.BitcoinPeers = []string{"127.0.0.1:49152"}
+	a.settings.GatewayBootstrapPeers = []string{"127.0.0.1:49153"}
+	w := httptest.NewRecorder()
+	a.handleSettings(w, httptest.NewRequest(http.MethodPost, "/api/v1/settings", strings.NewReader(`{"bitcoin_peers":["127.0.0.1:49154"],"gateway_bootstrap_peers":["127.0.0.1:49155"],"storage_cap_mb":-1}`)))
+	if w.Code != 400 || a.settings.BitcoinPeers[0] != "127.0.0.1:49152" || a.settings.GatewayBootstrapPeers[0] != "127.0.0.1:49153" {
+		t.Fatal("rejected edit changed live peers")
+	}
+}

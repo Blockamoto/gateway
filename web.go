@@ -234,29 +234,31 @@ func (a *app) handleSettings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "POST required", 405)
 		return
 	}
-	var s appSettings
 	var payload json.RawMessage
 	decoder := json.NewDecoder(r.Body)
 	if err := decoder.Decode(&payload); err != nil {
 		jsonError(w, 400, err)
 		return
 	}
+	if len(payload) == 0 || payload[0] != '{' || decoder.Decode(new(json.RawMessage)) != io.EOF {
+		jsonError(w, http.StatusBadRequest, fmt.Errorf("expected a single settings object"))
+		return
+	}
+	// Older forms omit newer settings. Decode over a private snapshot so
+	// explicit false and zero still apply and rejected edits cannot mutate
+	// the live peer lists through the decoder's slice reuse.
+	a.settingsMu.RLock()
+	old := a.settings
+	s := old
+	s.BitcoinPeers = append([]string(nil), old.BitcoinPeers...)
+	s.GatewayBootstrapPeers = append([]string(nil), old.GatewayBootstrapPeers...)
+	a.settingsMu.RUnlock()
 	if err := json.Unmarshal(payload, &s); err != nil {
 		jsonError(w, 400, err)
 		return
 	}
-	var supplied map[string]json.RawMessage
-	if err := json.Unmarshal(payload, &supplied); err != nil || supplied == nil || decoder.Decode(new(json.RawMessage)) != io.EOF {
-		jsonError(w, http.StatusBadRequest, fmt.Errorf("expected a single settings object"))
-		return
-	}
-	a.settingsMu.RLock()
-	old := a.settings
-	a.settingsMu.RUnlock()
-	if _, exists := supplied["cache_blocks"]; !exists {
-		// Current controls no longer send this obsolete preference. Preserve it
-		// for old clients without allowing it to authorize new body retention.
-		s.CacheBlocks = old.CacheBlocks
+	if !s.NetworkDisabled {
+		s.NetworkDisabledByCore = false
 	}
 	// Locked settings cannot be enabled by a crafted request. Preserve existing
 	// local preferences for future promotion without activating them now.

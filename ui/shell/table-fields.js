@@ -386,7 +386,7 @@ window.GatewayTableFields=(()=>{
         const panel=make('section',undefined,'table-field-draft'),title=make('h3',(draft.token?'Script token '+draft.token.index+' · ':'')+position(draft.kind,draft.row));
         draft.panel=panel;
         const controls=make('div',undefined,'index-browser-controls'),name=make('input');name.value=draft.name;name.maxLength=128;
-        name.oninput=()=>{draft.name=name.value;};
+        name.oninput=()=>{draft.name=name.value;edited();};
         const scope=make('select');
         for(const [value,text] of [['all','Every '+singular[draft.kind].toLowerCase()+' in each indexed block'],['exact','Only this '+singular[draft.kind].toLowerCase()+' in block '+draft.height]]){
           const option=make('option',text);option.value=value;scope.append(option);
@@ -394,7 +394,7 @@ window.GatewayTableFields=(()=>{
         scope.value=draft.exact?'exact':'all';scope.disabled=!!draft.token;
         const preview=details('Recipe text',panel),code=make('pre',selectionRecipe(draft));preview.append(code);
         panel.prepend(title,make('p',[...draft.fields].join(', '),'table-field-list'),controls);
-        scope.onchange=()=>{draft.exact=scope.value==='exact';code.textContent=selectionRecipe(draft);toAlchemy.hidden=!alchemyDraft(draft);};
+        scope.onchange=()=>{draft.exact=scope.value==='exact';edited();code.textContent=selectionRecipe(draft);toAlchemy.hidden=!alchemyDraft(draft);};
         controls.append(label('Recipe name',name),label('Apply to',scope));
         const status=make('p',draft.status||'','index-browser-status');status.setAttribute('role','status');
         const actions=make('div',undefined,'table-field-actions');
@@ -407,7 +407,15 @@ window.GatewayTableFields=(()=>{
         actions.append(saveRecipe,saveResult,toAlchemy);
         const help=make('p','Save recipe keeps the instructions. Save fields for this block also runs the recipe here and stores its results.','index-browser-status');
         panel.append(help,actions,status);draft.host.append(panel);
-        if(draft.receipt)actions.append(button('View saved fields',()=>onSaved(draft.entry.id,draft.height,true)));
+        const viewSaved=draft.receipt&&button('View saved fields',()=>onSaved(draft.entry.id,draft.height,true));
+        if(viewSaved)actions.append(viewSaved);
+        function edited(){
+          // Preserve the saved revision for the next conditional write without
+          // presenting its result as confirmation of a different draft.
+          draft.receipt=null;
+          viewSaved?.remove();
+          draft.status=status.textContent=draft.entry?'Unsaved changes.':'';
+        }
         saveRecipe.disabled=saveResult.disabled=!!draft.saving;
         async function save(publish){
           if(draft.saving)return;

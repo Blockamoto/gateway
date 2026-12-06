@@ -18,6 +18,7 @@ async function main(){
     await page.evaluate(block=>{
       const ready={...block,state:'ready',storage:'temporary',header:{offset:0,length:80},transaction_count:31};
       const counts={inputs:0,outputs:0};
+      window.writes=[];
       window.posts=[];
       window.pending=[];
       window.delayChildren=true;
@@ -26,6 +27,11 @@ async function main(){
       window.fetch=async(url,options)=>{
         const {pathname,searchParams}=new URL(url,'https://example.invalid');
         const view=searchParams.get('view');
+        if(pathname.endsWith('/recipe-tracks')||pathname.endsWith('/result')){
+          const body=JSON.parse(options.body);writes.push(body);
+          if(pathname.endsWith('/result'))return Response.json({...body,unit:'c'.repeat(64)});
+          return Response.json({entry:{...body,revision:(body.previous_revision?'b':'a').repeat(64)}});
+        }
         if(pathname.endsWith('/blocks'))return Response.json({rows:[block],total:1});
         if(pathname.endsWith('/saved')){
           const broken={index:'broken',title:'Broken recipe',state:'corrupt',error:'private-fixture-path'};
@@ -60,7 +66,7 @@ async function main(){
         if(window.evicted)return Response.json({...block,state:'missing_body'});
         return Response.json({...ready,rows:[view==='inputs'?{input_index:0}:{output_index:0}],total:1});
       };
-      GatewayTableFields.mount({document,root:document.querySelector('main'),sparsePolicy:()=>false}).activate();
+      GatewayTableFields.mount({document,root:document.querySelector('main'),onSaved:()=>{},sparsePolicy:()=>false}).activate();
     },block);
     const button=name=>page.getByRole('button',{name,exact:true});
     await button('Sort Blocks by Height').click();
@@ -137,6 +143,30 @@ async function main(){
     await button('Input 0 · transaction 2').waitFor();
     await button('Output 0 · transaction 2').waitFor();
     assert.deepEqual(await page.evaluate(()=>posts),[block,block,block]);
+    await button('Build recipe').click();
+    await page.getByRole('checkbox',{name:'Keep block_hash from Block 0',exact:true}).check();
+    const draft=page.locator('.table-field-draft').first(),scope=draft.getByLabel('Apply to');
+    const save=button('Save fields for this block'),receipt=button('View saved fields');
+    await save.click();await receipt.waitFor();
+    await scope.focus();await page.keyboard.press('Home');
+    assert.equal(await scope.inputValue(),'all');
+    assert.equal(await receipt.count(),0,'Changed scope retained the old result link');
+    assert.doesNotMatch(await draft.innerText(),/checked block/);
+    assert(await scope.evaluate(el=>document.activeElement===el));
+    await page.setViewportSize({width:320,height:640});
+    await save.tap();await receipt.waitFor();
+    const name=draft.getByLabel('Recipe name');
+    await name.fill('A new name');
+    assert.equal(await receipt.count(),0,'Renamed draft retained the old result link');
+    assert.doesNotMatch(await draft.innerText(),/checked block/);
+    assert.equal(await name.inputValue(),'A new name');
+    assert(await name.evaluate(el=>document.activeElement===el));
+    const writes=await page.evaluate(()=>window.writes);
+    assert.equal(writes.length,4);
+    assert.match(writes[0].recipe,/where block_hash/);
+    assert.doesNotMatch(writes[2].recipe,/where block_hash/);
+    assert.equal(writes[2].previous_revision,'a'.repeat(64));
+    assert.equal(writes[3].revision,'b'.repeat(64));
     assert.deepEqual(errors,[]);
     console.log('PASS collapse, pagination, visible sibling recovery, pinned block identity and bounded retries');
   }finally{await browser.close();}

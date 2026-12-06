@@ -37,11 +37,17 @@
     const id=def.id,label=id==='headers'?'Local headers':id==='block-height'?'Mapped heights':id==='blocks'?'Retained Raw coverage':'Indexed coverage';
     if(def.locked===true||(def.buildable===false&&id!=='headers'&&id!=='block-height'))return unknown(label,'unavailable','Unavailable',def.lock_reason||'This index does not expose an available block inventory.');
     const timeline=snapshot.timeline,observation=snapshot.observation;
+    const age=observation?.details_age_milliseconds;
+    const observed=text=>text+(Number.isSafeInteger(age)&&age>=0?' · '+Math.floor(age/1000)+' s old':'')+(observation?.details_refreshing===true?' · refreshing':'');
+    // A fully shipped map stands alone. A mixed map still relies on the
+    // selected local header prefix, even when its last height is shipped.
+    const currentMap=track=>observation?.details_chain_current===true||
+      (!timeline?.tip_known&&track?.sources?.length&&track.sources.every(source=>source.kind==='shipped_hash_list'));
     if(id==='block-height'){
       const t=timeline?.tracks?.find(t=>t.id===id), spans=ranges(t?.coverage);
-      if(t?.coverage_complete && spans?.length===1 && spans[0].from===0) {
+      if(t?.coverage_complete && spans?.length===1 && spans[0].from===0 && currentMap(t)) {
         const shipped=t.sources?.some(s=>s.kind==='shipped_hash_list');
-        return measured('Block hashes',0,spans[0].to,spans[0].to+1,'mapped',shipped?'Shipped hash coverage':'Local header coverage',t.note||'Positions in the list are block heights.');
+        return measured('Block hashes',0,spans[0].to,spans[0].to+1,'mapped',observed(shipped?'Shipped hash coverage':'Local header coverage'),t.note||'Positions in the list are block heights.');
       }
     }
     // A shipped hash inventory defines a browsing range even without header sync.
@@ -50,13 +56,13 @@
       const span=ranges(hashes?.coverage),source=timeline?.tracks?.find(t=>t.id===id);
       if(hashes?.coverage_complete&&hashes.sources?.some(s=>s.kind==='shipped_hash_list')&&
          span?.length===1&&span[0].from===0&&source&&!source.locked&&
-         (!timeline.tip_known||observation?.details_chain_current===true)){
+         currentMap(hashes)){
         const raw=source.retained_coverage,end=span[0].to;
         const spans=id==='headers'?(source.coverage_complete&&ranges(source.coverage)):
           (raw?.complete&&raw.state==='complete'&&raw.scope==='gateway_retained_raw'&&ranges(raw.ranges));
         if(spans&&spans.every(r=>r.to<=end)){
           const n=countCovered(spans,[],0,end);
-          if(id==='headers'||n===raw.total_blocks)return measured(label,0,end,n,'recorded','Available across mapped heights',
+          if(id==='headers'||n===raw.total_blocks)return measured(label,0,end,n,'recorded',observed('Available across mapped heights'),
             id==='headers'?'Includes headers inside saved blocks. Independent header sync is tracked separately.':
               'Blocks kept by Gateway. Temporary downloads are excluded.');
         }
@@ -84,9 +90,7 @@
     if(!rows||!gaps)return unknown(label,'unknown','Inventory incomplete','A complete, valid block-range inventory is required before a percentage can be shown.');
     const completed=countCovered(rows,gaps,from,to);
     const detail=id==='block-height'?'Heights mapped to block hashes by the selected local header chain.':id==='headers'?'Headers present in the observed selected local chain. This measures local header coverage, not network synchronization or transaction validation.':id==='blocks'?'Retained Gateway Raw blocks within the observed selected local chain. Other providers and temporary cache contents are excluded.':'Saved whole-block ranges within the observed selected local chain. Gaps are excluded; this is not network catch-up progress.';
-    const age=observation.details_age_milliseconds;
-    const statusLabel='Recorded snapshot'+(Number.isSafeInteger(age)&&age>=0?' · '+Math.floor(age/1000)+' s old':'')+(observation.details_refreshing===true?' · refreshing':'');
-    return measured(label,from,to,completed,'recorded',statusLabel,detail);
+    return measured(label,from,to,completed,'recorded',observed('Recorded snapshot'),detail);
   }
   function runProgress(def,snapshot){
     const document=snapshot.run,record=document?.run;

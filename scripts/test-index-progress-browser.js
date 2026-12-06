@@ -57,6 +57,20 @@ async function main(){
   if(process.argv.includes('--base-only')){
    await page.goto(origin+'/?resolve=indexes.gateway');
    await row('blocks').waitFor({state:'visible'});
+   const mapped=base();
+   mapped.definitions.push(definition('block-height','Block Hashes'));
+   const hashes=checkedTrack('block-height',0,[{from:0,to:199}]);
+   hashes.sources[0].kind='local_headers';
+   mapped.timeline.tracks.push(hashes);
+   await update(mapped);
+   await known('block-height','coverage',100,/Local header coverage/);
+   mapped.observation.details_chain_current=false;
+   await update(mapped);
+   await unknown('block-height','coverage',/chain/i);
+   hashes.sources[0].kind='shipped_hash_list';
+   mapped.timeline.tip_known=false;
+   await update(mapped);
+   await known('block-height','coverage',100,/Shipped hash coverage/);
    const value=running(),run=value.run.run;
    run.request.consumers[0].index='blocks';
    Object.assign(run.consumers[0],{index:'blocks',state:'complete',height:199,block_hash:H});

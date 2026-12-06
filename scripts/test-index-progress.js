@@ -138,6 +138,22 @@ check('older enrichment gaps cannot borrow a completed checkpoint percentage',()
   p.next_required_height=200;p.state='complete';f.run.run.state='complete';assert.equal(describe(def,f).run.percent,100);
   for(const state of ['changed','review_limit']){p.saved_coverage_state=state;assert.equal(describe(def,f).run.known,false);}
 });
+check('local and mixed hash coverage must match the current header chain',()=>{
+  const f=fixture(),track={id:'block-height',coverage_complete:true,coverage:[{from:0,to:199}],sources:[{kind:'local_headers'}]};
+  f.timeline.tracks=[track];
+  const show=()=>describe({id:'block-height'},f).coverage;
+  assert.equal(show().percent,100);
+  f.observation.details_chain_current=false;
+  assert.equal(show().known,false,'Changed local headers cannot support the old hash percentage');
+  track.sources.push({kind:'shipped_hash_list'});
+  assert.equal(show().known,false,'Mixed mappings still depend on the local prefix');
+  f.timeline.tip_known=false;
+  assert.equal(show().known,false);
+  track.sources.shift();
+  Object.assign(f.observation,{details_age_milliseconds:13900,details_refreshing:true});
+  assert.equal(show().percent,100);
+  assert.match(show().statusLabel,/Shipped hash coverage · 13 s old · refreshing/);
+});
 check('sparse coverage uses mapped heights while independent header sync is paused',()=>{
   const spans=[{from:1,to:1},{from:12,to:12}];
   const snapshot={timeline:{tip_known:false,tracks:[

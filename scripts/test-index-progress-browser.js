@@ -188,6 +188,13 @@ async function main(){
    await frame.locator('#timeline-indexes-tab').click();
    await row('blocks').getByRole('button',{name:'Inspect Latest from Table'}).waitFor();
    assert.deepEqual(offscreen,{mutations:0,models:0,features:0});
+   const runDetails=frame.locator('#timeline-run-details');
+   await runDetails.evaluate(node=>{
+    window.runBuilds=0;
+    const clone=node.cloneNode;
+    node.cloneNode=function(...args){window.runBuilds++;return clone.apply(this,args)};
+   });
+   assert(await runDetails.isHidden());
    const reordered=copy(mapped);
    reordered.definitions.reverse();
    const renamed=reordered.definitions.find(d=>d.id==='blocks');
@@ -213,6 +220,22 @@ async function main(){
    await update(value);
    await known('blocks','run',100,/Completed with errors/);
    assert.match(await metric('blocks','run').getByRole('progressbar').getAttribute('aria-valuetext'),/Completed with errors/);
+   const hiddenBuilds=await runDetails.evaluate(()=>window.runBuilds);
+   console.log('Hidden run detail builds',hiddenBuilds);
+   assert.equal(hiddenBuilds,0);
+   await frame.locator('#timeline-run-status-icon').evaluate(icon=>icon.click());
+   const feedback=runDetails.locator('.timeline-run-feedback');
+   await feedback.waitFor();
+   assert.equal(await feedback.textContent(),'Run complete with errors');
+   await update(mapped);
+   assert.match(await feedback.textContent(),/Select tracks/);
+   await frame.locator('#timeline-indexes-tab').click();
+   await update(value);
+   await runDetails.evaluate(()=>explorer.setTab('explorer'));
+   await feedback.waitFor();
+   assert.equal(await feedback.textContent(),'Run complete with errors');
+   await runDetails.evaluate(node=>{delete node.cloneNode;delete window.runBuilds});
+   await frame.locator('#timeline-indexes-tab').click();
    run.consumers[0].block_hash=OTHER;
    await update(value);await unknown('blocks','run',/chain|hash/i);
    const active=running(),live=active.run.run;

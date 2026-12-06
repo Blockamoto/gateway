@@ -221,6 +221,8 @@ async function run(){
    await page.frameLocator('#fixture-settings-frame').locator('#settings-form').waitFor();
    return page.frameLocator('#fixture-settings-frame');
   }
+  settings.network_disabled=false;
+  settings.headers_paused=false;
   let panel=await mountSettings();
   assert.equal(await panel.locator('#cache-blocks').count(),0,'Settings has no second raw-body storage switch');
   assert.equal(await panel.locator('#browse-settings, #browse-tx-locator, #browse-inscriptions').count(),0,'Timeline Arm owns optional writes without independent Settings controls');
@@ -230,13 +232,32 @@ async function run(){
   assert.equal(await panel.locator('#serve-gateway-data').isDisabled(),true);
   assert.equal(await panel.locator('#serve-data').isChecked(),true);
   if(out)await page.screenshot({path:path.join(out,'settings-privacy-narrow.png'),fullPage:true});
+  // A different workspace changed these after this form was opened.
+  settings={...settings,network_disabled:true,headers_paused:true,bitcoin_peers:['127.0.0.1:8333']};
   await panel.locator('#private-mode').uncheck();
   await panel.locator('#serve-data').uncheck();
   await panel.locator('#settings-form button[type="submit"]').click();
   await panel.locator('#settings-form').waitFor();
+  assert.equal(settings.network_disabled,true,'An unrelated edit must not reconnect an offline profile');
+  assert.equal(settings.headers_paused,true);
+  assert.deepEqual(settings.bitcoin_peers,['127.0.0.1:8333']);
+  const changed=mutations.filter(x=>x.path==='/api/v1/settings').at(-1).body;
+  assert.deepEqual(changed,{privacy_mode:false,serve_data:false});
   assert.equal(settings.privacy_mode,false);assert.equal(settings.serve_data,false);assert.equal(settings.share_cache,false,'privacy toggle preserves public-cache opt-out');assert.equal(settings.cache_blocks,false,'Setup and Settings preserve the legacy cache value rather than silently enabling it');
   await panel.getByRole('button',{name:'Privacy & storage',exact:true}).click();
   assert.equal(await panel.locator('[data-bitcoin-serving-status]').innerText(),'Bitcoin serving is off','Settings reports the saved off state without a fictitious listening port');
+  settings.storage_cap_mb=512;
+  settings.network_disabled=false;
+  panel=await mountSettings();
+  await panel.locator('#network-disabled').focus();
+  await page.keyboard.press('Space');
+  await panel.getByRole('button',{name:'Privacy & storage',exact:true}).tap();
+  await panel.locator('#cache-cap').fill('0');
+  await panel.locator('#settings-form button[type="submit"]').click();
+  await panel.locator('#settings-form').waitFor();
+  assert.deepEqual(mutations.filter(x=>x.path==='/api/v1/settings').at(-1).body,{
+   network_disabled:true,network_disabled_by_core:false,storage_cap_mb:0
+  });
   settings.bitcoin_serving_locked=true;
   panel=await mountSettings();
   await panel.getByRole('button',{name:'Privacy & storage',exact:true}).click();

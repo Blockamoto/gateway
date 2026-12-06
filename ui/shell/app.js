@@ -112,7 +112,34 @@
 let managedPeers=settings.network_disabled_by_core===true;
  $('network-disabled').onchange=()=>{managedPeers=false};
  $('core-disabled').onchange=()=>{if(managedPeers)$('network-disabled').checked=!$('core-disabled').checked};
- $('rpc-mode').value=settings.rpc_auth_mode||'auto';$('settings-form').onsubmit=async e=>{e.preventDefault();const s={...settings,core_disabled:$('core-disabled').checked,core_mount_disabled:$('mount-disabled').checked,network_disabled:$('network-disabled').checked,network_disabled_by_core:managedPeers&&$('network-disabled').checked,bitcoin_peers:$('bitcoin-peers').value.split(',').map(x=>x.trim()).filter(Boolean),bitcoin_data_dir:$('core-dir').value,bitcoin_blocks_dir:$('blocks-dir').value,rpc_port:Number($('rpc-port').value),rpc_auth_mode:$('rpc-mode').value,rpc_user:$('rpc-user').value,rpc_password:$('rpc-password').value,maintain_header_mirror:$('mirror').checked,archive_dir:$('archive-dir').value,storage_cap_mb:Number($('cache-cap').value),manual_peer:$('manual-peer').value,privacy_mode:$('private-mode').checked,share_cache:$('share-cache').checked,serve_data:$('serve-data').checked,onboarded:true};delete s.satline_enabled;try{await api('/api/v1/settings',s);toast('Settings saved.');showSettings()}catch(e){notice(e.message,true)}};
+ $('rpc-mode').value=settings.rpc_auth_mode||'auto';
+ const form=$('settings-form');
+ const values=()=>({
+  core_disabled:$('core-disabled').checked,core_mount_disabled:$('mount-disabled').checked,
+  network_disabled:$('network-disabled').checked,network_disabled_by_core:managedPeers&&$('network-disabled').checked,
+  bitcoin_peers:$('bitcoin-peers').value.split(',').map(x=>x.trim()).filter(Boolean),
+  bitcoin_data_dir:$('core-dir').value,bitcoin_blocks_dir:$('blocks-dir').value,
+  rpc_port:Number($('rpc-port').value),rpc_auth_mode:$('rpc-mode').value,
+  rpc_user:$('rpc-user').value,rpc_password:$('rpc-password').value,
+  maintain_header_mirror:$('mirror').checked,archive_dir:$('archive-dir').value,
+  storage_cap_mb:Number($('cache-cap').value),manual_peer:$('manual-peer').value,
+  privacy_mode:$('private-mode').checked,share_cache:$('share-cache').checked,serve_data:$('serve-data').checked
+ });
+ // Compare with the rendered controls. Other panels can change profile settings
+ // while this one is open, including the user's decision to stay offline.
+ const initial=values();
+ form.onsubmit=async e=>{
+  e.preventDefault();
+  const current=values();
+  const changes=Object.fromEntries(Object.entries(current).filter(([key,value])=>JSON.stringify(value)!==JSON.stringify(initial[key])));
+  if('network_disabled' in changes)changes.network_disabled_by_core=current.network_disabled_by_core;
+  try{
+   await api('/api/v1/settings',changes);
+   if(!form.isConnected)return;
+   toast('Settings saved.');
+   showSettings();
+  }catch(error){if(form.isConnected)notice(error.message,true)}
+ };
  root.querySelectorAll('[data-system]').forEach(x=>x.onclick=()=>actionError(api('/api/v1/system/'+x.dataset.system,{enabled:x.dataset.enabled==='true'}).then(()=>showSettings())));
 
  }catch(e){notice(e.message,true)}}

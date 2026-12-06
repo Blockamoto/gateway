@@ -173,17 +173,23 @@ window.GatewayIndexBrowser=(()=>{
     }
     function snapshotPage(cursor='',previous=[]){
       const node={kind:'snapshot',params:{snapshot:view.value,cursor},previous};
+      block.snapshot?.controller?.abort();
       block.snapshot=node;load(node);
     }
     function renderSnapshot(node){
-      if(node.error){row(button('Retry',()=>load(node)),node.error);return}
+      function pageButton(label,key,action){
+        const control=button(label,action);
+        control.dataset.snapshotPage=key;
+        return control;
+      }
+      if(node.error){row(pageButton('Retry','retry',()=>load(node)),node.error);return}
       if(!node.data){messageRow('Reading saved outputs…',0);return}
       const {coins,next}=node.data.page;
       status.textContent='Saved snapshot · '+(selected()?.name||selected()?.title||selectedID)+' · after block '+node.data.height;
       const mode=node.data.snapshot.mode;
       const controls=el('div',undefined,'index-browser-controls');
-      if(node.previous.length)controls.append(button('Previous page',()=>snapshotPage(node.previous.at(-1),node.previous.slice(0,-1))));
-      if(next)controls.append(button('Next page',()=>snapshotPage(next,[...node.previous,node.params.cursor])));
+      if(node.previous.length)controls.append(pageButton('Previous page','previous',()=>snapshotPage(node.previous.at(-1),node.previous.slice(0,-1))));
+      if(next)controls.append(pageButton('Next page','next',()=>snapshotPage(next,[...node.previous,node.params.cursor])));
       const name=view.selectedOptions[0].textContent;
       row(name,'After block '+node.data.height,'Page '+(node.previous.length+1));
       if(!coins.length)messageRow(next||node.previous.length?'No unspent outputs on this page.':'No unspent outputs at this height.',0);
@@ -221,6 +227,7 @@ window.GatewayIndexBrowser=(()=>{
       if(!block)return;
       if(view.value)snapshotPage();
       else{
+        block.snapshot?.controller?.abort();
         block.snapshot=null;
         status.textContent=stateText[block.data.state]+' · '+(selected()?.name||selected()?.title||selectedID)+' · block '+block.params.height;
         render();
@@ -239,10 +246,15 @@ window.GatewayIndexBrowser=(()=>{
       const current=serial,entry=selected(),controller=new AbortController();controllers.add(controller);
       const at=block.params.height,params=new URLSearchParams({height:at,index:entry.id,revision:entry.revision,...node.params,offset,limit:40});
       const retry=!!node.error;
+      const snapshot=node.kind==='snapshot';
+      const pageFocus=snapshot&&body.contains(doc.activeElement)&&doc.activeElement.dataset.snapshotPage;
+      if(pageFocus)view.focus({preventScroll:true});
+      if(snapshot)node.controller=controller;
+      const currentRead=()=>current===serial&&(!snapshot||block.snapshot===node);
       node.busy=true;node.error='';render();
       try{
         const data=await api('browser?'+params,undefined,{signal:controller.signal});
-        if(current!==serial)return;
+        if(!currentRead())return;
         if(data.index!==entry.id||data.revision!==entry.revision||data.height!==at||!Object.hasOwn(stateText,data.state))throw Error('The response belongs to a different index, block or revision.');
         if(node!==block&&block.data?.block_hash!==data.block_hash)throw Error('The selected block changed. Choose Show block to reload.');
         if(block.data&&data.unit!==block.data.unit)throw Error('The saved result changed. Choose Show block to reload.');
@@ -261,8 +273,18 @@ window.GatewayIndexBrowser=(()=>{
         if(node===block||(retry&&!block.snapshot&&![...items.values()].some(item=>item.error))){
           status.textContent=stateText[block.data.state]+' · '+(entry.name||entry.title||entry.id)+' · block '+at;
         }
-      }catch(error){if(current===serial&&error.name!=='AbortError'&&(node.kind!=='snapshot'||block.snapshot===node)){node.error=error.message;node.failedOffset=offset;status.textContent='Could not read saved index fields.';}}
-      finally{controllers.delete(controller);node.busy=false;if(current===serial)render();}
+      }catch(error){if(currentRead()&&error.name!=='AbortError'){node.error=error.message;node.failedOffset=offset;status.textContent='Could not read saved index fields.';}}
+      finally{
+        controllers.delete(controller);node.busy=false;
+        if(snapshot)delete node.controller;
+        if(currentRead()){
+          render();
+          if(pageFocus&&doc.activeElement===view){
+            const target=body.querySelector('[data-snapshot-page="'+pageFocus+'"]')||body.querySelector('[data-snapshot-page]');
+            target?.focus();
+          }
+        }
+      }
     }
     async function repairResult(node){
       if(node!==block||node.repairing||!active)return;

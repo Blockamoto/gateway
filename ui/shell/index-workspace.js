@@ -19,6 +19,7 @@ window.GatewayIndexWorkspace = (() => {
     divider.title = 'Drag to resize. Arrow keys adjust height; Home and End choose the limits. Double-click fits the visible tracks.';
     root.insertBefore(divider, editor);
     const tracks = editor.querySelector('.timeline-track-viewport'), addRow = tracks?.querySelector('.timeline-add-track-row');
+    const trackArea = tracks?.closest('.timeline-track-area'), footer = editor.querySelector('.timeline-footer');
     let ratio = null, drag = null, paneDrag = null, maximized = null, paneRatios = {block:.38, inscription:.38, transaction:.56};
     const savedPaneKinds=new Set();
     try { const saved = Number(win.localStorage.getItem('gateway.timeline.panel-ratio')); if (saved > 0 && saved < 1) ratio = saved; } catch {}
@@ -36,7 +37,14 @@ window.GatewayIndexWorkspace = (() => {
       // The last row gives the content edge even when the viewport has spare space.
       const box = tracks.getBoundingClientRect();
       const rows = addRow.getBoundingClientRect().bottom - box.top + tracks.scrollTop;
-      return editor.getBoundingClientRect().height - box.height + rows;
+      // Wrapped controls may overflow the previous editor height and the
+      // inner grid can retain a minimum viewport even when its area is zero.
+      // Measure the fixed rows through the footer and replace the whole area.
+      const bounds = editor.getBoundingClientRect();
+      if (!trackArea || !footer) return bounds.height - box.height + rows;
+      const bottomBorder = bounds.height - editor.clientHeight - editor.clientTop;
+      return footer.getBoundingClientRect().bottom - bounds.top + bottomBorder
+        - trackArea.getBoundingClientRect().height + rows;
     }
     function bounds() {
       const available = Math.max(0, root.clientHeight - divider.offsetHeight);

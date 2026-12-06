@@ -86,11 +86,19 @@ async function main() {
         const r=node.getBoundingClientRect(), x=r.left+r.width/2, y=r.top+r.height/2;
         return {x,y,left:r.left,right:r.right,hit:document.elementFromPoint(x,y)?.dataset.edge};
       }));
+      // Switching a fitted desktop workspace to touch width wraps the
+      // toolbar. The last row must remain reachable without a manual resize.
+      const tracks=page.locator('#timeline-track-viewport');
+      const geometry=await tracks.evaluate(n=>({available:n.clientHeight,required:n.querySelector('.timeline-add-track-row').offsetHeight}));
+      assert(geometry.available>=geometry.required-1,JSON.stringify({width,geometry}));
       if(output)await page.locator('.timeline-editor').screenshot({path:path.join(output,'range-'+width+'-'+from+'.png')});
       assert(targets.every(t=>t.right-t.left>=24),'Keep both handles at least 24 px wide');
       assert.deepEqual(targets.map(t=>t.hit),['in','out'],JSON.stringify(targets));
       assert(targets[0].right<=targets[1].left+.01,'Hit targets are disjoint');
       if (width===320) {
+        await page.locator('#timeline-add-index').tap({timeout:2000});
+        await page.getByRole('dialog',{name:'Add to timeline'}).waitFor();
+        await page.keyboard.press('Escape');
         await handles.first().tap();
         await handles.last().tap();
       } else {

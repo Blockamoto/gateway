@@ -3,6 +3,7 @@
 // No profile/provider/index store is contacted. Review is opened and cancelled;
 // the fixture records every attempted execution action.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),http=require('node:http'),vm=require('node:vm');
+const {rgb,contrast}=require('./browser-contrast');
 const root=path.resolve(__dirname,'..'),arg=process.argv.indexOf('--out'),out=arg>=0?path.resolve(process.argv[arg+1]):null;
 if(out)fs.mkdirSync(out,{recursive:true});
 const pw=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright'));
@@ -39,6 +40,43 @@ const receipt={passed:false,fixture:true,starts:0,checks:[],requests:[],errors:[
   const initial=await page.evaluate(()=>({marks:timeline.getGlobalMarks(),draft:timeline.getRunDraft()}));await scrubber.focus();await page.keyboard.press('i');await page.keyboard.press('o');assert.deepEqual(await page.evaluate(()=>({marks:timeline.getGlobalMarks(),draft:timeline.getRunDraft()})),initial,'Compact keyboard cannot edit hidden indexing marks');
   await page.evaluate(()=>timeline.focus(42,true));assert.equal(await page.locator('#timeline-breadcrumbs [aria-current=page]').innerText(),'Chain');assert.match(await page.locator('#timeline-breadcrumbs [data-selected=true]').innerText(),/^Block 42$/);
   const selectedCrumb=page.locator('#timeline-breadcrumbs [data-selected=true]');assert.match(await selectedCrumb.getAttribute('aria-label'),/^Selected Block 42/);assert.equal(await selectedCrumb.evaluate(n=>getComputedStyle(n).borderTopStyle),'dashed');assert.equal(await selectedCrumb.getAttribute('aria-current'),null,'Selection is separate from the current hierarchy level.');
+  const themeStyle=await page.addStyleTag({url:'/shell/theme.css'});
+  const chain=page.locator('#timeline-breadcrumbs [aria-current=page]');
+  for(const width of [1440,320]){
+   await page.setViewportSize({width,height:width===320?640:1000});
+   for(const theme of ['light','dark','observatory']){
+    await page.evaluate(value=>document.documentElement.dataset.theme=value,theme);
+    await chain.focus();await page.keyboard.press('Tab');
+    const check=await selectedCrumb.evaluate(node=>{
+     const initial=document.activeElement===node;
+     const observer=new MutationObserver(()=>{});
+     observer.observe(node.parentElement,{childList:true,subtree:true,attributes:true});
+     for(let i=0;i<4;i++)timeline.render(fixtureState);
+     const changes=observer.takeRecords().length;
+     observer.disconnect();
+     const style=getComputedStyle(node);
+     let background;
+     for(let parent=node;parent;parent=parent.parentElement){
+      const color=getComputedStyle(parent).backgroundColor;
+      if(color.startsWith('rgb(')){background=color;break}
+     }
+     return {initial,changes,focused:document.activeElement===node,visible:node.matches(':focus-visible'),
+      inset:parseFloat(style.outlineOffset),width:parseFloat(style.outlineWidth),ring:style.outlineColor,background};
+    });
+    const ratio=contrast(rgb(check.ring),rgb(check.background));
+    console.log('Breadcrumb',width,theme,JSON.stringify(check),ratio.toFixed(2));
+    assert(ratio>=3,'Focus ring contrast');
+    assert(check.initial&&check.focused&&check.visible,'Tab focus must survive status refresh');
+    assert.equal(check.changes,0);
+    assert(check.width>=2&&check.inset<=-check.width,'Keep the focus ring inside the scroll area');
+   }
+  }
+  await page.keyboard.press('Enter');
+  assert.deepEqual(await page.evaluate(()=>timeline.getView()),{from:42,to:42,fit:false});
+  await chain.click();
+  await page.setViewportSize({width:1440,height:1000});
+  await themeStyle.evaluate(n=>{n.remove();document.documentElement.dataset.theme='light'});
+  receipt.checks.push('Breadcrumb focus and Enter survive repeated status refreshes across widths and themes.');
   await compact.locator('#timeline-run-start').click();await page.getByRole('dialog',{name:'Choose where indexing starts'}).waitFor();assert((await page.evaluate(()=>fixtureCalls.slice(-3))).some(c=>c.action==='run/plan'));await page.getByRole('dialog',{name:'Choose where indexing starts'}).getByRole('button',{name:'Cancel start',exact:true}).click();
   assert.equal(await page.evaluate(()=>fixtureCalls.filter(c=>c.action==='run/start').length),0);receipt.checks.push('Compact Play reuses planner/review and Cancel starts no run.');
   const play=compact.locator('#timeline-run-start'),review=page.locator('#timeline-start-review');
@@ -88,6 +126,9 @@ const receipt={passed:false,fixture:true,starts:0,checks:[],requests:[],errors:[
   await compact.getByRole('button',{name:'Explore focused item',exact:true}).click();await compact.getByRole('button',{name:'Explore focused item',exact:true}).click();await page.waitForFunction(()=>timeline.getHierarchy().length===1);assert.deepEqual(await page.evaluate(()=>timeline.getView()),{from:0,to:19,fit:false});
   await scrubber.focus();await page.keyboard.press('Home');await page.keyboard.press('Enter');await page.keyboard.press('Enter');await page.waitForFunction(()=>timeline.getHierarchy().length===2);
   await scrubber.focus();await page.keyboard.press('Home');await page.keyboard.press('Enter');await page.keyboard.press('Enter');await page.waitForFunction(()=>timeline.getHierarchy().length===3);assert.deepEqual(await page.evaluate(()=>timeline.getView()),{from:0,to:4999999999,fit:false});
+  const blockCrumb=page.locator('#timeline-breadcrumbs').getByRole('button',{name:'Return to Block 42'});
+  await blockCrumb.focus();
+  assert(await blockCrumb.evaluate(n=>{timeline.render(fixtureState);return n===document.activeElement}));
   for(const expected of [{kind:'output',last:4999999999},{kind:'transaction',last:2},{kind:'block',last:19}]){
    await scrubber.focus();await page.keyboard.press('Home');await page.keyboard.press('Enter');assert.equal((await page.evaluate(()=>timeline.getView())).to,0);await thumb.dblclick();assert.deepEqual(await page.evaluate(()=>timeline.getView()),{from:0,to:expected.last,fit:false});assert.equal(await page.locator('#index-timeline').getAttribute('data-hierarchy'),expected.kind);
     await thumb.focus();await page.keyboard.press('Enter');assert.equal(await page.evaluate(()=>timeline.getView().to),expected.last);await compact.getByRole('button',{name:'Return to parent',exact:true}).click();await thumb.dblclick();

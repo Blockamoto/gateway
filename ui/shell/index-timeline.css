@@ -255,6 +255,7 @@ body.indexes-workspace.embedded .timeline-status-strip{display:none}
 .timeline-hierarchy-bar{display:flex;flex:none;align-items:center;gap:12px;min-height:28px;padding:3px 10px;border-bottom:1px solid var(--line);font-size:10px;min-width:0}
 .timeline-breadcrumbs{display:flex;align-items:center;gap:3px;min-width:0;overflow:auto;white-space:nowrap}
 .timeline-breadcrumbs button{min-height:22px;padding:2px 6px;font-size:10px;border:0;background:transparent;color:var(--muted);white-space:nowrap}
+.index-timeline .timeline-breadcrumbs button:focus-visible{outline-offset:-3px}
 .timeline-breadcrumbs button[aria-current=page]{color:var(--text);background:var(--panel2)}
 .timeline-breadcrumbs button[data-selected=true]{color:var(--accent);border:1px dashed currentColor;background:transparent}
 .timeline-hierarchy-note{margin-left:auto;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

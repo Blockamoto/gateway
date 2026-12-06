@@ -427,7 +427,43 @@ window.GatewayIndexTimeline = (() => {
     }
     function focusPosition(index,immediate=true){if(!height(index)||index>navExtent())return;if(focusedResource?.fromTable)focusedResource=null;if(hierarchyBusy)cancelHierarchy();const visible=navView();if(index<visible.from||index>visible.to){const span=visible.to-visible.from+1,from=Math.max(0,index-Math.floor(span/2));setNavView({from,to:from+span-1});}if(!frame()){focusBlock(index,immediate);return;}const p=frame();p.focused=index;playhead=p.height;root.dataset.playhead=String(playhead);const entity=childEntity(index);transport?.acceptGlobalResource({...entity,block_hash:p.block_hash||resourceAnchors.get(p.height)});doc.defaultView.clearTimeout(entityTimer);entityTimer=null;if(immediate)onEntity?.(entity,{immediate:true});else entityTimer=doc.defaultView.setTimeout(()=>{entityTimer=null;onEntity?.(entity,{immediate:false});},1000);draw();}
     function positionKey(event){if(event.defaultPrevented||event.ctrlKey||event.metaKey||event.altKey)return;if(event.currentTarget===compactScrubber&&!event.shiftKey&&['ArrowLeft','ArrowRight','Home','End'].includes(event.key))skipContext=null;if(['+','='].includes(event.key)){event.preventDefault();zoom(.25);return;}if(event.key==='-'){event.preventDefault();zoom(2);return;}if(event.key==='Enter'||event.key==='ArrowDown'){event.preventDefault();zoomIntoFocus();return;}if(['Escape','ArrowUp'].includes(event.key)){event.preventDefault();ascend();return;}if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();const v=navView(),focused=frame()?(frame().focused??v.from):(playhead??v.from);if(event.shiftKey&&['ArrowLeft','ArrowRight'].includes(event.key)){skipNotch(event.key==='ArrowLeft'?-1:1);return;}focusPosition(event.key==='Home'?0:event.key==='End'?navExtent():clamp(focused+(event.key==='ArrowLeft'?-1:1),0,navExtent()),true);}
-    function paintHierarchy(){const p=frame();breadcrumbs.replaceChildren();const chain=button('Chain',null,'Return to the Bitcoin chain',()=>returnParent(-1,true));chain.setAttribute('aria-current',p?'false':'page');breadcrumbs.append(chain);for(const [i,parent] of hierarchy.entries()){const label=parent.kind==='block'?'Block '+format(parent.height):parent.kind==='transaction'?'TX '+format(parent.txIndex):'Output '+format(parent.outputIndex),crumb=button(label,null,'Return to '+label,()=>returnParent(i,true));crumb.setAttribute('aria-current',i===hierarchy.length-1?'page':'false');breadcrumbs.append(crumb);}const position=p?p.focused:playhead;if(height(position)){const label=positionLabel(position),selectedCrumb=button(label,null,'Selected '+label+'. Explore selected item',()=>zoomIntoFocus());selectedCrumb.dataset.selected='true';breadcrumbs.append(selectedCrumb);}root.dataset.hierarchy=p?.kind||'chain';root.dataset.hierarchyDepth=String(hierarchy.length);hierarchyNote.textContent=hierarchyBusy?'Loading selected parent…':hierarchyError||(p?(p.kind==='output'?'Output-local sat offsets':height(p.count)?format(p.count)+' '+(p.kind==='block'?'ordered transactions':'ordered outputs'):'Child count unavailable'):'Zoom into a block to explore its contents');}
+    // Keep controls attached through polling and playhead changes. Parent
+    // actions refer to the current hierarchy by depth, never a stale frame.
+    const chainCrumb=button('Chain',null,'Return to the Bitcoin chain',()=>returnParent(-1,true));
+    const selectedCrumb=button('',null,null,()=>zoomIntoFocus()),parentCrumbs=[];
+    selectedCrumb.dataset.selected='true';
+    breadcrumbs.append(chainCrumb);
+    function markCurrent(node,current){
+      const value=current?'page':'false';
+      if(node.getAttribute('aria-current')!==value)node.setAttribute('aria-current',value);
+    }
+    function labelCrumb(node,label,title){
+      if(node.textContent===label)return;
+      node.textContent=label;node.title=title;node.setAttribute('aria-label',title);
+    }
+    function paintHierarchy(){
+      const p=frame(),position=p?p.focused:playhead;
+      markCurrent(chainCrumb,!p);
+      while(parentCrumbs.length>hierarchy.length)parentCrumbs.pop().remove();
+      for(const [i,parent] of hierarchy.entries()){
+        if(!parentCrumbs[i]){
+          const node=button('',null,null,()=>returnParent(i,true));
+          breadcrumbs.insertBefore(node,selectedCrumb.parentNode?selectedCrumb:null);
+          parentCrumbs.push(node);
+        }
+        const label=parent.kind==='block'?'Block '+format(parent.height):parent.kind==='transaction'?'TX '+format(parent.txIndex):'Output '+format(parent.outputIndex);
+        labelCrumb(parentCrumbs[i],label,'Return to '+label);
+        markCurrent(parentCrumbs[i],i===hierarchy.length-1);
+      }
+      if(height(position)){
+        const label=positionLabel(position);
+        labelCrumb(selectedCrumb,label,'Selected '+label+'. Explore selected item');
+        if(!selectedCrumb.parentNode)breadcrumbs.append(selectedCrumb);
+      }else selectedCrumb.remove();
+      root.dataset.hierarchy=p?.kind||'chain';root.dataset.hierarchyDepth=String(hierarchy.length);
+      const note=hierarchyBusy?'Loading selected parent…':hierarchyError||(p?(p.kind==='output'?'Output-local sat offsets':height(p.count)?format(p.count)+' '+(p.kind==='block'?'ordered transactions':'ordered outputs'):'Child count unavailable'):'Zoom into a block to explore its contents');
+      if(hierarchyNote.textContent!==note)hierarchyNote.textContent=note;
+    }
     async function descend(){
       if(hierarchyBusy||frame()?.kind==='output')return;const v=navView();if(v.from!==v.to)return;const parent=childEntity(v.from);if(!['block','transaction','output'].includes(parent.kind))return;
       cancelHierarchy();const ticket=hierarchySerial;hierarchyBusy=true;hierarchyError='';paintHierarchy();const controller=doc.defaultView.AbortController?new doc.defaultView.AbortController():null;hierarchyRequest=controller;

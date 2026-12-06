@@ -49,7 +49,7 @@ window.GatewayWorkspaceResources=(()=>{
     const bin=button('',review,'index-delete-button');bin.title='Review deletion of '+name;bin.setAttribute('aria-label',bin.title);bin.innerHTML='<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg>';
     const result=el('section',undefined,'index-delete-receipt');result.setAttribute('role','status');result.hidden=true;
     const panel=el('section',undefined,'panel index-delete-review');panel.hidden=true;panel.setAttribute('aria-label','Review index deletion');root.replaceChildren(bin,result,panel);
-    function showReceipt(value){if(!value)return;result.hidden=false;result.replaceChildren(el('strong',value.failed?'Deletion did not complete':value.cleanup_pending?'Index data detached; cleanup pending':'Index deletion complete'),el('p',value.note||'The selected owned scope was removed. Independent sources are preserved.','small'));for(const item of value.items||[]){result.append(el('p',(item.name||item.index)+': '+(item.note||item.status||item.operation||'Processed'),'small'));if(item.range)result.append(el('p','Applied inclusive blocks '+item.range.from+'–'+item.range.to,'small'));rawInventory(item.raw,result);list(result,'Kept',item.retained);}}
+    function showReceipt(value){if(!value)return;result.hidden=false;result.replaceChildren(el('strong',value.failed?'Deletion not confirmed':value.cleanup_pending?'Index data detached; cleanup pending':'Index deletion complete'),el('p',value.note||'The selected owned scope was removed. Independent sources are preserved.','small'));for(const item of value.items||[]){result.append(el('p',(item.name||item.index)+': '+(item.note||item.status||item.operation||'Processed'),'small'));if(item.range)result.append(el('p','Applied inclusive blocks '+item.range.from+'–'+item.range.to,'small'));rawInventory(item.raw,result);list(result,'Kept',item.retained);}}
     const list=(holder,title,values,links=false)=>{if(!values?.length)return;holder.append(el('h4',title));const ul=el('ul');for(const value of values){const li=el('li',typeof value==='string'?value:[value.name||value.index,value.reason||value.note].filter(Boolean).join(' · '));if(links&&value.index){li.append(button('Open '+(value.name||value.index),()=>onInspect?.(value.index),'text-button'));if(!selected.includes(value.index))li.append(button('Include '+(value.name||value.index),()=>{selected.push(value.index);review();},'text-button'));}ul.append(li);}holder.append(ul);};
     function rawInventory(value,holder){
       if(!value)return;
@@ -75,8 +75,42 @@ window.GatewayWorkspaceResources=(()=>{
     async function review(){if(busy)return;busy=true;bin.disabled=true;panel.hidden=false;panel.replaceChildren(el('p','Checking the exact saved-data scope…','small'));const ticket=++serial;try{const range=getRange?.(),query=new URLSearchParams();for(const id of selected)query.append('index',id);if(range?.from!==undefined)query.set('from',String(range.from));if(range?.to!==undefined)query.set('to',String(range.to));const value=await api('/api/v1/index/delete?'+query);if(dead||ticket!==serial)return;
       panel.replaceChildren(el('h3','Delete '+(selected.length>1?selected.length+' selected indexes':value.name||name)+' index data?'),el('p',value.note||'Only the reviewed scope is removed. Custom track removal and retained independent sources are listed below.','small'));
       const items=value.items?.length?value.items:[value];if(items.length>1){for(const item of items){const section=el('section');section.append(el('h4',item.name||item.index));scopeItem(item,section);panel.append(section);}list(panel,'Cannot delete yet',value.blockers);}else scopeItem(items[0],panel);
-      const actions=el('div',undefined,'actions');actions.append(button('Keep index',()=>{serial++;panel.hidden=true;bin.focus();}));
-      if(value.ready&&value.review_id&&items.some(item=>item.operation==='remove_track'||item.noop===false||item.noop===undefined&&item.exists!==false)){const confirm=button('Delete selected scope',async()=>{if(busy)return;busy=true;deleting=true;confirm.disabled=true;try{const removed=await api('/api/v1/index/delete',{indices:selected,...(range?{range}:{}),review_id:value.review_id});if(dead||ticket!==serial)return;showReceipt(removed);onReceipt?.(removed);panel.hidden=true;await onDeleted?.(selected,removed);}catch(error){if(!dead&&ticket===serial){const failed={failed:true,indices:[...selected],...(range?{range}:{}),note:error.message+' Review the exact scope again before retrying.'};showReceipt(failed);onReceipt?.(failed);panel.append(el('p',failed.note,'small bitmap-validation-issue'));confirm.disabled=true;}}finally{busy=false;deleting=false;}});confirm.className='danger';actions.append(confirm);}panel.append(actions);
+      const actions=el('div',undefined,'actions');
+      const keep=button('Keep index',()=>{if(busy)return;serial++;panel.hidden=true;bin.focus();});
+      actions.append(keep);
+      if(value.ready&&value.review_id&&items.some(item=>item.operation==='remove_track'||item.noop===false||item.noop===undefined&&item.exists!==false)){
+        const confirm=button('Delete selected scope',async()=>{
+          if(busy||dead||ticket!==serial)return;
+          busy=deleting=bin.disabled=keep.disabled=confirm.disabled=true;
+          const pending=el('p','Deletion submitted. Waiting for confirmation…','small');
+          pending.setAttribute('role','status');panel.append(pending);
+          try{
+            let removed;
+            try{
+              removed=await api('/api/v1/index/delete',{indices:selected,...(range?{range}:{}),review_id:value.review_id});
+            }catch(error){
+              if(dead||ticket!==serial)return;
+              const failed={failed:true,indices:[...selected],...(range?{range}:{}),note:error.message+' Check saved coverage and review the exact scope again before retrying.'};
+              keep.textContent='Close review';
+              showReceipt(failed);onReceipt?.(failed);
+              panel.append(el('p',failed.note,'small bitmap-validation-issue'));
+              return;
+            }
+            if(dead||ticket!==serial)return;
+            showReceipt(removed);onReceipt?.(removed);panel.hidden=true;
+            // Refreshing the panels cannot change an acknowledged operation.
+            try{await onDeleted?.(selected,removed);}
+            catch{
+              if(!dead&&ticket===serial)result.append(el('p','Status refresh failed. Reopen the overview to check current coverage.','small bitmap-validation-issue'));
+            }
+          }finally{
+            busy=deleting=false;
+            if(!dead){pending.remove();bin.disabled=keep.disabled=false;}
+          }
+        });
+        confirm.className='danger';actions.append(confirm);
+      }
+      panel.append(actions);
     }catch(error){if(!dead&&ticket===serial)panel.replaceChildren(el('p',error.message,'small bitmap-validation-issue'));}finally{if(!dead){busy=false;bin.disabled=false;}}}
     const rangeChanged=()=>{if(panel.hidden)return;if(deleting){if(!panel.querySelector('.delete-range-pending'))panel.append(el('p','Deletion was already submitted for its reviewed scope. New marks apply only to later actions.','small delete-range-pending'));return;}serial++;panel.replaceChildren(el('p','The global In/Out scope changed. Review the new exact deletion scope before confirming.','small'));};root.ownerDocument.addEventListener('gateway:timeline-range-changed',rangeChanged);
     if(autoOpen)Promise.resolve().then(review);

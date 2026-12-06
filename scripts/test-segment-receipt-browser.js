@@ -27,13 +27,15 @@ async function main(){
    window.fetch=async(url,opts)=>{
     calls.push([url,opts.method||'GET']);
     if(!url.startsWith('/api/v1/index/delete'))throw Error('Unexpected fixture route');
+    if(opts.method==='POST'&&window.lostReply)throw Error('Connection interrupted');
+    if(opts.method==='POST')await new Promise(resolve=>{window.finishDelete=resolve});
     return Response.json(opts.method==='POST'?{deleted:true,cleanup_pending:true,items:[item]}:{ready:true,review_id:'fixture',items:[item]});
    };
    const explorer={addPane(){},addToolPane(){},registerView(){},state:()=>({active:'inspector'})};
    const timeline={getGlobalMarks:()=>({in:{height:10},out:{height:11}})};
    window.openReview=()=>{
     window.resources?.teardown();
-    window.resources=GatewayWorkspaceResources.mount({document,explorer,timeline,status:()=>({definitions:[{id:'blocks'}]}),inspect(){}});
+    window.resources=GatewayWorkspaceResources.mount({document,explorer,timeline,refresh:async()=>{window.refreshed=true;throw Error('Refresh offline')},status:()=>({definitions:[{id:'blocks'}]}),inspect(){}});
     resources.showIndexDelete('blocks','Raw Blocks');
    };
    openReview();
@@ -63,11 +65,39 @@ async function main(){
   const confirm=review.getByRole('button',{name:'Delete selected scope'});
   await confirm.waitFor();await verify(review);
   await confirm.focus();await page.keyboard.press('Enter');
+  await page.waitForFunction(()=>!!window.finishDelete);
+  const keep=review.getByRole('button',{name:'Keep index'});
+  const pending=await keep.evaluate(button=>{
+   const disabled=button.disabled;
+   button.click();
+   return {disabled,reviewOpen:!button.closest('section').hidden};
+  });
+  assert.deepEqual(pending,{disabled:true,reviewOpen:true});
+  assert(await confirm.isDisabled());
+  assert(await page.getByRole('button',{name:'Review deletion of Raw Blocks'}).isDisabled());
+  await page.evaluate(()=>document.dispatchEvent(new Event('gateway:timeline-range-changed')));
+  await review.getByText(/already submitted/).waitFor();
+  await page.evaluate(()=>window.finishDelete());
+  await page.waitForFunction(()=>window.refreshed);
+  assert.doesNotMatch(await receipt.innerText(),/did not complete|retrying/);
+  await receipt.getByText(/Status refresh failed/).waitFor();
   await receipt.getByText(/cleanup pending/).waitFor();await verify(receipt);
   await page.setViewportSize({width:1280,height:780});
   await page.evaluate(()=>openReview());
   await verify(receipt);
   assert.deepEqual(await page.evaluate(()=>calls.map(c=>c[1])),['GET','POST']);
+  const reviewButton=page.getByRole('button',{name:'Review deletion of Raw Blocks'});
+  await page.evaluate(()=>{window.lostReply=true});
+  await reviewButton.click();await confirm.click();
+  await receipt.getByText('Deletion not confirmed').waitFor();
+  assert.match(await receipt.innerText(),/Check saved coverage/);
+  assert(await confirm.isDisabled());
+  assert(await reviewButton.isEnabled());
+  await review.getByRole('button',{name:'Close review'}).click();
+  await reviewButton.click();await keep.click();
+  assert(await review.isHidden());
+  assert(await reviewButton.evaluate(b=>document.activeElement===b));
+  assert.deepEqual(await page.evaluate(()=>calls.map(c=>c[1])),['GET','POST','GET','POST','GET']);
   assert.deepEqual(requests,['http://127.0.0.1/']);
   assert.deepEqual(errors,[]);
   console.log('PASS segment storage review, pending cleanup and restored receipt');

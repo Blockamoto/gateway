@@ -125,18 +125,41 @@ let managedPeers=settings.network_disabled_by_core===true;
  });
  // Compare with the rendered controls. Other panels can change profile settings
  // while this one is open, including the user's decision to stay offline.
- const initial=values();
+ const initial=values(),saveButton=form.querySelector('button[type="submit"]');
+ const saveError=document.createElement('p');
+ saveError.className='update-error';
+ saveError.setAttribute('role','alert');
+ saveError.hidden=true;
+ saveButton.parentElement.before(saveError);
  form.onsubmit=async e=>{
   e.preventDefault();
+  if(!form.isConnected||saveButton.disabled)return;
   const current=values();
   const changes=Object.fromEntries(Object.entries(current).filter(([key,value])=>JSON.stringify(value)!==JSON.stringify(initial[key])));
   if('network_disabled' in changes)changes.network_disabled_by_core=current.network_disabled_by_core;
+  // The success path reloads this form. Keep edits stable until the
+  // response and preserve the release locks on any failed attempt.
+  const enabled=[...form.elements].filter(control=>!control.disabled);
+  const focused=document.activeElement;
+  saveError.hidden=true;
+  saveError.textContent='';
+  form.setAttribute('aria-busy','true');
+  for(const control of enabled)control.disabled=true;
+  saveButton.textContent='Saving…';
   try{
    await api('/api/v1/settings',changes);
    if(!form.isConnected)return;
    toast('Settings saved.');
    showSettings();
-  }catch(error){if(form.isConnected)notice(error.message,true)}
+  }catch(error){
+   if(!form.isConnected)return;
+   for(const control of enabled)control.disabled=false;
+   form.removeAttribute('aria-busy');
+   saveButton.textContent='Save settings';
+   saveError.hidden=false;
+   saveError.textContent=error.message;
+   if(form.contains(focused)&&document.activeElement===document.body&&document.hasFocus())focused.focus({preventScroll:true});
+  }
  };
  root.querySelectorAll('[data-system]').forEach(x=>x.onclick=()=>actionError(api('/api/v1/system/'+x.dataset.system,{enabled:x.dataset.enabled==='true'}).then(()=>showSettings())));
 

@@ -10,7 +10,7 @@ async function run(){
  const server=http.createServer((req,res)=>{res.writeHead(500);res.end('Unexpected fixture request')});await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;
  const browser=await playwright.chromium.launch({headless:true,executablePath:browserPath});
  try{
-  const page=await browser.newPage({viewport:{width:1280,height:900},hasTouch:true,reducedMotion:'reduce'}),errors=[],mutations=[];let recipeFailure=false,settingsFailure=false,routingAttempt=0,launchFailure=true;
+  const page=await browser.newPage({viewport:{width:1280,height:900},hasTouch:true,reducedMotion:'reduce'}),errors=[],mutations=[];let settingsGate,recipeFailure=false,settingsFailure=false,routingAttempt=0,launchFailure=true;
   let settings={core_disabled:true,core_mount_disabled:true,bitcoin_data_dir:'C:\\fixture-core',rpc_port:8332,network_disabled:false,cache_blocks:false,privacy_mode:true,share_cache:false,serve_data:false,onboarded:false,bitcoin_peers:[]};
   let progress={schema:2,stage:0,flow_stage:0,completed:false,integration_reviewed:false,browser:'edge',profile:'Default'},system={supported:true,run_on_startup:false,god_protocol:false,bitcoin_domain_rule:false};
   let indexDir='C:\\fixture-profile',filesFound=false,retention={enabled:false,revision:0,locked:false};
@@ -37,7 +37,7 @@ async function run(){
     if(body?.action==='complete'){progress.completed=true;settings.onboarded=true}
     return reply(snapshot());
    }
-   if(url.pathname==='/api/v1/settings'){if(body){if(settingsFailure)return reply({error:'Settings could not be saved'},500);settings={...settings,...body}}return reply({settings,core:{connected:false},core_store:{},bitcoin_p2p:{locked:!!settings.bitcoin_serving_locked,enabled:settings.serve_data,requested:settings.serve_data,listen_port:settings.serve_data?48444:0,automatic_port:settings.serve_data}})}
+   if(url.pathname==='/api/v1/settings'){if(body){if(settingsGate)await settingsGate;if(settingsFailure)return reply({error:'Settings could not be saved'},500);settings={...settings,...body}}return reply({settings,core:{connected:false},core_store:{},bitcoin_p2p:{locked:!!settings.bitcoin_serving_locked,enabled:settings.serve_data,requested:settings.serve_data,listen_port:settings.serve_data?48444:0,automatic_port:settings.serve_data}})}
    if(url.pathname==='/api/v1/system/startup')return reply({error:'Gateway On Demand launcher missing'},500);
    if(url.pathname==='/api/v1/system/status')return reply(system);
    if(url.pathname==='/api/v1/browser/status')return reply(browserState());
@@ -268,8 +268,28 @@ async function run(){
   await page.keyboard.press('Space');
   await panel.getByRole('button',{name:'Privacy & storage',exact:true}).tap();
   await panel.locator('#cache-cap').fill('0');
-  await panel.locator('#settings-form button[type="submit"]').click();
-  await panel.locator('#settings-form').waitFor();
+  const saveSettings=panel.locator('#settings-form button[type="submit"]');
+  const submissions=()=>mutations.filter(x=>x.path==='/api/v1/settings').length;
+  const initialWrites=submissions();
+  settingsFailure=true;
+  await saveSettings.tap();
+  await panel.getByText('Settings could not be saved',{exact:true}).waitFor();
+  assert.equal(await panel.locator('#cache-cap').inputValue(),'0');
+  assert.equal(await panel.locator('#serve-gateway-data').isDisabled(),true);
+  settingsFailure=false;
+  let resumeSave;
+  settingsGate=new Promise(resolve=>{resumeSave=resolve});
+  const request=page.waitForRequest(r=>r.method()==='POST'&&r.url()===origin+'/api/v1/settings');
+  try{
+   await saveSettings.focus();await page.keyboard.press('Enter');await request;
+   await panel.locator('#settings-form').evaluate(f=>f.requestSubmit());
+   assert(await panel.locator('#cache-cap').isDisabled(),'Pending edits could be lost');
+   assert(await saveSettings.isDisabled(),'A second settings submission is still possible');
+  }finally{resumeSave();settingsGate=null}
+  await panel.getByText('Settings saved.',{exact:true}).waitFor();
+  await panel.locator('#settings-form button[type="submit"]:enabled').waitFor();
+  assert.equal(await panel.getByText('Settings could not be saved',{exact:true}).count(),0);
+  assert.equal(submissions(),initialWrites+2,'Retry must send exactly one additional request');
   assert.deepEqual(mutations.filter(x=>x.path==='/api/v1/settings').at(-1).body,{
    network_disabled:true,network_disabled_by_core:false,storage_cap_mb:0
   });

@@ -337,6 +337,7 @@ body.indexes-workspace.embedded .timeline-status-strip{display:none}
 .timeline-transport #timeline-run-start{color:var(--accent)}
 .timeline-transport #timeline-run-record{color:var(--red,#c85959)}
 .timeline-transport button[data-reviewed=true]{background:var(--panel2);border-color:currentColor;box-shadow:inset 0 1px 3px #0002}
+.timeline-range-readout{font-size:12px;font-variant-numeric:tabular-nums;color:var(--text);line-height:1.4;overflow-wrap:anywhere;min-width:0}
 .timeline-transport-description,.timeline-switch-name{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;clip-path:inset(50%)!important;white-space:nowrap!important;border:0!important}
 .timeline-control-bar .timeline-navigation{flex:none;gap:0;margin:0}
 .timeline-control-bar .timeline-navigation #timeline-fit{width:29px;min-width:29px;margin:0;padding:4px}

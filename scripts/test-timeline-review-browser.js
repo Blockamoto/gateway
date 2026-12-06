@@ -79,7 +79,7 @@ async function main() {
     assert.equal(await pull.evaluate((node, original) => node === original, pullIdentity), true, 'The same control expands and collapses');
     const handles = page.locator('#timeline-ruler .timeline-global-handle');
     for (const [width,from,to] of [[1440,20,80],[320,500000,500000],[320,999980,999999]]) {
-      await page.setViewportSize({width,height:1000});
+      await page.setViewportSize({width,height:width===320?640:1000});
       await page.evaluate(([a,b])=>timeline.setGlobalRange(a,b),[from,to]);
       await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
       const targets = await handles.evaluateAll(nodes=>nodes.map(node=>{
@@ -91,6 +91,13 @@ async function main() {
       const tracks=page.locator('#timeline-track-viewport');
       const geometry=await tracks.evaluate(n=>({available:n.clientHeight,required:n.querySelector('.timeline-add-track-row').offsetHeight}));
       assert(geometry.available>=geometry.required-1,JSON.stringify({width,geometry}));
+      const rangeText=page.locator('.timeline-range-readout');
+      assert.equal(await rangeText.count(),1,'Expanded timeline needs visible range values');
+      assert.equal(await rangeText.innerText(),'In Block '+from.toLocaleString('en-US')+' · Out Block '+to.toLocaleString('en-US'));
+      assert(await rangeText.evaluate(n=>{
+        const r=n.getBoundingClientRect();
+        return r.width>0&&r.left>=0&&r.right<=innerWidth&&n.scrollWidth<=n.clientWidth+1;
+      }),'Range must fit the toolbar');
       if(output)await page.locator('.timeline-editor').screenshot({path:path.join(output,'range-'+width+'-'+from+'.png')});
       assert(targets.every(t=>t.right-t.left>=24),'Keep both handles at least 24 px wide');
       assert.deepEqual(targets.map(t=>t.hit),['in','out'],JSON.stringify(targets));
@@ -121,11 +128,13 @@ async function main() {
         await handles.first().click({button:'right'});
         assert.equal(await page.evaluate(()=>timeline.getPlayhead()),beforeClear,'Clearing a range endpoint never scrubs the ruler');
         assert.equal(await handles.count(),1);
+        assert.equal(await rangeText.innerText(),'Out Block 80');
       }
       assert.equal(await handles.last().getAttribute('aria-valuenow'),String(to));
     }
     await page.setViewportSize({width:1440,height:1000});
     await page.locator('#timeline-clear-range').click();
+    assert(await page.locator('.timeline-range-readout').isHidden());
     assert.deepEqual(errors, []);
     if (process.argv.includes('--handles-only')) {
       console.log('Timeline handles PASS at 1440 and 320 px, including equal endpoints, chain tip, mouse drag, keyboard and touch.');

@@ -41,8 +41,17 @@ func listenerTestBind(t *testing.T, a *app, preferred string) *[]string {
 	return calls
 }
 
+// Exercise the socket implementation on loopback independently of the
+// release default. The settings API and tray lock are covered separately.
+func listenerServingFixture(t *testing.T) *app {
+	t.Helper()
+	a := listenerTestProfile(t)
+	a.settings.ServeData = true
+	return a
+}
+
 func TestBitcoinListenerDefaultFreeAndMultipleProfiles(t *testing.T) {
-	first := listenerTestProfile(t)
+	first := listenerServingFixture(t)
 	firstCalls := listenerTestBind(t, first, "127.0.0.1:0")
 	if err := first.startBitcoinListener(); err != nil {
 		t.Fatal(err)
@@ -51,7 +60,7 @@ func TestBitcoinListenerDefaultFreeAndMultipleProfiles(t *testing.T) {
 	if !firstStatus.Enabled || !firstStatus.Requested || firstStatus.AutomaticPort || firstStatus.ListenPort == 0 || len(*firstCalls) != 1 || (*firstCalls)[0] != ":48333" {
 		t.Fatalf("available preferred listener was not used: %+v, calls %v", firstStatus, *firstCalls)
 	}
-	second := listenerTestProfile(t)
+	second := listenerServingFixture(t)
 	secondCalls := listenerTestBind(t, second, firstStatus.ListenAddress)
 	if err := second.saveSettings(second.settings); err != nil {
 		t.Fatal(err)
@@ -114,7 +123,7 @@ func TestBitcoinListenerExplicitAddressRemainsStrict(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer occupied.Close()
-	a := listenerTestProfile(t)
+	a := listenerServingFixture(t)
 	a.gatewayListen = occupied.Addr().String()
 	calls := listenerTestBind(t, a, "127.0.0.1:0")
 	if err := a.startBitcoinListener(); err == nil || !listenerAddressInUse(err) || !strings.Contains(err.Error(), "another application") {
@@ -138,7 +147,7 @@ func TestBitcoinListenerExplicitAddressRemainsStrict(t *testing.T) {
 func TestBitcoinListenerOtherErrorsDoNotFallback(t *testing.T) {
 	for _, cause := range []error{os.ErrPermission, errors.New("text says address already in use"), &net.DNSError{Err: "fixture resolver failure", Name: "invalid"}} {
 		t.Run(cause.Error(), func(t *testing.T) {
-			a := listenerTestProfile(t)
+			a := listenerServingFixture(t)
 			calls := 0
 			a.source.listenTCP = func(_, _ string) (net.Listener, error) { calls++; return nil, cause }
 			err := a.startBitcoinListener()
@@ -175,22 +184,33 @@ func TestBitcoinListenerSettingsSaveOnBusyDefault(t *testing.T) {
 	defer occupied.Close()
 	a := listenerTestProfile(t)
 	a.settings.ServeData = false
-	listenerTestBind(t, a, occupied.Addr().String())
+	calls := listenerTestBind(t, a, occupied.Addr().String())
 	s := a.settings
 	s.ServeData, s.StorageCapMB = true, 512
 	body, _ := json.Marshal(s)
 	w := httptest.NewRecorder()
 	a.handleSettings(w, httptest.NewRequest(http.MethodPost, "/api/v1/settings", bytes.NewReader(body)))
-	if w.Code != http.StatusOK || !a.settings.ServeData || a.settings.StorageCapMB != 512 || !a.source.bitcoinServingStatus().AutomaticPort {
-		t.Fatalf("port conflict prevented a valid settings save: %d %s", w.Code, w.Body.String())
+	if w.Code != http.StatusOK || a.settings.ServeData != bitcoinServingAvailable || a.settings.StorageCapMB != 512 {
+		t.Fatalf("settings status %d, serving %t, cap %d", w.Code, a.settings.ServeData, a.settings.StorageCapMB)
 	}
 	stored, err := os.ReadFile(a.settingsPath())
 	if err != nil {
 		t.Fatal(err)
 	}
 	var saved appSettings
-	if err := json.Unmarshal(stored, &saved); err != nil || !saved.ServeData || saved.StorageCapMB != 512 {
+	if err := json.Unmarshal(stored, &saved); err != nil || saved.ServeData != bitcoinServingAvailable || saved.ShareCore != bitcoinServingAvailable || saved.StorageCapMB != 512 {
 		t.Fatal("saved settings lost the requested changes")
+	}
+	if !bitcoinServingAvailable {
+		w = httptest.NewRecorder()
+		a.handleRuntimeToggleServing(w, httptest.NewRequest(http.MethodPost, "/api/v1/runtime/toggle-serving", nil))
+		if w.Code != http.StatusForbidden || a.settings.ServeData || a.source.running() || len(*calls) != 0 {
+			t.Fatal("locked serving must reject the toggle without attempting a bind")
+		}
+		return
+	}
+	if !a.source.bitcoinServingStatus().AutomaticPort {
+		t.Fatal("busy port did not select a fallback")
 	}
 	w = httptest.NewRecorder()
 	a.handleRuntimeToggleServing(w, httptest.NewRequest(http.MethodPost, "/api/v1/runtime/toggle-serving", nil))

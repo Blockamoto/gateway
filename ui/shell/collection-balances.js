@@ -101,6 +101,7 @@
       if(reply.next)button('Next page',()=>load(reply.next));
     }
     async function load(cursor,offset){
+      const paging=actions.contains(doc.activeElement)?doc.activeElement.textContent:'';
       controller?.abort();controller=new AbortController();
       const {signal}=controller;
       const selected=input.value,fast=holdings.checked;
@@ -111,6 +112,7 @@
         controller.abort();actions.replaceChildren();action.focus();
         status.textContent='Check cancelled. Apply the filter to try again.';
       });
+      if(paging)cancel.focus({preventScroll:true});
       const query=new URLSearchParams({index:entry.id,revision:entry.revision,height,collection:selected,limit:50});
       if(filter.value)query.set('key',filter.value);
       if(offset!=null)query.set('offset',offset);
@@ -131,7 +133,14 @@
         body.replaceChildren();evidence.textContent='';
         status.textContent='Balances unavailable. '+error.message;
         if(cursor)button('Restart from page one',()=>load());
-      }finally{cancel.remove()}
+      }finally{
+        const restore=!dead&&!signal.aborted&&doc.activeElement===cancel;
+        cancel.remove();
+        if(restore){
+          const controls=[...actions.querySelectorAll('button')];
+          (controls.find(b=>b.textContent===paging)||controls.find(b=>b.textContent==='Previous page')||controls[0]||action).focus();
+        }
+      }
     }
     holdings.onchange=()=>load();
     input.onchange=()=>{

@@ -37,12 +37,15 @@ async function check(browser,width){
     const rows=page.locator('tbody tr');
     await button('Show').click();await rows.nth(39).waitFor();
     await button('Next').click();await page.getByText('row 40',{exact:true}).waitFor();
-    await button('Previous').click();await rows.nth(39).waitFor();
+    assert(await button('Previous').evaluate(b=>b===document.activeElement));
+    await page.keyboard.press('Enter');await rows.nth(39).waitFor();
+    assert(await button('Next').evaluate(b=>b===document.activeElement));
     assert.deepEqual(requests,[[0,null],[40,first],[0,first]]);
     snapshot=second;
     await button('Next').click();await button('Restart from page one').waitFor();
     assert.equal(await rows.count(),0);
-    await button('Restart from page one').click();await rows.nth(39).waitFor();
+    assert(await button('Restart from page one').evaluate(b=>b===document.activeElement));
+    await page.keyboard.press('Enter');await rows.nth(39).waitFor();
     assert.deepEqual(requests.at(-1),[0,null]);
     await button('Next').click();await page.getByText('row 41',{exact:true}).waitFor();
     assert.deepEqual(requests.at(-1),[40,second]);
@@ -85,7 +88,9 @@ async function check(browser,width){
     const holder=n=>page.getByText('Holder '+n,{exact:true}).waitFor();
     await holder(0);await button('Next page').click();await holder(50);
     await button('Next page').click();await holder(100);
-    await button('Previous page').click();await holder(50);
+    assert(await button('Previous page').evaluate(b=>b===document.activeElement));
+    await page.keyboard.press('Enter');await holder(50);
+    assert(await button('Previous page').evaluate(b=>b===document.activeElement));
     await button('Next page').click();await holder(100);
     await button('First page').click();await holder(0);
     assert.deepEqual(await page.evaluate(()=>balanceReads.slice(-3)),[['back-100','50'],['100',null],['back-100','0']]);

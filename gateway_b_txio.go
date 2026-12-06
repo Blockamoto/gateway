@@ -50,18 +50,19 @@ type bTXIOFact struct {
 	bTXIOOutput
 }
 type bTXIOResult struct {
-	Recipe       string      `json:"recipe"`
-	Revision     string      `json:"revision"`
-	From         int64       `json:"from"`
-	To           int64       `json:"to"`
-	Outpoint     string      `json:"outpoint"`
-	State        string      `json:"state"`
-	Built        int         `json:"built"`
-	Covered      int64       `json:"covered"`
-	Missing      int64       `json:"missing"`
-	FirstMissing *int64      `json:"first_missing,omitempty"`
-	Creations    []bTXIOFact `json:"creations"`
-	Spends       []bTXIOFact `json:"spends"`
+	Funding      *bTXIOFunding `json:"funding,omitempty"`
+	Recipe       string        `json:"recipe"`
+	Revision     string        `json:"revision"`
+	From         int64         `json:"from"`
+	To           int64         `json:"to"`
+	Outpoint     string        `json:"outpoint"`
+	State        string        `json:"state"`
+	Built        int           `json:"built"`
+	Covered      int64         `json:"covered"`
+	Missing      int64         `json:"missing"`
+	FirstMissing *int64        `json:"first_missing,omitempty"`
+	Creations    []bTXIOFact   `json:"creations"`
+	Spends       []bTXIOFact   `json:"spends"`
 }
 
 type bTXIOTx struct {
@@ -70,6 +71,12 @@ type bTXIOTx struct {
 }
 
 func bTXIORows(ctx context.Context, result bTrackResult, fields bTXIOFields) ([]bTXIOTx, error) {
+	return bTXIOReadRows(ctx, result, fields, true)
+}
+
+// A separate output collection need not have retained the inputs. Whole
+// transaction collections still validate every input and output.
+func bTXIOReadRows(ctx context.Context, result bTrackResult, fields bTXIOFields, needInputs bool) ([]bTXIOTx, error) {
 	bad := fmt.Errorf("incomplete, conflicting or malformed TXIO rows at height %d", result.Height)
 	inv := result.Transactions
 	if len(inv) == 0 || (result.TransactionCount != 0 && result.TransactionCount != len(inv)) {
@@ -79,6 +86,7 @@ func bTXIORows(ctx context.Context, result bTrackResult, fields bTXIOFields) ([]
 	var inputCount, outputCount int64
 	needValues, needScripts := false, false
 	for _, f := range fields {
+		needInputs = needInputs || f == "decoded_tx"
 		needValues = needValues || f == "value_sats" || f == "decoded_output" || f == "decoded_tx"
 		needScripts = needScripts || f == "script_pubkey" || f == "decoded_output" || f == "decoded_tx"
 	}
@@ -93,7 +101,9 @@ func bTXIORows(ctx context.Context, result bTrackResult, fields bTXIOFields) ([]
 		if inputCount > 100000 || outputCount > 450000 {
 			return nil, bad
 		}
-		txs[i].Inputs = make([]bTXIOInput, t.Inputs)
+		if needInputs {
+			txs[i].Inputs = make([]bTXIOInput, t.Inputs)
+		}
 		txs[i].Outputs = make([]bTXIOOutput, t.Outputs)
 	}
 	seen := make(map[struct {
@@ -254,6 +264,7 @@ func (a *bTXIOOutput) merge(b bTXIOOutput) bool {
 }
 
 type bTXIOQuery struct {
+	Funding                     *bTXIOFundingSource
 	Outpoint                    string
 	From, To, Height, Tx, Input int64
 }
@@ -275,7 +286,7 @@ func (a *app) handleBTXIO(w http.ResponseWriter, r *http.Request) {
 	var query bTXIOQuery
 	for k, v := range q {
 		switch k {
-		case "recipe", "revision", "outpoint", "from", "to", "height", "tx_index", "input_index":
+		case "recipe", "revision", "funding_recipe", "funding_revision", "outpoint", "from", "to", "height", "tx_index", "input_index":
 		default:
 			jsonError(w, 400, fmt.Errorf("unknown TXIO field %q", k))
 			return
@@ -317,6 +328,23 @@ func (a *app) handleBTXIO(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		jsonError(w, 400, err)
 		return
+	}
+	if q.Has("funding_recipe") || q.Has("funding_revision") {
+		id, revision := q.Get("funding_recipe"), q.Get("funding_revision")
+		if !readableBTrackID(id) || !recipeStoreHashValid(revision) {
+			jsonError(w, 400, fmt.Errorf("choose a funding recipe and its exact revision"))
+			return
+		}
+		source, err := readBTrackFile(a.dataDir, id, revision)
+		if err != nil {
+			jsonError(w, 404, err)
+			return
+		}
+		query.Funding, err = bTXIOFundingFields(source)
+		if err != nil {
+			jsonError(w, 400, err)
+			return
+		}
 	}
 	result, err := a.lookupBTXIO(r.Context(), e, fields, query)
 	if err != nil {
@@ -454,6 +482,7 @@ func (a *app) lookupBTXIO(ctx context.Context, e bTrackEntry, fields bTXIOFields
 	res.Covered, res.Missing, res.FirstMissing = coverage.Covered, coverage.Missing, coverage.FirstMissing
 	res.From, res.To = coverage.From, coverage.To
 	res.classify()
+	var liveCreation *bTXIOFact
 	// No observed spend is never sufficient to establish unspent status.
 	// Only an explicit live UTXO collection can supply positive evidence.
 	if res.State == "unknown" && res.Outpoint != "" && lastSlot != nil && lastHeight == res.To {
@@ -488,7 +517,8 @@ func (a *app) lookupBTXIO(ctx context.Context, e bTrackEntry, fields bTXIOFields
 					Vout                  *uint32
 					Height                *int64
 					Hash                  string `json:"block_hash"`
-					Tx                    *int   `json:"tx_index"`
+					bTXIOOutput
+					Tx *int `json:"tx_index"`
 				}
 				if json.Unmarshal(data[key], &coin) != nil || coin.Outpoint != res.Outpoint || coin.State != "unspent" || coin.Txid != txid ||
 					coin.Vout == nil || *coin.Vout != vout || coin.Height == nil || *coin.Height <= 0 || *coin.Height > lastHeight || coin.Tx == nil || *coin.Tx < 0 {
@@ -505,6 +535,15 @@ func (a *app) lookupBTXIO(ctx context.Context, e bTrackEntry, fields bTXIOFields
 					if err := a.verifyBTrackHistory(ctx, lastStore, e, lastHeight, lastHash, lastSlot.Unit); err != nil {
 						return empty, err
 					}
+					if q.Funding != nil {
+						// The live coin can prove the creation even when the user's
+						// spend window starts after it. Cross-check both sources.
+						v := int(vout)
+						liveCreation = &bTXIOFact{Height: *coin.Height, Hash: coin.Hash, Tx: *coin.Tx, ID: txid, Output: &v, bTXIOOutput: coin.bTXIOOutput}
+						if len(res.Creations) == 1 && !liveCreation.bTXIOOutput.merge(res.Creations[0].bTXIOOutput) {
+							return empty, fmt.Errorf("live coin differs from saved creation")
+						}
+					}
 					res.State = "unspent"
 				}
 			}
@@ -512,6 +551,21 @@ func (a *app) lookupBTXIO(ctx context.Context, e bTrackEntry, fields bTXIOFields
 				return empty, fmt.Errorf("TXIO checkpoint changed during lookup")
 			}
 			break
+		}
+	}
+	if q.Funding != nil {
+		evidence := res
+		if liveCreation != nil {
+			evidence.Creations = []bTXIOFact{*liveCreation}
+		}
+		res.Funding, err = a.findBTXIOFunding(ctx, *q.Funding, evidence, q.To)
+		if err != nil {
+			return empty, err
+		}
+		if lastHeight >= 0 {
+			if hash, err := a.bTrackHeader(lastHeight); err != nil || hash != lastHash {
+				return empty, fmt.Errorf("selected chain changed during funding lookup")
+			}
 		}
 	}
 	return res, ctx.Err()

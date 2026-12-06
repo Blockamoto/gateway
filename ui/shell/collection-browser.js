@@ -64,7 +64,7 @@
     let controller=new AbortController(),balances,entries=[],mode='Changes';
     const recipe=el('select'),vial=el('select'),field=el('select'),check=el('input');
     const from=input('First saved',true),to=input('Last saved',true),value=input('All saved rows'),point=input('Transaction ID:output'),direction=el('select');
-    const sat=input('Sat number or TXID:vout:offset');
+    const sat=input('Sat number or TXID:vout:offset'),funding=el('select');
     option(direction,'output','Output → spends');option(direction,'input','Input → output');
     value.value=options.query||'';check.type='checkbox';
     const searchAll=el('select');option(searchAll,'fields','Searchable fields');option(searchAll,'tx','Transaction IDs');
@@ -141,6 +141,7 @@
       }catch{check.checked=false;note.textContent='Search preferences could not be stored.'}
     };
     async function run(offset=0,snapshot=''){
+      const paging=results.contains(doc.activeElement)&&doc.activeElement.tagName==='BUTTON'?doc.activeElement.textContent:'';
       reset();const signal=controller.signal;
       const cancel=button('Cancel lookup',()=>{
         if(signal.aborted)return;
@@ -148,6 +149,7 @@
         tools.querySelector('.cb-go')?.focus();
       });
       if(mode!=='Balances')results.append(cancel);
+      if(paging)cancel.focus({preventScroll:true});
       try{
         const e=entry(),bounds=range(),term=value.value;
         note.textContent='Checking saved blocks…';
@@ -184,6 +186,8 @@
         }
         if(mode==='Spend links'){
           const p=new URLSearchParams({recipe:e.id,revision:e.revision,...bounds});
+          const source=entries.find(item=>item.id===funding.value);
+          if(source){p.set('funding_recipe',source.id);p.set('funding_revision',source.revision)}
           if(direction.value==='output')p.set('outpoint',point.value.trim().toLowerCase());
           else{
             const m=/^i(\d+)\.(\d+)\.(\d+)(?:\.bitcoin)?$/i.exec(point.value.trim());
@@ -191,9 +195,18 @@
             p.set('input_index',m[1]);p.set('tx_index',m[2]);p.set('height',m[3]);
           }
           const d=await api('/api/v1/index/txio?'+p,{signal});if(signal.aborted)return;
-          note.textContent=coverage(d);
+          if(d.recipe!==e.id||d.revision!==e.revision||
+            (source&&(d.funding?.recipe!==source.id||d.funding?.revision!==source.revision)))
+            throw Error('The selected recipe changed. Reopen Collections to refresh it.');
+          note.textContent='Spend evidence · '+coverage(d);
           results.append(el('strong',d.state==='unknown'?'Unknown · no proof of an unspent output':d.state),el('p',d.outpoint||'No saved link at this position.'));
           for(const [name,rows] of [['Created by',d.creations],['Spent by',d.spends]])if(rows?.length){results.append(el('h3',name));renderRows(results,rows,true)}
+          if(source){
+            const proof=d.funding;
+            results.append(el('h3','Funding output · '+source.title),el('small','Revision '+source.revision.slice(0,10)+' · '+coverage(proof)));
+            if(proof.state==='matched'&&proof.output)renderRows(results,[proof.output],true);
+            else results.append(el('p','Funding output unknown. The selected source does not establish the output here.'));
+          }
           return;
         }
         if(mode==='Search'){
@@ -231,8 +244,15 @@
       }catch(err){
         if(signal.aborted)return;
         note.textContent=err.message;
-        if(snapshot&&err.status===409)results.replaceChildren(button('Restart from page one',()=>run()));
-      }finally{cancel.remove()}
+        if(snapshot&&err.status===409)results.append(button('Restart from page one',()=>run()));
+      }finally{
+        const restore=!signal.aborted&&doc.activeElement===cancel;
+        cancel.remove();
+        if(restore){
+          const controls=[...results.querySelectorAll('.cb-pager button')];
+          (controls.find(b=>b.textContent===paging)||controls[0]||results.querySelector('button')||tools.querySelector('.cb-go'))?.focus();
+        }
+      }
     }
     function selectTab(name){
       mode=name;reset();tools.replaceChildren();
@@ -258,6 +278,18 @@
         tools.append(label('Collection',vial));note.textContent=vial.value?'Leave the height blank to use the playhead or latest saved block.':'No supported balance collection in this recipe.';
       }else{
         tools.append(label('Start from',direction),label('Position',point));
+        const last=funding.value;
+        funding.replaceChildren();option(funding,'','Selected recipe only');
+        for(const other of entries){
+          if(other.id===entry()?.id)continue;
+          const usable=GatewayCollections.describe(other).some(b=>!b.steps?.length&&
+            ['decoded_tx','decoded_output','value_sats','script_pubkey'].includes(b.source));
+          if(usable)option(funding,other.id,other.title+' · '+other.revision.slice(0,10));
+        }
+        if(funding.options.length>1){
+          if([...funding.options].some(o=>o.value===last))funding.value=last;
+          tools.append(label('Funding recipe',funding));
+        }
         note.textContent='Use a recipe with whole transactions, inputs or both previous output fields.';
       }
       if(!['Balances','Sats'].includes(mode))tools.append(label('From',from));
@@ -267,6 +299,7 @@
       results.replaceChildren();
     }
     recipe.onchange=()=>selectTab(mode);
+    funding.onchange=()=>{reset();note.textContent=funding.value?'Funding uses its own saved history up to the spend or range end.':'Using the selected recipe only.'};
     direction.onchange=()=>{point.value='';point.placeholder=direction.value==='input'?'i0.2.800000':'Transaction ID:output';reset()};
     vial.onchange=()=>mode==='Changes'?vialChanged():reset();field.onchange=fieldChanged;
     for(const control of [value,point,sat,from,to,searchAll])control.oninput=()=>reset();

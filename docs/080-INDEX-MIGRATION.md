@@ -10,6 +10,8 @@ The table below records the original audit. [Collections](ALCHEMY-COLLECTIONS.md
 
 The read-only comparison also checks overlapping sparse transaction and spend receipts against staged rows. It reports legacy-only and stage-only coverage separately. A matching receipt does not certify acceleration files, balances, unspentness or continuous stores.
 
+Spend links can now consult an independent direct output recipe for an amount and script. Both revisions and the two coverage windows remain distinct. The second recipe cannot establish unspent status. Validation of additional legacy side stores is still outstanding.
+
 ## Bitcoin and Ordinals
 
 The suggested names come from [Alchemy templates](../ui/shell/alchemy-presets.js), [ledger labels](../ui/shell/alchemy.js#L113), [ledger transitions](../experiment-b/alchemy_ledger.py) and [snapshot eligibility](../gateway_b_snapshot.go#L21). “Field match” means the recipe can collect that data. “Partial” flags missing or unproven service behaviour.

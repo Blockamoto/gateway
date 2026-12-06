@@ -28,3 +28,16 @@ Measure where large searches repeat work. Keep the earlier-history check on fres
 ## Next review after serving
 
 Check address and spend resolution when a funding block exists in only one index. Compare transaction IDs, values, scripts and direction against the retained source, keeping missing evidence unknown. Review the cost of range scans on denser data and whether keyboard navigation stays in the active results after a page change.
+
+## Fourth checkpoint
+
+The [Spend links workflow](ALCHEMY-COLLECTIONS.md#spend-links-and-sats) now supports a separately chosen funding recipe. Its coverage starts with its own saved data and ends at the spend or query ceiling. A verified value is useful even when the primary spend window excludes the original transaction. It cannot establish unspent status.
+
+- All 77 focused Go checks passed. The compiled preview accepted 46 recipe drafts. The browser checks ran at 1290 and 390 pixels.
+- A synthetic input at height 101 resolved the block-one payout and script from another revision. Reversing the order of the two output rows still selected 123 sats at output one. Missing evidence returned unknown, and ambiguity, stale headers and conflicting values failed the lookup.
+- The offline browser fixture now uses three recipes. An input-only query over block one found the Genesis amount and script in a separate output recipe. Each source displayed its own range. A substituted funding revision was rejected. Keyboard tests covered forward, reverse and expired-page navigation for saved rows and balances.
+- This is a query-time join on Bitcoin positions. It does not establish arbitrary joins over custom data, parity with all historical spend stores or full-chain performance.
+
+## Next review
+
+Investigate resolution from the top bar when several recipes cover the same transaction. Check how repeated transaction IDs, filtered sources, gaps and competing saved positions are shown. Measure cold and repeat searches at higher density. Preserve evidence about which revision supplied an answer, especially if the original block is absent.

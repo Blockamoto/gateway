@@ -13,6 +13,14 @@ Record the verified GitHub 0.8.0 commit as the fixed fallback. Work exclusively 
 5. Compare against the last accepted build and periodically the original 0.8.0 baseline. Use identical settings, fixture and range, with cold and warm caches measured separately. Reject incorrect output. Repeat noisy regressions in isolation. Withhold changes that repeatedly regress beyond baseline variation. If two attempts fail, preserve the evidence, isolate the candidate and return to the last verified build.
 6. Inspect the diff for unrelated files, private data and generated output. Commit passing changes locally. Record the next area even when no change was warranted.
 
+## Disk space and test cleanup
+
+Check free space and the size of this run’s files before each pass and before any large build, replay or fixture copy. Estimate peak space including temporary files. Reduce the fixture or defer the job if it would leave too little room for the system, the working preview and recovery. Record free space, bytes reclaimed and anything deferred in the morning report and recovery manifest.
+
+After verification, remove redundant Gateway test files from this experiment. Start with archive intermediates, duplicate source exports, disposable benchmark copies and completed test scratch directories. Verify the exact commit is recoverable on GitHub before retiring a local build. Keep the current and previous working previews, compact evidence, recovery records and any unique fixtures or unpublished work. Older versions can be rebuilt from verified GitHub commits.
+
+Confirm every cleanup target resolves inside this worktree’s ignored review directory, belongs to this run and is no longer in use. Skip links, unknown files, live processes’ directories, credentials, installed data, other previews and other checkouts. Recheck the working link after cleanup.
+
 ## Performance evidence
 
 Track startup to interactive, navigation and input latency, scroll stalls, recipe test time, blocks per second, status latency, peak memory, allocations, disk growth and read volume where relevant. Log medians and spread. A single executable smoke test cannot establish a speedup.

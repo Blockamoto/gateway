@@ -638,6 +638,10 @@ body.indexes-workspace .index-timeline,.index-timeline{--track-label:260px;--tim
 :root[data-theme=observatory] .inspector-rail{background:#091a22;outline-color:#657173}
 :root[data-theme=observatory] .inspector-scale{background:repeating-linear-gradient(90deg,#bc9a62 0 1px,transparent 1px 5%) left top/100% 4px no-repeat;padding-top:8px;margin-top:-4px}
 :root[data-theme=observatory] #timeline-inspector-panel #timeline-focus{color:var(--accent);border-color:#82704e;background:transparent}
+@container inspector (max-width:300px){
+ #index-delete-controls .kv{grid-template-columns:minmax(0,1fr);gap:2px}
+ #index-delete-controls .kv dd{margin-bottom:8px;font-variant-numeric:tabular-nums}
+}
 @container inspector (max-width:360px){
  #timeline-inspector-panel>.timeline-inspector-top,.inspector-coverage-map{grid-template-columns:minmax(0,1fr);gap:6px}
  #timeline-inspector-panel .timeline-state{justify-self:start;max-width:100%}

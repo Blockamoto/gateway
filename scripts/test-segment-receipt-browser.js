@@ -11,18 +11,18 @@ async function main(){
   page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/*',route=>{
    requests.push(route.request().url());
-   if(route.request().url()==='http://127.0.0.1/')return route.fulfill({contentType:'text/html',body:'<main id="timeline-inspector-panel"></main>'});
+   if(route.request().url()==='http://127.0.0.1/')return route.fulfill({contentType:'text/html',body:'<main id="timeline-inspector-panel" class="timeline-inspector-panel"></main>'});
    return route.abort();
   });
   await page.goto('http://127.0.0.1/');
   const dir=path.join(__dirname,'../ui/shell');
   await page.addScriptTag({path:path.join(dir,'workspace-resources.js')});
-  for(const name of ['style.css','theme.css'])await page.addStyleTag({path:path.join(dir,name)});
+  for(const name of ['style.css','index-timeline.css','theme.css'])await page.addStyleTag({path:path.join(dir,name)});
   await page.evaluate(()=>{
    const item={name:'Raw Blocks',index:'blocks',exists:true,operation:'clear_data',range:{from:10,to:11},
     retained:['Shared segments remain until compaction.'],
     raw:{removable_files:0,removable_bytes:0,retained_files:0,retained_bytes:0,segment_bodies:2,
-     segment_logical_bytes:1024,segment_physical_retained_bytes:4096,segment_physical_removed_bytes:0}};
+     segment_logical_bytes:1024,segment_physical_retained_bytes:123456789012,segment_physical_removed_bytes:0}};
    window.calls=[];
    window.fetch=async(url,opts)=>{
     calls.push([url,opts.method||'GET']);
@@ -43,17 +43,28 @@ async function main(){
    const pairs=await panel.locator('dt').evaluateAll(nodes=>Object.fromEntries(nodes.map(n=>[n.textContent,n.nextElementSibling.textContent])));
    assert.equal(pairs['Segment-backed bodies'],'2');
    assert.equal(pairs['Logical bytes in selected bodies'],'1,024');
-   assert.equal(pairs['Physical segment bytes kept'],'4,096');
+   assert.equal(pairs['Physical segment bytes kept'],'123,456,789,012');
    assert.equal(pairs['Physical segment bytes marked for removal'],'0');
    assert.match(await panel.innerText(),/Shared segments remain until compaction/);
    assert.doesNotMatch(await panel.innerText(),/freed/i);
-   assert(await panel.locator('dl').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Storage figures overflow narrow view');
+   for(const width of [155,230,300,301,360]){
+    await page.locator('#timeline-inspector-panel').evaluate((el,width)=>{
+     el.style.boxSizing='content-box';el.style.width=width+'px';
+    },width);
+    const metrics=await panel.getByText('123,456,789,012',{exact:true}).evaluate(el=>{
+     const range=document.createRange();range.selectNodeContents(el);
+     const dl=el.closest('dl');
+     return {lines:range.getClientRects().length,overflow:dl.scrollWidth-dl.clientWidth};
+    });
+    assert.deepEqual(metrics,{lines:1,overflow:0},width+'px '+JSON.stringify(metrics));
+   }
   }
   await page.getByRole('button',{name:'Review deletion of Raw Blocks'}).tap();
   const confirm=review.getByRole('button',{name:'Delete selected scope'});
   await confirm.waitFor();await verify(review);
   await confirm.focus();await page.keyboard.press('Enter');
   await receipt.getByText(/cleanup pending/).waitFor();await verify(receipt);
+  await page.setViewportSize({width:1280,height:780});
   await page.evaluate(()=>openReview());
   await verify(receipt);
   assert.deepEqual(await page.evaluate(()=>calls.map(c=>c[1])),['GET','POST']);

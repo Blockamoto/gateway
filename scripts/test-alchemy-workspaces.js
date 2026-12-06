@@ -209,6 +209,9 @@ async function verify({page,stage,act,click,review,code,tab,collect,open}){
   assert(!await act('take:output_opcode').isVisible());
   await click('browse:Output script');
   assert(await page.locator('.ab-bench').isVisible());
+  assert(!await page.locator('.al-controls.ab-script-panel').isVisible());
+  await stage(1);await review.locator('button.al-review-item').filter({hasText:/Output script instructions/i}).first().click();
+  await click('filter');
   assert(await page.locator('.al-controls.ab-script-panel').isVisible());
   await page.locator('#al-op-search').fill('checksig');await click('pick-opcode:172','add-picks');
   assert.match(await review.innerText(),/checksig/i);

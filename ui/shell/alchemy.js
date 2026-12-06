@@ -5,7 +5,19 @@
 const equal=(a,b)=>a.length===b.length&&a.every((v,i)=>v===b[i]);
 const prefix=(a,b)=>a.length<=b.length&&a.every((v,i)=>v===b[i]);
 const fields=()=>global.GatewayAlchemyFields||[];
-const field=id=>fields().find(f=>f.id===id);
+// Keep a saved source local to the recipe. Two vials with the same value
+// type may have different parent tracks or revisions.
+const savedInput=id=>typeof id==='string'&&id.startsWith('source ');
+function vialField(id){
+  const [,track,revision,bottle,type,level,column,...extra]=id.split(' ');
+  if(extra.length||!/^[-a-zA-Z0-9_.]{1,128}$/.test(track)||!/^[-a-zA-Z0-9_]{1,128}$/.test(revision)||
+    !identifier.test(bottle)||column!==undefined&&!identifier.test(column)||
+    !['number','sats','hex','text','bool'].includes(type)||!['block','tx','input','output','witness','token'].includes(level))
+    throw Error('This collection reference is incomplete or unsupported.');
+  return {id,track,revision,bottle,type,level,column,group:'Collected',key:'saved_'+level+'_'+type,
+    label:[bottle,column].filter(Boolean).join(' · ').replaceAll('_',' ')};
+}
+const field=id=>savedInput(id)?vialField(id):fields().find(f=>f.id===id);
 const scriptOps=global.GatewayScriptOpcodes;
 const isGate=step=>/^(?:since|between) /.test(step);
 const gateStart=p=>Math.max(0,...p.filter(isGate).map(step=>Number(words(step)[1])));
@@ -89,7 +101,7 @@ const codecs={
   'decode hex':['text','hex','Hex','Read hexadecimal text as bytes'],
   'decode base64':['text','hex','Base64','Read Base64 text as bytes']
 };
-const processes={unseen:'First time seen?',number_positions:'Number marked positions',allocate:'Distribute',mark:'Mark an output',propagate:'Propagate',encode:'Encode',decode:'Decode',resolve:'Decode',track:'Track',tally:'Running count',opcodes:'Opcodes',instruction:'Extract',parse:'Parse',since:'Height range',between:'Height range',sequence:'Counter',commit:'Commit results',ledger:'Track outputs',first:'First occurrence',structure:'Read structure',field:'Extract field',slice:'Slice bytes',sum:'Sum',count:'Count',min:'Minimum',max:'Maximum',filter:'Filter',btc:'To BTC',measure:'Byte length',hash256:'Double SHA-256'};
+const processes={unseen:'First time seen?',number_positions:'Number marked positions',allocate:'Distribute',mark:'Mark an output',propagate:'Propagate',encode:'Encode',decode:'Decode',resolve:'Decode',track:'Track',tally:'Running count',opcodes:'Opcode filter',instruction:'Instruction field',parse:'Parse',since:'Height range',between:'Height range',sequence:'Counter',commit:'Commit results',ledger:'Track outputs',first:'First occurrence',structure:'Read structure',field:'Extract field',slice:'Slice bytes',sum:'Sum',count:'Count',min:'Minimum',max:'Maximum',filter:'Filter',btc:'To BTC',measure:'Byte length',hash256:'Double SHA-256'};
 // The engine encodes cross-block sums as a collection suffix. Render that
 // suffix as an explicit terminal Sum vessel, preserving the on-disk recipe.
 const ranges={difficulty:'Difficulty period',halving:'Halving era',every:'Every N blocks',running:'Running total'};
@@ -237,6 +249,12 @@ function compile(bottles,origin){
   if(!bottles.length)return '';
   const lines=['blocks'],seen=[];
   if(bottles.some(needsState))lines.push('state from '+origin);
+  const savedSource=bottles.find(b=>savedInput(b.path[0]))?.path[0];
+  if(savedSource){
+    if(bottles.some(b=>b.path[0]!==savedSource))throw Error('Use one saved vial per recipe. Start a new recipe to change the source.');
+    lines.push(savedSource);
+  }
+  const ingredient=k=>savedInput(k)?vialField(k).key:k;
   let last=[];
   for(const {path,name,suffix} of bottles){
     let at;
@@ -246,17 +264,27 @@ function compile(bottles,origin){
     // Readers and trackers need complete transactions as their immediate input.
     if(!numbered&&/^(?:resolve|track|ledger|mark|number_positions) /.test(path[1])&&last[1]!==path[1]&&
        !(markStep(path[1])&&seen.some(b=>!b.suffix&&b.path.length>=2&&prefix(b.path,path)))){
-      lines.push('ingredient '+path[0]);at=1;
+      lines.push('ingredient '+ingredient(path[0]));at=1;
     }else if(prefix(last,path)&&last.length)at=last.length;
     else{
       const prior=seen.filter(b=>!b.suffix&&prefix(b.path,path)).sort((a,b)=>b.path.length-a.path.length)[0];
       if(prior){lines.push('branch '+prior.name);at=prior.path.length}
-      else{lines.push('ingredient '+path[0]);at=1}
+      else{lines.push('ingredient '+ingredient(path[0]));at=1}
     }
     lines.push(...path.slice(at),'collect '+name+(suffix?' '+suffix:''));
     last=path;seen.push({path,name,suffix});
   }
   return lines.join('\n');
+}
+// Hash the compiled recipe only. Preserve each operation's arguments exactly,
+// including internal whitespace in text values. No local save metadata is used.
+async function fingerprint(text){
+  const lines=text.split(/\r\n?|\n/).map(line=>line.trim()).filter(Boolean);
+  if(!lines.length)throw Error('Collect a result before checking its fingerprint.');
+  if(!global.crypto?.subtle)throw Error('Recipe fingerprints require a secure browser context.');
+  const digest=await global.crypto.subtle.digest('SHA-256',new TextEncoder().encode(lines.join('\n')));
+  return {sha256:Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join(''),
+    local:lines.some(line=>/^source\s/.test(line))};
 }
 function parse(text){
   const lines=text.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
@@ -264,9 +292,11 @@ function parse(text){
   let path=[],origin=0;
   const bottles=[];
   if(/^state from \d+$/.test(lines[0]))origin=Number(words(lines.shift())[2]);
+  const input=lines[0]?.startsWith('source ')?vialField(lines.shift()):null;
   for(const line of lines){
     const [op,arg,...rest]=words(line);
-    if(op==='ingredient'&&field(arg))path=[arg];
+    if(op==='ingredient'&&input&&input.key===arg&&!rest.length)path=[input.id];
+    else if(op==='ingredient'&&!input&&field(arg))path=[arg];
     else if(op==='branch'&&bottles.some(b=>b.name===arg))path=bottles.find(b=>b.name===arg).path.slice();
     else if(op==='collect'&&path.length&&identifier.test(arg))bottles.push({name:arg,path:path.slice(),suffix:rest.join(' ')});
     else if(Object.hasOwn(processes,op)&&path.length){
@@ -363,7 +393,7 @@ function interval(b){
   if(b.suffix==='every 210000')return ranges.halving;
   return 'Every '+Number(words(b.suffix)[1]).toLocaleString('en-US')+' blocks';
 }
-function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,openResults,coverage,previewSaved}){
+function mount({root,preview,validateText,page,save,addTrack,list,load,onActivity,getHeight,openResults,coverage,previewSaved}){
   const doc=root.ownerDocument;
   const el=doc.createElement('div');el.className='alchemy-lab';
   root.append(el);
@@ -376,7 +406,10 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
   el.innerHTML=
     '<div role="group" class="al-bottom" aria-label="Recipe controls">'+
     '<div class="al-row al-file">'+btn('new','New')+tool('library','Open recipe','Open')+
-    '<input id="al-title" aria-label="Recipe name" maxlength="80" placeholder="Name your recipe"></div>'+
+    '<input id="al-title" aria-label="Recipe name" maxlength="80" placeholder="Name your recipe">'+
+    '<button type="button" data-al-action="fingerprint" aria-haspopup="dialog" aria-label="Recipe fingerprint" aria-controls="al-fingerprint">'+
+      '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">'+
+      '<path d="M3 9a9.5 9.5 0 0 1 18 1M5 20c1-2 1.2-4.6 1.2-8a5.8 5.8 0 0 1 11.6 0c0 2.8-.3 5.4-1.1 8M2.6 16l.3-3m5.5 9c1-2.4 1.4-6.2 1.4-10a2.2 2.2 0 0 1 4.4 0c0 3.6-.5 7.5-1.5 10m8-5 .4-4"/></svg></button></div>'+
     '<div class="al-row al-save">'+tool('save','Save recipe','Save')+tool('add','Save and add to timeline','Save + timeline','class="primary"')+'</div>'+
     '<div class="al-row al-views">'+tool('preview','Test results','Results','aria-controls="al-drawer"')+tool('code','Recipe text','Text','aria-controls="al-drawer"')+'</div>'+
     '<div class="al-state"><label title="Run consecutive blocks from this height">Track start <input id="al-origin" type="number" min="0" value="0"></label></div>'+
@@ -387,7 +420,41 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     '<div class="al-controls"></div>'+
     '<section class="al-drawer" id="al-drawer" aria-label="Alchemy results" hidden><div class="al-tools"><div class="al-summary" role="status"></div>'+
     btn('collapse','Collapse ↓','','aria-label="Collapse results"')+'</div><div class="al-result"></div></section></div>'+
-    '<div class="al-live" hidden></div>';
+    '<div class="al-live" hidden></div>'+
+    '<dialog id="al-fingerprint" aria-labelledby="al-fingerprint-title">'+
+      '<h2 id="al-fingerprint-title">Recipe fingerprint</h2>'+
+      '<p id="al-fingerprint-scope"></p>'+
+      '<label for="al-fingerprint-value">SHA-256</label>'+
+      '<textarea id="al-fingerprint-value" rows="3" spellcheck="false" readonly></textarea>'+
+      '<p>Only collected branches count. The recipe name, save ID and test range are excluded.</p>'+
+      '<div class="al-row"><span id="al-fingerprint-status" role="status"></span>'+
+      '<button type="button" id="al-close-fingerprint" autofocus>Close</button>'+
+      '<button type="button" id="al-copy-fingerprint" class="primary">Copy hash</button></div></dialog>';
+  const identity=id('fingerprint'),digestBox=id('fingerprint-value');
+  identity.addEventListener('click',event=>event.stopPropagation());
+  identity.addEventListener('keydown',event=>event.stopPropagation());
+  id('close-fingerprint').onclick=()=>identity.close();
+  id('copy-fingerprint').onclick=async()=>{
+    const status=id('fingerprint-status');
+    try{
+      await global.navigator.clipboard.writeText(digestBox.value);
+      status.textContent='Copied';
+    }catch{
+      digestBox.focus();digestBox.select();
+      status.textContent='Hash selected. Use Copy.';
+    }
+  };
+  async function showFingerprint(){
+    const recipe=current();
+    const result=await fingerprint(recipe);
+    if(recipe!==current()||textDraft||!identity.isConnected)return;
+    id('fingerprint-scope').textContent=result.local?
+      'Local fingerprint. This recipe pins a saved collection by its local ID and revision.':
+      'Portable fingerprint. Matching hashes identify the same normalized recipe text.';
+    digestBox.value=result.sha256;
+    id('fingerprint-status').textContent='';
+    identity.showModal();
+  }
   // A separate, inert layer lets bubbles travel just ahead of the drawer edge.
   const workspace=q('.al-workspace'),fizz=doc.createElement('div');
   fizz.className='al-fizz';
@@ -461,7 +528,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
   fizz.addEventListener('animationend',e=>{
     if(e.animationName==='al-surface')workspace.classList.remove('al-revealing');
   });
-  let drawerOpen=false;
+  let drawerOpen=false,textDraft=null;
   let path=[],bottles=[],panel='continue',group='Block',view='preview',result=null,saved=null,active='',busy=false,visible=false,op='',picked=-1,dirty=false;
   let nodes=[],track=null,lastActivity='',lastTest='',pageTicket=0;
   const stage=q('.al-tree'),controls=q('.al-controls'),alert=id('alert');
@@ -470,6 +537,24 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
   function pipeRect(node){
     const rect=node.getBoundingClientRect(),z=zoomLevel();
     return z===1?rect:new DOMRect(rect.left/z,rect.top/z,rect.width/z,rect.height/z);
+  }
+  // A run over one row has a single horizontal rail, even when labels,
+  // vessel shapes or zoom give the two necks slightly different heights.
+  // Only a real fork (or a side-facing menu) needs an intermediate turn.
+  function glassRun(x,y,level,end,bottom,rail,turn,radius,sameRow){
+    const menu=rail===null;
+    if(!menu&&(sameRow||Math.abs(level-rail)<1))level=rail=Math.min(level,rail);
+    const target=rail??bottom;
+    const up=Math.max(0,Math.min(radius,y-level,turn-x));
+    const down=menu?0:Math.max(0,Math.min(radius,bottom-target,(end-turn)/2));
+    let d='M'+x+' '+y+' V'+(level+up)+' Q'+x+' '+level+' '+(x+up)+' '+level;
+    if(target!==level){
+      const r=Math.max(0,Math.min(radius,end-turn-down,turn-x-up,Math.abs(target-level)/2));
+      const dy=Math.sign(target-level)*r;
+      d+=' H'+(turn-r)+' Q'+turn+' '+level+' '+turn+' '+(level+dy)+
+        ' V'+(target-dy)+' Q'+turn+' '+target+' '+(turn+r)+' '+target;
+    }
+    return d+' H'+(end-down)+(menu?'':' Q'+end+' '+target+' '+end+' '+(target+down)+' V'+bottom);
   }
   function pipework(){
     const bounds=pipeRect(stage);
@@ -501,17 +586,9 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       if(!fork)return;
       const [x,y,level]=port(branch,true);
       const turn=pipeRect(fork.firstElementChild).left-bounds.left;
-      const up=Math.max(0,Math.min(10,y-level,turn-x));
-      const start='M'+x+' '+y+' V'+(level+up)+' Q'+x+' '+level+' '+(x+up)+' '+level;
       for(const child of fork.children){
         const [end,bottom,rail]=port(child,false);
-        const target=rail??bottom;
-        const down=rail===null?0:Math.max(0,Math.min(10,bottom-target,(end-turn)/2));
-        const r=Math.max(0,Math.min(10,end-turn-down,turn-x-up,Math.abs(target-level)/2));
-        const dy=Math.sign(target-level)*r;
-        const d=start+' H'+(turn-r)+' Q'+turn+' '+level+' '+turn+' '+(level+dy)+
-          ' V'+(target-dy)+' Q'+turn+' '+target+' '+(turn+r)+' '+target+' H'+(end-down)+
-          (rail===null?'':' Q'+end+' '+target+' '+end+' '+(target+down)+' V'+bottom);
+        const d=glassRun(x,y,level,end,bottom,rail,turn,10,fork.childElementCount===1);
         const paths=parts=>parts.map(part=>'<path class="al-tube-'+part+'" d="'+d+'" pathLength="100"/>').join('');
         routes.push('<g class="al-tube">'+paths(['rim','glass','liquid','glint'])+'</g>');
         // Keep moving liquid above the shared manifold even on the first branch.
@@ -578,7 +655,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
   function actions(){
     updateStages();
     trackingHistory();
-    const done=!paused.size&&panel!=='reader'&&panel!=='parser'&&bottles.length>0&&!!id('title').value.trim();
+    const done=!textDraft&&!paused.size&&panel!=='reader'&&panel!=='parser'&&bottles.length>0&&!!id('title').value.trim();
     action('save').disabled=busy||!done||!!exact();
     action('add').disabled=busy||!done;
     const add=action('add'),unchanged=exact();
@@ -588,8 +665,19 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     const unsaved=unfinishedPaths().length;
     action('save').title=unsaved?'Save collected branches only. Temporary flasks stay on the bench.':'Save recipe';
     if(unsaved)add.title+=' · Only collected branches go on the timeline';
-    action('test').disabled=busy||paused.size>0||((!path.length||scriptPopup())&&!bottles.length&&!unsaved);
+    action('test').disabled=busy||!!textDraft||paused.size>0||((!path.length||scriptPopup())&&!bottles.length&&!unsaved);
     action('new').disabled=action('library').disabled=busy;
+    const hashButton=action('fingerprint');
+    hashButton.disabled=busy||!!textDraft||!bottles.length;
+    hashButton.title=textDraft?'Apply or revert recipe text first':!bottles.length?'Collect a result to identify the recipe':'Recipe fingerprint (SHA-256)';
+    action('code').classList.toggle('al-text-pending',!!textDraft);
+    action('code').title=textDraft?'Recipe text has unapplied changes':'Recipe text';
+    if(textDraft)action('save').title=action('add').title='Apply or revert your recipe text first.';
+    if(id('recipe-text')){
+      id('recipe-text').readOnly=busy;
+      action('apply-text').disabled=action('revert-text').disabled=busy||!textDraft;
+      action('copy').disabled=busy||!id('recipe-text').value.trim();
+    }
     q('.al-state').hidden=!needsState({path})&&!hasStatefulPath();
     id('title').disabled=id('origin').disabled=id('from').disabled=id('to').disabled=busy;
     if(fromGenesis(path)||tips.some(fromGenesis)||bottles.some(b=>fromGenesis(b.path)))id('origin').disabled=true;
@@ -604,18 +692,20 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
   let opcodeDraft;
   const scriptGroup=g=>!!whole[g]&&instructionPath([whole[g]]);
   const scriptPopup=()=>panel==='script-parts'||(panel==='opcodes'&&opcodeDraft?.bench);
-  function pickScript(g){
-    const key=whole[g],existing=new Set();
-    for(const source of stageModel().sources){
-      if(source[0]!==key||!source[1]?.startsWith('opcodes '))continue;
-      for(const code of selectionCodes(words(source[1])[1]))existing.add(code);
+  // Keep the script in Extract. Each selected opcode adds a sibling filter
+  // to this precise Process path (including preceding height/record filters).
+  function pickScript(){
+    const existing=new Set();
+    for(const branch of stageModel().steps){
+      if(branch.length!==path.length+1||!prefix(path,branch)||!branch.at(-1).startsWith('opcodes '))continue;
+      for(const code of selectionCodes(words(branch.at(-1))[1]))existing.add(code);
     }
-    fieldSearch='';unpackAt='';group=g;path=[key];pending.clear();picked=-1;
-    opcodeDraft={bench:true,key,existing,selected:new Set()};
+    pending.clear();picked=-1;
+    opcodeDraft={bench:true,existing,selected:new Set()};
     panel='opcodes';render();id('op-search').focus({preventScroll:true});
   }
   function availableParts(step){
-    const codes=selectionCodes(words(step)[1]);
+    const codes=step?selectionCodes(words(step)[1]):[];
     const pushes=!codes.length||codes.some(n=>n<=78);
     const prefix=!codes.length||codes.some(n=>n>=76&&n<=78);
     return [...(pushes?['push','push_length']:[]),...(prefix?['push_prefix']:[]),
@@ -659,18 +749,19 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       return '<button type="button" data-al-action="pick-opcode:'+key+'" data-code="'+key+'" data-terms="'+
         esc([name,hex,key,hint].join(' ').toLowerCase())+'"><strong>'+esc(name)+'</strong><span>'+key+' · '+hex+'</span><small>'+esc(hint)+'</small></button>';
     });
-    controls.innerHTML=header(opcodeDraft.bench?titles[group]+' · Opcodes':'Choose opcodes',btn('back-opcodes',opcodeDraft.bench?'Cancel':'Back'))+
+    controls.innerHTML=header(opcodeDraft.bench?'Filter opcodes':'Choose opcodes',btn('back-opcodes',opcodeDraft.bench?'Cancel':'Back'))+
       '<div class="al-op-search"><input id="al-op-search" type="search" placeholder="Find by name, number or hex" aria-label="Find opcodes" spellcheck="false" autocomplete="off">'+
       btn('all-opcodes',opcodeDraft.bench?'Clear':'All opcodes')+'</div><div id="al-op-chosen" aria-label="Selected opcodes"></div>'+
       '<div id="al-op-list" role="group" aria-label="Bitcoin Script opcodes">'+buttons.join('')+'</div>'+
       '<p id="al-op-empty" hidden>No matching opcodes. Try a name like OP_RETURN.</p>'+
+      (opcodeDraft.bench?btn('other-filter','More filters','ab-other-filter'):'')+
       '<div class="al-add-row"><span id="al-op-count" role="status"></span>'+btn('add-picks',opcodeDraft.editing?'Update':'Add','primary')+(opcodeDraft.editing||opcodeDraft.bench?'':btn('add-and-collect','Add and collect'))+'</div>';
     updateOpcodeList();
   }
   // Each group has one enclosing Bitcoin record. Keep this presentation path
   // separate from the recipe instructions so existing saves round trip.
   const parentOf={Raw:'Block',Decoded:'Block',Derived:'Block',Header:'Block',Transaction:'Block',Input:'Transaction',Output:'Transaction',Witness:'Input','Input script':'Input','Output script':'Output','Witness script candidate':'Witness'};
-  const titles={Raw:'Raw bytes',Decoded:'Fields',Derived:'Derived fields',Block:'Blocks',Header:'Header',Transaction:'Transactions',Input:'Inputs',Output:'Outputs',Witness:'Witness items','Input script':'Input script','Output script':'Output script','Witness script candidate':'Candidate script'};
+  const titles={Collected:'Saved vial',Raw:'Raw bytes',Decoded:'Fields',Derived:'Derived fields',Block:'Blocks',Header:'Header',Transaction:'Transactions',Input:'Inputs',Output:'Outputs',Witness:'Witness items','Input script':'Input script','Output script':'Output script','Witness script candidate':'Candidate script'};
   const lineage=g=>parentOf[g]?[...lineage(parentOf[g]),g]:[g];
   // One whole-record ingredient per vessel. Child paths are presentation
   // only, so drilling down never requires storing a copy of each ancestor.
@@ -678,10 +769,11 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     Transaction:'decoded_tx',Input:'decoded_input',Output:'decoded_output',Witness:'decoded_witness',
     'Input script':'decoded_input_script','Output script':'decoded_output_script','Witness script candidate':'decoded_witness_script'};
   const owner=new Map(Object.entries(whole).map(([g,key])=>[key,g]));
-  const derived=f=>!f.hidden&&fieldSection(f.id).startsWith('Derived');
+  const derived=f=>!savedInput(f.id)&&!f.hidden&&fieldSection(f.id).startsWith('Derived');
   // Recipes identify projections by stable keys. The shelf and graph use the
   // Bitcoin record that owns the value, independent of its storage format.
   function groupFor(f){
+    if(savedInput(f.id))return 'Collected';
     if(f.sourceOf)return groupFor(field(f.sourceOf));
     if(owner.has(f.id))return owner.get(f.id);
     if(f.id==='block_hash')return 'Header';
@@ -772,7 +864,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     return tips.filter(t=>!bottles.some(b=>leadsTo(t,visualPath(b))));
   }
   function hasDraft(){
-    return paused.size||dirty||pending.size||unfinishedPaths().length>0;
+    return !!textDraft||paused.size||dirty||pending.size||unfinishedPaths().length>0;
   }
   function hasStatefulPath(){
     return bottles.some(needsState)||tips.some(path=>needsState({path}));
@@ -859,7 +951,9 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     }
   }
   stageBar.addEventListener('click',e=>e.stopPropagation());
-  const extractStep=s=>/^(slice |instruction |opcodes )/.test(s)&&!/^instruction (is_push|token_error)$/.test(s);
+  // Opcode selection, instruction details and checks operate on an input.
+  // Preserve the complete script as a reusable source in every workspace.
+  const extractStep=s=>s.startsWith('slice ');
   function sourcePath(p){
     let n=1;
     while(n<p.length&&extractStep(p[n]))n++;
@@ -874,7 +968,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       const input=nativeInput(p);
       if(input)sources.set(JSON.stringify(input),input);
       const n=sourcePath(p).length;
-      // Slices and instructions keep their provenance in the drawing. Only
+      // Byte slices keep their provenance in the drawing. Only
       // the actual endpoint feeds Process and the collection rack.
       for(let i=n;i<=p.length;i++){
         const part=p.slice(0,i);
@@ -915,6 +1009,99 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     const scroll=review.scrollTop;
     reviewStage(reviewIndex);review.scrollTop=scroll;
   }
+  let preferredVial='';
+  function processSources(model,version,add,button){
+    showRequirements(model,version,add,button);
+  }
+  // Each source is tied to one revision and one named bottle. The list is
+  // discovery only. The runner verifies actual receipts and block hashes.
+  function vialOptions(entry){
+    if(!entry?.id||!entry.revision||!entry.recipe||entry.kind&&entry.kind!=='alchemy')return [];
+    const options=[];
+    for(const b of parse(entry.recipe).bottles){
+      const p=visualPath(b),v=info(p),level=v.level==='range'?'block':v.level;
+      const columns=v.type==='record'?[['','text'],...Object.entries(recordFields(p))]:[['',v.type]];
+      for(const [column,kind] of columns){
+        const type=({uint:'number',int:'number',hash256:'hex',bytes:'hex',btc:'text'})[kind]||kind;
+        if(!['number','sats','bool','hex','text'].includes(type))continue;
+        const src=['source',entry.id,entry.revision,b.name,type,level,column].filter(Boolean).join(' ');
+        try{options.push({entry,p,src,label:entry.title+' · '+vialField(src).label})}catch{continue}
+      }
+    }
+    return options;
+  }
+  function receiptStatus(entry,from,to){
+    if(!entry||entry.coverage_error||!Array.isArray(entry.coverage))return 'Coverage unknown. Run test to verify the saved blocks.';
+    let cursor=from;
+    for(const r of entry.coverage){
+      const a=r.start_height,z=r.end_height;
+      if(!Number.isSafeInteger(a)||!Number.isSafeInteger(z)||a<0||z<a)return 'Coverage unknown.';
+      if(a>cursor)break;
+      cursor=Math.max(cursor,z+1);
+      if(cursor>to)return 'Indexed across this range. Run test verifies the selected chain.';
+    }
+    if(entry.coverage_truncated&&cursor>(entry.coverage.at(-1)?.end_height??-1))return 'Coverage listing is partial. Run test verifies the remaining blocks.';
+    const next=entry.coverage.find(r=>r.start_height>cursor);
+    const end=next?Math.min(to,next.start_height-1):to;
+    return 'Insufficient history · missing '+(cursor===end?'block '+cursor:'blocks '+cursor+'–'+end)+'. Index the source recipe first.';
+  }
+  function showRequirements(model,version,add,button){
+    const active=model.sources.find(p=>savedInput(p[0]));
+    const ref=active&&field(active[0]);
+    const paths=[...tips,...bottles.map(visualPath)].filter(p=>!blocked(p));
+    const stateful=paths.some(p=>needsState(collection(p,'')));
+    const from=Number(id('from').value),to=Number(id('to').value),origin=Number(id('origin').value||0);
+    const start=stateful?origin:from;
+    const valid=[from,to,start].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=2147483647)&&from<=to&&start<=to;
+    let report;
+    if(paths.length){
+      const details=add(review,'details','','al-requirements');
+      details.open=!!ref||stateful&&from!==origin;
+      add(details,'summary','Requirements');
+      const names=[...new Set(model.sources.filter(p=>!blocked(p)).map(p=>fieldLabel(field(p[0]))))];
+      add(details,'p',names.join(' · '));
+      add(details,'p',valid?'Test input · '+(start===to?'block '+to:'blocks '+start+'–'+to):'Choose a valid test range.');
+      const ranges=new Set(paths.filter(p=>p.some(isGate)).map(p=>gateStart(p)+'–'+(gateEnd(p)===Infinity?'ongoing':gateEnd(p))));
+      for(const r of ranges)add(details,'p','Branch range · '+r);
+      if(stateful)add(details,'p','History from block '+origin+'. Timeline runs can resume from a matching checkpoint. Tests start at the origin.');
+      if(stateful&&from!==origin)add(details,'p','Insufficient history for this test. Set From to '+origin+'.','al-warning');
+      if(ref)report=add(details,'p','Checking the pinned collection…','al-vial-status');
+      else add(details,'p','Uses Bitcoin data. Missing blocks may be fetched for a test.');
+    }
+    if(!list||!previewSaved)return;
+    const box=add(review,'details','','al-vial-source');
+    box.open=!!preferredVial;
+    add(box,'summary',ref?'Change saved vial':'Use a saved vial');
+    const status=add(box,'p','Finding collections…');
+    Promise.resolve().then(list).then(entries=>{
+      if(version!==reviewVersion)return;
+      const upstream=ref&&entries.find(e=>e.id===ref.track&&e.revision===ref.revision);
+      if(report)report.textContent=(upstream?.title||'Pinned revision')+' · '+(valid?receiptStatus(upstream,start,to):'Check the range.');
+      const choices=entries.flatMap(e=>{try{return vialOptions(e)}catch{return []}});
+      if(!choices.length){status.textContent='No compatible saved results yet. Collect and index a vial first.';return}
+      status.textContent='Start a separate recipe using indexed values from one revision.';
+      const select=add(box,'select','','al-review-item');
+      select.setAttribute('aria-label','Indexed collection');
+      for(const [i,c] of choices.entries())add(select,'option',c.label).value=String(i);
+      const pick=choices.findIndex(c=>preferredVial?c.entry.id===preferredVial:c.src===active?.[0]);
+      if(pick>=0)select.selectedIndex=pick;
+      const hint=add(box,'p','','al-vial-status');
+      const update=()=>{
+        const {entry,p}=choices[select.selectedIndex];
+        hint.textContent=from<=to?receiptStatus(entry,from,to):'Choose a valid test range.';
+        if(p.some(isGate))hint.textContent+=' Source range '+gateStart(p)+'–'+(gateEnd(p)===Infinity?'ongoing':gateEnd(p))+'.';
+      };
+      select.onchange=update;update();
+      button(box,'Use as input',()=>{
+        const {src,label}=choices[select.selectedIndex];
+        if(hasDraft()&&!global.confirm('Start a new recipe using '+label+'? This replaces your unsaved draft.'))return;
+        reset();path=[src];keepTip(path);group='Collected';panel='continue';
+        id('from').value=from;id('to').value=to;
+        id('title').value=field(src).label+' analysis';
+        reviewIndex=1;workspace.classList.add('al-focused');render();
+      },'primary');
+    }).catch(()=>{if(version===reviewVersion){status.textContent='Saved collections unavailable.';if(report)report.textContent='Coverage unknown.'}});
+  }
   function reviewStage(index){
     const version=++reviewVersion;
     reviewIndex=index;review.replaceChildren();review.hidden=false;
@@ -934,6 +1121,10 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       'Choose an extracted field or continue a calculation.',
       'Only collected outputs are saved. You can keep a source, its result, or both.'][index]);
     const model=stageModel();
+    if(index===0&&model.sources.some(p=>savedInput(p[0]))){
+      add(review,'p','This recipe reads an indexed vial. Its original Bitcoin fields belong to the source recipe.');
+      button(review,'Open Process',()=>chooseStage(1),'primary');return;
+    }
     const caption=p=>{
       const f=field(p[0]),parts=[fieldLabel(f)];
       for(const s of p.slice(1)){
@@ -947,11 +1138,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       workspace.classList.add('al-editing');
       pending.clear();path=p.slice();group=p.length?groupFor(field(p[0])):'Block';
       picked=-1;panel='continue';drawerOpen=false;view='preview';render();
-      if(index===0&&instructionPath(p)){
-        if(p.length===1)pickScript(group);
-        else if(p.at(-1).startsWith('opcodes '))openParts(p);
-        return;
-      }
+      if(index===0&&instructionPath(p))return;
       if(action)handle(action).catch(e=>message(e.message,true));
       else stage.querySelector('.al-outlet button')?.focus({preventScroll:true});
     };
@@ -986,7 +1173,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
           clearTest();pending.clear();panel='rest';path=[];picked=-1;group='Block';
           render();review.querySelectorAll('input[type=checkbox]')[model.sources.indexOf(p)]?.focus({preventScroll:true});
         };
-        const b=item(p,caption(p),p.at(-1).startsWith('opcodes ')?'edit-opcodes':instructionPath(p)?'extract':null,kept(p)>=0?'Collected':'Temporary');row.append(b);
+        const b=item(p,caption(p),null,kept(p)>=0?'Collected':'Temporary');row.append(b);
         const remove=button(row,'×',()=>removeSource(p,caption(p)),'al-drop-input');
         remove.setAttribute('aria-label','Remove '+caption(p)+' from Extract');
         if(p.length===1)labels.set(p[0],add(b,'small',valid&&coverage?'Checking saved results…':'Coverage unknown','al-coverage'));
@@ -1006,6 +1193,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
         });
       }
     }else if(index===1){
+      processSources(model,version,add,button);
       if(!model.sources.length&&!model.steps.length){
         add(review,'p','Choose an input in Extract before adding a calculation.');
         button(review,'Choose Bitcoin fields',()=>chooseStage(0),'primary');return;
@@ -1020,7 +1208,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
         }
       }
 
-      if(!previewSaved||!list)return;
+      if(!previewSaved||!list||model.sources.some(p=>savedInput(p[0])))return;
       const candidates=[...model.steps,...model.sources].filter(p=>!blocked(p)&&p[0]!=='raw_block'&&p[0]!=='decoded_block'&&
         !needsState(collection(p,''))&&p.slice(1).every(s=>/^(?:filter|sum|count|min|max|btc|measure|slice|hash256|encode|decode|since|between)(?: |$)/.test(s)));
       if(!candidates.length)return;
@@ -1056,6 +1244,9 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       }).catch(()=>{if(version===reviewVersion)status.textContent='Saved collections unavailable.'});
     }else{
       if(bottles.length)add(review,'h3','Collected · '+bottles.length);
+      if(bottles.length&&exact()&&saved?.id&&saved.revision){
+        button(review,'Process saved results',()=>{preferredVial=saved.id;chooseStage(1)},'al-use-vial');
+      }
       bottles.forEach((b,i)=>item(visualPath(b),b.name,'bottle:'+i,caption(visualPath(b))));
       const candidates=[...model.sources,...model.steps].filter(p=>kept(p)<0);
       const tipsToKeep=unfinishedPaths();
@@ -1066,6 +1257,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
   }
   review.addEventListener('click',e=>e.stopPropagation());
   el.addEventListener('keydown',e=>{
+    if(identity.open)return;
     if(e.key==='Escape'&&unpackAt&&stage.classList.contains('ab-bench')&&!fieldSearch&&!drawerOpen){
       e.preventDefault();e.stopImmediatePropagation();dismissBubble(true);return;
     }
@@ -1081,9 +1273,9 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
   }
   function ingredientNode(index,f,selected){
     const calc=derived(f);
-    const art=calc?'<canvas aria-hidden="true" data-kind="'+fieldCategory(f)+'"></canvas>':alchemyIcon(f.group,f);
+    const art=savedInput(f.id)?global.GatewayAlchemyRack.vial(true):calc?'<canvas aria-hidden="true" data-kind="'+fieldCategory(f)+'"></canvas>':alchemyIcon(f.group,f);
     return removable('<button type="button" class="al-vessel al-part'+(calc?' al-calculated':'')+'" data-field="'+f.id+'" data-al-action="node:'+index+'" aria-pressed="'+selected+'">'+art+'<span>'+esc(fieldLabel(f))+'</span>'+badge(f.id)+'</button>',
-      'discard:'+index,f.group+' · '+f.label,f.hidden?'':btn('replace:'+index,'↔','','aria-label="Change '+esc(f.label)+'" title="'+(calc?'Change calculation':'Change extract')+'"'));
+      'discard:'+index,f.group+' · '+f.label,f.hidden||savedInput(f.id)?'':btn('replace:'+index,'↔','','aria-label="Change '+esc(f.label)+'" title="'+(calc?'Change calculation':'Change extract')+'"'));
   }
   function compatible(next,b){
     const p=[next];
@@ -1203,6 +1395,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
   const benchObserver=new ResizeObserver(sizeBench);
   function benchView(){
     const model=stageModel(),overview=reviewIndex<0;
+    const upstream=model.sources.find(p=>savedInput(p[0]))?.[0];
     const opened=model.sources.some(p=>p[0]!=='raw_block'||p.length>1);
     const scope=unpackAt;
     const art=global.GatewayAlchemyUnpack;
@@ -1210,10 +1403,12 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     toolbar.innerHTML='<div class="ab-tools"><input id="al-field-search" type="search" autocomplete="off" aria-label="Search Bitcoin fields" placeholder="Find a field…" value="'+esc(fieldSearch)+'">'+
       btn('slice','Byte range')+btn('take:raw_block','Raw block','','aria-pressed="'+model.sources.some(p=>p[0]==='raw_block'&&p.length===1&&!blocked(p))+'" title="Select original Bitcoin bytes as a temporary input"')+
       (scope?btn('fold','Fold choices'):'')+'</div><small>'+(opened?'Fields':'Whole block')+' · '+bottles.length+' collected</small>';
-    if(fieldSearch.trim()){searchBench();return}
+    if(upstream){
+      toolbar.innerHTML='<span>Saved vial · '+esc(field(upstream).label)+'</span>'+btn('station:1','Open Process');
+    }else if(fieldSearch.trim()){searchBench();return}
     tips=unfinishedPaths();
     flowPaths=[];
-    const root={g:'Block',children:[],flow:[]};
+    const root=upstream?{f:field(upstream),children:[],flow:[]}:{g:'Block',children:[],flow:[]};
     const ensure=(parent,key,data)=>{
       let entry=parent.children.find(n=>n.key===key);
       if(!entry){entry={key,children:[],flow:[],...data};parent.children.push(entry)}
@@ -1224,7 +1419,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       for(const k of lineage(g).slice(1))n=ensure(n,'g'+k,{g:k});
       return n;
     }
-    const leaf=f=>owner.has(f.id)?record(owner.get(f.id)):ensure(record(groupFor(f)),'f'+f.id,{f});
+    const leaf=f=>savedInput(f.id)?root:owner.has(f.id)?record(owner.get(f.id)):ensure(record(groupFor(f)),'f'+f.id,{f});
     const groups=g=>Object.keys(parentOf).filter(k=>parentOf[k]===g&&!['Decoded','Derived','Raw'].includes(k));
     const parts=g=>scriptGroup(g)?[]:fields().filter(f=>!owner.has(f.id)&&!f.hidden&&f.id!=='decoded_block'&&!derived(f)&&groupFor(f)===g&&(g!=='Block'||f.id==='transaction_count'));
     if(scope){
@@ -1255,7 +1450,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       const children=n.children.filter(mark);
       n.parent=children.length>0;
       n.terminal=!n.parent&&!!n.path&&!blocked(n.path);
-      const total=scriptGroup(n.g)?256:n.g?groups(n.g).length+parts(n.g).length:n.step?.startsWith('opcodes ')?availableParts(n.step).length:0;
+      const total=n.g?groups(n.g).length+parts(n.g).length:0;
       n.share=n.parent&&total?Math.min(1,children.length/total):1;
       return n.parent||!!n.path;
     }
@@ -1269,28 +1464,27 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     let id=0;
     function draw(n,parent='',side=false){
       const key=++id,g=n.g,p=n.path,f=n.f||field(whole[g]),block=g==='Block',active=!!p&&!blocked(p);
-      const opcode=!side&&n.step?.startsWith('opcodes ');
-      const projection=!side&&n.step?.startsWith('instruction ');
+      const opcode=n.step?.startsWith('opcodes ');
+      const projection=n.step?.startsWith('instruction ');
       const idx=p||n.origin?flowPaths.push(p||n.origin)-1:-1;
       const label=opcode||projection?describe(n.step):block?'Block':g?titles[g]:n.derived?fieldLabel(field(p[0])):n.step?processes[words(n.step)[0]]||friendly(words(n.step)[0]):fieldLabel(f);
       const detail=n.step&&!n.derived&&!opcode&&!projection?describe(n.step):'';
       const kind=g?.includes('script')?'Script':g|| (f?.id==='transaction_count'?'count':'field');
-      const action=g?'browse:'+g:opcode?'unpack-op:'+idx:n.step?'flow:'+idx:'take:'+f.id;
+      const action=savedInput(f?.id)?'station:1':g?'browse:'+g:n.step?'flow:'+idx:'take:'+f.id;
       const fill=n.parent?1-n.share:1;
       const before=previousFill.get(action);
       const moving=!side&&!block&&(n.parent||n.terminal)&&before!=null&&Number(before)!==fill;
       levels.set(String(key),{share:n.share??1,fill,before:moving?before:null});
       const guide=block&&!scope&&!opened&&!model.sources.length;
-      const picture=block?art.box(opened,opened&&!lastLid):side?'<canvas data-kind="'+esc(n.derived?fieldCategory(field(p[0])):words(n.step)[0])+'" aria-hidden="true"></canvas>':art.vessel(kind,n.terminal||n.parent);
+      const picture=savedInput(f?.id)&&!side?global.GatewayAlchemyRack.vial(true):block?art.box(opened,opened&&!lastLid):side?'<canvas data-kind="'+esc(n.derived?fieldCategory(field(p[0])):words(n.step)[0])+'" aria-hidden="true"></canvas>':art.vessel(kind,n.terminal||n.parent);
       const large=block||g&&g!=='Raw'||n.f?.id==='transaction_count';
       const name=opcode?esc(label).replaceAll('_','_<wbr>'):esc(label);
       const options=[];
       if(n.f?.sourceBytes&&!/^(input|output|witness)_opcode$/.test(n.f.id))options.push(btn('inspect:'+n.f.id,'Bytes','ab-byte','aria-label="Original bytes and offset for '+name+'"'));
       if(p&&!side&&!n.step&&!n.parent)options.push(btn('flow:'+idx,blocked(p)?'Paused':'Process ›','ab-proceed'));
-      if(opcode&&words(n.step)[1].includes(','))options.push(btn('repick:'+idx,'Edit group','ab-byte'));
       const interactive='<button type="button" class="ab-glass" data-al-action="'+esc(action)+'" '+(block?'data-open="'+opened+'" data-ajar="'+(!opened&&scope==='Block')+'" ':'')+
-        (g?'aria-expanded="'+(scope===g||n.children.length>0)+'"'+(!block&&scope!==g&&!n.children.length?' title="Open '+name+' to reveal fields"':''):'aria-pressed="'+active+'"')+' aria-label="'+esc((overview&&n.choice&&!p&&!n.parent?'Extract ':'')+label+(detail?' · '+detail:''))+'">'+
-        '<span class="ab-art">'+picture+'</span><span class="ab-name">'+(overview&&n.choice&&!p&&!n.parent?'<small>Extract</small>':'')+name+(g&&!block&&active&&scope!==g&&!n.children.length?'<i class="ab-unfold" aria-hidden="true">⌄</i>':'')+'</span>'+
+        (g?'aria-expanded="'+(scope===g||n.children.length>0)+'"'+(!block&&!scriptGroup(g)&&scope!==g&&!n.children.length?' title="Open '+name+' to reveal fields"':''):'aria-pressed="'+active+'"')+' aria-label="'+esc((overview&&n.choice&&!p&&!n.parent?'Extract ':'')+label+(detail?' · '+detail:''))+'">'+
+        '<span class="ab-art">'+picture+'</span><span class="ab-name">'+(overview&&n.choice&&!p&&!n.parent?'<small>Extract</small>':'')+name+(g&&!block&&!scriptGroup(g)&&active&&scope!==g&&!n.children.length?'<i class="ab-unfold" aria-hidden="true">⌄</i>':'')+'</span>'+
         (detail?'<span class="ab-detail">'+esc(detail)+'</span>':'')+'</button>';
       const item='<div class="ab-item'+(large?' ab-large':'')+(block?' ab-box':'')+(n.terminal?' ab-active ab-terminal':n.parent?' ab-parent':'')+(p&&!active?' ab-muted':'')+(n.choice&&!p&&!n.parent?' ab-choice':'')+(focusGlass===action?' ab-arrive':'')+
         (moving?' ab-level-change':'')+(fill===0?' ab-drained':'')+
@@ -1346,9 +1540,11 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
         const v=b.top-bounds.top+b.height*rim(e);
         const start=a.top-bounds.top-13*scale,end=b.top-bounds.top-13*scale;
         const turn=pipeRect(source).right-bounds.left+15*scale;
-        d='M'+(x+3*scale)+' '+u+' V'+(start+r)+' q0 '+(-r)+' '+r+' '+(-r);
-        if(end>start+2*r)d+=' H'+(turn-r)+' q'+r+' 0 '+r+' '+r+' V'+(end-r)+' q0 '+r+' '+r+' '+r;
-        d+=' H'+(X-r-3*scale)+' q'+r+' 0 '+r+' '+r+' V'+v;
+        const first=e.closest('.ab-assembly')===e.closest('.ab-across').firstElementChild;
+        d=glassRun(x+3*scale,u,start,X-3*scale,v,end,turn,r,first);
+      }else if(Math.abs(x-X)<.5){
+        // Subpixel column rounding should never create two tiny elbows.
+        d='M'+x+' '+y+' V'+Y;
       }else{
         const row=pipeRect(e.closest('.ab-down,.ab-outputs'));
         const h=row.top-bounds.top-14,r=Math.min(9,Math.abs(x-X)/2),sign=Math.sign(X-x);
@@ -1390,10 +1586,15 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     function section(label,rows,klass){
       if(rows.length)sections.push('<section><h3>'+esc(label)+'</h3><div class="'+klass+'">'+rows.join('')+'</div></section>');
     }
-    const children=Object.keys(parentOf).filter(g=>!['Decoded','Derived','Raw'].includes(g)&&(term?match(titles[g]):parentOf[g]===scope));
-    section(term?'Matching groups':'Explore',children.map(branch),'al-directories');
+    // An opcode query in Extract should point to a source rather than a dead
+    // end or an obsolete single-byte extraction.
+    const scriptQuery=term&&(match('opcodes pushed data push length length prefix bytes token position instruction bytes')||
+      Object.values(opcodeNames).some(name=>match(name)));
+    const children=Object.keys(parentOf).filter(g=>!['Decoded','Derived','Raw'].includes(g)&&
+      (term?match(titles[g])||scriptQuery&&scriptGroup(g):parentOf[g]===scope));
+    section(scriptQuery?'Select a script, then filter opcodes in Process':term?'Matching groups':'Explore',children.map(branch),'al-directories');
     const available=fields().filter(f=>!owner.has(f.id)&&!f.hidden&&f.id!=='decoded_block'&&!derived(f)&&
-      (!scriptGroup(groupFor(f))||f.id.endsWith('_opcode'))&&
+      !scriptGroup(groupFor(f))&&
       (term?match([f.id,fieldLabel(f),title(groupFor(f))].join(' ')):groupFor(f)===scope));
     section(term?'Matching fields':'Fields',available.map(f=>leaf(f)),'al-field-grid');
     {
@@ -1426,13 +1627,13 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
   }
   function graph(){
     const roots=[];nodes=[];
-    const popup=reviewIndex<=0&&scriptPopup();
+    const popup=reviewIndex===1&&scriptPopup();
     controls.classList.toggle('ab-script-panel',!!popup);
-    const browser=reviewIndex<=0&&global.GatewayAlchemyUnpack&&(popup||['rest','source','continue'].includes(panel));
+    const browser=reviewIndex<=0&&global.GatewayAlchemyUnpack&&['rest','source','continue'].includes(panel);
     stage.classList.toggle('ab-bench',!!browser);
     if(browser){
       stage.classList.remove('al-station-flat','al-pulse','al-compact','al-empty');
-      if(!popup){controls.hidden=true;controls.replaceChildren()}
+      controls.hidden=true;controls.replaceChildren();
       const scene=q('.al-scene');if(controls.parentElement!==scene)scene.append(controls);
       arrival='';benchView();return;
     }
@@ -1445,7 +1646,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       showRack();sizeBench();
       return;
     }
-    const picking=(panel==='category'&&!path.length)||(panel==='opcodes'&&!opcodeDraft.editing)||['source','branch','replace','fields','block-filter','block-collect','block-range'].includes(panel)||(!path.length&&panel==='continue');
+    const picking=(panel==='category'&&!path.length)||(panel==='opcodes'&&!opcodeDraft.editing&&!popup)||['source','branch','replace','fields','block-filter','block-collect','block-range'].includes(panel)||(!path.length&&panel==='continue');
     function descend(g){
       let children=roots;
       for(const level of lineage(g)){
@@ -1520,6 +1721,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
           const canExtract=instructionPath(path)||(level&&level!=='Derived')||(path.length===1&&input.first.sourceBytes)||(input.type==='hex'&&!input.hash);
           return '<div class="al-branch"><div class="al-outlet" role="group" aria-label="Vessel actions">'+
             (canExtract?btn('extract','Extract'):'')+
+            (instructionPath(path)&&reviewIndex===1?btn('instruction-fields','Instruction fields'):'')+
             (path.at(-1).startsWith('opcodes ')?btn('edit-opcodes','Edit opcodes'):'')+
             (completeWitness(path)?btn('read','Read structure'):'')+
             (sequenceStep(path.at(-1))?btn('edit-counter','Edit counter'):'')+
@@ -1529,7 +1731,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
             (markStep(path.at(-1))||propagates(path.at(-1))?btn('edit-mark','Edit mark'):'')+
             (path.at(-1).startsWith('parse ')?btn('edit-parser','Edit fields'):'')+
             (info(path).type==='record'?btn('op:field','Extract field'):'')+
-            (rangeOf(path)?'':btn('filter','Filter')+categoryButtons(path)+btn('op:since',isGate(path.at(-1))?'Edit height range':'Height range'))+
+            (rangeOf(path)?'':btn('filter',reviewIndex===1&&instructionPath(path)?'Filter opcodes':'Filter')+categoryButtons(path)+btn('op:since',isGate(path.at(-1))?'Edit height range':'Height range'))+
             btn('branch','Branch','','title="Start another path and keep existing collections"')+
             (path.length>1?btn('undo','Back one step'):'')+
             btn('save-field','Save as field','','title="Reuse this source and its connected steps in another recipe"')+(kept>=0?btn('bottle:'+kept,'Collect','', 'title="Edit this collection"')+btn('unkeep','Stop collecting','', 'title="Remove only '+esc(bottles[kept].name)+' from this draft. Keep the flask and its branches."')+viewInTable(kept):btn('bottle','Collect','', 'aria-label="Add a collection bottle"'))+'</div></div>';
@@ -1544,7 +1746,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
         const kind=rangeOf(p)?'sum':words(last)[0];
         const node=source?ingredientNode(index,f,selected):removable(vessel('node:'+index,kind,processes[kind],describe(last),selected,depth),
           'discard:'+index,processes[kind]+' · '+describe(last));
-        const children=selected?[panel==='continue'?{outlet:true}:{dock:true},...n.children]:n.children;
+        const children=selected&&!popup?[panel==='continue'?{outlet:true}:{dock:true},...n.children]:n.children;
         return '<div class="al-branch">'+node+(children.length?tree(children,depth+1):'')+'</div>';
       }).join('')+'</div>'
     }
@@ -1585,7 +1787,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       arrival='';
     }
     const socket=stage.querySelector('.al-dock');
-    (panel==='library'?q('.al-scene'):socket||q('.al-scene')).append(controls);
+    (popup||panel==='library'?q('.al-scene'):socket||q('.al-scene')).append(controls);
     controls.dataset.panel=panel;
     controls.querySelectorAll('.al-mini').forEach(c=>glass(c,c.dataset.kind,true,false));
     stage.querySelectorAll('.al-vessel canvas').forEach(c=>glass(c,c.dataset.kind,!!roots.length,c.parentElement.getAttribute('aria-pressed')==='true'));
@@ -1935,14 +2137,14 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     const note=t=>'<p class="al-note">'+esc(t)+'</p>';
     if(panel==='opcodes'){opcodePicker(header);return}
     if(panel==='script-parts'){
-      const available=availableParts(path.at(-1));
-      const sources=stageModel().sources;
+      const available=availableParts(path.slice().reverse().find(s=>s.startsWith('opcodes ')));
+      const sources=stageModel().steps;
       const part=k=>{
         const [label,hint]=instructionParts[k];
         const used=sources.some(s=>prefix([...path,'instruction '+k],s));
         return '<button type="button" class="al-choice" data-al-action="part:'+k+'" '+(used?'disabled':'')+'><span>'+label+(used?' ✓':'')+'</span><small>'+hint+'</small></button>';
       };
-      controls.innerHTML=header(esc(describe(path.at(-1))),btn('back-opcodes','Close'))+
+      controls.innerHTML=header(path.at(-1).startsWith('opcodes ')?esc(describe(path.at(-1))):'Instruction fields',btn('back-opcodes','Close'))+
         (available.includes('push')?part('push'):'')+
         '<details class="ab-op-bytes"><summary>Bytes and positions</summary>'+
         available.filter(k=>k!=='push').map(part).join('')+'</details>';
@@ -2172,7 +2374,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       return
     }
     if(panel==='bottle'||panel==='save-field'){
-      const prev=bottles[picked],suggestion=tipNames.get(JSON.stringify(path))||(path.at(-1).startsWith('instruction ')?words(path.at(-1))[1]:scriptReader(path)?'matches':path.at(-1).startsWith('field ')?words(path.at(-1))[1]:path.length===1?path[0]:markStep(path.at(-1))?words(path.at(-1))[5]:propagates(path.at(-1))?'propagated':path.at(-1).startsWith('allocate ')?'distribution':positionStep(path.at(-1))?'positions':operationOf(path.at(-1))?words(path.at(-1))[1]:rangeOf(path)?'sum_'+interval(collection(path,'')).toLowerCase().replace(/ /g,'_'):words(path.at(-1))[0]+'_'+x.level).replace(/[^a-z0-9_]/g,'_');
+      const prev=bottles[picked],suggestion=tipNames.get(JSON.stringify(path))||(path.at(-1).startsWith('instruction ')?words(path.at(-1))[1]:scriptReader(path)?'matches':path.at(-1).startsWith('field ')?words(path.at(-1))[1]:path.length===1?(savedInput(path[0])?field(path[0]).column||field(path[0]).bottle:path[0]):markStep(path.at(-1))?words(path.at(-1))[5]:propagates(path.at(-1))?'propagated':path.at(-1).startsWith('allocate ')?'distribution':positionStep(path.at(-1))?'positions':operationOf(path.at(-1))?words(path.at(-1))[1]:rangeOf(path)?'sum_'+interval(collection(path,'')).toLowerCase().replace(/ /g,'_'):words(path.at(-1))[0]+'_'+x.level).replace(/[^a-z0-9_]/g,'_');
       let name=suggestion,k=2;while(bottles.some(b=>b.name===name))name=suggestion+'_'+k++;
       const input='<label>Field name<input id="al-name" maxlength="48" value="'+esc(prev?.name||name)+'"></label>';
       if(panel==='save-field'){
@@ -2237,16 +2439,72 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     action('chunk-prev:'+i).disabled=!page;
     action('chunk-next:'+i).disabled=page+1===pages;
   }
+  // Text edits remain separate from the live graph until the visual parser
+  // and the worker's read-only planner agree that this is an Alchemy recipe.
+  function textEditor(host,summary){
+    const recipe=current();
+    summary.textContent=textDraft?'Unapplied changes':'Recipe text';
+    host.innerHTML='<div class="al-text-panel">'+
+      '<label for="al-recipe-text">Edit or paste a recipe. Apply changes the bench without saving or running it.</label>'+
+      '<textarea id="al-recipe-text" aria-label="Recipe text" aria-describedby="al-text-error" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" placeholder="blocks&#10;ingredient value_sats&#10;sum by tx&#10;collect totals"></textarea>'+
+      '<div id="al-text-error" role="alert" hidden></div>'+
+      '<div class="al-text-actions">'+btn('copy','Copy recipe')+btn('revert-text','Revert')+btn('apply-text','Apply to bench','primary')+'</div>'+
+      (recipe?btn('compare-text','Show current bench recipe','al-text-compare','aria-expanded="false" aria-controls="al-text-base"'):'')+
+      '<pre id="al-text-base" hidden></pre></div>';
+    host.querySelector('pre').textContent=recipe;
+    id('recipe-text').value=textDraft?.text??recipe;
+    actions();
+  }
+  async function applyText(){
+    if(!textDraft)return;
+    const draft=textDraft,box=id('recipe-text'),error=id('text-error');
+    const lines=draft.text.split(/\r?\n/).map(l=>l.trim().replace(/\s+/g,' ')).filter(Boolean);
+    try{
+      if(draft.text.length>16384||lines.length>64)throw Error('Use up to 64 instructions and 16,384 characters.');
+      if(lines[0]!=='blocks')throw Error('Start the recipe with blocks on its own line.');
+      const text=lines.join('\n');
+      const names=new Set();
+      for(const [i,line] of lines.entries()){
+        const [op,arg,...rest]=words(line);
+        const fail=reason=>{throw Error('Line '+(i+1)+': '+reason)};
+        if(op==='ingredient'&&(!arg||rest.length||(!field(arg)&&!arg.startsWith('saved_'))))fail('Choose a known Bitcoin field or saved vial.');
+        if(op==='branch'&&(!names.has(arg)||rest.length))fail('Branch from an earlier collection.');
+        if(op==='collect'){
+          if(!arg||!identifier.test(arg)||names.has(arg)||names.size>=16)fail('Use up to 16 unique lowercase collection names.');
+          if(rest.length&&!/^(running|every [1-9]\d*)$/.test(rest.join(' ')))fail('Expected running or every followed by a block count.');
+          names.add(arg);
+        }
+        if(!['blocks','state','source','ingredient','branch','collect'].includes(op)&&!Object.hasOwn(processes,op))fail('Unknown recipe operation.');
+      }
+      if(!names.size||!lines.at(-1).startsWith('collect '))throw Error('End the recipe with collect and a name.');
+      if(validateText)await validateText(text);
+      const recipe=parse(text);
+      for(const b of recipe.bottles){
+        const value=info(b.path);
+        if(!value.type)throw Error('Unknown field in '+b.name+'.');
+        if(value.type==='record')recordFields(b.path);
+      }
+      const canonical=compile(recipe.bottles,recipe.origin);
+      if(validateText&&canonical!==text)await validateText(canonical);
+      if(textDraft!==draft||!box.isConnected)return;
+      if((draft.base!==current()||paused.size||unfinishedPaths().length||pending.size)&&
+        !global.confirm('Replace the current bench, including temporary or paused branches, with this text?'))return;
+      reset(saved,recipe);
+      message('Applied to the bench. Save when ready.');
+      action('code').focus({preventScroll:true});
+    }catch(e){
+      error.hidden=false;error.textContent=e.message||'Check the recipe text.';
+      box.setAttribute('aria-invalid','true');box.focus({preventScroll:true});
+      const index=Number(/line (\d+)/i.exec(error.textContent)?.[1])-1;
+      const row=[...draft.text.matchAll(/^.*\S.*$/gm)][index];
+      if(row)box.setSelectionRange(row.index,row.index+row[0].length);
+    }
+  }
   function results(){
     const host=q('.al-result'),summary=q('.al-summary');
     if(view==='preview'&&!result)drawerOpen=false;
     syncDrawer();
-    if(view==='code'){
-      const recipe=current();
-      summary.textContent=recipe?'Generated recipe · '+bottles.length+' collection'+(bottles.length===1?'':'s'):'Connect a collection bottle to generate recipe text.';
-      host.innerHTML=recipe?'<pre>'+esc(recipe)+'</pre>'+btn('copy','Copy recipe'):'';
-      return
-    }
+    if(view==='code'){textEditor(host,summary);return}
     if(!result){
       summary.textContent='';host.replaceChildren();return
     }
@@ -2315,21 +2573,23 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     for(const [key,source] of paused)if(![...tips,...bottles.map(visualPath)].some(p=>dependsOn(p,source)))paused.delete(key);
     actions();results();refreshReview();
   }
-  function reset(entry=null){
+  function reset(entry=null,applied=null){
+    const recipe=applied||(entry?parse(entry.recipe):{bottles:[],origin:0});
+    textDraft=null;
     zoomModes.clear();closeReview();paused.clear();unpackAt='';lastLid=false;focusGlass='';
-    const recipe=entry?parse(entry.recipe):{bottles:[],origin:0};
+    preferredVial='';
     stage.classList.remove('al-pan-room');
     viewport.scrollTo(0,0);
     pending.clear();
     tips=[];tipNames.clear();bottles=recipe.bottles;path=bottles.length?visualPath(bottles.at(-1)):[];clearTest();
-    id('title').value=entry?.title||'';
+    if(!applied)id('title').value=entry?.title||'';
     const stateful=bottles.some(needsState);
     id('origin').value=stateful?recipe.origin:0;
     const floor=Math.min(...bottles.map(b=>gateStart(b.path)));
     const height=Number(getHeight?.())||0;
     const included=bottles.some(b=>height>=gateStart(b.path)&&height<=gateEnd(b.path));
-    id('from').value=id('to').value=stateful?recipe.origin:included||!bottles.length?height:floor;
-    group='Block';arrival='';drawerOpen=false;dirty=false;saved=entry;panel='continue';picked=-1;view='preview';q('.al-live').hidden=true;track=null;lastActivity='';render()
+    if(!applied)id('from').value=id('to').value=stateful?recipe.origin:included||!bottles.length?height:floor;
+    group='Block';arrival='';drawerOpen=false;dirty=!!applied;saved=entry;panel='continue';picked=-1;view='preview';q('.al-live').hidden=true;track=null;lastActivity='';render()
   }
   function validateHeight(v){
     if(!/^\d+$/.test(v)||!Number.isSafeInteger(Number(v))||Number(v)>2147483647)throw new Error('Enter a whole block height.');
@@ -2350,7 +2610,8 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     }
     if(to<from||to-from>31)throw new Error('Choose between 1 and 32 consecutive blocks.');
     const recipe=only?compile(temporary,from):current();
-    clearTest();view='preview';results();message((source?'Reading saved values for ':'Reading ')+(from===to?'block '+from:'blocks '+from+'–'+to)+'…');
+    const pinned=only?temporary[0]?.path[0]:bottles[0]?.path[0];
+    clearTest();view='preview';results();message((source||savedInput(pinned)?'Reading saved values for ':'Reading ')+(from===to?'block '+from:'blocks '+from+'–'+to)+'…');
     pulse();startFizz();
     let progress=0;
     function onProgress({completed,total}){
@@ -2360,10 +2621,11 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       message((progress===1?'Preparing results':progress<=.5?'Reading blocks':'Processing blocks')+' · '+Math.floor(progress*100)+'%');
     }
     try{
-      if(source){
-        const savedResult=await previewSaved({id:source.id,revision:source.revision,ingredient:sample[0],recipe,from,to});
+      if(source||savedInput(pinned)){
+        const vial=savedInput(pinned)?field(pinned):null;
+        const savedResult=await previewSaved({id:vial?.track??source.id,revision:vial?.revision??source.revision,ingredient:vial?.key??sample[0],recipe,from,to});
         result={...savedResult,localRows:savedResult.rows,rows:savedResult.rows.slice(0,savedResult.page_size)};
-      }else result=await preview({recipe,from,to,fetchMissing:true,onProgress});
+      }else result=await preview({recipe,from,to,fetchMissing:!savedInput(pinned),onProgress});
       // Let the last measured step reach the rim before the separate drawer sweep.
       if(progress&&visible&&workspace.classList.contains('al-testing')){
         onProgress({completed:1,total:1});
@@ -2372,7 +2634,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       }
     }
     finally{stopLiquid();workspace.classList.remove('al-testing')}
-    lastTest=(source?'Saved · '+source.title:only?temporary.length>1?'Temporary branches':'Selected step':'Recipe test')+' · '+(from===to?'Block '+from:'Blocks '+from+'–'+to);
+    lastTest=(source?'Saved · '+source.title:savedInput(pinned)?'Saved · '+field(pinned).label:only?temporary.length>1?'Temporary branches':'Selected step':'Recipe test')+' · '+(from===to?'Block '+from:'Blocks '+from+'–'+to);
     message();drawerOpen=true;
     // Start the drawer and its foam edge together, before measuring the table.
     if(visible&&front.childElementCount)workspace.classList.add('al-revealing');
@@ -2418,23 +2680,20 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       return
     }
     if(cmd==='library'||cmd==='presets'){closeReview();updateStages()}
-    if(cmd==='back-opcodes'&&scriptPopup()){dismissBubble(true);return}
-    if(cmd==='unpack-op'){openParts(flowPaths[Number(arg)]);return}
+    if(cmd==='back-opcodes'&&scriptPopup()){
+      panel='continue';render();action('filter')?.focus({preventScroll:true});return
+    }
+    if(cmd==='instruction-fields'&&reviewIndex===1&&instructionPath(path)){openParts(path);return}
     if(cmd==='part'&&panel==='script-parts'){
       if(!instructionField(path[0],arg)||['is_push','token_error'].includes(arg))return;
-      const next=[...path,'instruction '+arg];
-      if(!canNarrow(next))return;
-      keepTip(next);clearTest();focusGlass='browse:'+group;
-      path=[];panel='rest';render();return
+      connect('instruction '+arg);return
     }
-    if(cmd==='flow'||cmd==='parts'||cmd==='repick'){
+    if(cmd==='flow'){
       const selected=flowPaths[Number(arg)];
       if(!selected)return;
       if(blocked(selected)){chooseStage(0);return}
-      chooseStage(cmd==='flow'?1:0);
+      chooseStage(1);
       path=selected.slice();group=groupFor(field(path[0]));panel='continue';
-      if(cmd==='repick')return handle('edit-opcodes');
-      if(cmd==='parts')return handle('extract');
       render();return
     }
     if(cmd==='drop-source'){
@@ -2446,7 +2705,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       fieldSearch='';pending.clear();picked=-1;panel='rest';path=[];
       unpackAt=cmd==='fold'?'':arg;group=unpackAt||'Block';
       if(unpackAt&&scriptGroup(group)&&stageModel().sources.some(p=>within(group,p))){
-        pickScript(group);return
+        unpackAt='';render();action('browse:'+group)?.closest('.ab-item')?.querySelector('.ab-proceed')?.focus({preventScroll:true});return
       }
       if(unpackAt&&whole[group]&&!['Raw','Decoded','Derived'].includes(group)){
         // Selecting a record gives a temporary input. Drilling through it
@@ -2468,7 +2727,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       picked=-1;pending.clear();
       if(cmd==='inspect'){path=[arg];panel='origin';render();return}
       if(/^(input|output|witness)_opcode$/.test(arg)){
-        if(reviewIndex<=0){pickScript(group);return}
+        if(reviewIndex<=0&&global.GatewayAlchemyUnpack){return handle('browse:'+group)}
         path=[];panel='source';openOpcodes(arg);return
       }
       const p=[arg],key=JSON.stringify(p);
@@ -2533,6 +2792,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       picked=bottles.findIndex(b=>equal(visualPath(b),path));panel='save-field';render();id('name').select();return
     }
     if(cmd==='store-field'){storeField();return}
+    if(cmd==='fields'&&stageModel().sources.some(p=>savedInput(p[0])))throw Error('Start a new recipe to use Bitcoin fields.');
     if(cmd==='fields'){savedFields();panel='fields';render();return}
     if(cmd==='forget-field'){
       if(!global.confirm('Delete '+arg+' from Saved fields? Existing recipes keep their own copies.'))return;
@@ -2544,14 +2804,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
       const codes=[...opcodeDraft.selected].sort((a,b)=>a-b);
       return 'opcodes '+(codes.length&&codes.length<256?codes.join(','):'all');
     }
-    if(cmd==='edit-opcodes'){
-      if(path.at(-1)?.startsWith('opcodes ')&&selectionCodes(words(path.at(-1))[1]).length===1){
-        const script=groupFor(field(path[0]));
-        if(reviewIndex>0)chooseStage(0);
-        pickScript(script);return
-      }
-      openOpcodes(null,true);return
-    }
+    if(cmd==='edit-opcodes'){openOpcodes(null,true);return}
     if(panel==='opcodes'){
       if(cmd==='back-opcodes'){
         panel=opcodeDraft.back;render();
@@ -2568,10 +2821,10 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
         updateOpcodeList(cmd==='all-opcodes');return
       }
       if(cmd==='add-picks'&&opcodeDraft.bench){
-        const chosen=[...opcodeDraft.selected].map(n=>[opcodeDraft.key,'opcodes '+n]);
-        if(!chosen.length||!canNarrow(chosen[0]))return;
-        chosen.forEach(keepTip);clearTest();focusGlass='browse:'+group;
-        panel='rest';path=[];render();return
+        const chosen=[...opcodeDraft.selected].map(n=>[...path,'opcodes '+n]);
+        if(!chosen.length)return;
+        chosen.forEach(keepTip);clearTest();
+        path=chosen.length===1?chosen[0]:[];panel=path.length?'continue':'rest';render();return
       }
       if(cmd==='add-picks'||cmd==='add-and-collect'){
         if(!opcodeDraft.editing){
@@ -2655,10 +2908,18 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     if(cmd==='chunk-next'||cmd==='chunk-prev'){
       const i=Number(arg);showChunk(i,Number(id('chunk-'+i).dataset.page)+(cmd==='chunk-next'?1:-1));return
     }
+    if(cmd==='fingerprint'){await showFingerprint();return}
     if(cmd==='copy-value'){
       await global.navigator.clipboard.writeText(result.rows[Number(arg)].value);message('Value copied.');return
     }
-    if(cmd==='copy'){await global.navigator.clipboard.writeText(current());message('Recipe copied.');return}
+    if(cmd==='copy'){await global.navigator.clipboard.writeText(id('recipe-text').value);message('Recipe copied.');return}
+    if(cmd==='compare-text'){
+      const base=id('text-base'),toggle=action('compare-text');
+      base.hidden=!base.hidden;toggle.setAttribute('aria-expanded',String(!base.hidden));
+      toggle.textContent=(base.hidden?'Show':'Hide')+' current bench recipe';return
+    }
+    if(cmd==='revert-text'){textDraft=null;message();results();return}
+    if(cmd==='apply-text'){await applyText();return}
     if(['new','load','preset'].includes(cmd)&&hasDraft()&&!global.confirm('Discard the unsaved recipe draft and temporary flasks?'))return;
     if(cmd==='new'){reset();root.scrollTop=0;return}
     if(cmd==='library'||cmd==='presets'){
@@ -2914,7 +3175,10 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
         panel='fork';
       }
     }
-    if(cmd==='filter'||cmd==='filter-source'){
+    if(cmd==='filter'&&reviewIndex===1&&instructionPath(path)){
+      pickScript();return
+    }
+    if(cmd==='filter'||cmd==='filter-source'||cmd==='other-filter'){
       pending.clear();picked=-1;
       if(cmd==='filter-source')path=[arg];
       group=path.length?groupFor(field(path[0])):'Block';
@@ -3026,8 +3290,8 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
   function dismissBubble(restoreFocus=false){
     if(busy||drawerOpen||stage.classList.contains('al-station-flat'))return;
     if(scriptPopup()){
-      const ownerGroup=group;panel='rest';path=[];unpackAt='';render();
-      if(restoreFocus)action('browse:'+ownerGroup)?.focus({preventScroll:true});
+      panel='rest';unpackAt='';render();
+      if(restoreFocus)stage.querySelector('.al-vessel')?.focus({preventScroll:true});
       return
     }
     if(stage.classList.contains('ab-bench')&&unpackAt&&!fieldSearch){
@@ -3170,7 +3434,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     openTicket++;
     try{
       const job=handle(a);active=a;
-      if(['next','previous','library','presets','test','add','save','saved','read','edit-reader','op:structure','test-reader','test-parser'].includes(a)||a.startsWith('load:')){busy=true;actions()}
+      if(['apply-text','next','previous','library','presets','test','add','save','saved','read','edit-reader','op:structure','test-reader','test-parser'].includes(a)||a.startsWith('load:')){busy=true;actions()}
       await job;
     }catch(error){message(error.message||String(error),true)}
     finally{
@@ -3185,6 +3449,13 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     }
   });
   el.addEventListener('input',e=>{
+    if(e.target===id('recipe-text')){
+      const text=e.target.value,recipe=current();
+      textDraft=text===recipe?null:{text,base:textDraft?.base??recipe};
+      e.target.removeAttribute('aria-invalid');id('text-error').hidden=true;
+      q('.al-summary').textContent=textDraft?'Unapplied changes':'Recipe text';
+      message();actions();return
+    }
     if(e.target===id('field-search')){
       fieldSearch=e.target.value;
       if(fieldSearch.trim())searchBench();
@@ -3196,7 +3467,7 @@ function mount({root,preview,page,save,addTrack,list,load,onActivity,getHeight,o
     if(e.target===id('value')&&id('opcode-help'))explainOpcode(e.target);
     if(panel==='reader'&&e.target.closest('.al-reader')&&e.target!==id('reader-preset'))id('reader-preset').value='';
     if(e.target===id('title')||e.target===id('origin')){
-      dirty=true;message();if(e.target===id('origin')){clearTest();results()}
+      dirty=true;message();if(e.target===id('origin')){clearTest();results();refreshReview()}
       actions();showSaved();if(!exact())q('.al-live').hidden=true;
     }
     if(e.target===id('from')||e.target===id('to')){clearTest();results();refreshReview()}
@@ -3537,5 +3808,5 @@ function glass(c,kind,full,selected,phase=1){
   path('M-30 46L-32 49H-24L-23 46M30 46L32 49H24L23 46',gold,1,brass);
 }
 
-global.GatewayAlchemy={mount,compile,parse,recordFields,ledgerFields,commitmentFields,templates:()=>global.GatewayAlchemyPresets.templates(ledgers),readSchema:decodeReader,readerFields};
+global.GatewayAlchemy={mount,compile,parse,fingerprint,recordFields,ledgerFields,commitmentFields,templates:()=>global.GatewayAlchemyPresets.templates(ledgers),readSchema:decodeReader,readerFields};
 })(window);

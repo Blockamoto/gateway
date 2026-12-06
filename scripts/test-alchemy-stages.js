@@ -22,7 +22,7 @@ async function withEditor(run,viewport={width:1230,height:820}){
       window.saved={title:'Split amounts',id:'split',revision:'original',
         recipe:'blocks\ningredient value_sats\ncollect amounts\nfilter ge 1000\nsum by tx\ncollect large_by_tx\nbranch amounts\nfilter le 999\nsum by block\ncollect small_by_block\ningredient nonce\ncollect nonce'};
 
-      window.editor=GatewayAlchemy.mount({root:document.querySelector('div'),coverage:async({fields,from,to})=>fields.map(field=>({field,status:'partial',gaps:[{from:3,to:4}],sources:['Saved amounts']})),list:async()=>[{title:'Amounts',id:'amounts',revision:'abc',recipe:'blocks\ningredient value_sats\ncollect amounts'}],
+      window.editor=GatewayAlchemy.mount({root:document.querySelector('div'),coverage:async({fields,from,to})=>fields.map(field=>({field,status:'partial',gaps:[{from:3,to:4}],sources:['Saved amounts']})),list:async()=>window.vialFixtures||[{title:'Amounts',id:'amounts',revision:'abc',recipe:'blocks\ningredient value_sats\ncollect amounts'}],
         load:async id=>{if(id!=='split')throw Error('Unexpected recipe');return {...window.saved}},
         preview:async q=>{window.calls.push({kind:'test',...q});return {rows:[],count:0,page_size:25,offset:0}},
         save:async q=>{window.calls.push({kind:'save',...q});return {...q,revision:'updated'}},
@@ -36,7 +36,7 @@ async function withEditor(run,viewport={width:1230,height:820}){
     });
     const act=key=>page.locator('[data-al-action="'+key+'"]');
     const click=async(...keys)=>{for(const k of keys)await act(k).click()};
-    const code=async()=>{await click('code');const t=await page.locator('.al-result pre').innerText();await click('collapse');return t};
+    const code=async()=>{await click('code');const t=await page.locator('.al-result pre').textContent();await click('collapse');return t};
     const collect=async name=>{await page.locator('#al-name').fill(name);await click('collect')};
     const open=async recipe=>page.evaluate(recipe=>editor.open({recipe,title:'Fixture'}),recipe);
     const tab=i=>page.locator('.al-stages [data-stage="'+i+'"]');

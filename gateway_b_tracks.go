@@ -76,7 +76,7 @@ func (e bTrackEntry) canRun() bool {
 	// interpreter may run its own recipes but never inherits older revisions.
 	previous := false
 	for _, version := range []string{priorTableInterpreter, sparseTableInterpreter, blockFieldsInterpreter,
-		alchemyInterpreter, extendedAlchemyInterpreter, bottleInterpreter, structureInterpreter, ledgerInterpreter, parseInterpreter, progressInterpreter, sourceSpanInterpreter, instructionInterpreter, instructionFieldInterpreter, sharedScriptInterpreter, opcodeSetInterpreter, operationInterpreter, rangeInterpreter, colourInterpreter, allocationInterpreter, positionInterpreter, counterInterpreter, portableCounterInterpreter, savedFieldInterpreter} {
+		alchemyInterpreter, extendedAlchemyInterpreter, bottleInterpreter, structureInterpreter, ledgerInterpreter, parseInterpreter, progressInterpreter, sourceSpanInterpreter, instructionInterpreter, instructionFieldInterpreter, sharedScriptInterpreter, opcodeSetInterpreter, operationInterpreter, rangeInterpreter, colourInterpreter, allocationInterpreter, positionInterpreter, counterInterpreter, portableCounterInterpreter, directFieldInterpreter, savedFieldInterpreter} {
 		if version == current {
 			return previous
 		}
@@ -88,7 +88,8 @@ func (e bTrackEntry) canRun() bool {
 }
 
 // Saved field evaluation keeps the live recipe and checkpoint formats unchanged.
-const savedFieldInterpreter = "57cd45d7f9d2b8e99514cb48bb4df7d52ae0df201806d99d4a44553c6820a187"
+const directFieldInterpreter = "57cd45d7f9d2b8e99514cb48bb4df7d52ae0df201806d99d4a44553c6820a187"
+const savedFieldInterpreter = "3265e5fe5037223fbafb2632febd81077635cc8639a35d7a6589fa224f3b25e0"
 
 // Git stores the same Python sources with LF endings in a fresh checkout.
 const portableCounterInterpreter = "d4c110873a6bd57873fb22463c8ece58dbb9ebd85e20cb7815f5e8ea9af63008"
@@ -258,7 +259,15 @@ func (a *app) saveBTrack(ctx context.Context, e bTrackEntry, previous string) (b
 		Runnable bool
 		State    *bTrackStateSpec
 	}
-	if err := a.bTrackCall(ctx, "plan", map[string]string{"recipe": e.Recipe}, &plan); err != nil {
+	request := map[string]string{"recipe": e.Recipe}
+	if src := bCollectionSourceOf(e.Recipe); src != nil {
+		producer, err := a.bCollectionProducer(e.ID, src)
+		if err != nil {
+			return e, err
+		}
+		request["producer"] = producer.Recipe
+	}
+	if err := a.bTrackCall(ctx, "plan", request, &plan); err != nil {
 		return e, err
 	}
 	e.Schema, e.Kind, e.Runnable, e.State = plan.Schema, plan.Kind, plan.Runnable, plan.State

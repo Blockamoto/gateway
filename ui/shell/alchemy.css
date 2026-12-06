@@ -591,3 +591,37 @@
 #workspace-alchemy-panel .al-source-line .al-drop-input{min-height:26px;flex:0 0 25px;padding:0;border:0;font-size:19px;background:none;color:var(--muted)}
 #workspace-alchemy-panel .al-source-line .al-drop-input:hover{color:var(--accent)}
 .al-source-line .al-review-item{flex:1}
+
+/* The text buffer is a draft. Keep Apply and the validation message in view. */
+.alchemy-lab .al-text-panel{display:flex;flex-direction:column;box-sizing:border-box;min-height:100%;gap:10px;padding:4px 4px 12px}
+.alchemy-lab .al-text-panel label{font-size:13px;color:var(--muted)}
+.alchemy-lab .al-text-compare{align-self:flex-start;color:var(--muted)}
+.alchemy-lab .al-text-panel textarea{flex:1 1 auto;width:100%;box-sizing:border-box;min-height:9em;resize:vertical;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--text);font:14px/1.6 ui-monospace,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.alchemy-lab .al-text-panel textarea:focus{outline:2px solid var(--sky);outline-offset:1px}
+.alchemy-lab .al-text-panel textarea[aria-invalid]{border-color:var(--accent)}
+.alchemy-lab #al-text-error{padding:6px 10px;border-inline-start:3px solid var(--accent);font-size:14px;overflow-wrap:anywhere}
+.alchemy-lab .al-text-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.alchemy-lab .al-text-actions button:first-child{margin-inline-end:auto}
+.alchemy-lab .al-text-pending:after{content:' •';color:var(--accent)}
+@media(max-width:600px){.alchemy-lab .al-text-panel textarea{font-size:16px}}
+
+/* A recipe can be identified without saving it or changing the test range. */
+#workspace-alchemy-panel .al-file [data-al-action=fingerprint]{
+  display:inline-grid;place-items:center;flex:none;width:32px;color:var(--accent)
+}
+#al-fingerprint{
+  box-sizing:border-box;width:min(430px,calc(100% - 24px));padding:20px;
+  color:var(--text);background:var(--panel);border:1px solid var(--pipe);
+  border-radius:14px;box-shadow:inset 0 0 0 3px var(--bg),0 14px 55px #0006
+}
+#al-fingerprint::backdrop{background:#06141bb0}
+#al-fingerprint h2{margin:0;color:var(--accent);font:20px var(--display,Georgia,serif)}
+#al-fingerprint p,#al-fingerprint-status{font-size:13px;line-height:1.45;color:var(--muted)}
+#al-fingerprint label{font:600 12px ui-monospace,monospace}
+#workspace-alchemy-panel #al-fingerprint-value{
+  display:block;box-sizing:border-box;width:100%;margin-top:6px;padding:9px;
+  font:14px/1.5 ui-monospace,monospace;color:var(--text);background:var(--bg);
+  border:1px solid var(--line);border-radius:7px;resize:none;overflow-wrap:anywhere
+}
+#al-fingerprint .al-row{justify-content:flex-end}
+#al-fingerprint-status{margin-right:auto}

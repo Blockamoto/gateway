@@ -176,6 +176,11 @@ window.GatewayAlchemyBridge=(()=>{
     }
     const bridge={
       root,preview,page,save,
+      async validateText(recipe){
+        // Planning checks syntax and types without fetching or indexing a block.
+        const plan=await request('/api/validate',{recipe,source:{mode:'single',height:0}});
+        if(!plan.valid||plan.kind!=='alchemy')throw Error('Choose an Alchemy recipe starting with blocks.');
+      },
       previewSaved:query=>request('/api/run-saved-field',query),
       coverage:query=>savedCoverage(api,query),
       list:async()=> (await api('recipe-tracks')).recipes,

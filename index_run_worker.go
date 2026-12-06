@@ -76,7 +76,7 @@ func (c *indexRunConsumer) headerOnlyRecipe() bool {
 		return false
 	}
 	if track, ok := c.recipe.(*bTrackConsumer); ok {
-		return track.e.headerBottle() != ""
+		return track.e.headerBottle() != "" || bCollectionSourceOf(track.e.Recipe) != nil
 	}
 	return c.progress.Recipe.Source == recipeHeaderSource
 }

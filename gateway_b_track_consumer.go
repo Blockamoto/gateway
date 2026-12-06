@@ -41,6 +41,9 @@ func (a *app) evaluateBTrackFrom(ctx context.Context, e bTrackEntry, b blockView
 	if !e.canRun() {
 		return nil, fmt.Errorf("recipe revision requires a different Workbench interpreter")
 	}
+	if src := bCollectionSourceOf(e.Recipe); src != nil {
+		return a.evaluateCollection(ctx, e, src, b.Height, b.Hash, prior)
+	}
 	if b.verifiedHeader != nil && b.VerificationState == "selected_header_only" && b.Verification.HeaderChainMatch {
 		return e.headerResult(b)
 	}

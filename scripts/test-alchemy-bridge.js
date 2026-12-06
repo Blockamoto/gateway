@@ -17,6 +17,9 @@ async function main(){
   const document={createElement:()=>root,dispatchEvent:event=>events.push(event)};
   const fetch=async(path,options)=>{
     requests.push({path,body:options.body&&JSON.parse(options.body)});
+    if(path==='/api/validate')return JSON.parse(options.body).recipe.includes('wrong')
+      ?{ok:false,status:400,text:async()=>'{"error":"Line 2: unknown field"}'}
+      :{ok:true,text:async()=>'{"valid":true,"kind":"alchemy"}'};
     if(path==='/api/run')return {ok:true,text:async()=>'{"run_id":"test","count":26,"rows":[{"amount":18446744073709551615}]}'};
     if(path==='/api/result/test?offset=25')return {ok:true,text:async()=>'{"offset":25,"rows":[{"amount":1}]}'};
     return {ok:false,status:404,text:async()=>'{"error":"Expired preview"}'};
@@ -58,6 +61,11 @@ async function main(){
   const second=await bridge.page({run_id:run.run_id,offset:25});
   assert.equal(second.rows[0].amount,1);
   await assert.rejects(bridge.page({run_id:'bad',offset:0}),/Expired preview/);
+  const draft='blocks\ningredient nonce\ncollect nonce';
+  await bridge.validateText(draft);
+  assert.deepEqual(requests.at(-1),{path:'/api/validate',body:{recipe:draft,source:{mode:'single',height:0}}});
+  await assert.rejects(bridge.validateText(draft.replace('nonce','wrong')),/Line 2: unknown field/);
+  assert.equal(definition,undefined);assert.equal(refreshes,0);
   const saved=await bridge.save({recipe,title:'  Totals  '});
   assert.equal(saved.title,'Totals');assert.match(saved.id,/^recipe-/);assert.equal(added,undefined);
   assert.equal((await bridge.list())[0],saved);assert.equal(await bridge.load(saved.id),saved);

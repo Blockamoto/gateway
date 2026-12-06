@@ -180,7 +180,7 @@ func (w *bRecipeWorker) exchange(ctx context.Context, method, path string, body 
 		}
 		var value any
 		var sourceErr error
-		if path == "/internal/track/saved" {
+		if path == "/internal/track/saved" || (path == "/internal/track/collection" && frame.Source != "track_keys") {
 			sourceErr = errors.New("saved field tests cannot request additional sources")
 		} else if frame.Source == "track_keys" {
 			value, sourceErr = readTrackKeys(tree, frame.Keys)
@@ -225,6 +225,34 @@ func (w *bRecipeWorker) serve(rw http.ResponseWriter, r *http.Request, method st
 		if len(body) == 0 || body[0] != '{' || !json.Valid(body) {
 			bRecipeError(rw, 400, errors.New("expected a JSON object"))
 			return
+		}
+	}
+	// Source recipes consume signed-off collection receipts. Divert them
+	// before the ordinary preview worker can request Bitcoin block bodies.
+	if r.URL.Path == "/api/run" {
+		var run struct {
+			Recipe string
+			Source struct {
+				Mode               string
+				Height, Start, End *int64
+			}
+		}
+		if json.Unmarshal(body, &run) == nil {
+			if src := bCollectionSourceOf(run.Recipe); src != nil {
+				from, to := run.Source.Start, run.Source.End
+				if run.Source.Mode == "single" {
+					from, to = run.Source.Height, run.Source.Height
+				} else if run.Source.Mode != "range" {
+					bRecipeError(rw, 400, fmt.Errorf("choose a block or range for the saved collection"))
+					return
+				}
+				raw, _ := json.Marshal(map[string]any{"id": src.ID, "revision": src.Revision, "ingredient": src.Ingredient, "recipe": run.Recipe, "from": from, "to": to})
+				clone := r.Clone(r.Context())
+				clone.Body = io.NopCloser(bytes.NewReader(raw))
+				clone.ContentLength = int64(len(raw))
+				w.app.handleBSavedFieldRun(rw, clone)
+				return
+			}
 		}
 	}
 	if r.URL.Path == "/api/run" && r.Header.Get("Accept") == "application/x-ndjson" {

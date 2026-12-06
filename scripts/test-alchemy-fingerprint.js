@@ -1,0 +1,43 @@
+'use strict';
+const {createHash}=require('node:crypto');
+const assert=require('node:assert/strict');
+const {withEditor}=require('./test-alchemy-stages');
+const sha=s=>createHash('sha256').update(s,'utf8').digest('hex');
+const recipe='blocks\ningredient nonce\ncollect nonce';
+const local='blocks\nsource amounts abc amounts sats output\ningredient saved_output_sats\ncollect amounts';
+
+async function verify({page,act,open,click}){
+  const calculate=text=>page.evaluate(text=>GatewayAlchemy.fingerprint(text),text);
+  assert.deepEqual(await calculate(recipe),{sha256:sha(recipe),local:false});
+  assert.deepEqual(await calculate('  \r\n'+recipe.split('\n').join('  \r\n\t\r\n\t')+' \r'),await calculate(recipe));
+  assert.notEqual((await calculate(recipe.replaceAll('nonce','version'))).sha256,sha(recipe));
+  assert.notEqual((await calculate(local)).sha256,(await calculate(local.replace(' abc ',' xyz '))).sha256);
+  assert(await act('fingerprint').isDisabled());
+  await open(recipe);
+  const dialog=page.locator('#al-fingerprint'),hash=page.locator('#al-fingerprint-value');
+  const show=async (recipe,scope)=>{
+    await click('fingerprint');await dialog.waitFor();
+    assert.equal(await hash.inputValue(),sha(recipe));assert.match(await dialog.innerText(),scope);
+    assert(await dialog.evaluate(e=>e.scrollWidth<=e.clientWidth&&e.getBoundingClientRect().right<=innerWidth));
+  };
+  await show(recipe,/Portable fingerprint/);
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>window.copiedHash=text}}));
+  await page.locator('#al-copy-fingerprint').click();
+  assert.equal(await page.evaluate(()=>window.copiedHash),sha(recipe));
+  await page.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});
+  await page.locator('#al-title').fill('Renamed');await page.locator('#al-from').fill('123');
+  await show(recipe,/Portable/);
+  await page.locator('#al-close-fingerprint').click();
+  await page.setViewportSize({width:390,height:844});
+  await open(local);await show(local,/Local fingerprint/);
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:undefined}));
+  await page.locator('#al-copy-fingerprint').click();
+  assert(await hash.evaluate(e=>e.selectionStart===0&&e.selectionEnd===64));
+  await page.locator('#al-close-fingerprint').click();
+  await click('code');await page.locator('#al-recipe-text').fill(recipe);
+  assert(await act('fingerprint').isDisabled());
+  await click('revert-text');assert(await act('fingerprint').isEnabled());
+  assert.deepEqual(await page.evaluate(()=>window.calls),[]);
+  console.log('PASS portable SHA-256, normalized text, local references, title/range independence, copy and narrow layout');
+}
+withEditor(verify).catch(e=>{console.error(e);process.exitCode=1});

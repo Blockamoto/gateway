@@ -5,6 +5,7 @@ emit the running snapshot for this height and use the Workbench checkpoint.
 """
 from dataclasses import dataclass
 import re
+import json
 
 import alchemy_fields
 import alchemy_structure
@@ -47,6 +48,10 @@ class Stream:
                 ("decoded_input_script", "decoded_output_script", "decoded_witness_script"))
 
     def parents(self):
+        if self.level == "token" and self.field.startswith("saved_"):
+            # The serialized token carries its own input/output coordinates.
+            # Only tx and block are common to all script families.
+            return ("tx", "block")
         if self.level == "token":
             parent = alchemy_fields.field_parent(self.field)
             return (parent, *ANCESTORS[parent])
@@ -90,7 +95,69 @@ def predicate(stream, args):
     return op, value
 
 
+SAVED_TYPES = {"number":"uint", "uint":"uint", "sats":"uint", "int":"int",
+               "hex":"bytes", "text":"text", "bool":"bool"}
+
+
+def source_spec(lines):
+    choices = [(i, line[1:]) for i, line in enumerate(lines) if line[0] == "source"]
+    if not choices:
+        return None
+    i, args = choices[0]
+    if (len(choices) != 1 or i != (2 if lines[1][0] == "state" else 1)
+            or len(args) not in (5, 6)
+            or not re.fullmatch("[a-z0-9][a-z0-9_-]{0,63}", args[0])
+            or not re.fullmatch("[a-f0-9]{64}", args[1]) or not NAME.fullmatch(args[2])
+            or args[3] not in SAVED_TYPES or args[4] not in (*ANCESTORS, "token")
+            or len(args) == 6 and not re.fullmatch("[a-zA-Z_][a-zA-Z_0-9]{0,63}", args[5])):
+        raise ValueError("Use one source <id> <revision> <vial> <type> <level> [column] after blocks and optional state")
+    return dict(id=args[0], revision=args[1], bottle=args[2], kind=args[3], level=args[4],
+                column=args[5] if len(args)==6 else "", ingredient=f"saved_{args[4]}_{args[3]}")
+
+
+def source_contract(spec, producer, height=None):
+    # Check the producer even for an empty, fully covered block. Sample rows
+    # cannot prove which collection exists, or what its declared output is.
+    if not accepts(producer):
+        raise ValueError("The selected source must be an Alchemy recipe")
+    steps, state = plan(producer)
+    origin = state["origin"] if state else 0
+    active, saved = True, {}
+    for op, args, stream in steps:
+        if op == "ingredient":
+            active = height is None or height >= origin
+        elif op == "branch":
+            active = saved[args[0]]
+        elif height is not None and op in ("between", "since"):
+            active = active and height >= args[0] and (op == "since" or args[1] is None or height <= args[1])
+        if op != "collect":
+            continue
+        saved[args[0]] = active
+        if args[0] != spec["bottle"]:
+            continue
+        if not active:
+            raise ValueError(f"Insufficient history: source vial outside its declared range at height {height}")
+        level = stream.level if len(args)==1 else "block"
+        kind = stream.kind
+        if spec["column"]:
+            if kind != "record" or spec["column"] not in stream.structure.kinds:
+                raise ValueError("This record field is not declared by the source vial")
+            kind = stream.structure.kinds[spec["column"]]
+        elif kind == "record":
+            kind = "text"  # serialized record
+        if stream.btc:
+            kind = "text"
+        expected = SAVED_TYPES[spec["kind"]]
+        if level != spec["level"] or not (kind == expected or
+                (kind=="hash256" and expected=="bytes") or
+                (kind=="int" and spec["kind"]=="number")):
+            raise ValueError("The saved vial type or level differs from the recipe")
+        return kind, ("interval" if args[1] else "running") if len(args)>1 else level
+    raise ValueError("The selected source vial does not exist at that revision")
+
+
 def plan(lines):
+    spec = source_spec(lines)
     stream, origin, collected = None, None, False
     steps, slots, saved = [], [], {}
     keyed = False
@@ -98,6 +165,8 @@ def plan(lines):
     seed, saved_seeds, colours = None, {}, {}
     for n, (op, *args) in enumerate(lines[1:], 2):
         try:
+            if op == "source":
+                continue
             if op == "state":
                 if (n != 2 or len(args) != 2 or args[0] != "from"
                         or not re.fullmatch(r"0|[1-9][0-9]{0,9}", args[1]) or int(args[1]) > 2147483647):
@@ -112,7 +181,12 @@ def plan(lines):
                 if len(args) != 1:
                     raise ValueError("Choose one field or named bottle")
                 if op == "ingredient":
-                    level, kind = alchemy_fields.field_info(args[0])
+                    if spec:
+                        if args[0] != spec["ingredient"]:
+                            raise ValueError("Every branch must start from the pinned source vial")
+                        level, kind = spec["level"], SAVED_TYPES[spec["kind"]]
+                    else:
+                        level, kind = alchemy_fields.field_info(args[0])
                     stream = Stream(level, kind, args[0])
                 else:
                     seed = saved_seeds.get(args[0])
@@ -388,6 +462,8 @@ _SAVED_OPS = frozenset((*REDUCE, "ingredient", "branch", "collect", "filter",
 
 
 def saved_ingredient(steps, definition):
+    if steps and steps[0][2].field.startswith("saved_"):
+        return steps[0][2].field
     if definition is not None or any(op not in _SAVED_OPS for op, _, _ in steps):
         return None
     fields = {s.field for op, _, s in steps if op == "ingredient"}
@@ -415,7 +491,7 @@ def _saved_scalar(value, kind):
     raise ValueError("Saved value does not match its ingredient type")
 
 
-def saved_rows(field, bottle, height, block_hash, transactions, rows):
+def saved_rows(field, bottle, height, block_hash, transactions, rows, *, spec=None, contract=None):
     """Validate redundant storage coordinates and restore the source stream.
 
     Go verifies the producer recipe, chain and block receipt. The transaction
@@ -423,7 +499,14 @@ def saved_rows(field, bottle, height, block_hash, transactions, rows):
     """
     if not isinstance(bottle, str) or not NAME.fullmatch(bottle):
         raise ValueError("Select a saved source bottle")
-    level, kind = alchemy_fields.field_info(field)
+    if spec:
+        if spec["bottle"] != bottle or field != spec["ingredient"]:
+            raise ValueError("Saved collection does not match the selected vial")
+        level = spec["level"]
+        kind, group = contract
+    else:
+        level, kind = alchemy_fields.field_info(field)
+        group = level
     coords = set(Stream(level, kind, field).parents()) | {level}
     required = {ORDINAL[key] for key in coords if key != "block"}
     previous = None
@@ -431,23 +514,41 @@ def saved_rows(field, bottle, height, block_hash, transactions, rows):
     for entry in rows:
         fields = entry.get("fields") if isinstance(entry, dict) else None
         if (not isinstance(fields, dict) or fields.keys() != SCHEMA.keys()
-                or fields["bottle"] != bottle or fields["group"] != level
+                or fields["bottle"] != bottle or fields["group"] != group
                 or fields["block_hash"] != block_hash
-                or any(type(fields[k]) is not int or fields[k] != height for k in ("height","from_height"))):
+                or type(fields["height"]) is not int or fields["height"] != height
+                or type(fields["from_height"]) is not int or not 0 <= fields["from_height"] <= height
+                or group == level and fields["from_height"] != height):
             raise ValueError("Saved row differs from the selected block or source bottle")
-        row = dict(height=height, block_hash=block_hash, value=_saved_scalar(fields["value"], kind))
+        value = fields["value"]
+        if spec and spec["column"]:
+            if not isinstance(value, str) or not isinstance((record := json.loads(value)), dict):
+                raise ValueError("Expected a collected record")
+            if record.get(spec["column"]) is None:
+                continue  # optional field absent, just like the native field operation
+            value = record[spec["column"]]
+        if spec and kind == "text":
+            if not isinstance(value, str):
+                raise ValueError("Expected saved text")
+        else:
+            value = _saved_scalar(value, kind)
+        row = dict(height=height, block_hash=block_hash, value=value)
         for key in ORDINAL.values():
             value = fields[key]
             if key != "token_index" and (type(entry.get(key)) is not type(value) or entry.get(key) != value):
                 raise ValueError("Saved row and source coordinates disagree")
-            if key in required:
+            if key in required or spec and value is not None:
                 if type(value) is not int or not 0 <= value < bitcoin.MAX_BLOCK_BYTES:
                     raise ValueError("Invalid saved source coordinate")
                 row[key] = value
             elif value is not None:
                 raise ValueError("Unexpected source coordinate for saved ingredient")
         position = tuple(row[k] for k in ORDINAL.values() if k in required)
-        if previous is not None and position <= previous:
+        if spec and ("item_index" in row and "input_index" not in row or
+                     "input_index" in row and "output_index" in row or
+                     "tx_index" not in row and any(k in row for k in ("input_index","output_index","item_index"))):
+            raise ValueError("Invalid saved record coordinates")
+        if not spec and previous is not None and position <= previous:
             raise ValueError("Saved coordinates must be distinct and in Bitcoin order")
         previous = position
         if "tx_index" in row:
@@ -474,6 +575,8 @@ def run_saved(steps, definition, field, height, block_hash, selected, budget):
 
 
 def run_block(steps, definition, raw, height, block, state, budget, keyed=None):
+    if steps and steps[0][2].field.startswith("saved_"):
+        raise ValueError("This recipe requires a verified collection input, never a raw block")
     modes = {args[0] for op,args,_ in steps if op == "ledger"}
     tracks = {args[0] for op,args,_ in steps if op == "track"}
     if any(op == "number_positions" for op,_,_ in steps):

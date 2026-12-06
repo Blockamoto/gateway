@@ -60,6 +60,10 @@ func (e bTrackEntry) directFieldBottle(field string) string {
 }
 
 func (a *app) bSavedFieldRows(ctx context.Context, id, revision, field string, height int64, hash string) (bSavedFieldInput, error) {
+	return a.bCollectionRows(ctx, id, revision, field, "", height, hash)
+}
+
+func (a *app) bCollectionRows(ctx context.Context, id, revision, field, bottle string, height int64, hash string) (bSavedFieldInput, error) {
 	var empty bSavedFieldInput
 	if err := bTrackCheckPoint(ctx, height, hash); err != nil {
 		return empty, err
@@ -71,7 +75,10 @@ func (a *app) bSavedFieldRows(ctx context.Context, id, revision, field string, h
 	if err != nil {
 		return empty, err
 	}
-	bottle := e.directFieldBottle(field)
+	direct := bottle == ""
+	if direct {
+		bottle = e.directFieldBottle(field)
+	}
 	if bottle == "" {
 		return empty, fmt.Errorf("recipe has no direct collection for %q", field)
 	}
@@ -117,7 +124,7 @@ func (a *app) bSavedFieldRows(ctx context.Context, id, revision, field string, h
 			continue
 		}
 		if string(row.Fields["height"]) != heightJSON || string(row.Fields["block_hash"]) != hashJSON ||
-			string(row.Fields["from_height"]) != heightJSON || len(row.Fields) != len(e.Schema) {
+			direct && string(row.Fields["from_height"]) != heightJSON || len(row.Fields) != len(e.Schema) {
 			return empty, fmt.Errorf("saved field row differs from block or schema at height %d", height)
 		}
 		for key := range e.Schema {

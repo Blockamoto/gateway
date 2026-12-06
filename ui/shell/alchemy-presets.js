@@ -65,6 +65,14 @@
     if(full)all.push({group:'Inscriptions & Bitmap',title:'Inscription positions',description:'Keep the script byte offset of each match without its content.',
       recipe:full.recipe.replace(/collect inscriptions$/,'field script_offset\ncollect inscription_positions')});
     for(const draft of global.GatewayAlchemyProtocols?.messages()||[])all.push({group:'Inscriptions & Bitmap',...draft});
+    // Preserve the independently editable readers, and expose one shared
+    // transition for users who want both events and account changes.
+    const messages=all.find(t=>t.title==='BRC-20 messages');
+    if(messages)add('Protocols','BRC-20 index',
+      'Experimental classic four-byte tickers. Keep candidate messages, tracked activity and balance changes in separate vials. Requires spend history from Genesis.',[
+      'state from 0',...messages.recipe.split('\n').slice(1),
+      'ingredient decoded_tx','track brc20_events','collect brc20_events',
+      'ingredient decoded_tx','track brc20_balances','collect brc20_balances']);
     const numbered='number_positions '+encode(numbering);
     for(const [key,{step,title,description}] of Object.entries(operations)){
       // Saved readers keep their schema. New drafts expose the body match.

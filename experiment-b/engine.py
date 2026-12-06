@@ -324,6 +324,8 @@ class Engine:
         receipts = []
         if kind == "alchemy" and parent is None:
             steps, definition = alchemy.plan(lines)
+            if alchemy.source_spec(lines):
+                raise ValueError("Run this recipe from its pinned collection")
             if definition and definition.get("keyed") and keyed is None:
                 if prior_state is not None:
                     raise ValueError("A prior keyed checkpoint is required")

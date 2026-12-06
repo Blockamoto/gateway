@@ -37,12 +37,29 @@ func (a *app) handleBSavedFieldRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	src := bCollectionSourceOf(q.Recipe)
+	var producer bTrackEntry
+	planRequest := map[string]string{"recipe": q.Recipe}
+	if src != nil {
+		if src.ID != q.ID || src.Revision != q.Revision || src.Ingredient != q.Ingredient {
+			bRecipeError(w, 400, fmt.Errorf("saved input differs from the recipe source"))
+			return
+		}
+		var err error
+		producer, err = a.bCollectionProducer("", src)
+		if err != nil {
+			bRecipeError(w, 409, err)
+			return
+		}
+		planRequest["producer"] = producer.Recipe
+	}
 	var plan struct {
+		State      *bTrackStateSpec
 		Kind       string
 		Schema     map[string]string
 		Ingredient string `json:"saved_ingredient"`
 	}
-	if err := a.bTrackCall(ctx, "plan", map[string]string{"recipe": q.Recipe}, &plan); err != nil {
+	if err := a.bTrackCall(ctx, "plan", planRequest, &plan); err != nil {
 		bRecipeError(w, 400, err)
 		return
 	}
@@ -50,6 +67,12 @@ func (a *app) handleBSavedFieldRun(w http.ResponseWriter, r *http.Request) {
 		bRecipeError(w, 400, fmt.Errorf("this recipe cannot run from the selected saved ingredient"))
 		return
 	}
+	if plan.State != nil && *q.From != plan.State.Origin {
+		bRecipeError(w, 409, fmt.Errorf("insufficient history: start the test at the declared state origin %d", plan.State.Origin))
+		return
+	}
+	var previous map[string]uint64
+	var keys json.RawMessage
 	var buf bytes.Buffer
 	buf.WriteString(`{"rows":[`)
 	count := 0
@@ -60,21 +83,29 @@ func (a *app) handleBSavedFieldRun(w http.ResponseWriter, r *http.Request) {
 			bRecipeError(w, 409, fmt.Errorf("selected header unavailable at height %d", h))
 			return
 		}
-		input, err := a.bSavedFieldRows(ctx, q.ID, q.Revision, q.Ingredient, h, hash)
+		bottle := ""
+		if src != nil {
+			bottle = src.Bottle
+		}
+		input, err := a.bCollectionRows(ctx, q.ID, q.Revision, q.Ingredient, bottle, h, hash)
 		if err != nil {
 			bRecipeError(w, 409, fmt.Errorf("saved field unavailable at height %d: %w", h, err))
 			return
 		}
 		chain = append(chain, hash)
-		request := struct {
-			bSavedFieldInput
-			Recipe string `json:"recipe"`
-		}{input, q.Recipe}
-		var result bTrackResult
+		request := bCollectionRequest{bSavedFieldInput: input, Recipe: q.Recipe, Producer: producer.Recipe, SourceID: q.ID, SourceRevision: q.Revision, Preview: true, Previous: previous, PreviewKeys: keys}
+		var result bCollectionReply
 		result.Height = -1
 		if err = a.bTrackCall(ctx, "saved", request, &result); err != nil {
 			bRecipeError(w, 400, fmt.Errorf("saved field test at height %d: %w", h, err))
 			return
+		}
+		if plan.State != nil {
+			if result.Checkpoint == nil || result.Checkpoint.Values == nil {
+				bRecipeError(w, 500, fmt.Errorf("missing saved input checkpoint"))
+				return
+			}
+			previous, keys = result.Checkpoint.Values, result.PreviewKeys
 		}
 		if result.Height != h || result.Hash != hash || result.Kind != plan.Kind || !maps.Equal(result.Schema, plan.Schema) || result.Rows == nil {
 			bRecipeError(w, 500, fmt.Errorf("invalid saved field test result at height %d", h))

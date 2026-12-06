@@ -122,16 +122,49 @@ def saved_operation(lines, body):
             raise ValueError("Invalid saved transaction inventory")
         previous = tx["tx_index"]
         txs[previous] = tx
-    selected = alchemy.saved_rows(field, body.get("bottle"), height, block_hash, txs, entries)
+    spec = alchemy.source_spec(lines)
+    contract = None
+    if spec:
+        if (spec["id"],spec["revision"]) != (body.get("source_id"),body.get("source_revision")):
+            raise ValueError("Source recipe revision changed")
+        contract = alchemy.source_contract(spec, instructions(body["producer"]), height)
+    selected = alchemy.saved_rows(field, body.get("bottle"), height, block_hash, txs, entries,
+                                  spec=spec, contract=contract)
     budget = {"work": 32 * MAX_ROWS, "out": MAX_ROWS, "bytes": 32_000_000}
-    result = alchemy.run_saved(steps, definition, field, height, block_hash, selected, budget)
+    state, keyed = None, None
+    if definition:
+        if height < definition["origin"]:
+            raise ValueError("This test starts before the declared state origin")
+        if height == definition["origin"]:
+            state = dict.fromkeys(definition["slots"], 0)
+        else:
+            state = body.get("previous")
+            if (not isinstance(state,dict) or set(state)!=set(definition["slots"]) or
+                    any(type(v) is not int or not 0<=v<=alchemy.MAX_UINT for v in state.values())):
+                raise ValueError("Insufficient history. Start at the declared state origin or resume the saved track.")
+        if definition.get("keyed"):
+            if body.get("preview"):
+                keyed = KeyedState()
+                keyed.values = body.get("preview_keys") or {}
+            else:
+                keyed = KeyedState(lookup)
+    result = alchemy._run_steps(steps,height,block_hash,budget,selected=selected,
+                                definition=definition,state=state,keyed=keyed)
     positions = ("tx_index", "input_index", "output_index", "item_index")
     rows = [dict(fields=r, **{k:r[k] for k in positions if r[k] is not None}) for r in result]
     referenced = {r["tx_index"] for r in result if r["tx_index"] is not None}
     transactions = [tx for tx in inventory if tx["tx_index"] in referenced]
-    return {"height":height, "block_hash":block_hash, "kind":"alchemy", "schema":alchemy.SCHEMA,
+    reply = {"height":height, "block_hash":block_hash, "kind":"alchemy", "schema":alchemy.SCHEMA,
             "transactions":transactions, "transaction_count":count if count != len(transactions) else 0,
             "rows":rows}
+    if definition:
+        reply["checkpoint"] = {"values": state}
+    if keyed:
+        if body.get("preview"):
+            reply["preview_keys"] = keyed.values
+        else:
+            reply["key_changes"] = keyed.changes
+    return reply
 
 
 def track_operation(api, path, body):
@@ -144,11 +177,14 @@ def track_operation(api, path, body):
         reply = {"version":VERSION,"lines":lines,"kind":kind,"schema":schemas[-1],"runnable":is_blocks,
                  "state":state_definition(lines)}
         if alchemy.accepts(lines):
+            spec = alchemy.source_spec(lines)
+            if spec and "producer" in body:
+                alchemy.source_contract(spec, instructions(body["producer"]))
             field = alchemy.saved_ingredient(*alchemy.plan(lines))
             if field:
                 reply["saved_ingredient"] = field
         return 200, reply, None
-    if path == "/internal/track/saved":
+    if path in ("/internal/track/saved", "/internal/track/collection"):
         return 200, saved_operation(lines, body), None
     if path != "/internal/track/run" or not is_blocks:
         raise ValueError("Recipe does not accept selected blocks")

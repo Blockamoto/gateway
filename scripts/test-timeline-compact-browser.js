@@ -95,6 +95,46 @@ const receipt={passed:false,fixture:true,starts:0,checks:[],requests:[],errors:[
   assert.deepEqual(await page.evaluate(()=>timeline.getView()),{from:0,to:999999,fit:true});assert.equal(await page.evaluate(()=>timeline.getPlayhead()),42);receipt.checks.push('Parent and handle fit preserve selection through chain/transaction/output/five-billion-sat scopes.');
   await page.evaluate(()=>timeline.zoomIntoFocus());await thumb.locator('.start').dblclick();assert.equal(await page.evaluate(()=>timeline.getView().fit),true,'Edge double-click fits chain too');
   const identity=await compact.locator('#timeline-run-start').evaluateHandle(n=>n);await pull.click();assert.equal(await pull.getAttribute('aria-expanded'),'true');assert(await page.locator('#timeline-mark-in').isVisible());assert(await page.locator('#timeline-fit').isVisible());assert(await page.locator('#workspace-timeline-fullscreen').isVisible());assert.equal(await page.locator('.timeline-transport-actions #timeline-run-start').evaluate((n,old)=>n===old,identity),true,'Same real Play button is retained in expanded view');
+  await page.evaluate(()=>{
+    window.resizeWrites=[];
+    const set=Storage.prototype.setItem;
+    Storage.prototype.setItem=function(key,value){
+      if(['gateway.timeline.panel-ratio','gateway.workspace.viewport-ratios'].includes(key))resizeWrites.push(key);
+      return set.call(this,key,value);
+    };
+    document.addEventListener('pointerdown',e=>{window.resizeID=e.pointerId},true);
+  });
+  for(const [id,key,arrow] of [['timeline-divider','gateway.timeline.panel-ratio','ArrowUp'],['workspace-viewport-divider','gateway.workspace.viewport-ratios','ArrowLeft']]){
+    const divider=page.locator('#'+id);
+    const writes=()=>page.evaluate(key=>resizeWrites.filter(k=>k===key).length,key);
+    const position=async()=>Number(await divider.getAttribute('aria-valuenow'));
+    await divider.press('Home');
+    const start=await position(),baseline=await writes();
+    async function move(){
+      const box=await divider.boundingBox();assert(box,id+' should be visible');
+      const x=box.x+box.width*(arrow==='ArrowUp'?.25:.5),y=box.y+box.height/2;
+      assert(await divider.evaluate((node,{x,y})=>node.contains(document.elementFromPoint(x,y)),{x,y}),id+' hit area');
+      await page.mouse.move(x,y);await page.mouse.down();
+      await page.mouse.move(x-(arrow==='ArrowLeft'?60:0),y-(arrow==='ArrowUp'?60:0),{steps:8});
+      assert(await position()>start,id+' should resize during drag');
+    }
+    await move();
+    await divider.evaluate(n=>n.dispatchEvent(new PointerEvent('pointercancel',{bubbles:true,pointerId:resizeID})));
+    await page.mouse.up();
+    assert.equal(await writes(),baseline,id+' saved a cancelled drag');
+    assert.equal(await position(),start);
+    await move();await page.keyboard.press('Escape');await page.mouse.up();
+    assert.equal(await position(),start);
+    assert.equal(await writes(),baseline);
+    await move();await page.mouse.up();
+    assert(await position()>start);
+    assert.equal(await writes(),baseline+1,'Only the completed gesture saves a preference');
+    await divider.press('Control+'+arrow);
+    assert.equal(await writes(),baseline+1,'Modified arrows should pass through');
+    await divider.press('Shift+'+arrow);
+    assert.equal(await writes(),baseline+2,'Shift still adjusts the divider by a large step');
+  }
+  receipt.checks.push('Both splitters preview without writes, restore cancelled drags and save once on release.');
   await page.getByRole('button',{name:'Add to timeline',exact:true}).click();
   await page.getByRole('dialog',{name:'Add to timeline'}).waitFor();
   await page.keyboard.press('Escape');

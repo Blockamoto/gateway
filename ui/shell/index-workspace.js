@@ -20,7 +20,7 @@ window.GatewayIndexWorkspace = (() => {
     root.insertBefore(divider, editor);
     const tracks = editor.querySelector('.timeline-track-viewport'), addRow = tracks?.querySelector('.timeline-add-track-row');
     const trackArea = tracks?.closest('.timeline-track-area'), footer = editor.querySelector('.timeline-footer');
-    let ratio = null, drag = null, paneDrag = null, maximized = null, paneRatios = {block:.38, inscription:.38, transaction:.56};
+    let ratio = null, drag = null, maximized = null, paneRatios = {block:.38, inscription:.38, transaction:.56};
     const savedPaneKinds=new Set();
     try { const saved = Number(win.localStorage.getItem('gateway.timeline.panel-ratio')); if (saved > 0 && saved < 1) ratio = saved; } catch {}
     try { const saved=JSON.parse(win.localStorage.getItem('gateway.workspace.viewport-ratios')||'{}');for(const kind of [...Object.keys(paneRatios),'recipe'])if(Number.isFinite(saved[kind])&&saved[kind]>.1&&saved[kind]<.9){paneRatios[kind]=saved[kind];savedPaneKinds.add(kind);} } catch {}
@@ -32,7 +32,7 @@ window.GatewayIndexWorkspace = (() => {
       if(!reset){if(savedPaneKinds.has('recipe'))return b.width*paneRatios.recipe;if(savedPaneKinds.has(b.resource))return b.width*paneRatios[b.resource];}
       return Math.max(b.width*.38,root.gatewayRecipeTools?.preferredWidth?.()||0);
     }
-    function paintPane(value,save=false){if(!viewport||maximized)return;const b=paneBounds(),size=clamp(value??defaultPaneSize(b),b.minimum,b.maximum);root.style.setProperty('--workspace-viewport-size',size+'px');paneDivider.setAttribute('aria-valuemin',String(Math.round(b.minimum)));paneDivider.setAttribute('aria-valuemax',String(Math.round(b.maximum)));paneDivider.setAttribute('aria-valuenow',String(Math.round(size)));paneDivider.setAttribute('aria-valuetext',(b.kind==='recipe'?'Recipe tools ':'Visualization ')+Math.round(size)+' pixels wide');if(save&&b.width){paneRatios[b.kind]=size/b.width;savedPaneKinds.add(b.kind);try{win.localStorage.setItem('gateway.workspace.viewport-ratios',JSON.stringify(paneRatios));}catch{}}}
+    function paintPane(value,save=false){if(!viewport||maximized)return;const b=paneBounds(),size=clamp(value??(drag?.node===paneDivider?drag.value:null)??defaultPaneSize(b),b.minimum,b.maximum);root.style.setProperty('--workspace-viewport-size',size+'px');paneDivider.setAttribute('aria-valuemin',String(Math.round(b.minimum)));paneDivider.setAttribute('aria-valuemax',String(Math.round(b.maximum)));paneDivider.setAttribute('aria-valuenow',String(Math.round(size)));paneDivider.setAttribute('aria-valuetext',(b.kind==='recipe'?'Recipe tools ':'Visualization ')+Math.round(size)+' pixels wide');if(save&&b.width){paneRatios[b.kind]=size/b.width;savedPaneKinds.add(b.kind);try{win.localStorage.setItem('gateway.workspace.viewport-ratios',JSON.stringify(paneRatios));}catch{}}}
     function fittedHeight() {
       // The last row gives the content edge even when the viewport has spare space.
       const box = tracks.getBoundingClientRect();
@@ -57,7 +57,7 @@ window.GatewayIndexWorkspace = (() => {
       const compact = root.dataset.timelineCollapsed === 'true';
       divider.hidden = compact;
       const b = bounds();
-      const size = clamp(value ?? (ratio === null ? b.fit : b.available * ratio), b.minimum, b.maximum);
+      const size = clamp(value ?? (drag?.node === divider ? drag.value : null) ?? (ratio === null ? b.fit : b.available * ratio), b.minimum, b.maximum);
       if (!compact) root.style.setProperty('--timeline-panel-height', size + 'px');
       paintPane();
       divider.setAttribute('aria-valuemin', String(Math.round(b.minimum)));
@@ -66,31 +66,64 @@ window.GatewayIndexWorkspace = (() => {
       divider.setAttribute('aria-valuetext', 'Timeline ' + Math.round(b.available ? size / b.available * 100 : 0) + ' percent of workspace');
       if (save && b.available) { ratio = size / b.available; try { win.localStorage.setItem('gateway.timeline.panel-ratio', String(ratio)); } catch {} }
     }
-    divider.addEventListener('pointerdown', event => {
-      if (event.button !== 0) return;
-      event.preventDefault(); divider.focus();
-      drag = {id:event.pointerId, y:event.clientY, size:editor.getBoundingClientRect().height};
-      divider.setPointerCapture(event.pointerId); root.dataset.resizing = 'true';
-    });
-    divider.addEventListener('pointermove', event => { if (drag?.id === event.pointerId) paint(drag.size + drag.y - event.clientY, true); });
-    function release(event) { if (drag?.id !== event.pointerId) return; drag = null; delete root.dataset.resizing; }
-    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) divider.addEventListener(type, release);
+    // Preview both axes without changing the saved geometry. Observers
+    // may repaint mid-gesture, so they also read the active drag value.
+    function finishResize(commit) {
+      if (!drag) return;
+      const {node, id, draw, value, kind} = drag;
+      drag = null;
+      delete root.dataset.resizing;
+      if (node.hasPointerCapture(id)) node.releasePointerCapture(id);
+      if (commit && value !== undefined && (!kind || kind === paneBounds().kind)) draw(value, true);
+      else draw();
+    }
+    function bindDivider(node, panel, draw, limits, vertical) {
+      const position = event => vertical ? event.clientX : event.clientY;
+      const size = () => panel.getBoundingClientRect()[vertical ? 'width' : 'height'];
+      node.addEventListener('pointerdown', event => {
+        if (event.button !== 0 || drag || maximized) return;
+        event.preventDefault();
+        node.focus({preventScroll:true});
+        node.setPointerCapture(event.pointerId);
+        drag = {node, id:event.pointerId, start:position(event), size:size(), draw, kind:vertical && paneBounds().kind};
+        root.dataset.resizing = vertical ? 'viewport' : 'true';
+      });
+      node.addEventListener('pointermove', event => {
+        if (drag?.node !== node || drag.id !== event.pointerId) return;
+        drag.value = drag.size + drag.start - position(event);
+        draw(drag.value);
+      });
+      for (const type of ['pointerup','pointercancel','lostpointercapture']) node.addEventListener(type, event => {
+        if (drag?.node === node && drag.id === event.pointerId) finishResize(type === 'pointerup');
+      });
+      node.addEventListener('keydown', event => {
+        if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || drag) return;
+        const step = event.shiftKey ? 48 : 16;
+        let value;
+        if (event.key === (vertical ? 'ArrowLeft' : 'ArrowUp')) value = size() + step;
+        else if (event.key === (vertical ? 'ArrowRight' : 'ArrowDown')) value = size() - step;
+        else if (event.key === 'Home') value = limits().minimum;
+        else if (event.key === 'End') value = limits().maximum;
+        else return;
+        event.preventDefault();
+        draw(value, true);
+      });
+    }
+    bindDivider(divider, editor, paint, bounds, false);
+    if (viewport) bindDivider(paneDivider, viewport, paintPane, paneBounds, true);
+    doc.addEventListener('keydown', event => {
+      if (drag && event.key === 'Escape' && !event.isComposing) {
+        event.preventDefault();
+        finishResize(false);
+      }
+    }, true);
+    win.addEventListener('blur', () => finishResize(false));
     divider.addEventListener('dblclick', () => {
       ratio = null;
       try { win.localStorage.removeItem('gateway.timeline.panel-ratio'); } catch {}
       paint();
     });
-    divider.addEventListener('keydown', event => {
-      const b = bounds(), current = editor.getBoundingClientRect().height, step = event.shiftKey ? 48 : 16;
-      const value = {ArrowUp:current + step, ArrowDown:current - step, Home:b.minimum, End:b.maximum}[event.key];
-      if (value === undefined) return; event.preventDefault(); paint(value, true);
-    });
-    paneDivider.addEventListener('pointerdown',event=>{if(event.button!==0)return;event.preventDefault();paneDivider.focus();paneDrag={id:event.pointerId,x:event.clientX,size:viewport.getBoundingClientRect().width};paneDivider.setPointerCapture(event.pointerId);root.dataset.resizing='viewport';});
-    paneDivider.addEventListener('pointermove',event=>{if(paneDrag?.id===event.pointerId)paintPane(paneDrag.size+paneDrag.x-event.clientX,true);});
-    function releasePane(event){if(paneDrag?.id!==event.pointerId)return;paneDrag=null;delete root.dataset.resizing;}
-    for(const type of ['pointerup','pointercancel','lostpointercapture'])paneDivider.addEventListener(type,releasePane);
     paneDivider.addEventListener('dblclick',()=>paintPane(defaultPaneSize(paneBounds(),true),true));
-    paneDivider.addEventListener('keydown',event=>{const b=paneBounds(),current=viewport.getBoundingClientRect().width,step=event.shiftKey?48:16,value={ArrowLeft:current+step,ArrowRight:current-step,Home:b.minimum,End:b.maximum}[event.key];if(value===undefined)return;event.preventDefault();paintPane(value,true);});
     if (win.ResizeObserver) {
       const layout = new win.ResizeObserver(() => paint());
       layout.observe(root);

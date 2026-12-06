@@ -313,11 +313,14 @@ window.GatewayTableFields=(()=>{
         table.setAttribute('aria-label','Fields from all saved recipes');
         for(const title of ['Recipe','Position','Saved fields']){const th=make('th',title);th.scope='col';head.append(th);}
         wrap.append(table);
-        const more=button('Show more saved rows',()=>load());more.hidden=true;saved.append(state,wrap,more);wrap.hidden=true;
+        const more=button('Show more saved rows',()=>load());
+        const reload=button('Reload saved fields',()=>readSaved(h,expected,signal));
+        more.hidden=reload.hidden=wrap.hidden=true;
+        saved.append(state,wrap,more,reload);
         let offset=0,blockHash=expected,loading=false,revisionSet='';
         async function load(){
           if(loading)return;
-          more.hidden=true;state.textContent='Reading saved fields…';loading=true;
+          more.hidden=reload.hidden=true;state.textContent='Reading saved fields…';loading=true;
           try{
             const params=new URLSearchParams({height:h,offset,limit:30});if(blockHash)params.set('block_hash',blockHash);
             const data=await request('/api/v1/table/saved?'+params,undefined,signal);
@@ -327,7 +330,9 @@ window.GatewayTableFields=(()=>{
             const stamp=JSON.stringify(data.coverage.map(c=>[c.index,c.revision,c.state,c.unit,c.row_count]));
             if(offset&&stamp!==revisionSet)throw Error('Saved recipes changed. Reopen the block to refresh.');
             revisionSet=stamp;
-            if(offset===0)saved.hidden=!data.rows.length;
+            // A successful response may still contain unreadable saved recipes.
+            const unreadable=data.coverage.filter(c=>c.state==='corrupt').length;
+            if(offset===0)saved.hidden=!data.rows.length&&!unreadable;
             for(const item of data.rows){
               const line=body.insertRow();savedRow(line,{...item,height:h,block_hash:blockHash,transaction_count:current.transaction_count});line.insertCell().textContent=item.title||item.index;
               const where=line.insertCell();
@@ -346,13 +351,16 @@ window.GatewayTableFields=(()=>{
                 values.append(nested);
               }
             }
-            wrap.hidden=body.rows.length===0;state.textContent=body.rows.length?body.rows.length+' of '+data.total+' saved rows':'';
+            wrap.hidden=body.rows.length===0;
+            const summary=body.rows.length?body.rows.length+' of '+data.total+' saved rows.':'';
+            const warning=unreadable?'Could not read saved fields for '+unreadable+(unreadable===1?' recipe.':' recipes.'):'';
+            state.textContent=[summary,warning].filter(Boolean).join(' ');
+            reload.hidden=!unreadable;
             if(data.next_offset!==undefined){
               if(!count(data.next_offset)||data.next_offset<=offset)throw Error('Saved-field page did not advance.');
               offset=data.next_offset;more.hidden=false;
             }
-            more.textContent='Show more saved rows';
-          }catch(error){if(ticket===savedRequest&&!signal.aborted){saved.hidden=false;state.textContent=error.message;more.textContent='Reload saved fields';more.onclick=()=>readSaved(h,expected,signal);more.hidden=false;}}
+          }catch(error){if(ticket===savedRequest&&!signal.aborted){saved.hidden=false;state.textContent=error.message;reload.hidden=false;}}
           finally{loading=false;}
         }
         load();

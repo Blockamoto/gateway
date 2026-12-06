@@ -42,7 +42,7 @@ async function main() {
   let browser;
   try {
     browser = await pw.chromium.launch({headless:true, executablePath:browserPath});
-    const page = await browser.newPage({viewport:{width:1440, height:1000}, reducedMotion:'reduce'});
+    const page = await browser.newPage({viewport:{width:1440, height:1000}, hasTouch:true, reducedMotion:'reduce'});
     const errors = []; page.on('pageerror', error => errors.push(error.message));
     await page.goto('http://127.0.0.1:' + server.address().port);
     const capture = name => output ? page.screenshot({path:path.join(output,name+'.png')}) : Promise.resolve();
@@ -77,6 +77,42 @@ async function main() {
     await capture('desktop-collapsed');
     await pull.click(); assert.equal(await pull.getAttribute('aria-expanded'), 'true');
     assert.equal(await pull.evaluate((node, original) => node === original, pullIdentity), true, 'The same control expands and collapses');
+    const handles = page.locator('#timeline-ruler .timeline-global-handle');
+    for (const [width,from,to] of [[1440,20,80],[320,500000,500000],[320,999980,999999]]) {
+      await page.setViewportSize({width,height:1000});
+      await page.evaluate(([a,b])=>timeline.setGlobalRange(a,b),[from,to]);
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      const targets = await handles.evaluateAll(nodes=>nodes.map(node=>{
+        const r=node.getBoundingClientRect(), x=r.left+r.width/2, y=r.top+r.height/2;
+        return {x,y,left:r.left,right:r.right,hit:document.elementFromPoint(x,y)?.dataset.edge};
+      }));
+      assert.deepEqual(targets.map(t=>t.hit),['in','out'],JSON.stringify(targets));
+      assert(targets[0].right<=targets[1].left+.01,'Hit targets are disjoint');
+      if (width===320) {
+        await handles.first().tap();
+        await handles.last().tap();
+      } else {
+        const {x,y}=targets[1];
+        await page.mouse.move(x,y); await page.mouse.down(); await page.mouse.move(x,y+2); await page.mouse.up();
+        assert.equal(await handles.last().getAttribute('aria-valuenow'),String(to),'Vertical motion preserves the exact Out');
+        const rulerWidth=await page.locator('#timeline-ruler').evaluate(node=>node.getBoundingClientRect().width);
+        await page.mouse.move(x,y); await page.mouse.down(); await page.mouse.move(x+3,y); await page.mouse.up();
+        assert.equal(await handles.last().getAttribute('aria-valuenow'),String(to+Math.round(3000000/rulerWidth)));
+        await page.evaluate(()=>timeline.setGlobalRange(20,80));
+        await handles.first().focus(); await page.keyboard.press('ArrowRight');
+        assert.equal(await handles.first().getAttribute('aria-valuenow'),String(from+1));
+        await handles.first().click({button:'right'});
+        assert.equal(await handles.count(),1);
+      }
+      assert.equal(await handles.last().getAttribute('aria-valuenow'),String(to));
+    }
+    await page.setViewportSize({width:1440,height:1000});
+    await page.locator('#timeline-clear-range').click();
+    assert.deepEqual(errors, []);
+    if (process.argv.includes('--handles-only')) {
+      console.log('Timeline handles PASS at 1440 and 320 px, including equal endpoints, chain tip, mouse drag, keyboard and touch.');
+      return;
+    }
     const txio=page.locator('.timeline-group[data-group=txio]'),txToggle=page.locator('#timeline-group-txio'),locatorRow=page.locator('.timeline-track[data-index=tx-locator]');
     assert.equal(await txToggle.getAttribute('aria-expanded'),'false');assert.equal(await txio.locator('.timeline-track:visible').count(),0,'Closed category hides all children');await txToggle.click();assert.equal(await txio.locator('.timeline-track:visible').count(),5);assert.equal(await page.locator('.timeline-track-expand').count(),0,'There is no individual expansion action');
     await locatorRow.locator('.timeline-track-select').click();assert.equal(await txio.locator('.timeline-child-minis>.timeline-track').count(),5);assert.equal(await page.locator('.timeline-tracks>.timeline-track[data-group=txio]').count(),0,'Label selection retains the one mini presentation');assert.deepEqual(await txio.locator('.timeline-child-minis>.timeline-track').evaluateAll(nodes=>nodes.map(n=>n.dataset.index)),['tx-locator','txio-links','txio-values','txio-scripts','utxo-state']);await txToggle.click();assert.equal(await txio.locator('.timeline-track:visible').count(),0);await txToggle.click();await capture('desktop-categories');

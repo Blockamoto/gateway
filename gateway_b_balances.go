@@ -190,7 +190,7 @@ func (b *bBalanceSweep) change(raw json.RawMessage, h int64) error {
 		row.Total = strconv.FormatUint(value, 10)
 	case "addresses":
 		var amount int64
-		if row.Key[0] == "" || json.Unmarshal(rec["value_sats"], &amount) != nil || amount < 0 || amount > 2100000000000000 {
+		if row.Key[0] == "" || string(rec["value_sats"]) == "null" || json.Unmarshal(rec["value_sats"], &amount) != nil || amount < 0 || amount > 2100000000000000 {
 			return fmt.Errorf("invalid address change")
 		}
 		previous, _ := strconv.ParseInt(old.Total, 10, 64)
@@ -233,6 +233,7 @@ func (b *bBalanceSweep) consume(ctx context.Context, e bTrackEntry, raw json.Raw
 	if b.Parent != r.Checkpoint.ParentHash || b.Unit != r.Checkpoint.ParentUnit {
 		return fmt.Errorf("checkpoint history is incomplete or stale")
 	}
+	heightJSON, hashJSON := strconv.FormatInt(h, 10), strconv.Quote(hash)
 	for _, row := range r.Rows {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -241,18 +242,62 @@ func (b *bBalanceSweep) consume(ctx context.Context, e bTrackEntry, raw json.Raw
 		if json.Unmarshal(row.Fields["bottle"], &name) != nil || name == "" {
 			return fmt.Errorf("missing collection identity")
 		}
-		if name != b.Choice.Name {
-			continue
+		if string(row.Fields["height"]) != heightJSON || string(row.Fields["block_hash"]) != hashJSON || len(row.Fields) != len(e.Schema) {
+			return fmt.Errorf("invalid saved row coordinates or schema")
 		}
-		if string(row.Fields["height"]) != strconv.FormatInt(h, 10) || string(row.Fields["block_hash"]) != strconv.Quote(hash) {
-			return fmt.Errorf("invalid balance row coordinates")
+		for field := range e.Schema {
+			if len(row.Fields[field]) == 0 {
+				return fmt.Errorf("missing saved field %q", field)
+			}
+		}
+		for _, coord := range [...]struct {
+			name     string
+			position *int
+		}{
+			{"tx_index", row.Tx}, {"input_index", row.Input}, {"output_index", row.Output}, {"item_index", row.Item},
+		} {
+			expected := "null"
+			if coord.position != nil {
+				expected = strconv.Itoa(*coord.position)
+			}
+			if coord.position != nil && *coord.position < 0 || string(row.Fields[coord.name]) != expected {
+				return fmt.Errorf("invalid saved %s", coord.name)
+			}
+		}
+		if b.Holdings != nil || name != b.Choice.Name {
+			continue
 		}
 		if err := b.change(row.Fields["value"], h); err != nil {
 			return err
 		}
 	}
+	if b.Holdings != nil {
+		b.Holdings.Root = r.Checkpoint.Root
+	}
 	b.Next, b.Parent, b.Unit = h+1, hash, unit
 	return nil
+}
+
+// verifyBTrackHistory checks a pinned stateful checkpoint from its declared
+// origin. No output is selected, so the shared sweep verifies the units and
+// parent links without replaying balance changes or walking the state tree.
+func (a *app) verifyBTrackHistory(ctx context.Context, s *bTrackStore, e bTrackEntry, to int64, hash, unit string) error {
+	if e.State == nil || e.State.Origin < 0 || to < e.State.Origin || to > 2147483647 || !recipeStoreHashValid(hash) || !recipeStoreHashValid(unit) {
+		return fmt.Errorf("invalid checkpoint history request")
+	}
+	b := bBalanceSweep{Next: e.State.Origin}
+	for b.Next <= to {
+		if err := b.advance(ctx, a, s, e, to); err != nil {
+			return err
+		}
+	}
+	if b.Parent != hash || b.Unit != unit {
+		return fmt.Errorf("saved checkpoint changed at block %d", to)
+	}
+	if selected, err := a.bTrackHeader(to); err != nil || selected != hash {
+		return fmt.Errorf("selected header changed at block %d", to)
+	}
+	return ctx.Err()
 }
 
 func (b *bBalanceSweep) advance(ctx context.Context, a *app, s *bTrackStore, e bTrackEntry, to int64) error {
@@ -266,23 +311,22 @@ func (b *bBalanceSweep) advance(ctx context.Context, a *app, s *bTrackStore, e b
 		if err != nil {
 			return err
 		}
-		var anchors []recipeCoverageAnchor
-		for h := b.Next; h <= to && h < first+bTrackPackHeights; h++ {
+		last := min(to, first+bTrackPackHeights-1)
+		// Recheck the preceding header under the same selection lock. This
+		// also binds a continued cursor to the earlier verified chain.
+		prior := b.Next - 1
+		if b.Next == e.State.Origin {
+			prior = -1
+		}
+		if err = a.checkBLookupPack(ctx, index, b.Next, last, prior, b.Parent); err != nil {
+			return err
+		}
+		for h := b.Next; h <= last; h++ {
 			slot := index.Slots[h-first]
 			if slot == nil {
 				return fmt.Errorf("missing saved history at block %d", h)
 			}
-			anchors = append(anchors, recipeCoverageAnchor{Height: h, BlockHash: slot.BlockHash})
-		}
-		ranges, err := a.bTrackSelectedRanges(ctx, anchors)
-		if err != nil {
-			return err
-		}
-		if len(ranges) != 1 || ranges[0].Start != b.Next || ranges[0].End != anchors[len(anchors)-1].Height {
-			return fmt.Errorf("selected chain differs from saved history at blocks %d–%d", b.Next, anchors[len(anchors)-1].Height)
-		}
-		for _, anchor := range anchors {
-			slot := index.Slots[anchor.Height-first]
+			anchor := recipeCoverageAnchor{Height: h, BlockHash: slot.BlockHash}
 			lock.RLock()
 			raw, err := s.readResult(ctx, anchor.Height, slot)
 			lock.RUnlock()
@@ -298,6 +342,13 @@ func (b *bBalanceSweep) advance(ctx context.Context, a *app, s *bTrackStore, e b
 		}
 	}
 	if b.Next > to && b.Sorted == nil {
+		if b.Holdings != nil {
+			tree, err := s.keyedTree(ctx, b.Holdings.Root)
+			if err != nil {
+				return err
+			}
+			return b.walkHoldings(ctx, tree, to, deadline)
+		}
 		b.Sorted = make([]string, 0, len(b.Holders))
 		for k := range b.Holders {
 			b.Sorted = append(b.Sorted, k)
@@ -440,12 +491,10 @@ func (a *app) handleBSavedBalances(w http.ResponseWriter, r *http.Request, holdi
 	} else {
 		b = &bBalanceSweep{Pin: pin, Hash: hash, Filter: filter, Next: e.State.Origin, Choice: choice, Holders: map[string]bBalanceRow{}}
 	}
-	if holdings {
-		err = b.advanceHoldings(ctx, a, s, e, h, slot)
-	} else {
-		err = b.advance(ctx, a, s, e, h)
+	if holdings && b.Holdings == nil {
+		b.Holdings = &bHoldingsScan{}
 	}
-	if err != nil {
+	if err = b.advance(ctx, a, s, e, h); err != nil {
 		jsonError(w, 409, err)
 		return
 	}

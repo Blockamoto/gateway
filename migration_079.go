@@ -22,7 +22,7 @@ import (
 	"./internal/updateapply"
 )
 
-const migration079Version = "gateway-079-stage-v2"
+const migration079Version = "gateway-079-stage-v3"
 const migration079Recipe = `blocks
 ingredient txid
 collect transaction_ids
@@ -49,6 +49,7 @@ type migration079Manifest struct {
 	Format, Network, Genesis, SourceFormat, Source, Stage string
 	Evidence                                              migration079Evidence
 	InventoryOnly                                         []string
+	Legacy                                                *migration079Inventory `json:",omitempty"`
 	Projection                                            *bTrackEntry
 	Checksum                                              string
 }
@@ -395,7 +396,11 @@ func runMigration079(args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if json.Unmarshal(raw, &m) != nil || m.Format != migration079Version || m.Stage != stage || m.Network != "mainnet" || m.Genesis != genesisHashDisplay || m.Checksum != m.digest() {
+		if json.Unmarshal(raw, &m) != nil {
+			return fmt.Errorf("invalid staging receipt")
+		}
+		supported := m.Format == migration079Version && m.Legacy != nil || m.Format == "gateway-079-stage-v2" && m.Legacy == nil
+		if !supported || m.Stage != stage || m.Network != "mainnet" || m.Genesis != genesisHashDisplay || m.Checksum != m.digest() {
 			return fmt.Errorf("invalid staging receipt")
 		}
 		if action == "rollback" {
@@ -422,12 +427,19 @@ func runMigration079(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	var legacy *migration079Inventory
+	if action != "verify" || m.Legacy != nil {
+		legacy, err = migration079Inspect(source, headers)
+		if err != nil {
+			return err
+		}
+	}
 	if action == "verify" {
 		current, err := migration079Scan(source, headers, nil)
 		if err != nil {
 			return err
 		}
-		if !reflect.DeepEqual(m.Evidence, current) || !reflect.DeepEqual(m.InventoryOnly, skipped) {
+		if !reflect.DeepEqual(m.Evidence, current) || !reflect.DeepEqual(m.InventoryOnly, skipped) || !reflect.DeepEqual(m.Legacy, legacy) {
 			return fmt.Errorf("source differs from staged inventory")
 		}
 		if err := migration079Check(stage, m); err != nil {
@@ -435,7 +447,7 @@ func runMigration079(args []string, out io.Writer) error {
 		}
 		return json.NewEncoder(out).Encode(m)
 	}
-	m = migration079Manifest{Format: migration079Version, Network: "mainnet", Genesis: genesisHashDisplay, SourceFormat: "0.7.9 mainnet headers and GWRAW3/GWC3 height catalogue", Source: source, Stage: stage, InventoryOnly: skipped}
+	m = migration079Manifest{Format: migration079Version, Network: "mainnet", Genesis: genesisHashDisplay, SourceFormat: "0.7.9 mainnet headers and GWRAW3/GWC3 height catalogue", Source: source, Stage: stage, InventoryOnly: skipped, Legacy: legacy}
 	if action == "inventory" {
 		m.Evidence, err = migration079Scan(source, headers, nil)
 		if err != nil {
@@ -517,7 +529,15 @@ func runMigration079(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if !reflect.DeepEqual(m.Evidence, again) {
+	againLegacy, err := migration079Inspect(source, headers)
+	if err != nil {
+		return err
+	}
+	againList, err := migration079List(source)
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(m.Evidence, again) || !reflect.DeepEqual(againLegacy, m.Legacy) || !reflect.DeepEqual(againList, skipped) {
 		return fmt.Errorf("source changed during import")
 	}
 	m.Checksum = m.digest()

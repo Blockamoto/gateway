@@ -14,6 +14,7 @@ import (
 )
 
 type bLookupQuery struct {
+	Snapshot                              string
 	Index, Revision, Bottle, Field, Value string
 	From, To                              int64
 	Limit, Offset                         int
@@ -35,6 +36,7 @@ type bLookupMatch struct {
 }
 
 type bLookupResult struct {
+	Snapshot     string         `json:"snapshot,omitempty"`
 	Matches      []bLookupMatch `json:"matches"`
 	Total        int            `json:"total"`
 	From         int64          `json:"from"`

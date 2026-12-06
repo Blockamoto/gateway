@@ -147,3 +147,95 @@ func TestBHoldingsWalk(t *testing.T) {
 	add(30, "bad")
 	run("", true)
 }
+
+// Both views must reject a broken prefix even when the final checkpoint
+// and its immediate parent's hash and unit still agree.
+func TestBHoldingsEarlierDamage(t *testing.T) {
+	ctx := context.Background()
+	a, blocks := transactionRunFixture(t)
+	defer a.registerBRecipeRoutes(http.NewServeMux())()
+	installBlockOneHeader063(t, a)
+	tip := blockView{Height: 2}
+	installRunProtocolHeader(t, a, &tip)
+	e, err := a.saveBTrack(ctx, bTrackEntry{ID: "prefix-holdings", Title: "Prefix", Recipe: "blocks\nstate from 0\ningredient decoded_tx\nledger addresses\ncollect owners"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := openBTrackStore(a.dataDir, e.ID, e.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp := &bTrackCheckpoint{Root: bEmptyTree, Values: map[string]uint64{}}
+	for _, key := range e.State.Slots {
+		cp.Values[key] = 0
+	}
+	var genesis []byte
+	for i, hash := range []string{blocks[0].Hash, blocks[1].Hash, tip.Hash} {
+		raw, err := json.Marshal(bTrackResult{Height: int64(i), Hash: hash, Index: e.ID, Revision: e.Revision, Kind: e.Kind, Schema: e.Schema, Rows: []bTrackRow{}, Checkpoint: cp})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			genesis = raw
+		}
+		unit, err := s.Publish(ctx, int64(i), hash, raw, bStoreTestGuard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cp.ParentHash, cp.ParentUnit = hash, unit
+	}
+	if err = a.verifyBTrackHistory(ctx, s, e, 2, tip.Hash, indexDigest("wrong unit")); err == nil {
+		t.Fatal("accepted wrong terminal unit")
+	}
+	if err = a.verifyBTrackHistory(ctx, s, e, 2, indexDigest("wrong hash"), cp.ParentUnit); err == nil {
+		t.Fatal("accepted wrong terminal hash")
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err = a.verifyBTrackHistory(canceled, s, e, 2, tip.Hash, cp.ParentUnit); err == nil {
+		t.Fatal("ignored cancellation")
+	}
+	check := func(expected int) {
+		t.Helper()
+		if err := a.verifyBTrackHistory(ctx, s, e, 2, tip.Hash, cp.ParentUnit); (err == nil) != (expected == 200) {
+			t.Errorf("history verification expected %d, got %v", expected, err)
+		}
+		for _, suffix := range []string{"snapshot=owners", "outpoint=" + blocks[1].Transactions[0].TxID + ":0"} {
+			path := fmt.Sprintf("/api/v1/index/browser?index=%s&revision=%s&height=2&%s", e.ID, e.Revision, suffix)
+			w := indexInterfaceCall(http.HandlerFunc(a.handleBTrackBrowser), "GET", path, "")
+			if w.Code != expected || expected != 200 && (strings.Contains(w.Body.String(), `"page"`) || strings.Contains(w.Body.String(), `"unspent"`)) {
+				t.Errorf("browser %s: expected %d, got %d %s", suffix, expected, w.Code, w.Body.String())
+			}
+		}
+		for name, handler := range map[string]http.HandlerFunc{"balances": a.handleBBalances, "holdings": a.handleBHoldings} {
+			path := fmt.Sprintf("/api/v1/index/%s?index=%s&revision=%s&height=2&collection=owners", name, e.ID, e.Revision)
+			w := indexInterfaceCall(handler, "GET", path, "")
+			if w.Code != expected || expected != 200 && strings.Contains(w.Body.String(), `"rows"`) {
+				t.Errorf("%s: expected %d, got %d %s", name, expected, w.Code, w.Body.String())
+			}
+		}
+	}
+	check(200)
+	idx, _, err := s.readIndex(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := idx.Slots[0]
+	// The manifest is intact but a byte of the earlier payload changed.
+	if err = s.writeSlot(ctx, 0, first.Offset, []byte("!"), false); err != nil {
+		t.Fatal(err)
+	}
+	check(409)
+	// Swap in a fully checksummed, semantically equivalent unit. Block 1
+	// is still pinned to the old unit and must not silently follow this one.
+	alternate := append(genesis, ' ')
+	if err = s.writeSlot(ctx, 0, idx.End, alternate, true); err != nil {
+		t.Fatal(err)
+	}
+	first.Offset, first.Length, first.Unit = idx.End, int64(len(alternate)), recipeStoreHash(alternate)
+	idx.End += first.Length
+	if err = s.commitIndex(idx); err != nil {
+		t.Fatal(err)
+	}
+	check(409)
+}

@@ -138,6 +138,10 @@ func TestBBalancesPrecisionAndZero(t *testing.T) {
 		}
 	}
 	addr := start("ledger addresses")
+	nullAmount, _ := json.Marshal(`{"address":"test","event":"create","value_sats":null}`)
+	if err := addr.change(nullAmount, 9); err == nil || len(addr.Holders) != 0 {
+		t.Fatal("missing amount treated as zero")
+	}
 	op := map[string]any{"address": "test", "event": "create", "value_sats": 100}
 	add(addr, 10, op)
 	op["event"] = "overwrite"

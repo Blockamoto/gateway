@@ -11,7 +11,7 @@
   const api=async(url,{signal}={})=>{
     const r=await fetch(url,{signal,credentials:'same-origin'});
     const data=await r.json();
-    if(!r.ok||data.error)throw Error(data.error||'Saved data is unavailable.');
+    if(!r.ok||data.error)throw Object.assign(Error(data.error||'Saved data is unavailable.'),{status:r.status});
     return data;
   };
   const preference=(e,b,k)=>['gateway.search',e.id,e.revision,b.id,k].join('/');
@@ -140,7 +140,7 @@
         note.textContent=check.checked?'Included in top-bar searches on this device. Type find followed by a value.':'Removed from top-bar searches. The saved data is unchanged.';
       }catch{check.checked=false;note.textContent='Search preferences could not be stored.'}
     };
-    async function run(offset=0){
+    async function run(offset=0,snapshot=''){
       reset();const signal=controller.signal;
       try{
         const e=entry(),bounds=range(),term=value.value;
@@ -193,37 +193,51 @@
           if(!term)throw Error('Enter an exact value to search.');
           const tx=searchAll.value==='tx',targets=sources(entries,tx);
           if(!targets.length)throw Error(tx?'No indexed transaction collections.':'In Changes, tick Searchable on a field to include it here.');
-          let count=0,unknown=0;
+          let count=0,unknown=0,checked=0;
           for(const {e,b,k} of targets){
             if(signal.aborted)return;
+            note.textContent='Searching '+(++checked)+' of '+targets.length+' · '+e.title+' · '+b.label;
             const title=[e.title,b.label,k===sourceID?'Source transaction ID':k].filter(Boolean).join(' · ');
             try{
               const d=await api(lookup(e,b,k,tx?term.trim().toLowerCase():term,bounds),{signal});if(signal.aborted)return;
               count+=d.total;if(d.missing||!d.covered||k&&!d.field_present)unknown++;
               const line=button(title+' · '+fmt(d.total)+' matches',()=>{
-                recipe.value=String(entries.indexOf(e));selectTab('Changes');vial.value=b.id;vialChanged();field.value=k;fieldChanged();if(tx)value.value=term.trim().toLowerCase();run();
+                recipe.value=String(entries.indexOf(e));selectTab('Changes');vial.value=b.id;vialChanged();field.value=k;fieldChanged();if(tx)value.value=term.trim().toLowerCase();run(0,d.snapshot);
               });
               results.append(line,el('p',coverage(d)+(k&&!d.field_present?' · No saved values for this field':'')));if(d.matches?.length)renderRows(results,d.matches.slice(0,3),false,b.id);
             }catch(err){if(signal.aborted)return;unknown++;results.append(el('p',title+' · '+err.message))}
           }
-          note.textContent=fmt(count)+' matching rows across '+targets.length+' collections'+(unknown?' · '+unknown+' with incomplete or unavailable coverage':' · Saved ranges only');return;
+          note.textContent=fmt(count)+' matching rows across '+targets.length+(tx?' transaction sources':' searchable fields')+(unknown?' · '+unknown+' with incomplete or unavailable coverage':' · Saved ranges only');return;
         }
         const b=selected();if(!b)throw Error('Choose a saved collection.');
-        const d=await api(lookup(e,b,field.value,term,bounds,offset),{signal});if(signal.aborted)return;
+        const pageRange=snapshot?{...bounds,snapshot}:bounds;
+        const d=await api(lookup(e,b,field.value,term,pageRange,offset),{signal});if(signal.aborted)return;
+        if(snapshot&&d.snapshot!==snapshot)throw Object.assign(Error('These results changed. Start a fresh search.'),{status:409});
         note.textContent=coverage(d)+(field.value&&!d.field_present?' · No saved values for this field':'')+' · '+fmt(d.total)+' matches · Revision '+e.revision.slice(0,10);
-        if(!d.matches?.length){results.append(el('p',!d.covered?'No blocks checked in this range.':d.missing?'No matches in checked blocks. Unchecked blocks remain unknown.':'No matching rows in this checked range.'));return}
+        if(!d.matches?.length){results.append(el('p',!d.covered?'No blocks checked in this range.':field.value&&!d.field_present?'The selected field has no saved values here. Try the whole record or another range.':d.missing?'No matches in checked blocks. Unchecked blocks remain unknown.':'No matching rows in this checked range.'));return}
         renderRows(results,d.matches);
         const pages=el('div',null,'cb-pager');
-        if(offset)pages.append(button('Previous',()=>run(Math.max(0,offset-40))));
+        if(offset)pages.append(button('Previous',()=>run(Math.max(0,offset-40),d.snapshot)));
         pages.append(el('span',fmt(offset+1)+'–'+fmt(offset+d.matches.length)+' of '+fmt(d.total)));
-        if(offset+d.matches.length<d.total)pages.append(button('Next',()=>run(offset+d.matches.length)));
+        if(offset+d.matches.length<d.total)pages.append(button('Next',()=>run(offset+d.matches.length,d.snapshot)));
         results.append(pages);
-      }catch(err){if(!signal.aborted)note.textContent=err.message}
+      }catch(err){
+        if(signal.aborted)return;
+        note.textContent=err.message;
+        if(snapshot&&err.status===409)results.replaceChildren(button('Restart from page one',()=>run()));
+      }
     }
     function selectTab(name){
       mode=name;reset();tools.replaceChildren();
       for(const b of tabs.children)b.setAttribute('aria-pressed',String(b.textContent===mode));
-      if(!entries.length){note.textContent='Save a recipe in Alchemy and run it on the Timeline to browse its collections.';return}
+      if(!entries.length){
+        tabs.hidden=true;
+        note.textContent='No saved Alchemy recipes yet.';
+        const start=button('Open Alchemy',()=>{dialog.close();doc.dispatchEvent(new CustomEvent('gateway:show-alchemy'))});
+        start.className='cb-go';
+        results.append(el('p','Choose a preset or build a recipe. Collect the results you want, then save the recipe and run it on Timeline.'),start);
+        return;
+      }
       if(mode!=='Search')tools.append(label('Recipe',recipe));
       if(mode==='Changes'){
         populate();const include=label('Searchable',check);include.className='cb-check';

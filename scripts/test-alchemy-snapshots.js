@@ -39,7 +39,10 @@ async function main(){
        }
        const coin={outpoint:'previous:0',value_sats:10},page={coins:[coin]};
        if(!height)page.coins=[];
-       else if(name==='coins'){if(next==='more')coin.outpoint='next:1';else page.next='more'}
+       else if(name==='coins'){
+         if(next&&window.expired)throw Error('Snapshot continuation changed or expired, restart the lookup');
+         if(next==='more')coin.outpoint='next:1';else page.next='more'
+       }
        else if(name==='segments')coin.ranges=[[30,40]];
        else page.coins=[{address:'address-only'}];
        return {...result,snapshot:{name},page};
@@ -66,7 +69,11 @@ async function main(){
    assert(await previousPage.evaluate(el=>document.activeElement===el),'Keyboard focus fell off the last page');
    await p.keyboard.press('Enter');await body.getByText('previous:0').waitFor();
    assert(await nextPage.evaluate(el=>document.activeElement===el),'Keyboard focus fell off the first page');
-   await p.evaluate(()=>{window.delaySnapshot='coins';window.finishSnapshot=null});
+   await p.evaluate(()=>{window.expired=true});
+   await nextPage.click();await p.getByRole('button',{name:'Restart from page one'}).click();
+   await body.getByText('previous:0').waitFor();
+   await p.evaluate(()=>{window.expired=false;window.delaySnapshot='coins';window.finishSnapshot=null});
+   await nextPage.focus();
    await p.keyboard.press('Enter');
    await p.waitForFunction(()=>!!window.finishSnapshot);
    const input=p.locator('#index-browser-height');

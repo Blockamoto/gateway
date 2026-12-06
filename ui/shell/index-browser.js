@@ -185,7 +185,11 @@ window.GatewayIndexBrowser=(()=>{
         control.dataset.snapshotPage=key;
         return control;
       }
-      if(node.error){row(pageButton('Retry','retry',()=>load(node)),node.error);return}
+      if(node.error){
+        const restart=node.params.cursor&&/expired|continuation changed/i.test(node.error);
+        row(restart?pageButton('Restart from page one','restart',()=>snapshotPage()):pageButton('Retry','retry',()=>load(node)),node.error);
+        return;
+      }
       if(!node.data){messageRow('Reading saved outputs…',0);return}
       const {coins,next}=node.data.page;
       status.textContent='Saved snapshot · '+(selected()?.name||selected()?.title||selectedID)+' · after block '+node.data.height;

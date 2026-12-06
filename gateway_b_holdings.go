@@ -23,59 +23,9 @@ type bHoldingsScan struct {
 	Scanned     int64
 }
 
-// Verify pack coverage against the selected prefix without materialising
-// historical changes. Only the target and its parent need their payloads.
-func (b *bBalanceSweep) advanceHoldings(ctx context.Context, a *app, s *bTrackStore, e bTrackEntry, to int64, slot *bTrackPackSlot) error {
-	if b.Sorted != nil {
-		return nil
-	}
-	deadline := time.Now().Add(500 * time.Millisecond)
-	if b.Holdings == nil {
-		r, err := readBLookupResult(ctx, e, to, slot, s)
-		if err != nil {
-			return err
-		}
-		prior, err := a.bTrackPrior(ctx, s, e, to)
-		if err != nil {
-			return err
-		}
-		if prior.Hash != r.Checkpoint.ParentHash || prior.Unit != r.Checkpoint.ParentUnit {
-			return fmt.Errorf("holdings checkpoint is disconnected at block %d", to)
-		}
-		b.Holdings = &bHoldingsScan{Root: r.Checkpoint.Root}
-		b.Unit = slot.Unit
-	}
-	for n := 0; b.Next <= to; n++ {
-		first := bTrackFirst(b.Next)
-		lock := s.groupLock(first)
-		lock.RLock()
-		pack, _, err := s.readLockedIndex(ctx, first)
-		lock.RUnlock()
-		if err != nil {
-			return err
-		}
-		last := min(to, first+bTrackPackHeights-1)
-		for h := b.Next; h <= last; h++ {
-			if pack.Slots[h-first] == nil {
-				return fmt.Errorf("missing saved coverage at block %d", h)
-			}
-		}
-		if err = a.checkBLookupPack(ctx, pack, b.Next, last, b.Next-1, b.Parent); err != nil {
-			return err
-		}
-		b.Parent = pack.Slots[last-first].BlockHash
-		b.Next = last + 1
-		if n >= 127 || time.Now().After(deadline) {
-			return nil
-		}
-	}
-	tree, err := s.keyedTree(ctx, b.Holdings.Root)
-	if err != nil {
-		return err
-	}
-	return b.walkHoldings(ctx, tree, to, deadline)
-}
-
+// The shared sweep verifies every saved unit, including its data pages and
+// predecessor link. Only the selected root supplies holdings. Historical
+// address changes are never applied to this snapshot.
 func (b *bBalanceSweep) walkHoldings(ctx context.Context, tree *ordinalTree, to int64, deadline time.Time) error {
 	stop := errors.New("resume holdings walk")
 	scanned, used := 0, 0

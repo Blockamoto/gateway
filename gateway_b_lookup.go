@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -120,7 +122,7 @@ func (a *app) lookupBTrack(ctx context.Context, q bLookupQuery) (bLookupResult, 
 	if q.Limit == 0 {
 		q.Limit = 40
 	}
-	if !recipeStoreHashValid(q.Revision) || !bLookupField.MatchString(q.Bottle) || q.Field != "" && q.Field != bSourceTxID && !bLookupField.MatchString(q.Field) || q.Limit < 1 || q.Limit > 200 || q.Offset < 0 || len(q.Value) > 64<<10 || !utf8.ValidString(q.Value) {
+	if q.Snapshot != "" && !recipeStoreHashValid(q.Snapshot) || !recipeStoreHashValid(q.Revision) || !bLookupField.MatchString(q.Bottle) || q.Field != "" && q.Field != bSourceTxID && !bLookupField.MatchString(q.Field) || q.Limit < 1 || q.Limit > 200 || q.Offset < 0 || len(q.Value) > 64<<10 || !utf8.ValidString(q.Value) {
 		return empty, fmt.Errorf("choose a saved revision, collection and valid lookup parameters")
 	}
 	e, err := readBTrackFile(a.dataDir, q.Index, q.Revision)
@@ -141,9 +143,22 @@ func (a *app) lookupBTrack(ctx context.Context, q bLookupQuery) (bLookupResult, 
 	if !declared {
 		return empty, fmt.Errorf("unknown collection %q", q.Bottle)
 	}
+	// Bind the source slots in height order, not pack offsets or cache
+	// checksums. Repairs with identical content and adjacent publications
+	// outside the requested range must leave existing pages usable.
+	slots := sha256.New()
+	var coordinate [8 + 64 + 64]byte
 	total, built, present := 0, 0, false
 	matches := []bLookupMatch{}
 	result, err := a.scanBLookupPacks(ctx, e, q.From, q.To, func(p bTrackPackIndex, s *bTrackStore, first, last int64) error {
+		for h := first; h <= last; h++ {
+			if slot := p.Slots[h-p.First]; slot != nil {
+				binary.LittleEndian.PutUint64(coordinate[:8], uint64(h))
+				copy(coordinate[8:72], slot.BlockHash)
+				copy(coordinate[72:], slot.Unit)
+				slots.Write(coordinate[:])
+			}
+		}
 		counts, created, err := lookupPackCounts(ctx, s, e, p, q, first, last)
 		if err != nil {
 			return err
@@ -194,6 +209,13 @@ func (a *app) lookupBTrack(ctx context.Context, q bLookupQuery) (bLookupResult, 
 	if err != nil {
 		return empty, err
 	}
+	// Offset and limit are deliberately excluded so the caller can page
+	// the same exact search or collection with any page size.
+	result.Snapshot = indexDigest([]any{"b-lookup-snapshot-v1", q.Index, q.Revision, q.Bottle,
+		q.Field, q.List, q.Value, q.From, q.To, result.From, result.To, slots.Sum(nil)})
+	if q.Snapshot != "" && q.Snapshot != result.Snapshot {
+		return empty, fmt.Errorf("saved lookup changed, restart from the first page")
+	}
 	result.Matches, result.Total, result.Built, result.FieldPresent = matches, total, built, present
 	return result, nil
 }
@@ -214,7 +236,7 @@ func (a *app) handleBLookup(w http.ResponseWriter, r *http.Request) {
 	}
 	for k, v := range q {
 		switch k {
-		case "index", "revision", "bottle", "field", "value", "from", "to", "limit", "offset":
+		case "index", "revision", "bottle", "field", "value", "from", "to", "limit", "offset", "snapshot":
 		default:
 			jsonError(w, 400, fmt.Errorf("unknown lookup parameter %q", k))
 			return
@@ -224,7 +246,11 @@ func (a *app) handleBLookup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	query := bLookupQuery{Index: q.Get("index"), Revision: q.Get("revision"), Bottle: q.Get("bottle"), Field: q.Get("field"), Value: q.Get("value"), List: !q.Has("value")}
+	if q.Has("snapshot") && !recipeStoreHashValid(q.Get("snapshot")) {
+		jsonError(w, 400, fmt.Errorf("invalid lookup snapshot"))
+		return
+	}
+	query := bLookupQuery{Snapshot: q.Get("snapshot"), Index: q.Get("index"), Revision: q.Get("revision"), Bottle: q.Get("bottle"), Field: q.Get("field"), Value: q.Get("value"), List: !q.Has("value")}
 	for _, key := range []string{"from", "to", "limit", "offset"} {
 		n, err := bBrowserNumber(q, key, -1)
 		if err != nil {

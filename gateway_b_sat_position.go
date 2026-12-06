@@ -159,6 +159,10 @@ func bSatInRanges(ranges [][]int64, value, issued uint64, q bSatRequest) (*bSatP
 }
 
 func (a *app) bSatPositionAt(ctx context.Context, e bTrackEntry, q bSatRequest) (bSatPosition, error) {
+	return a.bSatPositionPage(ctx, e, q, 8192)
+}
+
+func (a *app) bSatPositionPage(ctx context.Context, e bTrackEntry, q bSatRequest, budget int) (bSatPosition, error) {
 	var empty bSatPosition
 	hash, err := a.bTrackHeader(q.Height)
 	if err != nil {
@@ -178,20 +182,27 @@ func (a *app) bSatPositionAt(ctx context.Context, e bTrackEntry, q bSatRequest) 
 		if err != nil {
 			return empty, err
 		}
-		prior, err := a.bTrackPrior(ctx, s, e, q.Height)
+		purpose := "sat-position/" + strconv.FormatUint(q.Sat, 10)
+		q.Cursor, err = openBSnapshotPage(s, q.Height, hash, unit, purpose, q.Cursor)
 		if err != nil {
 			return empty, err
 		}
-		if cp.ParentHash != prior.Hash || cp.ParentUnit != prior.Unit {
-			return empty, fmt.Errorf("disconnected sat checkpoint at height %d", q.Height)
+		// A continuation is a view of the previously verified immutable
+		// checkpoint. Recheck its selected header and unit on each page.
+		// An unissued sat is excluded by height alone, independent of the tree.
+		if q.Cursor == "" && (q.Outpoint != "" || q.Sat < firstSatAtHeight(q.Height+1)) {
+			if err = a.verifyBTrackHistory(ctx, s, e, q.Height, hash, unit); err != nil {
+				return empty, err
+			}
 		}
 		tree, err := s.keyedTree(ctx, cp.Root)
 		if err != nil {
 			return empty, err
 		}
-		if err = reply.locate(ctx, tree, q, 8192); err != nil {
+		if err = reply.locate(ctx, tree, q, budget); err != nil {
 			return empty, err
 		}
+		reply.Next = signBSnapshotPage(s, q.Height, hash, unit, purpose, reply.Next)
 	} else if q.Cursor != "" {
 		return empty, fmt.Errorf("sat snapshot changed, restart the lookup")
 	}

@@ -162,15 +162,22 @@ func (a *app) handleBTrackBrowser(w http.ResponseWriter, r *http.Request) {
 		if tx < 0 && len(choices) > 0 {
 			reply["snapshots"] = choices
 		}
-		if (snapshot.Name != "" || q.Has("outpoint")) && h > entry.State.Origin {
-			prior, err := a.bTrackPrior(ctx, s, entry, h)
-			if err != nil || prior.Hash != result.Checkpoint.ParentHash || prior.Unit != result.Checkpoint.ParentUnit {
-				jsonError(w, 409, fmt.Errorf("saved checkpoint does not follow the selected chain"))
+		// Only a continuation issued for this verified snapshot can skip the
+		// prefix scan. The inner page cursor alone just encodes a tree key.
+		purpose := "table/" + snapshot.Name
+		cursor, err := openBSnapshotPage(s, h, hash, unit, purpose, q.Get("cursor"))
+		if err != nil {
+			jsonError(w, 400, err)
+			return
+		}
+		if (snapshot.Name != "" || q.Has("outpoint")) && cursor == "" {
+			if err := a.verifyBTrackHistory(ctx, s, entry, h, hash, unit); err != nil {
+				jsonError(w, 409, err)
 				return
 			}
 		}
 		if snapshot.Name != "" {
-			after, err := bSnapshotAfter(unit, snapshot.Name, q.Get("cursor"))
+			after, err := bSnapshotAfter(unit, snapshot.Name, cursor)
 			if err != nil {
 				jsonError(w, 400, err)
 				return
@@ -180,6 +187,7 @@ func (a *app) handleBTrackBrowser(w http.ResponseWriter, r *http.Request) {
 				jsonError(w, 409, err)
 				return
 			}
+			page.Next = signBSnapshotPage(s, h, hash, unit, purpose, page.Next)
 			reply["snapshot"], reply["page"] = snapshot, page
 			respond()
 			return

@@ -8,7 +8,7 @@ Choose one collection and an optional scalar field inside its records. Leave the
 
 Tick **Searchable** to include that field in top-bar queries such as `find 5000000000`. This preference belongs to the current browser origin. A 64-digit hexadecimal query following `find` searches eligible transaction ID sources automatically. Use Search → Searchable fields for another kind of 64-digit key. If ordinary transaction resolution fails, choose **Search saved transaction IDs**. A saved coordinate can identify a transaction even if the original block is unavailable.
 
-The first exact lookup builds local search files on demand for saved packs. Subsequent searches check the source and reuse matching files. The browser shows up to 40 rows per page, or the first three matches per collection in cross-collection search. Click a collection header for the full paged list. Long values may be abbreviated. The original collection stays intact.
+The first exact lookup builds local search files on demand for saved packs. Subsequent searches check the source and reuse matching files. Changing a range or filter starts a new search. When a saved result changes between pages, use **Restart from page one** to read the latest results. The browser shows up to 40 rows per page, or the first three matches per collection in cross-collection search. Click a collection header for the full paged list. Long values may be abbreviated. The original collection stays intact.
 
 ## Balances
 
@@ -23,6 +23,8 @@ These results inherit the underlying recipe's rules. The experimental BRC-20 tra
 **Spend links** accepts a transaction ID and output number separated by a colon, or a spending input such as `i0.2.800000` (input 0 in transaction 2 of block 800000). It uses saved transaction coordinates and previous output references. Values and scripts appear when retained. A missing spender alone leaves status unknown. A verified unspent checkpoint can establish that an output remained live at the selected height.
 
 **Sats** requires an unfiltered Sat ranges ledger from Genesis. Enter a sat number or `TXID:output:offset` and the snapshot height. The output direction uses a keyed lookup. Searching by sat number scans live ranges in bounded pages and may take time. Leaving the view cancels that search. No live position and no verified snapshot are distinct results.
+
+A fresh holdings, sat or Table snapshot request verifies the saved units and their links back to the track origin. This initial check grows with the history. Table and sat continuation pages can reuse that verification for five minutes after the previous page. They still check the selected header and checkpoint. Start a fresh lookup to recheck the earlier files after a repair. Restarting Gateway also expires those continuations.
 
 ## Checks for contributors
 

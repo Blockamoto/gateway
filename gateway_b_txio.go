@@ -500,6 +500,11 @@ func (a *app) lookupBTXIO(ctx context.Context, e bTrackEntry, fields bTXIOFields
 				if len(res.Creations) > 0 && (res.Creations[0].Height != *coin.Height || res.Creations[0].Tx != *coin.Tx) {
 					res.State = "ambiguous"
 				} else {
+					// Range coverage alone cannot prove an unspent coin. Verify
+					// the whole checkpoint lineage, even before the query window.
+					if err := a.verifyBTrackHistory(ctx, lastStore, e, lastHeight, lastHash, lastSlot.Unit); err != nil {
+						return empty, err
+					}
 					res.State = "unspent"
 				}
 			}

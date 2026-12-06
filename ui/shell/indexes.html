@@ -345,6 +345,7 @@ function openAlchemy(detail){
   explorer.setTab('alchemy');
   alchemy.open(detail);
 }
+document.addEventListener('gateway:show-alchemy',()=>navigateWorkspace('alchemy.gateway').catch(error=>message(error.message,true)));
 document.addEventListener('gateway:recipe-editor',()=>openAlchemy({}));
 document.addEventListener('gateway:edit-recipe',event=>{if(event.detail?.recipeId)openAlchemy(event.detail);});
 document.addEventListener('gateway:table-recipe',event=>openAlchemy(event.detail));

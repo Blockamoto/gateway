@@ -32,6 +32,13 @@ async function main(){
           if(pathname.endsWith('/result'))return Response.json({...body,unit:'c'.repeat(64)});
           return Response.json({entry:{...body,revision:(body.previous_revision?'b':'a').repeat(64)}});
         }
+        if(pathname.endsWith('/blocks')&&window.blockPages){
+          const offset=Number(searchParams.get('offset'));
+          blockPages.push(offset);
+          if(window.failPage&&offset===30)return Response.json({error:'Blocks page failed'},{status:503});
+          const rows=Array.from({length:offset?1:30},(_,i)=>({height:offset+i,block_hash:(offset+i+1).toString(16).padStart(64,'0')}));
+          return Response.json({rows,total:31});
+        }
         if(pathname.endsWith('/blocks'))return Response.json({rows:[block],total:1});
         if(pathname.endsWith('/saved')){
           const broken={index:'broken',title:'Broken recipe',state:'corrupt',error:'private-fixture-path'};
@@ -85,6 +92,32 @@ async function main(){
       table.activate();
     },block);
     const button=name=>page.getByRole('button',{name,exact:true});
+    await button('Block 0').waitFor();
+    const refresh=()=>page.locator('[data-sheet-kind=blocks]').evaluate(node=>node.gatewaySheet.refresh());
+    await page.evaluate(()=>{window.blockPages=[];window.failPage=true});
+    await refresh();
+    await button('Next Blocks').click();
+    await page.getByText('Blocks page failed',{exact:true}).waitFor();
+    await refresh();
+    const attempts=await page.evaluate(()=>blockPages);
+    console.log('Blocks offsets on failed page and refresh',attempts);
+    assert.deepEqual(attempts,[0,30,30]);
+    const retryBlocks=button('Retry Blocks');
+    assert(await retryBlocks.isVisible());
+    await page.evaluate(()=>{window.failPage=false});
+    await retryBlocks.tap();await button('Block 30').waitFor();
+    assert(await retryBlocks.isHidden());
+    await button('Previous Blocks').click();await button('Block 0').waitFor();
+    await page.evaluate(()=>{window.failPage=true});
+    await button('Next Blocks').click();await retryBlocks.waitFor();
+    await retryBlocks.focus();
+    await page.evaluate(()=>{window.failPage=false});
+    await refresh();await button('Block 30').waitFor();
+    assert(await retryBlocks.isHidden());
+    assert(await button('Previous Blocks').evaluate(node=>document.activeElement===node));
+    await page.evaluate(()=>{window.blockPages=null});
+    await refresh();
+    await button('Block 0').waitFor();
     await button('Sort Blocks by Height').click();
     await button('Block 0').click();
     const saved=page.locator('.table-saved-block'),reload=button('Reload saved fields');

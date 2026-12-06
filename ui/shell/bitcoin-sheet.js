@@ -82,7 +82,10 @@ window.GatewayBitcoinSheet=(()=>{
       query={};sort=primary;order='asc';leaveJump();load(0);
     });
     reset.hidden=true;
-    const retry=button('Retry','Retry '+name);
+    let failedPage=null;
+    const retry=button('Retry','Retry '+name,()=>{
+      if(!signal.aborted&&failedPage!==null)load(failedPage);
+    });
     retry.hidden=true;
     pager.append(el('strong',name),status,reset,retry,prev,next);
     if(fieldsButton)pager.append(fieldsButton);
@@ -494,7 +497,7 @@ window.GatewayBitcoinSheet=(()=>{
     function refresh(){
       if(signal.aborted||doc.hidden||sheet.closest('[hidden]'))return;
       if(flight){refreshPending=true;return;}
-      return load(offset,true);
+      return load(failedPage??offset,true);
     }
     async function load(start,quiet=false){
       reflectControls();
@@ -505,11 +508,11 @@ window.GatewayBitcoinSheet=(()=>{
       signal.addEventListener('abort',abort,{once:true});
       const origin=doc.activeElement;
       const restore=target=>{
-        if(!quiet&&[prev,next,retry].includes(origin)&&(doc.activeElement===doc.body||doc.activeElement===origin))
+        if((!quiet||origin===retry)&&[prev,next,retry].includes(origin)&&(doc.activeElement===doc.body||doc.activeElement===origin))
           target?.focus({preventScroll:true});
       };
       if(!quiet){
-        prev.disabled=next.disabled=true;retry.hidden=true;retry.onclick=null;
+        prev.disabled=next.disabled=true;retry.hidden=true;failedPage=null;
         status.textContent='Loading…';
       }
       const params=new URLSearchParams({...coords,...query,offset:start,limit:pageSize,sort,order});
@@ -550,6 +553,7 @@ window.GatewayBitcoinSheet=(()=>{
         status.replaceChildren(el('span',summary),time);
         requestAnimationFrame(()=>{time.textContent=' · '+Math.round(performance.now()-begin)+' ms';});
         prev.disabled=start===0;next.disabled=start+shown>=total;body.hidden=!shown;
+        failedPage=null;retry.hidden=true;
         const orderOfFocus=origin===prev?[prev,next]:[next,prev];
         restore(orderOfFocus.find(button=>!button.disabled)||header.querySelector('button'));
         if(!quiet&&panel){
@@ -560,13 +564,11 @@ window.GatewayBitcoinSheet=(()=>{
         if(local.signal.aborted||ticket!==serial)return;
         if(!quiet){
           status.textContent=err.message;body.hidden=true;
-          if(!blocks){
-            // Hidden child requests must not recover block bytes behind an error.
-            for(const key of opened.keys())dropExpansion(key);
-            retry.hidden=false;
-            retry.onclick=()=>{if(!signal.aborted&&ticket===serial)load(start)};
-            restore(retry);
-          }
+          // Hidden nested reads must not recover block bytes behind an error.
+          // The parent grid owns drafts and keeps them until successful paging.
+          if(!blocks)for(const key of opened.keys())dropExpansion(key);
+          failedPage=start;retry.hidden=false;
+          restore(retry);
         }
       }finally{
         signal.removeEventListener('abort',abort);

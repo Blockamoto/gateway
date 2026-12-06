@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -278,6 +279,47 @@ func TestMigration079SpendDirection(t *testing.T) {
 	if err != nil || !hit || n != 1 {
 		t.Fatal("legacy spend comparison", hit, n, err)
 	}
+
+	// A native chain may begin at 170. Its predecessor is known by txid
+	// without a resolved block position. Compare the spend in both cases,
+	// even when the historical writer did not claim complete link coverage.
+	t.Run("continuous", func(t *testing.T) {
+		m := migration079Manifest{Source: old, Evidence: migration079Evidence{HeaderCount: 171, BodyCount: 1, BodyRanges: []bTrackRange{{Start: 170, End: 170}}}}
+		dir := filepath.Join(old, "indexes", "txo-spender")
+		compare := func(b indexBatch) (migration079ComparisonLayer, error) {
+			t.Helper()
+			c := &b.Checkpoint
+			c.DependencyFingerprint = indexDigest(struct{ Block, Parser, Reference string }{c.BlockHash, "gateway-inscription-occurrence-v1", "03c9b87b14fe1e2c38191b860a08988345ec4e5f"})
+			c.RecordsHash = batchRecordsHash(b)
+			c.Commitment = checkpointHash(*c)
+			head := indexHead{Commitment: c.Commitment, Retention: "ephemeral", TXIOLayersSchema: 1, TXIOLayersComplete: true}
+			updateTXIOLayerCoverage(&head, b)
+			head.TXIOLayersHash = txioLayerCoverageHash(head)
+			if err := atomicWriteJSON(filepath.Join(dir, "commits", c.Commitment+".json"), b); err != nil {
+				t.Fatal(err)
+			}
+			if err := atomicWriteJSON(filepath.Join(dir, "head.json"), head); err != nil {
+				t.Fatal(err)
+			}
+			var layer migration079ComparisonLayer
+			err := migration079Continuous("txo-spender", m, headers, store, fields, &layer)
+			return layer, err
+		}
+		layer, err := compare(legacy)
+		if err != nil || layer.State != "matched" || layer.ComparedBlocks != 1 || layer.ComparedRows != 1 || layer.SpendEvidence == nil || layer.SpendEvidence.UnresolvedInputs != 1 || layer.SpendEvidence.FullyPositionedBlocks != 0 {
+			t.Fatalf("continuous pending spend: %+v evidence=%+v err=%v", layer, layer.SpendEvidence, err)
+		}
+		// Rehash both records and checkpoint so only the staged spend exposes
+		// the false predecessor, rather than a stale commitment.
+		var wrong indexBatch
+		if err := json.Unmarshal([]byte(migration079Spender170), &wrong); err != nil {
+			t.Fatal(err)
+		}
+		wrong.Spenders.PendingTranslations[0].PrevTxID = strings.Repeat("a", 64)
+		if _, err := compare(wrong); err == nil || !strings.Contains(err.Error(), "spend differs at transaction 1 input 0") {
+			t.Fatalf("expected staged predecessor mismatch, got %v", err)
+		}
+	})
 	point := tx.Inputs[0].PrevTxID + ":0"
 	for _, query := range []string{"outpoint=" + point, "height=170&tx_index=1&input_index=0"} {
 		v := txioTestQuery(t, reopened, e, "from=170&to=170&"+query, 200)

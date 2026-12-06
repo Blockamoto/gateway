@@ -38,7 +38,60 @@ def encode(obj):
     return json.dumps(obj, separators=(",", ":")).encode("ascii")
 
 
-def fixture(source, missing_parent):
+def digest(obj):
+    return hashlib.sha256(encode(obj)).hexdigest()
+
+
+def frozen(vectors, name):
+    match = re.search(rf"(?m)^\s*migration079{name}\s*=\s*`([^`]+)`", vectors)
+    require(match, f"Frozen 0.7.9 vector {name} not found")
+    return json.loads(match[1])
+
+
+def spender_fixture(source, vectors, missing_translation):
+    batch = frozen(vectors, "Spender1")
+    bridge = frozen(vectors, "Bridge1")
+    cp, spent = batch["checkpoint"], batch["spenders"]
+    require(spent["version"] == 3 and spent["locator_ref"] == digest(bridge),
+            "Frozen V3 translation commitment differs")
+    require(cp["height"] == cp["from"] == bridge["height"] == 1 and
+            cp["block_hash"] == bridge["block_hash"] and
+            bridge["transactions"][0]["txid"] == HEADERS[116:148][::-1].hex(),
+            "Translation is not anchored to the block one coinbase")
+    require(cp["records_hash"] == digest({"Previous": batch["previous_block_hash"],
+                                          "Spenders": spent}), "Frozen spender records differ")
+
+    # 60a085a index_store.go commitPreparedIndexBatch uses this ordered
+    # struct for the continuous writer. Sparse ingestion hashes creation
+    # anchors instead, even though the V3 records themselves are identical.
+    cp["dependency_fingerprint"] = digest({
+        "Block": cp["block_hash"], "Parser": "gateway-inscription-occurrence-v1",
+        "Reference": "03c9b87b14fe1e2c38191b860a08988345ec4e5f",
+    })
+    cp["commitment"] = ""
+    tip = cp["commitment"] = digest(cp)
+    require(tip == "64a4bb3db34b142c3a67311464c225e67991d40e70ee923a3d78f8f86ab66b19",
+            "Unexpected continuous 0.7.9 spender commitment")
+
+    root = source / "indexes" / "txo-spender"
+    (root / "commits").mkdir(parents=True)
+    (root / "commits" / f"{tip}.json").write_bytes(encode(batch))
+    # The coinbase-only block has complete link coverage and no value or
+    # script enrichment. Preserve the writer's layer-coverage checksum.
+    layers = {"txio-links": [{"from": 1, "to": 1}]}
+    layer_hash = digest({"Schema": 1, "Commitment": tip, "Complete": True, "Layers": layers})
+    (root / "head.json").write_bytes(encode({
+        "txio_layers_schema": 1, "txio_layers": layers, "txio_layers_complete": True,
+        "txio_layers_hash": layer_hash, "commitment": tip, "retention": "ephemeral",
+        "published": False,
+    }))
+    translations = source / "indexes" / "tx-locator" / "txio-translation-v1" / "commits"
+    translations.mkdir(parents=True)
+    if not missing_translation:
+        (translations / (spent["locator_ref"] + ".json")).write_bytes(encode(bridge))
+
+
+def fixture(source, fault):
     vectors = (ROOT / "migration_079_compare_test.go").read_text(encoding="utf-8")
     (source / "headers").mkdir(parents=True)
     (source / "headers" / "headers.bin").write_bytes(HEADERS)
@@ -47,9 +100,7 @@ def fixture(source, missing_parent):
     commits.mkdir(parents=True)
     previous_hash = "00" * 32
     for height, expected in enumerate(COMMITMENTS):
-        match = re.search(rf"(?m)^\s*migration079Locator{height}\s*=\s*`([^`]+)`", vectors)
-        require(match, f"Frozen 0.7.9 locator {height} not found")
-        batch = json.loads(match[1])
+        batch = frozen(vectors, f"Locator{height}")
         header = HEADERS[height * 80:(height + 1) * 80]
         block_hash = hashlib.sha256(hashlib.sha256(header).digest()).digest()[::-1].hex()
         cp = batch["checkpoint"]
@@ -63,15 +114,16 @@ def fixture(source, missing_parent):
         # checkpoint while retaining the original transaction records.
         cp.update({"from": 0, "previous_commitment": COMMITMENTS[0] if height else "",
                    "commitment": ""})
-        cp["commitment"] = hashlib.sha256(encode(cp)).hexdigest()
+        cp["commitment"] = digest(cp)
         require(cp["commitment"] == expected, f"Unexpected locator commitment at {height}")
-        if height or not missing_parent:
+        if height or fault != "missing-parent":
             (commits / f"{expected}.json").write_bytes(encode(batch))
         previous_hash = block_hash
     (locator / "head.json").write_bytes(encode({
         "locator_layout": "packed-buckets-v1", "commitment": COMMITMENTS[1],
         "retention": "ephemeral", "published": False,
     }))
+    spender_fixture(source, vectors, fault == "missing-translation")
 
 
 def inventory(root):
@@ -81,11 +133,11 @@ def inventory(root):
             for p in [root, *root.rglob("*")]}
 
 
-def check(exe, scratch, missing_parent):
+def check(exe, scratch, fault):
     source, stage = scratch / "source", scratch / "stage"
     # Construct each source before staging it, so a missing predecessor is
     # rejected by the chain check and not by an inventory change.
-    fixture(source, missing_parent)
+    fixture(source, fault)
     original = inventory(source)
 
     def run(action):
@@ -108,21 +160,22 @@ def check(exe, scratch, missing_parent):
     compared = run("compare")
     require(inventory(source) == original, "Compare modified the original profile")
     require(inventory(stage) == baseline, "Compare modified the staged profile or receipt")
-    if missing_parent:
+    if fault:
+        expected = b"continuous tx-locator" if fault == "missing-parent" else b"continuous txo-spender"
         require(compared.returncode == 1 and not compared.stdout.strip() and
-                b"continuous tx-locator" in compared.stderr.lower(),
-                f"Expected a continuity failure: {compared!r}")
-        print("PASS missing predecessor rejected without changing either profile")
+                expected in compared.stderr.lower(), f"Expected {fault} rejection: {compared!r}")
+        print(f"PASS {fault} rejected without changing either profile")
         return
     require(compared.returncode == 0, f"Compare failed: {compared.stderr!r}")
     report = json.loads(compared.stdout)
     require(report["Receipt"] == receipt["Checksum"], "Comparison used a different receipt")
-    layer = report["ContinuousLocator"]
-    expected = {"State": "no_overlap", "LegacyBlocks": 2, "LegacyOnlyBlocks": 2,
-                "ComparedBlocks": 0, "ComparedRows": 0, "StageOnlyBlocks": 0}
-    require(all(layer[k] == v for k, v in expected.items()), layer)
-    require(report["Locator"]["LegacyBlocks"] == 0, "Continuous rows leaked into sparse coverage")
-    print("PASS two linked 0.7.9 locator blocks, zero retained bodies, no_overlap")
+    for name, count in (("Locator", 2), ("Spender", 1)):
+        layer = report["Continuous" + name]
+        expected = {"State": "no_overlap", "LegacyBlocks": count, "LegacyOnlyBlocks": count,
+                    "ComparedBlocks": 0, "ComparedRows": 0, "StageOnlyBlocks": 0}
+        require(all(layer[k] == v for k, v in expected.items()), layer)
+        require(report[name]["LegacyBlocks"] == 0, f"{name} rows leaked into sparse coverage")
+    print("PASS two linked 0.7.9 locator blocks and one V3 spender, zero bodies, no_overlap")
 
 
 def main():
@@ -133,8 +186,8 @@ def main():
     require(REVIEW.resolve().is_relative_to(ROOT), "Review folder must stay in this checkout")
     REVIEW.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=REVIEW, prefix="migration-079-continuous-") as tmp:
-        check(exe, Path(tmp) / "linked", False)
-        check(exe, Path(tmp) / "missing", True)
+        for fault in (None, "missing-parent", "missing-translation"):
+            check(exe, Path(tmp) / (fault or "linked"), fault)
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@ The [experimental Collections browser](ALCHEMY-COLLECTIONS.md) supports range br
 
 ## Upgrade from 0.7.9
 
-The [index migration audit](080-INDEX-MIGRATION.md) maps legacy definitions and profiles to recipes, lists gaps and proposes a reversible migration manifest. The [offline staging tool](080-MIGRATION-CLI.md) handles a limited subset. Existing profiles remain independent. The read-only comparison now separates the continuous transaction locator from sparse receipts and checks its linked history against headers. Next, extend this coverage to continuous spend chains and verify reverse lookup files separately.
+The [index migration audit](080-INDEX-MIGRATION.md) maps legacy definitions and profiles to recipes, lists gaps and proposes a reversible migration manifest. The [offline staging tool](080-MIGRATION-CLI.md) handles a limited subset. Existing profiles remain independent. The read-only comparison checks continuous transaction and spend chains separately from sparse receipts. Next, compare saved output values and scripts against rebuilt outputs and verify reverse lookup files independently.
 
 ## Earlier 0.7.9 scope
 

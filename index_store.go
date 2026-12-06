@@ -351,7 +351,12 @@ func (s *indexStore) validateBatchBytes(commit string, data []byte) (indexBatch,
 			return b, fmt.Errorf("invalid spender payload")
 		}
 		for i := range b.Spenders.Rows {
-			r := txioSpendRow(b.Spenders, i)
+			// V3 validates pending translations in one pass below. Resolving
+			// one row at a time here would repeatedly scan the pending list.
+			r := b.Spenders.Rows[i]
+			if b.Spenders.Version < 3 {
+				r = txioSpendRow(b.Spenders, i)
+			}
 			if b.Spenders.Version < 3 && (!validHash(r.PrevTxID) || !validHash(r.TxID)) || r.Vin < 0 || r.TxIndex < 1 {
 				return b, fmt.Errorf("invalid spender record")
 			}

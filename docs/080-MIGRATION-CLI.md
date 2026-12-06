@@ -66,11 +66,15 @@ The **Locator** and **Spender** sections report independent coverage. **Compared
 
 For example, if the old chain covers blocks 0 and 1 and the staged recipe has only block 1, expect `partial`, one compared block and `FirstLegacyOnly` equal to 0. With neither body, expect `no_overlap`. The old transaction list can still be checked against its header, but no result is counted as compared without a corresponding staged record. Sparse locators receive the same Merkle check. The command never fetches a missing block or changes either profile.
 
-This is a comparison of selected stored facts. It does not validate locator acceleration files, continuous spend chains, prior-output positions against missing funding blocks, optional TXIO value/script pages, balances or unspentness. An unsupported derived store cannot be converted through this check. Retiring the receipt prevents further comparisons.
+**ContinuousSpender** walks the native spend chain independently. It checks the original dependency fingerprint, checkpoint ancestry, layer metadata and immutable V3 translations, including heights without a staged body. For V2 and V3 the ordered transaction IDs must reproduce each header's Merkle root. For overlapping blocks the transaction input, previous transaction ID and output number must agree with the rebuilt recipe. A coinbase-only block can match with zero spend rows. A missing translation or conflicting spend stops the command without a partial report.
+
+Under `SpendEvidence`, `FullyPositionedBlocks` counts legacy blocks where every input has a funding position, including blocks with no spends. `UnresolvedInputs` counts inputs without that position. An outpoint can match by transaction ID and output number while its position remains unknown. `DeclaredValueBlocks` and `DeclaredScriptBlocks` count coverage declarations across the legacy chain, including later enrichment where recorded. They do not prove that the referenced data pages are readable.
+
+This is a comparison of selected stored facts. It does not validate locator acceleration files, prior-output positions against missing funding blocks, optional TXIO value/script pages, balances or unspentness. An unsupported derived store cannot be converted through this check. Retiring the receipt prevents further comparisons.
 
 ### Reproduce the offline checks
 
-Run `python scripts/test-migration-079-continuous.py PATH_TO_GATEWAY_EXE` from the repository with a compiled client. The script uses two linked mainnet headers and frozen locator records without any retained bodies. It verifies that a missing predecessor fails and checks both directory trees for writes. The Go test `TestMigration079CompareContinuousLocator` also covers full and partial overlap, a mixed legacy chain, invalid layouts and tampering.
+Run `python scripts/test-migration-079-continuous.py PATH_TO_GATEWAY_EXE` from the repository with a compiled client. The script uses two linked mainnet headers and frozen locator and spender records without any retained bodies. It verifies rejection of a missing predecessor or translation and checks both directory trees for writes. The Go test `TestMigration079CompareContinuousLocator` also covers full and partial overlap, a mixed legacy chain, invalid layouts and tampering.
 
 ## Withdraw a comparison
 

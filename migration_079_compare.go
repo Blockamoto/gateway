@@ -16,11 +16,12 @@ import (
 // Compare sparse and continuous receipts separately. A missing retained block is a
 // coverage difference, never an empty answer and never a reason to fetch.
 type migration079Comparison struct {
-	Receipt                             string
-	Locator, Spender, ContinuousLocator migration079ComparisonLayer
+	Receipt                                                string
+	Locator, Spender, ContinuousLocator, ContinuousSpender migration079ComparisonLayer
 }
 type migration079ComparisonLayer struct {
 	State, MembershipDigest                                                       string
+	SpendEvidence                                                                 *migration079SpendCoverage `json:",omitempty"`
 	LegacyBlocks, ComparedBlocks, LegacyOnlyBlocks, StageOnlyBlocks, ComparedRows int64
 	FirstLegacyOnly                                                               *int64
 }
@@ -126,8 +127,11 @@ func migration079Compare(m migration079Manifest, headers []byte) (migration079Co
 			return report, fmt.Errorf("%s sparse membership changed", id)
 		}
 	}
-	if err := migration079ContinuousLocator(m, headers, staged, fields, &report.ContinuousLocator); err != nil {
+	if err := migration079Continuous("tx-locator", m, headers, staged, fields, &report.ContinuousLocator); err != nil {
 		return report, fmt.Errorf("continuous tx-locator: %w", err)
+	}
+	if err := migration079Continuous("txo-spender", m, headers, staged, fields, &report.ContinuousSpender); err != nil {
+		return report, fmt.Errorf("continuous txo-spender: %w", err)
 	}
 	return report, nil
 }
@@ -202,6 +206,10 @@ func migration079CompareBatch(reader *indexStore, staged *bTrackStore, fields bT
 	}
 	i := sort.Search(len(ranges), func(i int) bool { return ranges[i].End >= h })
 	if i == len(ranges) || ranges[i].Start > h {
+		if b.Spenders != nil {
+			// Check every published translation even if there is no staged answer.
+			return false, 0, migration079CompareSpends(reader, b, bTrackResult{Height: h, Hash: c.BlockHash}, nil, headers)
+		}
 		return false, 0, nil
 	}
 	if staged == nil {
@@ -238,20 +246,24 @@ func migration079CompareBatch(reader *indexStore, staged *bTrackStore, fields bT
 // locator API here as the original index can attempt automatic repair.
 func migration079CompareSpends(reader *indexStore, b indexBatch, r bTrackResult, txs []bTXIOTx, headers []byte) error {
 	p := b.Spenders
-	if p == nil || len(txs) == 0 || len(txs) != len(r.Transactions) || r.Height < 0 || r.Height >= int64(len(headers)/80) {
+	compare := txs != nil
+	if p == nil || r.Height < 0 || r.Height >= int64(len(headers)/80) || compare && (len(txs) == 0 || len(txs) != len(r.Transactions)) {
 		return fmt.Errorf("incomplete staged transaction inventory")
+	}
+	if p.Version != 3 && (p.TransactionCount != 0 || len(p.OutputCounts) != 0 || p.LocatorRef != "" || len(p.PendingTranslations) != 0 || len(p.OutputFacts) != 0 || p.Values || p.Scripts) {
+		return fmt.Errorf("unexpected positional spend metadata")
 	}
 	switch p.Version {
 	case 0:
-		if len(p.Origins) != 0 {
+		if len(p.Origins) != 0 || len(p.CreationAnchors) != 0 || len(p.PreviousTransactions) != 0 {
 			return fmt.Errorf("unexpected legacy spender origins")
 		}
 	case 2:
-		if len(p.Origins) != len(txs) {
-			return fmt.Errorf("incomplete TXIO origins")
+		if len(p.Origins) == 0 {
+			return fmt.Errorf("missing TXIO origins")
 		}
 	case 3:
-		if reader == nil || !recipeStoreHashValid(p.LocatorRef) || len(p.OutputCounts) != len(txs) || uint64(p.TransactionCount) != uint64(len(txs)) {
+		if reader == nil || !recipeStoreHashValid(p.LocatorRef) || len(p.OutputCounts) == 0 || uint64(p.TransactionCount) != uint64(len(p.OutputCounts)) {
 			return fmt.Errorf("invalid TXIO catalogue reference or dimensions")
 		}
 	default:
@@ -272,7 +284,7 @@ func migration079CompareSpends(reader *indexStore, b indexBatch, r bTrackResult,
 		if err != nil {
 			return err
 		}
-		if bridge.Height != r.Height || bridge.BlockHash != r.Hash || len(bridge.Transactions) != len(txs) || len(p.OutputCounts) != len(txs) {
+		if bridge.Height != r.Height || bridge.BlockHash != r.Hash || len(bridge.Transactions) != len(p.OutputCounts) {
 			return fmt.Errorf("TXIO translation identity differs")
 		}
 		origins = bridge.Transactions
@@ -283,13 +295,19 @@ func migration079CompareSpends(reader *indexStore, b indexBatch, r bTrackResult,
 			pending[v.Row] = v.PrevTxID
 		}
 	}
-	if p.Version != 0 && len(origins) != len(txs) {
-		return fmt.Errorf("TXIO origin count differs")
-	}
-	for i, o := range origins {
-		if i >= len(txs) || i >= len(r.Transactions) || o.TxIndex != i || o.TxID != r.Transactions[i].ID || int(o.Outputs) != len(txs[i].Outputs) ||
-			p.Version == 3 && (i >= len(p.OutputCounts) || p.OutputCounts[i] != o.Outputs) {
-			return fmt.Errorf("TXIO origin %d differs", i)
+	if p.Version != 0 {
+		if compare && len(origins) != len(txs) {
+			return fmt.Errorf("TXIO origin count differs")
+		}
+		ids := make([]transactionLocatorEntry, len(origins))
+		for i, o := range origins {
+			if o.TxIndex != i || o.Outputs == 0 || p.Version == 3 && p.OutputCounts[i] != o.Outputs || compare && (o.TxID != r.Transactions[i].ID || r.Transactions[i].Index != i || int(o.Outputs) != len(txs[i].Outputs)) {
+				return fmt.Errorf("TXIO origin %d differs", i)
+			}
+			ids[i] = transactionLocatorEntry{TxIndex: uint32(i), TxID: o.TxID}
+		}
+		if err := migration079LocatorRoot(ids, headers[80*r.Height:80*r.Height+80]); err != nil {
+			return err
 		}
 	}
 	for k, anchor := range p.CreationAnchors {
@@ -302,42 +320,66 @@ func migration079CompareSpends(reader *indexStore, b indexBatch, r bTrackResult,
 			return fmt.Errorf("creation anchor differs at %d", h)
 		}
 	}
-	n := 0
-	for i := 1; i < len(txs); i++ {
-		for vin, in := range txs[i].Inputs {
-			if n >= len(p.Rows) || in.N == nil {
-				return fmt.Errorf("missing spend %d:%d", i, vin)
-			}
-			row := p.Rows[n]
-			if p.Version == 3 {
-				row.TxID = origins[i].TxID
-				row.PrevTxID = pending[uint32(n)]
-				if row.Output != "" {
-					pos, ok := parseBODCoordinate(row.Output)
-					if !ok || pos.Kind != coordOutput || pos.IOIndex < 0 || uint64(pos.IOIndex) != uint64(row.Vout) || pos.Height < 0 || pos.Height > r.Height || pos.TxIndex < 0 ||
-						pos.Height == r.Height && (pos.TxIndex >= i || pos.TxIndex >= len(origins) || row.Vout >= origins[pos.TxIndex].Outputs) {
-						return fmt.Errorf("invalid predecessor")
-					}
-					if parent, ok := parents[row.Output]; ok {
-						if parent.BlockHash != p.CreationAnchors[strconv.FormatInt(pos.Height, 10)] || pos.Height == r.Height && parent.TxID != origins[pos.TxIndex].TxID {
-							return fmt.Errorf("parent anchor differs")
-						}
-						row.PrevTxID = parent.TxID
-					} else if pos.Height == r.Height {
-						row.PrevTxID = origins[pos.TxIndex].TxID
-					}
+	// Every non-coinbase transaction must have an ordered, nonempty input list.
+	lastTx, lastVin := 0, -1
+	type outpoint struct {
+		id string
+		n  uint32
+	}
+	spent := make(map[outpoint]bool, len(p.Rows))
+	for n, row := range p.Rows {
+		i, vin := row.TxIndex, row.Vin
+		if i < 1 || i != lastTx && i != lastTx+1 || i != lastTx && vin != 0 || i == lastTx && vin != lastVin+1 || p.Version != 0 && i >= len(origins) {
+			return fmt.Errorf("discontinuous spend at row %d", n)
+		}
+		lastTx, lastVin = i, vin
+		if p.Version == 3 {
+			row.TxID = origins[i].TxID
+			row.PrevTxID = pending[uint32(n)]
+			if row.Output != "" {
+				pos, err := parseTXIOPosition("output", row.Output)
+				if err != nil || pos.Height < 0 || pos.Height > r.Height || pos.TxIndex < 0 || uint64(pos.IOIndex) != uint64(row.Vout) || pos.Height == r.Height && (pos.TxIndex >= i || row.Vout >= origins[pos.TxIndex].Outputs) {
+					return fmt.Errorf("invalid predecessor")
 				}
-			} else {
-				row = txioSpendRow(p, n)
+				if parent, ok := parents[row.Output]; ok {
+					if parent.BlockHash != p.CreationAnchors[strconv.FormatInt(pos.Height, 10)] || pos.Height == r.Height && parent.TxID != origins[pos.TxIndex].TxID {
+						return fmt.Errorf("parent anchor differs")
+					}
+					row.PrevTxID = parent.TxID
+					delete(parents, row.Output)
+				} else if pos.Height == r.Height {
+					row.PrevTxID = origins[pos.TxIndex].TxID
+				}
 			}
-			if row.TxIndex != i || row.Vin != vin || row.TxID != r.Transactions[i].ID || row.PrevTxID != in.ID || row.Vout != *in.N {
+		} else {
+			row = txioSpendRow(p, n)
+		}
+		key := outpoint{row.PrevTxID, row.Vout}
+		if !validHash(row.PrevTxID) || spent[key] {
+			return fmt.Errorf("missing or duplicate outpoint at row %d", n)
+		}
+		spent[key] = true
+		if compare {
+			if i >= len(txs) || vin < 0 || vin >= len(txs[i].Inputs) {
+				return fmt.Errorf("unexpected spend %d:%d", i, vin)
+			}
+			in := txs[i].Inputs[vin]
+			if in.N == nil || row.TxID != r.Transactions[i].ID || row.PrevTxID != in.ID || row.Vout != *in.N {
 				return fmt.Errorf("spend differs at transaction %d input %d", i, vin)
 			}
-			n++
 		}
 	}
-	if n != len(p.Rows) {
-		return fmt.Errorf("unexpected extra spend")
+	if len(parents) != 0 || p.Version != 0 && lastTx+1 != len(origins) {
+		return fmt.Errorf("unmatched TXIO parents or missing spends")
+	}
+	if compare {
+		count := 0
+		for _, tx := range txs[1:] {
+			count += len(tx.Inputs)
+		}
+		if count != len(p.Rows) || lastTx+1 != len(txs) {
+			return fmt.Errorf("incomplete spend inventory")
+		}
 	}
 	return nil
 }

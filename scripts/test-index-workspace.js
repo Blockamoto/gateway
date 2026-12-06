@@ -4,6 +4,7 @@ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/st
 const {Node,documentFor}=require('./index-dom-fixture');
 const html=fs.readFileSync('ui/shell/indexes.html','utf8'),{doc,nodes}=documentFor(html);
 for(const id of ['timeline-inspector','workspace-viewport-body'])nodes.set(id,new Node());
+nodes.set('al-inspection',Object.assign(new Node(),{hidden:true}));
 doc.body.classList.contains=value=>value==='embedded';
 doc.addEventListener=()=>{};
 const listeners=new Map(),messages=[],calls=[],tabs=[],focus=[],selections=[],panes=[];
@@ -16,9 +17,10 @@ const snapshot={
 };
 const window={
   addEventListener(type,fn){if(!listeners.has(type))listeners.set(type,[]);listeners.get(type).push(fn);},
-  GatewayIndexTimeline:{mount(options){timelineOptions=options;return {health(){},render(status){received=status;},select:id=>selections.push(id),cancelPendingNavigation(){},acceptGlobalResource(){}};}},
-  GatewayTimelineExplorer:{mount(){return {focus:value=>focus.push(value),navigate:address=>focus.push(address),health(){},setTab:name=>tabs.push(name),addToolPane:name=>panes.push(name)};}},
-  GatewayIndexBrowser:{mount(){return {activate(){},refreshRecipes(){},suspend(){}};}},
+  GatewayIndexTimeline:{mount(options){timelineOptions=options;return {health(){},render(status){received=status;},select:id=>selections.push(id),refreshRecipes(){},cancelPendingNavigation(){},acceptGlobalResource(){}};}},
+  GatewayTimelineExplorer:{mount(){return {cancelResource(){},focus:value=>focus.push(value),navigate:address=>focus.push(address),health(){},setTab:name=>tabs.push(name),addToolPane:name=>panes.push(name)};}},
+  GatewayAlchemyBridge:{mount({explorer}){explorer.addToolPane('alchemy');return {update(){},open(){}};}},
+  GatewayIndexBrowser:{mount(){return {activate(){},follow:value=>focus.push(value),refreshTable(){},refreshRecipes(){},suspend(){}};}},
   GatewayIndexWorkspace:{mountLayout(){}},
   GatewayWorkspaceResources:{mount(options){return {overview:address=>options.onResolved(address),health(){},updateStatus(){},showIndexDelete(){},suspend(){}};}}
 };
@@ -28,21 +30,29 @@ const context=vm.createContext({document:doc,window,location,parent,URLSearchPar
   setTimeout:(fn,ms)=>{timer=fn;delay=ms;return 1;},clearTimeout:()=>{timer=null;}
 });
 for(const file of ['index-transport','index-help-content'])vm.runInContext(fs.readFileSync('ui/shell/'+file+'.js','utf8'),context);
-const script=html.match(/<script nonce="__INDEX_NONCE__">([\s\S]*?)<\/script>/)[1];
-vm.runInContext(script,context);
+const scripts=[...html.matchAll(/<script nonce="__INDEX_NONCE__">([\s\S]*?)<\/script>/g)]
+  .map(match=>match[1]).filter(source=>source.includes('GatewayIndexTimeline.mount('));
+assert.equal(scripts.length,1,'Select the workspace controller independently of earlier bootstrap scripts');
+vm.runInContext(scripts[0],context);
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 (async()=>{
   await flush();
+  assert.ok(received,nodes.get('message').textContent);
   assert.deepEqual(Array.from(received.definitions,d=>d.id),['blocks','headers','block-height']);
   assert.equal(selections.at(-1),'block-height','Default selection is independent of catalogue ordering');
   assert.equal(received.run.prepared.consumers[0].index,'saved-recipe');
   assert.equal(messages.find(value=>value.type==='gateway:index-status').localIndexes,1);
-  assert.deepEqual(panes,['recipe','index']);
+  assert.deepEqual(panes,['alchemy','index']);
   assert(!html.includes('/shell/index-recipe-tracks.js'));
+  for(const address of ['alchemy.gateway','recipe.gateway','recipes.gateway','recipe-editor.gateway']){
+    tabs.length=0;
+    await vm.runInContext("navigateWorkspace('"+address+"')",context);
+    assert.deepEqual(tabs,['alchemy'],address+' must reach Alchemy without starting work');
+  }
   timelineOptions.select('blocks','advanced');
   assert.equal(selections.at(-1),'blocks');
   assert.equal(tabs.at(-1),'inspector');
-  assert.match(nodes.get('index-requirements').textContent,/Headers/);
+  assert.match(nodes.get('index-requirements').children.map(node=>node.textContent).join(' '),/Headers/i);
   assert.match(nodes.get('index-evidence').textContent,/Raw fixture/);
   assert(!nodes.get('index-evidence').textContent.includes('Bitcoin fixture'));
   timelineOptions.select('inscriptions','advanced');
@@ -59,5 +69,16 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
   snapshot.run.run.state='complete';
   await vm.runInContext('refresh({progressOnly:true})',context);
   assert.deepEqual(calls.slice(-2).map(call=>call[0]),['/api/v1/index/progress','/api/v1/index/status'],'A terminal progress observation refreshes detailed coverage');
-  console.log('PASS Block Hashes workspace, independent recipe authoring, read-only selection and progress polling.');
+  const visibility=async(visible,source=parent,origin=location.origin)=>{
+    for(const fn of listeners.get('message'))fn({source,origin,data:{type:'gateway:workspace-visibility',visible}});
+    await flush();
+  };
+  const scheduled=timer,prior=calls.length;
+  await visibility(false,{});await visibility(false,parent,'https://other.invalid');
+  assert.equal(timer,scheduled,'Unrelated frames cannot suspend the workspace');
+  await visibility(false);assert.equal(timer,null);
+  await visibility(true);
+  assert.deepEqual(calls.slice(prior),[['/api/v1/index/status','GET']]);
+  assert.equal(delay,5000);
+  console.log('PASS workspace controller, recipe aliases, read-only selection, progress polling and visibility');
 })().catch(error=>{console.error(error);process.exitCode=1;});

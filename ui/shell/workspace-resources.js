@@ -165,8 +165,15 @@ window.GatewayWorkspaceResources=(()=>{
       const model=window.GatewayExplorerFeatures;if(!model)return;
       let box=record.panel.querySelector('.explorer-features');if(!box){box=el('section',undefined,'panel explorer-features');box.id='explorer-feature-checklist';box.append(el('h2','Explorer feature checklist'),el('p','These are read-only availability indicators, not the index Live-follow switches. Opening this page does not download blocks, scan history or start an index.','feature-read-only'),el('p','','feature-observation'),el('div',undefined,'feature-list'));record.panel.append(box);record.featureSignature=null;}
       const value=status()||{},observation=value.observation,at=observation?.details_observed_at||value.timeline?.observed_at;
-      const elapsed=at?Math.max(0,Math.floor((Date.now()-Date.parse(at))/1000)):null;
-      box.querySelector('.feature-observation').textContent=at?'Coverage and provider details observed '+(Number.isFinite(elapsed)?elapsed+' seconds ago':at)+(observation?.details_refreshing?' · refreshing.':'.')+' Each answer is checked again when opened.':'Waiting for a coverage and provider observation. Unknown data is not treated as ready.';
+      // Use the same elapsed time as the coverage rows even if the system
+      // clock moved. Older snapshots may only have an observation timestamp.
+      const elapsed=window.GatewayIndexProgress?.detailsAgeSeconds?.(observation)??
+        (at?Math.max(0,Math.floor((Date.now()-Date.parse(at))/1000)):null);
+      const note=box.querySelector('.feature-observation');
+      const text=Number.isFinite(elapsed)?
+        'Coverage and provider details observed '+elapsed+(elapsed===1?' second ago':' seconds ago')+(observation?.details_refreshing?' · refreshing.':'.')+' Each answer is checked again when opened.':
+        'Waiting for a coverage and provider observation. Unknown data is not treated as ready.';
+      if(note.textContent!==text)note.textContent=text;
       const rows=model.project(value),signature=JSON.stringify(rows);if(record.featureSignature===signature)return;record.featureSignature=signature;
       const focus=doc.activeElement?.dataset.featureInspect,list=box.querySelector('.feature-list');list.replaceChildren();
       for(const row of rows){const article=el('article',undefined,'explorer-feature');article.dataset.feature=row.id;article.dataset.state=row.state;article.append(el('h3',row.name));const symbol=['ready','snapshot','scoped'].includes(row.state)?'✓ ':row.state==='on-demand'?'↗ ':row.state==='unavailable'?'— ':'○ ';article.append(el('span',symbol+(model.labels[row.state]||row.state),'feature-state'));

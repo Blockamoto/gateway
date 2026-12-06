@@ -33,12 +33,16 @@
     }
     return count;
   }
+  function detailsAgeSeconds(observation){
+    const age=observation?.details_age_milliseconds;
+    return Number.isSafeInteger(age)&&age>=0?Math.floor(age/1000):null;
+  }
   function coverage(def,snapshot){
     const id=def.id,label=id==='headers'?'Local headers':id==='block-height'?'Mapped heights':id==='blocks'?'Retained Raw coverage':'Indexed coverage';
     if(def.locked===true||(def.buildable===false&&id!=='headers'&&id!=='block-height'))return unknown(label,'unavailable','Unavailable',def.lock_reason||'This index does not expose an available block inventory.');
     const timeline=snapshot.timeline,observation=snapshot.observation;
-    const age=observation?.details_age_milliseconds;
-    const observed=text=>text+(Number.isSafeInteger(age)&&age>=0?' · '+Math.floor(age/1000)+' s old':'')+(observation?.details_refreshing===true?' · refreshing':'');
+    const age=detailsAgeSeconds(observation);
+    const observed=text=>text+(age!==null?' · '+age+' s old':'')+(observation?.details_refreshing===true?' · refreshing':'');
     // A fully shipped map stands alone. A mixed map still relies on the
     // selected local header prefix, even when its last height is shipped.
     const currentMap=track=>observation?.details_chain_current===true||
@@ -162,5 +166,5 @@
     }
     return {coverage:coverage(def,value),run:runProgress(def,value)};
   }
-  return {describe,runProgress};
+  return {describe,runProgress,detailsAgeSeconds};
 });

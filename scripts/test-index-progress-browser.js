@@ -63,6 +63,19 @@ async function main(){
   if(process.argv.includes('--base-only')){
    await page.goto(origin+'/?resolve=indexes.gateway');
    await row('blocks').waitFor({state:'visible'});
+   const detailCount=()=>calls.filter(call=>call.path==='/api/v1/index/status').length;
+   const beforeRestore=detailCount();
+   const restored=await frame.locator('#index-timeline').evaluate(async()=>{
+    const panel=document.getElementById('workspace-indexes-panel');
+    const tab=document.getElementById('timeline-indexes-tab');
+    window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+    const stopped=progressTimer===null;
+    window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+    await refreshPromise;
+    return {stopped,resumed:progressTimer!==null,overview:panel.isConnected,tab:tab.isConnected};
+   });
+   assert.deepEqual(restored,{stopped:true,resumed:true,overview:true,tab:true});
+   assert.equal(detailCount(),beforeRestore+1,'Restored page must read fresh details once');
    const message=frame.locator('#message');
    failStatus=true;
    await update(base());
@@ -145,6 +158,11 @@ async function main(){
    await frame.locator('#saved-results tbody').getByText('saved result',{exact:true}).waitFor();
    assert.deepEqual(savedReads,[['first',B,'17']]);
    assert.equal(catalogueReads()-priorReads,1);
+   const disposed=await frame.locator('#index-timeline').evaluate(()=>{
+    window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:false}));
+    return progressTimer===null&&!document.getElementById('workspace-indexes-panel');
+   });
+   assert(disposed,'A discarded workspace still tears down panels and polling');
    assert.deepEqual(calls.filter(c=>c.method!=='GET'),[]);
    assert.deepEqual(blocked,[]);assert.deepEqual(errors,[]);
    console.log('PASS partial run outcomes, hash mismatch and active recipe positions');

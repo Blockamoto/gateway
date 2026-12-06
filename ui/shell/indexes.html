@@ -177,8 +177,8 @@ function observeTerminalWork(before,after,progressOnly){
 }
 function cancelProgressPoll(){if(progressTimer!==null){clearTimeout(progressTimer);progressTimer=null;}}
 function progressPollDelay(){return [status?.run?.run,status?.job,...(status?.jobs||[])].some(job=>['running','waiting','pausing'].includes(job?.state))?1000:5000;}
-function scheduleProgressPoll(){cancelProgressPoll();if(!workspaceVisible||document.hidden)return;progressTimer=setTimeout(()=>{progressTimer=null;if(workspaceVisible&&!document.hidden)refresh({progressOnly:true});},progressPollDelay());}
-let movingEntity=false,workspaceReady=false,pendingAddress=null,pendingIndex=null,workspaceVisible=true,lastResourceAddress=null,initialNavigationSuperseded=false;
+function scheduleProgressPoll(){cancelProgressPoll();if(pageSuspended||!workspaceVisible||document.hidden)return;progressTimer=setTimeout(()=>{progressTimer=null;if(workspaceVisible&&!document.hidden)refresh({progressOnly:true});},progressPollDelay());}
+let movingEntity=false,workspaceReady=false,pageSuspended=false,pendingAddress=null,pendingIndex=null,workspaceVisible=true,lastResourceAddress=null,initialNavigationSuperseded=false;
 let workspaceHostNavigationId=(()=>{const raw=new URLSearchParams(location.search).get('navigationId');if(raw===null)return null;const value=Number(raw);return Number.isSafeInteger(value)?value:null;})();
 let navigationContext={id:workspaceHostNavigationId,historyMode:'replace',focus:false,published:false};
 function focusedAddress(value){return value.address||value.query||(value.kind==='transaction'&&Number.isSafeInteger(value.txIndex)?value.txIndex+'.'+value.height+'.bitcoin':value.height+'.bitcoin');}
@@ -350,8 +350,23 @@ refresh().then(()=>{
  const params=new URLSearchParams(location.search),request=pendingAddress||(initialNavigationSuperseded?null:{address:params.get('focus')||'.gateway',options:{navigationId:params.has('navigationId')?Number(params.get('navigationId')):null,historyMode:'replace',focus:params.get('focusPanel')==='1',serviceSection:params.get('serviceSection')}});
  pendingAddress=null;if(request)return navigateWorkspace(request.address,request.options);
 }).catch(error=>message(error.message,true));
-window.addEventListener('pagehide',()=>{cancelProgressPoll();resources?.teardown();explorer?.teardown();});
-document.addEventListener('visibilitychange',()=>{if(document.hidden)cancelProgressPoll();else if(workspaceVisible){indexBrowser.refreshTable();refresh({progressOnly:true});}});
+window.addEventListener('pagehide',event=>{
+  pageSuspended=true;
+  cancelProgressPoll();
+  if(!event.persisted){resources?.teardown();explorer?.teardown();}
+});
+function updatePageVisibility(){
+  if(document.hidden||pageSuspended||!workspaceVisible){cancelProgressPoll();return;}
+  indexBrowser.refreshTable();
+  refresh({progressOnly:true});
+}
+window.addEventListener('pageshow',event=>{
+  if(!event.persisted)return;
+  pageSuspended=false;
+  fullRefreshPending=true;
+  updatePageVisibility();
+});
+document.addEventListener('visibilitychange',updatePageVisibility);
 </script>
 </body>
 </html>

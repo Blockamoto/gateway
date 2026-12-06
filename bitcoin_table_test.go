@@ -312,3 +312,46 @@ func TestTableSavedSingleRecipeIsolation(t *testing.T) {
 		}
 	}
 }
+
+func TestTableSavedArchivedHeightRecipe(t *testing.T) {
+	a := tableSavedFixture(t, 0)
+	e := bTrackEntry{ID: blockHeightIndex, Title: "Earlier height recipe", Kind: "alchemy", Recipe: "blocks", Runnable: true, Interpreter: bTrackInterpreter(), SemanticHash: indexDigest("earlier")}
+	e.Revision = bTrackRevision(e)
+	dir := bTrackDefinitionDir(a.dataDir, e.ID)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"head", e.Revision} {
+		if err := atomicWriteJSON(filepath.Join(dir, file+".json"), e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store, err := openBTrackStore(a.dataDir, e.ID, e.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := bTrackRow{Fields: map[string]json.RawMessage{"value": []byte("27")}}
+	payload := dexTestPayload(t, store, 0, genesisHashDisplay, row)
+	unit, err := store.Publish(context.Background(), 0, genesisHashDisplay, json.RawMessage(payload), bStoreTestGuard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{"", "&recipe=" + e.ID + "&collection=value"} {
+		res := indexInterfaceCall(http.HandlerFunc(a.handleTableSaved), "GET", "/api/v1/table/saved?height=0"+suffix, "")
+		var got struct {
+			Coverage []struct{ Index, Revision, Unit string }
+			Rows     []struct{ Fields struct{ Value int } }
+		}
+		if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &got) != nil || len(got.Rows) != 1 || got.Rows[0].Fields.Value != 27 || len(got.Coverage) != 1 || got.Coverage[0].Index != e.ID || got.Coverage[0].Revision != e.Revision || got.Coverage[0].Unit != unit {
+			t.Fatal(suffix, res.Code, res.Body.String())
+		}
+	}
+	body, err := json.Marshal(map[string]any{"height": 0, "index": e.ID, "revision": e.Revision, "block_hash": genesisHashDisplay})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := indexInterfaceCall(http.HandlerFunc(a.handleTableResult), "POST", "/api/v1/table/result", string(body))
+	if res.Code != http.StatusBadRequest || validBTrackID(e.ID) || e.canRun() {
+		t.Fatal("archived ID must stay read-only")
+	}
+}

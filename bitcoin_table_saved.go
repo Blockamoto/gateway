@@ -75,7 +75,7 @@ func (a *app) handleTableSaved(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	recipe, collection := q.Get("recipe"), q.Get("collection")
-	if (recipe != "" && !validBTrackID(recipe)) || (collection != "" && (recipe == "" || len(collection) > 256)) {
+	if (recipe != "" && !readableBTrackID(recipe)) || (collection != "" && (recipe == "" || len(collection) > 256)) {
 		jsonError(w, 400, fmt.Errorf("invalid saved collection"))
 		return
 	}

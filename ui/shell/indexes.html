@@ -153,7 +153,7 @@ async function refresh({progressOnly=false}={}) {
         if(coverage!==tableCoverage||recovering||terminalRefresh){tableCoverage=coverage;indexBrowser.refreshTable();}
       }
       resources?.health?.(healthy,{render:false});
-      resources?.updateStatus?.();
+      if(workspaceVisible)resources?.updateStatus?.();
       // Position can change while requests are paused. Resume the latest
       // playhead rather than the block that was focused before status loss.
       if(recovering && healthy && explorer?.state().resource==='block' && selectedIndex && !definitions.find(item=>item.id===selectedIndex)?.locked && timeline.getPlayhead()!==null) explorer?.focus({index:selectedIndex,height:timeline.getPlayhead(),immediate:false});
@@ -163,7 +163,7 @@ async function refresh({progressOnly=false}={}) {
       if(document.body.classList.contains('embedded'))parent.postMessage({type:'gateway:index-status',localIndexes:status.instances.length,following:status.live.filter(row=>row.enabled&&row.on).length,sharingLocked:true},location.origin);
       if (status.errors?.length) message(status.errors.join('\n'), true, 'status');
       else if ($('message').dataset.source === 'status') message('');
-    } catch (error) { timeline.health(false);resources?.health?.(false);explorer?.health(false);message('Status unavailable: '+error.message,true,'status'); }
+    } catch (error) { timeline.health(false);resources?.health?.(false,{render:workspaceVisible});explorer?.health(false);message('Status unavailable: '+error.message,true,'status'); }
     } while(refreshAgain); } finally {fetching=false;scheduleProgressPoll();}
   })();
   return refreshPromise;
@@ -277,7 +277,7 @@ window.addEventListener('message',event=>{
  if(data?.type==='gateway:workspace-visibility'){
    workspaceVisible=data.visible===true;
    if(workspaceVisible){indexBrowser.refreshTable();refresh();}
-   else{cancelProgressPoll();timeline.cancelPendingNavigation();explorer.cancelResource?.();resources.suspend();}
+   else{cancelProgressPoll();timeline.cancelPendingNavigation();explorer.suspend?.();resources.suspend();}
  }
  if(data?.type==='gateway:workspace-select-index'&&typeof data.index==='string'){
    if(workspaceReady)selectIndex(data.index);else pendingIndex=data.index;

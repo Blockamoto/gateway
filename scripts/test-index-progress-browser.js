@@ -93,9 +93,26 @@ async function main(){
    await details.getByRole('heading',{name:'Saved coverage',exact:true}).waitFor();
    await settle();
    assert(await details.locator('h1').evaluate(n=>n===document.activeElement),'Normal address submission still focuses the destination');
+   const visibility=async visible=>{
+    await frame.locator('#index-timeline').evaluate(async(_,visible)=>{
+     window.dispatchEvent(new MessageEvent('message',{source:parent,origin:location.origin,data:{type:'gateway:workspace-visibility',visible}}));
+     if(visible)await refreshPromise;
+    },visible);
+    await settle();
+   };
+   await visibility(false);
+   snapshot=base();snapshot.instances=[{definition:'blocks',coverage:[{from:0,to:18}]}];
+   await visibility(true);
+   const coverageResumed=(await details.innerText()).includes('0–18');
    await address.fill('indexes.gateway');await address.press('Enter');
    await row('blocks').waitFor({state:'visible'});
    await settle();
+   await visibility(false);
+   snapshot=base();snapshot.definitions.find(d=>d.id==='blocks').name='Blocks after resume';
+   await visibility(true);
+   const overviewResumed=await row('blocks').locator('h2').innerText()==='Blocks after resume';
+   console.log('Updated on workspace resume',{coverageResumed,overviewResumed});
+   assert(coverageResumed&&overviewResumed,'Visible panels must resume from current status without another navigation');
    const message=frame.locator('#message');
    failStatus=true;
    await update(base());

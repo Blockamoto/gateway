@@ -1,13 +1,18 @@
 'use strict';
 window.GatewayWorkspaceResources=(()=>{
   function mount({document:doc,explorer,timeline,status,inspect,onNavigate,onResolved,refresh,notify}){
-    const records=new Map(),deleteReceipts=new Map();let indexHealthy=true;
+    const deleteReceipts=new Map();let indexHealthy=true;
     const lifetime=new AbortController();
     const listen=(target,type,handler)=>target.addEventListener(type,handler,{signal:lifetime.signal});
     const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
-    function stop(record){record.generation++;record.view?.teardown?.();record.view=null;record.saved=null;record.homeAddress=null;for(const controller of record.controllers)controller.abort();record.controllers.clear();}
-    for(const name of ['overview']){const panel=el('section',undefined,'workspace-resource-panel');panel.id='workspace-resource-'+name;explorer.addPane(name,'Resource',panel);const record={name,panel,view:null,generation:0,controllers:new Set()};records.set(name,record);explorer.registerView(name,{deactivate:()=>stop(record)});}
-    const indexesPanel=el('section',undefined,'workspace-indexes-panel');indexesPanel.id='workspace-indexes-panel';explorer.addToolPane('indexes','Overview',indexesPanel,{onSelect:()=>onNavigate('indexes.gateway')});records.set('indexes',{name:'indexes',panel:indexesPanel,view:null,generation:0,controllers:new Set()});
+    // These panels are projections of shared status, not request owners.
+    const details={panel:el('section',undefined,'workspace-resource-panel'),saved:null};
+    details.panel.id='workspace-resource-overview';
+    explorer.addPane('overview','Resource',details.panel);
+    explorer.registerView('overview',{deactivate:()=>{details.saved=null;}});
+    const indexes={panel:el('section',undefined,'workspace-indexes-panel')};
+    indexes.panel.id='workspace-indexes-panel';
+    explorer.addToolPane('indexes','Overview',indexes.panel,{onSelect:()=>onNavigate('indexes.gateway')});
     const services=new Map();
     for(const [name,label]of [['peers','Peers'],['settings','Settings']]){const panel=el('section',undefined,'workspace-service-panel');panel.id='workspace-'+name+'-panel';const record={name,panel,frame:null,revision:0,visible:false,section:null};services.set(name,record);explorer.addToolPane(name,label,panel,{onSelect:()=>onNavigate(name+'.gateway')});}
     const sparseBar=el('div',undefined,'workspace-sparse-setting');
@@ -41,7 +46,15 @@ window.GatewayWorkspaceResources=(()=>{
     listen(doc.defaultView,'message',event=>{if(event.origin!==doc.defaultView.location.origin)return;const record=[...services.values()].find(item=>item.frame?.contentWindow===event.source);if(!record||!record.visible||explorer.state().active!==record.name||event.data?.revision!==record.revision)return;if(event.data.type==='gateway:workspace-service-navigate'){const address=event.data.address;if(typeof address==='string'&&address.length<=1024&&!/[\x00-\x1f]/.test(address))onNavigate(address);}if(event.data.type==='gateway:workspace-service-shortcut'){const layout=doc.getElementById('index-timeline')?.gatewayPanelLayout;if(event.data.key==='Escape')layout?.restore();else if(event.data.code==='Backquote')layout?.toggle('inspector');}});
     const runPanel=doc.getElementById('timeline-run-panel');if(runPanel){explorer.addPane('run','Resource',runPanel);listen(doc,'gateway:timeline-run-status',()=>explorer.showResource('run'));}
     const inspectorPanel=doc.getElementById('timeline-inspector-panel');
-    const deletePanel=el('section');deletePanel.id='index-delete-controls';deletePanel.hidden=true;inspectorPanel?.prepend(deletePanel);const deleteRecord={name:'delete-index',panel:deletePanel,view:null,generation:0,controllers:new Set()};records.set('delete-index',deleteRecord);
+    const deletePanel=el('section');deletePanel.id='index-delete-controls';deletePanel.hidden=true;inspectorPanel?.prepend(deletePanel);
+    const deleteRecord={view:null,generation:0,controllers:new Set()};
+    function stopReview(){
+      deleteRecord.generation++;
+      deleteRecord.view?.teardown();
+      deleteRecord.view=null;
+      for(const controller of deleteRecord.controllers)controller.abort();
+      deleteRecord.controllers.clear();
+    }
     function api(record){const generation=record.generation;return async(path,data)=>{const controller=new AbortController();record.controllers.add(controller);try{const response=await fetch(path,{credentials:'same-origin',signal:controller.signal,...(data!==undefined?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{})});let value;try{value=await response.json();}catch{throw Error('Gateway returned an unreadable resource response.');}if(generation!==record.generation)throw new DOMException('Superseded resource','AbortError');if(!response.ok)throw Error(value.error||'Resource unavailable');return value;}finally{record.controllers.delete(controller);}};}
   function mountDelete({root,index,indices,name,api,onDeleted,onInspect,getRange,receipt,onReceipt,autoOpen=false}) {
     const button=(text,action,cls)=>{const node=el('button',text,cls);node.type='button';node.onclick=action;return node;};
@@ -146,7 +159,7 @@ window.GatewayWorkspaceResources=(()=>{
     const friendly=id=>(status()?.definitions||[]).find(item=>item.id===id)?.name||id;
     const hiddenIndex=id=>!(status()?.definitions||[]).some(item=>item.id===id);
     function deletionRange(){const marks=timeline.getGlobalMarks?.();return marks?.in||marks?.out?{...(marks.in?{from:marks.in.height}:{}),...(marks.out?{to:marks.out.height}:{})}:undefined;}
-    function showIndexDelete(id,name=id,options={}){const ids=[...new Set(options.indices?.length?options.indices:id?[id]:[])].filter(id=>!hiddenIndex(id)),key=[...ids].sort().join(',');stop(deleteRecord);deletePanel.hidden=!ids.length;if(!ids.length)return;let receipt=deleteReceipts.get(key);if(!receipt)try{receipt=JSON.parse(doc.defaultView.sessionStorage.getItem('gateway.index.delete-receipt.'+key)||'null');}catch{}deleteRecord.view=mountDelete({root:deletePanel,index:id,indices:ids,name,api:api(deleteRecord),getRange:deletionRange,receipt,autoOpen:options.autoOpen,onInspect:target=>inspect(target),onReceipt:value=>{deleteReceipts.set(key,value);try{doc.defaultView.sessionStorage.setItem('gateway.index.delete-receipt.'+key,JSON.stringify(value));}catch{}},onDeleted:async(removed)=>{const completedAt=deleteRecord.generation;await refresh?.();for(const target of removed)if((status()?.definitions||[]).some(d=>d.id===target))timeline.setConsumerOptions?.(target,{armed:false,live:false});if(completedAt!==deleteRecord.generation||explorer.state().active!=='inspector')return;if(ids.length===1&&(status()?.definitions||[]).some(d=>d.id===id))inspect(id);else{timeline.select('');showIndexDelete(null,name,{indices:ids});}const mountedAt=deleteRecord.generation;if(mountedAt!==deleteRecord.generation||explorer.state().active!=='inspector')return;const receipt=deletePanel.querySelector('.index-delete-receipt');doc.defaultView.requestAnimationFrame(()=>doc.defaultView.requestAnimationFrame(()=>{if(mountedAt===deleteRecord.generation&&explorer.state().active==='inspector'&&receipt?.isConnected&&receipt.getClientRects().length)receipt.scrollIntoView({block:'nearest'});}));}});}
+    function showIndexDelete(id,name=id,options={}){const ids=[...new Set(options.indices?.length?options.indices:id?[id]:[])].filter(id=>!hiddenIndex(id)),key=[...ids].sort().join(',');stopReview();deletePanel.hidden=!ids.length;if(!ids.length)return;let receipt=deleteReceipts.get(key);if(!receipt)try{receipt=JSON.parse(doc.defaultView.sessionStorage.getItem('gateway.index.delete-receipt.'+key)||'null');}catch{}deleteRecord.view=mountDelete({root:deletePanel,index:id,indices:ids,name,api:api(deleteRecord),getRange:deletionRange,receipt,autoOpen:options.autoOpen,onInspect:target=>inspect(target),onReceipt:value=>{deleteReceipts.set(key,value);try{doc.defaultView.sessionStorage.setItem('gateway.index.delete-receipt.'+key,JSON.stringify(value));}catch{}},onDeleted:async(removed)=>{const completedAt=deleteRecord.generation;await refresh?.();for(const target of removed)if((status()?.definitions||[]).some(d=>d.id===target))timeline.setConsumerOptions?.(target,{armed:false,live:false});if(completedAt!==deleteRecord.generation||explorer.state().active!=='inspector')return;if(ids.length===1&&(status()?.definitions||[]).some(d=>d.id===id))inspect(id);else{timeline.select('');showIndexDelete(null,name,{indices:ids});}const mountedAt=deleteRecord.generation;if(mountedAt!==deleteRecord.generation||explorer.state().active!=='inspector')return;const receipt=deletePanel.querySelector('.index-delete-receipt');doc.defaultView.requestAnimationFrame(()=>doc.defaultView.requestAnimationFrame(()=>{if(mountedAt===deleteRecord.generation&&explorer.state().active==='inspector'&&receipt?.isConnected&&receipt.getClientRects().length)receipt.scrollIntoView({block:'nearest'});}));}});}
     function deleteSelection(ids){ids=ids?.filter(id=>!hiddenIndex(id));if(!ids?.length)return;explorer.setTab('inspector');showIndexDelete(ids.length===1?ids[0]:null,ids.length===1?friendly(ids[0]):ids.length+' selected indexes',{indices:ids,autoOpen:true});}
     function renderFeatures(record){
       const model=window.GatewayExplorerFeatures;if(!model)return;
@@ -233,7 +246,7 @@ window.GatewayWorkspaceResources=(()=>{
     // Saved work and coverage share the workspace poll. Updating their rows
     // must not navigate, change history or restart the active resource.
     function renderSaved(){
-      const saved=records.get('overview').saved;
+      const saved=details.saved;
       if(!saved)return;
       const value=status();
       let lines;
@@ -260,7 +273,12 @@ window.GatewayWorkspaceResources=(()=>{
       saved.lines=lines;
       saved.body.replaceChildren(...lines.map(line=>el('p',line,'small')));
     }
-    function overview(address){const home=['.gateway','home.gateway','gateway.gateway','indexes.gateway'].includes(address),record=records.get(home?'indexes':'overview');if(home){explorer.cancelResource?.();explorer.setTab('indexes',false);}else explorer.showResource('overview');stop(record);record.homeAddress=home?address:null;if(address==='bitcoin.gateway'){
+    function overview(address){
+      const home=['.gateway','home.gateway','gateway.gateway','indexes.gateway'].includes(address);
+      const record=home?indexes:details;
+      if(home){explorer.cancelResource?.();explorer.setTab('indexes',false);}
+      else{explorer.showResource('overview');details.saved=null;}
+      if(address==='bitcoin.gateway'){
         const welcome=el('section',undefined,'details-welcome');
         const actions=el('div',undefined,'details-start-actions');
         const genesis=el('button','Open block 0','primary');genesis.type='button';genesis.id='details-genesis';
@@ -284,23 +302,23 @@ window.GatewayWorkspaceResources=(()=>{
     // Status is shared across tabs. Each landing page reads the latest
     // snapshot when it opens, so hidden panels need no projection or DOM work.
     function renderStatus(includeFeatures){
-      if(!records.get('overview').panel.hidden)renderSaved();
-      const record=records.get('indexes');
-      if(!record.homeAddress||record.panel.hidden)return;
-      renderIndexes(record);
-      if(includeFeatures)renderFeatures(record);
+      if(!details.panel.hidden)renderSaved();
+      if(!indexes.indexRows||indexes.panel.hidden)return;
+      renderIndexes(indexes);
+      if(includeFeatures)renderFeatures(indexes);
     }
     return {
       overview,openService,showIndexDelete,deleteSelection,
       health(ok,{render=true}={}){indexHealthy=ok===true;if(render)renderStatus(false);},
       updateStatus(){renderStatus(true);},
       suspend(){
-        for(const record of records.values())stop(record);
+        stopReview();
         for(const record of services.values())serviceState(record,false);
       },
       teardown(){
         lifetime.abort();
-        for(const record of records.values()){stop(record);record.panel.remove();}
+        stopReview();
+        details.panel.remove();indexes.panel.remove();deletePanel.remove();
         for(const record of services.values())record.panel.remove();
       }
     };

@@ -225,8 +225,26 @@ async function run(){
   await id('companion').click();
   const mutationCount=mutations.length;measurePolling=true;const pollDeadline=Date.now()+20000;while((pollTimes.network.length<4||pollTimes.readiness.length<4)&&Date.now()<pollDeadline)await page.waitForTimeout(100);measurePolling=false;assert.equal(pollTimes.network.length>=4&&pollTimes.readiness.length>=4,true,'four consecutive readiness polls observed');assert.equal(mutations.length,mutationCount,'readiness polling is read-only');
   const pollIntervals=Object.fromEntries(Object.entries(pollTimes).map(([name,times])=>[name,times.slice(1,4).map((time,i)=>Math.round(time-times[i]))]));if(out)fs.writeFileSync(path.join(out,'poll-cadence.json'),JSON.stringify({scope:'Real Chromium request timestamps; isolated instantaneous API fixtures; no Windows integration or block throughput measured',configured_delay_ms:2500,intervals_ms:pollIntervals},null,2));console.log('Setup polling intervals ms: '+JSON.stringify(pollIntervals));
+  // Hold a readiness response from before the routing change until both writes finish.
+  await page.evaluate(()=>{
+   const fetch=window.fetch;
+   window.fetch=async(url,options)=>{
+    if(url!=='/api/v1/setup'||options?.method==='POST')return fetch(url,options);
+    window.fetch=fetch;
+    const response=await fetch(url,options);
+    await new Promise(resolve=>window.releaseReadiness=resolve);
+    return response;
+   };
+   document.getElementById('setup-check-browser').click();
+  });
+  await page.waitForFunction(()=>!!window.releaseReadiness);
   await page.locator('#setup-routing').click();await page.getByText('Gateway browser namespaces: Administrator cancelled',{exact:true}).waitFor();assert.equal(await page.locator('#setup-next').isDisabled(),true,'partial failure requires retry or deliberate partial acceptance');
   await page.locator('#setup-routing').click();await page.getByText('Gateway browser namespaces: saved',{exact:true}).waitFor();assert.equal(await page.locator('#setup-next').isDisabled(),false);
+  await page.evaluate(async()=>{
+   window.releaseReadiness();
+   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  });
+  assert.match(await id('routing-state').textContent(),/namespaces are registered/,'A pre-save check reverted newer routing status');
   const routingCalls=mutations.filter(x=>x.body?.action==='browser-routing');assert.equal(routingCalls.length,2);assert(routingCalls.every(x=>x.body.consent===true&&x.body.enabled===true));
   await page.locator('.setup-access-step summary').filter({hasText:/Install the browser/}).click();
   await page.locator('#setup-browser').selectOption('edge');await page.locator('#setup-profile').fill('Profile 2');
@@ -393,11 +411,28 @@ async function run(){
   await openBrowser.press('Enter');
   await panel.locator('#companion-options').waitFor();
   assert.equal(await openError.count(),0);
+  const checkBrowser=panel.locator('#setup-check-browser');
+  await checkBrowser.evaluate(async button=>{
+   const original=window.fetch;
+   window.fetch=(url,options)=>{
+    if(url!=='/api/v1/setup'||options?.method==='POST')return original(url,options);
+    window.fetch=original;
+    return new Promise((_,reject)=>window.failOldCheck=()=>reject(Error('Old session')));
+   };
+   // Let the automatic check on open finish first.
+   for(let i=0;i<60&&!window.failOldCheck;i++){
+    window.pendingCheck=button.onclick();
+    if(!window.failOldCheck)await new Promise(resolve=>setTimeout(resolve,20));
+   }
+   if(!window.failOldCheck)throw Error('Could not hold a setup readiness response');
+  });
   await page.keyboard.press('Escape');
   await panel.locator('#gateway-setup').waitFor({state:'hidden'});
   assert(await openBrowser.evaluate(button=>button===document.activeElement));
   await openBrowser.click();
   await panel.locator('#companion-options').waitFor();
+  await checkBrowser.evaluate(async()=>{window.failOldCheck();await window.pendingCheck});
+  assert.doesNotMatch(await panel.locator('#setup-browser-state').textContent(),/Old session/);
   const beforePoll=panelReads.length;
   await page.waitForTimeout(3100);
   assert(panelReads.length>beforePoll&&panelReads.every(path=>path==='/api/v1/setup'),'Embedded Setup still checks browser readiness');

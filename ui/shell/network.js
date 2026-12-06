@@ -11,7 +11,7 @@
  const event=(type,detail)=>window.dispatchEvent(new CustomEvent(type,{detail}));
  const embeddedPanel=document.body.classList.contains('workspace-service-document');
  let readinessTimer;
- let snapshot=null,network=null,indexStatus=null,stage=0,working=false,previousFocus=null,readinessBusy=false,routingFailure=false;
+ let snapshot=null,network=null,indexStatus=null,stage=0,working=false,previousFocus=null,readinessOwner=null,routingFailure=false;
  async function api(path,body){const ctl=new AbortController(),timer=path.endsWith('/folder')?null:setTimeout(()=>ctl.abort(),body?.action==='browser-routing'?120000:15000);try{const r=await fetch(path,{signal:ctl.signal,...(body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})});const v=await r.json();if(!r.ok)throw Error(v.error||r.statusText);return v}finally{clearTimeout(timer)}}
  function error(e){$('setup-error').textContent=e.message||String(e);$('setup-error').hidden=false;}
  let navigating=false,afterMove=null;
@@ -61,7 +61,24 @@
   const speed=h.header_speed>0?`${num(Math.round(h.header_speed))} headers/s · `:'';
   $('header-progress').textContent=`${speed}${h.header_source?'Source '+h.header_source:'No header source yet'} · ${h.header_target_height>0?'peer target estimate '+num(h.header_target_height):'target estimate unavailable'}${h.header_bootstrap_state?' · bundled baseline '+h.header_bootstrap_state:''}${h.header_last_progress?' · last progress '+new Date(h.header_last_progress).toLocaleTimeString():''}`;
  }
- async function refreshReadiness(){if(readinessBusy||working||!snapshot||!$('gateway-setup').open||stage!==4||$('companion-options')?.hidden)return;readinessBusy=true;try{const fresh=await api('/api/v1/setup');if(stage!==4||!$('gateway-setup').open||$('companion-options')?.hidden||working)return;snapshot={...snapshot,browser:fresh.browser,system:fresh.system,native_host_registered:fresh.native_host_registered,progress:{...snapshot.progress,navigation_at:fresh.progress.navigation_at,navigation_address:fresh.progress.navigation_address}};renderBrowserState()}catch(e){if($('setup-browser-state'))$('setup-browser-state').textContent='Readiness unavailable: '+e.message}finally{readinessBusy=false}}
+ async function refreshReadiness(){
+  // A successful routing change or a reopened dialog owns a new snapshot.
+  const owner=snapshot;
+  const current=()=>owner===snapshot&&!working&&stage===4&&$('gateway-setup').open&&$('companion-options')?.hidden===false;
+  if(!owner||readinessOwner===owner||!current())return;
+  readinessOwner=owner;
+  try{
+   const fresh=await api('/api/v1/setup');
+   if(!current())return;
+   snapshot={...owner,browser:fresh.browser,system:fresh.system,native_host_registered:fresh.native_host_registered,
+    progress:{...owner.progress,navigation_at:fresh.progress.navigation_at,navigation_address:fresh.progress.navigation_address}};
+   renderBrowserState();
+  }catch(e){
+   if(current())$('setup-browser-state').textContent='Readiness unavailable: '+e.message;
+  }finally{
+   if(readinessOwner===owner)readinessOwner=null;
+  }
+ }
  function observeNetwork(n){window.GatewayNetworkSnapshot={value:n,observedAt:Date.now()};window.dispatchEvent(new Event('gateway:network-status'));renderNetwork(n);}
  async function poll(){try{if(document.body.dataset.panelVisible==='false')return;observeNetwork(await api('/api/v1/network'));await refreshReadiness()}catch(e){$('network-summary').textContent='Connection status unavailable';$('header-progress').textContent=e.message}finally{setTimeout(poll,2500)}}
  function routingReady(){const sys=snapshot.system||{},installed=(snapshot.browser?.browsers||[]).filter(x=>x.installed);return !!sys.god_protocol&&!!sys.bitcoin_domain_rule&&installed.length>0&&installed.every(x=>x.native_registered)}

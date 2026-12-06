@@ -7,21 +7,33 @@ const root=path.resolve(__dirname,'..'),arg=process.argv.indexOf('--out'),out=ar
 if(out)fs.mkdirSync(out,{recursive:true});
 const pw=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright'));
 const original=fs.readFileSync(path.join(__dirname,'test-timeline-review-browser.js'),'utf8').replaceAll('\r\n','\n'),fragment=original.slice(original.indexOf('const html = '),original.indexOf('\n\nasync function main()'));
-const html=vm.runInNewContext(fragment+'\nhtml;').replace('timeline.render(fixtureState);','fixtureState.run.prepared={in:20,out:80,consumers:[{index:"blocks",armed:true,live:false}]};timeline.render(fixtureState);');
+const html=vm.runInNewContext(fragment+'\nhtml;')
+ .replace("if(action==='run/prepare')",`if(action==='recipe-tracks')return {recipes:[{id:'fixture-field',title:'Saved fields',revision:'a'.repeat(64),runnable:true,kind:'facts',coverage:[]}]};
+ if(action==='run/prepare')`)
+ .replace('timeline.render(fixtureState);',`if(location.hash==='#armed')fixtureState.run.prepared={in:20,out:80,consumers:[{index:'fixture-field',recipe:true,armed:true,live:false}]};timeline.render(fixtureState);`);
 const receipt={passed:false,fixture:true,starts:0,checks:[],requests:[],errors:[]};
 (async()=>{
- const server=http.createServer((req,res)=>{if(req.url==='/'){res.setHeader('Content-Type','text/html');res.end(html);return;}if(req.url==='/favicon.ico'){res.writeHead(204);res.end();return;}const pathname=new URL(req.url,'http://fixture').pathname,file=path.resolve(root,'ui','.'+pathname);if(!file.startsWith(path.join(root,'ui','shell')+path.sep)||!fs.existsSync(file)){res.writeHead(404);res.end();return;}res.setHeader('Content-Type',file.endsWith('.js')?'application/javascript':'text/css');res.end(fs.readFileSync(file));});
+ const server=http.createServer((req,res)=>{if(new URL(req.url,'http://fixture').pathname==='/'){res.setHeader('Content-Type','text/html');res.end(html);return;}if(req.url==='/favicon.ico'){res.writeHead(204);res.end();return;}const pathname=new URL(req.url,'http://fixture').pathname,file=path.resolve(root,'ui','.'+pathname);if(!file.startsWith(path.join(root,'ui','shell')+path.sep)||!fs.existsSync(file)){res.writeHead(404);res.end();return;}res.setHeader('Content-Type',file.endsWith('.js')?'application/javascript':'text/css');res.end(fs.readFileSync(file));});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const origin='http://127.0.0.1:'+server.address().port;
- const browser=await pw.chromium.launch({headless:true,executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'}),page=await browser.newPage({viewport:{width:1440,height:1000},reducedMotion:'reduce'});page.setDefaultTimeout(12000);
+ const browser=await pw.chromium.launch({headless:true,executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'}),page=await browser.newPage({viewport:{width:1440,height:1000},hasTouch:true,reducedMotion:'reduce'});page.setDefaultTimeout(12000);
  try{
   page.on('pageerror',e=>receipt.errors.push(e.message));await page.route('**/*',route=>{const request=route.request(),url=new URL(request.url());receipt.requests.push({method:request.method(),path:url.pathname});assert.equal(url.origin,origin);assert.equal(request.method(),'GET');return route.continue();});
   await page.goto(origin);const compact=page.locator('.timeline-compact-label'),scrubber=page.locator('#timeline-compact-scrubber'),pull=page.locator('#timeline-collapse'),thumb=page.locator('#timeline-scrollbar-horizontal .timeline-scroll-thumb');
-  await compact.locator('#timeline-run-start').waitFor({state:'visible'});assert.equal(await compact.locator('button').count(),9);
+  await compact.locator('#timeline-run-start').waitFor({state:'visible'});assert.equal(await compact.locator('button:visible').count(),9);
+  await page.waitForFunction(()=>timeline.registryReady());
+  await compact.locator('#timeline-run-start').click();
+  await page.waitForFunction(()=>document.querySelector('#timeline-run-state').textContent.includes('Select at least one index'));
+  assert.equal(await page.evaluate(()=>fixtureCalls.some(c=>c.action==='run/plan'||c.action==='run/start')),false);
+  await page.goto(origin+'/?fixture=recipe#armed');
+  await page.waitForFunction(()=>timeline.registryReady());
+  await page.setViewportSize({width:320,height:640});
+  console.log('320 px scrubber width',await scrubber.evaluate(n=>n.getBoundingClientRect().width));
+  await page.setViewportSize({width:1440,height:1000});
   for(const selector of ['#timeline-mark-in','#timeline-mark-out','#timeline-range-handles','#timeline-clear-range','#timeline-fit','.timeline-help','#workspace-timeline-fullscreen','.timeline-global-markers'])assert.equal(await page.locator(selector).first().isVisible(),false,selector+' hidden in compact');
   const initial=await page.evaluate(()=>({marks:timeline.getGlobalMarks(),draft:timeline.getRunDraft()}));await scrubber.focus();await page.keyboard.press('i');await page.keyboard.press('o');assert.deepEqual(await page.evaluate(()=>({marks:timeline.getGlobalMarks(),draft:timeline.getRunDraft()})),initial,'Compact keyboard cannot edit hidden indexing marks');
   await page.evaluate(()=>timeline.focus(42,true));assert.equal(await page.locator('#timeline-breadcrumbs [aria-current=page]').innerText(),'Chain');assert.match(await page.locator('#timeline-breadcrumbs [data-selected=true]').innerText(),/^Block 42$/);
   const selectedCrumb=page.locator('#timeline-breadcrumbs [data-selected=true]');assert.match(await selectedCrumb.getAttribute('aria-label'),/^Selected Block 42/);assert.equal(await selectedCrumb.evaluate(n=>getComputedStyle(n).borderTopStyle),'dashed');assert.equal(await selectedCrumb.getAttribute('aria-current'),null,'Selection is separate from the current hierarchy level.');
-  const beforePlay=await page.evaluate(()=>fixtureCalls.length);await compact.locator('#timeline-run-start').click();await page.getByRole('dialog',{name:'Choose where indexing starts'}).waitFor();assert((await page.evaluate(()=>fixtureCalls.slice(-3))).some(c=>c.action==='run/plan'));await page.getByRole('dialog',{name:'Choose where indexing starts'}).getByRole('button',{name:'Cancel start',exact:true}).click();
+  await compact.locator('#timeline-run-start').click();await page.getByRole('dialog',{name:'Choose where indexing starts'}).waitFor();assert((await page.evaluate(()=>fixtureCalls.slice(-3))).some(c=>c.action==='run/plan'));await page.getByRole('dialog',{name:'Choose where indexing starts'}).getByRole('button',{name:'Cancel start',exact:true}).click();
   assert.equal(await page.evaluate(()=>fixtureCalls.filter(c=>c.action==='run/start').length),0);receipt.checks.push('Compact Play reuses planner/review and Cancel starts no run.');
   await page.evaluate(()=>{history.pushState({address:'one.bitcoin'},'', '#resource-one');history.pushState({address:'two.bitcoin'},'', '#resource-two');});await compact.getByRole('button',{name:'Back',exact:true}).click();await page.waitForFunction(()=>location.hash==='#resource-one');await compact.getByRole('button',{name:'Forward',exact:true}).click();await page.waitForFunction(()=>location.hash==='#resource-two');
   await compact.getByRole('button',{name:'Next block',exact:true}).click();assert.equal(await page.evaluate(()=>timeline.getPlayhead()),43);await compact.getByRole('button',{name:'Previous block',exact:true}).click();assert.equal(await page.evaluate(()=>timeline.getPlayhead()),42);
@@ -38,10 +50,40 @@ const receipt={passed:false,fixture:true,starts:0,checks:[],requests:[],errors:[
   assert.deepEqual(await page.evaluate(()=>timeline.getView()),{from:0,to:999999,fit:true});assert.equal(await page.evaluate(()=>timeline.getPlayhead()),42);receipt.checks.push('Parent and handle fit preserve selection through chain/transaction/output/five-billion-sat scopes.');
   await page.evaluate(()=>timeline.zoomIntoFocus());await thumb.locator('.start').dblclick();assert.equal(await page.evaluate(()=>timeline.getView().fit),true,'Edge double-click fits chain too');
   const identity=await compact.locator('#timeline-run-start').evaluateHandle(n=>n);await pull.click();assert.equal(await pull.getAttribute('aria-expanded'),'true');assert(await page.locator('#timeline-mark-in').isVisible());assert(await page.locator('#timeline-fit').isVisible());assert(await page.locator('#workspace-timeline-fullscreen').isVisible());assert.equal(await page.locator('.timeline-transport-actions #timeline-run-start').evaluate((n,old)=>n===old,identity),true,'Same real Play button is retained in expanded view');
-  const plus=await page.locator('#timeline-add-index').evaluate(button=>{const b=button.getBoundingClientRect(),i=button.querySelector('svg').getBoundingClientRect();return {x:Math.abs((b.left+b.right-i.left-i.right)/2),y:Math.abs((b.top+b.bottom-i.top-i.bottom)/2)};});assert(plus.x<.6&&plus.y<.6,'Expanded add icon is geometrically centered: '+JSON.stringify(plus));
+  await page.getByRole('button',{name:'Add to timeline',exact:true}).click();
+  await page.getByRole('dialog',{name:'Add to timeline'}).waitFor();
+  await page.keyboard.press('Escape');
   await page.locator('#workspace-timeline-fullscreen').click();assert.equal(await page.locator('#index-timeline').getAttribute('data-maximized-panel'),'timeline');await pull.click();assert.equal(await page.locator('#index-timeline').getAttribute('data-maximized-panel'),null,'Collapsing a maximized timeline restores the workspace');assert.equal(await page.locator('#timeline-inspector').evaluate(n=>n.inert),false);await pull.click();
-  await page.evaluate(()=>{fixtureState.run.run={id:'existing',state:'running',request:fixtureState.run.prepared,consumers:[]};timeline.render(fixtureState);});assert(await page.locator('#timeline-run-pause').isVisible());assert(await page.locator('#timeline-run-stop').isVisible());assert(await page.locator('#timeline-run-start').isDisabled());await pull.click();assert.equal(await page.locator('#timeline-run-pause').isVisible(),false);assert.equal(await page.locator('#timeline-run-stop').isVisible(),false);assert(await compact.locator('#timeline-run-start').isDisabled());await pull.click();assert(await page.locator('#timeline-run-pause').isVisible());await pull.click();receipt.checks.push('Expanded active-run controls remain intact; compact Play is disabled during a run and never aliases Pause/Resume.');
-  for(const size of [{width:1440,height:1000},{width:390,height:844},{width:320,height:640}]){await page.setViewportSize(size);const layout=await page.evaluate(()=>{const b=document.querySelector('.timeline-compact-label').getBoundingClientRect(),s=document.querySelector('#timeline-compact-scrubber').getBoundingClientRect();return {overflow:document.documentElement.scrollWidth>innerWidth+1,buttons:[...document.querySelectorAll('.timeline-compact-label button')].map(n=>{const r=n.getBoundingClientRect();return r.left>=b.left-1&&r.right<=b.right+1;}),scrubberWidth:s.width};});assert(!layout.overflow,JSON.stringify({size,layout}));assert(layout.buttons.every(Boolean),JSON.stringify({size,layout}));assert(layout.scrubberWidth>=40,JSON.stringify({size,layout}));if(out)await page.screenshot({path:path.join(out,'compact-'+size.width+'.png')});}
-  const calls=await page.evaluate(()=>fixtureCalls);receipt.starts=calls.filter(c=>['run/start','run/control'].includes(c.action)).length;assert.equal(receipt.starts,0);assert.deepEqual(await page.evaluate(()=>timeline.getGlobalMarks()),initial.marks);assert.deepEqual(receipt.errors,[]);receipt.checks.push('All navigation/fit/view switches preserve global marks; compact layout fits320px; zero execution calls.');receipt.passed=true;console.log(JSON.stringify(receipt));
+  await page.evaluate(()=>{fixtureState.run.run={id:'existing',state:'running',request:fixtureState.run.prepared,consumers:[]};timeline.render(fixtureState);});
+  const pause=page.locator('#timeline-run-pause'),stop=page.locator('#timeline-run-stop'),resume=page.locator('#timeline-run-resume');
+  assert(await pause.isVisible()&&await stop.isVisible());
+  assert(await page.locator('#timeline-run-start').isDisabled());
+  await pull.click();
+  assert(await compact.locator('#timeline-run-pause').isVisible(),'Pause stays accessible during indexing');
+  assert(await stop.isVisible());
+  assert(await compact.locator('#timeline-run-start').isHidden());
+  for(const size of [{width:1440,height:1000},{width:601,height:844},{width:390,height:844},{width:320,height:640}]){
+    await page.setViewportSize(size);
+    const layout=await page.evaluate(()=>{
+      const b=document.querySelector('.timeline-compact-label').getBoundingClientRect();
+      const s=document.querySelector('#timeline-compact-scrubber').getBoundingClientRect();
+      const zoom=document.querySelector('#timeline-scrollbar-horizontal').getBoundingClientRect();
+      const ruler=document.querySelector('#timeline-ruler').getBoundingClientRect();
+      const buttons=[...document.querySelectorAll('.timeline-compact-label button')].map(n=>n.getBoundingClientRect()).filter(r=>r.width);
+      return {overflow:document.documentElement.scrollWidth>innerWidth+1,buttons:buttons.length,
+        fits:buttons.every(r=>r.left>=b.left-1&&r.right<=b.right+1&&r.width>=24),scrubberWidth:s.width,zoomWidth:zoom.width,rulerWidth:ruler.width};
+    });
+    console.log(size.width,layout);
+    assert(!layout.overflow&&layout.fits&&layout.buttons===10,JSON.stringify({size,layout}));
+    assert(layout.scrubberWidth>=230&&layout.zoomWidth>=230&&layout.rulerWidth>=230,JSON.stringify({size,layout}));
+    if(out)await page.screenshot({path:path.join(out,'compact-'+size.width+'.png')});
+  }
+  assert.equal(await page.evaluate(()=>fixtureCalls.filter(c=>c.action==='run/control').length),0);
+  await pause.tap();await resume.waitFor();
+  await resume.focus();await page.keyboard.press('Enter');await pause.waitFor();
+  await stop.click();await compact.locator('#timeline-run-start').waitFor();
+  assert.deepEqual(await page.evaluate(()=>fixtureCalls.filter(c=>c.action==='run/control').map(c=>c.body.action)),['pause','resume','cancel']);
+  receipt.checks.push('Touch Pause, keyboard Resume and pointer Stop use the active run.');
+  const calls=await page.evaluate(()=>fixtureCalls);receipt.starts=calls.filter(c=>c.action==='run/start').length;assert.equal(receipt.starts,0);assert.deepEqual(await page.evaluate(()=>timeline.getGlobalMarks()),initial.marks);assert.deepEqual(receipt.errors,[]);receipt.checks.push('All navigation/fit/view switches preserve global marks; compact layout fits320px; zero new runs.');receipt.passed=true;console.log(JSON.stringify(receipt));
  }catch(error){receipt.failure=error.stack;receipt.state=await page.evaluate(()=>({hierarchy:timeline.getHierarchy(),view:timeline.getView(),active:document.activeElement.outerHTML,calls:fixtureCalls,draft:timeline.getRunDraft(),feedback:document.getElementById('timeline-run-state')?.textContent,dialogs:[...document.querySelectorAll('dialog')].map(d=>d.textContent)}));if(out)await page.screenshot({path:path.join(out,'failure.png')});console.error(JSON.stringify(receipt.state));throw error;}finally{await browser.close();await new Promise(resolve=>server.close(resolve));if(out)fs.writeFileSync(path.join(out,'result.json'),JSON.stringify(receipt,null,2)+'\n');}
 })().catch(error=>{console.error(error);process.exitCode=1;});

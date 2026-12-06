@@ -164,7 +164,17 @@ window.GatewayIndexTransport = (() => {
     const historyBack=iconButton('historyBack','Back','Back through resource navigation history; does not step blocks.',()=>traverseHistory(-1)),historyForward=iconButton('historyForward','Forward','Forward through resource navigation history; does not step blocks.',()=>traverseHistory(1));historyBack.id='timeline-history-back';historyForward.id='timeline-history-forward';historyControls.append(historyBack,historyForward);
     function paintHistory(){const state=historyHost.GatewayResourceHistory?.state();historyBack.disabled=state?!state.back:win.parent!==win;historyForward.disabled=state?!state.forward:win.parent!==win;}
     historyHost.addEventListener('gateway:resource-history',paintHistory);
-    function placeCompactControls(){const compact=root.dataset.timelineCollapsed==='true'&&compactHost;if(compact){if(start.parentElement!==compactHost)compactHost.append(start,historyControls,navigation);historyControls.hidden=false;}else{if(start.parentElement!==actions)actions.prepend(start);if(navigation.parentElement!==toolbar)toolbar.insertBefore(navigation,markActions);historyControls.hidden=true;}paintHistory();}
+    function placeCompactControls(){
+      const compact=root.dataset.timelineCollapsed==='true'&&compactHost;
+      if(compact){
+        if(start.parentElement!==compactHost)compactHost.append(start,pause,resume,stop,historyControls,navigation);
+      }else{
+        if(start.parentElement!==actions)actions.prepend(start,pause,resume,stop);
+        if(navigation.parentElement!==toolbar)toolbar.insertBefore(navigation,markActions);
+      }
+      historyControls.hidden=!compact;
+      paintHistory();
+    }
     const markIn=iconButton('in','Set In point','Set the global In point from the focused position (I).',()=>setMark('in')),markOut=iconButton('out','Set Out point','Set the global Out point from the focused position (O). Out caps finite indexing and Live following.',()=>setMark('out')),
       showHandles=iconButton('handles','Create In and Out handles','Create or replace both global handles within the visible timeline. Drag them to adjust the shared range.',()=>{const range=timeline.createHandleRange?.();if(!range?.in||!range?.out){notify?.('The visible timeline cannot establish two separate positions. Zoom out or select a known block first.',true);return;}const candidate={in:point(range.in),out:point(range.out)};if(!candidate.in||!candidate.out||!project(candidate).valid){notify?.('The visible timeline has no valid handle range.',true);return;}marks=candidate;handles=true;changed();}),clear=iconButton('clear','Clear global range','Clear global In and Out without changing saved work.',()=>{marks={in:null,out:null};changed();});
     const clearIn=iconButton('clearIn','Clear In point','Clear only the global In point.',()=>{marks.in=null;changed();}),clearOut=iconButton('clearOut','Clear Out point','Clear only the global Out point.',()=>{marks.out=null;changed();});
@@ -353,7 +363,7 @@ window.GatewayIndexTransport = (() => {
       visitsPending=visitPolicy(enabled).finally(visitsReady);
       await visitsPending;
     }
-    const result={update,paint,sparseState,setSparse,waitForChoices:()=>Promise.all([saveTail,visitsPending.catch(()=>{})]),getRunDraft:()=>copy(request()),showRunStatus:showStatus,setConsumerOptions,acceptGlobalResource,setGlobalRange,setMark,getGlobalMarks:()=>copy(marks),getGlobalRanges:()=>{const r=project(marks);return r.valid&&integer(r.in)&&integer(r.out)?[{from:r.in,to:r.out}]:[];},inspectIndex:(id,options)=>inspect?.(id,options),teardown(){dead=true;win.removeEventListener('gateway:source-saved',sourceSaved);closeStartReview();historyHost.removeEventListener('gateway:resource-history',paintHistory);start.remove();navigation.remove();historyControls.remove();doc.removeEventListener('keydown',shortcut,true);toolbar.remove();for(const layer of layers.values())layer.remove();}};
+    const result={update,paint,sparseState,setSparse,waitForChoices:()=>Promise.all([saveTail,visitsPending.catch(()=>{})]),getRunDraft:()=>copy(request()),showRunStatus:showStatus,setConsumerOptions,acceptGlobalResource,setGlobalRange,setMark,getGlobalMarks:()=>copy(marks),getGlobalRanges:()=>{const r=project(marks);return r.valid&&integer(r.in)&&integer(r.out)?[{from:r.in,to:r.out}]:[];},inspectIndex:(id,options)=>inspect?.(id,options),teardown(){dead=true;win.removeEventListener('gateway:source-saved',sourceSaved);closeStartReview();historyHost.removeEventListener('gateway:resource-history',paintHistory);for(const control of [start,pause,resume,stop])control.remove();navigation.remove();historyControls.remove();doc.removeEventListener('keydown',shortcut,true);toolbar.remove();for(const layer of layers.values())layer.remove();}};
     update(getSnapshot?.()||{});return result;
   }
   return {point,compare,project,owner,processingAvailable,visibleSnapshot,includeConsumer,executionRequest,rangePolicy,startReviewChoices,startReviewOutcome,stagedProgressText,headerControlState,mount};

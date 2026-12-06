@@ -1,6 +1,5 @@
 /* The timeline is a block-height workspace, shared by every index. */
-/* Compact browsing keeps the existing reviewed Play action, but range editing
-   and run controls stay in the expanded workspace. */
+/* Share playback controls across layouts. Range editing stays in the expanded workspace. */
 .index-timeline[data-timeline-collapsed=true] .timeline-track-area,
 .index-timeline[data-timeline-collapsed=true] .timeline-editor>.timeline-control-bar,
 .index-timeline[data-timeline-collapsed=true] #workspace-timeline-fullscreen,
@@ -12,7 +11,9 @@
 .timeline-compact-label .timeline-transport-icon:disabled{opacity:.35}
 .timeline-compact-label #timeline-run-start{color:var(--accent)}
 .timeline-breadcrumbs [data-selected=true]{border:1px solid var(--line);color:var(--accent);font-style:normal}
-@media(max-width:440px){body.indexes-workspace .index-timeline[data-timeline-collapsed=true]{--track-label:228px}.index-timeline[data-timeline-collapsed=true] .timeline-compact-label{gap:2px}.timeline-compact-label .timeline-transport-icon{flex-basis:22px;width:22px;min-width:22px;padding:2px}}
+.timeline-compact-label:has(#timeline-run-stop:not([hidden])) #timeline-run-start{display:none}
+.timeline-compact-label .timeline-history-controls{border-inline-end:1px solid var(--line);padding-inline-end:5px}
+body.indexes-workspace .index-timeline[data-timeline-collapsed=true]{--track-label:300px}
 .index-timeline{--track-label:260px;--timeline-saved:#517965;--timeline-blocks:#548496;--timeline-partial:#86682d;margin:0 0 30px;min-width:0}
 .index-timeline [hidden]{display:none!important}
 .timeline-inspector{padding:26px 28px;border:1px solid var(--line);border-radius:16px;background:var(--panel);margin-bottom:24px;box-shadow:0 4px 18px #172a2206}
@@ -280,6 +281,15 @@ body.indexes-workspace.embedded .timeline-status-strip{display:none}
 .index-timeline[data-hand=true] .timeline-compact-lane{cursor:grab}
 .index-timeline[data-dragging=hand] .timeline-compact-lane{cursor:grabbing}
 @media(max-width:600px){.timeline-hierarchy-bar{gap:4px;padding-left:5px;padding-right:5px}.timeline-hierarchy-note{max-width:38%;font-size:9px}.timeline-compact-lane{width:calc(100% - 16px);margin:0 8px}.timeline-compact-label{padding:0 5px;gap:4px}.timeline-compact #timeline-expand{min-width:60px;font-size:10px}.timeline-upper-workspace{gap:0}.timeline-compact output{font-size:9px}}
+@media(max-width:600px){
+  .index-timeline[data-timeline-collapsed=true] .timeline-ruler-row{grid-template-columns:minmax(0,1fr);grid-template-rows:30px 34px;height:65px;padding-right:0}
+  .index-timeline[data-timeline-collapsed=true] .timeline-ruler{margin:0 8px}
+  .index-timeline[data-timeline-collapsed=true] .timeline-ruler-label{border-right:0}
+  .timeline-compact,.index-timeline[data-timeline-collapsed=true] .timeline-scrollbar-row{grid-template-columns:minmax(0,1fr);padding-right:0}
+  .timeline-compact-label{border-right:0;border-bottom:1px solid var(--line);gap:2px}
+  .timeline-compact-label .timeline-history-controls{margin-inline-start:auto;padding-inline-end:7px;margin-inline-end:5px}
+  .index-timeline[data-timeline-collapsed=true] .timeline-scrollbar-spacer{display:none}
+}
 @media(forced-colors:active){.workspace-viewport-divider:before{background:CanvasText}.timeline-compact-lane{forced-color-adjust:none}}
 
 /* One shared transport owns staged choices and the global range. */

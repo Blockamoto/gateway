@@ -1,0 +1,141 @@
+"""Offline smoke test for a compiled Gateway migrate-079 command.
+
+Run with python scripts/test-migration-079-continuous.py PATH_TO_GATEWAY_EXE.
+No application profile, node, retained block or Python dependency is required.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+REVIEW = ROOT / "build" / "review"
+# Mainnet genesis and block one. Keep only their 80-byte wire headers.
+HEADERS = bytes.fromhex(
+    "01000000" + "00" * 32 +
+    "3ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a"
+    "29ab5f49ffff001d1dac2b7c"
+    "010000006fe28c0ab6f1b372c1a6a246ae63f74f931e8365e15a089c68d6190000000000"
+    "982051fd1e4ba744bbbe680e1fee14677ba1a3c3540bf7b1cdb606e857233e0e"
+    "61bc6649ffff001d01e36299"
+)
+COMMITMENTS = (
+    "007b897caacc34fcc3383418e0b43d17bbd9851a299674d0831590c0746d0414",
+    "3b3034e011881affbaf3eb53171b35d4ee06a891099430319ab4c7ddf37238b7",
+)
+
+
+def require(ok, message):
+    if not ok:
+        raise AssertionError(message)
+
+
+def encode(obj):
+    return json.dumps(obj, separators=(",", ":")).encode("ascii")
+
+
+def fixture(source, missing_parent):
+    vectors = (ROOT / "migration_079_compare_test.go").read_text(encoding="utf-8")
+    (source / "headers").mkdir(parents=True)
+    (source / "headers" / "headers.bin").write_bytes(HEADERS)
+    locator = source / "indexes" / "tx-locator"
+    commits = locator / "commits"
+    commits.mkdir(parents=True)
+    previous_hash = "00" * 32
+    for height, expected in enumerate(COMMITMENTS):
+        match = re.search(rf"(?m)^\s*migration079Locator{height}\s*=\s*`([^`]+)`", vectors)
+        require(match, f"Frozen 0.7.9 locator {height} not found")
+        batch = json.loads(match[1])
+        header = HEADERS[height * 80:(height + 1) * 80]
+        block_hash = hashlib.sha256(hashlib.sha256(header).digest()).digest()[::-1].hex()
+        cp = batch["checkpoint"]
+        require(cp["height"] == height and cp["block_hash"] == block_hash, "Wrong anchor")
+        require(batch["previous_block_hash"] == previous_hash == header[4:36][::-1].hex(),
+                "Headers are not linked")
+        # Each block has a single coinbase, so its TXID is the Merkle root.
+        require(batch["transactions"]["block"]["tx"] == [{"0": header[36:68][::-1].hex()}],
+                "Frozen transaction differs from the header")
+        # Convert the sparse leaf to the continuous writer's compact wire
+        # checkpoint while retaining the original transaction records.
+        cp.update({"from": 0, "previous_commitment": COMMITMENTS[0] if height else "",
+                   "commitment": ""})
+        cp["commitment"] = hashlib.sha256(encode(cp)).hexdigest()
+        require(cp["commitment"] == expected, f"Unexpected locator commitment at {height}")
+        if height or not missing_parent:
+            (commits / f"{expected}.json").write_bytes(encode(batch))
+        previous_hash = block_hash
+    (locator / "head.json").write_bytes(encode({
+        "locator_layout": "packed-buckets-v1", "commitment": COMMITMENTS[1],
+        "retention": "ephemeral", "published": False,
+    }))
+
+
+def inventory(root):
+    # Detect writes, replacement, and newly created paths, even empty folders.
+    return {p.relative_to(root): (p.stat().st_mtime_ns, p.stat().st_ino,
+            hashlib.sha256(p.read_bytes()).digest() if p.is_file() else None)
+            for p in [root, *root.rglob("*")]}
+
+
+def check(exe, scratch, missing_parent):
+    source, stage = scratch / "source", scratch / "stage"
+    # Construct each source before staging it, so a missing predecessor is
+    # rejected by the chain check and not by an inventory change.
+    fixture(source, missing_parent)
+    original = inventory(source)
+
+    def run(action):
+        return subprocess.run(
+            [str(exe), "migrate-079", action, "-source", str(source), "-stage", str(stage)],
+            cwd=scratch, stdin=subprocess.DEVNULL, capture_output=True, timeout=60,
+        )
+
+    staged = run("stage")
+    require(inventory(source) == original, "Stage modified the original profile")
+    require(staged.returncode == 0, f"Stage failed: {staged.stderr!r}")
+    receipt = json.loads(staged.stdout)
+    evidence = receipt["Evidence"]
+    require(evidence["HeaderCount"] == 2 and evidence["BodyCount"] == 0 and
+            evidence["BodyBytes"] == 0 and receipt["Projection"] is None, evidence)
+    require((stage / "profile" / "headers" / "headers.bin").read_bytes() == HEADERS,
+            "Staged headers differ")
+    require(json.loads((stage / "verified-079.json").read_bytes()) == receipt, "Receipt differs")
+    baseline = inventory(stage)
+    compared = run("compare")
+    require(inventory(source) == original, "Compare modified the original profile")
+    require(inventory(stage) == baseline, "Compare modified the staged profile or receipt")
+    if missing_parent:
+        require(compared.returncode == 1 and not compared.stdout.strip() and
+                b"continuous tx-locator" in compared.stderr.lower(),
+                f"Expected a continuity failure: {compared!r}")
+        print("PASS missing predecessor rejected without changing either profile")
+        return
+    require(compared.returncode == 0, f"Compare failed: {compared.stderr!r}")
+    report = json.loads(compared.stdout)
+    require(report["Receipt"] == receipt["Checksum"], "Comparison used a different receipt")
+    layer = report["ContinuousLocator"]
+    expected = {"State": "no_overlap", "LegacyBlocks": 2, "LegacyOnlyBlocks": 2,
+                "ComparedBlocks": 0, "ComparedRows": 0, "StageOnlyBlocks": 0}
+    require(all(layer[k] == v for k, v in expected.items()), layer)
+    require(report["Locator"]["LegacyBlocks"] == 0, "Continuous rows leaked into sparse coverage")
+    print("PASS two linked 0.7.9 locator blocks, zero retained bodies, no_overlap")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("exe", type=Path, help="Compiled Gateway candidate")
+    exe = parser.parse_args().exe.resolve(strict=True)
+    require(exe.is_file(), "Candidate must be a file")
+    require(REVIEW.resolve().is_relative_to(ROOT), "Review folder must stay in this checkout")
+    REVIEW.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=REVIEW, prefix="migration-079-continuous-") as tmp:
+        check(exe, Path(tmp) / "linked", False)
+        check(exe, Path(tmp) / "missing", True)
+
+
+if __name__ == "__main__":
+    main()

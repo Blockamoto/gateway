@@ -50,7 +50,7 @@ Use the staged recipe ID and revision from the receipt for collection searches a
 
 A gap can hide a creation or a spend. A recorded input still identifies its prevout when the funding block is absent. The amount and script of that prevout require the creation record. An empty spend list by itself never proves an output is unspent. The importer does not reconstruct complete balances, UTXO membership, sat ranges, inscription history, witness columns or derived protocol state.
 
-## Compare old sparse answers with staged collections
+## Compare legacy transaction and spend records with staged collections
 
 Stop both profiles, then run the optional read-only check against a completed v2 or v3 stage.
 
@@ -62,7 +62,15 @@ The command first runs normal verification. It then reads the original published
 
 The **Locator** and **Spender** sections report independent coverage. **ComparedBlocks** counts shared heights, including a verified coinbase-only block with zero spend rows. **LegacyOnlyBlocks** counts old heights without a retained body in the staged projection. **StageOnlyBlocks** counts retained heights without that legacy receipt. **ComparedRows** counts equivalent transaction or spend answers. Each layer reports `matched` only for equal, nonempty coverage, `partial` for unequal coverage with some overlap, and `no_overlap` when no result can be compared. A successful command can still report gaps. The membership digest identifies the sparse evidence at comparison time. The receipt itself is unchanged.
 
-This is a comparison of selected stored facts. It does not validate locator acceleration files, native continuous chains, prior-output positions against missing funding blocks, optional TXIO value/script pages, balances or unspentness. An unsupported derived store cannot be converted through this check. Retiring the receipt prevents further comparisons.
+**ContinuousLocator** reports the native transaction chain separately from sparse **Locator** receipts. The comparison follows the local `indexes/tx-locator/head.json` commitment back to its declared start, one checkpoint at a time. It checks predecessor links, block anchors, dependency fingerprints and the Merkle root of the ordered TXIDs, including at heights without retained bodies. Both legacy TXID arrays and complete position records are supported. A peer publishing flag does not affect local visibility. The continuous membership digest is the tip commitment. A missing or empty head reports `unavailable`. Unreferenced files cannot establish coverage. An unsupported layout, broken link or bad transaction list fails the comparison.
+
+For example, if the old chain covers blocks 0 and 1 and the staged recipe has only block 1, expect `partial`, one compared block and `FirstLegacyOnly` equal to 0. With neither body, expect `no_overlap`. The old transaction list can still be checked against its header, but no result is counted as compared without a corresponding staged record. Sparse locators receive the same Merkle check. The command never fetches a missing block or changes either profile.
+
+This is a comparison of selected stored facts. It does not validate locator acceleration files, continuous spend chains, prior-output positions against missing funding blocks, optional TXIO value/script pages, balances or unspentness. An unsupported derived store cannot be converted through this check. Retiring the receipt prevents further comparisons.
+
+### Reproduce the offline checks
+
+Run `python scripts/test-migration-079-continuous.py PATH_TO_GATEWAY_EXE` from the repository with a compiled client. The script uses two linked mainnet headers and frozen locator records without any retained bodies. It verifies that a missing predecessor fails and checks both directory trees for writes. The Go test `TestMigration079CompareContinuousLocator` also covers full and partial overlap, a mixed legacy chain, invalid layouts and tampering.
 
 ## Withdraw a comparison
 

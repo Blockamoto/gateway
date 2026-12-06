@@ -13,11 +13,11 @@ import (
 	"./internal/updateapply"
 )
 
-// Compare only published singleton receipts. A missing retained block is a
+// Compare sparse and continuous receipts separately. A missing retained block is a
 // coverage difference, never an empty answer and never a reason to fetch.
 type migration079Comparison struct {
-	Receipt          string
-	Locator, Spender migration079ComparisonLayer
+	Receipt                             string
+	Locator, Spender, ContinuousLocator migration079ComparisonLayer
 }
 type migration079ComparisonLayer struct {
 	State, MembershipDigest                                                       string
@@ -120,21 +120,28 @@ func migration079Compare(m migration079Manifest, headers []byte) (migration079Co
 				layer.LegacyOnlyBlocks++
 			}
 		}
-		layer.StageOnlyBlocks = m.Evidence.BodyCount - layer.ComparedBlocks
-		switch {
-		case layer.ComparedBlocks == 0:
-			layer.State = "no_overlap"
-		case layer.LegacyOnlyBlocks != 0 || layer.StageOnlyBlocks != 0:
-			layer.State = "partial"
-		default:
-			layer.State = "matched"
-		}
+		layer.finish(m.Evidence.BodyCount)
 		after, err := migration079Membership(m.Source, id, m.Evidence.HeaderCount)
 		if err != nil || !reflect.DeepEqual(members, after) {
 			return report, fmt.Errorf("%s sparse membership changed", id)
 		}
 	}
+	if err := migration079ContinuousLocator(m, headers, staged, fields, &report.ContinuousLocator); err != nil {
+		return report, fmt.Errorf("continuous tx-locator: %w", err)
+	}
 	return report, nil
+}
+
+func (layer *migration079ComparisonLayer) finish(bodyCount int64) {
+	layer.StageOnlyBlocks = bodyCount - layer.ComparedBlocks
+	switch {
+	case layer.ComparedBlocks == 0:
+		layer.State = "no_overlap"
+	case layer.LegacyOnlyBlocks != 0 || layer.StageOnlyBlocks != 0:
+		layer.State = "partial"
+	default:
+		layer.State = "matched"
+	}
 }
 
 func migration079CompareHeight(reader *indexStore, staged *bTrackStore, fields bTXIOFields, member migration079Member, headers []byte, h int64, ranges []bTrackRange) (bool, int, error) {
@@ -180,6 +187,19 @@ func migration079CompareHeight(reader *indexStore, staged *bTrackStore, fields b
 	if c.DependencyFingerprint != expected {
 		return false, 0, fmt.Errorf("sparse dependency identity differs")
 	}
+	return migration079CompareBatch(reader, staged, fields, b, headers, ranges)
+}
+
+func migration079CompareBatch(reader *indexStore, staged *bTrackStore, fields bTXIOFields, b indexBatch, headers []byte, ranges []bTrackRange) (bool, int, error) {
+	c := b.Checkpoint
+	h := c.Height
+	var rows []transactionLocatorEntry
+	if reader.definition.ID == "tx-locator" {
+		rows = transactionBatchEntries(b)
+		if err := migration079LocatorRoot(rows, headers[h*80:h*80+80]); err != nil {
+			return false, 0, err
+		}
+	}
 	i := sort.Search(len(ranges), func(i int) bool { return ranges[i].End >= h })
 	if i == len(ranges) || ranges[i].Start > h {
 		return false, 0, nil
@@ -197,13 +217,12 @@ func migration079CompareHeight(reader *indexStore, staged *bTrackStore, fields b
 	if err != nil {
 		return false, 0, err
 	}
-	if b.TransactionLocator != nil {
-		rows := b.TransactionLocator.Block.Transactions
+	if rows != nil {
 		if len(rows) != len(txs) || len(rows) != len(result.Transactions) {
 			return false, 0, fmt.Errorf("transaction count differs")
 		}
 		for i, r := range rows {
-			if int(r.TxIndex) != i || r.TxID != result.Transactions[i].ID {
+			if int(r.TxIndex) != i || result.Transactions[i].Index != i || r.TxID != result.Transactions[i].ID {
 				return false, 0, fmt.Errorf("transaction %d identity differs", i)
 			}
 		}

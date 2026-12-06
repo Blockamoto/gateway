@@ -8,9 +8,9 @@ The catalogue has **15 literal definitions, 9 fixed Bitmap profiles and 2 lookup
 
 The table below records the original audit. [Collections](ALCHEMY-COLLECTIONS.md) now has exact saved-value lookup, bidirectional spend navigation, historical holder balances and sat position queries. A separate [staging command](080-MIGRATION-CLI.md) inventories older data and verifies supported imports without switching profiles. The District and Parcel examples now use original bytes. The new linked-claim recipe checks the winning registration, parent spend, target transaction count and first eligible pair. Fixture results alone cannot establish full-chain parity.
 
-The read-only comparison also checks overlapping sparse transaction and spend receipts against staged rows. It reports legacy-only and stage-only coverage separately. A matching receipt does not certify acceleration files, balances, unspentness or continuous stores.
+The read-only comparison also checks overlapping sparse transaction and spend receipts against staged rows. It reports legacy-only and stage-only coverage separately. A separate **ContinuousLocator** report follows linked transaction checkpoints and checks ordered transaction IDs against the selected headers and overlapping staged results. A matching receipt does not certify acceleration files, balances, unspentness or continuous spend records.
 
-When checking a staged copy, retain its shared field pages with the track results. A receipt alone cannot establish readable values. See [Recovering saved fields](ALCHEMY-COLLECTIONS.md#recovering-saved-fields) before restoring a copy. A matching comparison of sparse records still leaves continuous stores and the original index recovery paths unverified.
+When checking a staged copy, retain its shared field pages with the track results. A receipt alone cannot establish readable values. See [Recovering saved fields](ALCHEMY-COLLECTIONS.md#recovering-saved-fields) before restoring a copy. The original index recovery paths remain unverified.
 
 Spend links can now consult an independent direct output recipe for an amount and script. Both revisions and the two coverage windows remain distinct. The second recipe cannot establish unspent status. Validation of additional legacy side stores is still outstanding.
 

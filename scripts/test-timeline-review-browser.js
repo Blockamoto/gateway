@@ -86,12 +86,20 @@ async function main() {
         const r=node.getBoundingClientRect(), x=r.left+r.width/2, y=r.top+r.height/2;
         return {x,y,left:r.left,right:r.right,hit:document.elementFromPoint(x,y)?.dataset.edge};
       }));
+      if(output)await page.locator('.timeline-editor').screenshot({path:path.join(output,'range-'+width+'-'+from+'.png')});
+      assert(targets.every(t=>t.right-t.left>=24),'Keep both handles at least 24 px wide');
       assert.deepEqual(targets.map(t=>t.hit),['in','out'],JSON.stringify(targets));
       assert(targets[0].right<=targets[1].left+.01,'Hit targets are disjoint');
       if (width===320) {
         await handles.first().tap();
         await handles.last().tap();
       } else {
+        for(const [index,label,value] of [[0,'In',from],[1,'Out',to]]){
+          const slider=handles.nth(index);
+          assert.equal(await slider.getAttribute('aria-label'),label+' point');
+          assert.equal(await slider.getAttribute('aria-valuetext'),'Block '+value);
+          assert((await slider.getAttribute('title')).includes('Block '+value));
+        }
         const {x,y}=targets[1];
         await page.mouse.move(x,y); await page.mouse.down(); await page.mouse.move(x,y+2); await page.mouse.up();
         assert.equal(await handles.last().getAttribute('aria-valuenow'),String(to),'Vertical motion preserves the exact Out');
@@ -101,7 +109,9 @@ async function main() {
         await page.evaluate(()=>timeline.setGlobalRange(20,80));
         await handles.first().focus(); await page.keyboard.press('ArrowRight');
         assert.equal(await handles.first().getAttribute('aria-valuenow'),String(from+1));
+        const beforeClear=await page.evaluate(()=>timeline.getPlayhead());
         await handles.first().click({button:'right'});
+        assert.equal(await page.evaluate(()=>timeline.getPlayhead()),beforeClear,'Clearing a range endpoint never scrubs the ruler');
         assert.equal(await handles.count(),1);
       }
       assert.equal(await handles.last().getAttribute('aria-valuenow'),String(to));

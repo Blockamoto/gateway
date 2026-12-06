@@ -473,7 +473,7 @@ body.indexes-workspace .index-timeline,.index-timeline{--track-label:260px;--tim
 :is(.timeline-track-actions,.timeline-group-actions) .index-help-dependencies{grid-column:2;grid-row:1}
 .timeline-track-actions :is([data-control=live],[data-header-sync]){grid-column:3;grid-row:1}
 .timeline-track-actions [data-control=arm],.timeline-group-actions .timeline-group-arm{grid-column:4;grid-row:1}
-@media(max-width:700px){body.indexes-workspace .index-timeline,.index-timeline{--track-label:244px}}
+@media(max-width:700px){body.indexes-workspace .index-timeline,.index-timeline{--track-label:clamp(180px,56vw,244px)}}
 
 /* Optional companion choice stays above clipped tracks and inside narrow frames. */
 .timeline-locator-companion{width:min(420px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;margin:auto;padding:20px;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:8px;box-shadow:0 12px 40px #0004}

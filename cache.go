@@ -56,12 +56,12 @@ func (a *app) legacyKnowledgeEnabled() bool {
 	return enabled
 }
 
-func (a *app) rebuildCacheIndex() {
+func (a *app) scanCacheIndex(deriveKnowledge bool) cacheIndex {
 	idx := newCacheIndex()
 	dir := filepath.Join(a.dataDir, "blocks", "json")
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".json") {
+		if !e.Type().IsRegular() || !strings.HasSuffix(strings.ToLower(e.Name()), ".json") {
 			continue
 		}
 		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
@@ -73,8 +73,20 @@ func (a *app) rebuildCacheIndex() {
 			continue
 		}
 		prefix := strings.TrimSuffix(e.Name(), filepath.Ext(e.Name()))
-		indexBlockIntoPolicy(&idx, v, prefix, a.legacyKnowledgeEnabled())
+		// Interrupted eviction can leave metadata after the body is gone.
+		// Preserve permitted lookup knowledge without claiming possession.
+		raw := filepath.Join(a.dataDir, "blocks", "raw", prefix+".block")
+		if info, err := os.Lstat(raw); err == nil && info.Mode().IsRegular() {
+			indexBlockIntoPolicy(&idx, v, prefix, deriveKnowledge)
+		} else if deriveKnowledge {
+			indexBlockKnowledgeInto(&idx, v)
+		}
 	}
+	return idx
+}
+
+func (a *app) rebuildCacheIndex() {
+	idx := a.scanCacheIndex(a.legacyKnowledgeEnabled())
 	a.cacheMu.Lock()
 	a.cacheIndex = idx
 	a.cacheMu.Unlock()

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -138,5 +139,56 @@ func TestCacheLimitPreservesNonFileCompanion(t *testing.T) {
 	}
 	if info, err := os.Stat(sidecar); err != nil || !info.IsDir() {
 		t.Fatal("eviction removed an unrelated directory", err)
+	}
+}
+
+func TestCacheRebuildSeparatesBodiesFromMetadata(t *testing.T) {
+	for _, graph := range []bool{false, true} {
+		t.Run("graph="+strconv.FormatBool(graph), func(t *testing.T) {
+			a := &app{dataDir: t.TempDir(), settings: appSettings{GraphIndex: graph}, knowledgeClosing: true}
+			root := filepath.Join(a.dataDir, "blocks")
+			for _, dir := range []string{"json", "raw", "raw/directory.block"} {
+				if err := os.MkdirAll(filepath.Join(root, dir), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, prefix := range []string{"body", "directory", "orphan"} {
+				v := blockView{Height: 8, Hash: indexDigest(prefix), CacheVisibility: "private",
+					Transactions: []transactionView{{TxID: indexDigest("tx-" + prefix)}}}
+				b, err := json.Marshal(v)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(root, "json", prefix+".json"), b, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(root, "raw", "body.block"), []byte("fixture"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(a.cacheIndexPath(), []byte("{"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			check := func(idx cacheIndex, wantKnowledge bool) {
+				t.Helper()
+				if len(idx.Blocks) != 1 || !idx.Blocks[indexDigest("body")].Private || idx.Heights["8"] != indexDigest("body") {
+					t.Errorf("rebuilt %d bodies, selected %q", len(idx.Blocks), idx.Heights["8"])
+				}
+				tx := indexDigest("tx-orphan")
+				if _, found := idx.Tx[tx]; found != wantKnowledge || idx.PrivateTx[tx] != wantKnowledge {
+					t.Errorf("orphan knowledge present=%v private=%v, want %v", found, idx.PrivateTx[tx], wantKnowledge)
+				}
+			}
+			// Exercise both metadata policies independently of the current release gates.
+			check(a.scanCacheIndex(graph), graph)
+			a.loadCacheIndex()
+			check(a.cacheIndex, a.legacyKnowledgeEnabled())
+			if err := a.saveCacheIndex(); err != nil {
+				t.Fatal(err)
+			}
+			a.cacheIndex = newCacheIndex()
+			a.loadCacheIndex()
+			check(a.cacheIndex, a.legacyKnowledgeEnabled())
+		})
 	}
 }

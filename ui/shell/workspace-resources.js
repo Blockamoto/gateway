@@ -154,14 +154,19 @@ window.GatewayWorkspaceResources=(()=>{
           const notes=el('details',undefined,'index-progress-notes'),notesLabel=el('summary'),notesText=el('p');notes.append(notesLabel,notesText);notes.hidden=true;
           article.append(heading,coverage.element,run.element,noRun,notes);entry={article,title,inspectButton,coverage,run,noRun,notes,notesLabel,notesText};entries.set(id,entry);
         }
-        entry.title.textContent=name;entry.inspectButton.setAttribute('aria-label','Inspect '+name);
+        if(box.children[position]!==entry.article)box.insertBefore(entry.article,box.children[position]||null);
         const model=window.GatewayIndexProgress?.describe(definition,value,{healthy:indexHealthy})||{coverage:{known:false,label:'Indexed coverage',state:'unavailable',detail:'Progress information is unavailable.'},run:{known:false,label:'Run window',state:'unavailable',detail:'Run information is unavailable.'}};
+        const verification=[...new Set((value.instances||[]).filter(item=>item.definition===id&&item.verification&&item.verification!=='selected_chain').map(item=>item.verification))];
+        // Compare the small display model, leaving open details and focused
+        // controls untouched when polling returns the same observation.
+        const signature=JSON.stringify([name,indexHealthy,model,definition.locked,definition.lock_reason,verification]);
+        if(signature===entry.signature)continue;
+        entry.title.textContent=name;entry.inspectButton.setAttribute('aria-label','Inspect '+name);
         entry.coverage.update(model.coverage,name);entry.run.element.hidden=!model.run;entry.noRun.hidden=!!model.run;entry.noRun.textContent=indexHealthy?'No current run.':'Run status unavailable.';
         if(model.run)entry.run.update(model.run,name);
-        const verification=[...new Set((value.instances||[]).filter(item=>item.definition===id&&item.verification&&item.verification!=='selected_chain').map(item=>item.verification))];
         entry.notes.hidden=!definition.locked&&!verification.length;entry.notesLabel.textContent=definition.locked?'Index unavailable':'Verification details';
         entry.notesText.textContent=[...(definition.locked?[definition.lock_reason||'This index is unavailable.']:[]),...(verification.length?['Verification: '+verification.join(', ')+'.']:[])].join(' ');
-        if(box.children[position]!==entry.article)box.insertBefore(entry.article,box.children[position]||null);
+        entry.signature=signature;
       }
     }
     // Saved work and coverage share the workspace poll. Updating their rows

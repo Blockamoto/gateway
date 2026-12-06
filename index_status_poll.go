@@ -127,7 +127,14 @@ func (a *app) indexStatusSnapshot() indexStatusView {
 	out.Observation = statusObservation("details", at, false)
 	out.Observation.ProgressError = progressError
 	a.observeIndexProgressChain(&out)
-	raw, err := json.Marshal(out)
+	// Progress always replaces these fields from live state. Keep Jobs:
+	// a failed queue read falls back to the last successful list.
+	details := out
+	details.Run = indexRunDocument{}
+	details.Job = indexJob{}
+	details.Browse = nil
+	details.Observation = nil
+	raw, err := json.Marshal(details)
 	if err == nil && len(raw) > indexStatusPollBudget {
 		err = fmt.Errorf("detailed index status exceeds the bounded progress snapshot budget")
 	}

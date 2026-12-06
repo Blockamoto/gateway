@@ -244,7 +244,7 @@ func TestTableCollectionFiltersBeforePaging(t *testing.T) {
 	}
 }
 
-func tableSavedFixture(t testing.TB, size int) *app {
+func offlineGenesisHeaderApp(t testing.TB) *app {
 	t.Helper()
 	root := t.TempDir()
 	a := &app{dataDir: root, headersPath: filepath.Join(root, "headers.bin"), settings: appSettings{CoreDisabled: true, CoreMountDisabled: true, NetworkDisabled: true}}
@@ -255,6 +255,13 @@ func tableSavedFixture(t testing.TB, size int) *app {
 	if err := os.WriteFile(a.headersPath, header, 0600); err != nil {
 		t.Fatal(err)
 	}
+	return a
+}
+
+func tableSavedFixture(t testing.TB, size int) *app {
+	t.Helper()
+	a := offlineGenesisHeaderApp(t)
+	root := a.dataDir
 	for i := 0; i < size; i++ {
 		id := "saved-" + strconv.Itoa(i)
 		e := bTrackEntry{ID: id, Title: id, Recipe: "blocks", Runnable: true, Kind: "blocks", Interpreter: bTrackInterpreter(), SemanticHash: indexDigest(id)}

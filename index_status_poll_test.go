@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -143,4 +144,69 @@ func TestIndexProgressFailedInitialRefreshRetriesAfterCooldown(t *testing.T) {
 	if err != nil || builds.Load() != 2 || view.Timeline.TipHeight != 7 {
 		t.Fatal("initial refresh did not recover after cooldown", view, err, builds.Load())
 	}
+}
+
+func activePollFixture(t testing.TB, size int) *app {
+	t.Helper()
+	a := offlineGenesisHeaderApp(t)
+	a.indexRunLoaded = true
+	a.indexJob = indexJob{ID: "current-job"}
+	a.indexStatusPoll.build = func() indexStatusView {
+		return indexStatusView{Timeline: indexTimelineView{TipKnown: true, TipHash: genesisHashDisplay}}
+	}
+	run := &indexRunRecord{ID: "current-run", State: "running", TargetHash: genesisHashDisplay}
+	for i := 0; i < size; i++ {
+		id := "recipe-" + strconv.Itoa(i)
+		run.Consumers = append(run.Consumers, indexRunProgress{
+			Index: id, State: "running", BlockHash: genesisHashDisplay,
+			Recipe:       &indexRunRecipeBinding{Index: id, Revision: indexDigest(id), SemanticHash: indexDigest(i), Source: "blocks"},
+			Dependencies: []indexRunDependency{{Index: "blocks", Kind: "source", State: "ready"}},
+		})
+	}
+	a.indexRunState.Run = run
+	return a
+}
+
+func TestIndexProgressLiveFieldsStayIndependent(t *testing.T) {
+	a := activePollFixture(t, 3)
+	first := a.indexStatusSnapshot()
+	if first.Run.Run == nil || first.Run.Run.ID != "current-run" || first.Job.ID != "current-job" || !first.Observation.RunChainCurrent {
+		t.Fatal("incomplete details")
+	}
+	first.Run.Run.Consumers[0].Recipe.Index = "edited"
+	a.indexRunState.Run.Consumers[0].AddedBlocks = 3
+	a.indexJob.ID = "next-job"
+	next, err := a.indexProgressStatus(context.Background())
+	if err != nil || next.Run.Run == nil || next.Job.ID != "next-job" || !next.Observation.RunChainCurrent || !next.Observation.DetailsChainCurrent {
+		t.Fatal("poll lost live state", err)
+	}
+	if c := next.Run.Run.Consumers[0]; c.AddedBlocks != 3 || c.Recipe.Index != "recipe-0" {
+		t.Fatal("stale or shared progress")
+	}
+	next.Run.Run.Consumers[0].Dependencies[0].Index = "edited"
+	again, err := a.indexProgressStatus(context.Background())
+	if err != nil || again.Run.Run.Consumers[0].Dependencies[0].Index != "blocks" {
+		t.Fatal("shared dependency", err)
+	}
+	a.indexQueueError = context.Canceled
+	fallback, err := a.indexProgressStatus(context.Background())
+	if err != nil || fallback.Job.ID != "next-job" || len(fallback.Jobs) != 1 || fallback.Jobs[0].ID != "current-job" || !strings.Contains(fallback.Observation.ProgressError, "queue:") {
+		t.Fatal("queue failure must keep the last list and report the error", err)
+	}
+}
+
+func BenchmarkIndexProgressActiveRecipes(b *testing.B) {
+	a := activePollFixture(b, 128)
+	a.indexStatusSnapshot()
+	ctx := context.Background()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		out, err := a.indexProgressStatus(ctx)
+		if err != nil || out.Run.Run == nil || len(out.Run.Run.Consumers) != 128 || !out.Observation.RunChainCurrent {
+			b.Fatal("lost progress", err)
+		}
+	}
+	b.StopTimer()
+	b.ReportMetric(float64(len(a.indexStatusPoll.raw)), "cached-B")
 }

@@ -1,12 +1,11 @@
 'use strict';
-// Render the actual Advanced controls page with read-only API fixtures. No
+// Render the default skin served by the optional skin directory with read-only API fixtures. No
 // real listener, installed profile, stored data or network settings are changed.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const root=path.resolve(__dirname,'..');
 const playwright=(()=>{try{return require('playwright')}catch{return require(path.join(os.homedir(),'.cache','codex-runtimes','codex-primary-runtime','dependencies','node','node_modules','playwright'))}})();
 const browserPath=[process.env.GATEWAY_TEST_BROWSER,playwright.chromium.executablePath(),...['ProgramFiles(x86)','ProgramFiles','LOCALAPPDATA'].flatMap(k=>process.env[k]?[path.join(process.env[k],'Microsoft','Edge','Application','msedge.exe'),path.join(process.env[k],'Google','Chrome','Application','chrome.exe')]:[])].find(p=>p&&fs.existsSync(p));
-const html=fs.readFileSync(path.join(root,'web.go'),'utf8').match(/const indexHTML = \x60([\s\S]*?)\x60/);
-assert(html,'The actual legacy page must be embedded in web.go');
+const html=fs.readFileSync(path.join(root,'skins/default/index.html'),'utf8');
 async function run(){
  const browser=await playwright.chromium.launch({headless:true,executablePath:browserPath});
  try{
@@ -17,7 +16,7 @@ async function run(){
    const request=route.request(),url=new URL(request.url());
    if(request.method()!=='GET'){mutations.push({path:url.pathname,method:request.method()});return route.abort()}
    if(url.origin!=='http://gateway-legacy.test'){unexpected.push(request.url());return route.abort()}
-   if(url.pathname==='/legacy')return route.fulfill({contentType:'text/html; charset=utf-8',body:html[1]});
+   if(url.pathname==='/legacy')return route.fulfill({contentType:'text/html; charset=utf-8',body:html});
    const responses={
     '/api/v1/p2p/status':fixture,
     '/api/v1/status':{header_height:840000,ready:true},
@@ -44,7 +43,8 @@ async function run(){
   assert.match(await page.locator('#settingsBody').innerText(),/Satline history tracing is deferred in this version/);
   assert.equal(await page.locator('#satlineNumber,#satlinePoint,[onclick*=resolveSatlineUI],[onclick*=followSatlineUI]').count(),0,'Deferred Satline cannot be launched from legacy settings');
   assert.equal(await page.locator('a[href="/satline"]').count(),0,'Legacy page has no Satline launch link');
-  assert(!fs.readFileSync(path.join(root,'skins/default/index.html'),'utf8').includes('satlineEnabled'),'The shipped default skin must match automatic local tracing');
+  assert(!html.includes('satlineEnabled'),'The shipped default skin must match automatic local tracing');
+  assert.doesNotMatch(html,/cache_blocks\s*:|base\.cache_blocks\s*=/,'Opening and saving the skin must not enable the legacy cache');
   async function render(listener){
    fixture.bitcoin_p2p=listener;fixture.settings.serve_data=listener.requested;
    const before=structuredClone(fixture);
@@ -52,7 +52,7 @@ async function run(){
    assert.deepEqual(fixture,before,'Rendering must not rewrite saved preferences');
    assert.equal(await page.locator('#serve').isChecked(),listener.requested);
    assert.equal(await page.locator('#cache').count(),0,'Legacy settings must not offer a separate Raw storage switch');
-   assert.match(await page.locator('#settingsBody').innerText(),/New block storage follows the timeline Raw Blocks control: On retains verified bytes; Off uses them temporarily\./);
+   assert.match(await page.locator('#settingsBody').innerText(),/Raw Blocks retains verified blocks.*Keep blocks I visit.*Raw Blocks is off/);
    assert.equal(await page.locator('#shareCache').isChecked(),true);
    assert.equal(await page.locator('#cap').inputValue(),'1024');
    return notice.innerText();

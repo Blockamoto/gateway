@@ -38,6 +38,16 @@ func recipeResolveView(view recipeRegistryView) (resolvedSavedRecipe, error) {
 		return resolvedSavedRecipe{}, fmt.Errorf("saved recipe semantic identity differs from the installed interpreter")
 	}
 	view.Recipe = current.Recipe
+	return recipeDescribeRegistryRead(view)
+}
+
+// Only use directly on a fresh registry read. It already compiled the
+// receipt-bound bytes and owns the returned definition. Caller-supplied
+// views must still pass through recipeResolveView to recheck their identity.
+func recipeDescribeRegistryRead(view recipeRegistryView) (resolvedSavedRecipe, error) {
+	if !view.Validated {
+		return resolvedSavedRecipe{}, fmt.Errorf("saved recipe cannot be resolved under the current interpreter: %s", view.Note)
+	}
 	resolved, err := recipeDescribeResolvedView(view)
 	if view.Recipe.ID == blockHeightIndex && err == nil {
 		resolved.Execution = "archived"
@@ -161,7 +171,7 @@ func (a *app) ResolveSavedRecipe(ctx context.Context, id, revision, expectedSema
 	if err := ctx.Err(); err != nil {
 		return resolvedSavedRecipe{}, err
 	}
-	return recipeResolveView(target)
+	return recipeDescribeRegistryRead(target)
 }
 
 // ListSavedRecipes returns a consistent in-process registry snapshot for this
@@ -185,7 +195,7 @@ func (a *app) ListSavedRecipes(ctx context.Context) ([]resolvedSavedRecipe, erro
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		item, err := recipeResolveView(view)
+		item, err := recipeDescribeRegistryRead(view)
 		if err != nil {
 			return nil, err
 		}

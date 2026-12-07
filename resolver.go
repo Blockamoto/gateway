@@ -203,27 +203,6 @@ func parseResourceAddress(raw string) (resolverTarget, error) {
 	if number, ok := parseSatAddress077(low); ok {
 		return resolverTarget{Namespace: "sat", Kind: "sat", Input: raw, SearchQuery: strconv.FormatUint(number, 10) + ".sat", Friendly: low, CanonicalURI: godURI(low)}, nil
 	}
-	if strings.HasSuffix(low, ".bitmap") {
-		stem := strings.TrimSuffix(low, ".bitmap")
-		parts := strings.Split(stem, ".")
-		if len(parts) != 1 && len(parts) != 2 {
-			return resolverTarget{}, fmt.Errorf("expected district.bitmap or parcel.district.bitmap")
-		}
-		for _, part := range parts {
-			n, err := strconv.ParseUint(part, 10, 64)
-			if err != nil || strconv.FormatUint(n, 10) != part {
-				return resolverTarget{}, fmt.Errorf("expected canonical district.bitmap or parcel.district.bitmap")
-			}
-			if n > 1<<53-1 {
-				return resolverTarget{}, fmt.Errorf("Bitmap address exceeds the workspace's supported exact coordinate range")
-			}
-		}
-		kind := "district"
-		if len(parts) == 2 {
-			kind = "parcel"
-		}
-		return resolverTarget{Namespace: "bitmap", Kind: kind, Input: raw, SearchQuery: stem, Friendly: low, CanonicalURI: godURI(low)}, nil
-	}
 	if low == ".gateway" || low == "home.gateway" || low == "gateway.gateway" {
 		return resolverTarget{Namespace: "gateway", Kind: "home", Input: raw, Friendly: ".gateway", CanonicalURI: "god://.gateway"}, nil
 	}
@@ -320,29 +299,6 @@ func (a *app) resolveLocalTargetContext(ctx context.Context, input string) (loca
 	switch {
 	case t.Namespace == "gateway":
 		result = searchResponse{Kind: "module", Module: t.Kind, Query: t.Friendly}
-	case t.Namespace == "bitmap":
-		if err := requireReleaseFeature("bitmap"); err != nil {
-			return localResolveResponse{}, err
-		}
-		if t.Kind == "parcel" {
-			return localResolveResponse{}, fmt.Errorf("open %s in the Bitmap Standard workspace to inspect its parcel mapping", t.Friendly)
-		}
-		value, err := a.indexLookup("bitmap", t.SearchQuery)
-		if err != nil {
-			return localResolveResponse{}, err
-		}
-		lookup := value.(indexLookupResult)
-		if !lookup.Found {
-			return localResolveResponse{}, fmt.Errorf("Bitmap district not found in indexed coverage; build or resume the Bitmap index in Indexes")
-		}
-		if lookup.ChainState != "selected_chain" {
-			return localResolveResponse{}, fmt.Errorf("Bitmap index chain anchor is %s; sync headers or resume the index", lookup.ChainState)
-		}
-		rec, err := a.resolveInscription(ctx, lookup.Record.Inscription, lookup.RevealBlockHash)
-		if err != nil {
-			return localResolveResponse{}, err
-		}
-		result = searchResponse{Kind: "inscription", Ord: &rec}
 	case t.Namespace == "ord":
 		rec, e := a.resolveInscription(ctx, t.SearchQuery, "")
 		if e != nil {

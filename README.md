@@ -6,6 +6,8 @@ Gateway is a Bitcoin block explorer that retrieves the blocks you ask for. Explo
 
 This branch develops the Alchemy bench. Start with the [two-block Memory walkthrough](docs/ALCHEMY-MEMORY.md) to test a running total, inspect a saved value and configure spend-verified parent links. See the [roadmap](docs/GATEWAY-ROADMAP.md#registration-checks) for remaining validation work.
 
+Use Alchemy’s Bitmap presets to inspect district and parcel records. The experimental explorer and browser companion no longer route Bitmap names. Existing saved indexes remain in place.
+
 The experimental branch is separate from the 0.8.0 fallback. For packaged builds, check the [release status](docs/STATUS.md) and the instructions for your installed version.
 
 ## Earlier portable builds

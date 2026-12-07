@@ -22,7 +22,7 @@ import (
 const ordModuleID = "a2765aa747891677136419b516a7fde8896b0cc97141cdd419cda33454f5aebcb"
 
 type ordRecord struct {
-	BitmapAddresses      []ordBitmapAddress `json:"bitmap_addresses,omitempty"`
+	BitmapAddresses      []ordBitmapAddress `json:"-"`
 	Relationships        []ordRelationship  `json:"relationships,omitempty"`
 	KnownChildren        []ordRelationship  `json:"known_children,omitempty"`
 	RelationshipCoverage string             `json:"relationship_coverage,omitempty"`
@@ -129,7 +129,6 @@ func (a *app) resolveInscription(ctx context.Context, id, blockHint string) (rec
 	defer func() {
 		if err == nil {
 			a.enrichOrdIdentity(&record)
-			a.enrichOrdBitmap(ctx, &record)
 		}
 	}()
 	stem := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(id)), ".bitcoin")

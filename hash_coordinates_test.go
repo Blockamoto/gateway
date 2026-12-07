@@ -70,7 +70,7 @@ func Test063HashCoordinateSharedResolver(t *testing.T) {
 			}
 		}
 	}
-	for _, input := range []string{"0.0.bitcoin", "12.i0.792435.bitcoin", "12i0.792435.bitcoin", "i1.12.792435.bitcoin", "0.bitmap", ".gateway"} {
+	for _, input := range []string{"0.0.bitcoin", "12.i0.792435.bitcoin", "12i0.792435.bitcoin", "i1.12.792435.bitcoin", ".gateway"} {
 		if _, err := parseLocalResolverTarget(input); err != nil {
 			t.Errorf("legacy address regressed %s: %v", input, err)
 		}
@@ -119,7 +119,7 @@ func Test063HashAddressesDoNotUseDNSBridge(t *testing.T) {
 			t.Fatalf("unsafe or lossy browser URL for %s: %v %v", address, u, err)
 		}
 	}
-	for _, address := range []string{"0.bitcoin", "12.i0.792435.bitcoin", "0.bitmap", ".gateway", "home.gateway"} {
+	for _, address := range []string{"0.bitcoin", "12.i0.792435.bitcoin", ".gateway", "home.gateway"} {
 		if !gatewayDNSAddress(address) {
 			t.Errorf("legal bridge address rejected: %s", address)
 		}

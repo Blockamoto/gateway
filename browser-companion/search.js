@@ -1,6 +1,8 @@
 (function (root) {
   'use strict';
 
+  const resourceSuffixes = Object.freeze(['.bitcoin', '.gateway', '.sat']);
+
   function oneToken(value) {
     const q = String(value || '').trim();
     if (!q || /\s/.test(q) || q.length > 253) return '';
@@ -27,7 +29,7 @@
     } else {
       return '';
     }
-    return oneToken(q);
+    return resourceCandidate(q);
   }
 
   function matchesNamespace(address, namespaces) {
@@ -41,11 +43,7 @@
   }
   function resourceCandidate(address) {
     const q = oneToken(address);
-    if (!matchesNamespace(q, ['.bitcoin', '.gateway', '.bitmap', '.sat'])) return '';
-    if (q.endsWith('.bitmap')) {
-      if (!/^(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*))?\.bitmap$/.test(q)) return '';
-      if (q.slice(0, -7).split('.').some(n => BigInt(n) > 9007199254740991n)) return '';
-    }
+    if (!matchesNamespace(q, resourceSuffixes)) return '';
     if (q.endsWith('.sat') && !/^(?:0|[1-9][0-9]*|[a-z]+)\.sat$/.test(q)) return '';
     return q;
   }
@@ -59,7 +57,7 @@
     if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password || u.port || u.search || u.hash || u.pathname !== '/') return '';
     return resourceCandidate(u.hostname);
   }
-  const api = { extractCandidate, oneToken, matchesNamespace, resourceCandidate, directCandidate };
+  const api = { resourceSuffixes, extractCandidate, oneToken, matchesNamespace, resourceCandidate, directCandidate };
   root.GatewaySearch = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

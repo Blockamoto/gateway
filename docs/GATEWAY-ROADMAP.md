@@ -1,5 +1,15 @@
 # Gateway roadmap
 
+## Bitcoin explorer and recipe boundaries
+
+Keep block and transaction views, sat navigation and both position lookup directions available. Bitmap district and parcel names no longer open explorer resources in this preview. Their recipes remain in Alchemy and existing data stays intact. Custom resolution rules are deferred.
+
+The [independent FIFO test](../experiment-b/test_alchemy_range_inputs.py) compares complete inputs and outputs with just the previous transaction ID, previous output number and output amount, joined by original coordinates. With the transaction's vector sizes and a known block 9 reward as starting state, both projections match the tracker on block 170, transaction 1. A separate case checks equal amounts, a split across inputs and a fee. The test client refuses incomplete references, amounts and missing prior ranges. This proves allocation for those examples, not a full replay or a field-only production recipe.
+
+Next, make those columns explicit recipe inputs. Keep script eligibility separate from allocation. Test each Process option from a blank bench, including any path through Collect and a subsequent recipe. Compare positions, values and retained columns and require precise errors for missing data.
+
+For numbering, compare an independent calculation from Bitcoin issuance, ordered input references and amounts against known examples, including splits, fees, historical replacements and unclaimed rewards. A call to an existing sat lookup or a pre-numbered range is insufficient evidence. The engine still supplies numbering internally. The current [audit](GATEWAY-GENERALISATION-AUDIT.md) records other rules that need the same test.
+
 ## Registration checks
 
 The experimental 0.8.0 bench can [check a registration and verify a spend independently](ALCHEMY-MEMORY.md#require-both-registration-and-proof-of-spend). Lookups support compatible fields in the same ordered stream. Writes retain a single key definition per store. A separate stream still needs a defined join and ordering rule.

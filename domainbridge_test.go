@@ -95,3 +95,21 @@ func Test077SatDNSAndHTTPBridgeUseExactSatHosts(t *testing.T) {
 		t.Fatal("HTTP bridge accepted noncanonical Sat host")
 	}
 }
+
+func TestBitmapBridgeRefusesDistrictsAndParcels(t *testing.T) {
+	h, err := bitcoinProxyHandler("http://127.0.0.1:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"0.bitmap", "792435.BITMAP", "0.792435.bitmap", "invalid.bitmap"} {
+		r := dnsResponse(makeDNSQuery(name, 1))
+		if len(r) < 12 || binary.BigEndian.Uint16(r[6:8]) != 0 || binary.BigEndian.Uint16(r[2:4])&0xf != 5 {
+			t.Fatalf("expected REFUSED for %s", name)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://"+name+"/", nil))
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("bridge %s: %d", name, w.Code)
+		}
+	}
+}

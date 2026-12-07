@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-func TestBitmapNativeCanonicalDistrictAndParcelHandoff(t *testing.T) {
+func TestBitmapNativeAndCoreRejectDistrictAndParcelHandoff(t *testing.T) {
 	a := &app{dataDir: t.TempDir(), runtimeURL: "http://127.0.0.1:19078"}
 	if err := writeRuntimeInfo(a.dataDir, a.runtimeURL); err != nil {
 		t.Fatal(err)
@@ -31,35 +31,23 @@ func TestBitmapNativeCanonicalDistrictAndParcelHandoff(t *testing.T) {
 	if w := request("validate", "0.792435.bitmap", "wrong"); w.Code != 403 {
 		t.Fatal("native Bitmap request escaped its selected runtime token")
 	}
-	for _, resource := range []string{"0.bitmap", "792435.BITMAP", "0.792435.bitmap", "123.792435.BITMAP"} {
-		want := strings.ToLower(resource)
-		parsed, err := parseLocalResolverTarget(resource)
-		if err != nil || parsed.Namespace != "bitmap" || parsed.Friendly != want || parsed.SearchQuery != strings.TrimSuffix(want, ".bitmap") || (strings.Count(want, ".") == 2) != (parsed.Kind == "parcel") {
-			t.Fatalf("parser lost district/parcel identity: %+v, %v", parsed, err)
+	for _, resource := range []string{"0.bitmap", "792435.BITMAP", "0.792435.bitmap", "123.792435.BITMAP", "bitmap.gateway", "bitmap.", ".bitmap", "god://0.bitmap", "god://open.gateway/?address=0.792435.bitmap", "http://0.bitmap", "https://0.792435.bitmap/"} {
+		if parsed, err := parseLocalResolverTarget(resource); err == nil || validGatewayHost(resource) {
+			t.Fatalf("registered retired host %s: %+v", resource, parsed)
 		}
-		if !validGatewayHost(want) {
-			t.Fatalf("canonical Bitmap host rejected: %s", want)
+		w := httptest.NewRecorder()
+		a.handleLocalResolve(w, httptest.NewRequest("GET", "/api/v1/resolve?target="+url.QueryEscape(resource), nil))
+		if w.Code != 400 {
+			t.Fatalf("resolve %s: %d %s", resource, w.Code, w.Body.String())
 		}
-		for _, action := range []string{"validate", "open"} {
-			w := request(action, resource, info.Token)
-			var result struct {
-				Valid      bool   `json:"valid"`
-				Address    string `json:"address"`
-				WebURL     string `json:"web_url"`
-				GatewayURI string `json:"gateway_uri"`
-				ID         string `json:"id"`
-			}
-			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || !result.Valid || result.Address != want || result.GatewayURI != "god://"+want || result.ID == "" || result.WebURL != a.runtimeURL+"/?activation="+url.QueryEscape(result.ID) {
-				t.Fatalf("native %s %s: %d %s", action, resource, w.Code, w.Body.String())
-			}
-			if saved := a.activations[result.ID]; saved == nil || !saved.Native || saved.Address != want {
-				t.Fatal("native activation target was not retained exactly")
-			}
-			shell := httptest.NewRecorder()
-			a.serveGatewayShell(shell, httptest.NewRequest("GET", result.WebURL, nil))
-			if !strings.Contains(shell.Body.String(), `"address":"`+want+`"`) {
-				t.Fatal("native target was not delivered to shell bootstrap")
-			}
+		if _, err := a.resolveSearchInputContext(context.Background(), resource); err == nil || !strings.Contains(err.Error(), "unrecognised query") {
+			t.Fatalf("search %s: %v", resource, err)
+		}
+		if w := request("validate", resource, info.Token); w.Code != 200 || !strings.Contains(w.Body.String(), "\"valid\":false") {
+			t.Fatalf("native validate %s: %d %s", resource, w.Code, w.Body.String())
+		}
+		if w := request("open", resource, info.Token); w.Code != 400 {
+			t.Fatalf("native open %s: %d %s", resource, w.Code, w.Body.String())
 		}
 	}
 	for _, invalid := range []string{"01.bitmap", "00.1.bitmap", "1.01.bitmap", "1.2.3.bitmap", "-1.bitmap", "+1.bitmap", "1e3.bitmap", "9007199254740992.bitmap", "0.9007199254740992.bitmap", "18446744073709551616.bitmap", "0.bitmap.evil", "0.bitmap/path", "0.bitmap?x=1", "what is 0.bitmap"} {
@@ -68,10 +56,18 @@ func TestBitmapNativeCanonicalDistrictAndParcelHandoff(t *testing.T) {
 			t.Fatalf("invalid Bitmap search was accepted: %s: %d %s", invalid, w.Code, w.Body.String())
 		}
 	}
-	if _, err := a.resolveLocalTargetContext(context.Background(), "0.792435.bitmap"); err == nil || !strings.Contains(err.Error(), "Bitmap Standard workspace") {
-		t.Fatalf("parcel was sent through the legacy district index: %v", err)
+	if len(a.activations) != 0 {
+		t.Fatal("retired addresses created activations")
 	}
 	if _, err := os.Stat(filepath.Join(a.dataDir, "indexes")); !os.IsNotExist(err) {
-		t.Fatalf("native validation or legacy parcel guard created an index: %v", err)
+		t.Fatalf("retired address created an index: %v", err)
+	}
+}
+
+func TestBitmapInscriptionBadgesAreNotExposed(t *testing.T) {
+	rec := ordRecord{BitmapAddresses: []ordBitmapAddress{{Address: "0.bitmap"}}}
+	body, err := json.Marshal(rec)
+	if err != nil || strings.Contains(string(body), "bitmap") {
+		t.Fatalf("inscription leaked a retired address: %s %v", body, err)
 	}
 }

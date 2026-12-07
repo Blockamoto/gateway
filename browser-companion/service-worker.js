@@ -1,7 +1,7 @@
 'use strict';
 importScripts('search.js');
 const HOST = 'com.gateway.client';
-const VERSION = '0.7.9';
+const VERSION = '0.8.0';
 let namespaces=null,handshake=null;
 async function native(action,address='') {
   try {
@@ -51,7 +51,14 @@ chrome.runtime.onMessage.addListener((message,sender,sendResponse)=>{
   }
   if(message.type==='recordRecovery'){sendResponse({ok:true});return;}
   if(ownPage&&message.type==='gatewayStatus'){native('status').then(sendResponse);return true;}
-  if(ownPage&&message.type==='openGateway'){native('open',String(message.address||'.gateway')).then(sendResponse);return true;}
+  if(ownPage&&message.type==='openGateway'){
+    const address=String(message.address||'.gateway').trim();
+    // Bare block numbers and identifiers are also accepted in the popup.
+    if(GatewaySearch.oneToken(address)&&/\.[a-z]+\.?$/i.test(address)&&!GatewaySearch.matchesNamespace(address,GatewaySearch.resourceSuffixes)){
+      sendResponse({valid:false,error:'Unsupported Gateway address'});return;
+    }
+    native('open',address).then(sendResponse);return true;
+  }
 });
 
 const pendingNavigation=new Map();
@@ -71,5 +78,5 @@ chrome.webNavigation?.onBeforeNavigate.addListener(details=>{
     if(!result?.valid||pendingNavigation.get(details.tabId)!==pending||Date.now()-pending.started>15000)return;
     await chrome.tabs.update(details.tabId,{url:result.web_url});
   }).catch(()=>{}).finally(()=>{if(pendingNavigation.get(details.tabId)===pending)pendingNavigation.delete(details.tabId);});
-},{url:['.bitcoin','.gateway','.bitmap','.sat'].map(hostSuffix=>({schemes:['http','https'],hostSuffix}))});
+},{url:GatewaySearch.resourceSuffixes.map(hostSuffix=>({schemes:['http','https'],hostSuffix}))});
 chrome.tabs.onRemoved?.addListener(tabId=>pendingNavigation.delete(tabId));

@@ -16,14 +16,14 @@ Operations are listed once, in order of first appearance. Open the recipe to ins
 | Transactions | Output spender links | prev_txid (Records), prev_vout (Records) | Direct |
 | Transactions | Output values | value_sats (Records) | Direct |
 | Transactions | Output scripts | script_pubkey (Records) | Direct |
-| Transactions | UTXO set | utxo (State) | outputs, remove_spent |
-| Transactions | Historical outputs | outputs (Records) | outputs |
+| Transactions | UTXO set | utxo (State) | remove_spent |
+| Transactions | Historical outputs | outputs (Records) | creation_status |
 | Transactions | Spends | spends (Records) | inputs |
-| Addresses | Address UTXOs | addresses (State) | outputs, derive_address, remove_spent |
-| Addresses | Address history | address_history (Records) | outputs, derive_address |
-| Sats | Sat ranges | sat_ranges (State) | outputs, assign_ranges, remove_spent |
-| Sats | Historical sat ranges | historical_sat_ranges (Records) | outputs, assign_ranges |
-| Sats | Satline | satline (Records) | outputs, assign_ranges, movements |
+| Addresses | Address UTXOs | addresses (State) | derive_address, remove_spent |
+| Addresses | Address history | address_history (Records) | derive_address |
+| Sats | Sat ranges | sat_ranges (State) | assign_ranges, remove_spent |
+| Sats | Historical sat ranges | historical_sat_ranges (Records) | assign_ranges |
+| Sats | Satline | satline (Records) | assign_ranges, movements |
 | Inscriptions & Bitmap | Inscriptions | inscriptions (Records) | structure, since |
 | Inscriptions & Bitmap | Bitmap districts | districts (Records) | structure, first |
 | Inscriptions & Bitmap | Bitmap parcel candidates | parcel_candidates (Records) | structure, since |
@@ -86,7 +86,7 @@ These are the category menus for each descriptor considered on its own. A calcul
 | Block | Difficulty period | difficulty_period | number | calculate — Count up, Count down, Sum, Distribute |
 | Block | Halving era | halving_era | number | calculate — Count up, Count down, Sum, Distribute |
 | Block | Subsidy | subsidy_sats | sats | calculate — Count up, Count down, Sum, Distribute, To BTC |
-| Transaction | Transactions | decoded_tx | text | hash — Transaction ID, Witness transaction ID<br>calculate — Transaction number, Count up, Count down, Count<br>check — Coinbase, Has witness<br>measure — Transaction length, Stripped size, Weight<br>encode — Bytes without witness<br>track — Mark an output, Previous output lookup, Number marked positions, Read outputs, Resolve spent outputs<br>decode — Parse JSON |
+| Transaction | Transactions | decoded_tx | text | hash — Transaction ID, Witness transaction ID<br>calculate — Transaction number, Count up, Count down, Count<br>check — Coinbase, Has witness<br>measure — Transaction length, Stripped size, Weight<br>encode — Bytes without witness<br>track — Mark an output, Previous output lookup, Number marked positions<br>decode — Parse JSON |
 | Transaction | Transaction ID | txid | hex | calculate — Count up, Count down, Count<br>measure — Byte length<br>hash — Double SHA-256<br>encode — Hex, Base64<br>decode — UTF-8 |
 | Transaction | Transaction number | tx_index | number | calculate — Count up, Count down, Sum, Distribute, Count, Minimum, Maximum |
 | Transaction | Witness transaction ID | wtxid | hex | calculate — Count up, Count down, Count<br>measure — Byte length<br>hash — Double SHA-256<br>encode — Hex, Base64<br>decode — UTF-8 |
@@ -117,7 +117,7 @@ These are the category menus for each descriptor considered on its own. A calcul
 | Input | Input bytes | input_bytes | hex | calculate — Count up, Count down, Count<br>measure — Byte length<br>hash — Double SHA-256<br>encode — Hex, Base64<br>decode — UTF-8, Parse JSON, Parse CBOR |
 | Input | Witness item count | witness_count | number | calculate — Count up, Count down, Sum, Distribute, Count, Minimum, Maximum |
 | Input | Encoded witness stack | witness_stack | hex | calculate — Count up, Count down, Count<br>measure — Byte length<br>hash — Double SHA-256<br>encode — Hex, Base64<br>decode — UTF-8, Parse JSON, Parse CBOR |
-| Output | Outputs | decoded_output | text | calculate — Output number, Count up, Count down, Count<br>track — Mark an output, Read outputs<br>decode — Parse JSON |
+| Output | Outputs | decoded_output | text | calculate — Output number, Count up, Count down, Count<br>track — Mark an output, Derive address, Assign ranges, Remove spent outputs, Check creation status<br>decode — Parse JSON |
 | Output | Amount | value_sats | sats | calculate — Count up, Count down, Sum, Distribute, Count, Minimum, Maximum, To BTC |
 | Output | Locking script | script_pubkey | hex | calculate — Count up, Count down, Count<br>measure — Byte length<br>hash — Double SHA-256<br>encode — Hex, Base64<br>decode — UTF-8, Parse JSON, Parse CBOR |
 | Output | Output number | output_index | number | calculate — Count up, Count down, Sum, Distribute, Count, Minimum, Maximum |

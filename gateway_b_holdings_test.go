@@ -13,11 +13,18 @@ import (
 )
 
 func TestBHoldingsPinAndCoverage(t *testing.T) {
+	t.Run("legacy", func(t *testing.T) { testBHoldingsPinAndCoverage(t, "ingredient decoded_tx\nledger addresses") })
+	t.Run("direct", func(t *testing.T) {
+		testBHoldingsPinAndCoverage(t, "ingredient decoded_output\nderive_address\nremove_spent")
+	})
+}
+
+func testBHoldingsPinAndCoverage(t *testing.T, path string) {
 	ctx := context.Background()
 	a, blocks := transactionRunFixture(t)
 	defer a.registerBRecipeRoutes(http.NewServeMux())()
 	raw, _ := installBlockOneHeader063(t, a)
-	e, err := a.saveBTrack(ctx, bTrackEntry{ID: "test-holdings", Title: "Holdings", Recipe: "blocks\nstate from 0\ningredient decoded_tx\nledger addresses\ncollect owners\nfilter event eq create\ncollect filtered"}, "")
+	e, err := a.saveBTrack(ctx, bTrackEntry{ID: "test-holdings", Title: "Holdings", Recipe: "blocks\nstate from 0\n" + path + "\ncollect owners\nfilter event eq create\ncollect filtered"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

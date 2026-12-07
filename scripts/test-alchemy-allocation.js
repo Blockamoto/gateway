@@ -45,7 +45,8 @@ async function main(){
       assert.match(await code(),/allocate 2,3 last first first/);
       await click('op:field','project:length');await collect('lengths');
       const saved=await code();await open(saved);assert.equal(await code(),saved);
-      await click('new','extract','group:Transaction','add-picks','track','op:outputs','track','op:assign_ranges','track','op:movements');await collect('history');
+      await click('new','extract','group:Transaction','add-picks','extract','group:Output','add-picks','track','op:assign_ranges','track','op:movements');await collect('history');
+      assert.match(await code(),/ingredient decoded_output\nassign_ranges first first last\nmovements/);
       await assignment();await click('edit-allocation');await checkAllocation('First in · first out · fees last');await direction('last','first','first');await click('apply-allocation');
       assert.match(await code(),/assign_ranges last first first\nmovements\ncollect history/);
       await page.locator('.al-vessel[data-al-action^="node:"]').last().click();

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -19,6 +20,11 @@ func TestBTrackSnapshotCustomAllocation(t *testing.T) {
 }
 
 func TestBTrackExplicitSnapshotBranches(t *testing.T) {
+	t.Run("transaction", func(t *testing.T) { testBTrackSnapshotBranches(t, false) })
+	t.Run("direct", func(t *testing.T) { testBTrackSnapshotBranches(t, true) })
+}
+
+func testBTrackSnapshotBranches(t *testing.T, direct bool) {
 	e := bTrackEntry{Kind: "alchemy", State: &bTrackStateSpec{Keyed: true, Ledger: true}, Recipe: `blocks
 state from 0
 ingredient decoded_tx
@@ -52,6 +58,10 @@ collect events
 ingredient decoded_tx
 inputs
 collect spent`}
+	if direct {
+		e.Recipe = strings.ReplaceAll(e.Recipe, "ingredient decoded_tx\noutputs", "ingredient decoded_output")
+		e.Recipe = strings.ReplaceAll(e.Recipe, "ingredient decoded_tx\ninputs", "ingredient decoded_input\ninputs")
+	}
 	want := []bSnapshotChoice{
 		{"live", "utxo", ""}, {"owners", "addresses", ""}, {"recipient", "addresses", "address"},
 		{"ranges", "sat_ranges", ""}, {"intervals", "sat_ranges", "ranges"},
@@ -75,6 +85,16 @@ collect spent`}
 }
 
 func TestBTrackInvalidSnapshotPaths(t *testing.T) {
+	for _, path := range []string{
+		"decoded_input\nremove_spent", "decoded_tx\nremove_spent", "decoded_output\nledger utxo",
+		"decoded_output\noutputs\nremove_spent", "decoded_output\nfilter value_sats ge 1\nremove_spent",
+		"decoded_output\ncreation_status\nremove_spent", "decoded_output\nassign_ranges last last bad\nremove_spent",
+		"decoded_output\nassign_ranges first first last\nmovements", "decoded_output\nderive_address",
+	} {
+		if got := bLiveOutputMode(strings.Split("ingredient "+path, "\n")); got != "" {
+			t.Fatal(path, got)
+		}
+	}
 	for _, path := range []string{
 		"outputs\nassign_ranges last last invalid\nremove_spent",
 		"ledger sat_ranges bad bad bad", "outputs\nremove_spent\nfield address",

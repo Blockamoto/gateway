@@ -52,15 +52,14 @@ func (e bTrackEntry) walkCollectionPaths(visit func(string, []string), writer fu
 	return nil
 }
 
-// Both spellings must establish the same complete output set. History-only
-// branches, movements, filters and reductions never grant access to that set.
+// Only a whole, unfiltered output stream with spend removal can establish
+// a live set. The old transaction source had an explicit outputs step.
 func bLiveOutputMode(path []string) string {
-	if len(path) < 2 || path[0] != "ingredient decoded_tx" {
+	if len(path) < 2 {
 		return ""
 	}
 	var allocation []string
-	switch {
-	case len(path) == 2:
+	if path[0] == "ingredient decoded_tx" && len(path) == 2 {
 		switch path[1] {
 		case "ledger utxo":
 			return "utxo"
@@ -73,16 +72,28 @@ func bLiveOutputMode(path []string) string {
 			return ""
 		}
 		allocation = strings.Fields(strings.TrimPrefix(path[1], "ledger sat_ranges "))
-	case len(path) == 3 && path[1] == "outputs" && path[2] == "remove_spent":
-		return "utxo"
-	case len(path) == 4 && path[1] == "outputs" && path[3] == "remove_spent":
-		if path[2] == "derive_address" {
-			return "addresses"
-		}
-		if !strings.HasPrefix(path[2], "assign_ranges ") {
+	} else {
+		switch {
+		case path[0] == "ingredient decoded_output":
+			path = path[1:]
+		case path[0] == "ingredient decoded_tx" && path[1] == "outputs":
+			path = path[2:]
+		default:
 			return ""
 		}
-		allocation = strings.Fields(strings.TrimPrefix(path[2], "assign_ranges "))
+		if len(path) == 1 && path[0] == "remove_spent" {
+			return "utxo"
+		}
+		if len(path) != 2 || path[1] != "remove_spent" {
+			return ""
+		}
+		if path[0] == "derive_address" {
+			return "addresses"
+		}
+		if !strings.HasPrefix(path[0], "assign_ranges ") {
+			return ""
+		}
+		allocation = strings.Fields(strings.TrimPrefix(path[0], "assign_ranges "))
 	}
 	if len(allocation) != 3 {
 		return ""

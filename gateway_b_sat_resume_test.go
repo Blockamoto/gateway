@@ -94,11 +94,12 @@ func TestBSatRangePageResume(t *testing.T) {
 }
 
 func TestBSatLivePauseRestartFork(t *testing.T) {
-	t.Run("legacy", func(t *testing.T) { testBSatLivePauseRestartFork(t, false) })
-	t.Run("explicit", func(t *testing.T) { testBSatLivePauseRestartFork(t, true) })
+	t.Run("legacy", func(t *testing.T) { testBSatLivePauseRestartFork(t, "legacy") })
+	t.Run("explicit", func(t *testing.T) { testBSatLivePauseRestartFork(t, "explicit") })
+	t.Run("direct", func(t *testing.T) { testBSatLivePauseRestartFork(t, "direct") })
 }
 
-func testBSatLivePauseRestartFork(t *testing.T, explicit bool) {
+func testBSatLivePauseRestartFork(t *testing.T, source string) {
 	ctx := context.Background()
 	a, blocks := transactionRunFixture(t)
 	closeWorker := a.registerBRecipeRoutes(http.NewServeMux())
@@ -118,11 +119,14 @@ collect history
 ingredient decoded_tx
 ledger satline
 collect hops`
-	if explicit {
+	if source != "legacy" {
+		ingredient := "ingredient decoded_tx\noutputs"
+		if source == "direct" {
+			ingredient = "ingredient decoded_output"
+		}
 		recipe = `blocks
 state from 0
-ingredient decoded_tx
-outputs
+` + ingredient + `
 assign_ranges first first last
 collect history
 remove_spent

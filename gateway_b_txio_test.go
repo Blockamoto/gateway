@@ -117,12 +117,31 @@ func TestBTXIOSparseAndReorg(t *testing.T) {
 }
 
 func TestBTXIOWholeTransactionsAndUTXOProof(t *testing.T) {
+	t.Run("transactions", func(t *testing.T) {
+		testBTXIOUTXOProof(t, "blocks\nstate from 0\ningredient decoded_tx\ncollect transactions\ningredient decoded_tx\nledger utxo\ncollect live")
+	})
+	t.Run("direct inputs and outputs", func(t *testing.T) {
+		testBTXIOUTXOProof(t, `blocks
+state from 0
+ingredient decoded_input
+collect inputs_raw
+inputs
+collect spent
+ingredient decoded_output
+collect created
+branch created
+remove_spent
+collect live`)
+	})
+}
+
+func testBTXIOUTXOProof(t *testing.T, recipe string) {
 	ctx := context.Background()
 	a, blocks := transactionRunFixture(t)
 	stop := a.registerBRecipeRoutes(http.NewServeMux())
 	defer stop()
 	installBlockOneHeader063(t, a)
-	e, err := a.saveBTrack(ctx, bTrackEntry{ID: "link-proof", Title: "Live proof", Recipe: "blocks\nstate from 0\ningredient decoded_tx\ncollect transactions\ningredient decoded_tx\nledger utxo\ncollect live"}, "")
+	e, err := a.saveBTrack(ctx, bTrackEntry{ID: "link-proof", Title: "Live proof", Recipe: recipe}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

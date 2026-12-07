@@ -4,6 +4,10 @@
 
 The experimental 0.8.0 bench can [check a registration and verify a spend independently](ALCHEMY-MEMORY.md#require-both-registration-and-proof-of-spend). Lookups support compatible fields in the same ordered stream. Writes retain a single key definition per store. A separate stream still needs a defined join and ordering rule.
 
+## Result positions
+
+Collect and Table share a result position description. The editor shows the row level along each branch and the identifier path in the vial editor. A saved output used by another recipe keeps its output level. Desktop and narrow checks cover amounts, transaction and block totals, witnesses, instructions and spending events. The direct input and output presets also preserve the earlier transaction-based paths when reopening saved recipes. Next, separate address derivation from the choice of creation and spend events. Keep the old event stream as a compatibility test.
+
 ## Tracking output clarity
 
 Eight [output tracking recipes](ALCHEMY-OUTPUT-STEPS.md) now expose their steps. The editor keeps earlier ledger recipes readable and leaves their saved text intact. Desktop and phone-width tests rebuilt the recipes from complete transactions or from individual input and output sources. The engine comparison includes synthetic splits, same-block spends, restarts, fee allocation and historical output replacement. These checks do not establish full-chain parity or migrate legacy traces. The next review should identify remaining outcome-specific operations across the app, including constraints on combining steps, and define parity checks before replacing each one.

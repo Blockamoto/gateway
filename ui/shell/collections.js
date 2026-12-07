@@ -15,12 +15,8 @@
         // Readers handle the same saved rows for explicit and legacy paths.
         // Retain the original recipe for editing and revision checks.
         const [source,...steps]=global.GatewayAlchemy.ledgerPath?.(path)??path,f=field(source);
-        let level=f?.level||'block';
-        for(const step of steps){
-          const reduce=/^(?:sum|min|max|count) by (\w+)$/.exec(step);
-          if(reduce)level=reduce[1];
-        }
-        if(suffix){level=suffix==='running'?'running':'interval';steps.push(suffix)}
+        const {level,tableLevels}=global.GatewayAlchemy.resultPosition(path,suffix);
+        if(suffix)steps.push(suffix);
         const label=name===source&&f?f.label:human(name);
         const reader=steps.find(step=>step.startsWith('structure '));
         const result={id:name,name,label,source,level,steps,isBottle:true};
@@ -48,15 +44,7 @@
           result.recordKeys=Object.keys(global.GatewayAlchemyPresets.allocationKinds);
         }
         const ledger=steps.find(step=>step.startsWith('ledger '));
-        // A transaction ledger emits positions for its individual events. Only
-        // use the outer coordinates supplied by Gateway, never an outpoint in
-        // the payload (a spending input describes a different, earlier output).
-        if(ledger&&!suffix&&!steps.some(s=>/^(sum|min|max|count|commit) by /.test(s))){
-          const mode=ledger.split(' ')[1];
-          if(mode==='spends')result.tableLevels=['input'];
-          else if(['outputs','historical_sat_ranges','satline'].includes(mode))result.tableLevels=['output'];
-          else if(['utxo','addresses','address_history','sat_ranges'].includes(mode))result.tableLevels=['input','output'];
-        }
+        if(tableLevels)result.tableLevels=tableLevels;
         if(steps.at(-1)?.startsWith('commit by ')){result.recordKeys=Object.keys(global.GatewayAlchemy.commitmentFields);result.level='block'}
         if(ledger&&steps.every(s=>s===ledger||/^(filter |first by |since |between )/.test(s)))result.recordKeys=Object.keys(global.GatewayAlchemy.recordFields(path));
         if(reader&&steps.every(step=>step===reader||step.startsWith('filter ')||step.startsWith('first by ')||step.startsWith('since ')||step.startsWith('between '))){

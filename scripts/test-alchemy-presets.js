@@ -42,7 +42,10 @@ async function main(){
       await click('extract','group:Transaction','add-picks');
       for(const category of ['check','measure','hash','calculate','encode','track'])
         assert(await act(category).isVisible(),category);
-      await click('check');
+      await click('track');
+      assert.equal(await act('op:outputs').count(),0,'No duplicate output extraction on Transactions');
+      assert.equal(await act('op:ledger').count(),0,'No preset-only tracker selector');
+      await click('continue','check');
       assert(await act('field:has_witness').isVisible());
       assert(await act('field:coinbase').isVisible());
       assert.equal(await act('field:txid').count(),0);
@@ -124,9 +127,9 @@ async function main(){
         assert.equal(await code(),p.recipe,p.title);
         assert(await act('save').isEnabled());
       }
-      await click('new','extract','group:Transaction','add-picks','track','op:outputs','track','op:remove_spent','op:field','project:value_sats','bottle');
+      await click('new','extract','group:Transaction','add-picks','extract','group:Output','add-picks','track','op:remove_spent','op:field','project:value_sats','bottle');
       await page.locator('#al-name').fill('amount');await click('collect');
-      assert.match(await code(),/state from 0\ningredient decoded_tx\noutputs\nremove_spent\nfield value_sats\ncollect amount/);
+      assert.match(await code(),/state from 0\ningredient decoded_output\nremove_spent\nfield value_sats\ncollect amount/);
       await page.setViewportSize({width:390,height:840});
       await click('library');
       assert(await page.locator('.al-controls').evaluate(e=>e.scrollWidth<=e.clientWidth+2));

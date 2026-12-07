@@ -4,6 +4,10 @@ Experimental branch · 7 December 2026 · Includes the editable output tracking 
 
 See the [field and preset inventory](ALCHEMY-FIELD-INVENTORY.md) for individual entries. All 92 hidden descriptors belong to 46 source fields, one original byte sequence and one block-relative offset per field. The descriptor count does not measure missing bench operations. Opcode branches have their own byte controls. Individual UI reachability still needs a complete walkthrough.
 
+## Follow-up after the audit
+
+The direct output update removed the extra Read outputs step from new recipes. Raw outputs can be collected immediately. Check creation status retains the enriched historical record. Collect and Table now share the client-side result position description, including saved output sources. The audit below describes the earlier checkpoint. Shared server-side capabilities and separate address and event selection remain open.
+
 ## Decision
 
 Keep Bitcoin decoding, chain verification, transaction order, safe arithmetic, storage and recovery in Gateway. Make the choice of events, relationships, keys, rules and outputs visible in the recipe. Keep specialist names in the library. Give Table and Timeline a description of what the recipe produces so they can show the right controls without recognising the recipe's name.

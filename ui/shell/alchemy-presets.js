@@ -53,7 +53,10 @@
     fields('Transactions','Output scripts','Keep the exact locking script for each output.','script_pubkey');
     for(const [mode,[title,description]] of Object.entries(ledgers)){
       const group=mode.includes('sat')?'Sats':mode.includes('address')?'Addresses':'Transactions';
-      add(group,title,description+'. From Genesis.',['state from 0','ingredient decoded_tx',...trackingPaths[mode].map(step=>step==='assign_ranges'?step+' first first last':step),'collect '+mode]);
+      const input=mode==='spends';
+      const steps=input?['inputs']:mode==='outputs'?['creation_status']:trackingPaths[mode].slice(1);
+      add(group,title,description+'. From Genesis.',['state from 0',input?'ingredient decoded_input':'ingredient decoded_output',
+        ...steps.map(step=>step==='assign_ranges'?step+' first first last':step),'collect '+mode]);
     }
     const protocols=global.GatewayAlchemyProtocols?.presets||[];
     for(const item of protocols){

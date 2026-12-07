@@ -167,7 +167,8 @@ def plan(lines):
     keyed = False
     sat_policy = None
     seed, saved_seeds, colours = None, {}, {}
-    output_steps = {"outputs", "inputs", "derive_address", "assign_ranges", "remove_spent", "movements"}
+    output_steps = {"outputs", "inputs", "creation_status", "derive_address", "assign_ranges",
+                    "remove_spent", "movements"}
     tracking, saved_tracking = None, {}
     for n, (op, *args) in enumerate(lines[1:], 2):
         try:
@@ -198,6 +199,10 @@ def plan(lines):
                         level, kind = spec["level"], SAVED_TYPES[spec["kind"]]
                     else:
                         level, kind = alchemy_fields.field_info(args[0])
+                        # Preserve an untouched source through collect/branch. No
+                        # ledger runs until a tracking operation actually uses it.
+                        if args[0] in ("decoded_input", "decoded_output"):
+                            tracking = args[0]
                     stream = Stream(level, kind, args[0])
                 else:
                     seed = saved_seeds.get(args[0])
@@ -261,15 +266,22 @@ def plan(lines):
                 elif op in output_steps:
                     if op != "assign_ranges" and args:
                         raise ValueError(f"{op} takes no arguments")
-                    if op in ("outputs", "inputs"):
-                        if origin != 0 or lines[n-2] != ["ingredient", "decoded_tx"]:
-                            raise ValueError("Tracking requires state from 0 and unfiltered decoded transactions")
+                    if origin != 0:
+                        raise ValueError("Tracking requires state from 0")
+                    if op in ("outputs", "inputs", "creation_status"):
+                        legacy = op != "creation_status" and lines[n-2] == ["ingredient", "decoded_tx"]
+                        if not (legacy or (op == "inputs" and tracking == "decoded_input") or
+                                (op == "creation_status" and tracking == "decoded_output")):
+                            raise ValueError("Choose complete inputs for spend resolution or outputs for creation status")
                         request = alchemy_ledger.OutputPlan(inputs=op == "inputs")
                         policy = None
                     else:
-                        if tracking is None:
+                        if tracking == "decoded_output":
+                            request, policy = alchemy_ledger.OutputPlan(), None
+                        elif isinstance(tracking, tuple):
+                            request, policy = tracking
+                        else:
                             raise ValueError("This step needs an unfiltered output stream")
-                        request, policy = tracking
                         request = request.extend(op)
                         if op == "assign_ranges":
                             policy = alchemy_allocation.validate(args)
@@ -280,7 +292,7 @@ def plan(lines):
                         # an intermediate result if the recipe collected it.
                         if steps[-1][0] == "ledger":
                             steps.pop()
-                    tracking = request, policy
+                    tracking = None if op == "creation_status" else (request, policy)
                     keyed = True
                     op, args = "ledger", [request, *(policy or ())]
                     stream = Stream("tx", "record", stream.field, structure=operations.Record(request.kinds(policy)))

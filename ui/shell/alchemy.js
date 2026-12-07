@@ -769,6 +769,9 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     updateStages();
     trackingHistory();
     const done=!textDraft&&!paused.size&&panel!=='reader'&&panel!=='parser'&&bottles.length>0&&!!id('title').value.trim();
+    // New recipes have one creation action. Editing a saved recipe must
+    // respect a track that the user has deliberately removed.
+    action('save').hidden=!saved?.id&&!!addTrack;
     action('save').disabled=busy||!done||!!exact();
     action('add').disabled=busy||!done;
     const add=action('add'),unchanged=exact();
@@ -3468,13 +3471,13 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
         saved=await save({id:saved?.id,revision:saved?.revision,title:id('title').value.trim(),recipe:current()});
         dirty=false;track=null;lastActivity='';
       }
-      if(cmd==='add'){
+      if(cmd==='add'&&saved.runnable!==false){
         let r;
         try{r=await addTrack(saved)}catch(e){throw new Error('Recipe saved. '+e.message)}
         message(r?.existing?'Already on the timeline.':'Added to the timeline. Arm the track and press Play to run it.');
-      }else message('Recipe saved. Open it here or add it to the timeline.');
+      }else message(saved.runnable===false?'Recipe saved. This recipe cannot run on Timeline.':'Recipe saved.');
       const temporary=unfinishedPaths().length;
-      if(temporary)message((cmd==='add'?'Timeline updated. ':'')+'Only collected branches were saved. '+temporary+
+      if(temporary&&saved.runnable!==false)message((cmd==='add'?'Timeline updated. ':'')+'Only collected branches were saved. '+temporary+
         (temporary===1?' temporary branch stays':' temporary branches stay')+' on this bench.');
       render();showSaved();return
     }
@@ -3757,6 +3760,10 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     swallowClick=false;
   },true);
   el.addEventListener('keydown',e=>{
+    if(e.target===id('title')&&e.key==='Enter'&&!e.defaultPrevented&&!e.isComposing&&!e.repeat&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.shiftKey){
+      e.preventDefault();e.stopPropagation();
+      action(saved?.id||!addTrack?'save':'add').click();return;
+    }
     if(e.key==='Escape'&&!e.defaultPrevented&&!drawerOpen&&panel!=='rest'){
       e.preventDefault();e.stopPropagation();dismissBubble(true);
     }

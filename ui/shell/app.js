@@ -104,7 +104,7 @@
    workspaceFrame.contentWindow.postMessage({type:'gateway:workspace-address',address,...options},location.origin);
    return;
   }
-  const frame=document.createElement('iframe');frame.id='indexes-module';frame.className='module-frame indexes-frame';frame.title='Gateway timeline workspace';frame.allow='fullscreen';frame.setAttribute('allowfullscreen','');const params=new URLSearchParams({embedded:'1',focus:address,navigationId:String(options.navigationId||sequence)});if(options.focus)params.set('focusPanel','1');if(options.serviceSection)params.set('serviceSection',options.serviceSection);if(options.table&&options.height!==null)params.set('height',options.height);frame.src='/indexes?'+params+(options.table?'#table':'');workspaceFrame=frame;root.replaceChildren(frame);
+  const frame=document.createElement('iframe');frame.id='indexes-module';frame.className='module-frame indexes-frame';frame.title='Gateway timeline workspace';frame.allow='fullscreen';frame.setAttribute('allowfullscreen','');const params=new URLSearchParams({embedded:'1',focus:address,navigationId:String(options.navigationId||sequence)});if(revealBase){params.set('showBase','1');revealBase=false;}if(options.focus)params.set('focusPanel','1');if(options.serviceSection)params.set('serviceSection',options.serviceSection);if(options.table&&options.height!==null)params.set('height',options.height);frame.src='/indexes?'+params+(options.table?'#table':'');workspaceFrame=frame;root.replaceChildren(frame);
  }
  async function inspectTrack(id){
   await navigate('indexes.gateway');const frame=$('indexes-module');const send=()=>frame.contentWindow.postMessage({type:'gateway:workspace-select-index',index:id,},location.origin);frame.addEventListener('load',send,{once:true});send();
@@ -288,9 +288,10 @@ let managedPeers=settings.network_disabled_by_core===true;
  if(panelEmbedded)document.addEventListener('keydown',event=>{if(event.defaultPrevented||event.isComposing||event.repeat||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey||event.target?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"])')||document.querySelector('dialog[open],[aria-modal="true"]'))return;if(event.code==='Backquote'||event.key==='Escape'){event.preventDefault();serviceMessage({type:'gateway:workspace-service-shortcut',code:event.code,key:event.key});}});
  if(boot.activation&&!panelEmbedded)api('/api/v1/activation',{id:boot.activation,stage:'ready',error:''}).catch(()=>{});
  // During first run, keep the workspace unmounted until the user enters.
- let started=false,waitForSetup;
- function enter(){
+ let started=false,waitForSetup,revealBase=false;
+ function enter(event){
   if(started)return;
+  revealBase=event?.detail?.revealBase===true;
   started=true;clearTimeout(waitForSetup);
   actionError(navigate(boot.address,false));
   showArrival();

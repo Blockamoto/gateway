@@ -10,9 +10,9 @@ Extract the complete Windows archive into a new folder and run `Start-Preview.cm
 4. Choose **Save fields for this block**. Under **Saved fields at block 908657** you should see one row worth **100,000,000 sats**, the locking script, the transaction ID and the original output number. The same recipe can be opened in the editor.
 5. Stop the preview with `Stop-Preview.cmd`, then launch it again. Open the same height to see the saved fields even when the full block is unavailable. **Recipe coverage** shows which recipes checked the block, including those with zero matches.
 
-A fresh profile starts with Block Hashes. Positions in the shipped list give block heights through the snapshot tip. Headers and Raw Blocks are optional tracks. Enabling header sync lets Gateway independently check header linkage and difficulty. With Raw Blocks off, a block fetched in the Table is held temporarily. Published recipe results use files covering 32 block heights.
+In a fresh profile, finish setup with **Enter Gateway**. Timeline expands to show one **Base recipe** track for your chosen headers or full blocks. Press Play separately to begin indexing. Enabling header sync lets Gateway independently check header linkage and difficulty. With Raw Blocks off, a block fetched in the Table is held temporarily. Published recipe results use files covering 32 block heights.
 
-Each field selection starts at the exact position you opened. Choose the broader scope in **Apply to** to save matching fields across rows of the same kind. **Save recipe** keeps the definition for later. Add a saved recipe to the timeline to run it over a range or follow new blocks.
+Each field selection starts at the exact position you opened. Choose the broader scope in **Apply to** to save matching fields across rows of the same kind. New runnable recipes saved from Table or Alchemy appear on Timeline. In Alchemy, press Enter in the recipe name to save. Editing a saved recipe preserves its existing placement. Use **Add to timeline** to restore a removed track.
 
 ## Preview profiles
 

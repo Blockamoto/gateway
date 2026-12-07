@@ -521,7 +521,12 @@
  function close(completed=false){
   clearInterval(readinessTimer);readinessTimer=null;
   resetPointer();$('gateway-setup').close();previousFocus?.focus({preventScroll:true});
-  event('gateway:enter',{completed});
+  const revealBase=completed&&!!snapshot?.progress?.base_recipe_id;
+  if(revealBase){
+   const host=embeddedPanel?window.parent:$('indexes-module')?.contentWindow;
+   host?.postMessage({type:'gateway:base-recipe-ready'},location.origin);
+  }
+  event('gateway:enter',{completed,revealBase});
  }
  // Browsing the instruments is local. Only explicit navigation or Enter
  // applies outstanding choices, even if the pointer skipped several items.

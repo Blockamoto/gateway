@@ -17,9 +17,9 @@ window.GatewayIndexBrowser=(()=>{
     }
     container.append(guide);
   }
-  function mount({document:doc,root,sparsePolicy,getHeight,refreshRegistry}){
+  function mount({document:doc,root,sparsePolicy,getHeight,refreshRegistry,addTrack}){
     let active=false;
-    const inspector=window.GatewayTableFields.mount({document:doc,root,getHeight,sparsePolicy,onSaved:(id,height,show,revision)=>{
+    const inspector=window.GatewayTableFields.mount({document:doc,root,getHeight,sparsePolicy,addTrack,onSaved:(id,height,show,revision)=>{
       if(!show)return refreshRegistry?.();
       // The results inspector owns the catalogue refresh when it opens.
       if(active)doc.dispatchEvent(new CustomEvent('gateway:inspect-recipe-output',{detail:{id,height,revision}}));

@@ -286,14 +286,15 @@ async function run(){
     await page.evaluate(()=>document.dispatchEvent(new CustomEvent('gateway:table-recipe',{detail:{title:'Header facts',height:0,recipe:'blocks\ningredient nonce\ncollect nonce'}})));
     assert.equal(await title.inputValue(),'Header facts');
     const save=page.locator('[data-al-action="save"]'),addTrack=page.locator('[data-al-action="add"]');
-    await save.click();
-    await feedback.filter({hasText:'Recipe saved'}).waitFor();
-    assert.equal(hierarchy.revision,priorRevision,'Ordinary save leaves the timeline alone');
+    assert.equal(await save.isVisible(),false);
     failPlacement=true;
-    await addTrack.click();
+    await title.press('Enter');
     await feedback.filter({hasText:/Layout changed|placement failed/i}).waitFor();
+    assert.equal(hierarchy.revision,priorRevision);
+    const retryID=savedTrack.id;
     failPlacement=false;
     await addTrack.click();
+    assert.equal(savedTrack.id,retryID);
     await feedback.filter({hasText:'Added to the timeline'}).waitFor();
     assert.equal(hierarchy.nodes.at(-1).index,savedTrack.id);
     assert.equal(hierarchy.nodes.at(-1).name,'Header facts');
@@ -309,7 +310,7 @@ async function run(){
     page.once('dialog',dialog=>dialog.dismiss());
     await page.evaluate(()=>document.dispatchEvent(new CustomEvent('gateway:recipe-editor')));
     assert.equal(await title.inputValue(),'Revised header facts');
-    await save.click();
+    await title.press('Enter');
     await feedback.filter({hasText:'Recipe saved'}).waitFor();
     assert.equal(savedTrack.id,originalID);
     assert.equal(savedTrack.title,'Revised header facts');

@@ -921,7 +921,7 @@ window.GatewayIndexTimeline = (() => {
     }
     const Resize=doc.defaultView?.ResizeObserver;if(Resize){const observer=new Resize(()=>{if(!drawing){drawing=true;doc.defaultView.requestAnimationFrame(()=>{drawing=false;draw();});}});observer.observe(ruler);observer.observe(trackViewport);}
     const Mutation=doc.defaultView?.MutationObserver;if(Mutation)new Mutation(()=>draw()).observe(doc.documentElement,{attributes:true,attributeFilter:['data-theme']});
-    setCollapsed(true,false);
+    setCollapsed(new URLSearchParams(doc.defaultView.location.search).get('showBase')!=='1',false);
     const result={getCombinedCoverage,getSelectedTracks:()=>[...selectedTracks],requestSelectedDeletion,cancelPendingNavigation,acceptResource,syncResource,zoomIntoFocus,returnParent,setCollapsed,redraw,
       skipNotch,getSkipState,createHandleRange,getHierarchy:()=>hierarchy.map(p=>({kind:p.kind,height:p.height,txIndex:p.txIndex,outputIndex:p.outputIndex,count:p.count,view:{...p.view},focused:p.focused})),render,health:(ok,{render:paint=true}={})=>{healthy=ok;if(paint)render();},
       select:id=>{if(id&&!definitionFor(id))return;const changed=selected!==id;selected=id;skipContext=id;if(!selectingLabels){selectedTracks.clear();if(id)selectedTracks.add(id);trackSelectionAnchor=id||null;}selection=id?{id,kind:'track'}:null;if(changed)advanced.open=false;render();},
@@ -938,7 +938,9 @@ window.GatewayIndexTimeline = (() => {
       const entry=recipes.get(id);
       if(!entry||entry.revision!==revision)throw Error('Reload the saved recipe to check its current revision.');
       if(!entry.runnable)throw Error('This recipe is unavailable for block indexing.');
-      return presentation.addRecipe(entry);
+      const result=await presentation.addRecipe(entry);
+      setCollapsed(false,false);
+      return result;
     };
     result.getRecipe=id=>recipes.get(id);result.registryReady=()=>registryReady;result.getRegistryError=()=>registryError;
     if(window.GatewayIndexPresentation){
@@ -947,6 +949,13 @@ window.GatewayIndexTimeline = (() => {
         onBrowse:id=>doc.dispatchEvent(new doc.defaultView.CustomEvent('gateway:inspect-recipe-output',{detail:{id}})),
         afterLayout:()=>render()});
     }
+    doc.defaultView.addEventListener('message',event=>{
+      const win=doc.defaultView;
+      if(event.origin!==win.location.origin||event.data?.type!=='gateway:base-recipe-ready')return;
+      if(!event.source||(event.source!==win.parent&&event.source!==doc.querySelector('#workspace-settings-panel iframe')?.contentWindow))return;
+      setCollapsed(false,false);
+      win.dispatchEvent(new win.CustomEvent('gateway:source-saved'));
+    });
     doc.defaultView.addEventListener('gateway:source-saved',async()=>{await refreshRecipes();await presentation?.reload();combinedCache=null;render();});
     refreshRecipes();
     if(window.GatewayIndexTransport){

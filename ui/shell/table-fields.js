@@ -58,7 +58,7 @@ window.GatewayTableFields=(()=>{
     }
     return lines.join('\n');
   }
-  function mount({document:doc,root,onSaved,sparsePolicy,getHeight}){
+  function mount({document:doc,root,onSaved,sparsePolicy,getHeight,addTrack}){
     const make=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
     const button=(label,action)=>{const n=make('button',label);n.type='button';n.onclick=action;return n;};
     const label=(name,control)=>{const n=make('label',name);n.append(control);return n;};
@@ -426,7 +426,7 @@ window.GatewayTableFields=(()=>{
         });
         toAlchemy.hidden=!alchemyDraft(draft);
         actions.append(saveRecipe,saveResult,toAlchemy);
-        const help=make('p','Save recipe keeps the instructions. Save fields for this block also runs the recipe here and stores its results.','index-browser-status');
+        const help=make('p','New runnable recipes appear on Timeline. Save fields for this block also stores the results here.','index-browser-status');
         panel.append(help,actions,status);draft.host.append(panel);
         const viewSaved=draft.receipt&&button('View saved fields',()=>onSaved(draft.entry.id,draft.height,true,draft.receipt.revision));
         if(viewSaved)actions.append(viewSaved);
@@ -445,14 +445,25 @@ window.GatewayTableFields=(()=>{
           const signal=AbortSignal.any([life.signal,sessionSignal]);
           draft.saving=true;saveRecipe.disabled=saveResult.disabled=name.disabled=scope.disabled=true;
           for(const tick of draft.ticks)tick.disabled=true;
-          let registered=false;
+          let registered=false,placement='';
           try{
             status.textContent='Saving recipe…';
             const {entry}=await request('/api/v1/index/recipe-tracks',{id:draft.id,title,recipe,...(draft.entry?{previous_revision:draft.entry.revision}:{})},signal);
             if(signal.aborted)return;
             if(entry?.id!==draft.id||!hash(entry.revision)||entry.recipe!==recipe)throw Error('Gateway returned a different recipe revision.');
             if(draft.entry?.revision!==entry.revision)draft.receipt=null;
+            if(!draft.entry)draft.placeOnSave=true;
             draft.entry=entry;registered=true;draft.status='Saved '+entry.title+'.';
+            if(draft.placeOnSave&&entry.runnable&&addTrack){
+              try{
+                await addTrack(entry.id,entry.revision);
+                draft.placeOnSave=false;
+                placement=' Added to Timeline.';
+              }catch(error){
+                placement=' Timeline placement failed. Save again to retry. '+error.message;
+              }
+              if(signal.aborted)return;
+            }
             if(publish){
               status.textContent='Checking and saving block '+draft.height+'…';
               const result=await request('/api/v1/table/result',{index:entry.id,revision:entry.revision,height:draft.height,block_hash:draft.hash},signal);
@@ -461,7 +472,7 @@ window.GatewayTableFields=(()=>{
               draft.receipt=result;draft.status='Saved '+entry.title+' · checked block '+draft.height+'.';
             }
           }catch(error){if(!signal.aborted)draft.status=(registered&&publish?'Recipe saved. Fields could not be saved. ':'')+error.message;}
-          finally{draft.saving=false;if(!signal.aborted){for(const tick of draft.ticks)tick.disabled=false;renderDraft(draft);if(registered){onSaved(draft.id,draft.height,false);readSaved(draft.height,draft.hash,signal);}}}
+          finally{draft.saving=false;if(!signal.aborted){draft.status+=placement;for(const tick of draft.ticks)tick.disabled=false;renderDraft(draft);if(registered){onSaved(draft.id,draft.height,false);readSaved(draft.height,draft.hash,signal);}}}
         }
       }
       function checkbox(draft,name){

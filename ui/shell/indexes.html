@@ -306,7 +306,7 @@ const alchemy=window.GatewayAlchemyBridge.mount({explorer,timeline,api,navigate:
 resources=window.GatewayWorkspaceResources.mount({document,explorer,timeline,status:()=>status,inspect:selectIndex,onNavigate:navigateWorkspace,onResolved:address=>publishAddress(address,true),refresh,notify:message});
 const browserPanel=document.createElement('section');
 browserPanel.id='indexed-fields-panel';
-const indexBrowser=window.GatewayIndexBrowser.mount({document,root:browserPanel,sparsePolicy:async()=>{await timeline.waitForChoices?.();return timeline.sparseState?.().enabled;},getHeight:timeline.getPlayhead,refreshRegistry:timeline.refreshRecipes});
+const indexBrowser=window.GatewayIndexBrowser.mount({document,root:browserPanel,sparsePolicy:async()=>{await timeline.waitForChoices?.();return timeline.sparseState?.().enabled;},getHeight:timeline.getPlayhead,addTrack:timeline.addSavedRecipe,refreshRegistry:timeline.refreshRecipes});
 const tablePanel=document.createElement('section');
 tablePanel.id='workspace-table-panel';
 browserPanel.className='table-source-view';

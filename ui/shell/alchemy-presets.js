@@ -34,7 +34,7 @@
     {...balance,recipient_script:'bytes',recipient:'text',outpoint:'text',max_supply:'text',mint_limit:'text',decimals:'uint'});
   register('track brc20_balances','BRC-20 balance changes','Experimental classic four-byte tickers. Show available, reserved and total amounts for changed accounts from Genesis.',
     {...balance,available:'text',reserved:'text',total:'text'});
-  function templates(ledgers){
+  function templates(ledgers,trackingPaths){
     const all=[];
     function add(group,title,description,steps){
       all.push({group,title,description,recipe:'blocks\n'+steps.join('\n')});
@@ -53,7 +53,7 @@
     fields('Transactions','Output scripts','Keep the exact locking script for each output.','script_pubkey');
     for(const [mode,[title,description]] of Object.entries(ledgers)){
       const group=mode.includes('sat')?'Sats':mode.includes('address')?'Addresses':'Transactions';
-      add(group,title,description+'. From Genesis.',['state from 0','ingredient decoded_tx','ledger '+mode,'collect '+mode]);
+      add(group,title,description+'. From Genesis.',['state from 0','ingredient decoded_tx',...trackingPaths[mode].map(step=>step==='assign_ranges'?step+' first first last':step),'collect '+mode]);
     }
     const protocols=global.GatewayAlchemyProtocols?.presets||[];
     for(const item of protocols){

@@ -76,7 +76,7 @@ func (e bTrackEntry) canRun() bool {
 	// interpreter may run its own recipes but never inherits older revisions.
 	previous := false
 	for _, version := range []string{priorTableInterpreter, sparseTableInterpreter, blockFieldsInterpreter,
-		alchemyInterpreter, extendedAlchemyInterpreter, bottleInterpreter, structureInterpreter, ledgerInterpreter, parseInterpreter, progressInterpreter, sourceSpanInterpreter, instructionInterpreter, instructionFieldInterpreter, sharedScriptInterpreter, opcodeSetInterpreter, operationInterpreter, rangeInterpreter, colourInterpreter, allocationInterpreter, positionInterpreter, counterInterpreter, portableCounterInterpreter, directFieldInterpreter, savedFieldInterpreter, memoryInterpreter, registrationInterpreter, linkedClaimsInterpreter} {
+		alchemyInterpreter, extendedAlchemyInterpreter, bottleInterpreter, structureInterpreter, ledgerInterpreter, parseInterpreter, progressInterpreter, sourceSpanInterpreter, instructionInterpreter, instructionFieldInterpreter, sharedScriptInterpreter, opcodeSetInterpreter, operationInterpreter, rangeInterpreter, colourInterpreter, allocationInterpreter, positionInterpreter, counterInterpreter, portableCounterInterpreter, directFieldInterpreter, savedFieldInterpreter, memoryInterpreter, registrationInterpreter, linkedClaimsInterpreter, outputStepsInterpreter} {
 		if version == current {
 			return previous
 		}
@@ -99,6 +99,9 @@ const registrationInterpreter = "97b5146988903a619c960e8c4c74dddb5036ee5a5baefa8
 
 // Typed child-claim validation is opt-in and leaves earlier operation semantics intact.
 const linkedClaimsInterpreter = "c3b90a5f393dcec2c1254af63cab50a4736a523386444107d1fb1758cd76905e"
+
+// Explicit output operations share the existing checkpoint and legacy row formats.
+const outputStepsInterpreter = "fd8ed9d780fa18c7a73c0e26d8ff33fec9508d6e0b3ba40d6b850c247f434e75"
 
 // Git stores the same Python sources with LF endings in a fresh checkout.
 const portableCounterInterpreter = "d4c110873a6bd57873fb22463c8ece58dbb9ebd85e20cb7815f5e8ea9af63008"

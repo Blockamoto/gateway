@@ -94,6 +94,11 @@ func TestBSatRangePageResume(t *testing.T) {
 }
 
 func TestBSatLivePauseRestartFork(t *testing.T) {
+	t.Run("legacy", func(t *testing.T) { testBSatLivePauseRestartFork(t, false) })
+	t.Run("explicit", func(t *testing.T) { testBSatLivePauseRestartFork(t, true) })
+}
+
+func testBSatLivePauseRestartFork(t *testing.T, explicit bool) {
 	ctx := context.Background()
 	a, blocks := transactionRunFixture(t)
 	closeWorker := a.registerBRecipeRoutes(http.NewServeMux())
@@ -102,7 +107,7 @@ func TestBSatLivePauseRestartFork(t *testing.T) {
 			closeWorker()
 		}
 	}()
-	const recipe = `blocks
+	recipe := `blocks
 state from 0
 ingredient decoded_tx
 ledger sat_ranges
@@ -113,6 +118,19 @@ collect history
 ingredient decoded_tx
 ledger satline
 collect hops`
+	if explicit {
+		recipe = `blocks
+state from 0
+ingredient decoded_tx
+outputs
+assign_ranges first first last
+collect history
+remove_spent
+collect live
+branch history
+movements
+collect hops`
+	}
 	e, err := a.saveBTrack(ctx, bTrackEntry{ID: "sat-recovery", Title: "Sat recovery", Recipe: recipe}, "")
 	if err != nil {
 		t.Fatal(err)

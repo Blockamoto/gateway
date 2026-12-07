@@ -29,44 +29,26 @@ func (e bTrackEntry) balanceChoice(name string) (bBalanceChoice, error) {
 	if name == "" || e.Kind != "alchemy" || e.State == nil || !e.State.Keyed {
 		return none, fmt.Errorf("select a saved, stateful collection")
 	}
-	var path []string
-	saved := map[string][]string{}
+	var p []string
 	writers := map[string]map[string]bool{}
-	for _, line := range strings.Split(e.Recipe, "\n") {
-		w := strings.Fields(line)
-		if len(w) == 0 {
-			continue
+	err := e.walkCollectionPaths(func(id string, path []string) {
+		if id == name {
+			p = path
 		}
-		switch w[0] {
-		case "blocks", "state", "source":
-			continue
-		case "ingredient":
-			path = []string{strings.Join(w, " ")}
-		case "branch":
-			if len(w) != 2 {
-				return none, fmt.Errorf("invalid branch")
-			}
-			path = saved[w[1]]
-		case "collect":
-			if len(w) == 2 {
-				saved[w[1]] = append([]string(nil), path...)
-			}
-		default:
-			path = append(path, strings.Join(w, " "))
-			if w[0] == "memory" && len(w) >= 5 && w[2] != "lookup" {
-				if writers[w[1]] == nil {
-					writers[w[1]] = map[string]bool{}
-				}
-				writers[w[1]][strings.Join(path, "\n")] = true
-			}
+	}, func(w, path []string) {
+		if writers[w[1]] == nil {
+			writers[w[1]] = map[string]bool{}
 		}
+		writers[w[1]][strings.Join(path, "\n")] = true
+	})
+	if err != nil {
+		return none, err
 	}
-	p := saved[name]
-	if len(p) == 2 && p[0] == "ingredient decoded_tx" && e.State.Origin == 0 {
-		switch p[1] {
-		case "track brc20_balances":
+	if e.State.Origin == 0 {
+		if len(p) == 2 && p[0] == "ingredient decoded_tx" && p[1] == "track brc20_balances" {
 			return bBalanceChoice{name, "brc20", []string{"ticker", "script_pubkey"}}, nil
-		case "ledger addresses":
+		}
+		if bLiveOutputMode(p) == "addresses" {
 			return bBalanceChoice{name, "addresses", []string{"address"}}, nil
 		}
 	}

@@ -167,6 +167,8 @@ def plan(lines):
     keyed = False
     sat_policy = None
     seed, saved_seeds, colours = None, {}, {}
+    output_steps = {"outputs", "inputs", "derive_address", "assign_ranges", "remove_spent", "movements"}
+    tracking, saved_tracking = None, {}
     for n, (op, *args) in enumerate(lines[1:], 2):
         try:
             if op == "source":
@@ -182,6 +184,8 @@ def plan(lines):
                 path, parent = paths.setdefault(edge, len(paths)), None
             if op not in ("mark", "propagate", "collect", "branch"):
                 seed = None
+            if op not in output_steps and op not in ("branch", "collect"):
+                tracking = None
             if op in ("ingredient", "branch"):
                 if stream and not collected:
                     raise ValueError("Collect this stream before starting another")
@@ -197,6 +201,7 @@ def plan(lines):
                     stream = Stream(level, kind, args[0])
                 else:
                     seed = saved_seeds.get(args[0])
+                    tracking = saved_tracking.get(args[0])
                     stream = saved.get(args[0])
                     if not stream:
                         raise ValueError("Branch from an earlier per-block bottle")
@@ -211,6 +216,8 @@ def plan(lines):
                 if not mode:
                     saved[name] = stream
                     saved_paths[name] = (path, parent)
+                    if tracking is not None:
+                        saved_tracking[name] = tracking
                     if seed is not None:
                         saved_seeds[name] = seed
                 else:
@@ -251,6 +258,32 @@ def plan(lines):
                         raise ValueError("Distribute requires a non-negative count")
                     args = operations.allocation_config(args)
                     stream = Stream(stream.level, "record", stream.field, structure=operations.Record(operations.ALLOCATION_KINDS))
+                elif op in output_steps:
+                    if op != "assign_ranges" and args:
+                        raise ValueError(f"{op} takes no arguments")
+                    if op in ("outputs", "inputs"):
+                        if origin != 0 or lines[n-2] != ["ingredient", "decoded_tx"]:
+                            raise ValueError("Tracking requires state from 0 and unfiltered decoded transactions")
+                        request = alchemy_ledger.OutputPlan(inputs=op == "inputs")
+                        policy = None
+                    else:
+                        if tracking is None:
+                            raise ValueError("This step needs an unfiltered output stream")
+                        request, policy = tracking
+                        request = request.extend(op)
+                        if op == "assign_ranges":
+                            policy = alchemy_allocation.validate(args)
+                            if sat_policy is not None and policy != sat_policy:
+                                raise ValueError("Use one sat allocation rule per recipe. Compare different rules in separate recipes")
+                            sat_policy = policy
+                        # Fuse consecutive steps into one subscription. Preserve
+                        # an intermediate result if the recipe collected it.
+                        if steps[-1][0] == "ledger":
+                            steps.pop()
+                    tracking = request, policy
+                    keyed = True
+                    op, args = "ledger", [request, *(policy or ())]
+                    stream = Stream("tx", "record", stream.field, structure=operations.Record(request.kinds(policy)))
                 elif op == "ledger":
                     if (origin != 0 or len(args) not in (1, 4) or args[0] not in alchemy_ledger.MODES or
                             lines[n-2] != ["ingredient", "decoded_tx"]):

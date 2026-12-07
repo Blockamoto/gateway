@@ -124,9 +124,9 @@ async function main(){
         assert.equal(await code(),p.recipe,p.title);
         assert(await act('save').isEnabled());
       }
-      await click('new','extract','group:Transaction','add-picks','track','op:ledger','ledger:utxo','op:field','project:value_sats','bottle');
+      await click('new','extract','group:Transaction','add-picks','track','op:outputs','track','op:remove_spent','op:field','project:value_sats','bottle');
       await page.locator('#al-name').fill('amount');await click('collect');
-      assert.match(await code(),/state from 0[\s\S]+ledger utxo\nfield value_sats\ncollect amount/);
+      assert.match(await code(),/state from 0\ningredient decoded_tx\noutputs\nremove_spent\nfield value_sats\ncollect amount/);
       await page.setViewportSize({width:390,height:840});
       await click('library');
       assert(await page.locator('.al-controls').evaluate(e=>e.scrollWidth<=e.clientWidth+2));

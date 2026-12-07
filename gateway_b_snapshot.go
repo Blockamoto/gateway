@@ -16,48 +16,117 @@ type bSnapshotChoice struct {
 	Field string `json:"field,omitempty"`
 }
 
-// Only a direct ledger (or a field of that ledger) represents a live set.
-// In particular, filtered change reports must not reveal the unfiltered map.
-func (e bTrackEntry) snapshotChoices() []bSnapshotChoice {
-	if e.State == nil || !e.State.Keyed || !e.State.Ledger {
-		return nil
-	}
-	var current bSnapshotChoice
-	saved := map[string]bSnapshotChoice{}
-	var out []bSnapshotChoice
+// Inspect the paths that led to each collected result, including branches of
+// previous collections. Never infer a live set from a name or a shared root.
+func (e bTrackEntry) walkCollectionPaths(visit func(string, []string), writer func([]string, []string)) error {
+	var path []string
+	saved := map[string][]string{}
 	for _, line := range strings.Split(e.Recipe, "\n") {
 		w := strings.Fields(line)
 		if len(w) == 0 {
 			continue
 		}
-		if len(w) != 2 && !(len(w) == 5 && w[0] == "ledger" && w[1] == "sat_ranges") {
-			current = bSnapshotChoice{}
-			continue
-		}
 		switch w[0] {
-		case "ledger":
-			current = bSnapshotChoice{}
-			if w[1] == "utxo" || w[1] == "addresses" || w[1] == "sat_ranges" {
-				current.Mode = w[1]
-			}
+		case "blocks", "state", "source":
+			continue
+		case "ingredient":
+			path = []string{strings.Join(w, " ")}
 		case "branch":
-			current = saved[w[1]]
-		case "field":
-			switch w[1] {
-			case "outpoint", "txid", "vout", "height", "value_sats", "tx_index", "coinbase", "script_pubkey", "address", "state", "ranges":
-				current.Field = w[1]
-			default:
-				current = bSnapshotChoice{}
+			if len(w) != 2 || saved[w[1]] == nil {
+				return fmt.Errorf("invalid branch")
 			}
+			path = saved[w[1]]
 		case "collect":
-			if current.Mode != "" {
-				current.Name = w[1]
-				saved[current.Name] = current
-				out = append(out, current)
+			if len(w) == 2 {
+				// Cap the slice so a later branch cannot overwrite this path.
+				saved[w[1]] = path[:len(path):len(path)]
+				visit(w[1], saved[w[1]])
 			}
 		default:
-			current = bSnapshotChoice{}
+			path = append(path, strings.Join(w, " "))
+			if writer != nil && w[0] == "memory" && len(w) >= 5 && w[2] != "lookup" {
+				writer(w, path)
+			}
 		}
+	}
+	return nil
+}
+
+// Both spellings must establish the same complete output set. History-only
+// branches, movements, filters and reductions never grant access to that set.
+func bLiveOutputMode(path []string) string {
+	if len(path) < 2 || path[0] != "ingredient decoded_tx" {
+		return ""
+	}
+	var allocation []string
+	switch {
+	case len(path) == 2:
+		switch path[1] {
+		case "ledger utxo":
+			return "utxo"
+		case "ledger addresses":
+			return "addresses"
+		case "ledger sat_ranges":
+			return "sat_ranges"
+		}
+		if !strings.HasPrefix(path[1], "ledger sat_ranges ") {
+			return ""
+		}
+		allocation = strings.Fields(strings.TrimPrefix(path[1], "ledger sat_ranges "))
+	case len(path) == 3 && path[1] == "outputs" && path[2] == "remove_spent":
+		return "utxo"
+	case len(path) == 4 && path[1] == "outputs" && path[3] == "remove_spent":
+		if path[2] == "derive_address" {
+			return "addresses"
+		}
+		if !strings.HasPrefix(path[2], "assign_ranges ") {
+			return ""
+		}
+		allocation = strings.Fields(strings.TrimPrefix(path[2], "assign_ranges "))
+	}
+	if len(allocation) != 3 {
+		return ""
+	}
+	for _, direction := range allocation {
+		if direction != "first" && direction != "last" {
+			return ""
+		}
+	}
+	return "sat_ranges"
+}
+
+func (e bTrackEntry) snapshotChoices() []bSnapshotChoice {
+	if e.State == nil || !e.State.Keyed || !e.State.Ledger || e.State.Origin != 0 {
+		return nil
+	}
+	var out []bSnapshotChoice
+	err := e.walkCollectionPaths(func(name string, path []string) {
+		var field string
+		if len(path) > 0 && strings.HasPrefix(path[len(path)-1], "field ") {
+			field = strings.TrimPrefix(path[len(path)-1], "field ")
+			path = path[:len(path)-1]
+		}
+		mode := bLiveOutputMode(path)
+		if mode == "" {
+			return
+		}
+		switch field {
+		case "", "outpoint", "txid", "vout", "height", "value_sats", "tx_index", "coinbase", "script_pubkey", "state":
+		case "address":
+			if mode != "addresses" {
+				return
+			}
+		case "ranges":
+			if mode != "sat_ranges" {
+				return
+			}
+		default:
+			return
+		}
+		out = append(out, bSnapshotChoice{Name: name, Mode: mode, Field: field})
+	}, nil)
+	if err != nil {
+		return nil
 	}
 	return out
 }

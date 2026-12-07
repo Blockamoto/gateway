@@ -25,6 +25,7 @@ async function main(){
     const direction=async (take,fill,reserve)=>{
       for(const [key,d] of Object.entries({take,fill,reserve}))await page.locator('#al-'+key).selectOption(d);
     };
+    const assignment=()=>page.locator('.al-vessel').filter({has:page.getByText('Assign ranges',{exact:true})}).first().click();
     const checkAllocation=async expected=>{
       assert.equal(await act('reset-allocation').count(),0);
       assert.equal(await page.locator('#al-order-name').innerText(),expected);
@@ -44,17 +45,17 @@ async function main(){
       assert.match(await code(),/allocate 2,3 last first first/);
       await click('op:field','project:length');await collect('lengths');
       const saved=await code();await open(saved);assert.equal(await code(),saved);
-      await click('new','track','op:ledger','ledger:satline');await collect('history');
-      await click('edit-allocation');await checkAllocation('First in · first out · fees last');await direction('last','first','first');await click('apply-allocation');
-      assert.match(await code(),/ledger satline last first first/);
+      await click('new','extract','group:Transaction','add-picks','track','op:outputs','track','op:assign_ranges','track','op:movements');await collect('history');
+      await assignment();await click('edit-allocation');await checkAllocation('First in · first out · fees last');await direction('last','first','first');await click('apply-allocation');
+      assert.match(await code(),/assign_ranges last first first\nmovements\ncollect history/);
+      await page.locator('.al-vessel[data-al-action^="node:"]').last().click();
       await click('op:field');assert(await act('project:stride').isVisible());
-      await page.locator('.al-level[data-al-action="level:Block"]').click();
-      await click('track','op:ledger','ledger:sat_ranges');await collect('ranges');
-      assert.match(await code(),/ledger sat_ranges last first first/);
-      await click('edit-allocation');await checkAllocation('Last in · first out · fees first');
+      await assignment();await click('track','op:remove_spent');await collect('ranges');
+      assert.match(await code(),/assign_ranges last first first\nremove_spent\ncollect ranges/);
+      await assignment();await click('edit-allocation');await checkAllocation('Last in · first out · fees first');
       await direction('first','first','last');await click('apply-allocation');
       const normal=await code();
-      assert.match(normal,/ledger sat_ranges\n/);assert.match(normal,/ledger satline\n/);
+      assert.match(normal,/assign_ranges first first last\nremove_spent\n/);assert.match(normal,/assign_ranges first first last\nmovements\n/);
       await click('new','track','op:mark','apply-mark','track','propagate');await collect('history');
       await click('edit-allocation');await checkAllocation('First in · first out · fees last');
       await direction('first','last','first');await checkAllocation('First in · last out · fees first');await click('apply-allocation');

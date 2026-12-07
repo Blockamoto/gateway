@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 )
 
@@ -14,6 +15,77 @@ func TestBTrackSnapshotCustomAllocation(t *testing.T) {
 	got := e.snapshotChoices()
 	if len(got) != 1 || got[0].Mode != "sat_ranges" || got[0].Name != "custom" {
 		t.Fatal(got)
+	}
+}
+
+func TestBTrackExplicitSnapshotBranches(t *testing.T) {
+	e := bTrackEntry{Kind: "alchemy", State: &bTrackStateSpec{Keyed: true, Ledger: true}, Recipe: `blocks
+state from 0
+ingredient decoded_tx
+outputs
+collect created
+remove_spent
+collect live
+branch created
+derive_address
+collect history
+remove_spent
+collect owners
+field address
+collect recipient
+branch created
+assign_ranges last first last
+collect assigned
+movements
+collect hops
+branch assigned
+remove_spent
+collect ranges
+field ranges
+collect intervals
+branch owners
+filter event eq create
+collect filtered
+branch live
+field event
+collect events
+ingredient decoded_tx
+inputs
+collect spent`}
+	want := []bSnapshotChoice{
+		{"live", "utxo", ""}, {"owners", "addresses", ""}, {"recipient", "addresses", "address"},
+		{"ranges", "sat_ranges", ""}, {"intervals", "sat_ranges", "ranges"},
+	}
+	if got := e.snapshotChoices(); !slices.Equal(got, want) {
+		t.Fatalf("snapshots %v, want %v", got, want)
+	}
+	for _, name := range []string{"owners", "created", "live", "history", "recipient", "assigned", "ranges", "filtered", "events", "spent"} {
+		choice, err := e.balanceChoice(name)
+		if name == "owners" && (err != nil || choice.Mode != "addresses") || name != "owners" && err == nil {
+			t.Fatal(name, choice, err)
+		}
+	}
+	e.State.Origin = 1
+	if len(e.snapshotChoices()) != 0 {
+		t.Fatal("late start offered a snapshot")
+	}
+	if _, err := e.balanceChoice("owners"); err == nil {
+		t.Fatal("late start offered a balance")
+	}
+}
+
+func TestBTrackInvalidSnapshotPaths(t *testing.T) {
+	for _, path := range []string{
+		"outputs\nassign_ranges last last invalid\nremove_spent",
+		"ledger sat_ranges bad bad bad", "outputs\nremove_spent\nfield address",
+		"outputs\nremove_spent\nfield ranges", "outputs\nfilter value_sats ge 1\nremove_spent",
+		"outputs\nderive_address\nremove_spent\nfield txid\nfield address",
+		"outputs\nremove_spent\ncollect ok\nbranch missing",
+	} {
+		e := bTrackEntry{State: &bTrackStateSpec{Keyed: true, Ledger: true}, Recipe: "blocks\nstate from 0\ningredient decoded_tx\n" + path + "\ncollect result"}
+		if got := e.snapshotChoices(); len(got) > 0 {
+			t.Fatal(path, got)
+		}
 	}
 }
 

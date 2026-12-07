@@ -12,7 +12,9 @@
       let parsed;
       try{parsed=global.GatewayAlchemy.parse(text)}catch{return []}
       return parsed.bottles.map(({name,path,suffix})=>{
-        const [source,...steps]=path,f=field(source);
+        // Readers handle the same saved rows for explicit and legacy paths.
+        // Retain the original recipe for editing and revision checks.
+        const [source,...steps]=global.GatewayAlchemy.ledgerPath?.(path)??path,f=field(source);
         let level=f?.level||'block';
         for(const step of steps){
           const reduce=/^(?:sum|min|max|count) by (\w+)$/.exec(step);

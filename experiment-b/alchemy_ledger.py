@@ -8,9 +8,62 @@ import json
 from alchemy_address import destination
 from alchemy_allocation import DEFAULT, allocate, validate
 
-MODES = {"utxo", "outputs", "spends", "addresses", "address_history",
-         "sat_ranges", "historical_sat_ranges", "satline"}
-SAT_MODES = {"sat_ranges", "historical_sat_ranges", "satline"}
+class OutputPlan(NamedTuple):
+    """One subscriber to the shared outpoint map and optional interval allocator."""
+    inputs: bool = False
+    addressed: bool = False
+    ranges: bool = False
+    unspent: bool = False
+    movements: bool = False
+
+    def extend(self, op):
+        if self.inputs or self.unspent or self.movements:
+            raise ValueError("Choose complete outputs before refining a tracking stream")
+        if op == "remove_spent":
+            return self._replace(unspent=True)
+        if op == "movements" and self.ranges:
+            return self._replace(movements=True)
+        if op == "derive_address" and not (self.addressed or self.ranges):
+            return self._replace(addressed=True)
+        if op == "assign_ranges" and not (self.addressed or self.ranges):
+            return self._replace(ranges=True)
+        raise ValueError("Choose outputs before address or range assignment, and ranges before movements")
+
+    @property
+    def spends(self):
+        return self.inputs or self.unspent or self.addressed
+
+    @property
+    def creations(self):
+        return not (self.inputs or self.unspent or self.movements)
+
+    def kinds(self, policy):
+        names = {"event", "outpoint", "txid", "vout", "value_sats", "script_pubkey",
+                 "height", "tx_index", "coinbase", "state"}
+        if self.spends or self.movements:
+            names.update(("spending_txid", "input_index"))
+        if self.addressed:
+            names.add("address")
+        if self.movements:
+            names.update(("start_sat", "end_sat", "source_outpoint", "source_offset", "offset"))
+            if policy != DEFAULT:
+                names.update(("stride", "source_stride"))
+        elif self.ranges:
+            names.add("ranges")
+        return {key:kind for key, kind in KINDS.items() if key in names}
+
+
+# Legacy recipes subscribe to the same events as their editable equivalents.
+LEGACY = {
+    "outputs": OutputPlan(), "spends": OutputPlan(inputs=True),
+    "utxo": OutputPlan(unspent=True), "address_history": OutputPlan(addressed=True),
+    "addresses": OutputPlan(addressed=True, unspent=True),
+    "historical_sat_ranges": OutputPlan(ranges=True),
+    "sat_ranges": OutputPlan(ranges=True, unspent=True),
+    "satline": OutputPlan(ranges=True, movements=True),
+}
+MODES = set(LEGACY)
+SAT_MODES = {name for name, plan in LEGACY.items() if plan.ranges}
 KINDS = {"event":"text", "outpoint":"text", "txid":"hash256", "vout":"uint",
          "value_sats":"uint", "script_pubkey":"bytes", "height":"uint",
          "tx_index":"uint", "coinbase":"bool", "address":"text", "state":"text",
@@ -133,8 +186,16 @@ def transition(block, height, keyed, modes, budget, policy=DEFAULT):
     """Apply once per block. Rows describe changes, never a copy of the whole set."""
     policy = validate(policy)
     directional = policy != DEFAULT
-    rows = {name: [] for name in modes}
-    sats = bool(modes & SAT_MODES)
+    # Resolve subscriptions once per block. One branch can keep creation rows,
+    # state changes and/or individual movements without replaying the block.
+    requests = {mode: LEGACY.get(mode, mode) for mode in modes}
+    rows = {plan: [] for plan in requests.values()}
+    spends = [p for p in rows if p.spends]
+    creations = [p for p in rows if p.creations]
+    unspent = [p for p in rows if p.unspent]
+    replacements = [p for p in rows if p.unspent or p.addressed or p.movements]
+    movements = [p for p in rows if p.movements]
+    sats = [p for p in rows if p.ranges]
     txs = block.transactions
     if not txs or not txs[0]["coinbase"] or any(t["coinbase"] for t in txs[1:]):
         raise ValueError("Ledger requires a single initial coinbase")
@@ -147,8 +208,7 @@ def transition(block, height, keyed, modes, budget, policy=DEFAULT):
     keyed.load("coin/"+point for group in (inputs, outputs) for items in group.values() for _, point in items)
     keyed.load("count/"+txid for txid in {t["txid"] for t in txs} | {r["prev_txid"] for r in block.inputs if r["tx_index"]})
 
-    def emit(names, tx, coin, event, coords=None, **extra):
-        selected = modes.intersection(names)
+    def emit(selected, tx, coin, event, coords=None, **extra):
         if not selected:
             return
         record = dict(coin, event=event, **extra)
@@ -157,11 +217,11 @@ def transition(block, height, keyed, modes, budget, policy=DEFAULT):
             fields["ranges"] = compact(fields["ranges"])
         item = dict(tx_index=tx["tx_index"], txid=tx["txid"], coinbase=tx["coinbase"],
                     value=compact(record), _fields=fields, **(coords or {}))
-        for name in selected:
-            if name in ("addresses","address_history") and not coin.get("address"):
+        for plan in selected:
+            if plan.addressed and not coin.get("address"):
                 continue
-            rows[name].append(item)
-            if len(rows[name]) > 150000:
+            rows[plan].append(item)
+            if len(rows[plan]) > 150000:
                 raise ValueError("Ledger exceeds the result row limit")
 
     def erase(coin):
@@ -187,7 +247,7 @@ def transition(block, height, keyed, modes, budget, policy=DEFAULT):
             available += coin["value_sats"]
             if sats:
                 stream.extend(_read_ranges(coin, directional, txid, r["input_index"]))
-            emit({"utxo","spends","addresses","address_history","sat_ranges"}, tx, coin, "spend",
+            emit(spends, tx, coin, "spend",
                  {"input_index":r["input_index"]}, state="spent", spending_txid=txid, input_index=r["input_index"])
             erase(coin)
         k = "count/"+txid
@@ -211,14 +271,14 @@ def transition(block, height, keyed, modes, budget, policy=DEFAULT):
             if sats:
                 parts = assigned[slot]
                 coin["ranges"] = [part.bounds(directional) for part in parts]
-                if "satline" in modes:
+                if movements:
                     offset = 0
                     for part, bounds in zip(parts, coin["ranges"]):
                         hop = "issuance" if not part.source else ("fee_to_coinbase" if cb else "output_to_output")
                         extra = {"spending_txid":part.spending_txid, "input_index":part.input_index} if part.spending_txid else {}
                         if directional:
                             extra.update(stride=part.stride, source_stride=part.source_stride)
-                        emit({"satline"}, tx, {k:v for k,v in coin.items() if k!="ranges"}, hop, coords,
+                        emit(movements, tx, {k:v for k,v in coin.items() if k!="ranges"}, hop, coords,
                              source_outpoint=part.source, source_offset=part.source_offset, offset=offset,
                              start_sat=bounds[0], end_sat=bounds[1], **extra)
                         offset += part.length
@@ -227,14 +287,14 @@ def transition(block, height, keyed, modes, budget, policy=DEFAULT):
                 if prior:
                     if not replacing:
                         raise ValueError("Unexpected live output replacement")
-                    emit({"utxo","addresses","address_history","sat_ranges","satline"}, tx, prior,
+                    emit(replacements, tx, prior,
                          "overwrite", coords, state="bip30_destroyed")
                     erase(prior)
                     replacing -= 1
                 keyed.put("coin/"+point, coin)
                 keyed.put(k, (keyed.values.get(k) or 0)+1)
-                emit({"utxo","addresses","sat_ranges"}, tx, coin, "create", coords)
-            emit({"outputs","historical_sat_ranges","address_history"}, tx, coin, "create", coords)
+                emit(unspent, tx, coin, "create", coords)
+            emit(creations, tx, coin, "create", coords)
         if replacing:
             raise ValueError("Incomplete BIP30 replacement")
         if not cb:
@@ -242,6 +302,6 @@ def transition(block, height, keyed, modes, budget, policy=DEFAULT):
             if sats:
                 fees.extend(assigned[None])
         elif sats and assigned[None]:
-            emit(SAT_MODES, tx, {"height":height,"txid":txid,"tx_index":0,"coinbase":True,
+            emit(sats, tx, {"height":height,"txid":txid,"tx_index":0,"coinbase":True,
                  "state":"lost","value_sats":available,"ranges":[part.bounds(directional) for part in assigned[None]]}, "lost")
-    return rows
+    return {mode: rows[plan] for mode, plan in requests.items()}

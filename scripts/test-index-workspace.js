@@ -15,12 +15,14 @@ const snapshot={
   instances:[{definition:'blocks'},{definition:'inscriptions'}],
   live:[],timeline:{tracks:[]},run:{prepared:{consumers:[{index:'saved-recipe',recipe:true,armed:true}]}}
 };
+const reads=[];
 const window={
+  GatewayTableFields:{mountSources(){return {dismiss(){return false},open(){},close(){},activate(){}};}},
   addEventListener(type,fn){if(!listeners.has(type))listeners.set(type,[]);listeners.get(type).push(fn);},
   GatewayIndexTimeline:{mount(options){timelineOptions=options;return {health(){},render(status){received=status;},select:id=>selections.push(id),refreshRecipes(){},cancelPendingNavigation(){},acceptGlobalResource(){}};}},
   GatewayTimelineExplorer:{mount(){return {cancelResource(){},focus:value=>focus.push(value),navigate:address=>focus.push(address),health(){},setTab:name=>tabs.push(name),addToolPane:name=>panes.push(name)};}},
   GatewayAlchemyBridge:{mount({explorer}){explorer.addToolPane('alchemy');return {update(){},open(){}};}},
-  GatewayIndexBrowser:{mount(){return {activate(){},follow:value=>focus.push(value),refreshTable(){},refreshRecipes(){},suspend(){}};}},
+  GatewayIndexBrowser:{mount(){return {activate(){},follow:value=>focus.push(value),refreshTable(){reads.push('all')},refreshBlockView(){reads.push('block')},refreshRecipes(){},suspend(){}};}},
   GatewayIndexWorkspace:{mountLayout(){}},
   GatewayWorkspaceResources:{mount(options){return {overview:address=>options.onResolved(address),health(){},updateStatus(){},showIndexDelete(){},suspend(){}};}}
 };
@@ -63,11 +65,18 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
   assert.equal(focus.at(-1),'0.12.bitcoin');
   assert.deepEqual(calls,[['/api/v1/index/status','GET']],'Viewing a track and selecting a coordinate starts no work');
   assert.equal(typeof timer,'function');assert.equal(delay,5000);
+  reads.length=0;
+  vm.runInContext("refreshSparseCoverage('table'); refreshSparseCoverage('navigation'); refreshSparseCoverage()",context);
+  assert.deepEqual(reads,['block','all','all'],'Only idle Table navigation may reuse recipe columns');
   snapshot.run.run={id:'fixture',state:'running',consumers:[{index:'blocks'}]};
   await vm.runInContext('refresh({progressOnly:true})',context);
   assert.equal(delay,1000,'Active jobs refresh progress more frequently');
+  vm.runInContext("refreshSparseCoverage('table')",context);
+  assert.equal(reads.at(-1),'all','An active run may have published a result');
+  const beforeTerminal=reads.length;
   snapshot.run.run.state='complete';
   await vm.runInContext('refresh({progressOnly:true})',context);
+  assert(reads.length>beforeTerminal&&reads.at(-1)==='all','Recheck recipe columns on completion');
   assert.deepEqual(calls.slice(-2).map(call=>call[0]),['/api/v1/index/progress','/api/v1/index/status'],'A terminal progress observation refreshes detailed coverage');
   const visibility=async(visible,source=parent,origin=location.origin)=>{
     for(const fn of listeners.get('message'))fn({source,origin,data:{type:'gateway:workspace-visibility',visible}});

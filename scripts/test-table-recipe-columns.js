@@ -21,6 +21,10 @@ const {chromium}=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-pri
         const rows={blocks:[{}],transactions:[tx],inputs:[{...tx,input_index:1}],outputs:[{...tx,output_index:0},{...tx,output_index:1}],witnesses:[{...tx,input_index:1,item_index:0}]};
         // Add three independent columns on a dense block page. The middle
         // column is only indexed on even heights.
+        window.replaceAnchor=()=>{
+          data.blocks[1]={...data.blocks[1],block_hash:'d'.repeat(64)};
+          return table.refreshBlockView();
+        };
         window.dense=()=>{
           window.bad=null;
           data.blocks=Array.from({length:30},(_,height)=>({...block,height,block_hash:height.toString(16).padStart(64,'0')}));
@@ -42,7 +46,7 @@ const {chromium}=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-pri
             const pages=batch.map(pair=>{
               const height=Number(pair.split(':')[0]),anchor=data.blocks[height];
               if(pair!==height+':'+anchor.block_hash)failures.push(url);
-              const missing=index==='beta'&&height%2;
+              const missing=index==='beta'&&height%2&&height!==window.published;
               const row={index,revision,fields:{score:height}};
               const result=missing?[]:[row];
               const page={...anchor,coverage:[{index,revision,state:missing?'not_run':'covered'}],rows:result,total:result.length};
@@ -68,7 +72,7 @@ const {chromium}=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-pri
             if(['alpha','beta','gamma'].includes(index)){
               const height=Number(q.get('height')),anchor=data.blocks[height];
               if(!anchor||q.get('block_hash')!==anchor.block_hash)failures.push(url);
-              const missing=index==='beta'&&height%2;
+              const missing=index==='beta'&&height%2&&height!==window.published;
               const result=missing?[]:[{index,revision,fields:{score:height}}];
               return Response.json({...anchor,coverage:[{index,revision,state:missing?'not_run':'covered'}],rows:result,total:result.length});
             }
@@ -121,6 +125,8 @@ const {chromium}=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-pri
       const readCounts=()=>page.evaluate(()=>['alpha','beta','gamma'].map(id=>reads.filter(key=>key===id).length));
       console.log('Dense page reads for three columns',await readCounts());
       assert.deepEqual(await readCounts(),[3,3,3]);
+      await page.evaluate(()=>table.refreshBlockView());
+      assert.deepEqual(await readCounts(),[3,3,3],'Resolving a block should not re-read unchanged saved columns');
       await pick('beta').uncheck();
       assert.equal(await blockValues.count(),60);
       assert.deepEqual(await readCounts(),[3,3,3]);
@@ -140,6 +146,15 @@ const {chromium}=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-pri
       await alpha.nth(10).getByText('Recipe changed',{exact:true}).waitFor();
       assert.deepEqual((await alpha.allTextContents()).slice(8,11),['Unreadable result','Invalid block result','Recipe changed']);
       assert.deepEqual(await readCounts(),[10,12,9]);
+      await page.evaluate(()=>{window.bad=null;window.replaceAnchor()});
+      await alpha.nth(1).getByText('1',{exact:true}).waitFor();
+      assert.deepEqual(await readCounts(),[13,15,12],'A replaced block must revalidate the visible recipe columns');
+      const beta=page.locator('td[data-recipe-column*="beta"]');
+      await beta.nth(1).getByText('Not indexed',{exact:true}).waitFor();
+      await page.evaluate(()=>{window.published=1;return table.refresh()});
+      await beta.nth(1).getByText('1',{exact:true}).waitFor();
+      assert.equal(await beta.nth(3).textContent(),'Not indexed');
+      assert.deepEqual(await readCounts(),[16,18,15],'Publication refresh must re-read visible results');
       assert.deepEqual(await page.evaluate(()=>failures),[]);assert.deepEqual(errors,[]);
       await page.close();
       console.log('PASS recipe columns, all five row types, reordered outputs, missing coverage, conflicting IDs, revision and fork',width);

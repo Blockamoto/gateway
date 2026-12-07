@@ -755,7 +755,14 @@ window.GatewayTableFields=(()=>{
       ++followSerial;
       if(chooser.matches(':popover-open'))chooser.hidePopover();
     }
-    return {activate,follow,savedRow,cancelFollow,refresh:refreshTable};
+    // Resolving a selected block can update its raw availability without
+    // publishing recipe results. A changed page or block hash still causes
+    // the sheet to render again and authenticate all of its saved columns.
+    function refreshBlockView(){
+      if(focused)return refreshTable();
+      if(!root.hidden)return sheet?.refresh();
+    }
+    return {activate,follow,savedRow,cancelFollow,refresh:refreshTable,refreshBlockView};
   }
   // Give each source its own scroll container. Hiding the Bitcoin sheet keeps
   // its grid, paging, filters and unsaved recipe draft in the same DOM.

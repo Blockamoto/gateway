@@ -210,8 +210,15 @@ document.addEventListener('gateway:raw-policy',()=>{
  if(on!==sparseWasOn)revisitTemporary=on;
  sparseWasOn=on;
 });
-function refreshSparseCoverage(){
- indexBrowser.refreshTable();
+function refreshSparseCoverage(origin){
+ // Selecting an already displayed block only changes raw availability.
+ // Continue checking recipes on external navigation, active runs, and
+ // explicit refreshes, including after a terminal or recovery transition.
+ const run=status?.run?.run;
+ const idle=status&&(!run||['complete','failed','stopped','cancelled'].includes(run.state));
+ if(origin==='table'&&idle&&!timeline.sparseState?.().enabled&&!status.jobs?.length&&
+    $('index-timeline').dataset.healthy!=='false')indexBrowser.refreshBlockView();
+ else indexBrowser.refreshTable();
  if(timeline.sparseState?.().enabled)refresh();
 }
 document.addEventListener('gateway:table-block-opened',refreshSparseCoverage);
@@ -224,7 +231,7 @@ function followTimeline(value){
 }
 function syncFocusedEntity(value){
   if(!value||!Number.isSafeInteger(value.height)||value.height<0)return;
-  if(value.kind==='block'&&value.resolved)refreshSparseCoverage();
+  if(value.kind==='block'&&value.resolved)refreshSparseCoverage(value.fromTable?'table':'navigation');
   movingEntity=true;
   try{
     timeline.syncResource(value,value.metadata,{preserveFocus:!!value.fromTable});

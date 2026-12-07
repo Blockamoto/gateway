@@ -169,3 +169,11 @@ The block grid now requests up to ten visible heights per recipe column, preserv
 The same 30-height, three-column fixture dropped from 90 to 9 initial requests at both widths. Tests cover mixed coverage, changed revisions, pending header recovery, oversized results and a malformed nested row. Fourteen focused Go checks and nine compiled migration checks passed. In the portable two-block fixture one visible column used three requests for 30 heights. Opening the block and transaction triggered a second set of three. The joined amounts, 28 unindexed cells and block-one UTXO snapshot agreed at both widths. These are request counts only. Full history and disabled legacy consumer parity remain open.
 
 Next trace that second refresh through Table and Timeline. Preserve all coverage, visibility and recovery checks, and coalesce only proven duplicate reads. Compare a sparse page against the same page after an index publication and a replaced block.
+
+## Block focus review
+
+A compiled browser trace isolated the extra three requests to the Explorer confirmation after selecting an already visible Table block. For an idle, healthy workspace with retention off, re-read the Bitcoin page on that confirmation. Reuse joined values only if the selected hashes and visible page still match. Explicit refresh, active work, external navigation, retention, visibility restoration and run completion keep their full checks.
+
+On the 30-height compiled demo the per-block column used three batch requests both before and after expanding block 1 and transaction 0, previously three then six. Desktop and narrow layouts preserved the four matching amounts, 28 uncovered blocks and UTXO snapshot. Tests replaced a block anchor and filled one gap while leaving another unindexed. Workspace, nested recovery and nine migration scenarios passed. This is a browser request measurement, not a disk benchmark.
+
+Next review the gap between a long-running recipe publishing a block and the matching Table cell becoming visible. Test mid-run publication and an interrupted run without refreshing every column on every poll. Legacy sparse-index parity is still open.

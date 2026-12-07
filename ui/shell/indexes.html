@@ -61,6 +61,7 @@ main{max-width:1440px;margin:auto;padding:32px;min-width:0}.embedded main{paddin
 <script src="/shell/sheet-sizing.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/bitcoin-sheet.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/transmutation.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/collection-kinds.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/collection-balances.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/collection-browser.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/table-fields.js" nonce="__INDEX_NONCE__"></script>
@@ -187,7 +188,7 @@ let navigationContext={id:workspaceHostNavigationId,historyMode:'replace',focus:
 function focusedAddress(value){return value.address||value.query||(value.kind==='transaction'&&Number.isSafeInteger(value.txIndex)?value.txIndex+'.'+value.height+'.bitcoin':value.height+'.bitcoin');}
 function publishWorkspaceIntent(){if(parent!==window)parent.postMessage({type:'gateway:workspace-intent',navigationId:workspaceHostNavigationId},location.origin);}
 document.addEventListener('gateway:workspace-tab-intent',()=>{publishWorkspaceIntent();if(!workspaceReady){initialNavigationSuperseded=true;pendingAddress=null;}});
-function publishAddress(address,resolved=true){if(!['.gateway','home.gateway','gateway.gateway','indexes.gateway','peers.gateway','settings.gateway','alchemy.gateway'].includes(address))lastResourceAddress=address;if(parent!==window){parent.postMessage({type:'gateway:workspace-focused',address,resolved,historyMode:navigationContext.published?'replace':navigationContext.historyMode,...(Number.isSafeInteger(navigationContext.id)?{navigationId:navigationContext.id}:{})},location.origin);}navigationContext.published=true;
+function publishAddress(address,resolved=true){if(!['.gateway','home.gateway','gateway.gateway','indexes.gateway','peers.gateway','settings.gateway','alchemy.gateway','table.gateway','collections.gateway'].includes(address)&&!/^find\s+/i.test(address))lastResourceAddress=address;if(parent!==window){parent.postMessage({type:'gateway:workspace-focused',address,resolved,historyMode:navigationContext.published?'replace':navigationContext.historyMode,...(Number.isSafeInteger(navigationContext.id)?{navigationId:navigationContext.id}:{})},location.origin);}navigationContext.published=true;
  if(!navigationContext.focus)return;
  navigationContext.focus=false;
  const context=navigationContext,previous=document.activeElement;
@@ -233,8 +234,9 @@ function syncFocusedEntity(value){
   publishFocus(value);
 }
 document.addEventListener('gateway:table-position',async event=>{
-  const {row,wait}=event.detail;
+  const {row,wait,fromCollection}=event.detail;
   resourceIntent();
+  if(fromCollection)indexBrowser.follow(row);
   const ticket=rowIntent;
   explorer.cancelResource?.();
   timeline.focusTableRow(row);
@@ -264,15 +266,16 @@ async function navigateWorkspace(value,options={}){
  timeline.acceptGlobalResource?.({resource:'pending',address});
  navigationContext={id:Number.isSafeInteger(options.navigationId)?options.navigationId:workspaceHostNavigationId,historyMode:options.historyMode||'push',focus:options.focus===true,published:false};
  if(/^find\s+\S/i.test(address)||address==='collections.gateway'){
-   explorer.cancelResource();openLinkedTable();
-   window.GatewayCollectionBrowser.open({query:address==='collections.gateway'?'':address.slice(5).trim()});
+   tableSources.open({query:address==='collections.gateway'?'':address.slice(5).trim()});
    publishAddress(address);return;
  }
- window.GatewayCollectionBrowser.close();
  if(options.table){openLinkedTable(options.height);return;}
+ if(address==='table.gateway'){explorer.cancelResource();openLinkedTable(null);publishAddress(address);return;}
+ const wasBrowsingCollections=tableSources.dismiss();
  if(['alchemy.gateway','recipe.gateway','recipes.gateway','recipe-editor.gateway'].includes(address)){explorer.cancelResource();closeSavedResults();explorer.setTab('alchemy');publishAddress('alchemy.gateway');return;}
  if(['settings.gateway','peers.gateway'].includes(address)){resources.openService(address.split('.')[0],{section:options.serviceSection});return;}
  if(['.gateway','home.gateway','gateway.gateway','bitcoin.gateway','indexes.gateway','activity.gateway','storage.gateway','sync.gateway'].includes(address)){resources.overview(address);return;}
+ if(wasBrowsingCollections&&explorer.state().active==='index')tableSources.activate();
  lastResourceAddress=address;
  return explorer.navigate(address);
 }
@@ -304,12 +307,22 @@ resources=window.GatewayWorkspaceResources.mount({document,explorer,timeline,sta
 const browserPanel=document.createElement('section');
 browserPanel.id='indexed-fields-panel';
 const indexBrowser=window.GatewayIndexBrowser.mount({document,root:browserPanel,sparsePolicy:async()=>{await timeline.waitForChoices?.();return timeline.sparseState?.().enabled;},getHeight:timeline.getPlayhead,refreshRegistry:timeline.refreshRecipes});
-window.addEventListener('gateway:collection-browser',event=>{
-  explorer.setTab('index');window.GatewayCollectionBrowser.open(event.detail);
+const tablePanel=document.createElement('section');
+tablePanel.id='workspace-table-panel';
+browserPanel.className='table-source-view';
+const tableSources=window.GatewayTableFields.mountSources({
+  panel:tablePanel,bitcoin:browserPanel,browser:indexBrowser,
+  selectTable(){explorer.cancelResource();if(explorer.state().active!=='index')explorer.setTab('index');},
+  navigate:address=>navigateWorkspace(address).catch(error=>message(error.message,true))
 });
-explorer.addToolPane('index','Table',browserPanel,{onSelect:()=>indexBrowser.activate()});
+window.GatewayTableCollections={open:tableSources.open,close:tableSources.close};
+window.addEventListener('gateway:collection-browser',event=>{
+  resourceIntent();tableSources.open(event.detail);
+  publishAddress(event.detail?.query?'find '+event.detail.query:'collections.gateway');
+});
+explorer.addToolPane('index','Table',tablePanel,{onSelect:()=>tableSources.activate()});
 window.addEventListener('gateway:show-collection',event=>{
-  if(event.detail?.recipeId&&event.detail?.collection)explorer.setTab('index');
+  if(event.detail?.recipeId&&event.detail?.collection)openLinkedTable(null);
 },true);
 let savedBrowser;
 function closeSavedResults(){
@@ -360,7 +373,7 @@ window.addEventListener('gateway:workspace-tab',event=>{
 });
 function openLinkedTable(raw=new URLSearchParams(location.search).get('height')){
  const h=raw!==null&&/^\d+$/.test(raw)&&Number(raw)<=2147483647?Number(raw):undefined;
- explorer.setTab('index');indexBrowser.activate(h);
+ tableSources.dismiss();explorer.setTab('index');tableSources.activate(h);
 }
 window.addEventListener('hashchange',()=>{if(workspaceReady&&location.hash==='#table')openLinkedTable();else if(workspaceReady&&/^#recipes?$/.test(location.hash))openAlchemy({});});
 refresh().then(()=>{

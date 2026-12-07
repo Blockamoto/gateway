@@ -2,6 +2,20 @@
 
 Save a recipe, arm it in Timeline and run it over the required blocks. Open **Table → Collections** or enter `collections.gateway` in the top bar. Each request uses a particular recipe revision. An earlier revision's coverage cannot fill a gap in a newer one.
 
+## Reading the glassware
+
+**Table** has two sources. **Bitcoin** shows the Bitcoin field grid. **Collections** shows one saved recipe and one of its named outputs at a time. Choose the recipe, collection and optional field, then **Show**. Switch back to Bitcoin to inspect a position. Returning to Collections restores the controls for the same revision. Press **Show** to refresh the rows.
+
+Collect and Overview infer each vessel from the branch that feeds it. No storage settings are required.
+
+| Vessel | Meaning | Example |
+| --- | --- | --- |
+| Records · vial | Values or records at individual positions | An output amount or a filtered set of ledger changes |
+| Aggregates · graduated cylinder | Results combined across a group or time range | A sum per transaction, a running total or a count every 32 blocks |
+| State · round reservoir | A whole supported ledger or a balance snapshot | An address ledger, unspent outputs or sat ranges |
+
+**Changes** lists saved updates even for a state vessel. To see balances at a particular height, choose **Balances** and set **As of block**. A filtered stream alone cannot establish a complete balance. A recipe can collect several outputs with different numbers of rows. Gateway keeps them separate and uses their saved positions to relate them. The glassware affects presentation only. It does not alter stored recipes, revisions or indexed results.
+
 ## Changes and Search
 
 Choose one collection and an optional scalar field inside its records. Leave the exact value blank to browse. Block bounds include both endpoints and default to the saved extent. A checked block can have zero matches. Missing blocks remain unknown. Click a position to open it in Table. Positions on different vials can differ, even within one transaction.

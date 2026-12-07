@@ -104,6 +104,10 @@ The offline comparison checks up to 16 retained positions across legacy and pack
 
 The 92 focused Go tests passed, including a 3,000-position selection bound, duplicate TXIDs, missing files, mixed layouts and conflicting rows. The compiled command passed seven cases including a retained Genesis lookup and a validly rehashed wrong ordinal. Source and stage stayed unchanged. Four additional packed-locator tests failed with the same disabled-consumer diagnostics on the previous build. The compiled offline preview accepted 46 drafts and Collections passed at 1290 and 390 pixels. This sample cannot certify the complete reverse index or the active-height mapping. No installed profile was migrated.
 
+## Inline Collections and automatic glassware
+
+Table now offers Bitcoin and Collections as sources. Only one recipe output supplies rows at a time. The UI uses the producer path to label Records, Aggregates and State. The two-block offline fixture returned one 5,000,000,000 sat total per block. In the compiled app, Edge at 1290 and 390 pixels passed source switching, restored filters with no stale rows, missing coverage, cancellation, balance and sat checks, spend links, transaction lookup and position navigation. The transaction jump initially left the wrong source active, and the split view squeezed the selector. Both cases passed after correction. Separate editor tests verified three sealed shapes in Overview and Collect and unchanged recipe text. The seven compiled migration cases passed again. No stored format or migration behavior changed.
+
 ## Next review
 
 Check the separate active-height table against the actual linked commitments. Read its acknowledged prefix once, verify SHA-256 and per-slot CRCs, then compare each selected slot during the backwards walk. Keep absent legacy tables distinct from damaged receipts, handle a nonzero start and a stale suffix after rewind, and record how much was checked. Test a wrong interior commitment with a valid CRC and recomputed receipt. Keep both profiles unchanged and avoid live repair or cache writes.

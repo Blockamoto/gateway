@@ -7,6 +7,7 @@ const api=async(path,body)=>{let res=await fetch(url+'/api/v1/index/'+path,body?
 (async()=>{
 const id='qa-collection-pass',recipe=['blocks','state from 0','ingredient decoded_tx','collect transactions','ingredient decoded_tx','ledger outputs','memory totals add height value_sats','collect amounts','ingredient txid','collect ids','ingredient decoded_tx','ledger sat_ranges','collect sats','ingredient decoded_tx','ledger addresses','collect owners'].join('\n');
 const fixtures=[{id,title:'Collections QA',recipe},
+  {id:'qa-aggregate',title:'Block totals QA',recipe:'blocks\ningredient value_sats\nsum by block\ncollect block_total'},
   {id:'qa-inputs-only',title:'Input references QA',recipe:'blocks\ningredient decoded_input\ncollect refs'},
   {id:'qa-funding',title:'Funding QA',recipe:'blocks\ningredient value_sats\ncollect sats_paid\ningredient script_pubkey\ncollect script'}];
 const entries=(await api('recipe-tracks')).recipes||[];

@@ -1704,7 +1704,12 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
         (n.terminal?btn('drop-source:'+idx,'×','ab-drop','aria-label="Remove '+name+' from the bench"'):'')+
         (options.length?'<div class="ab-options">'+options.join('')+'</div>':'')+
         (guide?'<div class="ab-guide">Open the block to explore its fields</div>':'')+'</div>';
-      const outs=(n.outputs||[]).map(i=>'<button class="ab-result" type="button" data-feed="'+key+'" data-axis="down" data-al-action="bottle:'+i+'"><span class="ab-art">'+global.GatewayAlchemyRack.vial(true)+'</span><span>'+esc(bottles[i].name)+'</span></button>').join('');
+      const outs=(n.outputs||[]).map(i=>{
+        const bottle=bottles[i],kinds=global.GatewayCollectionKinds;
+        const kind=kinds?.fromPath(bottle.path,bottle.suffix)||'records';
+        const title=esc(bottle.name)+(kinds?' · '+kinds.label(kind):'');
+        return '<button class="ab-result" type="button" title="'+title+'" aria-label="'+title+'" data-feed="'+key+'" data-axis="down" data-al-action="bottle:'+i+'"><span class="ab-art">'+global.GatewayAlchemyRack.vial(true,kind)+'</span><span>'+esc(bottle.name)+'</span></button>';
+      }).join('');
       return '<div class="ab-assembly"><div class="ab-row"><div class="ab-stack">'+item+(outs?'<div class="ab-outputs">'+outs+'</div>':'')+'</div>'+
         (n.flow.length?'<div class="ab-across">'+n.flow.map(ch=>draw(ch,key,true)).join('')+'</div>':'')+'</div>'+
         (n.children.length?'<div class="ab-down">'+n.children.map(ch=>draw(ch,key)).join('')+'</div>':'')+'</div>';
@@ -1827,7 +1832,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       const route=[fieldLabel(f),...p.slice(1).map(s=>processes[words(s)[0]]||friendly(words(s)[0]))].join(' › ');
       return {label:stored?bottles[i].name:p.length===1?fieldLabel(f):processes[words(step)[0]]||friendly(words(step)[0]),
         detail:stored?interval(bottles[i]):p.length===1?titles[groupFor(f)]:describe(step),route,
-        kept:stored,paused:blocked(p),action:stored?'bottle:'+i:'rack:'+(i-kept.length),remove:stored?'discard-output:'+i:''};
+        kind:global.GatewayCollectionKinds?.fromPath(p),kept:stored,paused:blocked(p),action:stored?'bottle:'+i:'rack:'+(i-kept.length),remove:stored?'discard-output:'+i:''};
     });
     q('.al-route').innerHTML='<span>Collection rack</span><small>'+kept.length+' of 16 collected</small>';
     if(entries.length){

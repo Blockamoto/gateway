@@ -54,7 +54,15 @@
   }
   let current;
   let savedPosition;
-  function close(){savedPosition?.close();current?.close()}
+  let remembered;
+  function dismiss(){
+    savedPosition?.close();
+    current?.dispose();
+  }
+  function close(){
+    if(current?.embedded&&global.GatewayTableCollections)return global.GatewayTableCollections.close();
+    dismiss();
+  }
   // Keep the search and its scroll position mounted. Reading saved values
   // must never depend on the native transaction resolver or a block provider.
   function openSavedPosition(row,sources){
@@ -128,13 +136,23 @@
     doc.body.append(dialog);dialog.showModal();load();
   }
   function open(options={}){
-    close();
-    const dialog=el('dialog',null,'collection-browser');
-    current=dialog;dialog.setAttribute('aria-label','Collections');
+    if(global.GatewayTableCollections)return global.GatewayTableCollections.open(options);
+    return mount(null,options);
+  }
+  function mount(host,options={}){
+    dismiss();
+    const restore=host&&!options.id&&!options.bottle&&!options.query&&!options.txid&&remembered;
+    const dialog=el(host?'section':'dialog',null,host?'collection-browser cb-embedded':'collection-browser');
+    dialog.setAttribute('aria-label','Collections');
+    const badge=el('span',null,'cb-kind');
+    badge.hidden=true;
     const header=el('header'),tabs=el('div',null,'cb-tabs'),tools=el('div',null,'cb-tools');
     const note=el('div','Loading saved recipes…','cb-note'),results=el('div',null,'cb-results');
     note.setAttribute('role','status');header.append(el('h2','Collections'),button('Close',()=>dialog.close()));
-    dialog.append(header,tabs,tools,note,results);doc.body.append(dialog);
+    if(!host)dialog.append(header);
+    const bar=el('div',null,'cb-bar');
+    bar.append(tabs,badge);
+    dialog.append(bar,tools,note,results);(host||doc.body).append(dialog);
     let controller=new AbortController(),balances,entries=[],mode='Changes';
     const recipe=el('select'),vial=el('select'),field=el('select'),check=el('input');
     const from=input('First saved',true),to=input('Last saved',true),value=input('All saved rows'),point=input('Transaction ID:output'),direction=el('select');
@@ -144,8 +162,16 @@
     const searchAll=el('select');option(searchAll,'fields','Searchable fields');option(searchAll,'tx','Transaction IDs');
     if(options.txid||/^[a-f0-9]{64}$/i.test(value.value))searchAll.value='tx';
     function stop(){controller.abort();balances?.destroy();balances=null;controller=new AbortController()}
-    dialog.onclose=()=>{stop();dialog.remove();if(current===dialog)current=null};
-    dialog.showModal();
+    const inputs={from,to,value,point,direction,sat,searchAll,funding};
+    const view={embedded:!!host,dispose(){
+      if(current!==view)return;
+      if(host&&tabs.childElementCount&&entry())remembered={id:entry().id,revision:entry().revision,mode,
+        bottle:vial.value,field:field.value,inputs:Object.fromEntries(Object.entries(inputs).map(([k,n])=>[k,n.value]))};
+      current=null;stop();dialog.remove();
+    }};
+    current=view;
+    if(host)dialog.setAttribute('open','');
+    else {dialog.onclose=view.dispose;dialog.showModal()}
     const entry=()=>entries[Number(recipe.value)];
     const bottles=()=>GatewayCollections.describe(entry());
     const selected=()=>bottles().find(b=>b.id===vial.value);
@@ -164,8 +190,8 @@
     function showPosition(r){
       const address=GatewayBitcoinSheet.blocator(r);
       const link=button(address,()=>{
-        dialog.close();
-        doc.dispatchEvent(new CustomEvent('gateway:table-position',{detail:{row:{
+        close();
+        doc.dispatchEvent(new CustomEvent('gateway:table-position',{detail:{fromCollection:true,row:{
           height:r.height,block_hash:r.block_hash,txIndex:r.tx_index,inputIndex:r.input_index,outputIndex:r.output_index,
           itemIndex:r.item_index,tokenIndex:r.token_index,kind:r.token_index!=null?'script':r.item_index!=null?'witness':r.input_index!=null?'input':r.output_index!=null?'output':r.tx_index!=null?'transaction':'block'
         }}}));
@@ -195,7 +221,22 @@
       const b=selected();check.disabled=!b;check.checked=!!b&&included(entry(),b,field.value);
       note.textContent=b?'Revision '+entry().revision.slice(0,10)+' · Leave the value blank to browse. First search builds a local lookup.':'No collected vials in this recipe.';
     }
+    function showKind(){
+      const kinds=global.GatewayCollectionKinds;
+      badge.hidden=true;badge.replaceChildren();delete badge.dataset.kind;
+      if(!kinds||!vial.value||!['Changes','Balances'].includes(mode))return;
+      const kind=mode==='Balances'?'state':kinds.kind(entry().recipe,vial.value);
+      badge.dataset.kind=kind;
+      badge.innerHTML=kinds.icon(kind);
+      badge.append(el('span',kinds.label(kind)));
+      const hint=kind==='aggregates'?'Calculated over a group or range of blocks.':
+        kind==='state'?(mode==='Balances'?'Balances as of the selected block.':'Changes to tracked state, one update at a time.'):
+        'Individual saved values or records at their source positions.';
+      badge.title=hint;badge.setAttribute('aria-label',kinds.label(kind)+'. '+hint);
+      badge.hidden=false;
+    }
     function vialChanged(){
+      showKind();
       const b=selected();field.replaceChildren();option(field,'','Whole value');
       const keys=b?keysFor(b):new Set();
       for(const key of keys)option(field,key,key===sourceID?'Source transaction ID':key.replaceAll('_',' '));
@@ -364,12 +405,12 @@
       }
     }
     function selectTab(name){
-      mode=name;reset();tools.replaceChildren();
+      mode=name;reset();tools.replaceChildren();badge.hidden=true;
       for(const b of tabs.children)b.setAttribute('aria-pressed',String(b.textContent===mode));
       if(!entries.length){
         tabs.hidden=true;
         note.textContent='No saved Alchemy recipes yet.';
-        const start=button('Open Alchemy',()=>{dialog.close();doc.dispatchEvent(new CustomEvent('gateway:show-alchemy'))});
+        const start=button('Open Alchemy',()=>{close();doc.dispatchEvent(new CustomEvent('gateway:show-alchemy'))});
         start.className='cb-go';
         results.append(el('p','Choose a preset or build a recipe. Collect the results you want, then save the recipe and run it on Timeline.'),start);
         return;
@@ -384,7 +425,7 @@
       }else if(mode==='Search')tools.append(label('Search in',searchAll));
       else if(mode==='Balances'){
         vial.replaceChildren();for(const c of GatewayCollectionBalances.choices(entry()))option(vial,c.id,c.label);
-        tools.append(label('Collection',vial));note.textContent=vial.value?'Leave the height blank to use the playhead or latest saved block.':'No supported balance collection in this recipe.';
+        tools.append(label('Collection',vial));showKind();note.textContent=vial.value?'Leave the height blank to use the playhead or latest saved block.':'No supported balance collection in this recipe.';
       }else{
         tools.append(label('Start from',direction),label('Position',point));
         const last=funding.value;
@@ -410,7 +451,7 @@
     recipe.onchange=()=>selectTab(mode);
     funding.onchange=()=>{reset();note.textContent=funding.value?'Funding uses its own saved history up to the spend or range end.':'Using the selected recipe only.'};
     direction.onchange=()=>{point.value='';point.placeholder=direction.value==='input'?'i0.2.800000':'Transaction ID:output';reset()};
-    vial.onchange=()=>mode==='Changes'?vialChanged():reset();field.onchange=fieldChanged;
+    vial.onchange=()=>mode==='Changes'?vialChanged():(reset(),showKind());field.onchange=fieldChanged;
     for(const control of [value,point,sat,from,to,searchAll])control.oninput=()=>reset();
     tools.onkeydown=e=>{if(e.key==='Enter'&&e.target.tagName==='INPUT'&&e.target!==check){e.preventDefault();run()}};
     const initial=controller.signal;
@@ -428,6 +469,26 @@
         if(options.field&&!keysFor(b).has(options.field))throw Error('This field cannot be searched individually. Open the whole collection in Table.');
       }
       for(const title of ['Changes','Balances','Spend links','Sats','Search'])tabs.append(button(title,()=>selectTab(title)));
+      // Restore only the controls. Coverage and rows must always come from a fresh read.
+      if(restore){
+        const i=entries.findIndex(e=>e.id===restore.id&&e.revision===restore.revision);
+        if(i>=0){
+          recipe.value=String(i);
+          for(const [k,n] of Object.entries(inputs))if(k!=='funding')n.value=restore.inputs[k];
+          direction.onchange();
+          point.value=restore.inputs.point;
+          selectTab(restore.mode);
+          if(restore.mode==='Spend links'&&[...funding.options].some(o=>o.value===restore.inputs.funding))funding.value=restore.inputs.funding;
+          if(['Changes','Balances'].includes(mode)&&[...vial.options].some(o=>o.value===restore.bottle)){
+            vial.value=restore.bottle;
+            if(mode==='Changes'){
+              vialChanged();
+              if([...field.options].some(o=>o.value===restore.field)){field.value=restore.field;fieldChanged()}
+            }else showKind();
+          }
+          return;
+        }
+      }
       selectTab(options.query?'Search':'Changes');
       if(entries.length&&(options.query||options.bottle))run();
     }).catch(err=>{if(!initial.aborted)note.textContent=err.message});
@@ -529,5 +590,5 @@
     return (count?fmt(count)+' saved transaction position'+(count===1?'':'s')+'.':'No match in the checked collections.')+
       (incomplete?' Some results or coverage are incomplete.':' Saved ranges only.');
   }
-  global.GatewayCollectionBrowser={open,close,openSavedPosition,findTransaction,transactionSummary};
+  global.GatewayCollectionBrowser={open,close,mount,dismiss,openSavedPosition,findTransaction,transactionSummary};
 })(window);

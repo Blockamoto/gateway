@@ -676,7 +676,11 @@ window.GatewayIndexTimeline = (() => {
     // A fresh pointer press is a new intention, even immediately after a pinch.
     // Suppress only the compatibility click emitted by the preceding release.
     doc.addEventListener('pointerdown',()=>{if(!drag&&!pinch)suppressClick=false;},{capture:true});
-    function upperScroller(){return [...inspector.querySelectorAll('.timeline-explorer-panel,.timeline-inspector-panel')].find(n=>!n.hidden)||inspector;}
+    function upperScroller(){
+      const panel=[...inspector.querySelectorAll('.timeline-explorer-panel,.timeline-inspector-panel')].find(n=>!n.hidden);
+      if(panel?.id==='workspace-table-panel')return panel.querySelector('#indexed-fields-panel:not([hidden]),#table-collections:not([hidden])')||panel;
+      return panel||inspector;
+    }
     function beginDrag(event,data){if(event.button!==0)return;event.preventDefault();tooltip.hidden=true;const target=data.captureTarget||event.currentTarget;drag={...data,pointer:event.pointerId,x:event.clientX,y:event.clientY,view:{...navView()},scroll:trackViewport.scrollTop,upper:upperScroller(),upperScroll:upperScroller().scrollTop,height:trackHeight,moved:false,target};try{target.setPointerCapture(event.pointerId);}catch{};root.dataset.dragging=data.kind;}
     function endDrag(){if(drag?.moved)hideDragClick();const prior=drag;drag=null;delete root.dataset.dragging;if(prior)try{prior.target.releasePointerCapture(prior.pointer);}catch{};}
     for(const scroll of [horizontal,vertical]){

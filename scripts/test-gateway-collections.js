@@ -31,6 +31,15 @@ assert.deepEqual(childrenOf({...whole,steps:['count by block']}),[]);
 assert.deepEqual(childrenOf(items[0]),[]);
 for(const {recipe} of GatewayAlchemyProtocols.messages()){
   const [record]=describe({recipe});
+  if(record.id==='parcel_checks'){
+    const [checks,winners]=describe({recipe});
+    assert.equal(winners.id,'parcels');
+    for(const vial of [checks,winners]){
+      const keys=childrenOf(vial).map(f=>f.source);
+      for(const key of ['claim_valid','district','parcel','parent_verified','claim_winner_id'])assert.ok(keys.includes(key),key);
+    }
+    continue;
+  }
   const json=recipe.includes('parse json ');
   const fields=childrenOf(record);
   const token=recipe.match(/parse (?:json|cbor) (\S+)/)[1];

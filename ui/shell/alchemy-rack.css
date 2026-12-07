@@ -135,6 +135,12 @@
   max-width: calc(100% - 14px);
   overflow-wrap: anywhere;
 }
+.al-vial-rack .al-vial-kind {
+  color: var(--text, #efe9d6);
+  font: 600 11px/1.25 system-ui, sans-serif;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
 .al-vial-rack .al-vial-name { font: 17px/1.16 var(--display, Georgia, serif); }
 .al-vial-open:is(:enabled:hover,:focus-visible) .al-vial-name { color: var(--al-vial-ready); }
 .al-vial-rack .al-vial-status {

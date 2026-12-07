@@ -167,6 +167,7 @@ window.GatewayTableFields=(()=>{
       focusCollection(recipeId,collection,label||collection,height,recipeTitle,path,opcode);
     });
     function refreshTable(){
+      if(root.hidden)return;
       if(focused&&focusPanel.isConnected&&!doc.hidden&&!root.closest('[hidden]'))showCollection(focusHeight,focusOffset,true,true);
       return sheet?.refresh();
     }
@@ -295,7 +296,6 @@ window.GatewayTableFields=(()=>{
       listing.replaceChildren();
       sheet=window.GatewayBitcoinSheet.mount({
         parent:listing,kind:'blocks',mode,hint,fieldsButton,hiddenFields,request,
-        collectionsButton:window.GatewayCollectionBrowser&&button('Collections',()=>window.GatewayCollectionBrowser.open({height:getHeight?.()})),
         onPage:rows=>{if(focused&&rows.length)showCollection(rows.some(r=>r.height===focusHeight)?focusHeight:rows[0].height)},signal:session.signal,initialHeight,
         describe:row=>'Block '+row.height,selectRow:(data,wait)=>selectRow(coordinates(data),wait),
         prepareBlock:row=>mountBlock(row,session.signal)
@@ -637,7 +637,64 @@ window.GatewayTableFields=(()=>{
       };
       return view;
     }
-    return {activate,follow,savedRow,cancelFollow:()=>++followSerial,refresh:refreshTable};
+    function cancelFollow(){
+      ++followSerial;
+      if(chooser.matches(':popover-open'))chooser.hidePopover();
+    }
+    return {activate,follow,savedRow,cancelFollow,refresh:refreshTable};
   }
-  return {mount,selectionRecipe};
+  // Give each source its own scroll container. Hiding the Bitcoin sheet keeps
+  // its grid, paging, filters and unsaved recipe draft in the same DOM.
+  function mountSources({panel,bitcoin,browser,selectTable,navigate}){
+    const doc=panel.ownerDocument;
+    const toolbar=doc.createElement('div'),switcher=doc.createElement('div'),host=doc.createElement('div');
+    toolbar.className='table-source-bar';
+    switcher.className='table-source-switch';
+    switcher.setAttribute('role','group');switcher.setAttribute('aria-label','Table source');
+    host.id='table-collections';
+    const source=(name,target,address)=>{
+      const control=doc.createElement('button');
+      control.type='button';control.id='table-source-'+name.toLowerCase();control.textContent=name;
+      control.setAttribute('aria-controls',target.id);
+      control.onclick=()=>{if(target.hidden)navigate(address)};
+      switcher.append(control);
+      return control;
+    };
+    const blocks=source('Bitcoin',bitcoin,'table.gateway');
+    const collections=source('Collections',host,'collections.gateway');
+    toolbar.append(switcher);
+    panel.append(toolbar,bitcoin,host);
+    function display(saved){
+      panel.dataset.tableSource=saved?'collections':'bitcoin';
+      bitcoin.hidden=saved;host.hidden=!saved;
+      blocks.setAttribute('aria-pressed',String(!saved));
+      collections.setAttribute('aria-pressed',String(saved));
+    }
+    display(false);
+    function open(detail={}){
+      selectTable();
+      browser.suspend();
+      display(true);
+      host.scrollTop=0;
+      return window.GatewayCollectionBrowser.mount(host,detail);
+    }
+    function dismiss(){
+      const wasOpen=!host.hidden;
+      window.GatewayCollectionBrowser.dismiss();
+      if(wasOpen)display(false);
+      return wasOpen;
+    }
+    function close(){
+      const hadFocus=host.contains(doc.activeElement);
+      if(dismiss()&&!panel.hidden){
+        browser.activate();
+        if(hadFocus)blocks.focus({preventScroll:true});
+      }
+    }
+    function activate(height){
+      if(!bitcoin.hidden)browser.activate(height);
+    }
+    return {open,close,dismiss,activate};
+  }
+  return {mount,mountSources,selectionRecipe};
 })();

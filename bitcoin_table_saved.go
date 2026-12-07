@@ -192,6 +192,9 @@ func (a *app) tableSavedPage(ctx context.Context, tracks []bTrackEntry, h int64,
 			if token := row.Fields["token_index"]; (e.Kind == "alchemy" || e.Kind == "tokens") && len(token) > 0 {
 				record["token_index"] = token
 			}
+			if n := row.Fields["occurrence_index"]; e.Kind == "alchemy" && len(n) > 0 && string(n) != "null" {
+				record["occurrence_index"] = n
+			}
 			if row.Tx != nil {
 				at := sort.Search(len(result.Transactions), func(i int) bool { return result.Transactions[i].Index >= *row.Tx })
 				if at >= len(result.Transactions) || result.Transactions[at].Index != *row.Tx {

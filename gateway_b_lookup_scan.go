@@ -24,18 +24,19 @@ type bLookupQuery struct {
 }
 
 type bLookupMatch struct {
-	Unit        string `json:"unit,omitempty"`
-	Height      int64  `json:"height"`
-	Hash        string `json:"block_hash"`
-	Row         int    `json:"row"`
-	TxIndex     *int   `json:"tx_index,omitempty"`
-	TxID        string `json:"txid,omitempty"`
-	InputIndex  *int   `json:"input_index,omitempty"`
-	OutputIndex *int   `json:"output_index,omitempty"`
-	ItemIndex   *int   `json:"item_index,omitempty"`
-	TokenIndex  *int   `json:"token_index,omitempty"`
-	Value       string `json:"value"`
-	Truncated   bool   `json:"truncated,omitempty"`
+	Unit            string `json:"unit,omitempty"`
+	Height          int64  `json:"height"`
+	Hash            string `json:"block_hash"`
+	Row             int    `json:"row"`
+	TxIndex         *int   `json:"tx_index,omitempty"`
+	TxID            string `json:"txid,omitempty"`
+	InputIndex      *int   `json:"input_index,omitempty"`
+	OutputIndex     *int   `json:"output_index,omitempty"`
+	ItemIndex       *int   `json:"item_index,omitempty"`
+	TokenIndex      *int   `json:"token_index,omitempty"`
+	OccurrenceIndex *int   `json:"occurrence_index,omitempty"`
+	Value           string `json:"value"`
+	Truncated       bool   `json:"truncated,omitempty"`
 }
 
 type bLookupResult struct {

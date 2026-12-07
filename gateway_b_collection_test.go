@@ -56,6 +56,18 @@ func TestAlchemyCollectionSource(t *testing.T) {
 	from := func(e bTrackEntry, col, kind, level, ops string) string {
 		return fmt.Sprintf("blocks\nsource %s %s %s %s %s\ningredient saved_%s_%s\n%s", e.ID, e.Revision, col, kind, level, level, kind, ops)
 	}
+	split := save("projected", "blocks\ningredient decoded_tx\ncollect funding field prev_txid\ncollect vout field prev_vout\ncollect amounts field value_sats\ncollect scripts field script_pubkey")
+	projected := body(split, 0, blocks[0], bTrackPrior{})
+	fields, err := bTXIOSources(split)
+	if err != nil || len(fields) != 4 {
+		t.Fatalf("missing projected spend links: %v %v", fields, err)
+	}
+	if _, err := bTXIORows(ctx, projected, fields); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(from(split, "amounts", "sats", "output", "collect amount"), 0, 0, 200); !strings.Contains(got, "5000000000") || !strings.Contains(got, `"output_index":0`) {
+		t.Fatal(got)
+	}
 	second := save("consumer", from(src, "totals", "sats", "tx", "sum by block\ncollect combined"))
 	if missing := run(second.Recipe, 0, 1, 409); !strings.Contains(missing, "height 0") {
 		t.Fatal(missing)
@@ -112,5 +124,26 @@ func TestAlchemyCollectionSource(t *testing.T) {
 	}
 	if _, err := a.evaluateBTrack(ctx, second, blockView{Height: 0, Hash: blocks[1].Hash}); err == nil {
 		t.Fatal("accepted wrong selected block")
+	}
+}
+
+func TestAlchemyProjectionIdentity(t *testing.T) {
+	legacy := map[string]string{"value": "scalar"}
+	for _, val := range []string{"null", "0", "2", "-1"} {
+		r := bTrackResult{Kind: "alchemy", Schema: map[string]string{"value": "scalar", "occurrence_index": "uint?"},
+			Rows: []bTrackRow{{Fields: map[string]json.RawMessage{"occurrence_index": json.RawMessage(val), "value": json.RawMessage("4")}}}}
+		m, err := bLookupRowIdentity(r, 0)
+		if (err != nil) != (val == "-1") || val == "0" && (m.OccurrenceIndex == nil || *m.OccurrenceIndex != 0) {
+			t.Fatalf("bad occurrence %s: %+v %v", val, m, err)
+		}
+		if err := r.fitCollectionSchema(legacy); (err == nil) != (val == "null") {
+			t.Fatalf("unsafe downgrade for %s: %v", val, err)
+		}
+	}
+	e := bTrackEntry{Recipe: "blocks\ningredient decoded_tx\ncollect amounts field value_sats\nbranch amounts\ncollect other field prev_vout"}
+	var paths []string
+	err := e.walkCollectionPaths(func(_ string, p []string) { paths = append(paths, strings.Join(p, "/")) }, nil)
+	if err != nil || strings.Join(paths, ",") != "ingredient decoded_tx/field value_sats,ingredient decoded_tx/field prev_vout" {
+		t.Fatalf("projection changed shared stream: %v %v", paths, err)
 	}
 }

@@ -33,33 +33,82 @@
     {...balance,recipient_script:'bytes',recipient:'text',outpoint:'text',max_supply:'text',mint_limit:'text',decimals:'uint'});
   register('track brc20_balances','BRC-20 balance changes',
     {...balance,available:'text',reserved:'text',total:'text'});
+  // Keep decoded leaves in wire order. Each vial takes its own level from
+  // the catalogue, even when Collect starts on an entire transaction.
+  const header=['header_version','previous_hash','merkle_root','timestamp','bits','nonce'];
+  const witness=['witness_data_length','witness_item'];
+  const input=['prev_txid','prev_vout','input_script_length','script_sig','sequence','witness_count',...witness];
+  const output=['value_sats','output_script_length','script_pubkey'];
+  const transaction=['tx_version','marker','flag','input_count',...input,'output_count',...output,'locktime'];
+  const block=[...header,'transaction_count',...transaction];
+  const leaves=new Map([
+    ['decoded_header',header],['decoded_tx',transaction],['decoded_input',input],['decoded_output',output],
+    ['decoded_witness',witness],['stored_block',block],['decoded_block',block],
+    ['derived_block',['block_hash','block_size','block_weight','height','difficulty_period','halving_era','subsidy_sats']]
+  ]);
+  for(const parent of ['input','output','witness']){
+    leaves.set('decoded_'+parent+'_script',['opcode','push','token_error','token_bytes'].map(k=>parent+'_'+k));
+  }
+  const structureFields={has_body:'bool',pair_tag:'hex',pair_value:'hex'};
+  const diagnostics={trace_truncated:'bool',diagnostic:'text',trace_offset:'number',trace_opcode:'number',
+    trace_role:'text',trace_length:'number',trace_preview:'hex'};
+  function collectFields(ingredient,kinds,structure=false,includeDiagnostics=false){
+    if(kinds){
+      const result={...kinds};
+      if(structure){
+        for(const [key,type] of Object.entries(includeDiagnostics?{...structureFields,...diagnostics}:structureFields)){
+          if(!Object.hasOwn(result,key))result[key]=type;
+        }
+      }
+      return result;
+    }
+    return Object.fromEntries((leaves.get(ingredient)||[]).map(key=>{
+      const field=global.GatewayAlchemyFields.find(f=>f.id===key);
+      if(!field)throw Error('Unknown collection field '+key);
+      return [key,field.type];
+    }));
+  }
+  function collectLevel(ingredient,key,fallback){
+    return leaves.get(ingredient)?.includes(key)?global.GatewayAlchemyFields.find(f=>f.id===key)?.level||fallback:fallback;
+  }
+  function collectLines(name,fields,used=[]){
+    const names=new Set(used);
+    return Object.keys(fields).map(key=>{
+      const base=leaves.get(name)?.includes(key)||key.length>=47?key:name.slice(0,47-key.length)+'_'+key;
+      let id=base.slice(0,48);
+      for(let n=2;names.has(id);n++){
+        const suffix='_'+n;
+        id=base.slice(0,48-suffix.length)+suffix;
+      }
+      names.add(id);
+      return 'collect '+id+' field '+key;
+    });
+  }
   function templates(){
     const all=[];
     function add(group,title,description,steps){
       all.push({group,title,description,recipe:'blocks\n'+steps.join('\n')});
     }
     function fields(group,title,description,...keys){
-      add(group,title,description,keys.flatMap(key=>['ingredient '+key,'collect '+key]));
+      add(group,title,description,keys.flatMap(key=>{
+        const projections=collectLines(key,collectFields(key));
+        return ['ingredient '+key,...(projections.length?projections:['collect '+key])];
+      }));
     }
     fields('Blocks','Block headers','Keep the six fields in each header.','decoded_header');
     fields('Blocks','Raw blocks','Keep every byte, including scripts and witness data.','raw_block');
     fields('Blocks','Block height and hash','Link each chain position to its block hash.','height','block_hash');
-    fields('Blocks','Fields','Collect the header, transaction count and transactions in three separate vials.',
+    fields('Blocks','Fields','Keep each header, transaction, input, output and witness field at its original position.',
       'decoded_header','transaction_count','decoded_tx');
     fields('Transactions','Transaction locator','Find transaction IDs and their positions in a block.','txid');
     fields('Transactions','Output spender links','Read the previous transaction and output number at each input.','prev_txid','prev_vout');
     fields('Transactions','Output values','Keep amounts in satoshis at their output positions.','value_sats');
     fields('Transactions','Output scripts','Keep the exact locking script for each output.','script_pubkey');
     const protocols=global.GatewayAlchemyProtocols?.presets||[];
-    for(const item of protocols){
-      const draft={...item,group:'Inscriptions & Bitmap'};
-      if(item.title==='Inscriptions')draft.recipe=item.recipe.replace('\ncollect inscriptions','\nsince 767430\ncollect inscriptions');
-      if(item.title==='Bitmap parcel candidates')draft.recipe=item.recipe.replace('\ncollect parcel_candidates','\nsince 792435\ncollect parcel_candidates');
-      all.push(draft);
-    }
-    const full=all.find(p=>p.title==='Inscriptions');
+    for(const item of protocols)all.push({...item,group:'Inscriptions & Bitmap'});
+    const full=protocols.find(p=>p.title==='Inscriptions');
     if(full)all.push({group:'Inscriptions & Bitmap',title:'Inscription positions',description:'Keep the script byte offset of each match without its content.',
-      recipe:full.recipe.replace(/collect inscriptions$/,'field script_offset\ncollect inscription_positions')});
+      recipe:[...full.steps,'field script_offset','collect inscription_positions'].join('\n')});
     for(const draft of global.GatewayAlchemyProtocols?.messages()||[])all.push({group:'Inscriptions & Bitmap',...draft});
     if(global.GatewayAlchemyProtocols?.referenceRecipe){
       add('Protocols','BRC-420 mint candidates','Find recursive content references. Ownership, deployment, MIME and royalty checks are still required.',
@@ -69,7 +118,7 @@
       'state from 0','ingredient txid','between 0 0','sequence down','collect genesis_only',
       'ingredient txid','between 1 *','sequence up','collect after_genesis']);
     add('Examples','Distribute a count','Try block 6. Use the height as a count of six units. Fill two destinations with two and three units and inspect the remaining unit.',
-      ['ingredient height','allocate 2,3 first first last','collect distribution']);
+      ['ingredient height','allocate 2,3 first first last',...collectLines('distribution',allocationKinds)]);
     // Compose the index from the same editable paths as each smaller draft.
     // A shared state origin belongs at the top. Height gates stay on their branch.
     function family(title,description,...names){
@@ -139,6 +188,6 @@
   const kinds={...operations.inscriptions.kinds,sequence_number:'int'};
   const parentKinds={claimed_parent_id:'text',claimed_parents:'text',verified_parents:'text',parent_verified:'bool',parent_id:'text',invalid_parent_count:'uint'};
   const positionFields=c=>Object.fromEntries(Object.entries(c.parent_tag?{...kinds,...parentKinds}:kinds).map(([key,v])=>[c.names[key]||key,v]));
-  global.GatewayAlchemyPresets={templates,allocationKinds};
+  global.GatewayAlchemyPresets={templates,allocationKinds,collectFields,collectLevel,collectLines};
   global.GatewayAlchemyLegacy={operations,colourKinds,orderedColourKinds,decode,fields:positionFields};
 })(window);

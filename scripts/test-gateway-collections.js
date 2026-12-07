@@ -29,51 +29,77 @@ const witness=childrenOf(inputs).find(f=>f.source==='decoded_witness');
 assert.deepEqual(childrenOf(witness)[1].path,['transactions','inputs','witness','data']);
 assert.deepEqual(childrenOf({...whole,steps:['count by block']}),[]);
 assert.deepEqual(childrenOf(items[0]),[]);
-for(const {recipe} of GatewayAlchemyProtocols.messages()){
-  const [record]=describe({recipe});
-  if(record.id==='parcel_checks'){
-    const [checks,winners]=describe({recipe});
-    assert.equal(winners.id,'parcels');
-    for(const vial of [checks,winners]){
-      const keys=childrenOf(vial).map(f=>f.source);
-      for(const key of ['claim_valid','district','parcel','parent_verified','claim_winner_id'])assert.ok(keys.includes(key),key);
-    }
-    continue;
-  }
-  const json=recipe.includes('parse json ');
-  const fields=childrenOf(record);
+const {active,retired}=require('./test-alchemy-catalogue');
+const templates=GatewayAlchemy.templates();
+assert.deepEqual(templates.map(d=>d.title).sort(),[...active].sort());
+const template=title=>templates.find(d=>d.title===title);
+let separated=0;
+for(const draft of templates){
+  const {bottles,origin}=GatewayAlchemy.parse(draft.recipe);
+  assert.equal(GatewayAlchemy.compile(bottles,origin),draft.recipe,draft.title);
+  assert.equal(new Set(bottles.map(b=>b.name)).size,bottles.length,draft.title);
+  const vials=describe(draft);
+  assert.equal(vials.length,bottles.length,draft.title);
+  if(bottles.some(b=>b.suffix.startsWith('field ')))separated++;
+  for(const v of vials)assert.deepEqual(childrenOf(v),[],draft.title+' / '+v.id);
+}
+assert.equal(separated,14);
+const headers=describe(template('Block headers'));
+assert.deepEqual(headers.map(v=>v.id),['header_version','previous_hash','merkle_root','timestamp','bits','nonce']);
+assert(headers.every(v=>v.level==='block'));
+const wire=describe(template('Fields'));
+assert.equal(wire.length,24);
+for(const v of wire)assert.equal(v.level,GatewayAlchemyFields.find(f=>f.id===v.id).level,v.id);
+assert.deepEqual(describe(template('Inscriptions')).map(v=>v.id),[
+  'inscriptions_content_type','inscriptions_body','inscriptions_body_length','inscriptions_match_index',
+  'inscriptions_script_offset','inscriptions_txid','inscriptions_has_body','inscriptions_pair_tag','inscriptions_pair_value'
+]);
+assert.deepEqual(describe(template('Distribute a count')).map(v=>v.id),
+  Object.keys(GatewayAlchemyPresets.allocationKinds).map(k=>'distribution_'+k));
+const {collectFields,collectLines}=GatewayAlchemyPresets;
+assert.deepEqual(collectFields('value_sats'),{});
+assert.deepEqual(collectFields('decoded_output'),{value_sats:'sats',output_script_length:'number',script_pubkey:'hex'});
+assert(!Object.hasOwn(collectFields(null,{},true),'trace_role'));
+assert.equal(collectFields(null,{},true,true).trace_role,'text');
+assert.equal(collectFields(null,{trace_role:'bool'},true,true).trace_role,'bool');
+const names=collectLines('z'.repeat(48),{protocol:'text',ticker:'text'},['z'.repeat(39)+'_protocol']).map(s=>s.split(' ')[1]);
+assert.equal(new Set(names).size,2);
+assert(names.every(name=>name.length<=48));
+assert(!names.includes('z'.repeat(39)+'_protocol'));
+for(const {recipe,title} of GatewayAlchemyProtocols.messages()){
   const token=recipe.match(/parse (?:json|cbor) (\S+)/)[1];
   const keys=JSON.parse(Buffer.from(token,'base64url')).map(f=>f.name);
+  assert.deepEqual(GatewayAlchemy.parse(recipe).bottles.map(b=>b.suffix),keys.map(k=>'field '+k));
+  if(title==='BRC-20 messages')assert.deepEqual(keys,['protocol','operation','ticker','amount','maximum','limit','decimals']);
+  if(recipe.includes('parse cbor '))assert.deepEqual(keys,['name','description','edition','first_trait','first_value']);
+  // A saved whole record must still describe its original children.
+  const old=recipe.split('\ncollect ')[0]+'\ncollect legacy';
+  const fields=childrenOf(describe({recipe:old})[0]);
   assert.deepEqual(fields.map(f=>f.source),keys);
-  if(recipe.endsWith('collect brc20_messages'))assert.deepEqual(keys,['protocol','operation','ticker','amount','maximum','limit','decimals']);
-  if(!json)assert.deepEqual(keys,['name','description','edition','first_trait','first_value']);
-  assert.deepEqual(fields[0].path,[json?'protocol':'name']);
-  const projected=recipe.replace('\ncollect ','\nfield '+fields[0].source+'\ncollect ');
+  assert.deepEqual(fields[0].path,[keys[0]]);
+  const projected=old.replace('\ncollect ','\nfield '+keys[0]+'\ncollect ');
   assert.deepEqual(childrenOf(describe({recipe:projected})[0]),[]);
 }
-for(const [name,op] of Object.entries(GatewayAlchemyPresets.operations)){
-  const draft=GatewayAlchemy.templates().find(p=>p.title===op.title).recipe;
-  if(name==='references'){
-    assert.ok(draft.includes('structure '));
-    assert.deepEqual(childrenOf(describe({recipe:draft})[0]).map(f=>f.source),
-      ['content_type','source_id','body','body_length','match_index','script_offset','txid']);
-  }
-  if(name==='inscriptions')assert.ok(draft.includes('number_positions '));
-  const recipe=name==='references'?'blocks\ningredient decoded_tx\nresolve references\ncollect legacy':draft;
+const [checks,winners]=describe({recipe:retired['Bitmap parcel claims']});
+assert.equal(winners.id,'parcels');
+for(const vial of [checks,winners]){
+  const keys=childrenOf(vial).map(f=>f.source);
+  for(const key of ['claim_valid','district','parcel','parent_verified','claim_winner_id'])assert.ok(keys.includes(key),key);
+}
+for(const [name,op] of Object.entries(GatewayAlchemyLegacy.operations)){
+  const recipe=name==='references'?'blocks\ningredient decoded_tx\nresolve references\ncollect legacy':retired[op.title];
+  if(name==='inscriptions')assert.ok(recipe.includes('number_positions '));
   const [record]=describe({recipe});
   assert.deepEqual(childrenOf(record).map(f=>f.source),Object.keys(op.kinds),name);
   const filtered=recipe.replace('\ncollect ','\nfilter event eq send\ncollect ');
   assert.deepEqual(childrenOf(describe({recipe:filtered})[0]).map(f=>f.source),Object.keys(op.kinds),name);
 }
-for(const name of ['Coloured coins','Mark an output']){
-  const {recipe}=GatewayAlchemy.templates().find(p=>p.title===name);
-  const [record]=describe({recipe});
-  assert.deepEqual(childrenOf(record).map(f=>f.source),Object.keys(GatewayAlchemyPresets.colourKinds));
-  const projected=recipe.replace('\ncollect ','\nfield length\ncollect ');
-  assert.deepEqual(childrenOf(describe({recipe:projected})[0]),[]);
-}
-for(const [title,kinds] of [['Distribute a count',GatewayAlchemyPresets.allocationKinds],['Custom coloured coins',GatewayAlchemyPresets.orderedColourKinds]]){
-  const {recipe}=GatewayAlchemy.templates().find(p=>p.title===title);
+for(const [recipe,kinds] of [
+  [retired['Coloured coins'],GatewayAlchemyLegacy.colourKinds],
+  [retired['Mark an output'],GatewayAlchemyLegacy.colourKinds],
+  [retired['Custom coloured coins'],GatewayAlchemyLegacy.orderedColourKinds],
+  ['blocks\ningredient height\nallocate 2,3 first first last\ncollect distribution',GatewayAlchemyPresets.allocationKinds]
+]){
   assert.deepEqual(childrenOf(describe({recipe})[0]).map(f=>f.source),Object.keys(kinds));
   const scalar=recipe.replace('\ncollect ','\nfield length\ncollect ');
   assert.deepEqual(childrenOf(describe({recipe:scalar})[0]),[]);

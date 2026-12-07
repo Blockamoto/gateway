@@ -41,6 +41,11 @@ func bLookupRowIdentity(r bTrackResult, i int) (bLookupMatch, error) {
 		}
 	}
 
+	if raw := row.Fields["occurrence_index"]; r.Kind == "alchemy" && len(raw) > 0 && string(raw) != "null" {
+		if json.Unmarshal(raw, &m.OccurrenceIndex) != nil || m.OccurrenceIndex == nil || *m.OccurrenceIndex < 0 {
+			return m, fmt.Errorf("invalid occurrence index at height %d", r.Height)
+		}
+	}
 	return m, nil
 }
 

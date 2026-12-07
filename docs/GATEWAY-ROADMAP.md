@@ -153,3 +153,7 @@ Before splitting composite vials, validate the parent of every saved field, incl
 Saved projections now reject misplaced parents and check identity before skipping missing values. Three matches retained positions 0, 8 and 14 with labels only at 0 and 14. All 209 Python tests, focused Go tests and nine compiled migration checks passed. The compiled browser accepted all 22 drafts and preserved Bitcoin and sat navigation. Eight presets still lack positive samples. No legacy data conversion or full-chain benchmark ran.
 
 Next, [split composite fields](ALCHEMY-FIELD-JOINS.md) behind grouped selection in Collect. Start with the six header fields and compare reconstructed rows, saved revision recovery and read cost with the current header vial. Preserve existing readers.
+
+### Individual collection vials
+
+The [individual vial contract](ALCHEMY-FIELD-JOINS.md) now applies to all 22 library drafts. Test projections against unchanged Bitcoin fields, archived script matches and typed saved sources. Next, verify dense Timeline writes and recovery costs, including repeated child groups and sparse records with no selected values. Keep independent-source joins and packaging separate.

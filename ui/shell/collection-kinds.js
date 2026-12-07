@@ -6,7 +6,7 @@
   const normalize=k=>Object.hasOwn(labels,k)?k:'records';
   function fromPath(path,suffix=''){
     if(!Array.isArray(path)||!path.length)return 'records';
-    if(suffix||path.some(step=>/^(?:(?:sum|min|max|count) by |range )/.test(step)))return 'aggregates';
+    if((suffix&&!suffix.startsWith('field '))||path.some(step=>/^(?:(?:sum|min|max|count) by |range )/.test(step)))return 'aggregates';
     path=global.GatewayAlchemy?.ledgerPath?.(path)??path;
     if(path.length===2&&path[0]==='decoded_tx'&&
        /^(?:ledger (?:utxo|addresses|sat_ranges(?:(?: (?:first|last)){3})?)|track brc20_balances)$/.test(path[1]))return 'state';

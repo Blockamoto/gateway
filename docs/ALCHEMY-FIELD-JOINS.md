@@ -27,7 +27,25 @@ The [audit](ALCHEMY-RECIPE-PARITY.md) names all 24 retired examples. No automati
 | Preserve separate branch and match identities (5) | BRC-420 mint candidates, BRC-420 index, BRC 2.0 messages, BRC 2.0 withdrawals, BRC 2.0 index |
 | Number fragments before projecting (1) | Distribute a count |
 
-The split is a design requirement. This build validates saved field positions before projecting optional values. It leaves existing recipe definitions, hashes and indexes intact. A saved token read through an intermediate vial may lack its original script family declaration. The reader checks for one valid parent path in that case. Carrying the declaration through every revision remains open. Before enforcing the split, provide projections for every existing record field including repeated tags and diagnostics, compare reconstructed rows and require explicit new revisions.
+### Individual vials in the experimental build
+
+The 14 composite presets now use separate vials, and eight already collected single fields. Open **Collect**, select a record and tick the fields to keep. Removing or renaming one vial leaves its siblings in place. Diagnostic traces are optional. A script or raw block kept as bytes is one value. No packaging control is required.
+
+For example, the following recipe produces three columns. The first two are output fields and the third belongs to each input.
+
+```text
+blocks
+ingredient decoded_tx
+collect amount field value_sats
+collect locking_script field script_pubkey
+collect funding_id field prev_txid
+```
+
+Consecutive projections share the original processing stream. A branch inside this recipe resumes that stream. A later recipe reading the saved amount receives only the scalar amount with its position. A repeated tag pair or allocation fragment carries a zero-based occurrence index within its parent. Never join two different repeated groups by index alone.
+
+Existing combined recipes keep their original text on open. Applying text in the editor or editing a combined vial produces separate fields. The engine can still read and run old syntax. Existing indexes are unchanged. A saved token read through an intermediate vial may lack its original script family declaration. The reader checks for one valid parent path in that case. Carrying the declaration through every revision remains open. Entirely absent optional fields produce no values. Keep an identifying field such as match index when every other field can be absent.
+
+The 24-column Fields preset returned 111,197 values for block 792435. A projected run is bounded at 150,000 values and remains subject to the byte and work limits. Run Test previews 25 values per page. Larger runs can still require fewer fields or a shorter range. The full-chain storage cost has not been measured.
 
 ## How two branches meet
 

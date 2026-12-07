@@ -37,10 +37,15 @@ func (e bTrackEntry) walkCollectionPaths(visit func(string, []string), writer fu
 			}
 			path = saved[w[1]]
 		case "collect":
-			if len(w) == 2 {
+			if len(w) == 2 || len(w) == 4 && w[2] == "field" {
 				// Cap the slice so a later branch cannot overwrite this path.
 				saved[w[1]] = path[:len(path):len(path)]
-				visit(w[1], saved[w[1]])
+				published := saved[w[1]]
+				if len(w) == 4 {
+					// Branches resume the stream, only this vial projects a field.
+					published = append(published, "field "+w[3])
+				}
+				visit(w[1], published)
 			}
 		default:
 			path = append(path, strings.Join(w, " "))

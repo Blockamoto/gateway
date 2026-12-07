@@ -134,7 +134,7 @@
         heading.append(el('th','Position'),el('th','Saved value'));
         for(const r of d.matches){
           const tr=rows.insertRow(),coords=[];
-          for(const [key,title] of [['input_index','Input'],['output_index','Output'],['item_index','Witness'],['token_index','Token']])
+          for(const [key,title] of [['input_index','Input'],['output_index','Output'],['item_index','Witness'],['token_index','Token'],['occurrence_index','Occurrence']])
             if(r[key]!=null)coords.push(title+' '+fmt(r[key]));
           tr.insertCell().textContent=coords.join(' · ')||'Transaction '+fmt(row.tx_index);
           const cell=tr.insertCell();
@@ -255,6 +255,7 @@
         const tr=body.insertRow(),cell=tr.insertCell();cell.append(showPosition(r));
         if(r.item_index!=null)cell.append(el('small','Witness '+r.item_index));
         if(r.token_index!=null)cell.append(el('small','Token '+r.token_index));
+        if(r.occurrence_index!=null)cell.append(el('small','Occurrence '+r.occurrence_index));
         if(links){
           tr.insertCell().textContent=r.txid||'—';tr.insertCell().textContent=r.value_sats??'—';tr.insertCell().textContent=r.script_pubkey??'—';
         }else{

@@ -633,3 +633,10 @@
 #workspace-alchemy-panel .al-memory~button{margin-top:10px}
 #workspace-alchemy-panel #al-memory-map{overflow-wrap:anywhere;font-weight:600;color:var(--sky)}
 #workspace-alchemy-panel #al-memory-map[data-error]{color:var(--accent)}
+
+.al-vial-fields{display:grid;gap:4px;margin:12px 0;padding:8px;min-width:0;border:1px solid var(--line);border-radius:10px}
+.al-vial-fields legend{padding:0 6px;font-size:13px;color:var(--text)}
+.al-vial-fields .al-retain{padding:7px 5px;border-radius:6px}
+.al-vial-fields .al-retain:has(:checked){background:color-mix(in srgb,var(--accent) 9%,transparent)}
+.al-vial-fields .al-retain span{min-width:0;overflow-wrap:anywhere}
+.al-vial-fields .al-retain small{margin-left:auto;text-align:right;color:var(--muted);font-size:11px}

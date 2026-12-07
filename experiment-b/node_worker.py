@@ -7,7 +7,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import json
 import alchemy
-from engine import Engine, MAX_ROWS, VERSION, encoded, digest, instructions, state_definition
+from engine import Engine, MAX_ROWS, MAX_PROJECTED_ROWS, collection_limit, VERSION, encoded, digest, instructions, state_definition
 from bitcoin import header_row, MAX_BLOCK_BYTES, parse_block
 from recipe_api import RecipeAPI
 import sources
@@ -104,7 +104,7 @@ def saved_operation(lines, body):
         raise ValueError("Invalid saved block height or hash")
     entries = body.get("rows")
     inventory = body.get("transactions")
-    if (not isinstance(entries, list) or len(entries) > MAX_ROWS
+    if (not isinstance(entries, list) or len(entries) > MAX_PROJECTED_ROWS
             or not isinstance(inventory, list) or len(inventory) > MAX_BLOCK_BYTES//60):
         raise ValueError("Supply bounded saved rows and transaction inventory")
     count = body.get("transaction_count", 0)
@@ -130,7 +130,7 @@ def saved_operation(lines, body):
         contract = alchemy.source_contract(spec, instructions(body["producer"]), height)
     selected = alchemy.saved_rows(field, body.get("bottle"), height, block_hash, txs, entries,
                                   spec=spec, contract=contract)
-    budget = {"work": 32 * MAX_ROWS, "out": MAX_ROWS, "bytes": 32_000_000}
+    budget = {"work": 32 * MAX_ROWS, "out": collection_limit(steps), "bytes": 32_000_000}
     state, keyed = None, None
     if definition:
         if height < definition["origin"]:
@@ -154,7 +154,7 @@ def saved_operation(lines, body):
     rows = [dict(fields=r, **{k:r[k] for k in positions if r[k] is not None}) for r in result]
     referenced = {r["tx_index"] for r in result if r["tx_index"] is not None}
     transactions = [tx for tx in inventory if tx["tx_index"] in referenced]
-    reply = {"height":height, "block_hash":block_hash, "kind":"alchemy", "schema":alchemy.SCHEMA,
+    reply = {"height":height, "block_hash":block_hash, "kind":"alchemy", "schema":alchemy.result_schema(steps),
             "transactions":transactions, "transaction_count":count if count != len(transactions) else 0,
             "rows":rows}
     if definition:

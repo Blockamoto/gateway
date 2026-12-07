@@ -40,26 +40,34 @@
     const bytes=new TextEncoder().encode(JSON.stringify(value));
     return btoa(Array.from(bytes,b=>String.fromCharCode(b)).join('')).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
   }
-  function example(s,label,title,bottle,description,first=''){
-    const encoded=token(s);
-    const recipe=['blocks',first&&'state from 792435','ingredient decoded_witness_script','structure '+encoded,
-      first&&'first by '+first,'collect '+bottle].filter(Boolean).join('\n');
-    return {s,label,title,recipe,description};
+  // Reader definitions load before the editor and the collection catalogue.
+  // Materialise each recipe only once all three are available.
+  function collectStructure(name,s){
+    const {collectFields,collectLines}=global.GatewayAlchemyPresets;
+    return collectLines(name,collectFields(null,global.GatewayAlchemy.readerFields(s),true));
+  }
+  function collectParsed(name,rules){
+    return global.GatewayAlchemyPresets.collectLines(name,Object.fromEntries(rules.map(r=>[r.name,r.type])));
+  }
+  function example(s,label,title,bottle,description,start,first=''){
+    const steps=['blocks',first&&'state from '+start,'ingredient decoded_witness_script','structure '+token(s),
+      first?'first by '+first:'since '+start].filter(Boolean);
+    return {s,label,title,description,steps,get recipe(){return [...steps,...collectStructure(bottle,s)].join('\n')}};
   }
   const presets=[
     example(base,'Inscriptions example','Inscriptions','inscriptions',
-      'Read inscription envelopes from witness script candidates. Keep the tags, joined content and source positions.'),
+      'Read inscription envelopes from witness script candidates. Keep the tags, joined content and source positions.',767430),
     example(district,'Bitmap districts','Bitmap districts','districts',
-      'From block 792435, keep the first eligible claim per district. Match exact ASCII bytes in text/plain, ignore the charset and check the reveal height.','district'),
+      'From block 792435, keep the first eligible claim per district. Match exact ASCII bytes in text/plain, ignore the charset and check the reveal height.',792435,'district'),
     example(parcel,'Bitmap parcel candidates','Bitmap parcel candidates','parcel_candidates',
-      'Match exact ASCII bytes and read the first declared parent. A match alone does not verify ownership.')
+      'Match exact ASCII bytes and read the first declared parent. A match alone does not verify ownership.',792435)
   ];
   // These are full recipes, not additional envelope readers. Every parsing
   // and filtering step can be edited independently of the inscription marker.
   function referenceRecipe(){
     const references={...base,name:'Read recursive references',body_rule:{
       pattern:"/content/{source_id:hex64+'i'+u32}",media:'',media_field:'',max_height:'',charset:'bytes'}};
-    return ['ingredient decoded_witness_script','structure '+token(references),'collect references'];
+    return ['ingredient decoded_witness_script','structure '+token(references),...collectStructure('references',references)];
   }
   function messages(){
     const metadata={...base,name:'Read inscription metadata',fields:[{tag:'05',name:'metadata',type:'concat'}]};
@@ -70,7 +78,7 @@
     function message(title,description,protocol,keys,bottle,...conditions){
       const fields=Object.entries({protocol:'p',operation:'op',...keys}).map(([name,key])=>({name,path:[key],type:'text'}));
       return {title,description,group:'Protocols',recipe:[...prefix(base),'field body','parse json '+token(fields),
-        'filter protocol eq '+protocol,...conditions,'collect '+bottle].join('\n')};
+        'filter protocol eq '+protocol,...conditions,...collectParsed(bottle,fields)].join('\n')};
     }
     const properties=[
       {name:'name',path:['name'],type:'text'},
@@ -87,9 +95,9 @@
       message('BRC 2.0 withdrawals','Read requests to withdraw from the programmable module. Execution status is unknown.',
         'brc20-module',{module:'module',ticker:'tick',amount:'amt'},'brc2_withdrawals','filter operation eq withdraw','filter module eq BRC20PROG'),
       {title:'BRC-20 messages',description:'Read inscription bodies with p equal to brc-20. Inspect operations, tickers and exact amount text. Balances and transfer validity are outside this recipe.',
-        recipe:[...prefix(base),'field body','parse json '+token(brc20),'filter protocol eq brc-20','collect brc20_messages'].join('\n')},
+        recipe:[...prefix(base),'field body','parse json '+token(brc20),'filter protocol eq brc-20',...collectParsed('brc20_messages',brc20)].join('\n')},
       {title:'Inscription metadata (CBOR)',description:'Join tag 5 bytes in order. Read a name, description, edition and the first attribute. Edit the paths to match your metadata.',
-        recipe:[...prefix(metadata),'field metadata','parse cbor '+token(properties),'collect inscription_metadata'].join('\n')}
+        recipe:[...prefix(metadata),'field metadata','parse cbor '+token(properties),...collectParsed('inscription_metadata',properties)].join('\n')}
     ];
   }
   // Mirror alchemy_structure._body_rule. Only bounded tokens are allowed.

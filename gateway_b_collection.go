@@ -69,6 +69,26 @@ type bCollectionReply struct {
 	Changes     map[string]json.RawMessage `json:"key_changes"`
 }
 
+// Older pinned consumers predate the occurrence column. Only an entirely
+// null column can be removed without changing the identity of a saved value.
+func (r *bTrackResult) fitCollectionSchema(schema map[string]string) error {
+	if _, exists := schema["occurrence_index"]; !exists && r.Schema["occurrence_index"] == "uint?" {
+		for _, row := range r.Rows {
+			if string(row.Fields["occurrence_index"]) != "null" {
+				return fmt.Errorf("saved occurrence requires a new recipe revision")
+			}
+		}
+		delete(r.Schema, "occurrence_index")
+		for _, row := range r.Rows {
+			delete(row.Fields, "occurrence_index")
+		}
+	}
+	if !maps.Equal(r.Schema, schema) {
+		return fmt.Errorf("collection result differs from admitted schema")
+	}
+	return nil
+}
+
 func (a *app) evaluateCollection(ctx context.Context, e bTrackEntry, src *bCollectionSource, height int64, hash string, prior bTrackPrior) (json.RawMessage, error) {
 	producer, err := readBTrackFile(a.dataDir, src.ID, src.Revision)
 	if err != nil {
@@ -107,7 +127,10 @@ func (a *app) evaluateCollection(ctx context.Context, e bTrackEntry, src *bColle
 		return nil, err
 	}
 	r := reply.bTrackResult
-	if r.Height != height || r.Hash != hash || r.Kind != e.Kind || !maps.Equal(r.Schema, e.Schema) || r.Rows == nil {
+	if err := r.fitCollectionSchema(e.Schema); err != nil {
+		return nil, err
+	}
+	if r.Height != height || r.Hash != hash || r.Kind != e.Kind || r.Rows == nil {
 		return nil, fmt.Errorf("collection result differs from admitted schema or block")
 	}
 	if tree != nil && r.Checkpoint != nil {

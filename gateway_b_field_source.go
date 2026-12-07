@@ -29,7 +29,7 @@ func (e bTrackEntry) directFieldBottle(field string) string {
 	if e.Kind != "alchemy" || field == "" {
 		return ""
 	}
-	started, direct := false, false
+	started, source := false, ""
 	for _, line := range strings.Split(e.Recipe, "\n") {
 		w := strings.Fields(line)
 		if len(w) == 0 {
@@ -43,17 +43,23 @@ func (e bTrackEntry) directFieldBottle(field string) string {
 			continue
 		}
 		if len(w) == 2 && w[0] == "ingredient" {
-			direct = w[1] == field
-		} else if w[0] == "collect" && direct {
+			source = w[1]
+		} else if w[0] == "collect" && source != "" {
+			// Only a validated, untransformed Bitcoin record can expose its
+			// native children as complete columns. Never trust a parsed JSON key.
+			if len(w) == 4 && w[2] == "field" && w[3] == field &&
+				(strings.HasPrefix(source, "decoded_") || source == "stored_block" || source == "derived_block") {
+				return w[1]
+			}
 			// A running suffix affects only that collection.
-			if len(w) != 2 {
+			if len(w) != 2 || source != field {
 				continue
 			}
 			// The first direct collection already contains every occurrence.
 			// Do not concatenate later aliases and double-count its rows.
 			return w[1]
 		} else {
-			direct = false
+			source = ""
 		}
 	}
 	return ""

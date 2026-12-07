@@ -11,6 +11,13 @@ const families={
 
 async function verify({page,act,click,code,stage,review,item,collect}){
   const drafts=await page.evaluate(()=>GatewayAlchemy.templates());
+  const leaves={
+    decoded_header:'header_version previous_hash merkle_root timestamp bits nonce'.split(' '),
+    decoded_tx:'tx_version marker flag input_count prev_txid prev_vout input_script_length script_sig sequence witness_count witness_data_length witness_item output_count value_sats output_script_length script_pubkey locktime'.split(' '),
+    decoded_witness_script:'witness_opcode witness_push witness_token_error witness_token_bytes'.split(' ')
+  };
+  const lines=(key,prefix='')=>['ingredient '+key,...(leaves[key]
+    ?leaves[key].map(k=>'collect '+prefix+k+' field '+k):['collect '+(prefix?'result':key)])];
   // Lock every library ingredient to a route offered on a blank bench.
   const routes={
     raw_block:['take:raw_block'],transaction_count:['take:transaction_count'],
@@ -33,7 +40,8 @@ async function verify({page,act,click,code,stage,review,item,collect}){
       else await click('browse:'+step,'browse:'+step);
     }
     await stage(2);await review.locator('button.al-review-item').last().click();await collect('result');
-    assert.equal(await code(),'blocks\ningredient '+key+'\ncollect result',key);
+    assert.equal(await code(),['blocks',...lines(key,'result_')].join('\n'),key);
+    assert.equal(await page.locator('.al-vial-slot.is-kept').count(),leaves[key]?.length||1,key);
   }
   const preset=title=>{
     const index=drafts.findIndex(t=>t.title===title);
@@ -63,7 +71,7 @@ async function verify({page,act,click,code,stage,review,item,collect}){
 
   await click(preset('Fields'));
   const fields=['decoded_header','transaction_count','decoded_tx'];
-  const expected=['blocks',...fields.flatMap(k=>['ingredient '+k,'collect '+k])].join('\n');
+  const expected=['blocks',...fields.flatMap(k=>lines(k))].join('\n');
   assert.equal(await code(),expected);
   await stage(0);
   assert.equal(await review.getByRole('checkbox').count(),3);
@@ -72,12 +80,25 @@ async function verify({page,act,click,code,stage,review,item,collect}){
   }
 
   await stage(2);
-  await review.getByText('Collect as one block record').click();
-  const packed='blocks\ningredient stored_block\ncollect stored_block';
-  assert.equal(await code(),packed);
-  await stage(0);assert.equal(await review.getByRole('checkbox').count(),3);
-  await stage(2);await review.getByText('Split into three vials').click();
-  assert.equal(await code(),expected);
+  assert.equal(await review.getByText('Collect as one block record').count(),0);
+  assert.equal(await page.locator('.al-vial-slot.is-kept').count(),24);
+  const amount=page.locator('.al-vial-slot.is-kept').filter({hasText:'value_sats'});
+  await amount.locator('.al-vial-open').click();
+  assert.match(await page.locator('.al-position-keys').innerText(),/Output index/);
+  await collect('my_amount');
+  assert.equal(await code(),expected.replace('collect value_sats field','collect my_amount field'));
+  await click('new');await stage(0);await click('browse:Header');await stage(2);
+  await page.locator('.al-vial-slot:not(.is-kept) .al-vial-open').first().click();
+  assert.equal(await page.locator('[data-al-vial-key]:checked').count(),6);
+  await click('select-vials:none');
+  await page.locator('[data-al-vial-key="nonce"]').check();
+  await click('collect');
+  assert.equal(await code(),'blocks\ningredient decoded_header\ncollect nonce field nonce');
+  await stage(2);
+  await page.locator('.al-vial-slot:not(.is-kept) .al-vial-open').first().click();
+  assert.equal(await page.locator('[data-al-vial-key]:checked').count(),5);
+  await click('collect');
+  assert.equal(await page.locator('.al-vial-slot.is-kept').count(),6);
   for(const title of ['Block height and hash','Distribute a count']){
     await click('library','shelf:Presets',preset(title));await stage(0);
     assert.deepEqual(await review.getByRole('checkbox').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label'))),['Use Header']);

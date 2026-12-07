@@ -16,6 +16,13 @@
         // Retain the original recipe for editing and revision checks.
         const [source,...steps]=global.GatewayAlchemy.ledgerPath?.(path)??path,f=field(source);
         const {level,tableLevels}=global.GatewayAlchemy.resultPosition(path,suffix);
+        if(suffix?.startsWith('field ')){
+          const key=suffix.slice(6);
+          const native=!steps.length&&Object.hasOwn(records,source)&&field(key);
+          const label=native&&name===key?native.label:human(name);
+          return {id:name,name,label,source:native?key:source,level,steps:native?[]:[...steps,suffix],isBottle:true,
+            opcode:!!native&&/^(input|output|witness)_opcode$/.test(key)};
+        }
         if(suffix)steps.push(suffix);
         const label=name===source&&f?f.label:human(name);
         const reader=steps.find(step=>step.startsWith('structure '));

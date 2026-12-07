@@ -242,6 +242,7 @@ def allocation_config(args):
 
 def distribute(rows, budget, capacities, policy):
     result = []
+    last_position, occurrence = None, 0
     for row in rows:
         total = row["value"]
         if type(total) is not int or not 0 <= total < 2**64:
@@ -256,6 +257,12 @@ def distribute(rows, budget, capacities, policy):
         for i in order if policy[1] == "first" else reversed(order):
             sizes[i] = min(remaining, sizes[i])
             remaining -= sizes[i]
+        # Keep fragments at one Bitcoin position distinct even if several
+        # source rows share that position. Assign before any downstream filter.
+        position = tuple(row.get(k) for k in ("tx_index", "input_index", "output_index",
+                                               "item_index", "token_index"))
+        if position != last_position:
+            last_position, occurrence = position, 0
         for _, source, dest, offset, length, step in alchemy_allocation.allocate(total, sizes, [(0,total)], policy):
             fields = dict(event="remainder" if dest is None else "allocation", total=total,
                           source_offset=source, offset=offset, length=length, source_step=step)
@@ -264,7 +271,8 @@ def distribute(rows, budget, capacities, policy):
             if len(result) >= min(150000, budget["work"]):
                 raise ValueError("Distribute exceeds the intermediate row budget")
             value = record_json("allocation", fields, budget)
-            result.append(dict(row, value=value, _fields=fields))
+            result.append(dict(row, value=value, _fields=fields, occurrence_index=occurrence))
+            occurrence += 1
     return result
 
 

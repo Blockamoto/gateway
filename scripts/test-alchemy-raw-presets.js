@@ -40,11 +40,11 @@ async function main() {
     // These fixed blocks contain known examples. Never count a silently empty
     // projection as evidence that its parser still works.
     const expectedCounts = new Map([
-      ['Block headers',2], ['Raw blocks',2], ['Fields',6], ['Transaction locator',2],
+      ['Block headers',12], ['Raw blocks',2], ['Fields',40], ['Transaction locator',2],
       ['Block height and hash',4], ['Output spender links',4], ['Output values',2],
-      ['Output scripts',2], ['Inscriptions',877], ['Bitmap districts',1],
-      ['Inscription positions',877], ['BRC-20 messages',394],
-      ['Counter ranges',2], ['Distribute a count',1]
+      ['Output scripts',2], ['Inscriptions',7893], ['Bitmap districts',10],
+      ['Inscription positions',877], ['BRC-20 messages',1579],
+      ['Counter ranges',2], ['Distribute a count',7]
     ]);
     let populated = 0;
     const failures = [];
@@ -57,12 +57,22 @@ async function main() {
           expectedCounts.delete(title);
         }
         if (rows.length) populated++;
+        if (title==='Fields') {
+          const amount=rows.find(r=>r.bottle==='value_sats');
+          assert.equal(amount.value,5000000000);
+          assert.equal(amount.output_index,0);
+          assert.equal(amount.group,'output');
+          const dense=await run(recipe,792435);
+          assert.equal(dense.count,111197);
+        }
         if (/^state from 792435$/m.test(recipe)) {
-          assert.equal(rows.length, 1);
+          assert.equal(rows.length, 10);
           assert.equal(rows[0].height, 792435);
-          const record = JSON.parse(rows[0].value);
+          const record = rows.find(r=>r.bottle==='districts_district');
+          assert(rows.every(r=>r.tx_index===record.tx_index && r.input_index===record.input_index &&
+            r.item_index===record.item_index && r.token_index===record.token_index));
           assert.equal(title, 'Bitmap districts');
-          assert.equal(record.district, 0);
+          assert.equal(record.value, 0);
           assert.equal(record.tx_index, 953);
         }
         console.log(title, count, rows[0]?.height ?? '-');

@@ -40,7 +40,7 @@
       if(op==='collect'){
         streams.set(a,path);
         const period=({'2016':'difficulty period','210000':'halving era'})[c]||c+' blocks';
-        const suffix=b==='running'?' (running total)':b==='every'?' (total per '+period+')':'';
+        const suffix=b==='field'?' → '+c.replaceAll('_',' '):b==='running'?' (running total)':b==='every'?' (total per '+period+')':'';
         bottles.push(a+' — '+path+suffix);
       }
     }

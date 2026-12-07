@@ -16,11 +16,12 @@ import (
 )
 
 const (
-	bColumnVersion   = 1
-	bColumnMaxRows   = 100000 // engine.MAX_ROWS
-	bColumnMaxFields = 4096
-	bColumnMaxCells  = 4_000_000
-	bColumnBudget    = 2 * bTrackResultMaxBytes
+	bColumnVersion      = 1
+	bColumnMaxRows      = 100000 // engine.MAX_ROWS
+	bColumnMaxProjected = 150000 // engine.MAX_PROJECTED_ROWS
+	bColumnMaxFields    = 4096
+	bColumnMaxCells     = 4_000_000
+	bColumnBudget       = 2 * bTrackResultMaxBytes
 )
 
 var errColumnReceipt = errors.New("invalid or oversized column receipt")
@@ -73,13 +74,20 @@ const (
 	columnLiteral
 )
 
+func bColumnRowLimit(r *bTrackResult) int {
+	if r.Kind == "alchemy" && r.Schema["occurrence_index"] == "uint?" {
+		return bColumnMaxProjected
+	}
+	return bColumnMaxRows
+}
+
 func bEncodeColumnReceipt(r *bDexReceipt) ([]byte, error) {
 	if r == nil {
 		return nil, errColumnReceipt
 	}
 	header := *r
 	tx, rows := r.Result.Transactions, r.Result.Rows
-	if len(tx) > bColumnMaxRows || len(rows) > bColumnMaxRows {
+	if len(tx) > bColumnMaxRows || len(rows) > bColumnRowLimit(&r.Result) {
 		return nil, errColumnReceipt
 	}
 	header.Result.Transactions = nil
@@ -269,7 +277,7 @@ func bDecodeColumnReceipt(raw []byte, r *bDexReceipt) error {
 		rec.Result.Transactions = tx
 	}
 	var rows []bTrackRow
-	if n := rd.limit(bColumnMaxRows + 1); n > 0 {
+	if n := rd.limit(bColumnRowLimit(&rec.Result) + 1); n > 0 {
 		if n-1 > len(rd.data)/5 {
 			return errColumnReceipt
 		}

@@ -94,7 +94,7 @@ window.GatewayTableFields=(()=>{
     const positionKey=row=>indices.map(k=>row[k]??'').join('/');
     function descriptor(entry,vial){
       const id=JSON.stringify([entry.id,vial.id]);
-      const owner=vial.level==='token'?/^(input|output|witness)_/.exec(vial.source)?.[1]:null;
+      const owner=vial.level==='token'?/^(?:decoded_)?(input|output|witness)_/.exec(vial.source)?.[1]:null;
       return {id,recipe:entry.id,revision:entry.revision,key:vial.id,kinds:(vial.tableLevels||[vial.level]).map(level=>rowKinds[level]).filter(Boolean),owner,
         label:entry.title+' · '+vial.label,opcode:vial.opcode,
         open:()=>focusCollection(entry.id,vial.id,vial.label,undefined,entry.title,undefined,vial.opcode)};
@@ -400,6 +400,7 @@ window.GatewayTableFields=(()=>{
           const where=row.insertCell();where.textContent=window.GatewayBitcoinSheet.blocator(position);
           if(count(item.item_index))where.append(' / witness '+item.item_index);
           if(count(item.token_index))where.append(' / token '+item.token_index);
+          if(count(item.occurrence_index))where.append(' / occurrence '+item.occurrence_index);
           if(count(fields.from_height)&&fields.from_height!==h)where.append(' · from block '+fields.from_height);
           const value=fields.bottle===key?fields.value:fields[key],cell=row.insertCell();
           if(window.GatewayBottleTable?.mount(cell,value,key,{path:focused.path,opcode:focused.opcode,open:!!focused.path?.length}))cell.dataset.savedBottle='';

@@ -39,17 +39,23 @@ async function main(){
      return data;
    }
    const result=await runDraft();
-   assert.equal(result.count,6);
-   assert.deepEqual(result.rows.filter(row=>row.bottle==='transaction_count').map(row=>row.value),[1,1]);
-   await a.locator('.bt-record').first().waitFor();
+   assert.equal(result.count,40);
+   // Run Test previews the first 25 of 40 values.
+   assert.equal(result.rows.length,25);
+   assert.deepEqual(result.rows.filter(row=>row.bottle==='transaction_count').map(row=>row.value),[1]);
+   assert.equal(result.rows.find(r=>r.bottle==='value_sats').output_index,0);
    await act('collapse').click();
    await act('add').click();
    await act('saved').waitFor();
    assert.equal((await recipeList()).length,1);
    await act('new').click();await act('library').click();
    await act('load:0').click();
+   await page.waitForFunction(()=>document.querySelector('#al-title')?.value==='Fields');
    assert.equal(await a.locator('#al-title').inputValue(),'Fields');
-   await act('library').click();await act('shelf:Presets').click();
+   await act('library').click();
+   // Leave the hover-expanded workspace bar before using the controls below it.
+   await page.mouse.move(15,750);
+   await act('shelf:Presets').click();
    await pick('Inscriptions');
    assert.equal(await a.locator('#al-from').inputValue(),'767430');
    for(const [i,t] of presets.entries()){
@@ -74,7 +80,7 @@ async function main(){
      const title='Check '+format;
      const save=await page.request.post(registry,{headers:{Origin:url.origin},data:{id:'test-'+format,title,recipe}});
      assert(save.ok(),await save.text());
-     await act('new').click();await act('library').click();await pick(title);
+     await act('new').click();await act('library').click();await page.mouse.move(15,750);await pick(title);
      await a.locator('#al-title').evaluate((node,title)=>new Promise((resolve,reject)=>{
        const start=Date.now();
        function check(){if(node.value===title)return resolve();if(Date.now()-start>6000)return reject(Error('Recipe did not load: '+node.value));requestAnimationFrame(check)}

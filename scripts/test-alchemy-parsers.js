@@ -27,9 +27,12 @@ async function main(){
       const presets=await page.evaluate(()=>['BRC-20 messages','Inscription metadata (CBOR)'].map(title=>{
         const {recipe}=GatewayAlchemyProtocols.messages().find(item=>item.title===title);
         const {bottles,origin}=GatewayAlchemy.parse(recipe);
-        return {recipe,compiled:GatewayAlchemy.compile(bottles,origin),types:GatewayAlchemy.recordFields(bottles[0].path)};
+        return {recipe,compiled:GatewayAlchemy.compile(bottles,origin),types:GatewayAlchemy.recordFields(bottles[0].path),projections:bottles.map(b=>b.suffix)};
       }));
-      for(const p of presets)assert.equal(p.compiled,p.recipe);
+      for(const p of presets){
+        assert.equal(p.compiled,p.recipe);
+        assert.deepEqual(p.projections,Object.keys(p.types).map(key=>'field '+key));
+      }
       assert.equal(presets[0].types.protocol,'text');assert.equal(presets[1].types.edition,'number');
       const open=async recipe=>page.evaluate(recipe=>window.editor.open({recipe,title:'Test draft'}),recipe);
       const source=presets[0].recipe.split('\nparse ')[0];

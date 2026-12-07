@@ -126,8 +126,10 @@ function assertEditable(text){
 // suffix as an explicit terminal Sum vessel, preserving the on-disk recipe.
 const ranges={difficulty:'Difficulty period',halving:'Halving era',every:'Every N blocks',running:'Running total'};
 const rangeOf=p=>p.at(-1)?.startsWith('range ')?p.at(-1).slice(6):'';
-const visualPath=b=>b.suffix?[...b.path,'range '+b.suffix]:b.path.slice();
-const needsState=b=>!!b.suffix||b.path.some(s=>/^(?:first by |unseen by |tally by |sequence |memory |range )/.test(s));
+const projectedKey=suffix=>suffix?.startsWith('field ')?suffix.slice(6):'';
+const timed=b=>!!b.suffix&&!projectedKey(b.suffix);
+const visualPath=b=>timed(b)?[...b.path,'range '+b.suffix]:b.path.slice();
+const needsState=b=>timed(b)||b.path.some(s=>/^(?:first by |unseen by |tally by |sequence |memory |range )/.test(s));
 // Preserve the visible path. Older field and Table readers use the equivalent
 // ledger schema, including any projection after the tracking operations.
 const trackingPaths={
@@ -367,6 +369,54 @@ function info(path){
   if(level!=='block'&&level!=='range')groups.push('block');
   return {first,type,hash,level,groups,unsigned:!signed&&['number','sats'].includes(type),numeric:['number','sats','btc'].includes(type)};
 }
+// A projection belongs to Collect. Its process path stays shared and the
+// original stream remains available to later recipe steps.
+function collectable(path,diagnostics=false){
+  const schema=global.GatewayAlchemyPresets;
+  if(!schema?.collectFields||!path.length||rangeOf(path))return {};
+  if(info(path).type==='record'){
+    return schema.collectFields(null,recordFields(path),recordSource(path)?.startsWith('structure '),diagnostics);
+  }
+  return path.slice(1).every(s=>/^(filter |since |between |opcodes )/.test(s))?schema.collectFields(path[0]):{};
+}
+function projectedKind(path,suffix){
+  const key=projectedKey(suffix);
+  if(!key)return info(path).type;
+  const kinds=collectable(path,true);
+  if(!Object.hasOwn(kinds,key))throw Error('This branch does not contain the field '+key+'.');
+  return kinds[key];
+}
+function projectVials(b,used,selected){
+  if(b.suffix)return [b];
+  const kinds=collectable(b.path,!!selected);
+  if(!Object.keys(kinds).length)return [b];
+  const chosen=selected?Object.fromEntries(Object.entries(kinds).filter(([key])=>selected.has(key))):kinds;
+  if(!Object.keys(chosen).length)throw Error('Choose at least one field to collect.');
+  return global.GatewayAlchemyPresets.collectLines(b.name,chosen,used).map(line=>{
+    const [,name,,key]=words(line);
+    return {name,path:b.path.slice(),suffix:'field '+key};
+  });
+}
+// Match the saved-field runner. A projection from an untouched Bitcoin
+// record covers its own column. Filtered branches cannot prove coverage.
+function directField(b){
+  if(b.path.length!==1||timed(b)||savedInput(b.path[0]))return;
+  return projectedKey(b.suffix)||b.path[0];
+}
+function splitVials(bottles){
+  const names=new Set(bottles.map(b=>b.name));
+  return bottles.flatMap(b=>{
+    const parts=projectVials(b,names);
+    for(const part of parts)names.add(part.name);
+    return parts;
+  });
+}
+function checkedDraft(bottles,origin){
+  const text=compile(bottles,origin);
+  if(bottles.length>64||text.length>16384||text.split('\n').length>64)
+    throw Error('Choose fewer fields. A recipe can contain up to 64 lines including its ingredients and steps.');
+  return text;
+}
 function compile(bottles,origin){
   if(!bottles.length)return '';
   const lines=['blocks'],seen=[];
@@ -382,7 +432,7 @@ function compile(bottles,origin){
     let at;
     if(prefix(last,path)&&last.length)at=last.length;
     else{
-      const prior=seen.filter(b=>!b.suffix&&prefix(b.path,path)).sort((a,b)=>b.path.length-a.path.length)[0];
+      const prior=seen.filter(b=>!timed(b)&&prefix(b.path,path)).sort((a,b)=>b.path.length-a.path.length)[0];
       if(prior){lines.push('branch '+prior.name);at=prior.path.length}
       else{lines.push('ingredient '+ingredient(path[0]));at=1}
     }
@@ -422,7 +472,14 @@ function inspect(text){
     if(op==='ingredient'&&input&&input.key===arg&&!rest.length)path=[input.id];
     else if(op==='ingredient'&&!input&&field(arg))path=[arg];
     else if(op==='branch'&&bottles.some(b=>b.name===arg))path=bottles.find(b=>b.name===arg).path.slice();
-    else if(op==='collect'&&path.length&&identifier.test(arg))bottles.push({name:arg,path:path.slice(),suffix:rest.join(' ')});
+    else if(op==='collect'&&path.length&&identifier.test(arg)){
+      const suffix=rest.join(' ');
+      if(rest[0]==='field'){
+        if(rest.length!==2||!identifier.test(rest[1]))throw Error('Choose one field for this vial.');
+        projectedKind(path,suffix);
+      }
+      bottles.push({name:arg,path:path.slice(),suffix});
+    }
     else if((Object.hasOwn(processes,op)||retired.has(op))&&path.length){
       if(op==='structure')decodeReader(line);
       if(op==='mark'&&(path.length!==1||path[0]!=='decoded_tx'||rest.length!==4||checkedMark(arg,...rest)!==line))
@@ -545,7 +602,10 @@ function resultPosition(path,suffix=''){
       tableLevels=undefined;
     }
   }
-  if(suffix)return {level:suffix==='running'?'running':'interval',label:'Block range',keys:'Start height → End height · End block hash'};
+  const key=projectedKey(suffix);
+  if(key){
+    if(info(path).type!=='record')level=global.GatewayAlchemyPresets.collectLevel(source,key,level);
+  }else if(suffix)return {level:suffix==='running'?'running':'interval',label:'Block range',keys:'Start height → End height · End block hash'};
   const positions=tableLevels||[level];
   const side=positions.join('/');
   const parts=['Block height + hash'];
@@ -558,11 +618,14 @@ function resultPosition(path,suffix=''){
     parts.push('Instruction index');
   }else if(level==='witness')parts.push('Input index','Witness item index');
   else if(side==='input'||side==='output')parts.push(names[side]+' index');
+  if(steps.some(s=>s.startsWith('allocate ')))parts.push('Fragment index');
+  if(key&&recordSource(path)?.startsWith('structure ')&&/^(pair_tag|pair_value|diagnostic|trace_(?:offset|opcode|role|length|preview))$/.test(key))
+    parts.push('Occurrence index');
   return {level,tableLevels,label:side==='input/output'?'Input or output':names[side],keys:parts.join(' → ')};
 }
 function interval(b){
-  if(!b.suffix){
-    const position=resultPosition(b.path);
+  if(!timed(b)){
+    const position=resultPosition(b.path,b.suffix);
     if(position.level==='token'&&b.path.some(s=>s.startsWith('structure ')))return 'Per match';
     return 'Per '+position.label.toLowerCase();
   }
@@ -1240,7 +1303,8 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     if(!entry?.id||!entry.revision||!entry.recipe||entry.kind&&entry.kind!=='alchemy')return [];
     const options=[];
     for(const b of parse(entry.recipe).bottles){
-      const p=visualPath(b),v=info(p),level=v.level==='range'?'block':v.level;
+      const p=visualPath(b),v=info(p),level=timed(b)?'block':resultPosition(b.path,b.suffix).level;
+      if(projectedKey(b.suffix))v.type=projectedKind(b.path,b.suffix);
       const columns=v.type==='record'?[['','text'],...Object.entries(recordFields(p))]:[['',v.type]];
       for(const [column,kind] of columns){
         const type=({uint:'number',int:'number',hash256:'hex',bytes:'hex',btc:'text'})[kind]||kind;
@@ -1418,7 +1482,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       if(blocked(p)){b.disabled=true;sub='Paused · Restore in Extract'}
       if(sub)add(b,'small',sub);
       if(p.length&&!b.disabled){
-        const result=collection(p,''),position=resultPosition(result.path,result.suffix);
+        const result=action?.startsWith('bottle:')?bottles[Number(action.slice(7))]:collection(p,''),position=resultPosition(result.path,result.suffix);
         const line=add(b,'small','Position · '+position.label,'al-position');
         line.title=position.keys;
       }
@@ -1508,7 +1572,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
         for(const entry of entries){
           if(!entry.id||!entry.revision)continue;
           let direct;
-          try{direct=new Set(parse(entry.recipe).bottles.filter(b=>!b.suffix&&b.path.length===1).map(b=>b.path[0]))}catch{continue}
+          try{direct=new Set(parse(entry.recipe).bottles.map(directField).filter(Boolean))}catch{continue}
           for(const p of candidates)if(direct.has(p[0]))choices.push({entry,p});
         }
         if(!choices.length){status.textContent='No indexed inputs available for this branch.';return}
@@ -1532,33 +1596,12 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
         },'primary');
       }).catch(()=>{if(version===reviewVersion)status.textContent='Saved collections unavailable.'});
     }else{
-      if(blockParts.every(k=>model.sources.some(p=>equal(p,[k])&&!blocked(p)))&&
-         (direct('stored_block')>=0||blockParts.every(k=>direct(k)>=0)||blockParts.every(k=>direct(k)<0))){
-        const packed=direct('stored_block')>=0;
-        const box=add(review,'div','','al-vial-source');
-        add(box,'p',packed?'One block record contains the header, transaction count and transactions.':'Keep the header, transaction count and transactions together in one record per block.');
-        button(box,packed?'Split into three vials':'Collect as one block record',()=>{
-          const remove=packed?['stored_block']:blockParts;
-          const keys=packed?blockParts:['stored_block'];
-          const prior=bottles.filter(b=>remove.some(k=>equal(visualPath(b),[k])));
-          const next=bottles.filter(b=>!prior.includes(b));
-          if(next.length+keys.length>16){message('Choose up to 16 collection bottles per recipe.',true);return}
-          if(prior.length&&!global.confirm('Replace '+prior.map(b=>b.name).join(', ')+' in this draft? Saved results stay unchanged.'))return;
-          for(const key of keys){
-            let name=key,i=2;
-            while(next.some(b=>b.name===name))name=key+'_'+i++;
-            next.push(collection([key],name));
-          }
-          bottles=next;tips=tips.filter(p=>!isPart(p)&&!blockRecord(p));
-          path=[];picked=-1;panel='rest';change();render();
-        },'primary');
-      }
       if(bottles.length)add(review,'h3','Collected · '+bottles.length);
       if(bottles.length&&exact()&&saved?.id&&saved.revision){
         button(review,'Process saved results',()=>{preferredVial=saved.id;chooseStage(1)},'al-use-vial');
       }
       bottles.forEach((b,i)=>item(visualPath(b),b.name,'bottle:'+i,caption(visualPath(b))));
-      const candidates=[...model.sources,...model.steps].filter(p=>kept(p)<0);
+      const candidates=[...model.sources,...model.steps].filter(p=>kept(p)<0||remainingFields(p).length);
       const tipsToKeep=unfinishedPaths();
       if(candidates.length)add(review,'h3','Available to collect');
       for(const p of candidates)item(p,caption(p),'bottle',tipsToKeep.some(t=>equal(t,p))?'Temporary branch · Collect':'Intermediate value · Collect');
@@ -1605,6 +1648,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       if(op==='filter'&&(condition==='origin'?x.level==='block':x.type!==info(b.path.slice(0,p.length)).type))return false;
       p.push(step);
     }
+    if(projectedKey(b.suffix))return Object.hasOwn(collectable(p,true),projectedKey(b.suffix));
     return !b.suffix||info(p).numeric;
   }
   const viewInTable=i=>i>=0&&exact()?(global.GatewayCollectionBrowser?btn('search-vial:'+i,'Search collection','al-table-link'):'')+btn('table:'+i,'View in Table','al-table-link','title="Open the saved results for '+esc(bottles[i].name)+' in Table"'):'';
@@ -1920,20 +1964,26 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     }
     q('.al-catalog-body').innerHTML=sections.join('')||'<p class="al-note">No matching Bitcoin fields</p>';
   }
+  function remainingFields(p){
+    const used=new Set(bottles.filter(b=>equal(visualPath(b),p)).map(b=>projectedKey(b.suffix)));
+    if(used.has(''))return [];
+    return Object.keys(collectable(p,true)).filter(key=>!used.has(key));
+  }
   function showRack(){
     const {sources,steps}=stageModel();
     const kept=bottles.map(visualPath);
-    const available=[...sources,...steps].filter(p=>!kept.some(t=>equal(t,p)));
+    const available=[...sources,...steps].filter(p=>!kept.some(t=>equal(t,p))||remainingFields(p).length);
     const final=unfinishedPaths();
     shelfPaths=[...available.filter(p=>final.some(t=>equal(t,p))),...available.filter(p=>!final.some(t=>equal(t,p)))];
     const entries=[...kept,...shelfPaths].map((p,i)=>{
       const stored=i<kept.length, f=field(p[0]), step=p.at(-1);
-      const route=[fieldLabel(f),...p.slice(1).map(processTitle)].join(' › ');
+      const key=stored&&projectedKey(bottles[i].suffix);
+      const route=[fieldLabel(f),...p.slice(1).map(processTitle),...(key?[friendly(key)]:[])].join(' › ');
       return {label:stored?bottles[i].name:p.length===1?fieldLabel(f):processTitle(step),
         detail:stored?interval(bottles[i]):p.length===1?titles[groupFor(f)]:describe(step),route,
         kind:global.GatewayCollectionKinds?.fromPath(p),kept:stored,paused:blocked(p),action:stored?'bottle:'+i:'rack:'+(i-kept.length),remove:stored?'discard-output:'+i:''};
     });
-    q('.al-route').innerHTML='<span>Collection rack</span><small>'+kept.length+' of 16 collected</small>';
+    q('.al-route').innerHTML='<span>Collection rack</span><small>'+kept.length+' collected</small>';
     if(entries.length){
       global.GatewayAlchemyRack.render(stage,entries);
       stage.querySelectorAll('.is-paused .al-vial-open').forEach(b=>b.disabled=true);
@@ -2270,9 +2320,19 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     const step='parse '+parserFormat+' '+encodeReader(validateParser(rules));
     return [...(editingParser?path.slice(0,-1):path),step];
   }
+  function checkProjections(source,next){
+    for(const b of bottles){
+      const key=projectedKey(b.suffix);
+      if(!key||!prefix(source,b.path))continue;
+      const updated=[...next,...b.path.slice(source.length)];
+      if(collectable(updated,true)[key]!==projectedKind(b.path,b.suffix))
+        throw Error('The '+b.name+' vial uses '+friendly(key)+'. Remove it before changing the field name or type.');
+    }
+  }
   function connectParser(){
     const next=parserPath();
     if(!editingParser){connect(next.at(-1));return}
+    checkProjections(path,next);
     const before=recordFields(path),after=recordFields(next);
     // Check every attached branch before mutating any of them. A later
     // parser starts an independent namespace, even if names coincide.
@@ -2301,6 +2361,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
   function applyReader(){
     const next=readerPath();
     if(readerOrigin){
+      checkProjections(path,next);
       const before=readerFields(decodeReader(readerOrigin)),after=readerFields(decodeReader(next.at(-1)));
       const affected=[...bottles.map(b=>b.path),...tips].filter(p=>prefix(path,p));
       for(const p of affected){
@@ -2706,15 +2767,30 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     if(panel==='bottle'||panel==='save-field'){
       const prev=bottles[picked],suggestion=tipNames.get(JSON.stringify(path))||(path.at(-1).startsWith('instruction ')?words(path.at(-1))[1]:scriptReader(path)?'matches':path.at(-1).startsWith('field ')?words(path.at(-1))[1]:path.length===1?(savedInput(path[0])?field(path[0]).column||field(path[0]).bottle:path[0]):path.at(-1).startsWith('allocate ')?'distribution':operationOf(path.at(-1))?words(path.at(-1))[1]:rangeOf(path)?'sum_'+interval(collection(path,'')).toLowerCase().replace(/ /g,'_'):words(path.at(-1))[0]+'_'+x.level).replace(/[^a-z0-9_]/g,'_');
       let name=suggestion,k=2;while(bottles.some(b=>b.name===name))name=suggestion+'_'+k++;
-      const input='<label>Field name<input id="al-name" maxlength="48" value="'+esc(prev?.name||name)+'"></label>';
+      const adding=panel==='bottle'&&!prev;
+      const keys=adding?remainingFields(path):[];
+      const input='<label>'+(keys.length?'Name prefix':'Field name')+'<input id="al-name" maxlength="48" value="'+esc(prev?.name||name)+'"></label>';
       if(panel==='save-field'){
         controls.innerHTML=header('Save as field',back)+note(fieldSummary(path))+'<div class="al-row">'+input+btn('store-field','Save field','primary')+'</div>'+
           note('Reuse this branch from Blocks → Saved fields in this browser. Your current recipe stays unchanged.');
         return
       }
-      const position=resultPosition(path,rangeOf(path));
-      controls.innerHTML=header(prev?'Collection bottle':'Collect a result',(prev?viewInTable(picked)+btn('remove','Remove bottle'):'')+back)+'<div class="al-row"><canvas class="al-mini" aria-hidden="true" data-kind="out"></canvas>'+input+btn('collect',prev?'Update bottle':'Connect bottle','primary')+btn('store-field','Save as field','','title="Copy this branch to Saved fields in this browser without changing the recipe"')+'</div>'+
-        '<div class="al-collect-gate al-position-keys"><strong>Position · '+esc(position.label)+'</strong>'+note(position.keys)+'</div>'+
+      const projected=projectedKey(prev?.suffix);
+      const position=resultPosition(path,prev?.suffix||rangeOf(path));
+      const standard=keys.length?collectable(path):{};
+      const fieldOptions=keys.length?'<fieldset class="al-vial-fields"><legend>One vial per field</legend>'+
+        '<div class="al-row">'+btn('select-vials:all','All')+btn('select-vials:none','None')+'</div>'+
+        keys.map(key=>{
+          const where=resultPosition(path,'field '+key);
+          const label=x.type==='record'?friendly(key):field(key)?.label||friendly(key);
+          return '<label class="al-retain" title="'+esc(where.keys)+'"><input type="checkbox" data-al-vial-key="'+esc(key)+'" '+
+            (Object.hasOwn(standard,key)?'checked':'')+'><span>'+esc(label)+'</span><small>'+esc(where.label)+'</small></label>';
+        }).join('')+'</fieldset>':'';
+      const prevLabel=projected?note('Field · '+friendly(projected)):'';
+
+      controls.innerHTML=header(prev?'Collection bottle':'Collect a result',(prev?viewInTable(picked)+btn('remove','Remove bottle'):'')+back)+'<div class="al-row"><canvas class="al-mini" aria-hidden="true" data-kind="out"></canvas>'+input+btn('collect',prev?'Update bottle':keys.length?'Collect selected':'Connect bottle','primary')+
+        (keys.length||projected?'':btn('store-field','Save as field','','title="Copy this branch to Saved fields in this browser without changing the recipe"'))+'</div>'+prevLabel+fieldOptions+
+        (keys.length?'':'<div class="al-collect-gate al-position-keys"><strong>Position · '+esc(position.label)+'</strong>'+note(position.keys)+'</div>')+
         '<div class="al-collect-gate"><strong>Height range</strong> · Optional'+heightInputs(path)+
         note('Both endpoints are included. Leave blank for Genesis through the latest block. Only this collection changes.')+'</div>'+
         note(rangeOf(path)?'Save the running sum at each block. '+interval(collection(path,''))+'.':x.numeric?'Keep each result. To combine values first, choose Calculate → Sum.':'Keep each result.');
@@ -2807,8 +2883,8 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
         if(op==='ingredient'&&(!arg||rest.length||(!field(arg)&&!arg.startsWith('saved_'))))fail('Choose a known Bitcoin field or saved vial.');
         if(op==='branch'&&(!names.has(arg)||rest.length))fail('Branch from an earlier collection.');
         if(op==='collect'){
-          if(!arg||!identifier.test(arg)||names.has(arg)||names.size>=16)fail('Use up to 16 unique lowercase collection names.');
-          if(rest.length&&!/^(running|every [1-9]\d*)$/.test(rest.join(' ')))fail('Expected running or every followed by a block count.');
+          if(!arg||!identifier.test(arg)||names.has(arg)||names.size>=64)fail('Use up to 64 unique lowercase collection names.');
+          if(rest.length&&!/^(running|every [1-9]\d*|field [a-z][a-z0-9_]{0,47})$/.test(rest.join(' ')))fail('Choose a field, a running sum or a block interval.');
           names.add(arg);
         }
         if(retired.has(op))fail(retiredMessage(op));
@@ -2822,7 +2898,8 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
         if(!value.type)throw Error('Unknown field in '+b.name+'.');
         if(value.type==='record')recordFields(b.path);
       }
-      const canonical=compile(recipe.bottles,recipe.origin);
+      recipe.bottles=splitVials(recipe.bottles);
+      const canonical=checkedDraft(recipe.bottles,recipe.origin);
       if(validateText&&canonical!==text)await validateText(canonical);
       if(textDraft!==draft||!box.isConnected)return;
       if((draft.base!==current()||paused.size||unfinishedPaths().length||pending.size)&&
@@ -2849,10 +2926,10 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     const {rows=[],count=rows.length,offset=0,page_size=25}=result;
     summary.textContent=lastTest+' · '+(count?(offset+1)+'–'+(offset+rows.length)+' of '+count.toLocaleString('en-US'):'No matching rows');
     const cols=Object.keys(rows[0]||{}).filter(k=>rows.some(r=>r[k]!=null));
-    const preferred=['bottle','height','tx_index','input_index','output_index','item_index','token_index','value'];
+    const preferred=['bottle','height','tx_index','input_index','output_index','item_index','token_index','occurrence_index','value'];
     const keys=[...preferred.filter(k=>cols.includes(k)),...cols.filter(k=>!preferred.includes(k))];
     const labels={tx_index:'Tx',output_index:'Output',input_index:'Input',item_index:'Item',token_index:'Instruction',txid:'Transaction ID',block_hash:'Block hash',from_height:'From'};
-    const numericOps=new Set(bottles.filter(b=>!b.suffix&&opcodePath(b.path)).map(b=>b.name));
+    const numericOps=new Set(bottles.filter(b=>!b.suffix&&opcodePath(b.path)||/^(input|output|witness)_opcode$/.test(projectedKey(b.suffix))).map(b=>b.name));
     const collections=new Map((global.GatewayCollections?.describe({recipe:current()})||[]).map(c=>[c.id,c.label]));
     const cell=(x,k,i)=>{
       if(k==='bottle')return esc(collections.get(x)||x);
@@ -2959,7 +3036,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       }
     }
     if(to<from||to-from>31)throw new Error('Choose between 1 and 32 consecutive blocks.');
-    const recipe=only?compile(temporary,from):current();
+    const recipe=only?checkedDraft(splitVials(temporary),from):current();
     const pinned=only?temporary[0]?.path[0]:bottles[0]?.path[0];
     clearTest();view='preview';results();message((source||savedInput(pinned)?'Reading saved values for ':'Reading ')+(from===to?'block '+from:'blocks '+from+'–'+to)+'…');
     pulse();startFizz();
@@ -3124,9 +3201,9 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
           if(next.some(b=>equal(visualPath(b),source)))continue;
           let name=keys[index],n=2;
           while(next.some(b=>b.name===name))name=keys[index]+'_'+n++;
-          next.push(collection(source,name));
+          next.push(...projectVials(collection(source,name),new Set(next.map(b=>b.name))));
         }
-        if(next.length>16)throw new Error('Choose up to 16 collection bottles per recipe.');
+        checkedDraft(next,Number(id('origin').value));
         bottles=next;change();
       }else{
         sources.forEach(keepTip);
@@ -3577,15 +3654,27 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       if(picked>=0)path=visualPath(bottles[picked]);
       panel='bottle'
     }
+    if(cmd==='select-vials'){
+      for(const box of controls.querySelectorAll('[data-al-vial-key]'))box.checked=arg==='all';
+      return
+    }
     if(cmd==='collect'){
-      if(picked<0&&bottles.length>=16)throw new Error('A recipe can have up to 16 bottles.');
       const name=id('name').value.trim().toLowerCase().replace(/\s+/g,'_');
       if(!identifier.test(name))throw new Error('Start with a letter. Use letters, numbers and underscores only.');
-      if(bottles.some((b,i)=>i!==picked&&b.name===name))throw new Error('Give each bottle a different field name.');
-      const next=gatedPath(),b=collection(next,name);
-      if(picked>=0)bottles[picked]=b;else bottles.push(b);
-      path=next;alignRange(next);
-      picked=-1;panel=reviewIndex===2?'rest':'continue';if(reviewIndex===2)workspace.classList.remove('al-editing');change();message('Collected '+name+'. Continue from this vessel or select another to branch.');
+      const next=gatedPath(),b=collection(next,name),draft=bottles.slice();
+      const used=new Set(bottles.filter((_,i)=>i!==picked).map(other=>other.name));
+      if(picked<0&&Object.keys(collectable(next)).length&&!controls.querySelector('.al-vial-fields'))
+        throw Error('All fields on this branch are already collected. Select a vial to edit it.');
+      const chosen=controls.querySelector('.al-vial-fields')?new Set(Array.from(controls.querySelectorAll('[data-al-vial-key]:checked'),box=>box.dataset.alVialKey)):null;
+      if(!chosen&&used.has(name))throw Error('Give each vial a different field name.');
+      if(picked>=0&&projectedKey(bottles[picked].suffix))b.suffix=bottles[picked].suffix;
+      const added=projectVials(b,used,chosen);
+      if(picked>=0)draft.splice(picked,1,...added);
+      else draft.push(...added);
+      checkedDraft(draft,Number(id('origin').value));
+      bottles=draft;path=next;alignRange(next);
+      picked=-1;panel=reviewIndex===2?'rest':'continue';if(reviewIndex===2)workspace.classList.remove('al-editing');
+      change();message('Collected '+(added.length===1?added[0].name:added.length+' fields in separate vials')+'. Continue from this vessel or select another to branch.');
     }
     render()
   }
@@ -4152,5 +4241,5 @@ function glass(c,kind,full,selected,phase=1){
   path('M-30 46L-32 49H-24L-23 46M30 46L32 49H24L23 46',gold,1,brass);
 }
 
-global.GatewayAlchemy={resultPosition,ledgerPath,mount,compile,parse,inspect,fingerprint,recordFields,ledgerFields,commitmentFields,templates:()=>global.GatewayAlchemyPresets.templates(),readSchema:decodeReader,readerFields};
+global.GatewayAlchemy={resultPosition,projectedKind,directField,splitVials,ledgerPath,mount,compile,parse,inspect,fingerprint,recordFields,ledgerFields,commitmentFields,templates:()=>global.GatewayAlchemyPresets.templates(),readSchema:decodeReader,readerFields};
 })(window);

@@ -19,6 +19,7 @@ SCHEMA = {
     "input_index": "uint?", "output_index": "uint?", "item_index": "uint?",
     "token_index": "uint?", "from_height": "uint",
 }
+OCCURRENCE_SCHEMA = {**SCHEMA, "occurrence_index": "uint?"}
 MAX_UINT = 2**64 - 1
 NAME = re.compile(r"[a-z][a-z0-9_]{0,47}")
 ANCESTORS = {"block": (), "tx": ("block",), "input": ("tx", "block"),
@@ -54,6 +55,90 @@ class Stream:
             parent = alchemy_fields.field_parent(self.field)
             return (parent, *ANCESTORS[parent])
         return ANCESTORS[self.level]
+
+
+# Projection uses the same identifiers as the raw field shelf. A child of a
+# selected transaction retains its own position and its original parent.
+_HEADER = "header_version previous_hash merkle_root timestamp bits nonce".split()
+_WITNESS = "witness_data_length witness_item".split()
+_INPUT = "prev_txid prev_vout input_script_length script_sig sequence witness_count".split() + _WITNESS
+_OUTPUT = "value_sats output_script_length script_pubkey".split()
+_TX = "tx_version marker flag input_count output_count locktime".split() + _INPUT + _OUTPUT
+_BLOCK = _HEADER + ["transaction_count"] + _TX
+_DECODED = {
+    "decoded_header": _HEADER, "decoded_witness": _WITNESS, "decoded_input": _INPUT,
+    "decoded_output": _OUTPUT, "decoded_tx": _TX, "stored_block": _BLOCK, "decoded_block": _BLOCK,
+    "derived_block": "block_hash block_size block_weight height difficulty_period halving_era subsidy_sats".split(),
+}
+_STRUCTURE_EXTRAS = {
+    "has_body": "bool", "trace_truncated": "bool", "pair_tag": "bytes", "pair_value": "bytes",
+    "diagnostic": "text", "trace_offset": "uint", "trace_opcode": "uint", "trace_role": "text",
+    "trace_length": "uint", "trace_preview": "bytes",
+}
+
+
+def projected_stream(stream, key):
+    if stream.kind == "record":
+        kind = stream.structure.kinds.get(key)
+        if not kind and isinstance(stream.structure, alchemy_structure.Reader):
+            kind = _STRUCTURE_EXTRAS.get(key)
+        if kind:
+            return Stream(stream.level, kind, stream.field)
+    elif stream.kind == "text" and stream.structure is None:
+        if stream.whole_instruction():
+            prefix = alchemy_fields.field_parent(stream.field) + "_"
+            if key in {prefix + k for k in ("opcode", "push", "token_error", "token_bytes")}:
+                return Stream(*alchemy_fields.field_info(key), key)
+        elif key in _DECODED.get(stream.field, ()):
+            return Stream(*alchemy_fields.field_info(key), key)
+    raise ValueError("Choose an available field of the collected record")
+
+
+def result_schema(steps):
+    # Determine columns before seeing rows, including entirely empty blocks.
+    if any((op == "collect" and len(args) == 3) or
+           (op == "ingredient" and stream.field.startswith("saved_"))
+           for op, args, stream in steps):
+        return OCCURRENCE_SCHEMA
+    return SCHEMA
+
+
+def _structure_values(row, key):
+    record = json.loads(row["value"])
+    if key in ("has_body", "trace_truncated"):
+        yield None, record[key]
+    elif key == "diagnostic":
+        yield from enumerate(record["diagnostics"])
+    else:
+        group, field = key.split("_", 1)
+        for i, item in enumerate(record["pairs" if group == "pair" else "trace"]):
+            if item[field] is not None:
+                yield i, item[field]
+
+
+def project_rows(rows, stream, key, raw, height, block, budget):
+    if not rows:
+        return []
+    if stream.kind == "record":
+        if key in stream.structure.kinds:
+            return [dict(r, value=r["_fields"][key]) for r in rows if key in r["_fields"]]
+        values = []
+        for row in rows:
+            for i, value in _structure_values(row, key):
+                if len(values) >= budget["out"]:
+                    raise ValueError("Alchemy exceeds the result row limit")
+                values.append(dict(row, value=value, occurrence_index=i))
+        return values
+    if stream.whole_instruction():
+        return list(alchemy_fields.project_instruction(rows, key))
+    candidates = alchemy_fields.extract(raw, height, key, block)
+    if stream.level == "block":
+        return candidates
+    # Reapply the complete selected parent path, never the filtered row number.
+    coords = [ORDINAL[k] for k in (*stream.parents(), stream.level) if k != "block"]
+    parents = {tuple(row[k] for k in coords) for row in rows}
+    budget["work"] -= len(candidates)
+    return [row for row in candidates if tuple(row[k] for k in coords) in parents]
 
 
 def predicate(stream, args):
@@ -121,21 +206,35 @@ def source_contract(spec, producer, height=None):
     steps, state = plan(producer)
     origin = state["origin"] if state else 0
     active, saved = True, {}
+    has_occurrences = result_schema(steps) is OCCURRENCE_SCHEMA
     for op, args, stream in steps:
         if op == "ingredient":
             active = height is None or height >= origin
+            # An intermediate pinned source can carry a repeated child.
+            repeated = None if stream.field.startswith("saved_") else False
         elif op == "branch":
-            active = saved[args[0]]
+            active, repeated = saved[args[0]]
+        elif op == "allocate":
+            repeated = has_occurrences
+        elif op in REDUCE:
+            repeated = False
         elif height is not None and op in ("between", "since"):
             active = active and height >= args[0] and (op == "since" or args[1] is None or height <= args[1])
         if op != "collect":
             continue
-        saved[args[0]] = active
+        saved[args[0]] = active, repeated
         if args[0] != spec["bottle"]:
             continue
         if not active:
             raise ValueError(f"Insufficient history: source vial outside its declared range at height {height}")
-        level = stream.level if len(args)==1 else "block"
+        if len(args) == 3:
+            if (isinstance(stream.structure, alchemy_structure.Reader) and
+                    args[2] not in stream.structure.kinds and args[2] not in ("has_body", "trace_truncated")):
+                repeated = True
+            stream = projected_stream(stream, args[2])
+        elif len(args) == 2:
+            repeated = False
+        level = "block" if len(args) == 2 else stream.level
         kind = stream.kind
         if spec["column"]:
             if kind != "record" or spec["column"] not in stream.structure.kinds:
@@ -150,8 +249,8 @@ def source_contract(spec, producer, height=None):
                 (kind=="hash256" and expected=="bytes") or
                 (kind=="int" and spec["kind"]=="number")):
             raise ValueError("The saved vial type or level differs from the recipe")
-        group = ("interval" if args[1] else "running") if len(args)>1 else level
-        return kind, group, stream.field
+        group = ("interval" if args[1] else "running") if len(args) == 2 else level
+        return kind, group, stream.field, repeated
     raise ValueError("The selected source vial does not exist at that revision")
 
 
@@ -210,10 +309,14 @@ def plan(lines):
             elif not stream:
                 raise ValueError("Choose an ingredient first")
             elif op == "collect":
-                if not args or not NAME.fullmatch(args[0]) or args[0] in saved or len(saved) >= 16:
-                    raise ValueError("Use up to 16 unique lowercase bottle names")
+                if not args or not NAME.fullmatch(args[0]) or args[0] in saved or len(saved) >= 64:
+                    raise ValueError("Use up to 64 unique lowercase bottle names")
                 name, *mode = args
-                if not mode:
+                if not mode or (len(mode) == 2 and mode[0] == "field"):
+                    if mode:
+                        projected_stream(stream, mode[1])
+                    # A branch resumes its original processing path. Only the
+                    # persisted vial and pinned consumers see the projection.
                     saved[name] = stream
                     saved_paths[name] = (path, parent)
                 else:
@@ -226,6 +329,8 @@ def plan(lines):
                         args = [name, int(mode[1])]
                     else:
                         raise ValueError("Use collect <name> running or collect <name> every <blocks>")
+                    if len(slots) >= 16:
+                        raise ValueError("Use up to 16 running or interval bottles")
                     slots.append(name)
                     saved[name] = None
                 collected = True
@@ -475,7 +580,7 @@ def saved_rows(field, bottle, height, block_hash, transactions, rows, *, spec=No
         if spec["bottle"] != bottle or field != spec["ingredient"]:
             raise ValueError("Saved collection does not match the selected vial")
         level = spec["level"]
-        kind, group, origin = contract
+        kind, group, origin, repeated = contract
     else:
         level, kind = alchemy_fields.field_info(field)
         group = level
@@ -486,7 +591,7 @@ def saved_rows(field, bottle, height, block_hash, transactions, rows, *, spec=No
     selected = []
     for entry in rows:
         fields = entry.get("fields") if isinstance(entry, dict) else None
-        if (not isinstance(fields, dict) or fields.keys() != SCHEMA.keys()
+        if (not isinstance(fields, dict) or fields.keys() not in (SCHEMA.keys(), OCCURRENCE_SCHEMA.keys())
                 or fields["bottle"] != bottle or fields["group"] != group
                 or fields["block_hash"] != block_hash
                 or type(fields["height"]) is not int or fields["height"] != height
@@ -514,7 +619,21 @@ def saved_rows(field, bottle, height, block_hash, transactions, rows, *, spec=No
                 row[key] = value
             elif value is not None:
                 raise ValueError("Unexpected source coordinate for saved ingredient")
-        position = tuple(row[k] for k in ORDINAL.values() if k in required)
+        occurrence = fields.get("occurrence_index")
+        if spec and repeated is not None and repeated != (occurrence is not None):
+            raise ValueError("Saved occurrence differs from the declared field")
+        if occurrence is not None:
+            if not spec or type(occurrence) is not int or not 0 <= occurrence < bitcoin.MAX_BLOCK_BYTES:
+                raise ValueError("Invalid saved occurrence index")
+            row["occurrence_index"] = occurrence
+        if "occurrence_index" in entry and (type(entry["occurrence_index"]) is not type(occurrence)
+                                             or entry["occurrence_index"] != occurrence):
+            raise ValueError("Saved row and source occurrence disagree")
+        position = tuple(row[k] for k in ORDINAL.values() if k in expected)
+        if occurrence is not None:
+            position += (occurrence,)
+            if previous is not None and position <= previous:
+                raise ValueError("Saved occurrences must be distinct and in source order")
         if not spec and previous is not None and position <= previous:
             raise ValueError("Saved coordinates must be distinct and in Bitcoin order")
         previous = position
@@ -564,6 +683,7 @@ def run_block(steps, definition, raw, height, block, state, budget, keyed=None):
 def _run_steps(steps, height, block_hash, budget, *, selected=None, definition=None,
                raw=None, block=None, state=None, keyed=None):
     saved, rows, output = {}, [], []
+    schema = result_schema(steps)
     memory = {}
     reused = {args[0] for op, args, _ in steps if op == "branch"}
     # The editor repeats an ingredient when sibling branches don't collect
@@ -675,6 +795,10 @@ def _run_steps(steps, height, block_hash, budget, *, selected=None, definition=N
                 snapshot, level = [{"value":total}], "interval" if interval else "running"
             elif name in reused:
                 saved[name] = (rows, active, lower)
+            if len(args) == 3:
+                snapshot = project_rows(rows, stream, args[2], raw, height, block, budget)
+                stream = projected_stream(stream, args[2])
+                level = stream.level
             budget["out"] -= len(snapshot)
             if budget["out"] < 0:
                 raise ValueError("Alchemy exceeds the result row limit; select fewer blocks or fields")
@@ -690,7 +814,7 @@ def _run_steps(steps, height, block_hash, budget, *, selected=None, definition=N
                     budget["bytes"] -= len(value)
                     if budget["bytes"] < 0:
                         raise ValueError("Collected fields exceed the byte budget")
-                fields = {k: row.get(k) for k in SCHEMA}
+                fields = {k: row.get(k) for k in schema}
                 fields.update(bottle=name, value=value, group=level, height=height,
                               block_hash=block_hash, from_height=start)
                 output.append(fields)

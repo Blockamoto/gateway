@@ -18,6 +18,15 @@ from script_flow import compile_pattern, label_scripts, matches, tokens
 VERSION = "gateway-b/1"
 MAX_HEIGHTS = 32
 MAX_ROWS = 100_000
+# Field projections replace one decoded record with several scalar cells.
+# Keep work, value bytes, transaction inventory and other recipes bounded as before.
+MAX_PROJECTED_ROWS = 150_000
+
+
+def collection_limit(steps):
+    return MAX_PROJECTED_ROWS if any(op == "collect" and len(args) == 3
+                                     for op, args, _ in steps) else MAX_ROWS
+
 BLOCK = {"block_hash": "hash256?", "offset": "uint", "length": "uint", "raw": "bytes"}
 BLOCK_FIELDS = {**BLOCK, **bitcoin.SCHEMAS["headers"], "header_offset": "uint", "header_length": "uint",
                 "transaction_count": "uint", "count_offset": "uint", "count_length": "uint"}
@@ -294,8 +303,8 @@ class Engine:
         if alchemy.accepts(lines):
             if scope(source)[0] == "paste":
                 raise ValueError("Alchemy needs selected block heights")
-            alchemy.plan(lines)
-            return lines, None, "alchemy", [BLOCK] + [alchemy.SCHEMA] * (len(lines)-1)
+            steps, _ = alchemy.plan(lines)
+            return lines, None, "alchemy", [BLOCK] + [alchemy.result_schema(steps)] * (len(lines)-1)
         state_definition(lines)
         parent = None
         if lines[0] == ["blocks"]:
@@ -375,7 +384,7 @@ class Engine:
             rows, anchors = parent["rows"], parent["anchors"]
             metrics["saved_rows_read"] = len(rows)
         if kind == "alchemy" and parent is None:
-            budget = {"work": 32 * MAX_ROWS, "out": MAX_ROWS, "bytes": 32_000_000}
+            budget = {"work": 32 * MAX_ROWS, "out": collection_limit(steps), "bytes": 32_000_000}
             output = []
             for i, (row, anchor) in enumerate(zip(rows, anchors)):
                 raw = bytes.fromhex(row["raw"])

@@ -18,6 +18,10 @@ func TestAlchemyDirectFieldBottle(t *testing.T) {
 		{"ingredient value_sats\nbtc\ncollect value_sats", ""},
 		{"ingredient value_sats\nunrecognized\ncollect value_sats", ""},
 		{"ingredient nonce\ncollect value_sats", ""},
+		{"ingredient decoded_tx\ncollect a field prev_vout\ncollect b field value_sats", "b"},
+		{"ingredient decoded_output\ncollect a field script_pubkey\ncollect b field value_sats", "b"},
+		{"ingredient decoded_output\nsince 1\ncollect b field value_sats", ""},
+		{"ingredient decoded_tx\nparse json abc\ncollect b field value_sats", ""},
 		{"ingredient value_sats\nfilter ge 10\ncollect filtered\ningredient value_sats\ncollect all", "all"},
 	} {
 		e := bTrackEntry{Kind: "alchemy", Recipe: "blocks\n" + tc.steps}

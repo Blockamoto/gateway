@@ -92,8 +92,9 @@ window.GatewayAlchemyBridge=(()=>{
         continue;
       }
       const direct=new Set();
-      for(const {path,suffix} of bottles){
-        if(!suffix&&path.length===1&&reports.has(path[0]))direct.add(reports.get(path[0]));
+      for(const bottle of bottles){
+        const field=window.GatewayAlchemy.directField(bottle);
+        if(field&&reports.has(field))direct.add(reports.get(field));
       }
       if(!direct.size)continue;
       if(!entry.id||!entry.revision||heads.get(entry.id)!==entry.revision||entry.coverage_error||

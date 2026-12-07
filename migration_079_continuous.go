@@ -106,6 +106,7 @@ func migration079Continuous(id string, m migration079Manifest, headers []byte, s
 	reader := &indexStore{profileRoot: m.Source, dir: dir, definition: d, head: head}
 	var reverse migration079ReverseSample
 	var active migration079Active
+	check := &migration079SpendCheck{layer: layer, continuous: true}
 	layer.MembershipDigest = head.Commitment
 	next := head.Commitment
 	var from, height int64
@@ -169,7 +170,7 @@ func migration079Continuous(id string, m migration079Manifest, headers []byte, s
 		if c.DependencyFingerprint != expected {
 			return fmt.Errorf("checkpoint dependency identity differs at height %d", height)
 		}
-		hit, n, err := migration079CompareBatch(reader, staged, fields, b, headers, m.Evidence.BodyRanges, layer)
+		hit, n, err := migration079CompareBatch(reader, staged, fields, b, headers, m.Evidence.BodyRanges, check)
 		if err != nil {
 			return fmt.Errorf("height %d: %w", height, err)
 		}

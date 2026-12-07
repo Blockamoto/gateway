@@ -58,3 +58,59 @@ func TestMigration079SameBlockFunding(t *testing.T) {
 		}
 	}
 }
+
+func TestMigration079FundingCache(t *testing.T) {
+	id := indexDigest("known")
+	var check migration079SpendCheck
+	calls := map[int64]int{}
+	read := func(height int64) ([]bTrackTransaction, error) {
+		calls[height]++
+		switch height {
+		case 0:
+			return nil, nil
+		case 1:
+			return nil, errors.New("corrupt")
+		case 2:
+			return make([]bTrackTransaction, migration079MaxTransactions+1), nil
+		case 3:
+			return make([]bTrackTransaction, migration079MaxTransactions), nil
+		}
+		return []bTrackTransaction{{ID: id, Index: 0, Outputs: 2}}, nil
+	}
+	var e migration079SpendCoverage
+	for _, height := range []int64{11, 12} {
+		refs := []migration079Funding{{9, 0, int(height - 11), id}}
+		if err := e.checkFunding(refs, bTrackResult{Height: height}, func(h int64) ([]bTrackTransaction, error) { return check.inventory(h, read) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls[9] != 1 || e.MatchedFunding != 2 {
+		t.Fatal(calls, e)
+	}
+	for h := int64(0); h <= 2; h++ {
+		for i := 0; i < 2; i++ {
+			rows, err := check.inventory(h, read)
+			if (err != nil) != (h == 1) || h == 0 && rows != nil || h == 2 && len(rows) != migration079MaxTransactions+1 {
+				t.Fatal(h, len(rows), err)
+			}
+		}
+		if calls[h] != 2 {
+			t.Fatal("cached unavailable, damaged or oversized answer", h)
+		}
+	}
+	if _, err := check.inventory(3, read); err != nil || check.transactions != migration079MaxTransactions || len(check.cached) != 1 {
+		t.Fatal(check.transactions, err)
+	}
+	for h := int64(10); h <= 10+migration079MaxInventories; h++ {
+		if _, err := check.inventory(h, read); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if check.transactions != migration079MaxInventories || len(check.cached) != migration079MaxInventories || check.cached[10] != nil {
+		t.Fatal("inventory eviction", check.transactions, len(check.cached))
+	}
+	var other migration079SpendCheck
+	if _, err := other.inventory(11, read); err != nil || calls[11] != 2 {
+		t.Fatal("cross-comparison cache", calls, err)
+	}
+}

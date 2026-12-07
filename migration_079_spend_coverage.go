@@ -14,7 +14,7 @@ type migration079SpendCoverage struct {
 	VerifiedValues, VerifiedScripts, ComparedValues, ComparedScripts int64
 }
 
-func (layer *migration079ComparisonLayer) checkSpendCoverage(head indexHead, b indexBatch, reader *indexStore, txs []bTXIOTx) error {
+func (layer *migration079ComparisonLayer) checkSpendCoverage(head indexHead, b indexBatch, reader *indexStore, txs []bTXIOTx, continuous bool) error {
 	if layer.SpendEvidence == nil {
 		layer.SpendEvidence = &migration079SpendCoverage{}
 	}
@@ -46,6 +46,10 @@ func (layer *migration079ComparisonLayer) checkSpendCoverage(head indexHead, b i
 				e.UnresolvedInputs++
 			}
 		}
+	}
+	// Sparse output evidence belongs to the independent value and script receipts.
+	if !continuous {
+		return nil
 	}
 	if values {
 		e.DeclaredValueBlocks++

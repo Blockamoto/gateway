@@ -127,7 +127,7 @@ func TestMigration079CompareMalformed(t *testing.T) {
 	}
 	reader := &indexStore{profileRoot: a.dataDir, dir: a.dataDir}
 	for _, commit := range []string{"../other", "", strings.Repeat("x", 64)} {
-		if _, _, err := migration079CompareHeight(reader, nil, nil, migration079Member{Commit: commit}, headers, 1, nil); err == nil {
+		if _, _, err := migration079CompareHeight(reader, nil, nil, migration079Member{Commit: commit}, headers, 1, nil, nil); err == nil {
 			t.Fatal("invalid commitment accepted")
 		}
 	}

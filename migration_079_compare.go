@@ -108,8 +108,9 @@ func migration079Compare(m migration079Manifest, headers []byte) (migration079Co
 			return report, err
 		}
 		reader := &indexStore{profileRoot: m.Source, dir: filepath.Join(m.Source, "indexes", "browse", id), definition: d}
+		check := &migration079SpendCheck{layer: layer}
 		for _, height := range heights {
-			hit, n, err := migration079CompareHeight(reader, staged, fields, members[height], headers, height, m.Evidence.BodyRanges)
+			hit, n, err := migration079CompareHeight(reader, staged, fields, members[height], headers, height, m.Evidence.BodyRanges, check)
 			if err != nil {
 				return report, fmt.Errorf("%s at height %d: %w", id, height, err)
 			}
@@ -160,7 +161,7 @@ func (layer *migration079ComparisonLayer) finish(bodyCount int64) {
 	}
 }
 
-func migration079CompareHeight(reader *indexStore, staged *bTrackStore, fields bTXIOFields, member migration079Member, headers []byte, h int64, ranges []bTrackRange) (bool, int, error) {
+func migration079CompareHeight(reader *indexStore, staged *bTrackStore, fields bTXIOFields, member migration079Member, headers []byte, h int64, ranges []bTrackRange, check *migration079SpendCheck) (bool, int, error) {
 	if reader == nil || h < 0 || h >= int64(len(headers)/80) || !recipeStoreHashValid(member.Commit) {
 		return false, 0, fmt.Errorf("invalid sparse commitment or height")
 	}
@@ -203,7 +204,7 @@ func migration079CompareHeight(reader *indexStore, staged *bTrackStore, fields b
 	if c.DependencyFingerprint != expected {
 		return false, 0, fmt.Errorf("sparse dependency identity differs")
 	}
-	return migration079CompareBatch(reader, staged, fields, b, headers, ranges, nil)
+	return migration079CompareBatch(reader, staged, fields, b, headers, ranges, check)
 }
 
 func migration079StagedTXIO(staged *bTrackStore, fields bTXIOFields, h int64, hash string, ranges []bTrackRange) (bTrackResult, []bTXIOTx, error) {
@@ -227,7 +228,7 @@ func migration079StagedTXIO(staged *bTrackStore, fields bTXIOFields, h int64, ha
 	return result, txs, nil
 }
 
-func migration079CompareBatch(reader *indexStore, staged *bTrackStore, fields bTXIOFields, b indexBatch, headers []byte, ranges []bTrackRange, continuous *migration079ComparisonLayer) (bool, int, error) {
+func migration079CompareBatch(reader *indexStore, staged *bTrackStore, fields bTXIOFields, b indexBatch, headers []byte, ranges []bTrackRange, check *migration079SpendCheck) (bool, int, error) {
 	c := b.Checkpoint
 	h := c.Height
 	var rows []transactionLocatorEntry
@@ -255,29 +256,28 @@ func migration079CompareBatch(reader *indexStore, staged *bTrackStore, fields bT
 		}
 		return true, len(rows), nil
 	}
-	var refs []migration079Funding
-	var target *[]migration079Funding
-	if continuous != nil {
-		target = &refs
+	if check == nil || check.layer == nil {
+		return false, 0, fmt.Errorf("missing spend comparison context")
 	}
-	if err := migration079CompareSpends(reader, b, result, txs, headers, target); err != nil {
+	var refs []migration079Funding
+	if err := migration079CompareSpends(reader, b, result, txs, headers, &refs); err != nil {
 		return false, 0, err
 	}
-	if continuous != nil {
-		if err := continuous.checkSpendCoverage(reader.head, b, reader, txs); err != nil {
-			return false, 0, err
-		}
-		err := continuous.SpendEvidence.checkFunding(refs, result, func(height int64) ([]bTrackTransaction, error) {
+	if err := check.layer.checkSpendCoverage(reader.head, b, reader, txs, check.continuous); err != nil {
+		return false, 0, err
+	}
+	err = check.layer.SpendEvidence.checkFunding(refs, result, func(height int64) ([]bTrackTransaction, error) {
+		return check.inventory(height, func(h int64) ([]bTrackTransaction, error) {
 			if len(ranges) == 0 {
 				return nil, nil
 			}
-			hash := hash256(headers[height*80 : height*80+80])
-			funding, _, err := migration079StagedTXIO(staged, fields, height, reverseHex(hash[:]), ranges)
+			hash := hash256(headers[h*80 : h*80+80])
+			funding, _, err := migration079StagedTXIO(staged, fields, h, reverseHex(hash[:]), ranges)
 			return funding.Transactions, err
 		})
-		if err != nil {
-			return false, 0, err
-		}
+	})
+	if err != nil {
+		return false, 0, err
 	}
 	if txs == nil {
 		return false, 0, nil

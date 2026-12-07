@@ -276,10 +276,99 @@ func TestMigration079SpendDirection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hit, n, err := migration079CompareHeight(reader, store, fields, migration079Member{Commit: legacy.Checkpoint.Commitment}, headers, 170, []bTrackRange{{Start: 170, End: 170}})
-	if err != nil || !hit || n != 1 {
-		t.Fatal("legacy spend comparison", hit, n, err)
+	// Keep the real outpoint in the bridge while varying only the claimed
+	// position and its anchor. The fixture has a header gap at height 9.
+	positioned := func(height int64) indexBatch {
+		t.Helper()
+		var b indexBatch
+		var bridge txioTranslationBlock
+		if err := json.Unmarshal([]byte(migration079Spender170), &b); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(migration079Bridge170), &bridge); err != nil {
+			t.Fatal(err)
+		}
+		sum := hash256(headers[height*80 : height*80+80])
+		anchor := reverseHex(sum[:])
+		output := outputCoordinate(0, 0, height)
+		bridge.Parents = []txioTranslationParent{{TxID: tx.Inputs[0].PrevTxID, Output: output, BlockHash: anchor}}
+		data, err := json.Marshal(bridge)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := b.Spenders
+		p.Rows[0].Output = output
+		p.PendingTranslations = nil
+		p.CreationAnchors = map[string]string{strconv.FormatInt(height, 10): anchor}
+		p.LocatorRef = recipeStoreHash(data)
+		if err := atomicWriteBytes(filepath.Join(reader.txioTranslationStore().dir, "commits", p.LocatorRef+".json"), data); err != nil {
+			t.Fatal(err)
+		}
+		return b
 	}
+
+	publishBLookupTest(t, reopened, e, store, recipeVerifiedGenesis(t), nil)
+	t.Run("sparse", func(t *testing.T) {
+		// Block 9 is absent. Use block 1's single-output shape with the real
+		// predecessor ID as a synthetic staged inventory for the positive case.
+		raw := mainnetBlockOne(t)
+		sum := hash256(raw[:80])
+		one, err := parseBlockDetailed(1, reverseHex(sum[:]), raw[:80], raw, "block 1", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		publishBLookupTest(t, reopened, e, store, one, func(r *bTrackResult) {
+			r.Transactions[0].ID = tx.Inputs[0].PrevTxID
+			id := json.RawMessage(strconv.Quote(r.Transactions[0].ID))
+			for _, row := range r.Rows {
+				row.Fields["txid"] = id
+				if string(row.Fields["bottle"]) == `"transaction_ids"` {
+					row.Fields["value"] = id
+				}
+			}
+		})
+		ranges := []bTrackRange{{Start: 0, End: 1}, {Start: 170, End: 170}}
+		for _, tc := range []struct {
+			name string
+			b    indexBatch
+			want migration079SpendCoverage
+			fail string
+		}{
+			{"unpositioned", legacy, migration079SpendCoverage{UnresolvedInputs: 1}, ""},
+			{"unavailable", positioned(9), migration079SpendCoverage{FullyPositionedBlocks: 1, UnavailableFunding: 1}, ""},
+			{"matched", positioned(1), migration079SpendCoverage{FullyPositionedBlocks: 1, MatchedFunding: 1}, ""},
+			{"wrong Genesis position", positioned(0), migration079SpendCoverage{}, "funding position differs at height 0"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				b := tc.b
+				c := &b.Checkpoint
+				if b.Spenders.CreationAnchors != nil {
+					c.DependencyFingerprint = indexDigest(b.Spenders.CreationAnchors)
+					c.RecordsHash = batchRecordsHash(b)
+					c.Commitment = checkpointHash(*c)
+					if err := atomicWriteJSON(filepath.Join(reader.dir, "commits", c.Commitment+".json"), b); err != nil {
+						t.Fatal(err)
+					}
+				}
+				var layer migration079ComparisonLayer
+				check := &migration079SpendCheck{layer: &layer}
+				beforeSource, beforeStage := migration079Files(t, old), migration079Files(t, a.dataDir)
+				hit, n, err := migration079CompareHeight(reader, store, fields, migration079Member{Commit: c.Commitment}, headers, 170, ranges, check)
+				if !reflect.DeepEqual(beforeSource, migration079Files(t, old)) || !reflect.DeepEqual(beforeStage, migration079Files(t, a.dataDir)) {
+					t.Fatal("funding comparison changed source or stage")
+				}
+				if tc.fail != "" {
+					if err == nil || !strings.Contains(err.Error(), tc.fail) {
+						t.Fatalf("expected %q, got %v", tc.fail, err)
+					}
+					return
+				}
+				if err != nil || !hit || n != 1 || layer.SpendEvidence == nil || *layer.SpendEvidence != tc.want {
+					t.Fatalf("sparse spend: hit=%v rows=%d evidence=%+v err=%v", hit, n, layer.SpendEvidence, err)
+				}
+			})
+		}
+	})
 
 	// A native chain may begin at 170. Its predecessor is known by txid
 	// without a resolved block position. Compare the spend in both cases,
@@ -321,41 +410,10 @@ func TestMigration079SpendDirection(t *testing.T) {
 			t.Fatalf("expected staged predecessor mismatch, got %v", err)
 		}
 
-		// Keep the real outpoint in the bridge while varying only the claimed
-		// position and its anchor. The fixture has a header gap at height 9.
-		positioned := func(height int64) indexBatch {
-			t.Helper()
-			var b indexBatch
-			var bridge txioTranslationBlock
-			if err := json.Unmarshal([]byte(migration079Spender170), &b); err != nil {
-				t.Fatal(err)
-			}
-			if err := json.Unmarshal([]byte(migration079Bridge170), &bridge); err != nil {
-				t.Fatal(err)
-			}
-			sum := hash256(headers[height*80 : height*80+80])
-			anchor := reverseHex(sum[:])
-			output := outputCoordinate(0, 0, height)
-			bridge.Parents = []txioTranslationParent{{TxID: tx.Inputs[0].PrevTxID, Output: output, BlockHash: anchor}}
-			data, err := json.Marshal(bridge)
-			if err != nil {
-				t.Fatal(err)
-			}
-			p := b.Spenders
-			p.Rows[0].Output = output
-			p.PendingTranslations = nil
-			p.CreationAnchors = map[string]string{strconv.FormatInt(height, 10): anchor}
-			p.LocatorRef = recipeStoreHash(data)
-			if err := atomicWriteBytes(filepath.Join(reader.txioTranslationStore().dir, "commits", p.LocatorRef+".json"), data); err != nil {
-				t.Fatal(err)
-			}
-			return b
-		}
 		layer, err = compare(positioned(9))
 		if err != nil || layer.ComparedRows != 1 || layer.SpendEvidence == nil || layer.SpendEvidence.FullyPositionedBlocks != 1 || layer.SpendEvidence.UnresolvedInputs != 0 || layer.SpendEvidence.UnavailableFunding != 1 || layer.SpendEvidence.MatchedFunding != 0 {
 			t.Fatalf("positioned spend without funding body: %+v evidence=%+v err=%v", layer, layer.SpendEvidence, err)
 		}
-		publishBLookupTest(t, reopened, e, store, recipeVerifiedGenesis(t), nil)
 		m.Evidence.BodyCount++
 		m.Evidence.BodyRanges = append([]bTrackRange{{Start: 0, End: 0}}, m.Evidence.BodyRanges...)
 		if _, err := compare(positioned(0)); err == nil || !strings.Contains(err.Error(), "funding position differs at height 0") {

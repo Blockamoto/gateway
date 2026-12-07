@@ -16,7 +16,7 @@ async function withEditor(run,viewport={width:1230,height:820},{validateText=fal
     await page.addStyleTag({path:path.join(shell,'alchemy-rack.css')});
     await page.addStyleTag({path:path.join(shell,'alchemy-unpack.css')});
     await page.addStyleTag({path:path.join(shell,'alchemy-bench.css')});
-    for(const name of ['script-opcodes','alchemy-fields','alchemy-protocols','alchemy-presets','alchemy-apparatus','alchemy-rack','alchemy-unpack','alchemy'])await page.addScriptTag({path:path.join(shell,name+'.js')});
+    for(const name of ['script-opcodes','alchemy-fields','alchemy-protocols','alchemy-presets','alchemy-apparatus','collection-kinds','alchemy-rack','alchemy-unpack','alchemy'])await page.addScriptTag({path:path.join(shell,name+'.js')});
     await page.evaluate(validateText=>{
       window.calls=[];window.coverageCalls=[];
       window.saved={title:'Split amounts',id:'split',revision:'original',

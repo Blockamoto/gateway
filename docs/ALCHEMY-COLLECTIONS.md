@@ -2,6 +2,10 @@
 
 Save a recipe, arm it in Timeline and run it over the required blocks. Open **Table → Collections** or enter `collections.gateway` in the top bar. Each request uses a particular recipe revision. An earlier revision's coverage cannot fill a gap in a newer one.
 
+## Trace a reused vial
+
+In Overview, choose **Source details** beside the saved input. Process opens the same read-only panel under Requirements. It shows the pinned recipe ID and revision, the collection and any selected field. When the current catalogue matches that exact source, it also shows the producing branch and the original vessel type. A change of revision or a missing field leaves the reference intact and hides unverified steps. This describes the recipe only. Run Test still checks the saved blocks before using them.
+
 ## Reading the glassware
 
 **Table** has two sources. **Bitcoin** shows the Bitcoin field grid. **Collections** shows one saved recipe and one of its named outputs at a time. Choose the recipe, collection and optional field, then **Show**. Switch back to Bitcoin to inspect a position. Returning to Collections restores the controls for the same revision. Press **Show** to refresh the rows.

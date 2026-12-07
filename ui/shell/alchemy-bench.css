@@ -164,3 +164,5 @@
 .al-preset-family details[open]{display:grid;gap:4px;padding:0 5px 5px}
 .al-preset-family .al-choice{width:100%;min-width:0}
 .al-library-steps .al-vial-status{overflow-wrap:anywhere}
+.alchemy-lab .al-review .al-source-details{min-width:0;overflow-wrap:anywhere}
+.alchemy-lab .al-review .al-source-details ol{padding-inline-start:21px;line-height:1.6}

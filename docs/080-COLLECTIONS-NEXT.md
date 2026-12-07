@@ -139,3 +139,11 @@ Table now distinguishes the bounded recipe listing at open from checked query re
 ## Next review
 
 Saved vial reuse still shows a generic input shape in Overview and Process even for a saved aggregate. Show where an input came from, beginning with an expandable, read-only description of the pinned source, recipe, collection and selected field. Verify the revision before describing the producing steps. Distinguish a missing or changed source from a new revision with the same name. Reuse the available recipe catalogue, keep drafts and fingerprints stable, avoid circular traversal and never substitute a different revision. Verify an ordinary source, an aggregate and a projected field, then recheck keyboard and narrow layout. Keep the known historical migration limits visible in the roadmap.
+
+## Saved input review
+
+Overview now leads to the same source details as Process. Discovery reuses the Process or library listing and reads only the direct source branch. The isolated browser verified an ordinary field, aggregate, projected balance field, replacement revision, missing producer, keyboard access and unchanged downstream text. The compiled portable app saved an output total by transaction, reopened that input in a new block sum and displayed its original aggregate shape and producing branch at desktop and phone widths. All 46 preset validations and nine 0.7.9 migration CLI cases passed. No chain replay, recovery format or profile migration was performed. Six legacy sparse-index tests still fail at the disabled consumer guard. Do not enable those consumers in production to exercise fixtures.
+
+## Next review
+
+Investigate the six legacy sparse-index failures with a frozen, isolated fixture. Establish the exact failing publication boundary and separate legacy record construction from current release admission. Prove that a disabled track still cannot publish and that migrated sparse history preserves missing heights and rejects contradictory evidence. Recheck active-chain recovery before claiming parity. In the editor, verify that a failed source refresh cannot leave a stale producer shape or an apparently valid replacement selected.

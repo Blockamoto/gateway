@@ -1224,9 +1224,48 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     const end=next?Math.min(to,next.start_height-1):to;
     return 'Insufficient history · missing '+(cursor===end?'block '+cursor:'blocks '+cursor+'–'+end)+'. Index the source recipe first.';
   }
+  // A saved input pins one producer revision. Never follow that producer's
+  // own sources or infer its shape from the name of the collection.
+  let producer=null,sourceTicket=0;
+  function updateGlass(ref,item){
+    producer=item?{src:ref.id,kind:global.GatewayCollectionKinds?.fromPath(item.p)||'records'}:null;
+    for(const svg of stage.querySelectorAll('svg[data-saved-input]'))svg.outerHTML=inputGlass(ref);
+  }
+  function readInputKind(source,entries){
+    const ticket=++sourceTicket;
+    if(!source||!list)return;
+    const ref=field(source);
+    Promise.resolve(entries).then(rows=>ticket===sourceTicket&&(rows||list())).then(rows=>{
+      if(ticket!==sourceTicket||reviewIndex===1||!el.isConnected)return;
+      const matches=rows.filter(e=>e.id===ref.track);
+      if(matches.length!==1||matches[0].revision!==ref.revision)return;
+      updateGlass(ref,vialOptions(matches[0]).find(c=>c.src===source));
+    }).catch(()=>{}); // Process reports unavailable sources and verifies coverage.
+  }
+  function inputGlass(f){
+    const kind=producer?.src===f.id?producer.kind:'records';
+    return global.GatewayAlchemyRack.vial(true,kind).replace('<svg ','<svg data-saved-input="" ');
+  }
+  function showProducer(details,ref,entries,choices,add){
+    const matches=entries.filter(e=>e.id===ref.track);
+    const item=matches.length===1&&choices.find(c=>c.src===ref.id);
+    updateGlass(ref,item);
+    if(item){
+      const kinds=global.GatewayCollectionKinds;
+      const kind=producer.kind;
+      add(details,'p',item.entry.title+' · '+(kinds?.label(kind)||'Saved result'));
+      const steps=add(details,'ol','');
+      add(steps,'li',fieldLabel(field(item.p[0])));
+      for(const step of item.p.slice(1))add(steps,'li',step);
+      add(steps,'li','Collect '+ref.bottle);
+    }else add(details,'p',!matches.length?'Source recipe missing.':matches.length>1?'Source recipe is ambiguous.':
+      matches[0].revision!==ref.revision?'Source recipe changed. This draft still uses the pinned revision.':
+      'This saved field or collection is unavailable.','al-warning');
+  }
   function showRequirements(model,version,add,button,loadEntries){
     const active=model.sources.find(p=>savedInput(p[0]));
     const ref=active&&field(active[0]);
+    if(ref)sourceTicket++;
     const paths=[...tips,...bottles.map(visualPath)].filter(p=>!blocked(p));
     const stateful=paths.some(p=>needsState(collection(p,'')));
     const {from,to,valid:rangeValid}=reviewRange(),origin=parseHeight(id('origin').value);
@@ -1248,6 +1287,15 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       else add(details,'p','Uses Bitcoin data. Missing blocks may be fetched for a test.');
     }
     if(!list||!previewSaved)return;
+    let source;
+    if(ref){
+      source=add(review,'details','','al-requirements al-source-details');
+      add(source,'summary','Source details');
+      add(source,'p','Recipe ID · '+ref.track);
+      add(source,'p','Revision · '+ref.revision);
+      add(source,'p','Collection · '+ref.bottle);
+      if(ref.column)add(source,'p','Field · '+ref.column);
+    }
     const box=add(review,'details','','al-vial-source');
     box.open=!!preferredVial;
     add(box,'summary',ref?'Change saved vial':'Use a saved vial');
@@ -1257,6 +1305,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       const upstream=ref&&entries.find(e=>e.id===ref.track&&e.revision===ref.revision);
       if(report)report.textContent=(upstream?.title||'Pinned revision')+' · '+(valid?receiptStatus(upstream,start,to):'Check the range.');
       const choices=entries.flatMap(e=>{try{return vialOptions(e)}catch{return []}});
+      if(source)showProducer(source,ref,entries,choices,add);
       if(!choices.length){status.textContent='No compatible saved results yet. Collect and index a vial first.';return}
       status.textContent='Start a separate recipe using indexed values from one revision.';
       const select=add(box,'select','','al-review-item');
@@ -1280,7 +1329,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
         reviewIndex=1;workspace.classList.add('al-focused');render();
       },'primary');
       use.disabled=!rangeValid;
-    }).catch(()=>{if(version===reviewVersion){status.textContent='Saved collections unavailable.';if(report)report.textContent='Coverage unknown.'}});
+    }).catch(()=>{if(version===reviewVersion){status.textContent='Saved collections unavailable.';if(report)report.textContent='Coverage unknown.';if(source){updateGlass(ref,null);add(source,'p','Source catalogue unavailable.','al-warning')}}});
   }
   function reviewStage(index){
     const version=++reviewVersion;
@@ -1487,7 +1536,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
   }
   function ingredientNode(index,f,selected){
     const calc=derived(f);
-    const art=savedInput(f.id)?global.GatewayAlchemyRack.vial(true):calc?'<canvas aria-hidden="true" data-kind="'+fieldCategory(f)+'"></canvas>':alchemyIcon(f.group,f);
+    const art=savedInput(f.id)?inputGlass(f):calc?'<canvas aria-hidden="true" data-kind="'+fieldCategory(f)+'"></canvas>':alchemyIcon(f.group,f);
     return removable('<button type="button" class="al-vessel al-part'+(calc?' al-calculated':'')+'" data-field="'+f.id+'" data-al-action="node:'+index+'" aria-pressed="'+selected+'">'+art+'<span>'+esc(fieldLabel(f))+'</span>'+badge(f.id)+'</button>',
       'discard:'+index,f.group+' · '+f.label,f.hidden||savedInput(f.id)?'':btn('replace:'+index,'↔','','aria-label="Change '+esc(f.label)+'" title="'+(calc?'Change calculation':'Change extract')+'"'));
   }
@@ -1618,7 +1667,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       btn('slice','Byte range')+btn('take:raw_block','Raw block','','aria-pressed="'+model.sources.some(p=>p[0]==='raw_block'&&p.length===1&&!blocked(p))+'" title="Select original Bitcoin bytes as a temporary input"')+
       (scope?btn('fold','Fold choices'):'')+'</div><small>'+(opened?'Fields':'Whole block')+' · '+bottles.length+' collected</small>';
     if(upstream){
-      toolbar.innerHTML='<span>Saved vial · '+esc(field(upstream).label)+'</span>'+btn('station:1','Open Process');
+      toolbar.innerHTML='<span>Saved vial · '+esc(field(upstream).label)+'</span>'+btn('producer','Source details')+btn('station:1','Open Process');
     }else if(fieldSearch.trim()){searchBench();return}
     tips=unfinishedPaths();
     flowPaths=[];
@@ -1690,7 +1739,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       const moving=!side&&!block&&(n.parent||n.terminal)&&before!=null&&Number(before)!==fill;
       levels.set(String(key),{share:n.share??1,fill,before:moving?before:null});
       const guide=block&&!scope&&!opened&&!model.sources.length;
-      const picture=savedInput(f?.id)&&!side?global.GatewayAlchemyRack.vial(true):block?art.box(opened,opened&&!lastLid):side?'<canvas data-kind="'+esc(n.derived?fieldCategory(field(p[0])):words(n.step)[0])+'" aria-hidden="true"></canvas>':art.vessel(kind,n.terminal||n.parent);
+      const picture=savedInput(f?.id)&&!side?inputGlass(f):block?art.box(opened,opened&&!lastLid):side?'<canvas data-kind="'+esc(n.derived?fieldCategory(field(p[0])):words(n.step)[0])+'" aria-hidden="true"></canvas>':art.vessel(kind,n.terminal||n.parent);
       const large=block||g&&g!=='Raw'||n.f?.id==='transaction_count';
       const name=opcode?esc(label).replaceAll('_','_<wbr>'):esc(label);
       const options=[];
@@ -2870,8 +2919,10 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     for(const [key,source] of paused)if(![...tips,...bottles.map(visualPath)].some(p=>dependsOn(p,source)))paused.delete(key);
     actions();results();refreshReview();
   }
-  function reset(entry=null,applied=null){
+  function reset(entry=null,applied=null,entries=null){
     const recipe=applied||(entry?parse(entry.recipe):{bottles:[],origin:0});
+    producer=null;
+    readInputKind(recipe.bottles.find(b=>savedInput(b.path[0]))?.path[0],entries);
     textDraft=null;
     zoomModes.clear();closeReview();paused.clear();unpackAt='';lastLid=false;focusGlass='';
     preferredVial='';
@@ -2966,6 +3017,13 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     message();
     const [cmd,arg]=a.split(':');
     if(paused.size&&['save','add'].includes(cmd))throw Error('Restore paused inputs in Extract before running or saving.');
+    if(cmd==='producer'){
+      workspace.classList.remove('al-wide-bench');
+      chooseStage(1);
+      const details=review.querySelector('.al-source-details');
+      if(details){details.open=true;details.querySelector('summary').focus()}
+      return;
+    }
     if(cmd==='station'){
       const destination=Number(arg),source=path.slice();
       chooseStage(destination);
@@ -3248,7 +3306,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       message(template.title+' · Editable draft. '+template.description);
       return
     }
-    if(cmd==='load'){const entry=await load(library[Number(arg)].id);reset(entry);root.scrollTop=0;message('Loaded '+entry.title+'. Saving updates this recipe.');return}
+    if(cmd==='load'){const entry=await load(library[Number(arg)].id);reset(entry,null,library);root.scrollTop=0;message('Loaded '+entry.title+'. Saving updates this recipe.');return}
     if(cmd==='align'||cmd==='origin-zero'){
       const origin=cmd==='origin-zero'?0:validateHeight(id('origin').value);
       if(cmd==='origin-zero'){id('origin').value=0;dirty=true}

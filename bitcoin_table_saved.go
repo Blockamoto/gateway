@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"sort"
 	"strconv"
+	"strings"
 )
 
 // Focused collections need only their own authenticated head and revision.
@@ -40,10 +42,14 @@ func (a *app) handleTableSaved(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	q := r.URL.Query()
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		jsonError(w, 400, fmt.Errorf("invalid saved query"))
+		return
+	}
 	for k, v := range q {
 		switch k {
-		case "recipe", "collection", "height", "block_hash", "offset", "limit", "tx_index", "input_index", "output_index", "item_index":
+		case "recipe", "collection", "height", "block_hash", "tx_indices", "offset", "limit", "tx_index", "input_index", "output_index", "item_index":
 		default:
 			jsonError(w, 400, fmt.Errorf("unknown field %s", k))
 			return
@@ -79,6 +85,18 @@ func (a *app) handleTableSaved(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, 400, fmt.Errorf("invalid saved collection"))
 		return
 	}
+	var visible map[int]bool
+	if q.Has("tx_indices") {
+		if tx >= 0 || recipe == "" || collection == "" {
+			jsonError(w, 400, fmt.Errorf("choose one recipe and collection without a nested position"))
+			return
+		}
+		visible, err = visibleTransactions(q.Get("tx_indices"))
+		if err != nil {
+			jsonError(w, 400, err)
+			return
+		}
+	}
 	ctx := r.Context()
 	hash, err := a.bTrackHeader(h)
 	if err != nil {
@@ -94,7 +112,7 @@ func (a *app) handleTableSaved(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, 500, err)
 		return
 	}
-	reply, err := a.tableSavedPage(ctx, tracks, h, hash, collection, savedTableFilter{tx: tx, input: input, output: output, item: item, offset: offset, limit: limit})
+	reply, err := a.tableSavedPage(ctx, tracks, h, hash, collection, savedTableFilter{visible: visible, tx: tx, input: input, output: output, item: item, offset: offset, limit: limit})
 	if err != nil {
 		jsonError(w, 409, err)
 		return
@@ -106,7 +124,27 @@ func (a *app) handleTableSaved(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, reply)
 }
 
+// Bound both query size and work before building a set. A missing position
+// in the selected vial stays absent, even if other rows share its value.
+func visibleTransactions(raw string) (map[int]bool, error) {
+	const limit = 200
+	bad := fmt.Errorf("choose 1 to 200 distinct transaction positions")
+	if len(raw) == 0 || len(raw) > limit*6 || strings.Count(raw, ",") >= limit {
+		return nil, bad
+	}
+	set := make(map[int]bool)
+	for _, part := range strings.Split(raw, ",") {
+		n, err := strconv.Atoi(part)
+		if err != nil || n < 0 || n >= 100000 || strconv.Itoa(n) != part || set[n] {
+			return nil, bad
+		}
+		set[n] = true
+	}
+	return set, nil
+}
+
 type savedTableFilter struct {
+	visible                                map[int]bool
 	tx, input, output, item, offset, limit int64
 	blocksOnly                             bool
 	store                                  *bTrackStore
@@ -131,7 +169,8 @@ func (a *app) tableSavedPage(ctx context.Context, tracks []bTrackEntry, h int64,
 			c["state"], c["error"] = "corrupt", err.Error()
 			continue
 		}
-		raw, unit, found, err := s.Read(ctx, h, hash)
+		var result bTrackResult
+		_, unit, found, err := s.readTrack(ctx, h, hash, &result)
 		if err != nil {
 			c["state"], c["error"] = "corrupt", err.Error()
 			continue
@@ -139,8 +178,7 @@ func (a *app) tableSavedPage(ctx context.Context, tracks []bTrackEntry, h int64,
 		if !found {
 			continue
 		}
-		var result bTrackResult
-		if err = json.Unmarshal(raw, &result); err != nil || result.Height != h || result.Hash != hash || result.Index != e.ID || result.Revision != e.Revision {
+		if result.Height != h || result.Hash != hash || result.Index != e.ID || result.Revision != e.Revision {
 			c["state"], c["error"] = "corrupt", "saved identity mismatch"
 			continue
 		}
@@ -151,6 +189,14 @@ func (a *app) tableSavedPage(ctx context.Context, tracks []bTrackEntry, h int64,
 		for i, row := range result.Rows {
 			if i%512 == 0 && ctx.Err() != nil {
 				return nil, ctx.Err()
+			}
+			if filter.visible != nil {
+				if row.Tx == nil || !filter.visible[*row.Tx] || row.Input != nil || row.Output != nil || row.Item != nil {
+					continue
+				}
+				if tok := row.Fields["token_index"]; (e.Kind == "alchemy" || e.Kind == "tokens") && len(tok) > 0 && string(tok) != "null" {
+					continue
+				}
 			}
 			if filter.blocksOnly {
 				token := string(row.Fields["token_index"])

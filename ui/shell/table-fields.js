@@ -144,6 +144,13 @@ window.GatewayTableFields=(()=>{
       const {height,block_hash}=cells[0].data;
       const query=new URLSearchParams({height,block_hash,recipe:column.recipe,collection:column.key,limit:200});
       for(const k of indices.slice(0,4))if(count(coords[k]))query.set(k,coords[k]);
+      // Transaction rows can be sorted, sparse or filtered. Ask for their
+      // original positions together, without paging through unrelated rows.
+      const visibleTx=column.kinds.includes('transactions')&&cells.length<=200&&
+        indices.every(k=>coords[k]==null)&&cells.every(({data})=>count(data.tx_index)&&
+          data.height===height&&data.block_hash===block_hash&&indices.slice(1).every(k=>data[k]==null))
+        ?new Set(cells.map(({data})=>data.tx_index)):null;
+      if(visibleTx)query.set('tx_indices',[...visibleTx].join(','));
       const targets=new Map(cells.map(c=>[positionKey(c.data),{...c,matches:0}]));
       let stamp,offset=0;
       try{
@@ -163,7 +170,10 @@ window.GatewayTableFields=(()=>{
           if(!['covered','checked_empty'].includes(coverage.state))throw Error('Unreadable result');
           if(blockPage&&(!count(result.total)||!Array.isArray(result.rows)||result.rows.length!==Math.min(2,result.total)||
             result.rows.some(row=>!row||indices.some(k=>row[k]!=null))))throw Error('Invalid block result');
-          if(!offset&&result.total>4000){
+          if(visibleTx&&(!Array.isArray(result.rows)||result.rows.some(row=>
+            !row||!visibleTx.has(row.tx_index)||indices.slice(1).some(k=>row[k]!=null))))
+            throw Error('Invalid transaction result');
+          if(!visibleTx&&!offset&&result.total>4000){
             // Restrict very large joins to the visible positions. A snapshot
             // must never silently drop matches beyond a client-side row cap.
             const k=indices.find(k=>count(cells[0].data[k])&&!count(coords[k])&&k!=='token_index');

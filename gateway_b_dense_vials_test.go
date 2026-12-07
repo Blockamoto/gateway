@@ -8,7 +8,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
+	"time"
 )
 
 // This archived block exercises the expanded row budget and the real worker
@@ -93,5 +95,43 @@ func TestBTrackDenseFieldsVials(t *testing.T) {
 	if len(totals) != 24 || totals["value_sats"] != 7894 || totals["witness_item"] != 12756 || totals["prev_txid"] != 7294 || totals["tx_version"] != 3139 {
 		t.Fatalf("unexpected Fields projections: %v", totals)
 	}
+	// Compare the previous full second decode against one request for a
+	// sparse set of visible positions. Both paths verify the same unit.
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	started := time.Now()
+	var old bTrackResult
+	if err := json.Unmarshal(restored, &old); err != nil {
+		t.Fatal(err)
+	}
+	runtime.ReadMemStats(&after)
+	t.Logf("previous second JSON decode alone %s, %d bytes allocated", time.Since(started), after.TotalAlloc-before.TotalAlloc)
+	visible := map[int]bool{0: true, 953: true, 3138: true}
+	expected := map[int]string{}
+	for _, row := range old.Rows {
+		if row.Tx != nil && visible[*row.Tx] && string(row.Fields["bottle"]) == `"tx_version"` {
+			expected[*row.Tx] = string(row.Fields["value"])
+		}
+	}
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	started = time.Now()
+	page, err := a.tableSavedPage(ctx, []bTrackEntry{e}, height, hash, "tx_version", savedTableFilter{store: open(), visible: visible, tx: -1, input: -1, output: -1, item: -1, limit: 200})
+	runtime.ReadMemStats(&after)
+	if err != nil || page["total"] != int64(3) {
+		t.Fatal(err, page["total"])
+	}
+	for _, row := range page["rows"].([]map[string]any) {
+		i := row["tx_index"].(int)
+		if expected[i] != string(row["fields"].(map[string]json.RawMessage)["value"]) || row["txid"] != old.Transactions[i].ID {
+			t.Fatal("transaction mismatch", i)
+		}
+		delete(expected, i)
+	}
+	if len(expected) != 0 {
+		t.Fatal("missing visible rows")
+	}
+	t.Logf("single verified Table read %s, %d bytes allocated", time.Since(started), after.TotalAlloc-before.TotalAlloc)
 	t.Logf("height %d, %d vials, %d rows, %d bytes, matching hash %s after reopen", height, len(totals), count, len(restored), want)
 }

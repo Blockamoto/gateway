@@ -140,3 +140,34 @@ func TestTableSavedBlocksBounds(t *testing.T) {
 		t.Fatal(res.Code, res.Body.Len())
 	}
 }
+
+func TestTableSavedVisibleTransactions(t *testing.T) {
+	h, e, unit := publishTableRecipe(t, "blocks\ningredient decoded_tx\ncollect versions field tx_version\ncollect amounts field value_sats")
+	base := "/api/v1/table/saved?height=0&recipe=" + e.ID + "&collection="
+	for _, tc := range []struct {
+		query string
+		total int
+	}{
+		{"versions&tx_indices=4,0", 1}, {"versions&tx_indices=1", 0}, {"amounts&tx_indices=0", 0},
+		{"versions&tx_indices=0&offset=1", 1}, {"amounts&tx_index=0", 1},
+	} {
+		res := indexInterfaceCall(h, "GET", base+tc.query, "")
+		var p savedBatchTestPage
+		if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &p) != nil || p.Total != tc.total || len(p.Coverage) != 1 || p.Coverage[0].Unit != unit || p.Coverage[0].State != "covered" {
+			t.Fatalf("%s: %d %.500s", tc.query, res.Code, res.Body.String())
+		}
+		if strings.HasSuffix(tc.query, "offset=1") {
+			if len(p.Rows) != 0 {
+				t.Fatal("ignored offset")
+			}
+		} else if len(p.Rows) != tc.total || tc.total > 0 && string(p.Rows[0].Fields["tx_index"]) != "0" {
+			t.Fatal(tc.query, p.Rows)
+		}
+	}
+	for _, bad := range []string{"", "0,0", "1,", "-1", "00", "100000", "1&tx_indices=2", "0&tx_index=0", "0&input_index=2", "0%zz", strings.Repeat("1,", 200) + "2"} {
+		res := indexInterfaceCall(h, "GET", base+"versions&tx_indices="+bad, "")
+		if res.Code != 400 {
+			t.Fatalf("accepted %q: %d", bad, res.Code)
+		}
+	}
+}

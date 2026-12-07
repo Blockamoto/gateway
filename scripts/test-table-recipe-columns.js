@@ -17,8 +17,9 @@ const {chromium}=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-pri
       await page.evaluate(()=>{
         const block={height:0,block_hash:'0'.repeat(64)},tx={tx_index:3,txid:'f'.repeat(64)};
         const entries=['blocks','transactions','inputs','outputs','witnesses'].map(kind=>({kind,id:kind,title:kind,revision:'a'.repeat(64),schema:{score:'uint'}}));
-        const data={blocks:[block],transactions:[tx],inputs:[{input_index:1}],outputs:[{output_index:1},{output_index:0}],witnesses:[{item_index:0}],script:[]};
-        const rows={blocks:[{}],transactions:[tx],inputs:[{...tx,input_index:1}],outputs:[{...tx,output_index:0},{...tx,output_index:1}],witnesses:[{...tx,input_index:1,item_index:0}]};
+        const first={tx_index:0,txid:'c'.repeat(64)},late={tx_index:8021,txid:'e'.repeat(64)};
+        const data={blocks:[block],transactions:[tx,late,first],inputs:[{input_index:1}],outputs:[{output_index:1},{output_index:0}],witnesses:[{item_index:0}],script:[]};
+        const rows={blocks:[{}],transactions:[first,tx],inputs:[{...tx,input_index:1}],outputs:[{...tx,output_index:0},{...tx,output_index:1}],witnesses:[{...tx,input_index:1,item_index:0}]};
         // Add three independent columns on a dense block page. The middle
         // column is only indexed on even heights.
         window.replaceAnchor=()=>{
@@ -34,7 +35,7 @@ const {chromium}=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-pri
           reads.length=0;
           table.refresh();
         };
-        window.reads=[];window.failures=[];
+        window.reads=[];window.failures=[];window.txReads=[];
         window.fetch=async(url,opt)=>{
           const {pathname,searchParams:q}=new URL(url,location.href);
           if(opt.method==='POST')failures.push(url);
@@ -69,6 +70,10 @@ const {chromium}=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-pri
           if(pathname.endsWith('/saved')){
             const index=q.get('recipe'),revision='a'.repeat(64);
             reads.push(index);
+            if(index==='transactions'){
+              txReads.push(q.get('offset'));
+              if(q.get('tx_indices')!=='3,8021,0'||['tx_index','input_index','output_index','item_index'].some(k=>q.has(k)))failures.push(url);
+            }else if(q.has('tx_indices'))failures.push(url);
             if(['alpha','beta','gamma'].includes(index)){
               const height=Number(q.get('height')),anchor=data.blocks[height];
               if(!anchor||q.get('block_hash')!==anchor.block_hash)failures.push(url);
@@ -78,6 +83,17 @@ const {chromium}=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-pri
             }
             if(!index||q.get('collection')!=='score'||q.get('block_hash')!==block.block_hash)failures.push(url);
             const result=rows[index].map((r,i)=>({...r,index,revision,fields:{score:entries.findIndex(e=>e.id===index)*10+i}}));
+            if(index==='transactions'){
+              if(window.bad==='extra')result.push({...result[0],tx_index:14});
+              if(window.bad==='nested')result[0].input_index=0;
+              if(window.bad==='wrongID')result[0].txid='b'.repeat(64);
+              if(window.bad==='many'){
+                const offset=Number(q.get('offset')),total=4001;
+                const values=Array(Math.min(200,total-offset)).fill(result[1]);
+                return Response.json({...block,coverage:[{index,revision,state:'covered',unit:'abc',row_count:total}],
+                  rows:values,total,next_offset:offset+values.length});
+              }
+            }
             if(window.bad==='transaction'&&index==='outputs')result[0].txid='b'.repeat(64);
             if(window.bad==='duplicate'&&index==='outputs')result.push({...result[0]});
             const coverage=[{index,state:window.bad==='missing'?'not_run':'covered',revision:window.bad==='revision'?'c'.repeat(64):revision}];
@@ -85,7 +101,7 @@ const {chromium}=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-pri
           }
           const key=pathname.endsWith('/blocks')?'blocks':q.get('view');
           const result=data[key]||[];
-          return Response.json({...block,state:'ready',header:{offset:0,length:80},transaction_count:4,rows:result,total:result.length});
+          return Response.json({...block,state:'ready',header:{offset:0,length:80},transaction_count:8022,rows:result,total:result.length});
         };
         window.table=GatewayTableFields.mount({document,root:document.querySelector('main')});table.activate();
       });
@@ -102,9 +118,16 @@ const {chromium}=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-pri
       assert.match(await chooser.locator('[data-choice="blocks offset offset"]').innerText(),/Derived/);
       for(const kind of ['blocks','transactions','inputs','outputs','witnesses'])await chooser.getByRole('checkbox',{name:new RegExp('Show '+kind)}).check();
       await chooser.getByRole('button',{name:'Close'}).click();
-      for(const [kind,values] of Object.entries({blocks:['0'],transactions:['10'],inputs:['20'],outputs:['31','30'],witnesses:['40']})){
+      for(const [kind,values] of Object.entries({blocks:['0'],transactions:['11','No match','10'],inputs:['20'],outputs:['31','30'],witnesses:['40']})){
         await cell(kind).first().getByText(values[0],{exact:true}).waitFor();
         assert.deepEqual(await cell(kind).allTextContents(),values);
+      }
+      for(const [bad,expected] of Object.entries({extra:'Invalid transaction result',nested:'Invalid transaction result',wrongID:'Position mismatch',many:'4001 matches'})){
+        await page.evaluate(bad=>{window.txReads=[];window.bad=bad;table.refresh()},bad);
+        const target=bad==='many'?cell('transactions').first():cell('transactions').last();
+        await target.getByText(expected,{exact:true}).waitFor();
+        await page.waitForFunction(()=>txReads.length>0);
+        assert.deepEqual(await page.evaluate(()=>txReads),Array.from({length:bad==='many'?21:1},(_,i)=>String(i*200)));
       }
       for(const [bad,expected] of Object.entries({transaction:'Position mismatch',duplicate:'2 matches',revision:'Recipe changed',missing:'Not indexed',hash:'Block changed'})){
         await page.evaluate(bad=>{window.bad=bad;table.refresh()},bad);

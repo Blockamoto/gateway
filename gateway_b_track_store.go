@@ -252,6 +252,10 @@ func (s *bTrackStore) readLockedIndex(ctx context.Context, first int64) (bTrackP
 // found=true with an error identifies a damaged committed result. The digest
 // remains available to a repair caller. Other slots in the pack are independent.
 func (s *bTrackStore) Read(ctx context.Context, height int64, blockHash string) (json.RawMessage, string, bool, error) {
+	return s.readTrack(ctx, height, blockHash, nil)
+}
+
+func (s *bTrackStore) readTrack(ctx context.Context, height int64, blockHash string, decoded *bTrackResult) (json.RawMessage, string, bool, error) {
 	if err := bTrackCheckPoint(ctx, height, blockHash); err != nil {
 		return nil, "", false, err
 	}
@@ -267,7 +271,7 @@ func (s *bTrackStore) Read(ctx context.Context, height int64, blockHash string) 
 	if slot == nil || slot.BlockHash != blockHash {
 		return nil, "", false, nil
 	}
-	data, err := s.readResult(ctx, height, slot)
+	data, err := s.readVerifiedResult(ctx, height, slot, decoded)
 	return data, slot.Unit, true, err
 }
 

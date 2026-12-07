@@ -366,9 +366,18 @@ func bResultPackError(height int64, err error) error {
 }
 
 func (s *bTrackStore) readResult(ctx context.Context, height int64, slot *bTrackPackSlot) (json.RawMessage, error) {
+	return s.readVerifiedResult(ctx, height, slot, nil)
+}
+
+// A caller inspecting rows can reuse the verified projection in this request.
+// Never return the decoded rows until the full logical unit has been checked.
+func (s *bTrackStore) readVerifiedResult(ctx context.Context, height int64, slot *bTrackPackSlot, decoded *bTrackResult) (json.RawMessage, error) {
 	first := bTrackFirst(height)
 	if slot.Receipt == "" {
 		data, err := s.readSlot(ctx, first, slot)
+		if err == nil && decoded != nil {
+			err = json.Unmarshal(data, decoded)
+		}
 		return data, bResultPackError(height, err)
 	}
 	meta := *slot
@@ -472,6 +481,9 @@ func (s *bTrackStore) readResult(ctx context.Context, height int64, slot *bTrack
 	}
 	if len(data) > bTrackResultMaxBytes || recipeStoreHash(data) != slot.Unit {
 		return nil, fmt.Errorf("Workbench DEX result checksum mismatch")
+	}
+	if decoded != nil && ctx.Err() == nil {
+		*decoded = *r
 	}
 	return data, ctx.Err()
 }

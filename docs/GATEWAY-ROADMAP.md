@@ -165,3 +165,13 @@ Setup still authored a combined header and Timeline requested a body for split h
 The compiled setup saved twice produced a single track identical to the six-field Block headers preset. Header-only runs have no transaction count. A prior combined base recipe remains reusable without creating a duplicate. All nine compiled 0.7.9 migration scenarios passed on isolated copies.
 
 The opt-in TestBTrackDenseFieldsVials ran the actual Fields preset through the verified worker and column store on block 792435. All 111,197 rows reopened with identical logical bytes and digest (48,357,620 bytes before storage compression). The 59-second test includes fixture setup, evaluation, publication and replay. It does not measure sustained indexing throughput. Next, profile repeated reads of these dense results for the visible Table fields and compare peak memory. Full-chain storage, nested repeated groups and complete legacy parity remain open.
+
+### Dense Table reads
+
+A 3,139-transaction block can require 16 pages to fill one visible transaction column. Filter by the original visible transaction positions in a single bounded request. Reuse the verified decoded rows within that request and measure allocations and elapsed time against the old read path. Keep the same digest checks, coverage and transaction identity.
+
+Verified on block 792435. A compiled offline Timeline run collected transaction versions and output values. Table returned 3 requested original transactions out of 3,139 in one request (139 ms in this run). The old 200-row paging loop would request 16 pages. Desktop and phone-width checks also covered duplicate values, nested records and wrong IDs. Results still require the selected block and verified recipe unit. No cross-request cache was added.
+
+On the full 24-field fixture, one verified Table read allocated 508 MB cumulatively and took 1.05 seconds. The redundant decode removed from that path alone cost 189 MB of allocations and 651 ms in the same test. These are allocation totals, not peak memory. The smaller compiled two-field test peaked at 162 MB working set. Comparable full-process peak measurements remain open. All 27 focused Go checks, the four DEX store tests and nine compiled migration scenarios passed. Existing legacy conversion restrictions still apply.
+
+Next, measure repeated visible columns from the same recipe and consider one verified read per block across those columns. Keep individual coverage errors, bounded payloads and independent retry.

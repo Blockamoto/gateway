@@ -115,6 +115,13 @@ Check the separate active-height table against the actual linked commitments. Re
 
 The read-only comparison verified legacy, packed and spender tables from a nonzero start, reported an extra slot after rewind and rejected incomplete pairs, damaged data and a rehashed interior mismatch. It reads each table once without using the live repair cache. All 16 top-level migration tests and nine compiled CLI scenarios passed. The clean offline preview accepted 46 recipes and the empty Collections link returned to Alchemy. No changes to the Table UI or installed profiles were required.
 
-## Next review
+## Continuous funding review brief
 
 Inspect the funding coordinates on continuous spend records. Where the staged profile has the referenced block, compare its transaction ID and output bounds with the declared position. Count independently matched and unverifiable positions separately. Test a valid outpoint with a wrong height or transaction index, a missing funding body and an earlier transaction in the same block. Prefer bounded reads grouped by funding height, keep the comparison read-only, and never turn missing evidence into a verified balance. Review how the result is explained in the CLI alongside the existing positional coverage counts.
+
+
+The comparison now counts matched and unavailable funding positions separately from inputs without a position. A block 170 fixture with an unavailable funding block kept its matched spend and reported one unavailable position. A rehashed bridge pointing the same outpoint at Genesis failed against the staged block. Synthetic tests checked reuse of earlier transactions within a block, one inventory read per distinct external height per spending block, missing bodies, out-of-bounds positions and read failures. All 18 top-level migration tests and nine compiled CLI cases passed. The offline app validated 46 recipes and the empty Collections route opened Alchemy. The fixture does not authenticate the missing block or provide a full historical replay.
+
+## Next review
+
+Apply the same funding checks to sparse spender receipts. Share the grouping and comparison implementation, preserve independent sparse value and script coverage, and expose separate sparse counts. Avoid reading the same body repeatedly when many spending blocks reference it. Bound any cache by memory and keep it local to one frozen comparison. Check two different spend heights, missing funding, read errors, conflicting coordinates and unchanged source and stage. Recheck Table navigation after a failed lookup and document remaining limits for duplicate IDs.

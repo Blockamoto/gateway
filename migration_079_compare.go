@@ -227,7 +227,7 @@ func migration079StagedTXIO(staged *bTrackStore, fields bTXIOFields, h int64, ha
 	return result, txs, nil
 }
 
-func migration079CompareBatch(reader *indexStore, staged *bTrackStore, fields bTXIOFields, b indexBatch, headers []byte, ranges []bTrackRange, checkOutputs func([]bTXIOTx) error) (bool, int, error) {
+func migration079CompareBatch(reader *indexStore, staged *bTrackStore, fields bTXIOFields, b indexBatch, headers []byte, ranges []bTrackRange, continuous *migration079ComparisonLayer) (bool, int, error) {
 	c := b.Checkpoint
 	h := c.Height
 	var rows []transactionLocatorEntry
@@ -255,11 +255,27 @@ func migration079CompareBatch(reader *indexStore, staged *bTrackStore, fields bT
 		}
 		return true, len(rows), nil
 	}
-	if err := migration079CompareSpends(reader, b, result, txs, headers); err != nil {
+	var refs []migration079Funding
+	var target *[]migration079Funding
+	if continuous != nil {
+		target = &refs
+	}
+	if err := migration079CompareSpends(reader, b, result, txs, headers, target); err != nil {
 		return false, 0, err
 	}
-	if checkOutputs != nil {
-		if err := checkOutputs(txs); err != nil {
+	if continuous != nil {
+		if err := continuous.checkSpendCoverage(reader.head, b, reader, txs); err != nil {
+			return false, 0, err
+		}
+		err := continuous.SpendEvidence.checkFunding(refs, result, func(height int64) ([]bTrackTransaction, error) {
+			if len(ranges) == 0 {
+				return nil, nil
+			}
+			hash := hash256(headers[height*80 : height*80+80])
+			funding, _, err := migration079StagedTXIO(staged, fields, height, reverseHex(hash[:]), ranges)
+			return funding.Transactions, err
+		})
+		if err != nil {
 			return false, 0, err
 		}
 	}
@@ -271,7 +287,7 @@ func migration079CompareBatch(reader *indexStore, staged *bTrackStore, fields bT
 
 // Resolve the immutable translation exactly once per batch. Avoid any live
 // locator API here as the original index can attempt automatic repair.
-func migration079CompareSpends(reader *indexStore, b indexBatch, r bTrackResult, txs []bTXIOTx, headers []byte) error {
+func migration079CompareSpends(reader *indexStore, b indexBatch, r bTrackResult, txs []bTXIOTx, headers []byte, funding *[]migration079Funding) error {
 	p := b.Spenders
 	compare := txs != nil
 	if p == nil || r.Height < 0 || r.Height >= int64(len(headers)/80) || compare && (len(txs) == 0 || len(txs) != len(r.Transactions)) {
@@ -360,14 +376,18 @@ func migration079CompareSpends(reader *indexStore, b indexBatch, r bTrackResult,
 			return fmt.Errorf("discontinuous spend at row %d", n)
 		}
 		lastTx, lastVin = i, vin
+		var pos bodCoordinate
+		if row.Output != "" && (p.Version == 3 || funding != nil) {
+			var err error
+			pos, err = parseTXIOPosition("output", row.Output)
+			if err != nil || pos.Height < 0 || pos.Height > r.Height || pos.TxIndex < 0 || uint64(pos.IOIndex) != uint64(row.Vout) || pos.Height == r.Height && (pos.TxIndex >= i || p.Version != 0 && row.Vout >= origins[pos.TxIndex].Outputs) {
+				return fmt.Errorf("invalid funding position at row %d", n)
+			}
+		}
 		if p.Version == 3 {
 			row.TxID = origins[i].TxID
 			row.PrevTxID = pending[uint32(n)]
 			if row.Output != "" {
-				pos, err := parseTXIOPosition("output", row.Output)
-				if err != nil || pos.Height < 0 || pos.Height > r.Height || pos.TxIndex < 0 || uint64(pos.IOIndex) != uint64(row.Vout) || pos.Height == r.Height && (pos.TxIndex >= i || row.Vout >= origins[pos.TxIndex].Outputs) {
-					return fmt.Errorf("invalid predecessor")
-				}
 				if parent, ok := parents[row.Output]; ok {
 					if parent.BlockHash != p.CreationAnchors[strconv.FormatInt(pos.Height, 10)] || pos.Height == r.Height && parent.TxID != origins[pos.TxIndex].TxID {
 						return fmt.Errorf("parent anchor differs")
@@ -386,6 +406,12 @@ func migration079CompareSpends(reader *indexStore, b indexBatch, r bTrackResult,
 			return fmt.Errorf("missing or duplicate outpoint at row %d", n)
 		}
 		spent[key] = true
+		if funding != nil && row.Output != "" {
+			if pos.Height == r.Height && p.Version == 2 && origins[pos.TxIndex].TxID != row.PrevTxID {
+				return fmt.Errorf("same-block funding differs at row %d", n)
+			}
+			*funding = append(*funding, migration079Funding{pos.Height, pos.TxIndex, pos.IOIndex, row.PrevTxID})
+		}
 		if compare {
 			if i >= len(txs) || vin < 0 || vin >= len(txs[i].Inputs) {
 				return fmt.Errorf("unexpected spend %d:%d", i, vin)

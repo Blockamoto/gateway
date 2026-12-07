@@ -137,11 +137,11 @@ func TestMigration079CompareMalformed(t *testing.T) {
 	for _, p := range []*indexSpenderBlock{
 		nil, {Version: 0, Origins: []txioOrigin{{}, {}}}, {Version: 2}, {Version: 3, TransactionCount: 1, LocatorRef: indexDigest("bad")}, {Version: 3, TransactionCount: 1, OutputCounts: []uint32{1}, LocatorRef: "../x"},
 	} {
-		if migration079CompareSpends(reader, indexBatch{Spenders: p}, r, txs, headers) == nil {
+		if migration079CompareSpends(reader, indexBatch{Spenders: p}, r, txs, headers, nil) == nil {
 			t.Fatal("accepted malformed spend inventory", p)
 		}
 	}
-	if migration079CompareSpends(reader, indexBatch{Spenders: &indexSpenderBlock{}}, r, append(txs, bTXIOTx{}), headers) == nil {
+	if migration079CompareSpends(reader, indexBatch{Spenders: &indexSpenderBlock{}}, r, append(txs, bTXIOTx{}), headers, nil) == nil {
 		t.Fatal("missing transaction inventory accepted")
 	}
 }

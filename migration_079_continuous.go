@@ -169,11 +169,7 @@ func migration079Continuous(id string, m migration079Manifest, headers []byte, s
 		if c.DependencyFingerprint != expected {
 			return fmt.Errorf("checkpoint dependency identity differs at height %d", height)
 		}
-		var checkOutputs func([]bTXIOTx) error
-		if b.Spenders != nil {
-			checkOutputs = func(txs []bTXIOTx) error { return layer.checkSpendCoverage(head, b, reader, txs) }
-		}
-		hit, n, err := migration079CompareBatch(reader, staged, fields, b, headers, m.Evidence.BodyRanges, checkOutputs)
+		hit, n, err := migration079CompareBatch(reader, staged, fields, b, headers, m.Evidence.BodyRanges, layer)
 		if err != nil {
 			return fmt.Errorf("height %d: %w", height, err)
 		}

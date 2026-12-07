@@ -8,6 +8,7 @@ import (
 // These counts describe the original index, including blocks missing from
 // the stage. A declared fact layer is not proof of its external page contents.
 type migration079SpendCoverage struct {
+	MatchedFunding, UnavailableFunding                               int64
 	FullyPositionedBlocks, UnresolvedInputs                          int64
 	DeclaredValueBlocks, DeclaredScriptBlocks                        int64
 	VerifiedValues, VerifiedScripts, ComparedValues, ComparedScripts int64

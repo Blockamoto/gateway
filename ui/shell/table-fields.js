@@ -112,7 +112,35 @@ window.GatewayTableFields=(()=>{
       }
     }
     const readPage=(url,signal)=>new Promise((resolve,reject)=>{queue.push({url,signal,resolve,reject});pump()});
-    async function joinSaved(column,cells,coords,signal,resize,parentUnit){
+    // Batch only independent block cells. Keep the original page verifier for
+    // each height, including the fallback for large individual results.
+    async function joinBlocks(column,cells,coords,signal,resize){
+      if(cells.length===1)return joinSaved(column,cells,coords,signal,resize);
+      const blocks=cells.map(({data})=>data.height+':'+data.block_hash).join(',');
+      const query=new URLSearchParams({recipe:column.recipe,revision:column.revision,collection:column.key,blocks});
+      try{
+        const {pages}=await readPage('/api/v1/table/saved-blocks?'+query,signal);
+        if(signal.aborted)return;
+        if(!Array.isArray(pages)||pages.length!==cells.length)throw Error('Incomplete result');
+        cells.forEach((cell,i)=>{
+          const page=pages[i];
+          if(page?.height!==cell.data.height||page?.block_hash!==cell.data.block_hash){
+            cell.content.textContent='Block changed';
+          }else if(page.error==='Read separately'){
+            joinSaved(column,[cell],coords,signal,resize);
+          }else if(page.error){
+            cell.content.textContent=['Block changed','Recipe changed'].includes(page.error)?page.error:'Unreadable result';
+          }else{
+            joinSaved(column,[cell],coords,signal,resize,undefined,page);
+          }
+        });
+      }catch{
+        if(signal.aborted)return;
+        for(const {content} of cells)content.textContent='Could not load saved results';
+      }
+      resize?.();
+    }
+    async function joinSaved(column,cells,coords,signal,resize,parentUnit,blockPage){
       const {height,block_hash}=cells[0].data;
       const query=new URLSearchParams({height,block_hash,recipe:column.recipe,collection:column.key,limit:200});
       for(const k of indices.slice(0,4))if(count(coords[k]))query.set(k,coords[k]);
@@ -122,7 +150,7 @@ window.GatewayTableFields=(()=>{
         if(!hash(block_hash)||!count(height))throw Error('Missing block position');
         for(;;){
           query.set('offset',offset);
-          const result=await readPage('/api/v1/table/saved?'+query,signal);
+          const result=blockPage??await readPage('/api/v1/table/saved?'+query,signal);
           if(signal.aborted)return;
           if(result.height!==height||result.block_hash!==block_hash)throw Error('Block changed');
           const coverage=result.coverage.find(c=>c.index===column.recipe);
@@ -133,6 +161,8 @@ window.GatewayTableFields=(()=>{
           stamp=signature;
           if(coverage.state==='not_run')throw Error('Not indexed');
           if(!['covered','checked_empty'].includes(coverage.state))throw Error('Unreadable result');
+          if(blockPage&&(!count(result.total)||!Array.isArray(result.rows)||result.rows.length!==Math.min(2,result.total)||
+            result.rows.some(row=>!row||indices.some(k=>row[k]!=null))))throw Error('Invalid block result');
           if(!offset&&result.total>4000){
             // Restrict very large joins to the visible positions. A snapshot
             // must never silently drop matches beyond a client-side row cap.
@@ -160,6 +190,13 @@ window.GatewayTableFields=(()=>{
             else if(Object.hasOwn(f,column.key))cell.value=f[column.key];
             else cell.conflict=true;
             cell.matches++;
+          }
+          if(blockPage){
+            // The bounded page contains only block-level matches for this vial.
+            const cell=targets.values().next().value;
+            if(cell.matches!==result.rows.length)throw Error('Invalid block result');
+            cell.matches=result.total;
+            break;
           }
           offset+=result.rows.length;
           if(!count(result.total)||offset>result.total)throw Error('Invalid result count');
@@ -191,7 +228,14 @@ window.GatewayTableFields=(()=>{
       },
       render(column,cells,coords,signal,resize){
         if(!cells.length)return;
-        if(column.kinds.includes('blocks')&&!count(coords.height))for(const cell of cells)joinSaved(column,[cell],coords,signal,resize);
+        if(column.kinds.includes('blocks')&&!count(coords.height)){
+          const valid=[];
+          for(const cell of cells){
+            if(count(cell.data.height)&&hash(cell.data.block_hash))valid.push(cell);
+            else cell.content.textContent='Missing block position';
+          }
+          for(let i=0;i<valid.length;i+=10)joinBlocks(column,valid.slice(i,i+10),coords,signal,resize);
+        }
         else joinSaved(column,cells,coords,signal,resize);
       }
     };

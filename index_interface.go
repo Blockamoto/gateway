@@ -23,6 +23,7 @@ func (a *app) registerIndexRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/table/block", a.handleTableBlock)
 	mux.HandleFunc("/api/v1/table/blocks", a.handleTableBlocks)
 	mux.HandleFunc("/api/v1/table/saved", a.handleTableSaved)
+	mux.HandleFunc("/api/v1/table/saved-blocks", a.handleTableSavedBlocks)
 	mux.HandleFunc("/api/v1/index/lookup", a.handleBLookup)
 	mux.HandleFunc("/api/v1/index/txio", a.handleBTXIO)
 	mux.HandleFunc("/api/v1/index/sat-position", a.handleBSatPosition)

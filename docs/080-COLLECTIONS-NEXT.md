@@ -161,3 +161,11 @@ A 30-block fixture with three independently selected recipe columns and alternat
 The desktop and narrow fixtures now issue 90 requests (30 per column). Hiding the middle column costs zero reads, restoring it costs 30, and refreshing rechecks all 90. Missing coverage stays distinct from a checked position with no result. Nested recovery and saved bottle tests passed. These counts measure browser requests, not physical disk reads. No changes to the legacy migration format.
 
 Next review the cost of one request per visible block and whether adjacent heights can be read in a bounded batch with independent revision, coverage and block checks. No change to the open legacy sparse-index failures.
+
+## Bounded block reads
+
+The block grid now requests up to ten visible heights per recipe column, preserving display order. Each cell still needs its own selected header and authenticated result. The service checks the revision and chain again before returning values. Two block-level rows suffice to detect duplicates, with the total retained. Oversized pages use the original single-height read.
+
+The same 30-height, three-column fixture dropped from 90 to 9 initial requests at both widths. Tests cover mixed coverage, changed revisions, pending header recovery, oversized results and a malformed nested row. Fourteen focused Go checks and nine compiled migration checks passed. In the portable two-block fixture one visible column used three requests for 30 heights. Opening the block and transaction triggered a second set of three. The joined amounts, 28 unindexed cells and block-one UTXO snapshot agreed at both widths. These are request counts only. Full history and disabled legacy consumer parity remain open.
+
+Next trace that second refresh through Table and Timeline. Preserve all coverage, visibility and recovery checks, and coalesce only proven duplicate reads. Compare a sparse page against the same page after an index publication and a replaced block.

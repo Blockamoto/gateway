@@ -94,13 +94,39 @@ func (a *app) handleTableSaved(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, 500, err)
 		return
 	}
+	reply, err := a.tableSavedPage(ctx, tracks, h, hash, collection, savedTableFilter{tx: tx, input: input, output: output, item: item, offset: offset, limit: limit})
+	if err != nil {
+		jsonError(w, 409, err)
+		return
+	}
+	if current, err := a.bTrackHeader(h); err != nil || hash != current {
+		jsonError(w, 409, fmt.Errorf("selected block changed while reading saved fields"))
+		return
+	}
+	writeJSON(w, reply)
+}
+
+type savedTableFilter struct {
+	tx, input, output, item, offset, limit int64
+	blocksOnly                             bool
+	store                                  *bTrackStore
+}
+
+// Both readers use the same authenticated slots, value conversion, and pagination.
+// The batch path pins one store for the entire request.
+func (a *app) tableSavedPage(ctx context.Context, tracks []bTrackEntry, h int64, hash, collection string, filter savedTableFilter) (map[string]any, error) {
+	offset, limit := filter.offset, filter.limit
 	coverage := make([]map[string]any, 0, len(tracks))
 	rows := []map[string]any{}
 	var total int64
 	for _, e := range tracks {
 		c := map[string]any{"index": e.ID, "revision": e.Revision, "title": e.Title, "state": "not_run"}
 		coverage = append(coverage, c)
-		s, err := openBTrackStore(a.dataDir, e.ID, e.Revision)
+		s := filter.store
+		var err error
+		if s == nil {
+			s, err = openBTrackStore(a.dataDir, e.ID, e.Revision)
+		}
 		if err != nil {
 			c["state"], c["error"] = "corrupt", err.Error()
 			continue
@@ -122,7 +148,16 @@ func (a *app) handleTableSaved(w http.ResponseWriter, r *http.Request) {
 		if len(result.Rows) == 0 {
 			c["state"] = "checked_empty"
 		}
-		for _, row := range result.Rows {
+		for i, row := range result.Rows {
+			if i%512 == 0 && ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if filter.blocksOnly {
+				token := string(row.Fields["token_index"])
+				if row.Tx != nil || row.Input != nil || row.Output != nil || row.Item != nil || ((e.Kind == "alchemy" || e.Kind == "tokens") && token != "" && token != "null") {
+					continue
+				}
+			}
 			if collection != "" {
 				if result.Schema["value"] == "scalar" && result.Schema["bottle"] == "text" {
 					var name string
@@ -137,7 +172,7 @@ func (a *app) handleTableSaved(w http.ResponseWriter, r *http.Request) {
 					row.Fields = map[string]json.RawMessage{collection: value}
 				}
 			}
-			if !tablePositionMatches(row.Tx, tx) || !tablePositionMatches(row.Input, input) || !tablePositionMatches(row.Output, output) || !tablePositionMatches(row.Item, item) {
+			if !filter.blocksOnly && (!tablePositionMatches(row.Tx, filter.tx) || !tablePositionMatches(row.Input, filter.input) || !tablePositionMatches(row.Output, filter.output) || !tablePositionMatches(row.Item, filter.item)) {
 				continue
 			}
 			total++
@@ -160,8 +195,7 @@ func (a *app) handleTableSaved(w http.ResponseWriter, r *http.Request) {
 			if row.Tx != nil {
 				at := sort.Search(len(result.Transactions), func(i int) bool { return result.Transactions[i].Index >= *row.Tx })
 				if at >= len(result.Transactions) || result.Transactions[at].Index != *row.Tx {
-					jsonError(w, 409, fmt.Errorf("saved transaction identity missing"))
-					return
+					return nil, fmt.Errorf("saved transaction identity missing")
 				}
 				record["tx_index"], record["txid"] = *row.Tx, result.Transactions[at].ID
 			}
@@ -177,15 +211,11 @@ func (a *app) handleTableSaved(w http.ResponseWriter, r *http.Request) {
 			rows = append(rows, record)
 		}
 	}
-	if current, err := a.bTrackHeader(h); err != nil || hash != current {
-		jsonError(w, 409, fmt.Errorf("selected block changed while reading saved fields"))
-		return
-	}
 	reply := map[string]any{"height": h, "block_hash": hash, "coverage": coverage, "rows": rows, "total": total}
 	if offset+int64(len(rows)) < total {
 		reply["next_offset"] = offset + int64(len(rows))
 	}
-	writeJSON(w, reply)
+	return reply, nil
 }
 
 func tablePositionMatches(position *int, filter int64) bool {

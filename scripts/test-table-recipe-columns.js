@@ -35,6 +35,33 @@ const {chromium}=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-pri
           const {pathname,searchParams:q}=new URL(url,location.href);
           if(opt.method==='POST')failures.push(url);
           if(pathname.endsWith('/recipe-tracks'))return Response.json({recipes:entries});
+          if(pathname.endsWith('/saved-blocks')){
+            const index=q.get('recipe'),revision=q.get('revision'),batch=q.get('blocks').split(',');
+            if(batch.length!==10||revision!=='a'.repeat(64)||q.get('collection')!=='score')failures.push(url);
+            reads.push(index);
+            const pages=batch.map(pair=>{
+              const height=Number(pair.split(':')[0]),anchor=data.blocks[height];
+              if(pair!==height+':'+anchor.block_hash)failures.push(url);
+              const missing=index==='beta'&&height%2;
+              const row={index,revision,fields:{score:height}};
+              const result=missing?[]:[row];
+              const page={...anchor,coverage:[{index,revision,state:missing?'not_run':'covered'}],rows:result,total:result.length};
+              if(window.bad==='batch'&&index==='alpha'){
+                if(height===0)page.error='Read separately';
+                if(height===1)page.block_hash='b'.repeat(64);
+                if(height===2)page.coverage[0].revision='c'.repeat(64);
+                if(height===3)page.error='private-file-error';
+                if(height===4){page.rows=[row,row];page.total=5001}
+                if(height===5)row.tx_index=0;
+                if(height===6){page.rows=[];page.total=0;page.coverage[0].state='checked_empty'}
+                if(height===8)page.coverage[0].state='corrupt';
+                if(height===9)page.rows=[];
+                if(height===10)row.revision='d'.repeat(64);
+              }
+              return page;
+            });
+            return Response.json({pages});
+          }
           if(pathname.endsWith('/saved')){
             const index=q.get('recipe'),revision='a'.repeat(64);
             reads.push(index);
@@ -93,18 +120,26 @@ const {chromium}=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-pri
       }
       const readCounts=()=>page.evaluate(()=>['alpha','beta','gamma'].map(id=>reads.filter(key=>key===id).length));
       console.log('Dense page reads for three columns',await readCounts());
-      assert.deepEqual(await readCounts(),[30,30,30]);
+      assert.deepEqual(await readCounts(),[3,3,3]);
       await pick('beta').uncheck();
       assert.equal(await blockValues.count(),60);
-      assert.deepEqual(await readCounts(),[30,30,30]);
+      assert.deepEqual(await readCounts(),[3,3,3]);
       await pick('beta').check();
       await blockValues.last().getByText('Not indexed',{exact:true}).waitFor();
-      assert.deepEqual(await readCounts(),[30,60,30]);
+      assert.deepEqual(await readCounts(),[3,6,3]);
       await chooser.getByRole('button',{name:'Close'}).click();
       await page.evaluate(()=>table.refresh());
       await blockValues.last().getByText('Not indexed',{exact:true}).waitFor();
-      await page.waitForFunction(()=>reads.filter(id=>id==='beta').length===90);
-      assert.deepEqual(await readCounts(),[60,90,60]);
+      await page.waitForFunction(()=>reads.filter(id=>id==='beta').length===9);
+      assert.deepEqual(await readCounts(),[6,9,6]);
+      await page.evaluate(()=>{window.bad='batch';table.refresh()});
+      const alpha=page.locator('td[data-recipe-column*="alpha"]');
+      await alpha.nth(4).getByText('5001 matches').waitFor();
+      await alpha.first().getByText('0',{exact:true}).waitFor();
+      assert.deepEqual((await alpha.allTextContents()).slice(0,8),['0','Block changed','Recipe changed','Unreadable result','5001 matches','Invalid block result','No match','7']);
+      await alpha.nth(10).getByText('Recipe changed',{exact:true}).waitFor();
+      assert.deepEqual((await alpha.allTextContents()).slice(8,11),['Unreadable result','Invalid block result','Recipe changed']);
+      assert.deepEqual(await readCounts(),[10,12,9]);
       assert.deepEqual(await page.evaluate(()=>failures),[]);assert.deepEqual(errors,[]);
       await page.close();
       console.log('PASS recipe columns, all five row types, reordered outputs, missing coverage, conflicting IDs, revision and fork',width);

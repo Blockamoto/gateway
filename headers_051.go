@@ -299,7 +299,7 @@ func (a *app) superviseIndependentHeaders() {
 		}
 		reason := ""
 		if settings.HeadersPaused {
-			reason = "Header synchronization is paused by you."
+			reason = "Header synchronization is paused. Resume headers in Gateway status to sync."
 		} else if settings.NetworkDisabled {
 			reason = "Outbound networking is disabled. Stored headers remain available."
 		}

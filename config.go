@@ -129,7 +129,12 @@ func (a *app) loadSettings() (appSettings, error) {
 			}
 		}
 	}
-	if _, explicit := savedFields["headers_paused"]; !explicit && a.hasHashPackage() {
+	// A fresh profile can browse Bitcoin and configure recipes without
+	// starting a background header download. Existing profiles keep their
+	// previous policy, including explicit opt-ins and the packaged default.
+	if !hadSettings {
+		s.HeadersPaused = true
+	} else if _, explicit := savedFields["headers_paused"]; !explicit && a.hasHashPackage() {
 		if _, err := os.Stat(a.headersPath); os.IsNotExist(err) {
 			s.HeadersPaused = true
 		}

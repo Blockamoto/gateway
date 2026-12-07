@@ -106,9 +106,6 @@
   }
   const frame=document.createElement('iframe');frame.id='indexes-module';frame.className='module-frame indexes-frame';frame.title='Gateway timeline workspace';frame.allow='fullscreen';frame.setAttribute('allowfullscreen','');const params=new URLSearchParams({embedded:'1',focus:address,navigationId:String(options.navigationId||sequence)});if(revealBase){params.set('showBase','1');revealBase=false;}if(options.focus)params.set('focusPanel','1');if(options.serviceSection)params.set('serviceSection',options.serviceSection);if(options.table&&options.height!==null)params.set('height',options.height);frame.src='/indexes?'+params+(options.table?'#table':'');workspaceFrame=frame;root.replaceChildren(frame);
  }
- async function inspectTrack(id){
-  await navigate('indexes.gateway');const frame=$('indexes-module');const send=()=>frame.contentWindow.postMessage({type:'gateway:workspace-select-index',index:id,},location.origin);frame.addEventListener('load',send,{once:true});send();
- }
  // Initial navigation and the embedded panel visibility message can overlap.
  let peersView=0;
  async function showPeers(){const ticket=sequence,view=++peersView;return window.GatewayWorkspace.connections({root,api,esc,num,btn,heading,badge,notice,toast,isCurrent:()=>ticket===sequence&&panelVisible&&view===peersView,schedule:fn=>{if(activityTimer)clearTimeout(activityTimer);if(panelVisible)activityTimer=setTimeout(fn,8000)}});}
@@ -126,6 +123,7 @@
   <section id="settings-providers" class="panel">
    <div class="section-head"><h2>Bitcoin connection</h2>${badge(c.connected?'Core connected':settings.network_disabled?'Offline':'Bitcoin peers',false)}</div>
    ${check('network-disabled','Disable outbound networking',settings.network_disabled,'Stay offline when browsing locally saved data.')}
+   ${check('sync-headers','Sync Bitcoin headers',settings.headers_paused===false,'Keep local headers up to date using Bitcoin peers when networking is enabled. Saved headers remain available when paused.')}
    ${field('bitcoin-peers','Manual Bitcoin peers',(settings.bitcoin_peers||[]).join(', '),'text','Optional. Separate host:port entries with commas.')}
    <details><summary>Advanced connection settings</summary>
    ${check('core-disabled','Do not use Bitcoin Core RPC',settings.core_disabled)}
@@ -242,6 +240,7 @@
  const values=()=>({
   core_disabled:$('core-disabled').checked,core_mount_disabled:$('mount-disabled').checked,
   network_disabled:$('network-disabled').checked,network_disabled_by_core:managedPeers&&$('network-disabled').checked,
+  headers_paused:!$('sync-headers').checked,
   bitcoin_peers:$('bitcoin-peers').value.split(',').map(x=>x.trim()).filter(Boolean),
   bitcoin_data_dir:$('core-dir').value,bitcoin_blocks_dir:$('blocks-dir').value,
   rpc_port:Number($('rpc-port').value),rpc_auth_mode:$('rpc-mode').value,
@@ -333,7 +332,6 @@
   }
  };
  window.onpopstate=e=>actionError(navigate(e.state?.address||new URLSearchParams(location.search).get('resolve')||'.gateway',false));
- const headerControl=$('headers-pause');if(headerControl){headerControl.textContent='Inspect Headers track';headerControl.dataset.workspaceHeaders='true';headerControl.addEventListener('click',event=>{event.preventDefault();event.stopImmediatePropagation();actionError(inspectTrack('headers'));},true);}
  let panelHostState=null;
  function setWorkspacePanelMode(panel){if(panel&&!['inspector','viewport','timeline'].includes(panel))return;if(panel){if(!panelHostState)panelHostState=[...document.querySelectorAll('.topbar,.network-strip,#notice')].map(node=>[node,node.inert]);for(const[node]of panelHostState)node.inert=true;document.body.classList.add('workspace-panel-maximized');}else{document.body.classList.remove('workspace-panel-maximized');for(const[node,inert]of panelHostState||[])node.inert=inert;panelHostState=null;}}
  document.addEventListener('keydown',event=>{if(event.defaultPrevented||event.repeat||event.isComposing||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey||event.target?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"])')||document.querySelector('dialog[open],[aria-modal="true"],#global-status-popover:not([hidden]),[role="menu"]:not([hidden])'))return;const frame=$('indexes-module');if(!frame||frame.hidden||frame.style.display==='none')return;if(event.code!=='Backquote'&&!(event.key==='Escape'&&panelHostState))return;event.preventDefault();frame.contentWindow.postMessage({type:'gateway:workspace-panel-shortcut',code:event.code,key:event.key},location.origin);});

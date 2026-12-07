@@ -246,7 +246,9 @@ window.GatewayIndexTransport = (() => {
     function openStartReview(body,initialPlan){
       if(dead||startPrompt)return;
       const dialog=el('dialog',undefined,'timeline-locator-companion timeline-start-review'),title=el('h2','Choose where indexing starts'),intro=el('p','Choose a start block. Saved compatible coverage is reused.','small'),status=el('p','','small'),actions=el('div',undefined,'timeline-locator-companion-actions');
-      dialog.id='timeline-start-review';title.id='timeline-start-review-title';dialog.setAttribute('aria-labelledby',title.id);status.setAttribute('role','status');dialog.append(title,intro,status,actions);
+      dialog.id='timeline-start-review';title.id='timeline-start-review-title';dialog.setAttribute('aria-labelledby',title.id);status.setAttribute('role','status');dialog.append(title,intro);
+      if(snapshot.timeline?.header_state==='paused')dialog.append(el('p','Header sync is paused. This run can use stored headers or Bitcoin Core. To fetch newer headers, choose Resume headers in Gateway status.','small'));
+      dialog.append(status,actions);
       const prompt={dialog,trigger:start,phase:'ready',version:saveVersion,revision:snapshot.run?.revision};startPrompt=prompt;
       const cancel=button('Cancel','Cancel start',()=>closeStartReview());
       const options=startReviewChoices(initialPlan,body);

@@ -258,3 +258,27 @@ func TestSettingsStartupDamage(t *testing.T) {
 		})
 	}
 }
+
+func TestNewProfileHeaderSyncRequiresOptIn(t *testing.T) {
+	a := &app{dataDir: t.TempDir()}
+	a.headersPath = filepath.Join(a.dataDir, "headers", "headers.bin")
+	s, err := a.loadSettings()
+	if err != nil || !s.HeadersPaused || s.NetworkDisabled {
+		t.Fatalf("fresh profile: paused=%v offline=%v err=%v", s.HeadersPaused, s.NetworkDisabled, err)
+	}
+	a.settings = s
+	if err := a.updateSettings(func(next *appSettings) { next.StorageCapMB = 512 }); err != nil {
+		t.Fatal(err)
+	}
+	if stored, err := a.loadSettings(); err != nil || !stored.HeadersPaused {
+		t.Fatalf("unrelated edit started sync: paused=%v err=%v", stored.HeadersPaused, err)
+	}
+	for _, action := range []string{"resume", "pause"} {
+		w := httptest.NewRecorder()
+		a.handleHeaderControl(w, httptest.NewRequest(http.MethodPost, "/api/v1/headers", strings.NewReader(`{"action":"`+action+`"}`)))
+		stored, err := a.loadSettings()
+		if err != nil || w.Code != http.StatusOK || stored.HeadersPaused != (action == "pause") {
+			t.Fatalf("%s: status=%d paused=%v err=%v", action, w.Code, stored.HeadersPaused, err)
+		}
+	}
+}

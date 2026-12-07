@@ -54,7 +54,7 @@
   const warning=$('header-warning'),behind=Number.isFinite(h.header_target_height)&&Number.isFinite(h.header_height)&&h.header_target_height>h.header_height;
   setText($('network-summary'),`${n.enabled===false?'Outbound offline':'Bitcoin: '+num(n.connected||0)+' connections'} · Headers: ${headerSummary(n,behind)}${indexStatus?' · '+num(indexStatus.localIndexes)+' local indexes · '+num(indexStatus.following)+' following new blocks':''}`);
   if(warning)warning.hidden=!behind;
-  const paused=n.headers_user_paused||(h.header_state==='paused'&&n.enabled!==false);setText($('headers-pause'),$('headers-pause').dataset.workspaceHeaders==='true'?'Inspect Headers track':paused?'Resume headers':'Pause headers');$('headers-pause').dataset.action=paused?'resume':'pause';
+  const paused=n.headers_user_paused||(h.header_state==='paused'&&n.enabled!==false);setText($('headers-pause'),paused?'Resume headers':'Pause headers');$('headers-pause').dataset.action=paused?'resume':'pause';
   const technical=devMode()?n:{enabled:n.enabled,bitcoin_connected:n.connected,gateway_connected:n.gateway_connected,headers:h};
   setText($('network-technical'),JSON.stringify(technical,null,2));
   const speed=h.header_speed>0?`${num(Math.round(h.header_speed))} headers/s · `:'';
@@ -288,7 +288,7 @@
   <output id="recipe-count" aria-live="polite" aria-atomic="true">
    <strong id="scan-title"></strong><span id="scan-estimate"></span><span id="scan-description"></span>
   </output>
-  <p class="scan-lead">Gateway checks the headers first, whichever you choose.</p>
+  <p class="scan-lead">Saving your recipe does not start syncing. Use Resume headers in Gateway status to fetch new headers.</p>
   ${source.retention.locked?'<p id="storage-note">Finish the current run to change storage.</p>':''}`;
  }
  function bindRecipe(){

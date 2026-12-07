@@ -355,6 +355,7 @@ async function run(){
   assert.deepEqual(await sections.evaluateAll(buttons=>buttons.map(b=>b.dataset.settingsSection)),
    ['providers','storage','recipe','startup','browser','appearance','updates']);
   assert(await panel.locator('#network-disabled').isVisible());
+  assert(await panel.locator('#sync-headers').isChecked(),'Explicit header sync stays enabled in the carousel');
   assert(await panel.locator('#cache-cap').isHidden());
   assert(await panel.locator('#theme-select').isHidden());
   const rpc=panel.locator('details:has(#rpc-port)');

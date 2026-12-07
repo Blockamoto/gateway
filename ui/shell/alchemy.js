@@ -51,14 +51,14 @@ const names={tx:'Transaction',input:'Input',output:'Output',block:'Block',witnes
 const operations=global.GatewayAlchemyPresets?.operations||{};
 const firstReward='0e3e2357e806b6cdb1f70b54c3a3a17b6714ee1f0e68bebb44a74b1efd512098';
 const markStep=step=>step?.startsWith('mark ');
-const ordOrder='first first last';
+const defaultAllocationOrder='first first last';
 const propagates=step=>/^propagate(?: |$)/.test(step);
 const satMode=mode=>['sat_ranges','historical_sat_ranges','satline'].includes(mode);
 const allocatable=step=>propagates(step)||step?.startsWith('allocate ')||step?.startsWith('ledger ')&&satMode(words(step)[1]);
 const directionNames=['take','fill','reserve'];
 function orderOf(step){
   const args=words(step).slice(propagates(step)?1:2);
-  if(!args.length&&!step.startsWith('allocate '))return ordOrder;
+  if(!args.length&&!step.startsWith('allocate '))return defaultAllocationOrder;
   if(args.length!==3||args.some(d=>!['first','last'].includes(d)))throw Error('Choose First or Last for each allocation direction.');
   return args.join(' ');
 }
@@ -68,7 +68,10 @@ function checkedCapacities(text){
   if(values.reduce((n,v)=>n+BigInt(v),0n)>18446744073709551615n)throw Error('The total exceeds the largest unsigned 64-bit value.');
   return values.join(',');
 }
-function orderName(step){return orderOf(step)===ordOrder?'Ord order':'Custom order'}
+function orderName(policy){
+  const [take,fill,reserve]=words(policy);
+  return (take==='first'?'First':'Last')+' in · '+fill+' out · fees '+reserve;
+}
 const sequenceStep=step=>step?.startsWith('sequence ');
 const counterDefault=direction=>direction==='up'?'0':'-1';
 function counterStart(text){
@@ -91,7 +94,7 @@ const positionStep=step=>step?.startsWith('number_positions ');
 const operationOf=step=>positionStep(step)?{title:'Number marked positions',kinds:global.GatewayPositionRules.fields(global.GatewayPositionRules.decode(words(step)[1]))}:
   step?.startsWith('allocate ')?{title:'Distribution',kinds:global.GatewayAlchemyPresets.allocationKinds}:
   markStep(step)||propagates(step)
-  ?{title:propagates(step)?'Propagated marks':'Marked output',kinds:propagates(step)&&orderOf(step)!==ordOrder?global.GatewayAlchemyPresets.orderedColourKinds:global.GatewayAlchemyPresets.colourKinds}
+  ?{title:propagates(step)?'Propagated marks':'Marked output',kinds:propagates(step)&&orderOf(step)!==defaultAllocationOrder?global.GatewayAlchemyPresets.orderedColourKinds:global.GatewayAlchemyPresets.colourKinds}
   :Object.values(operations).find(item=>item.step===step);
 function checkedMark(txid,vout,start,length,label){
   const uint=n=>/^(?:0|[1-9][0-9]*)$/.test(n);
@@ -255,7 +258,7 @@ function baseRecordFields(p){
   if(source.startsWith('commit by '))return commitmentFields;
   if(source.startsWith('ledger ')){
     const types=ledgerFields(ledgerMode(p));
-    if(ledgerMode(p)==='satline'&&orderOf(source)!==ordOrder)Object.assign(types,{stride:'number',source_stride:'number'});
+    if(ledgerMode(p)==='satline'&&orderOf(source)!==defaultAllocationOrder)Object.assign(types,{stride:'number',source_stride:'number'});
     return types;
   }
   return readerFields(decodeReader(source));
@@ -465,13 +468,13 @@ function describe(step){
   }
   if(op==='instruction')return instructionParts[v][0];
   if(op==='field')return friendly(v);
-  if(op==='ledger')return ledgers[v][0]+(satMode(v)?' · '+orderName(step):'');
+  if(op==='ledger')return ledgers[v][0]+(satMode(v)?' · '+orderName(orderOf(step)):'');
   if(op==='mark'){
     const [,,,offset,length,label]=words(step);
     return label+' · output '+group+' · '+(length==='*'?'from sat '+offset:length+' sats at '+offset);
   }
-  if(op==='propagate')return 'Through spends · '+orderName(step);
-  if(op==='allocate')return v.split(',').length+' destinations · '+(orderOf(step)===ordOrder?'Default order':'Custom order');
+  if(op==='propagate')return 'Through spends · '+orderName(orderOf(step));
+  if(op==='allocate')return v.split(',').length+' destinations · '+(orderOf(step)===defaultAllocationOrder?'Default order':'Custom order');
   if(op==='resolve'||op==='track')return operationOf(step).title;
   if(op==='encode'||op==='decode')return codecs[step][2];
   if(op==='tally')return 'By '+friendly(group);
@@ -2291,8 +2294,8 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     const generic=!!id('capacities'),policy=allocationOrder();
     const [take,fill,reserve]=words(policy);
     const title=id('order-name'),example=id('order-example');
-    title.textContent=policy===ordOrder?(generic?'Default order':'Ord order'):(generic?'Custom order':'Custom order · outside Ord');
-    title.classList.toggle('al-custom',policy!==ordOrder);
+    title.textContent=generic?(policy===defaultAllocationOrder?'Default order':'Custom order'):orderName(policy);
+    title.classList.toggle('al-custom',policy!==defaultAllocationOrder);
     try{
       // The generic example matches the six-unit preset. Fees use two sats.
       // Use integer endpoints, with no expansion into individual satoshis.
@@ -2320,7 +2323,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     const policy=allocationOrder();
     const generic=!!id('capacities');
     const base=generic?'allocate '+checkedCapacities(id('capacities').value):propagates(previous)?'propagate':'ledger '+ledgerMode(path);
-    let step=generic||policy!==ordOrder?base+' '+policy:base;
+    let step=generic||policy!==defaultAllocationOrder?base+' '+policy:base;
     if(!editing){connect(step);return}
     // Preserve explicit default directions if an imported step used them.
     if(!generic&&policy===orderOf(previous))step=previous;
@@ -2330,15 +2333,15 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       const shared=previous.startsWith('ledger ');
       const affected=all.filter(p=>shared?satMode(ledgerMode(p)):prefix(path,p));
       // The signed direction fields exist only on custom trackers.
-      if(!generic&&policy===ordOrder){
+      if(!generic&&policy===defaultAllocationOrder){
         const removed=shared?['stride','source_stride']:['source_step','origin_step'];
         for(const p of affected)for(const child of p.slice(path.length)){
           if(/^(commit by |parse |allocate )/.test(child))break;
           const field=dependencyFields(child).find(k=>removed.includes(k));
-          if(field)throw Error('Remove the branch using '+field+' before returning to Ord order.');
+          if(field)throw Error('Remove the branch using '+field+' before switching to first in, first out with fees last.');
         }
       }
-      for(const p of affected)p[path.length-1]=shared?'ledger '+ledgerMode(p)+(policy===ordOrder?'':' '+policy):step;
+      for(const p of affected)p[path.length-1]=shared?'ledger '+ledgerMode(p)+(policy===defaultAllocationOrder?'':' '+policy):step;
       if(affected.length)change();
       path=next;arrival=step;clearTest();
     }
@@ -2616,7 +2619,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       }
       if(op==='edit-allocation'||op==='allocate'){
         const editing=op==='edit-allocation';
-        const step=editing?path.at(-1):'allocate 2,3 '+ordOrder;
+        const step=editing?path.at(-1):'allocate 2,3 '+defaultAllocationOrder;
         const generic=step.startsWith('allocate '),directions=words(orderOf(step));
         const labels=generic?['Take units from','Fill destinations from','Reserve remainder from']:['Take sats from','Fill outputs from','Reserve fees from'];
         const options=[['first','First'],['last','Last']];
@@ -2624,7 +2627,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
           '<div class="al-allocation">'+
           (generic?'<label>Destination sizes<input id="al-capacities" value="'+esc(words(step)[1])+'" spellcheck="false" autocomplete="off"></label>'+
             note('Enter up to 32 sizes separated by commas. Smaller inputs can leave destinations partly filled or empty.'):'')+
-          '<div class="al-order-row"><strong id="al-order-name"></strong>'+btn('reset-allocation',generic?'Use default':'Use Ord order')+'</div>'+
+          '<div class="al-order-row"><strong id="al-order-name"></strong>'+(generic?btn('reset-allocation','Use default'):'')+'</div>'+
           directionNames.map((name,i)=>select(name,labels[i],options,directions[i])).join('')+
           note(generic?'Reserve the remainder first. The other units fill each destination in the chosen order.':'Set the fee aside first. The remaining sats fill outputs in the chosen order.')+
           '<div id="al-order-example" aria-live="polite"></div>'+
@@ -3458,8 +3461,8 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       path=['decoded_tx'];group='Transaction';connect(step);return
     }
     if(cmd==='edit-allocation'){panel='config';op=cmd;render();return}
-    if(cmd==='reset-allocation'){
-      directionNames.forEach((key,i)=>{id(key).value=words(ordOrder)[i]});showAllocation();return
+    if(cmd==='reset-allocation'&&id('capacities')){
+      directionNames.forEach((key,i)=>{id(key).value=words(defaultAllocationOrder)[i]});showAllocation();return
     }
     if(cmd==='apply-allocation'){applyAllocation();return}
     if(cmd==='edit-mark'){panel='config';op='mark';render();return}
@@ -3494,7 +3497,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       let step=cmd==='ledger'?'ledger '+arg:operations[arg].step;
       if(cmd==='ledger'&&satMode(arg)){
         const existing=[...bottles.map(b=>b.path),...tips].find(p=>satMode(ledgerMode(p)));
-        if(existing&&orderOf(existing[1])!==ordOrder)step+=' '+orderOf(existing[1]);
+        if(existing&&orderOf(existing[1])!==defaultAllocationOrder)step+=' '+orderOf(existing[1]);
       }
       if(fromGenesis([step])){
         if(hasStatefulPath()&&Number(id('origin').value)!==0)throw Error('Tracking outputs starts at Genesis. Set the track start to 0 first.');

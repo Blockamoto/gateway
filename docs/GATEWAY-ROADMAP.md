@@ -6,7 +6,7 @@ The experimental 0.8.0 bench can [check a registration and verify a spend indepe
 
 ## Collections and balances
 
-The [experimental Collections browser](ALCHEMY-COLLECTIONS.md) supports range browsing, exact searches, spend links, sat positions and balances. Remaining work includes direct address snapshots, broader record support, and the following acceptance checks.
+The [experimental Collections browser](ALCHEMY-COLLECTIONS.md) supports range browsing, exact searches, spend links, sat positions and balances. Before a lookup it shows the saved recipe ranges and warns about gaps or partial listings. Snapshot queries require a known height. Remaining work includes direct address snapshots, broader record support, and the following acceptance checks.
 
 1. **Changes** shows one named collection across a block range. Pin the revision and page by height and stable row position. Show coverage gaps separately from checked blocks with zero matches. Join related rows only through explicit source coordinates or declared keys.
 2. **Balances** shows a complete snapshot at a chosen block, including inactive holders. Define the key fields and units in the recipe. Allow balances by asset and holder, with optional available, reserved and total columns. Offer a link to the changes for that key.

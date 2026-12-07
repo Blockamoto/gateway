@@ -16,6 +16,16 @@ Collect and Overview infer each vessel from the branch that feeds it. No storage
 
 **Changes** lists saved updates even for a state vessel. To see balances at a particular height, choose **Balances** and set **As of block**. A filtered stream alone cannot establish a complete balance. A recipe can collect several outputs with different numbers of rows. Gateway keeps them separate and uses their saved positions to relate them. The glassware affects presentation only. It does not alter stored recipes, revisions or indexed results.
 
+## Before you run a query
+
+Expand **Recipe coverage at open** to see the saved ranges listed for this revision when Collections opened. The summary shows the first gap between listed ranges. It uses the existing recipe listing and does not scan the entire index. In Spend links the disclosure also identifies the selected funding recipe’s coverage.
+
+- **No saved blocks** means the listing found no results on the selected chain. An indexed block with zero matching rows still counts as a saved block.
+- **Partial listing** means more blocks may exist beyond the displayed range. The listing checks up to 4,096 saved anchors. **Coverage unavailable** means the listing cannot establish the range.
+- **Show** checks the actual request, including any missing blocks. A listed block alone does not prove that a particular field was saved. When the latest height is unknown, Balances and Sats require **As of block** unless opened with a specific height.
+
+Switch to Bitcoin and back to refresh the recipe listing. Search spans recipes and reports coverage by source.
+
 ## Changes and Search
 
 Choose one collection and an optional scalar field inside its records. Leave the exact value blank to browse. Block bounds include both endpoints and default to the saved extent. A checked block can have zero matches. Missing blocks remain unknown. Click a position to open it in Table. Positions on different vials can differ, even within one transaction.

@@ -52,6 +52,30 @@
     return 'Blocks '+fmt(d.from)+'–'+fmt(d.to)+' · '+fmt(d.covered)+' checked'+
       (d.missing?' · '+fmt(d.missing)+' missing, first gap at '+fmt(d.first_missing):' · Complete within this range');
   }
+  // The catalogue lists a bounded set of selected-chain anchors. It is a
+  // preview only. The query still verifies the requested rows and range.
+  function listedCoverage(e){
+    const unknown={summary:'Coverage unavailable',detail:'Check the index drive or enter a range to verify the saved results.'};
+    if(!e||e.coverage_error||!Array.isArray(e.coverage)||e.coverage.length>4096)return unknown;
+    const partial=!!e.coverage_truncated;
+    if(!e.coverage.length)return partial?{summary:'Partial listing · No saved blocks shown',detail:'More blocks may exist beyond this listing.'}:
+      {summary:'No saved blocks',detail:'Run this recipe on Timeline to collect results for the current chain.'};
+    let last=-1,count=0,gap;
+    const examples=[];
+    for(const item of e.coverage){
+      const start=item?.start_height,end=item?.end_height;
+      if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<=last||end<start||end>2147483647)return unknown;
+      if(last>=0&&start>last+1&&gap==null)gap=last+1;
+      if(examples.length<12)examples.push(start===end?fmt(start):fmt(start)+'–'+fmt(end));
+      count+=end-start+1;last=end;
+    }
+    const first=e.coverage[0].start_height;
+    const extent=first===last?'Block '+fmt(first):'Blocks '+fmt(first)+'–'+fmt(last);
+    const summary=[partial?'Partial listing':'',extent,first===last?'':fmt(count)+' blocks listed',gap!=null?'First gap at '+fmt(gap):''].filter(Boolean).join(' · ');
+    const more=e.coverage.length-examples.length;
+    return {summary,latest:partial?undefined:last,detail:'Saved ranges · '+examples.join(', ')+(more?' and '+fmt(more)+' more':'')+
+      (partial?'. Later blocks may be missing from this list.':'.')};
+  }
   let current;
   let savedPosition;
   let remembered;
@@ -152,7 +176,9 @@
     if(!host)dialog.append(header);
     const bar=el('div',null,'cb-bar');
     bar.append(tabs,badge);
-    dialog.append(bar,tools,note,results);(host||doc.body).append(dialog);
+    const listing=el('details',null,'cb-coverage');
+    listing.hidden=true;
+    dialog.append(bar,tools,listing,note,results);(host||doc.body).append(dialog);
     let controller=new AbortController(),balances,entries=[],mode='Changes';
     const recipe=el('select'),vial=el('select'),field=el('select'),check=el('input');
     const from=input('First saved',true),to=input('Last saved',true),value=input('All saved rows'),point=input('Transaction ID:output'),direction=el('select');
@@ -175,6 +201,24 @@
     const entry=()=>entries[Number(recipe.value)];
     const bottles=()=>GatewayCollections.describe(entry());
     const selected=()=>bottles().find(b=>b.id===vial.value);
+    function showListing(){
+      listing.hidden=mode==='Search'||!entry();
+      listing.replaceChildren();listing.open=false;
+      if(listing.hidden)return;
+      const main=listedCoverage(entry());
+      listing.append(el('summary','Recipe coverage at open · '+main.summary),el('p',main.detail));
+      const other=mode==='Spend links'&&entries.find(e=>e.id===funding.value);
+      if(other){
+        const saved=listedCoverage(other);
+        listing.append(el('p','Funding recipe · '+other.title+' · '+saved.summary+'. '+saved.detail));
+      }
+      listing.append(el('p','Listed when Collections opened. Show checks the requested data against the selected revision.'));
+    }
+    function snapshotHeight(e,bounds){
+      const height=bounds.to??options.height??listedCoverage(e).latest;
+      if(!Number.isSafeInteger(height)||height<0||height>2147483647)throw Error('Enter an explicit height in As of block. The latest saved block is unknown.');
+      return height;
+    }
     function reset(){stop();results.replaceChildren();note.textContent=''}
     function range(){
       const q={};
@@ -269,8 +313,7 @@
         const e=entry(),bounds=range(),term=value.value;
         note.textContent='Checking saved blocks…';
         if(mode==='Sats'){
-          const height=bounds.to??options.height??e.coverage?.at(-1)?.end_height;
-          if(!Number.isSafeInteger(height))throw Error('Enter a block height for this snapshot.');
+          const height=snapshotHeight(e,bounds);
           note.textContent='Checking saved history through block '+fmt(height)+'…';
           const q=new URLSearchParams({recipe:e.id,revision:e.revision,height});
           const s=sat.value.trim(),m=/^([a-f0-9]{64}:\d+):(\d+)$/i.exec(s);
@@ -293,8 +336,7 @@
           return;
         }
         if(mode==='Balances'){
-          const height=bounds.to??options.height??e.coverage?.at(-1)?.end_height;
-          if(!Number.isSafeInteger(height))throw Error('Enter a block height for the balance snapshot.');
+          const height=snapshotHeight(e,bounds);
           if(!vial.value)throw Error('Collect a supported balance record first.');
           note.textContent='As of block '+fmt(height)+' · Revision '+e.revision.slice(0,10);
           balances=GatewayCollectionBalances.mount({root:results,entry:e,height,api,collection:vial.value});return;
@@ -425,7 +467,8 @@
       }else if(mode==='Search')tools.append(label('Search in',searchAll));
       else if(mode==='Balances'){
         vial.replaceChildren();for(const c of GatewayCollectionBalances.choices(entry()))option(vial,c.id,c.label);
-        tools.append(label('Collection',vial));showKind();note.textContent=vial.value?'Leave the height blank to use the playhead or latest saved block.':'No supported balance collection in this recipe.';
+        tools.append(label('Collection',vial));showKind();
+        if(!vial.value)note.textContent='No supported balance collection in this recipe.';
       }else{
         tools.append(label('Start from',direction),label('Position',point));
         const last=funding.value;
@@ -442,14 +485,22 @@
         }
         note.textContent='Use a recipe with whole transactions, inputs or both previous output fields.';
       }
-      if(!['Balances','Sats'].includes(mode))tools.append(label('From',from));
+      const asOf=mode==='Balances'||mode==='Sats';
+      const latest=asOf?(options.height??listedCoverage(entry()).latest):undefined;
+      to.placeholder=asOf?(Number.isSafeInteger(latest)?'Default block '+latest:'Enter a height'):'Last saved';
+      if(mode==='Balances'&&vial.value)note.textContent=Number.isSafeInteger(latest)?'Leave the height blank to check block '+fmt(latest)+'.':'Choose a height to check the balance snapshot.';
+      if(!asOf)tools.append(label('From',from));
       tools.append(label(['Balances','Sats'].includes(mode)?'As of block':'Through',to));
       if(mode==='Changes'||mode==='Search')tools.append(label('Exact value',value));
       const go=button(mode==='Search'?'Search':'Show',()=>run());go.className='cb-go';tools.append(go);
-      results.replaceChildren();
+      results.replaceChildren();showListing();
     }
-    recipe.onchange=()=>selectTab(mode);
-    funding.onchange=()=>{reset();note.textContent=funding.value?'Funding uses its own saved history up to the spend or range end.':'Using the selected recipe only.'};
+    recipe.onchange=()=>{
+      const focused=doc.activeElement===recipe;
+      selectTab(mode);
+      if(focused)recipe.focus({preventScroll:true});
+    };
+    funding.onchange=()=>{reset();showListing();note.textContent=funding.value?'Funding uses its own saved history up to the spend or range end.':'Using the selected recipe only.'};
     direction.onchange=()=>{point.value='';point.placeholder=direction.value==='input'?'i0.2.800000':'Transaction ID:output';reset()};
     vial.onchange=()=>mode==='Changes'?vialChanged():(reset(),showKind());field.onchange=fieldChanged;
     for(const control of [value,point,sat,from,to,searchAll])control.oninput=()=>reset();
@@ -479,6 +530,7 @@
           point.value=restore.inputs.point;
           selectTab(restore.mode);
           if(restore.mode==='Spend links'&&[...funding.options].some(o=>o.value===restore.inputs.funding))funding.value=restore.inputs.funding;
+          if(restore.mode==='Spend links')showListing();
           if(['Changes','Balances'].includes(mode)&&[...vial.options].some(o=>o.value===restore.bottle)){
             vial.value=restore.bottle;
             if(mode==='Changes'){

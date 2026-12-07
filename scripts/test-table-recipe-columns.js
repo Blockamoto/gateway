@@ -19,6 +19,17 @@ const {chromium}=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-pri
         const entries=['blocks','transactions','inputs','outputs','witnesses'].map(kind=>({kind,id:kind,title:kind,revision:'a'.repeat(64),schema:{score:'uint'}}));
         const data={blocks:[block],transactions:[tx],inputs:[{input_index:1}],outputs:[{output_index:1},{output_index:0}],witnesses:[{item_index:0}],script:[]};
         const rows={blocks:[{}],transactions:[tx],inputs:[{...tx,input_index:1}],outputs:[{...tx,output_index:0},{...tx,output_index:1}],witnesses:[{...tx,input_index:1,item_index:0}]};
+        // Add three independent columns on a dense block page. The middle
+        // column is only indexed on even heights.
+        window.dense=()=>{
+          window.bad=null;
+          data.blocks=Array.from({length:30},(_,height)=>({...block,height,block_hash:height.toString(16).padStart(64,'0')}));
+          for(const id of ['alpha','beta','gamma']){
+            entries.push({kind:'blocks',id,title:id,revision:'a'.repeat(64),schema:{score:'uint'}});
+          }
+          reads.length=0;
+          table.refresh();
+        };
         window.reads=[];window.failures=[];
         window.fetch=async(url,opt)=>{
           const {pathname,searchParams:q}=new URL(url,location.href);
@@ -27,6 +38,13 @@ const {chromium}=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-pri
           if(pathname.endsWith('/saved')){
             const index=q.get('recipe'),revision='a'.repeat(64);
             reads.push(index);
+            if(['alpha','beta','gamma'].includes(index)){
+              const height=Number(q.get('height')),anchor=data.blocks[height];
+              if(!anchor||q.get('block_hash')!==anchor.block_hash)failures.push(url);
+              const missing=index==='beta'&&height%2;
+              const result=missing?[]:[{index,revision,fields:{score:height}}];
+              return Response.json({...anchor,coverage:[{index,revision,state:missing?'not_run':'covered'}],rows:result,total:result.length});
+            }
             if(!index||q.get('collection')!=='score'||q.get('block_hash')!==block.block_hash)failures.push(url);
             const result=rows[index].map((r,i)=>({...r,index,revision,fields:{score:entries.findIndex(e=>e.id===index)*10+i}}));
             if(window.bad==='transaction'&&index==='outputs')result[0].txid='b'.repeat(64);
@@ -61,6 +79,32 @@ const {chromium}=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-pri
         await page.evaluate(bad=>{window.bad=bad;table.refresh()},bad);
         await cell('outputs').last().getByText(expected,{exact:true}).waitFor();
       }
+      await button('Fields').click();
+      for(const kind of ['blocks','transactions','inputs','outputs','witnesses'])await chooser.getByRole('checkbox',{name:new RegExp('Show '+kind)}).uncheck();
+      await chooser.getByRole('button',{name:'Close'}).click();
+      await page.evaluate(()=>dense());
+      await button('Block 29').waitFor();
+      await button('Fields').click();
+      const pick=name=>chooser.getByRole('checkbox',{name:new RegExp('Show '+name)});
+      const blockValues=cell('blocks');
+      for(const name of ['alpha','beta','gamma']){
+        await pick(name).check();
+        await blockValues.last().getByText(name==='beta'?'Not indexed':'29',{exact:true}).waitFor();
+      }
+      const readCounts=()=>page.evaluate(()=>['alpha','beta','gamma'].map(id=>reads.filter(key=>key===id).length));
+      console.log('Dense page reads for three columns',await readCounts());
+      assert.deepEqual(await readCounts(),[30,30,30]);
+      await pick('beta').uncheck();
+      assert.equal(await blockValues.count(),60);
+      assert.deepEqual(await readCounts(),[30,30,30]);
+      await pick('beta').check();
+      await blockValues.last().getByText('Not indexed',{exact:true}).waitFor();
+      assert.deepEqual(await readCounts(),[30,60,30]);
+      await chooser.getByRole('button',{name:'Close'}).click();
+      await page.evaluate(()=>table.refresh());
+      await blockValues.last().getByText('Not indexed',{exact:true}).waitFor();
+      await page.waitForFunction(()=>reads.filter(id=>id==='beta').length===90);
+      assert.deepEqual(await readCounts(),[60,90,60]);
       assert.deepEqual(await page.evaluate(()=>failures),[]);assert.deepEqual(errors,[]);
       await page.close();
       console.log('PASS recipe columns, all five row types, reordered outputs, missing coverage, conflicting IDs, revision and fork',width);

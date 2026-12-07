@@ -153,3 +153,11 @@ Investigate the six legacy sparse-index failures with a frozen, isolated fixture
 The compiled two-block demo checked an amount, transaction sum, block sum and UTXO event side by side at desktop and phone widths. The snapshot after block one showed a single 5,000,000,000 sat output. The picker tests covered five levels, duplicate positions, reordering, revision changes and mismatched transaction IDs and block hashes. All 46 preset round trips passed. Two external-fixture browser scripts were syntax checked only. This does not establish full-chain parity.
 
 Next measure reads per visible column on dense pages, including mixed coverage. Preserve the distinction between no match and no index. Keep the separate legacy fixture investigation above open. The older positional inscription suite still encounters disabled consumers.
+
+## Visible column reads
+
+A 30-block fixture with three independently selected recipe columns and alternating gaps reproduced 180 saved-page requests (90, 60, 30). Keep the cells and in-flight reads of unchanged columns on the same rendered page. Cancel removed columns and always recheck on explicit refresh, navigation and recovery.
+
+The desktop and narrow fixtures now issue 90 requests (30 per column). Hiding the middle column costs zero reads, restoring it costs 30, and refreshing rechecks all 90. Missing coverage stays distinct from a checked position with no result. Nested recovery and saved bottle tests passed. These counts measure browser requests, not physical disk reads. No changes to the legacy migration format.
+
+Next review the cost of one request per visible block and whether adjacent heights can be read in a bounded batch with independent revision, coverage and block checks. No change to the open legacy sparse-index failures.

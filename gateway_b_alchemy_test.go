@@ -12,11 +12,11 @@ import (
 )
 
 func TestAlchemyInterpreterCompatibility(t *testing.T) {
-	if got := bTrackInterpreter(); got != rawAlchemyInterpreter {
+	if got := bTrackInterpreter(); got != scriptParentInterpreter {
 		t.Fatalf("review the new interpreter for compatibility before updating the pin: %s", got)
 	}
 	for _, version := range []string{priorTableInterpreter, sparseTableInterpreter, blockFieldsInterpreter,
-		alchemyInterpreter, extendedAlchemyInterpreter, bottleInterpreter, structureInterpreter, ledgerInterpreter, parseInterpreter, progressInterpreter, sourceSpanInterpreter, instructionInterpreter, instructionFieldInterpreter, sharedScriptInterpreter, opcodeSetInterpreter, operationInterpreter, rangeInterpreter, colourInterpreter, allocationInterpreter, positionInterpreter, counterInterpreter, portableCounterInterpreter, directFieldInterpreter, savedFieldInterpreter, memoryInterpreter, registrationInterpreter, linkedClaimsInterpreter, outputStepsInterpreter, directOutputsInterpreter, rawAlchemyInterpreter} {
+		alchemyInterpreter, extendedAlchemyInterpreter, bottleInterpreter, structureInterpreter, ledgerInterpreter, parseInterpreter, progressInterpreter, sourceSpanInterpreter, instructionInterpreter, instructionFieldInterpreter, sharedScriptInterpreter, opcodeSetInterpreter, operationInterpreter, rangeInterpreter, colourInterpreter, allocationInterpreter, positionInterpreter, counterInterpreter, portableCounterInterpreter, directFieldInterpreter, savedFieldInterpreter, memoryInterpreter, registrationInterpreter, linkedClaimsInterpreter, outputStepsInterpreter, directOutputsInterpreter, rawAlchemyInterpreter, scriptParentInterpreter} {
 		prior := bTrackEntry{ID: "sample", Runnable: true, Interpreter: version}
 		if !prior.canRun() {
 			t.Fatalf("previous recipes must remain runnable: %s", version)

@@ -145,3 +145,11 @@ These stages describe order, not promised dates. They do not establish wallet ow
 Beyond the available inscription/transaction/TXIO/UTXO/Addresses/Sats stages and Bitmap Districts and Parcels, **Bitmap: Terrain Claim Chains** remains locked. The separate Bitmap Chains and future audit capabilities require their own scope and validation; District and Parcel availability does not enable them. Fee receipts prepare future Satline traversal, which remains disabled; a separate fee-market explorer is not added. UTXO values/scripts alone do not identify individual sats; the Sats index supplies ordinal ranges and provenance with separate recovery/history coverage.
 
 Gateway-to-Gateway peerhood and index sharing also remain locked. Their eventual scope and trust model require separate validation. Related schema and reference-project alignment can inform future work without implying conformance or a release commitment today.
+
+### 7 December 2026 - Preserve field relationships
+
+Before splitting composite vials, validate the parent of every saved field, including missing optional values. Prove repeated script matches retain their original positions after projection. Keep the current saved format readable.
+
+Saved projections now reject misplaced parents and check identity before skipping missing values. Three matches retained positions 0, 8 and 14 with labels only at 0 and 14. All 209 Python tests, focused Go tests and nine compiled migration checks passed. The compiled browser accepted all 22 drafts and preserved Bitcoin and sat navigation. Eight presets still lack positive samples. No legacy data conversion or full-chain benchmark ran.
+
+Next, [split composite fields](ALCHEMY-FIELD-JOINS.md) behind grouped selection in Collect. Start with the six header fields and compare reconstructed rows, saved revision recovery and read cost with the current header vial. Preserve existing readers.

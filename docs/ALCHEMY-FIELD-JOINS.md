@@ -8,6 +8,27 @@ An example must open as ordinary editable Alchemy steps. Someone starting from a
 
 The [audit](ALCHEMY-RECIPE-PARITY.md) names all 24 retired examples. No automatic replacement should change what a saved result means. Custom text and imported drafts use the same rules. Existing definitions and indexes stay on disk. The archived reader schemas support inspection only. Old result data is not a source of permission to run its producer.
 
+## Collect contract for new recipes
+
+**One field per vial, one value per occurrence.** A group in Collect may select several fields at once. Give each field a typed vial and show the group as one table. Keep the row identity visible and shared across columns. A raw byte string is a field. A decoded record serialized as text still needs splitting.
+
+- Keep the block hash and original path down to the source row. Preserve input and output as distinct branches. An aggregate uses the identity of its group, plus its coverage when it spans blocks.
+- Number instructions from zero within each script before filtering. Keep byte offsets separate. A structure match uses the opening instruction position. A child can also carry its own instruction position. Match nested IF and NOTIF with their corresponding ENDIF and retain ELSE boundaries. The current structure reader skips overlapping matches, so exposing arbitrary nesting needs further work.
+- For several results at one source position, add a stable occurrence within the parent before filtering. A distribution needs a fragment number. Store the set of occurrences once, even if every selected field is absent. Never align fields by their order after filtering.
+- For three structures starting at instructions 0, 8 and 14, a body vial may have all three entries while a label vial has only 0 and 14. The second row has no label. The third keeps its own label.
+
+### Impact on the 22 active presets
+
+| Action | Presets |
+| --- | --- |
+| Already separate or scalar (8) | Raw blocks, Block height and hash, Transaction locator, Output spender links, Output values, Output scripts, Inscription positions, Counter ranges |
+| Expand decoded Bitcoin records (2) | Block headers, Fields |
+| Project separate fields per match (6) | Inscriptions, Bitmap districts, Bitmap parcel candidates, BRC-20 messages, Inscription metadata (CBOR), BRC-420 deployments |
+| Preserve separate branch and match identities (5) | BRC-420 mint candidates, BRC-420 index, BRC 2.0 messages, BRC 2.0 withdrawals, BRC 2.0 index |
+| Number fragments before projecting (1) | Distribute a count |
+
+The split is a design requirement. This build validates saved field positions before projecting optional values. It leaves existing recipe definitions, hashes and indexes intact. A saved token read through an intermediate vial may lack its original script family declaration. The reader checks for one valid parent path in that case. Carrying the declaration through every revision remains open. Before enforcing the split, provide projections for every existing record field including repeated tags and diagnostics, compare reconstructed rows and require explicit new revisions.
+
 ## How two branches meet
 
 1. **Choose the record.** Pick an output, input, transaction, block, or a declared key for state. Show this level beside the resulting vessel. A whole output and its complete set of fields must expose the same identities and values. Keep a value's original position after filtering.

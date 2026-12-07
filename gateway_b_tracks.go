@@ -100,7 +100,7 @@ func (e bTrackEntry) canRun() bool {
 	// interpreter may run its own recipes but never inherits older revisions.
 	previous := false
 	for _, version := range []string{priorTableInterpreter, sparseTableInterpreter, blockFieldsInterpreter,
-		alchemyInterpreter, extendedAlchemyInterpreter, bottleInterpreter, structureInterpreter, ledgerInterpreter, parseInterpreter, progressInterpreter, sourceSpanInterpreter, instructionInterpreter, instructionFieldInterpreter, sharedScriptInterpreter, opcodeSetInterpreter, operationInterpreter, rangeInterpreter, colourInterpreter, allocationInterpreter, positionInterpreter, counterInterpreter, portableCounterInterpreter, directFieldInterpreter, savedFieldInterpreter, memoryInterpreter, registrationInterpreter, linkedClaimsInterpreter, outputStepsInterpreter, directOutputsInterpreter, rawAlchemyInterpreter} {
+		alchemyInterpreter, extendedAlchemyInterpreter, bottleInterpreter, structureInterpreter, ledgerInterpreter, parseInterpreter, progressInterpreter, sourceSpanInterpreter, instructionInterpreter, instructionFieldInterpreter, sharedScriptInterpreter, opcodeSetInterpreter, operationInterpreter, rangeInterpreter, colourInterpreter, allocationInterpreter, positionInterpreter, counterInterpreter, portableCounterInterpreter, directFieldInterpreter, savedFieldInterpreter, memoryInterpreter, registrationInterpreter, linkedClaimsInterpreter, outputStepsInterpreter, directOutputsInterpreter, rawAlchemyInterpreter, scriptParentInterpreter} {
 		if version == current {
 			return previous
 		}
@@ -113,6 +113,9 @@ func (e bTrackEntry) canRun() bool {
 
 // The raw editor retires specialised operations. Surviving operations retain their row format.
 const rawAlchemyInterpreter = "60eac37acd808109be2b6b310701fd6f79d1f6326008256577b59ce60405527e"
+
+// Require the original script hierarchy when projecting saved values.
+const scriptParentInterpreter = "bd067b50843d2c5de56b15f4f24eb57b27c7351dcedaaad32f5c3d67b5ee2121"
 
 // Saved field evaluation keeps the live recipe and checkpoint formats unchanged.
 const directFieldInterpreter = "57cd45d7f9d2b8e99514cb48bb4df7d52ae0df201806d99d4a44553c6820a187"

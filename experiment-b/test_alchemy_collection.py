@@ -64,3 +64,56 @@ class CollectionTests(unittest.TestCase):
         body["recipe"]+="\ningredient value_sats\ncollect also_live"
         with self.assertRaises(ValueError):
             self.run_source(body)
+
+    def test_check_identity_before_skipping_optional_field(self):
+        for change in (dict(txid="0"*64), dict(output_index=19), dict(token_index=0)):
+            body = self.source()
+            entry = body["rows"][0]
+            entry["fields"].update(change, value="{}")
+            entry.update(change)
+            with self.assertRaises(ValueError):
+                self.run_source(body)
+
+    def test_sparse_script_fields_keep_original_match_positions(self):
+        from test_alchemy_structure import START, instruction, run
+        script = START+"0101016100016268"+START+"00016368"+START+"0101016400016568"
+        matches = run([script])
+        body = self.source()
+        body.update(height=42, block_hash="bb"*32, bottle="matches",
+                    producer="blocks\ningredient decoded_witness_script\n"+" ".join(instruction())+"\ncollect matches",
+                    transactions=[dict(tx_index=0,txid="ad"*32,input_count=1,output_count=1)],
+                    rows=[dict(fields=m, tx_index=0, input_index=0, item_index=0) for m in matches])
+        for kind, column, expected in (("hex", "body", [(0,"62"),(8,"63"),(14,"65")]),
+                                       ("text", "label", [(0,"a"),(14,"d")])):
+            body["ingredient"] = "saved_token_"+kind
+            body["recipe"] = (f"blocks\nsource example {'a'*64} matches {kind} token {column}\n"
+                              f"ingredient saved_token_{kind}\ncollect result")
+            fields = [r["fields"] for r in self.run_source(body)]
+            self.assertEqual([(r["token_index"],r["value"]) for r in fields], expected)
+        entry = body["rows"][1]
+        entry["fields"]["item_index"] = entry["item_index"] = None
+        with self.assertRaises(ValueError):
+            self.run_source(body)
+
+    def test_token_parent_must_match_producer(self):
+        body = self.source()
+        body.update(ingredient="saved_token_number",
+                    recipe=f"blocks\nsource example {'a'*64} parsed number token\ningredient saved_token_number\ncollect result")
+        for parent in ("output","input","witness","saved"):
+            producer = f"blocks\ningredient {parent}_opcode\ncollect parsed"
+            if parent == "saved":
+                producer = f"blocks\nsource prior {'b'*64} raw number token\ningredient saved_token_number\ncollect parsed"
+            body["producer"] = producer
+            for path, coords in (("output",dict(output_index=0)),("input",dict(input_index=0)),
+                                 ("witness",dict(input_index=0,item_index=1)),("missing",{}),
+                                 ("mixed",dict(input_index=0,output_index=1))):
+                with self.subTest(parent=parent,path=path):
+                    fields = dict(self.source()["rows"][0]["fields"],group="token",value="99",token_index=4)
+                    fields["output_index"] = None
+                    fields.update(coords)
+                    body["rows"] = [dict(fields=fields,tx_index=7,**coords)]
+                    if path == parent or parent == "saved" and path in ("output","input","witness"):
+                        self.assertEqual(self.run_source(body)[0]["fields"]["token_index"],4)
+                    else:
+                        with self.assertRaises(ValueError):
+                            self.run_source(body)

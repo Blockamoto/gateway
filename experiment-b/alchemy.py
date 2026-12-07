@@ -150,7 +150,8 @@ def source_contract(spec, producer, height=None):
                 (kind=="hash256" and expected=="bytes") or
                 (kind=="int" and spec["kind"]=="number")):
             raise ValueError("The saved vial type or level differs from the recipe")
-        return kind, ("interval" if args[1] else "running") if len(args)>1 else level
+        group = ("interval" if args[1] else "running") if len(args)>1 else level
+        return kind, group, stream.field
     raise ValueError("The selected source vial does not exist at that revision")
 
 
@@ -474,11 +475,12 @@ def saved_rows(field, bottle, height, block_hash, transactions, rows, *, spec=No
         if spec["bottle"] != bottle or field != spec["ingredient"]:
             raise ValueError("Saved collection does not match the selected vial")
         level = spec["level"]
-        kind, group = contract
+        kind, group, origin = contract
     else:
         level, kind = alchemy_fields.field_info(field)
         group = level
-    coords = set(Stream(level, kind, field).parents()) | {level}
+        origin = field
+    coords = set(Stream(level, kind, origin).parents()) | {level}
     required = {ORDINAL[key] for key in coords if key != "block"}
     previous = None
     selected = []
@@ -491,6 +493,39 @@ def saved_rows(field, bottle, height, block_hash, transactions, rows, *, spec=No
                 or type(fields["from_height"]) is not int or not 0 <= fields["from_height"] <= height
                 or group == level and fields["from_height"] != height):
             raise ValueError("Saved row differs from the selected block or source bottle")
+        row = dict(height=height, block_hash=block_hash)
+        expected = required
+        if level == "token" and origin.startswith("saved_"):
+            # An intermediate vial may no longer declare the original script family.
+            # Still require one complete input, witness or output path.
+            if fields["output_index"] is not None:
+                expected = required | {"output_index"}
+            elif fields["item_index"] is not None:
+                expected = required | {"input_index", "item_index"}
+            else:
+                expected = required | {"input_index"}
+        for key in ORDINAL.values():
+            value = fields[key]
+            if (key != "token_index" or key in entry) and (type(entry.get(key)) is not type(value) or entry.get(key) != value):
+                raise ValueError("Saved row and source coordinates disagree")
+            if key in expected:
+                if type(value) is not int or not 0 <= value < bitcoin.MAX_BLOCK_BYTES:
+                    raise ValueError("Invalid saved source coordinate")
+                row[key] = value
+            elif value is not None:
+                raise ValueError("Unexpected source coordinate for saved ingredient")
+        position = tuple(row[k] for k in ORDINAL.values() if k in required)
+        if not spec and previous is not None and position <= previous:
+            raise ValueError("Saved coordinates must be distinct and in Bitcoin order")
+        previous = position
+        if "tx_index" in row:
+            tx = transactions.get(row["tx_index"])
+            if (not tx or fields["txid"] != tx["txid"] or row.get("input_index", -1) >= tx["input_count"]
+                    or row.get("output_index", -1) >= tx["output_count"]):
+                raise ValueError("Saved coordinates differ from the transaction inventory")
+            row.update(txid=tx["txid"], coinbase=row["tx_index"] == 0)
+        elif fields["txid"] is not None:
+            raise ValueError("A block field cannot have a transaction ID")
         value = fields["value"]
         if spec and spec["column"]:
             if not isinstance(value, str) or not isinstance((record := json.loads(value)), dict):
@@ -503,35 +538,9 @@ def saved_rows(field, bottle, height, block_hash, transactions, rows, *, spec=No
                 raise ValueError("Expected saved text")
         else:
             value = _saved_scalar(value, kind)
-        row = dict(height=height, block_hash=block_hash, value=value)
-        for key in ORDINAL.values():
-            value = fields[key]
-            if key != "token_index" and (type(entry.get(key)) is not type(value) or entry.get(key) != value):
-                raise ValueError("Saved row and source coordinates disagree")
-            if key in required or spec and value is not None:
-                if type(value) is not int or not 0 <= value < bitcoin.MAX_BLOCK_BYTES:
-                    raise ValueError("Invalid saved source coordinate")
-                row[key] = value
-            elif value is not None:
-                raise ValueError("Unexpected source coordinate for saved ingredient")
-        position = tuple(row[k] for k in ORDINAL.values() if k in required)
-        if spec and ("item_index" in row and "input_index" not in row or
-                     "input_index" in row and "output_index" in row or
-                     "tx_index" not in row and any(k in row for k in ("input_index","output_index","item_index"))):
-            raise ValueError("Invalid saved record coordinates")
-        if not spec and previous is not None and position <= previous:
-            raise ValueError("Saved coordinates must be distinct and in Bitcoin order")
-        previous = position
-        if "tx_index" in row:
-            tx = transactions.get(row["tx_index"])
-            if (not tx or fields["txid"] != tx["txid"] or row.get("input_index", -1) >= tx["input_count"]
-                    or row.get("output_index", -1) >= tx["output_count"]):
-                raise ValueError("Saved coordinates differ from the transaction inventory")
-            row.update(txid=tx["txid"], coinbase=row["tx_index"] == 0)
-            if field in ("input_count","output_count") and tx[field] != row["value"]:
-                raise ValueError("Saved count differs from the transaction inventory")
-        elif fields["txid"] is not None:
-            raise ValueError("A block field cannot have a transaction ID")
+        row["value"] = value
+        if field in ("input_count","output_count") and tx[field] != value:
+            raise ValueError("Saved count differs from the transaction inventory")
         identity = "item_index" if field == "witness_index" else "token_index" if field.endswith("_token_index") else field
         if identity in row and row[identity] != row["value"]:
             raise ValueError("Saved ingredient contradicts its source identity")

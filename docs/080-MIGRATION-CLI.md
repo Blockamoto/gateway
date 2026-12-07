@@ -66,6 +66,14 @@ The **Locator** and **Spender** sections report independent coverage. **Compared
 
 For example, if the old chain covers blocks 0 and 1 and the staged recipe has only block 1, expect `partial`, one compared block and `FirstLegacyOnly` equal to 0. With neither body, expect `no_overlap`. The old transaction list can still be checked against its header, but no result is counted as compared without a corresponding staged record. Sparse locators receive the same Merkle check. The command never fetches a missing block or changes either profile.
 
+When a continuous locator head exists, **ContinuousLocator.Reverse** reports a separate sample of the transaction search files. `Eligible` counts positions shared with the staged projection. The tool checks all of them up to 16. For larger overlaps it takes the first eight and last eight in checkpoint order (newest block first, transactions in block order). `Positions` lists the exact height, transaction index, TXID and result. Multiple occurrences of one TXID remain separate.
+
+- `matched` means each sampled position resolved under its selected commitment.
+- `missing` or `partial` means none or only some resolved. The original transaction inventory can still match. An old fork alone cannot establish a hit.
+- `no_overlap` means there was no retained transaction to check.
+
+The reader checks legacy shards and, for packed heads, the selected inner bucket. It disables repair and rejects corrupt receipts, data without a receipt and conflicting selected positions. Each distinct TXID gets one bounded lookup. Other buckets and the separate active-height table remain unchecked.
+
 **ContinuousSpender** walks the native spend chain independently. It checks the original dependency fingerprint, checkpoint ancestry, layer metadata and immutable V3 translations, including heights without a staged body. For V2 and V3 the ordered transaction IDs must reproduce each header's Merkle root. For overlapping blocks the transaction input, previous transaction ID and output number must agree with the rebuilt recipe. A coinbase-only block can match with zero spend rows. A missing translation or conflicting spend stops the command without a partial report.
 
 Under `SpendEvidence`, `FullyPositionedBlocks` counts legacy blocks where every input has a funding position, including blocks with no spends. `UnresolvedInputs` counts inputs without that position. An outpoint can match by transaction ID and output number while its position remains unknown. `DeclaredValueBlocks` and `DeclaredScriptBlocks` count coverage declarations across the legacy chain, including later enrichment where recorded. The declaration counts alone do not establish coverage.
@@ -74,11 +82,11 @@ The comparison checks immutable output pages from the original spend record and 
 
 **SparseValues** and **SparseScripts** report separate receipts under `indexes/browse/txio-values` and `indexes/browse/txio-scripts`. Neither requires a spender index. Even if a page contains both fields, each layer owns only its selected field. `ComparedRows` counts matched outputs. Without the original block or an output inventory, the reader can authenticate references but cannot establish completeness. A conflicting amount, script or reference, a missing declared layer, or damage to a required page stops comparison without repairing the source.
 
-This is a comparison of selected stored facts. It does not validate locator acceleration files, prior-output positions against missing funding blocks, balances or unspentness. An unsupported derived store cannot be converted through this check. Retiring the receipt prevents further comparisons.
+This is a comparison of selected stored facts. It does not validate every acceleration file, prior-output positions against missing funding blocks, balances or unspentness. An unsupported derived store cannot be converted through this check. Retiring the receipt prevents further comparisons.
 
 ### Reproduce the offline checks
 
-Run `python scripts/test-migration-079-continuous.py PATH_TO_GATEWAY_EXE` from the repository with a compiled client. The script uses two linked mainnet headers and frozen locator and spender records without any retained bodies. It verifies rejection of a missing predecessor, missing translation, damaged output page or damaged enrichment record and checks both directory trees for writes. The Go test `TestMigration079CompareContinuousLocator` also covers full and partial overlap, a mixed legacy chain, invalid layouts and tampering.
+Run `python scripts/test-migration-079-continuous.py PATH_TO_GATEWAY_EXE` from the repository with a compiled client. The script checks two linked mainnet headers with and without the Genesis body. It compares a valid reverse result and rejects a rehashed wrong transaction position. It verifies rejection of a missing predecessor, missing translation, damaged output page or damaged enrichment record and checks both directory trees for writes. The Go test `TestMigration079CompareContinuousLocator` also covers full and partial overlap, a mixed legacy chain, invalid layouts and tampering.
 
 ## Withdraw a comparison
 

@@ -21,6 +21,7 @@ type migration079Comparison struct {
 	SparseValues, SparseScripts                            migration079ComparisonLayer
 }
 type migration079ComparisonLayer struct {
+	Reverse                                                                       *migration079ReverseReport `json:",omitempty"`
 	State, MembershipDigest                                                       string
 	SpendEvidence                                                                 *migration079SpendCoverage `json:",omitempty"`
 	LegacyBlocks, ComparedBlocks, LegacyOnlyBlocks, StageOnlyBlocks, ComparedRows int64

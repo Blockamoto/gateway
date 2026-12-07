@@ -413,9 +413,10 @@ func (s *indexStore) bitcoinLocatorRecordsWithBudget(ctx context.Context, txid s
 		return nil, fmt.Errorf("packed locator file is shorter than its acknowledged prefix")
 	}
 	inner, _ := strconv.ParseUint(txid[2:4], 16, 8)
-	seen := map[string]bool{}
+	// Deduplicate exact retries only. A conflicting height must stay visible.
+	seen := map[indexLocatorRecord]bool{}
 	for _, row := range rows {
-		seen[fmt.Sprintf("%s:%d", row.Commit, row.TxIndex)] = true
+		seen[row] = true
 	}
 	err = walkPackedLocatorInner(ctx, f, r, int(inner), &budget, func(raw []byte) error {
 		row, err := decodeIndexLocator(raw)
@@ -428,12 +429,11 @@ func (s *indexStore) bitcoinLocatorRecordsWithBudget(ctx context.Context, txid s
 		if !strings.EqualFold(row.TxID, txid) {
 			return nil
 		}
-		key := fmt.Sprintf("%s:%d", row.Commit, row.TxIndex)
-		if !seen[key] {
+		if !seen[row] {
 			if len(rows) >= maxMatches {
 				return fmt.Errorf("transaction has too many recorded incarnations; use a containing-block coordinate")
 			}
-			seen[key] = true
+			seen[row] = true
 			rows = append(rows, row)
 		}
 		return nil

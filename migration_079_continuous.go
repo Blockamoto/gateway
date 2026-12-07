@@ -103,7 +103,8 @@ func migration079Continuous(id string, m migration079Manifest, headers []byte, s
 	if err := recipeNativeCheckStoreDefinition(d); err != nil {
 		return err
 	}
-	reader := &indexStore{profileRoot: m.Source, dir: dir, definition: d}
+	reader := &indexStore{profileRoot: m.Source, dir: dir, definition: d, head: head}
+	var reverse migration079ReverseSample
 	layer.MembershipDigest = head.Commitment
 	next := head.Commitment
 	var from, height int64
@@ -167,6 +168,9 @@ func migration079Continuous(id string, m migration079Manifest, headers []byte, s
 		}
 		layer.LegacyBlocks++
 		if hit {
+			if id == "tx-locator" {
+				reverse.add(b)
+			}
 			layer.ComparedBlocks++
 			layer.ComparedRows += int64(n)
 		} else {
@@ -182,6 +186,12 @@ func migration079Continuous(id string, m migration079Manifest, headers []byte, s
 		}
 		next = c.PreviousCommitment
 		height--
+	}
+	if id == "tx-locator" {
+		layer.Reverse, err = reverse.verify(reader)
+		if err != nil {
+			return err
+		}
 	}
 	_, after, err := migration079ContinuousHead(dir, id)
 	if err != nil || after != digest {

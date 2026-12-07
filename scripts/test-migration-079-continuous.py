@@ -4,12 +4,16 @@ Run with python scripts/test-migration-079-continuous.py PATH_TO_GATEWAY_EXE.
 No application profile, node, retained block or Python dependency is required.
 """
 import argparse
+import base64
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
+import struct
 import subprocess
 import tempfile
+import zlib
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -154,6 +158,47 @@ def fixture(source, fault):
     spender_fixture(source, vectors, fault)
 
 
+def reverse_fixture(source, conflict):
+    # Retain Genesis only. This is the stock mainnet coinbase, with the
+    # same 0.7.9 segment framing and catalogue offsets as the Go fixture.
+    tx = bytes.fromhex(
+        "0100000001" + "00" * 32 + "ffffffff4d04ffff001d010445"
+        "5468652054696d65732030332f4a616e2f32303039204368616e63656c6c6f72206f6e206272696e6b206f66"
+        "207365636f6e64206261696c6f757420666f722062616e6b73ffffffff0100f2052a0100000043"
+        "4104678afdb0fe5548271967f1a67130b7105cd6a828e03909a67962e0ea1f61deb649f6bc3f4cef38"
+        "c4f35504e51ec112de5c384df7ba0b8d578a4c702b6bf11d5fac00000000"
+    )
+    txid = hashlib.sha256(hashlib.sha256(tx).digest()).digest()[::-1]
+    require(txid == HEADERS[36:68][::-1], "Genesis coinbase does not match its header")
+    body = HEADERS[:80] + b"\x01" + tx
+    block_hash = hashlib.sha256(hashlib.sha256(body[:80]).digest()).digest()
+    segments = source / "indexes" / "blocks" / "segments-v3"
+    segments.mkdir(parents=True)
+    frame = struct.pack("<8sIQ32s", b"GWRAW3\r\n", len(body), 0, block_hash)
+    (segments / "blk00000000.dat").write_bytes(frame + body)
+    slot = struct.pack("<4sQ32sI40xI32s", b"GWC3", 0, block_hash, 1, len(body),
+                       hashlib.sha256(body).digest())
+    (segments / "catalog00000000.dat").write_bytes(slot + struct.pack("<I", zlib.crc32(slot)))
+
+    # Legacy shards remain readable under a packed head. Both cases have a
+    # correct CRC and receipt so the wrong ordinal requires a semantic check.
+    shard = source / "indexes" / "tx-locator" / "locators-v1" / txid.hex()[:2]
+    shard.mkdir(parents=True)
+    name = txid.hex()[2:4] + ".bin"
+    record = struct.pack("<B32s32sQI", 1, txid, bytes.fromhex(COMMITMENTS[0]), 0, int(conflict))
+    record += struct.pack("<I", zlib.crc32(record))
+    (shard / name).write_bytes(record)
+    # Go SHA-256 MarshalBinary state. The first 64 bytes of each record
+    # are identical, so the frozen compression state is shared.
+    mid = bytes.fromhex("1d7932cb3bb034277d97ddabedbd376085f1c313ac1aefa0342efc1bfd82cdc5")
+    state = b"sha\x03" + mid + record[64:].ljust(64, b"\0") + struct.pack(">Q", len(record))
+    (shard / (name + ".receipt.json")).write_bytes(encode({
+        "schema": 1, "bytes": len(record), "sha256": hashlib.sha256(record).hexdigest(),
+        "hash_state": base64.b64encode(state).decode("ascii"),
+    }))
+    return len(body)
+
+
 def inventory(root):
     # Detect writes, replacement, and newly created paths, even empty folders.
     return {p.relative_to(root): (p.stat().st_mtime_ns, p.stat().st_ino,
@@ -161,17 +206,21 @@ def inventory(root):
             for p in [root, *root.rglob("*")]}
 
 
-def check(exe, scratch, fault):
+def check(exe, scratch, fault, *, reverse=False):
     source, stage = scratch / "source", scratch / "stage"
     # Construct each source before staging it, so a missing predecessor is
     # rejected by the chain check and not by an inventory change.
     fixture(source, fault)
+    retained = reverse_fixture(source, fault == 'wrong-ordinal') if reverse else 0
     original = inventory(source)
+
+    # Gateway accepts ordinary drive paths and rejects device namespaces.
+    local = REVIEW.resolve() / scratch.parent.name / scratch.name
 
     def run(action):
         return subprocess.run(
-            [str(exe), "migrate-079", action, "-source", str(source), "-stage", str(stage)],
-            cwd=scratch, stdin=subprocess.DEVNULL, capture_output=True, timeout=60,
+            [str(exe), "migrate-079", action, "-source", str(local / "source"), "-stage", str(local / "stage")],
+            cwd=local, stdin=subprocess.DEVNULL, capture_output=True, timeout=60,
         )
 
     staged = run("stage")
@@ -179,8 +228,8 @@ def check(exe, scratch, fault):
     require(staged.returncode == 0, f"Stage failed: {staged.stderr!r}")
     receipt = json.loads(staged.stdout)
     evidence = receipt["Evidence"]
-    require(evidence["HeaderCount"] == 2 and evidence["BodyCount"] == 0 and
-            evidence["BodyBytes"] == 0 and receipt["Projection"] is None, evidence)
+    require(evidence["HeaderCount"] == 2 and evidence["BodyCount"] == int(reverse) and
+            evidence["BodyBytes"] == retained and (receipt["Projection"] is not None) == reverse, evidence)
     require((stage / "profile" / "headers" / "headers.bin").read_bytes() == HEADERS,
             "Staged headers differ")
     require(json.loads((stage / "verified-079.json").read_bytes()) == receipt, "Receipt differs")
@@ -189,7 +238,7 @@ def check(exe, scratch, fault):
     require(inventory(source) == original, "Compare modified the original profile")
     require(inventory(stage) == baseline, "Compare modified the staged profile or receipt")
     if fault:
-        expected = b"continuous tx-locator" if fault == "missing-parent" else b"continuous txo-spender"
+        expected = b"continuous tx-locator" if fault in ("missing-parent", "wrong-ordinal") else b"continuous txo-spender"
         require(compared.returncode == 1 and not compared.stdout.strip() and
                 expected in compared.stderr.lower(), f"Expected {fault} rejection: {compared!r}")
         print(f"PASS {fault} rejected without changing either profile")
@@ -197,6 +246,14 @@ def check(exe, scratch, fault):
     require(compared.returncode == 0, f"Compare failed: {compared.stderr!r}")
     report = json.loads(compared.stdout)
     require(report["Receipt"] == receipt["Checksum"], "Comparison used a different receipt")
+    lookup = report["ContinuousLocator"]["Reverse"]
+    if reverse:
+        expected = {"State": "matched", "Checked": 1, "Matched": 1, "Missing": 0}
+        require(all(lookup[key] == value for key, value in expected.items()), lookup)
+        require(report["ContinuousLocator"]["ComparedRows"] == 1, report)
+        print("PASS retained Genesis transaction matches the legacy reverse lookup")
+        return
+    require(lookup["State"] == "no_overlap", lookup)
     for name, count in (("Locator", 2), ("Spender", 1)):
         layer = report["Continuous" + name]
         expected = {"State": "no_overlap", "LegacyBlocks": count, "LegacyOnlyBlocks": count,
@@ -217,9 +274,16 @@ def main():
     require(exe.is_file(), "Candidate must be a file")
     require(REVIEW.resolve().is_relative_to(ROOT), "Review folder must stay in this checkout")
     REVIEW.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=REVIEW, prefix="migration-079-continuous-") as tmp:
+    # Two nested SHA-256 names in the staged recipe exceed MAX_PATH.
+    # Give Python's inventory and temporary-directory cleanup extended paths.
+    directory = REVIEW.resolve()
+    if os.name == "nt":
+        directory = Path('\\\\?\\' + str(directory))
+    with tempfile.TemporaryDirectory(dir=directory, prefix="migration-079-continuous-") as tmp:
         for fault in (None, "missing-parent", "missing-translation", "damaged-page", "damaged-enrichment"):
             check(exe, Path(tmp) / (fault or "linked"), fault)
+        for fault in (None, "wrong-ordinal"):
+            check(exe, Path(tmp) / (fault or "reverse"), fault, reverse=True)
 
 
 if __name__ == "__main__":

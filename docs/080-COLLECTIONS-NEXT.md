@@ -98,6 +98,12 @@ The offline comparison now checks output amounts and exact scripts from continuo
 
 All 89 focused Go tests passed. Cases include a real block-one output, zero sats, empty scripts, conflicting rehashed records, broken positions and receipts without spend links. The compiled command rejected missing or damaged dependencies without writes. Collections passed at 1290 and 390 pixels and the new offline preview accepted 46 drafts. No installed data was converted. Earlier disabled-catalogue failures, full-chain timing and automatic cutover remain unresolved.
 
+## Pass 12 · Reverse transaction lookup sample
+
+The offline comparison checks up to 16 retained positions across legacy and packed transaction search files. It reports exact positions, gaps and the total eligible count. Duplicate transactions at different heights remain separate. An old fork alone cannot satisfy a query. A valid row no longer hides an identical commitment and ordinal with a conflicting height.
+
+The 92 focused Go tests passed, including a 3,000-position selection bound, duplicate TXIDs, missing files, mixed layouts and conflicting rows. The compiled command passed seven cases including a retained Genesis lookup and a validly rehashed wrong ordinal. Source and stage stayed unchanged. Four additional packed-locator tests failed with the same disabled-consumer diagnostics on the previous build. The compiled offline preview accepted 46 drafts and Collections passed at 1290 and 390 pixels. This sample cannot certify the complete reverse index or the active-height mapping. No installed profile was migrated.
+
 ## Next review
 
-A matched transaction checkpoint can still have a damaged reverse lookup file. Add a separate, bounded read-only check for legacy and packed transaction lookups. Start with exact transaction IDs at retained heights, include duplicate IDs and stale positions, and distinguish missing acceleration from conflicting evidence. Use the original read-only path with repair disabled, guard paths before opening and keep both profiles unchanged. Report which positions were actually checked so a sample cannot appear to certify a whole index.
+Check the separate active-height table against the actual linked commitments. Read its acknowledged prefix once, verify SHA-256 and per-slot CRCs, then compare each selected slot during the backwards walk. Keep absent legacy tables distinct from damaged receipts, handle a nonzero start and a stale suffix after rewind, and record how much was checked. Test a wrong interior commitment with a valid CRC and recomputed receipt. Keep both profiles unchanged and avoid live repair or cache writes.

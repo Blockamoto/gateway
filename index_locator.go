@@ -1100,7 +1100,8 @@ func (s *indexStore) bitcoinLocatorRecordsLegacyWithBudget(ctx context.Context, 
 	h := sha256.New()
 	buffer := make([]byte, indexLocatorRecordBytes)
 	out := []indexLocatorRecord{}
-	seen := map[string]bool{}
+	// Deduplicate exact retries only. A conflicting height must stay visible.
+	seen := map[indexLocatorRecord]bool{}
 	for read := int64(0); read < r.Bytes; read += indexLocatorRecordBytes {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -1116,12 +1117,11 @@ func (s *indexStore) bitcoinLocatorRecordsLegacyWithBudget(ctx context.Context, 
 		if !strings.EqualFold(record.TxID, txid) {
 			continue
 		}
-		key := fmt.Sprintf("%s:%d", record.Commit, record.TxIndex)
-		if !seen[key] {
+		if !seen[record] {
 			if len(out) >= maxMatches {
 				return nil, fmt.Errorf("transaction has too many recorded incarnations; use a containing-block coordinate")
 			}
-			seen[key] = true
+			seen[record] = true
 			out = append(out, record)
 		}
 	}

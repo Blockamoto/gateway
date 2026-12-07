@@ -112,15 +112,125 @@
  // Initial navigation and the embedded panel visibility message can overlap.
  let peersView=0;
  async function showPeers(){const ticket=sequence,view=++peersView;return window.GatewayWorkspace.connections({root,api,esc,num,btn,heading,badge,notice,toast,isCurrent:()=>ticket===sequence&&panelVisible&&view===peersView,schedule:fn=>{if(activityTimer)clearTimeout(activityTimer);if(panelVisible)activityTimer=setTimeout(fn,8000)}});}
- async function showSettings(){root.innerHTML=heading('GATEWAY SETTINGS','Settle in.','Connect local providers, choose your participation, and finish browser approval. Nothing here requires a wallet.')+'<div class="actions mb"><button data-gateway-setup class="primary">Resume guided setup</button></div><div id="settings-body"><span class="loader"></span>Reading local settings…</div>';const ticket=sequence;try{const [p,b,sys]=await Promise.all([api('/api/v1/settings'),api('/api/v1/browser/status'),api('/api/v1/system/status')]);if(ticket!==sequence)return;settings=p.settings;const c=p.core,bc=b.browser||b;$('settings-body').innerHTML=`<form id="settings-form" class="stack"><section class="panel"><div class="section-head"><h2>Optional Bitcoin Core</h2>${badge(c.connected?'Connected':'Not connected',!c.connected)}</div>${check('core-disabled','Do not use Bitcoin Core RPC',settings.core_disabled)}${check('mount-disabled','Do not mount Core block files',settings.core_mount_disabled)}${check('network-disabled','Disable outbound networking (offline test)',settings.network_disabled)}${field('bitcoin-peers','Manual Bitcoin peers (comma-separated host:port)',(settings.bitcoin_peers||[]).join(', '))}<div class="form-grid">${field('core-dir','Bitcoin Core data directory',settings.bitcoin_data_dir)}${field('blocks-dir','Block directory override',settings.bitcoin_blocks_dir||'')}${field('rpc-port','RPC port',settings.rpc_port||8332,'number')}<div class="field"><label for="rpc-mode">Authentication</label><select id="rpc-mode"><option value="auto">Automatic</option><option value="cookie">Cookie</option><option value="userpass">Username and password</option></select></div>${field('rpc-user','RPC username',settings.rpc_user||'')}${field('rpc-password','RPC password','','password',settings.rpc_password_set?'Password is stored. Leave blank to retain it.':'Cookie authentication usually needs no password.')}</div><p class="small muted">${esc(c.error|| (c.connected?'Core supplies chain authority through height '+num(c.height)+'. Gateway’s header mirror does not gate resolution.':'Gateway can work standalone, but a local Core node is the fastest starting point.'))}</p>${check('mirror','Maintain independent headers while Core is connected',settings.maintain_header_mirror)}</section><section class="panel"><h2>Modules and local data</h2>${field('archive-dir','Retained block directory',settings.archive_dir||'','text','Leave blank for the archive inside your Gateway data directory. Must be outside Core’s directories.')}<div class="form-grid">${field('cache-cap','Legacy cache limit (MiB)',settings.storage_cap_mb,'number','Enter 0 for unlimited storage. This limit excludes Raw block segments, which remain until you delete them.')}${field('manual-peer','Manual Gateway peer',settings.manual_peer||'')}</div><p class="small muted" id="raw-storage-authority">When Raw Blocks is on, Gateway saves blocks fetched for Explorer and index requests. “Keep blocks I visit” can save blocks opened in Table or the timeline even when Raw Blocks is off. Turning either off leaves blocks already saved and external Core files untouched.</p>${toggle('private-mode','Private cache',settings.privacy_mode,'On keeps newly cached blocks private. Turning it off never republishes existing private blocks.')}${check('share-cache','Allow serving public cached blocks',settings.share_cache,settings.bitcoin_serving_locked?'Applies when Bitcoin serving becomes available.':'Private cache objects are excluded. Requires Bitcoin serving to be on.')}${toggle('serve-data','Serve Bitcoin data to Bitcoin peers',settings.serve_data,settings.bitcoin_serving_locked?'Disabled pending separate validation. Bitcoin peers can still supply headers and blocks.':'Serve available public blocks and headers. Ready full or pruned Core providers supply full or recent-block service.',settings.bitcoin_serving_locked)}${toggle('serve-gateway-data','🔒 Serve data to Gateway peers',false,'Available in the Gateway peers stage.',true)}</section><div class="actions"><button class="primary" type="submit">Save settings</button></div></form><section class="panel mt"><h2>Browser access</h2>${badge(bc.native_active?'Native exchange observed':'Browser access pending',!bc.native_active)}<p class="small muted">Enable Gateway browser routing and install the companion through the same guided readiness flow. Bitcoin and Gateway addresses are available. Registered future namespaces show a locked notice until enabled.</p><button data-gateway-setup="browser">Set up browser access</button><p class="small muted">${esc(bc.note||'Registration and browser approval are checked independently.')}</p></section><section class="panel mt"><h2>Desktop startup</h2><p class="small muted">Starting at sign-in is independent of browser routing and sharing.</p><button data-system="startup" data-enabled="${!sys.run_on_startup}">${sys.run_on_startup?'Stop starting Gateway on sign-in':'Start Gateway on sign-in'}</button><details><summary>Integration diagnostics</summary><pre>${esc(JSON.stringify(sys,null,2))}</pre></details></section>`;
- const servingToggle=$('serve-data')?.closest('.index-switch')?.parentElement;
- if(servingToggle)servingToggle.insertAdjacentHTML('afterend',window.GatewayWorkspace.servingStatus(p.bitcoin_p2p));
- $('settings-body').insertAdjacentHTML('beforeend','<section id="updates-settings" data-settings-section="updates" class="panel mt"></section>');
- for(const [id,feature]of [['manual-peer','gateway-peerhood']]){const input=$(id);if(input&&featureLocked(feature)){input.disabled=true;if(input.type==='checkbox')input.checked=false;const group=input.closest('label')||input.closest('.field');if(group){group.title=lockMessage;group.insertAdjacentHTML('beforeend','<small class="block muted"><span class="observatory-lock" aria-hidden="true">🔒</span> '+lockMessage+'</small>');}}}window.GatewayWorkspace.organizeSettings(root);
- // Appearance sits outside the sections managed by Settings navigation.
+ async function showSettings(){
+ root.innerHTML='<div id="settings-body"><span class="loader"></span>Reading local settings…</div>';
+ const ticket=sequence;
+ try{
+ const [p,b,sys]=await Promise.all([api('/api/v1/settings'),api('/api/v1/browser/status'),api('/api/v1/system/status')]);
+ if(ticket!==sequence)return;
+ settings=p.settings;
+ const c=p.core,bc=b.browser||b,canServe=settings.bitcoin_serving_locked===false;
+ const browse=(kind,label)=>`<button type="button" data-folder="${kind}">${label}</button>`;
+ $('settings-body').innerHTML=`
+ <form id="settings-form" class="stack">
+  <section id="settings-providers" class="panel">
+   <div class="section-head"><h2>Bitcoin connection</h2>${badge(c.connected?'Core connected':settings.network_disabled?'Offline':'Bitcoin peers',false)}</div>
+   ${check('network-disabled','Disable outbound networking',settings.network_disabled,'Stay offline when browsing locally saved data.')}
+   ${field('bitcoin-peers','Manual Bitcoin peers',(settings.bitcoin_peers||[]).join(', '),'text','Optional. Separate host:port entries with commas.')}
+   <details><summary>Advanced connection settings</summary>
+   ${check('core-disabled','Do not use Bitcoin Core RPC',settings.core_disabled)}
+   ${check('mount-disabled','Do not mount Core block files',settings.core_mount_disabled)}
+   ${check('prepare-mount','Prepare mounted block files',settings.prepare_mounted_files)}
+   <div class="form-grid">
+   <div>${field('core-dir','Bitcoin Core data directory',settings.bitcoin_data_dir)}${browse('core','Browse Core folder')}</div>
+   <div>${field('blocks-dir','Block directory override',settings.bitcoin_blocks_dir||'')}${browse('blocks','Browse blocks folder')}</div>
+   ${field('rpc-port','RPC port',settings.rpc_port||8332,'number')}
+   <div class="field"><label for="rpc-mode">Authentication</label><select id="rpc-mode"><option value="auto">Automatic</option><option value="cookie">Cookie</option><option value="userpass">Username and password</option></select></div>
+   ${field('rpc-user','RPC username',settings.rpc_user||'')}
+   ${field('rpc-password','RPC password','','password',settings.rpc_password_set?'Leave blank to retain the stored password.':'Cookie authentication usually needs no password.')}
+   </div>
+   <p class="small muted">${esc(c.error||(c.connected?'Core supplies chain authority through height '+num(c.height)+'.':'Gateway can connect directly to Bitcoin peers.'))}</p>
+   ${check('mirror','Maintain independent headers while Core is connected',settings.maintain_header_mirror)}
+   </details>
+  </section>
+  <section id="settings-storage" class="panel">
+   <h2>Storage &amp; privacy</h2>
+   <details id="settings-index-location"><summary>Recipe index folder</summary>
+    ${field('recipe-folder','Gateway index folder','','text','Choose before indexing begins. Existing indexes are never moved.')}
+    <div class="actions">${browse('gateway','Browse folders')}<button type="button" id="apply-index-folder">Apply index folder</button></div>
+    <p role="status" id="folder-result"></p>
+   </details>
+   ${field('archive-dir','Retained block directory',settings.archive_dir||'','text','Leave blank to use the Gateway archive. Choose a location outside Core’s directories.')}
+   ${field('cache-cap','Cache limit (MiB)',settings.storage_cap_mb,'number','Use 0 for unlimited storage. This limit excludes retained raw blocks.')}
+   <p class="small muted" id="raw-storage-authority">Raw Blocks retains blocks fetched for Explorer and index requests. Changing retention leaves blocks already saved and external Core files untouched.</p>
+   ${toggle('private-mode','Private cache',settings.privacy_mode,'Keep newly cached blocks private. Existing private blocks stay private.')}
+   ${canServe?check('share-cache','Allow serving public cached blocks',settings.share_cache)+toggle('serve-data','Serve Bitcoin data to Bitcoin peers',settings.serve_data,'Private cache objects are excluded.')+window.GatewayWorkspace.servingStatus(p.bitcoin_p2p):''}
+  </section>
+  <div class="actions"><button class="primary" type="submit">Save settings</button></div>
+ </form>
+ <section id="settings-recipe" class="panel">
+  <h2>Base recipe</h2><p class="small muted">Choose what the Base recipe collects. Indexing starts when you press Play on Timeline.</p>
+  <label class="field">Collect<select id="base-choice" disabled><option value="headers">Headers only</option><option value="blocks">Full blocks</option></select></label>
+  <p id="base-estimate" class="small muted"></p>
+  <button type="button" id="base-apply" class="primary" disabled>Save Base recipe</button>
+  <p role="status" id="base-result"></p>
+ </section>
+ <section id="settings-browser" class="panel"><h2>Browser access</h2>
+  ${badge(bc.native_active?'Companion connected':'Browser access pending',!bc.native_active)}
+  <p>Manage browser routing, choose a profile and check the companion connection.</p>
+  <button data-gateway-setup="browser">Set up browser access</button>
+  <p class="small muted">${esc(bc.note||'Registration and browser approval are checked independently.')}</p>
+ </section>
+ <section id="settings-startup" class="panel"><h2>Desktop startup</h2>
+  <p>Open Gateway automatically when you sign in to Windows.</p>
+  <button data-system="startup" data-enabled="${!sys.run_on_startup}" ${sys.supported===false?'disabled':''}>${sys.run_on_startup?'Stop starting Gateway on sign-in':'Start Gateway on sign-in'}</button>
+  <details><summary>Integration diagnostics</summary><pre>${esc(JSON.stringify(sys,null,2))}</pre></details>
+ </section>
+ <section id="updates-settings" data-settings-section="updates" class="panel"></section>
+ <details class="settings-more"><summary>More options</summary><div class="actions"><button type="button" data-gateway-setup>Resume guided setup</button><button type="button" id="settings-legacy">Legacy settings</button></div></details>`;
  window.GatewayTheme.mountSettings();
+ const body=$('settings-body'),base=$('base-choice'),apply=$('base-apply'),folder=$('recipe-folder');
+ let reading=false,baseInfo=null;
+ function estimate(){
+   if(!baseInfo)return;
+   const full=base.value==='blocks',cost=window.GatewayFirstRecipe.estimate(baseInfo);
+   $('base-estimate').textContent=full?'Full history uses '+cost.blocks+'. Each block includes its header and transactions.':'Headers use '+cost.headers+'. Fetch transactions on demand.';
+ }
+ base.onchange=estimate;
+ async function readBase(){
+  if(reading||baseInfo)return;
+  reading=true;
+  try{
+   const info=await api('/api/v1/setup');if(!body.isConnected)return;
+   baseInfo=info;
+   base.value=(info.progress.first_recipe?.blocks??info.retention.enabled)?'blocks':'headers';
+   base.disabled=apply.disabled=!!info.retention.locked;
+   $('base-result').textContent=info.retention.locked?'Finish the current run to change this recipe.':'';
+   estimate();
+  }catch(e){if(body.isConnected)$('base-result').textContent=e.message}
+  finally{reading=false}
+ }
+ apply.onclick=async()=>{
+  const full=base.value==='blocks';base.disabled=apply.disabled=true;
+  try{
+   await window.GatewayFirstRecipe.save({headers:true,hashes:true,blocks:full,fullHistory:full});
+   if(!body.isConnected)return;
+   if(panelEmbedded)parent.postMessage({type:'gateway:base-recipe-ready'},location.origin);
+   $('base-result').textContent='Base recipe saved. Use Timeline to manage indexing.';
+  }catch(e){if(body.isConnected)$('base-result').textContent=e.message}
+  finally{base.disabled=apply.disabled=false}
+ };
+ $('settings-index-location').ontoggle=async e=>{
+  if(!e.target.open||folder.value)return;
+  try{const info=await api('/api/v1/setup');if(!folder.value)folder.value=info.index_directory??info.data_directory??''}
+  catch(err){if(body.isConnected)$('folder-result').textContent=err.message}
+ };
+ for(const btn of body.querySelectorAll('[data-folder]'))btn.onclick=()=>actionError((async()=>{
+  const kind=btn.dataset.folder,target={gateway:folder,core:$('core-dir'),blocks:$('blocks-dir')}[kind];
+  const picked=await api('/api/v1/setup/folder',{kind});
+  if(picked.path)target.value=picked.path;
+ })());
+ $('apply-index-folder').onclick=async e=>{
+  const button=e.currentTarget,result=$('folder-result');button.disabled=true;
+  try{
+   if(!folder.value.trim())throw Error('Choose a folder first.');
+   const saved=await api('/api/v1/setup/index-folder',{directory:folder.value.trim()});
+   folder.value=saved.index_directory;result.textContent='Index folder saved.';
+  }catch(error){result.textContent=error.message}finally{button.disabled=false}
+ };
+ window.GatewayWorkspace.organizeSettings(root,key=>{if(key==='recipe')readBase()});
  window.GatewayUpdates.mount($('updates-settings'));if(panelEmbedded&&panelSection==='updates')document.querySelector('.settings-sections [data-settings-section="updates"]')?.click();
-let managedPeers=settings.network_disabled_by_core===true;
+ let managedPeers=settings.network_disabled_by_core===true;
  $('network-disabled').onchange=()=>{managedPeers=false};
  $('core-disabled').onchange=()=>{if(managedPeers)$('network-disabled').checked=!$('core-disabled').checked};
  $('rpc-mode').value=settings.rpc_auth_mode||'auto';
@@ -137,8 +247,8 @@ let managedPeers=settings.network_disabled_by_core===true;
   rpc_port:Number($('rpc-port').value),rpc_auth_mode:$('rpc-mode').value,
   rpc_user:$('rpc-user').value,rpc_password:$('rpc-password').value,
   maintain_header_mirror:$('mirror').checked,archive_dir:$('archive-dir').value,
-  storage_cap_mb:cap.valueAsNumber,manual_peer:$('manual-peer').value,
-  privacy_mode:$('private-mode').checked,share_cache:$('share-cache').checked,serve_data:$('serve-data').checked
+  storage_cap_mb:cap.valueAsNumber,prepare_mounted_files:$('prepare-mount').checked,
+  privacy_mode:$('private-mode').checked,...(canServe?{share_cache:$('share-cache').checked,serve_data:$('serve-data').checked}:{})
  });
  // Compare with the rendered controls. Other panels can change profile settings
  // while this one is open, including the user's decision to stay offline.
@@ -164,10 +274,22 @@ let managedPeers=settings.network_disabled_by_core===true;
   for(const control of enabled)control.disabled=true;
   saveButton.textContent='Saving…';
   try{
-   await api('/api/v1/settings',changes);
+   const response=await api('/api/v1/settings',changes);
    if(!form.isConnected)return;
+   settings=response.settings||settings;
+   $('rpc-password').value='';
+   if(settings.rpc_password_set)$('rpc-password').closest('.field').querySelector('small').textContent='Leave blank to retain the stored password.';
+   const label=form.querySelector('#settings-providers .section-head');
+   if(response.core)label.innerHTML='<h2>Bitcoin connection</h2>'+badge(response.core.connected?'Core connected':settings.network_disabled?'Offline':'Bitcoin peers',false);
+   Object.assign(initial,values());
+   if(canServe&&response.bitcoin_p2p){
+    const status=form.querySelector('[data-bitcoin-serving-status]');
+    if(status)status.outerHTML=window.GatewayWorkspace.servingStatus(response.bitcoin_p2p);
+   }
+   for(const control of enabled)control.disabled=false;
+   form.removeAttribute('aria-busy');
+   saveButton.textContent='Save settings';
    toast('Settings saved.');
-   showSettings();
   }catch(error){
    if(!form.isConnected)return;
    for(const control of enabled)control.disabled=false;
@@ -178,8 +300,16 @@ let managedPeers=settings.network_disabled_by_core===true;
    if(form.contains(focused)&&document.activeElement===document.body&&document.hasFocus())focused.focus({preventScroll:true});
   }
  };
- root.querySelectorAll('[data-system]').forEach(x=>x.onclick=()=>actionError(api('/api/v1/system/'+x.dataset.system,{enabled:x.dataset.enabled==='true'}).then(()=>showSettings())));
-
+ const startup=body.querySelector('[data-system]');
+ startup.onclick=()=>actionError((async()=>{
+  startup.disabled=true;
+  try{
+   const state=await api('/api/v1/system/startup',{enabled:startup.dataset.enabled==='true'});
+   startup.dataset.enabled=String(!state.run_on_startup);
+   startup.textContent=state.run_on_startup?'Stop starting Gateway on sign-in':'Start Gateway on sign-in';
+   body.querySelector('#settings-startup pre').textContent=JSON.stringify(state,null,2);
+  }finally{startup.disabled=false}
+ })());
  }catch(e){notice(e.message,true)}}
  document.addEventListener('click',e=>{const route=e.target.closest('[data-route]');if(route){e.preventDefault();actionError(navigate(route.dataset.route,true,route.hasAttribute('data-updates-open')?'updates':null));}});
  $('address-form').onsubmit=e=>{e.preventDefault();$('address').blur();actionError(navigate($('address').value))};$('back').onclick=()=>history.back();

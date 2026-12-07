@@ -15,32 +15,6 @@ window.GatewayWorkspaceResources=(()=>{
     explorer.addToolPane('indexes','Overview',indexes.panel,{onSelect:()=>onNavigate('indexes.gateway')});
     const services=new Map();
     for(const [name,label]of [['peers','Peers'],['settings','Settings']]){const panel=el('section',undefined,'workspace-service-panel');panel.id='workspace-'+name+'-panel';const record={name,panel,frame:null,revision:0,visible:false,section:null};services.set(name,record);explorer.addToolPane(name,label,panel,{onSelect:()=>onNavigate(name+'.gateway')});}
-    const sparseBar=el('div',undefined,'workspace-sparse-setting');
-    const sparse=el('input'),sparseLabel=el('label','Keep blocks I visit'),sparseNote=el('span');
-    sparse.type='checkbox';sparse.id='workspace-sparse-indexing';
-    sparseNote.id='workspace-sparse-note';sparseNote.setAttribute('role','status');
-    sparse.setAttribute('aria-describedby',sparseNote.id);
-    sparseLabel.prepend(sparse);sparseBar.append(sparseLabel,sparseNote);
-    services.get('settings').panel.append(sparseBar);
-    let savingSparse=false,sparseError='';
-    function showSparse(){
-      const policy=timeline.sparseState?.();
-      sparse.disabled=savingSparse||!policy||policy.disabled;
-      sparse.indeterminate=!savingSparse&&!!policy?.error;
-      if(!savingSparse)sparse.checked=!!policy?.enabled;
-      const note=savingSparse?'Saving...':sparseError||policy?.error||
-        'Save blocks opened in Table or the timeline for offline use. Turning this off keeps previously saved blocks.';
-      if(sparseNote.textContent!==note)sparseNote.textContent=note;
-    }
-    showSparse();
-    listen(doc,'gateway:raw-policy',showSparse);
-    sparse.onchange=async()=>{
-      const enabled=sparse.checked;
-      savingSparse=true;sparseError='';showSparse();
-      try{await timeline.setSparse(enabled);await refresh();}
-      catch(error){sparseError=error.message;}
-      finally{savingSparse=false;showSparse();}
-    };
     function serviceState(record,visible){record.visible=visible;record.revision++;if(record.frame)record.frame.contentWindow.postMessage({type:'gateway:workspace-service-state',visible,revision:record.revision,section:record.section},doc.defaultView.location.origin);}
     listen(doc.defaultView,'gateway:workspace-tab',event=>{for(const record of services.values())if(record.visible&&event.detail.active!==record.name)serviceState(record,false);});
     function openService(name,options={}){explorer.cancelResource?.();const record=services.get(name);if(!record)return;record.section=options.section||null;explorer.setTab(name,false);serviceState(record,true);if(!record.frame){const frame=el('iframe',undefined,'workspace-service-frame');frame.title=(name==='peers'?'Peers':'Settings')+' workspace';const params=new URLSearchParams({resolve:name+'.gateway','workspace-panel':name,panelRevision:String(record.revision)});if(record.section)params.set('panelSection',record.section);frame.src='/?'+params;listen(frame,'load',()=>serviceState(record,explorer.state().active===name));record.frame=frame;record.panel.append(frame);}onResolved(name+'.gateway',{state:'workspace'});}

@@ -335,20 +335,75 @@ window.GatewayWorkspace = (() => {
   async function act(fn){try{await fn();if(isCurrent())await load()}catch(e){if(isCurrent())notice(e.message,true)}}
   $('refresh-peers').onclick=()=>core?load():act(()=>api('/api/v1/peers',{action:'refresh'}));await load();
  }
- function organizeSettings(root){
+ function organizeSettings(root,onSelect){
   const body=root.querySelector('#settings-body'),form=body?.querySelector('#settings-form');if(!form)return;
-  const groups=[...form.querySelectorAll(':scope > section'),...body.querySelectorAll(':scope > section')];
-  const labels=['Data providers','Privacy & storage','Browser access','Desktop integration','Updates'];
+  const items=[
+   ['providers','Connection','Data providers'],['storage','Storage','Privacy & storage'],
+   ['recipe','Base recipe','Base recipe'],['startup','Startup','Desktop integration'],
+   ['browser','Browser','Browser access'],['appearance','Appearance','Appearance'],['updates','Updates','Updates']
+  ];
+  const art=window.GatewayInstruments;
+  const stage=document.createElement('div');stage.className='settings-stage';
+  stage.innerHTML=(art?.sky()||'')+'<div class="settings-heading"><h1>Settings</h1><div class="settings-pager"><button type="button" aria-label="Previous section">‹</button><span aria-live="polite"></span><button type="button" aria-label="Next section">›</button></div></div>';
   const nav=document.createElement('nav');nav.className='settings-sections';nav.setAttribute('aria-label','Settings sections');
-  const select=i=>{groups.forEach((g,n)=>g.hidden=n!==i);form.hidden=i>=2;[...nav.children].forEach((b,n)=>b.setAttribute('aria-pressed',String(n===i)))};
-  groups.forEach((g,i)=>{const b=document.createElement('button');b.type='button';b.textContent=labels[i]||'Advanced';if(g.dataset.settingsSection)b.dataset.settingsSection=g.dataset.settingsSection;b.onclick=()=>select(i);nav.appendChild(b)});
-  // Native form validation also checks controls in hidden sections.
+  stage.append(nav);body.prepend(stage);
+  const legacy=body.querySelector('#settings-legacy'),counter=stage.querySelector('.settings-heading span');
+  const [prev,next]=stage.querySelectorAll('.settings-pager button');
+  let active=0,old=false;
+  prev.onclick=()=>select((active+items.length-1)%items.length);
+  next.onclick=()=>select((active+1)%items.length);
+  const panes=items.map(([key,label,name],i)=>{
+   const pane=body.querySelector('#settings-'+key+',#'+key+'-settings');
+   const button=document.createElement('button');button.type='button';button.dataset.settingsSection=key;
+   button.setAttribute('aria-controls',pane.id);button.setAttribute('aria-label',name);
+   button.innerHTML=(art?.art(key)||'')+'<span>'+label+'</span>';
+   button.onclick=()=>select(i);nav.append(button);
+   return pane;
+  });
+  function centre(smooth){
+   if(old)return;
+   const btn=nav.children[active];
+   const left=btn.offsetLeft+(btn.offsetWidth-nav.clientWidth)/2;
+   nav.scrollTo({left,behavior:smooth&&!matchMedia('(prefers-reduced-motion:reduce)').matches?'smooth':'instant'});
+  }
+  function select(i,smooth=true){
+   active=i;
+   panes.forEach((pane,n)=>{
+    pane.hidden=n!==i;
+    const btn=nav.children[n];
+    // Keep three neighbours on either side, even at the ends of the rail.
+    const middle=Math.floor(items.length/2);
+    btn.style.order=old?'':String((n-i+items.length+middle)%items.length);
+    btn.setAttribute('aria-pressed',String(n===i));
+    btn.querySelector('span').textContent=items[n][old?2:1];
+   });
+   form.hidden=!form.contains(panes[i]);
+   counter.textContent=String(i+1).padStart(2,'0')+'  /  '+String(items.length).padStart(2,'0');
+   centre(smooth);onSelect?.(items[i][0]);
+  }
+  nav.onkeydown=e=>{
+   if(e.ctrlKey||e.altKey||e.metaKey||e.shiftKey)return;
+   const i=({ArrowLeft:(active+items.length-1)%items.length,ArrowRight:(active+1)%items.length,Home:0,End:items.length-1})[e.key];
+   if(!Number.isInteger(i))return;
+   e.preventDefault();select(i);nav.children[i].focus({preventScroll:true});
+  };
+  legacy.onclick=()=>{
+   old=!old;body.classList.toggle('settings-legacy',old);
+   legacy.textContent=old?'Return to carousel':'Legacy settings';
+   select(active,false);nav.children[active].focus({preventScroll:true});
+   stage.scrollIntoView({block:'start'});
+  };
   form.addEventListener('invalid',event=>{
    if(event.target!==form.querySelector(':invalid'))return;
-   const index=groups.findIndex(group=>group.contains(event.target));
-   if(index>=0)select(index);
+   const i=panes.findIndex(pane=>pane.contains(event.target));
+   if(i>=0)select(i,false);
+   const parent=event.target.closest('details');if(parent)parent.open=true;
   },true);
-  body.prepend(nav);select(0);
+  select(0,false);
+  if(typeof ResizeObserver==='function'){
+   const resize=new ResizeObserver(()=>{if(body.isConnected)centre(false);else resize.disconnect()});
+   resize.observe(nav);
+  }
  }
  return {connections,organizeSettings,servingStatus};
 })();

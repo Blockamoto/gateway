@@ -36,37 +36,39 @@ const until=async(test,timeout=10000)=>{const deadline=Date.now()+timeout;while(
  if(visitTest){
   await page.setViewportSize({width:390,height:780});
   await page.goto(origin+'/indexes?embedded=1&focus=settings.gateway');
-  const choice=page.locator('#workspace-sparse-indexing'),note=page.locator('#workspace-sparse-note');
-  await choice.waitFor();
-  const ready=()=>page.waitForFunction(()=>!document.querySelector('#workspace-sparse-indexing').disabled);
+  const ready=async()=>{
+   await page.locator('#workspace-settings-panel iframe').waitFor();
+   await page.evaluate(()=>timeline.waitForChoices());
+   assert.equal(await page.locator('#workspace-sparse-indexing,.workspace-sparse-setting').count(),0);
+   assert.equal(await page.getByRole('checkbox',{name:'Keep blocks I visit'}).count(),0);
+   return page.evaluate(()=>timeline.sparseState());
+  };
+  const set=enabled=>page.evaluate(value=>timeline.setSparse(value),enabled);
   const requests=()=>calls.filter(c=>c.path.endsWith('/visited-blocks')).map(c=>c.method);
-  await ready();
-  await choice.focus();await page.keyboard.press('Space');await ready();
-  assert.equal(stored,true);
-  assert.equal(await choice.isChecked(),true,'Lost confirmation must not show saved visits as off');
+  assert.equal((await ready()).enabled,false);
+  assert.deepEqual(requests(),['GET']);
+  await set(true);
+  assert.equal((await ready()).enabled,true,'Recover a lost confirmation through readback');
   assert.deepEqual(requests(),['GET','POST','GET']);
   for(const mode of ['rejected','mismatch']){
-   saveMode=mode;await choice.click();await ready();
-   assert.equal(await choice.isChecked(),true);
-   assert.match(await note.innerText(),/still on/i);
+   saveMode=mode;
+   await assert.rejects(set(false),/still on/i);
+   assert.equal((await ready()).enabled,true);
   }
-  readUnavailable=true;saveMode='lost';await choice.click();await ready();
+  readUnavailable=true;saveMode='lost';
+  await assert.rejects(set(false),/could not confirm/i);
   assert.equal(stored,false);
-  assert(await choice.evaluate(n=>n.indeterminate),'Unverified selection must be visibly unknown');
-  assert.match(await note.innerText(),/could not confirm/i);
-  readUnavailable=false;saveMode='ok';await choice.click();await ready();
-  assert(!(await choice.evaluate(n=>n.indeterminate)));
-  assert.equal(await choice.isChecked(),stored);
+  assert.match((await ready()).error,/could not confirm/i);
+  readUnavailable=false;saveMode='ok';await set(true);
+  assert.equal((await ready()).error,'');
   assert.equal(requests().filter(method=>method==='POST').length,5,'Never repeat a storage write automatically');
-  readUnavailable=true;await page.reload();await choice.waitFor();await ready();
-  assert(await choice.evaluate(n=>n.indeterminate));
-  assert.match(await note.innerText(),/could not confirm/i);
-  readUnavailable=false;await page.reload();await choice.waitFor();await ready();
-  assert.equal(await choice.isChecked(),stored);
-  assert(!(await choice.evaluate(n=>n.indeterminate)));
+  readUnavailable=true;await page.reload();
+  assert.match((await ready()).error,/could not confirm/i);
+  readUnavailable=false;await page.reload();
+  assert.equal((await ready()).enabled,true);
   assert.deepEqual(requests().slice(-2),['GET','GET']);
   assert.deepEqual(errors,[]);
-  console.log('PASS visited-block preference readback, failed confirmations and explicit retry',requests());
+  console.log('PASS hidden visited-block preference, readback, failed confirmations and explicit retry',requests());
   return;
  }
  const progress=()=>calls.filter(c=>c.path==='/api/v1/index/progress'),statuses=()=>calls.filter(c=>c.path==='/api/v1/index/status');

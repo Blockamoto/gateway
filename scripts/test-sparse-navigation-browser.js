@@ -8,7 +8,11 @@ async function main(){
  const page=await browser.newPage({baseURL:base.origin,viewport:{width:1440,height:900}});
  page.setDefaultTimeout(10000);
  const tab=name=>page.getByRole('tab',{name,exact:true}).click();
- const setting=page.getByRole('checkbox',{name:'Keep blocks I visit',exact:true});
+ const persist=async enabled=>{
+   await page.evaluate(async value=>{await timeline.waitForChoices();await timeline.setSparse(value);},enabled);
+   const policy=await page.request.get('/api/v1/settings/visited-blocks');
+   assert(policy.ok());assert.equal((await policy.json()).enabled,enabled);
+ };
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  const status=async()=>{const s=await (await page.request.get('/api/v1/index/status')).json();return s.timeline.tracks.filter(t=>['headers','blocks'].includes(t.id)).map(t=>[t.id,t.coverage]);};
  const checkCoverage=async heights=>{
@@ -21,15 +25,12 @@ async function main(){
    await page.goto('/indexes#table');
    await page.getByRole('button',{name:'Block 12',exact:true}).waitFor();
    await tab('Settings');
-   await setting.waitFor();
-   if(!await setting.isChecked()){
-     const saved=page.waitForResponse(r=>r.url().endsWith('/settings/visited-blocks'));
-     await setting.check();const r=await saved;assert(r.ok(),await r.text());
-   }
-   await page.waitForFunction(()=>!document.querySelector('#workspace-sparse-indexing').disabled);
-   assert(await setting.isChecked());
-   await page.reload();await tab('Settings');await setting.waitFor();
-   await page.waitForFunction(()=>document.querySelector('#workspace-sparse-indexing').checked);
+   await page.locator('#workspace-settings-panel iframe').waitFor();
+   assert.equal(await page.getByRole('checkbox',{name:'Keep blocks I visit'}).count(),0);
+   await persist(true);
+   await page.reload();
+   await page.evaluate(()=>timeline.waitForChoices());
+   assert.equal(await page.evaluate(()=>timeline.sparseState().enabled),true);
    await tab('Table');
    await page.getByRole('tab',{name:'Details',exact:true}).waitFor();
    const heightMenu=page.getByRole('button',{name:'Filter Blocks by Height',exact:true});
@@ -64,21 +65,15 @@ async function main(){
    const run=await (await page.request.get('/api/v1/index/run')).json();
    assert.deepEqual(run.prepared.consumers||[],[]);
    await tab('Settings');
-   const persist=async enabled=>{
-     const writing=page.waitForResponse(r=>r.url().endsWith('/settings/visited-blocks'));
-     await setting.setChecked(enabled);
-     assert((await writing).ok());
-     await page.waitForFunction(()=>!document.querySelector('#workspace-sparse-indexing').disabled);
-   };
    await persist(false);
    await tab('Table');
    await page.getByRole('button',{name:'Block 6',exact:true}).click();
    await page.getByRole('table',{name:'Transactions',exact:true}).nth(1).getByRole('button',{name:'Transaction 0',exact:true}).waitFor({timeout:45000});
    await checkCoverage([h,12]);
-   await tab('Settings');await persist(true);
+   await tab('Settings');assert.equal(await page.locator('#workspace-sparse-indexing').count(),0);
    assert.deepEqual(errors,[]);
    console.log('PASS sparse setting, both navigation paths and distinct header sync');
- }catch(e){console.log('errors',errors,'status',JSON.stringify(await status()),(await page.locator('#workspace-sparse-note').textContent({timeout:1200}).catch(()=>'')));throw e;}
+ }catch(e){console.log('errors',errors,'status',JSON.stringify(await status()));throw e;}
  finally{await browser.close();}
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

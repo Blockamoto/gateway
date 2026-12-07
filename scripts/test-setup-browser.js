@@ -325,6 +325,7 @@ async function run(){
   assert.equal(await page.locator('#setup-companion').getAttribute('aria-expanded'),'false');
   await next();await page.locator('#setup-enter').press('Enter');await page.locator('#gateway-setup').waitFor({state:'hidden'});
   assert.equal(progress.completed,true);assert.equal(mutations.slice(beforeSkip).some(x=>x.body?.action==='browser-routing'||x.path.includes('/browser/')||x.body?.action==='retention'),false);
+  settings.bitcoin_serving_locked=false;
   settings.serve_data=true; // Pre-existing opt-in for the independent Settings test.
   const panelReads=[];
   page.on('request',req=>{
@@ -348,8 +349,42 @@ async function run(){
   let panel=await mountSettings();
   await page.waitForTimeout(2750);
   assert.deepEqual(panelReads,[],'An idle Settings frame must not poll the hidden shell status bar');
-  // Available Settings widths in a 320px shell with the sidebar expanded or collapsed.
   const settingsFrame=page.locator('#fixture-settings-frame');
+  const sections=panel.locator('.settings-sections button[data-settings-section]');
+  const section=key=>panel.locator(`.settings-sections button[data-settings-section="${key}"]`);
+  assert.deepEqual(await sections.evaluateAll(buttons=>buttons.map(b=>b.dataset.settingsSection)),
+   ['providers','storage','recipe','startup','browser','appearance','updates']);
+  assert(await panel.locator('#network-disabled').isVisible());
+  assert(await panel.locator('#cache-cap').isHidden());
+  assert(await panel.locator('#theme-select').isHidden());
+  const rpc=panel.locator('details:has(#rpc-port)');
+  assert(await panel.locator('#rpc-port').isHidden());
+  await rpc.locator(':scope > summary').click();
+  assert(await panel.locator('#rpc-port').isVisible());
+  const more=panel.locator('details:has(#settings-legacy)');
+  assert(await panel.locator('#settings-legacy').isHidden());
+  await more.locator(':scope > summary').click();
+  assert(await more.locator('#settings-legacy').isVisible());
+  assert(await more.getByRole('button',{name:'Resume guided setup',exact:true}).isVisible());
+  await more.locator('#settings-legacy').click();
+  assert(await panel.locator('#settings-body.settings-legacy').isVisible());
+  await more.getByRole('button',{name:'Return to carousel'}).click();
+  assert.equal(await panel.locator('#settings-body.settings-legacy').count(),0);
+  await more.locator(':scope > summary').click();
+  const beforeBrowse=mutations.length;
+  await section('providers').press('ArrowRight');
+  assert.equal(await section('storage').getAttribute('aria-pressed'),'true');
+  assert(await section('storage').evaluate(b=>b===document.activeElement));
+  assert(await panel.locator('#cache-cap').isVisible());
+  await section('recipe').click();
+  await panel.locator('#base-estimate:not(:empty)').waitFor();
+  assert(await panel.locator('#base-choice').isDisabled(),'The running recipe is locked in Settings too');
+  assert(await panel.locator('#base-apply').isDisabled());
+  await section('startup').click();
+  assert(await panel.locator('[data-system="startup"]').isVisible());
+  assert.equal(mutations.length,beforeBrowse,'Browsing Settings must not change the recipe or startup');
+  await section('appearance').click();
+  // Available Settings widths in a 320px shell with the sidebar expanded or collapsed.
   const appearance=panel.getByRole('combobox',{name:'Appearance'});
   for(const width of [176,274]){
    await settingsFrame.evaluate((el,width)=>{el.style.width=width+'px'},width);
@@ -366,17 +401,17 @@ async function run(){
   await settingsFrame.evaluate(el=>{el.style.width='100vw'});
   assert.equal(await panel.locator('#cache-blocks').count(),0,'Settings has no second raw-body storage switch');
   assert.equal(await panel.locator('#browse-settings, #browse-tx-locator, #browse-inscriptions').count(),0,'Timeline Arm owns optional writes without independent Settings controls');
-  await panel.getByRole('button',{name:'Privacy & storage',exact:true}).click();
+  await section('storage').click();
   const note=panel.locator('#raw-storage-authority');
   await note.scrollIntoViewIfNeeded();
   assert(await note.evaluate(n=>n.scrollWidth<=n.clientWidth+1),'Storage guidance fits narrow Settings');
   const retentionNote=await note.innerText();
   assert.match(retentionNote,/Raw Blocks.*Explorer and index requests/);
-  assert.match(retentionNote,/Keep blocks I visit.*Table.*timeline.*Raw Blocks is off/);
+  assert.doesNotMatch(await panel.locator('#settings-body').innerText(),/Keep blocks I visit|Gateway peers/i);
   assert.match(retentionNote,/already saved.*Core files/);
   assert.doesNotMatch(retentionNote,/Off uses them temporarily/);
   assert.equal(await panel.locator('#private-mode').getAttribute('role'),'switch');
-  assert.equal(await panel.locator('#serve-gateway-data').isDisabled(),true);
+  assert(await panel.locator('#serve-gateway-data').isHidden());
   assert.equal(await panel.locator('#serve-data').isChecked(),true);
   if(out)await page.screenshot({path:path.join(out,'settings-privacy-narrow.png'),fullPage:true});
   // A different workspace changed these after this form was opened.
@@ -384,25 +419,25 @@ async function run(){
   await panel.locator('#private-mode').uncheck();
   await panel.locator('#serve-data').uncheck();
   await panel.locator('#settings-form button[type="submit"]').click();
-  await panel.locator('#settings-form').waitFor();
+  await panel.getByText('Settings saved.',{exact:true}).waitFor();
   assert.equal(settings.network_disabled,true,'An unrelated edit must not reconnect an offline profile');
   assert.equal(settings.headers_paused,true);
   assert.deepEqual(settings.bitcoin_peers,['127.0.0.1:8333']);
   const changed=mutations.filter(x=>x.path==='/api/v1/settings').at(-1).body;
   assert.deepEqual(changed,{privacy_mode:false,serve_data:false});
   assert.equal(settings.privacy_mode,false);assert.equal(settings.serve_data,false);assert.equal(settings.share_cache,false,'privacy toggle preserves public-cache opt-out');assert.equal(settings.cache_blocks,false,'Setup and Settings preserve the legacy cache value rather than silently enabling it');
-  await panel.getByRole('button',{name:'Privacy & storage',exact:true}).click();
+  await section('storage').click();
   assert.equal(await panel.locator('[data-bitcoin-serving-status]').innerText(),'Bitcoin serving is off','Settings reports the saved off state without a fictitious listening port');
   settings.storage_cap_mb=512;
   settings.network_disabled=false;
   panel=await mountSettings();
   await panel.locator('#network-disabled').focus();
   await page.keyboard.press('Space');
-  await panel.getByRole('button',{name:'Privacy & storage',exact:true}).tap();
+  await section('storage').tap();
   // Clearing a limit must not silently opt into unlimited storage.
   const cap=panel.locator('#cache-cap'),writesBeforeValidation=mutations.length;
   await cap.fill('');
-  await panel.getByRole('button',{name:'Data providers',exact:true}).click();
+  await section('providers').click();
   await panel.locator('#settings-form button[type="submit"]').click();
   assert.equal(await cap.evaluate(n=>n.validity.valueMissing),true,'A new unlimited cache requires an explicit zero');
   assert(await cap.isVisible(),'Reveal the invalid storage field before the browser focuses it');
@@ -423,7 +458,7 @@ async function run(){
   await saveSettings.tap();
   await panel.getByText('Settings could not be saved',{exact:true}).waitFor();
   assert.equal(await panel.locator('#cache-cap').inputValue(),'0');
-  assert.equal(await panel.locator('#serve-gateway-data').isDisabled(),true);
+  assert(await panel.locator('#serve-gateway-data').isHidden());
   settingsFailure=false;
   let resumeSave;
   settingsGate=new Promise(resolve=>{resumeSave=resolve});
@@ -438,20 +473,22 @@ async function run(){
   await panel.locator('#settings-form button[type="submit"]:enabled').waitFor();
   assert.equal(await panel.getByText('Settings could not be saved',{exact:true}).count(),0);
   assert.equal(await panel.locator('#theme-select').count(),1);
-  assert(await panel.getByRole('combobox',{name:'Appearance'}).isEnabled());
-  assert.equal(await panel.locator('.settings-sections [data-settings-section="updates"]').innerText(),'Updates');
+  await section('appearance').click();
+  assert(await appearance.isEnabled());
+  assert.equal(await section('updates').innerText(),'Updates');
   assert.equal(submissions(),initialWrites+2,'Retry must send exactly one additional request');
   assert.deepEqual(mutations.filter(x=>x.path==='/api/v1/settings').at(-1).body,{
    network_disabled:true,network_disabled_by_core:false,storage_cap_mb:0
   });
   settings.bitcoin_serving_locked=true;
   panel=await mountSettings();
-  await panel.getByRole('button',{name:'Privacy & storage',exact:true}).click();
-  assert.equal(await panel.locator('#serve-data').isDisabled(),true);
-  assert.equal(await panel.locator('#serve-data').isChecked(),false);
-  assert.equal(await panel.locator('[data-bitcoin-serving-status]').innerText(),'Bitcoin serving is off in this version');
+  await section('storage').click();
+  for(const id of ['serve-data','serve-gateway-data','share-cache','manual-peer']){
+   assert(await panel.locator('#'+id).isHidden(),id+' is unavailable in this release');
+  }
+  await section('providers').click();
   assert.equal(await panel.locator('#network-disabled').isEnabled(),true,'The serving lock does not lock outbound connections');
-  await panel.getByRole('button',{name:'Browser access',exact:true}).click();
+  await section('browser').click();
   const openBrowser=panel.getByRole('button',{name:'Set up browser access',exact:true});
   const beforeOpen=mutations.length;
   let releaseFailedOpen;
@@ -505,7 +542,7 @@ async function run(){
   await page.waitForTimeout(2750);
   assert.equal(panelReads.length,afterClose,'Closed Setup must stop its readiness checks');
   assert.deepEqual(mutations.filter(x=>x.path==='/api/v1/system/startup').map(x=>x.body),[{enabled:true}],'Only the explicit sign-in request should run, with no automatic retries');assert.deepEqual(errors,[]);
-  console.log('Gateway setup browser: PASS (adaptive carousel, folder selection, pedestal rotation, hover magnification, immediate switching during save and cube retention preview, arch, legacy progress, Core-only reuse, explicit routing consent, browser-specific partial failure/retry, read-only polling, launch copy/fallback, independent Bitcoin serving, private switches, preserved choices, cancellation/save failure, reduced motion, narrow scroll containment, direct entry).');
+  console.log('Gateway setup browser: PASS (adaptive setup and settings carousels, folder selection, pedestal rotation, hover magnification, immediate switching during save and cube retention preview, arch, legacy progress, Core-only reuse, explicit routing consent, browser-specific partial failure/retry, read-only polling, launch copy/fallback, independent Bitcoin serving, private switches, preserved choices, cancellation/save failure, reduced motion, narrow scroll containment, direct entry).');
  }finally{await browser.close();await new Promise(r=>server.close(r))}
 }
 run().catch(e=>{console.error(e);process.exitCode=1});

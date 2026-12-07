@@ -71,7 +71,9 @@ body.indexes-workspace .main-shell>.topbar{
  .topbar .brand.nav-item,.topbar #back{grid-area:1/1;justify-self:start}
  .topbar #back{justify-self:end}
  .topbar #address-form{grid-area:1/2}
- .topbar .shell-navigation{grid-area:1/3;display:flex;align-items:center;justify-content:space-between;gap:5px}
+ .topbar #updates-status:not([hidden]){display:block;min-width:0;overflow:hidden;text-overflow:ellipsis}
+ .topbar #runtime-status{flex:none}
+ .topbar .shell-navigation{grid-area:1/3;min-width:0;display:flex;align-items:center;justify-content:space-between;gap:5px}
 }
 @media(max-width:650px){
  .topbar #workspace-title{inset-inline:4px;font-size:12px}

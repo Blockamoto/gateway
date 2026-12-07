@@ -25,6 +25,7 @@ async function main(){
     original=(await response.json()).theme;
     assert.ok(original,'Use a test profile with an explicit appearance');
     await tab('Settings').click();
+    await settings.locator('button[data-settings-section=appearance]').click();
     await select.waitFor();
     assert.deepEqual(await select.locator('option').evaluateAll(nodes=>nodes.map(n=>n.value)),['light','dark','observatory']);
     for (const theme of ['light','dark','observatory']){

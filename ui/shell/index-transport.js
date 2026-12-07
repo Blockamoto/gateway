@@ -460,7 +460,7 @@ window.GatewayIndexTransport = (() => {
         if(dead)return;
         try{await visitPolicy()}
         catch{visitsError=unknownVisits;throw Error(unknownVisits)}
-        if(visits!==enabled)throw Error('Keep blocks I visit is still '+(visits?'on':'off')+'. Try again.');
+        if(visits!==enabled)throw Error('Visited block retention is still '+(visits?'on':'off')+'. Try again.');
       }).finally(visitsReady);
       await visitsPending;
     }

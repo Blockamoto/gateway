@@ -52,7 +52,9 @@ async function run(){
    assert.deepEqual(fixture,before,'Rendering must not rewrite saved preferences');
    assert.equal(await page.locator('#serve').isChecked(),listener.requested);
    assert.equal(await page.locator('#cache').count(),0,'Legacy settings must not offer a separate Raw storage switch');
-   assert.match(await page.locator('#settingsBody').innerText(),/Raw Blocks retains verified blocks.*Keep blocks I visit.*Raw Blocks is off/);
+   const help=await page.locator('#settingsBody').innerText();
+   assert.match(help,/Raw Blocks retains verified blocks for Explorer and indexing/);
+   assert.doesNotMatch(help,/Keep blocks I visit/i);
    assert.equal(await page.locator('#shareCache').isChecked(),true);
    assert.equal(await page.locator('#cap').inputValue(),'1024');
    return notice.innerText();

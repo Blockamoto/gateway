@@ -1,5 +1,13 @@
 # Gateway 0.8.0 portable preview
 
+## Settings
+
+Settings opens on **Connection**. Select an illustration or use the left and right arrow keys while a section is focused. Moving between sections leaves changes pending. Connection and Storage share **Save settings**. Advanced connection settings include Core folders, mounted files and RPC authentication. Storage has a separate **Apply index folder** action that does not move existing indexes.
+
+**Base recipe** saves independently. Choosing full blocks changes what the recipe will collect when you run it on Timeline. Saving the choice does not start a download. Startup and Appearance apply their own changes immediately. Browser opens the companion setup and approval flow. Updates keeps its existing verification and installation controls.
+
+Under **More options**, choose **Legacy settings** to compare the menu layout using the same controls and edits, or **Resume guided setup** to revisit onboarding. Unavailable sharing controls stay hidden. Visited-block retention defaults to off. Its switch is hidden in both layouts, and existing preferences and retained blocks are preserved.
+
 ## Open the Table
 
 Extract the complete Windows archive into a new folder and run `Start-Preview.cmd`. Keep the bootstrap folder beside `GatewayClient.exe`. The Recipe editor and **Save fields for this block** use Python 3.10 or newer. Gateway uses the `python` executable on Windows, or the executable named by `GATEWAY_B_PYTHON`.

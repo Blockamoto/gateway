@@ -197,8 +197,8 @@
    </button>
    <p id="setup-source-note" aria-live="polite"></p>`;
  }
- function folderView(s){
-  const chosen=!s.core_disabled||!s.core_mount_disabled,custom=chosen&&(s.onboarded||snapshot.progress.completed||snapshot.progress.stage>0);
+ function folderView(s,source=snapshot){
+  const chosen=!s.core_disabled||!s.core_mount_disabled,custom=chosen&&(s.onboarded||source.progress.completed||source.progress.stage>0);
   return `<button id="setup-choose-gateway" class="instrument" type="button">
    <svg viewBox="0 0 280 170" aria-hidden="true" stroke="currentColor" fill="none">
     <circle cx="140" cy="82" r="79" stroke-dasharray="1 4"/><circle cx="140" cy="82" r="70"/>
@@ -217,7 +217,7 @@
    </svg><strong>Choose index folder</strong>
   </button>
   <div id="setup-index-options">
-   ${field('setup-index-dir','Gateway index folder',snapshot.index_directory??snapshot.data_directory)}
+   ${field('setup-index-dir','Gateway index folder',source.index_directory??source.data_directory)}
    <small>Gateway stores recipe results here in a dedicated folder. Choose before indexing begins.</small>
   </div>
   <div id="setup-core-options">
@@ -250,8 +250,8 @@
   headers:{title:'Headers only',note:'Keep the headers and fetch transactions on demand.'},
   blocks:{title:'Raw blocks',note:'Keep every block, including its header and transactions. Press Play on the timeline to start the full download.'}
  };
- function recipeView(){
-  const choice=id=>`<button type="button" id="setup-${id}" data-level="${id}" role="radio" aria-label="${scanLevels[id].title}" class="scan-option" ${snapshot.retention.locked?'disabled':''}></button>`;
+ function recipeView(source=snapshot){
+  const choice=id=>`<button type="button" id="setup-${id}" data-level="${id}" role="radio" aria-label="${scanLevels[id].title}" class="scan-option" ${source.retention.locked?'disabled':''}></button>`;
   return `<div class="vessel" id="setup-scan-vessel" role="radiogroup" aria-label="Storage after the initial scan">
    ${choice('headers')}${choice('blocks')}
    <svg viewBox="0 0 300 220" aria-hidden="true" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round">
@@ -289,7 +289,7 @@
    <strong id="scan-title"></strong><span id="scan-estimate"></span><span id="scan-description"></span>
   </output>
   <p class="scan-lead">Gateway checks the headers first, whichever you choose.</p>
-  ${snapshot.retention.locked?'<p id="storage-note">Finish the current run to change storage.</p>':''}`;
+  ${source.retention.locked?'<p id="storage-note">Finish the current run to change storage.</p>':''}`;
  }
  function bindRecipe(){
   const vessel=$('setup-scan-vessel'),estimate=window.GatewayFirstRecipe.estimate(snapshot);
@@ -374,6 +374,23 @@
     <strong>Enter Gateway</strong><small>Open your workspace</small>
    </button>`;
  }
+ // Share the setup illustrations without mounting a second setup form or
+ // reusing its IDs. Settings navigation never commits a setup stage.
+ window.GatewayInstruments={sky,art(name){
+  const face=document.createElement('template');
+  const sample={progress:{},retention:{},data_directory:''};
+  if(name==='appearance'||name==='updates'){
+   const emblem=name==='appearance'?
+    '<circle cx="60" cy="60" r="28" fill="#193640"/><path d="M63 32a28 28 0 0 0 0 56Q38 60 63 32" fill="#ebc17c"/><path d="M67 44l3 10 9 3-9 3-3 10-3-10-9-3 9-3Z" fill="#e7f8f5"/>':
+    '<path d="M60 33v45m-18-18 18 18 18-18M34 73v12h52V73" stroke-width="3"/><path d="M32 41A34 34 0 0 1 89 41" stroke-dasharray="2 4"/>';
+   return '<svg aria-hidden="true" viewBox="0 0 120 120" fill="none" stroke="currentColor"><circle cx="60" cy="60" r="51" stroke-dasharray="1 4"/><circle cx="60" cy="60" r="46"/><path d="M60 2v19M60 99v19M2 60h19M99 60h19"/>'+emblem+'</svg>';
+  }
+  face.innerHTML=name==='providers'?connectionView():name==='storage'?folderView({core_disabled:true,core_mount_disabled:true},sample):
+   name==='recipe'?recipeView(sample):instrument(name==='startup'?3:4,{}, {}, {});
+  const svg=face.content.querySelector('svg');
+  if(name==='providers')svg.insertAdjacentHTML('beforeend','<circle cx="150" cy="83" r="52" fill="#163740"/><circle cx="150" cy="83" r="46" stroke-dasharray="2 3"/><text x="150" y="105" font-size="64" text-anchor="middle" fill="currentColor" stroke="none">₿</text>');
+  return svg.outerHTML.replaceAll('id="','id="settings-art-').replaceAll('url(#','url(#settings-art-');
+ }};
  function render(expandBrowser){
   const p=snapshot.progress,sys=snapshot.system||{},b=snapshot.browser||{};
   const rail=$('setup-index'),body=$('setup-body');

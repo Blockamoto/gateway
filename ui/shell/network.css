@@ -320,3 +320,53 @@
 #gateway-setup .setup-folder-row{display:flex;align-items:end;flex-wrap:wrap;gap:10px}
 #gateway-setup .setup-folder-row .field{flex:1 1 220px}
 #gateway-setup #setup-index-options small{display:block;color:#aec1c7;line-height:1.4;margin-top:6px}
+
+/* The Settings rail keeps every instrument mounted while editing. */
+#settings-body{max-width:1000px;margin:auto;min-width:0;overflow-wrap:anywhere;--instrument-gold:#f2ce8b}
+#settings-body [hidden]{display:none!important}
+#settings-body .settings-stage{position:relative;isolation:isolate;overflow:hidden;border-radius:15px;background:radial-gradient(ellipse at 50% 92%,#204247 0%,#10212e 48%,#0b1420 100%);color:#f6e5c6;margin-bottom:16px;box-shadow:inset 0 0 0 1px #ffdc941f}
+#settings-body .passage-stars{position:absolute;inset:48px 0 0;width:100%;height:calc(100% - 48px);z-index:-1;opacity:.69;pointer-events:none}
+#settings-body .settings-heading{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:15px 22px 0}
+#settings-body .settings-heading h1{font:normal 24px/1.2 Georgia,serif;color:inherit;margin:0}
+#settings-body .settings-heading span{font:11px monospace;letter-spacing:.12em;color:#dbc49d}
+#settings-body:not(.settings-legacy) .settings-sections{--centre:clamp(134px,24vw,246px);--station:max(96px,calc((100% - var(--centre))/6));position:relative;display:flex;flex-flow:row nowrap;gap:0;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;margin:0;padding:0;align-items:stretch;justify-content:start;border:0;background:none;min-width:0;touch-action:pan-x pan-y}
+#settings-body:not(.settings-legacy) .settings-sections::before,#settings-body:not(.settings-legacy) .settings-sections::after{content:none}
+#settings-body:not(.settings-legacy) .settings-sections button{position:relative;display:flex;flex:0 0 var(--station);flex-direction:column;justify-content:center;align-items:center;gap:3px;border:0;box-shadow:none;background:none;color:#c2bbac;padding:0 2px 16px;min-width:0;min-height:0;font:500 12px/1.4 system-ui;border-radius:8px}
+#settings-body:not(.settings-legacy) .settings-sections button::before{content:"";position:absolute;left:0;right:0;top:calc(50% - 19px);background:linear-gradient(90deg,#d3ad5f55,transparent 30% 70%,#d3ad5f55);height:1px}
+#settings-body:not(.settings-legacy) .settings-sections button[aria-pressed=true]{flex-basis:var(--centre);color:var(--instrument-gold)}
+#settings-body:not(.settings-legacy) .settings-sections button[aria-pressed=true] span{font:normal clamp(17px,2vw,22px)/1.1 Georgia,serif;color:#fff1d9}
+#settings-body .settings-sections button:focus-visible{outline:2px solid var(--instrument-gold);outline-offset:-4px}
+#settings-body .settings-sections svg{width:100%;height:clamp(96px,22dvh,190px);transform:scale(.65);opacity:.78;pointer-events:none;color:var(--instrument-gold)}
+#settings-body .settings-sections button:is(:hover,:focus-visible) svg{transform:scale(.82);opacity:1}
+#settings-body .settings-sections button[aria-pressed=true] svg{transform:scale(.96);filter:drop-shadow(0 4px 14px #e8ac4838);opacity:1}
+#settings-body .settings-sections button span{display:grid;place-items:center;min-height:26px}
+#settings-body.settings-legacy .settings-sections svg,#settings-body.settings-legacy .settings-heading span,#settings-body.settings-legacy .passage-stars{display:none}
+#settings-body.settings-legacy .settings-stage{background:none;color:inherit;box-shadow:none}
+#settings-body.settings-legacy .settings-sections{display:flex;flex-wrap:wrap;gap:5px}
+#settings-body :is(.panel,#settings-form,.settings-more){max-width:730px;margin:0 auto 12px;width:100%;box-sizing:border-box;min-width:0}
+#settings-body :is(input:not([type=checkbox]),select,.form-grid>*,.field,pre){min-width:0;max-width:100%;box-sizing:border-box}
+#settings-body .form-grid{grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr))}
+#settings-body :is(button,summary){white-space:normal;overflow-wrap:anywhere}
+#settings-body summary{cursor:pointer}
+#settings-body details{margin-block:14px}
+#settings-body summary+*,#settings-body .field+button{margin-top:10px}
+#settings-body .actions{flex-wrap:wrap;gap:8px}
+#settings-body .settings-more{font-size:13px;color:var(--muted);padding:0 4px}
+#settings-body pre{white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:340px){#settings-body .settings-heading{padding:10px 8px 0}#settings-body .settings-heading h1{font-size:17px}#settings-body .settings-heading span{display:none}#settings-body .section-head{flex-wrap:wrap}}
+@media(prefers-reduced-motion:no-preference){
+ #settings-body .settings-sections svg{transition:transform .3s ease,opacity .3s ease}
+ #settings-body .settings-sections [aria-pressed=true] :is(.compass,.rays){transform-box:fill-box;transform-origin:center;animation:settings-orbit 22s linear infinite}
+ #settings-body .settings-sections [aria-pressed=true] .folder-paper{animation:settings-paper 4s ease-in-out infinite}
+ #settings-body .settings-sections [aria-pressed=true] .scan-perimeter{animation:settings-orbit-dashes 8s linear infinite}
+ @keyframes settings-orbit{to{transform:rotate(360deg)}}
+ @keyframes settings-paper{50%{transform:translateY(-10px)}}
+ @keyframes settings-orbit-dashes{to{stroke-dashoffset:-100}}
+}
+
+#settings-body .settings-pager{display:flex;align-items:center;gap:10px}
+#settings-body .settings-pager button{border:1px solid #ecd09a45;color:var(--instrument-gold);background:#142e3c;height:33px;width:33px;padding:0;border-radius:50%;font:22px/1 Georgia,serif}
+#settings-body .settings-pager button:hover{background:#305263}
+#settings-body.settings-legacy .settings-pager{display:none}
+#settings-body .settings-heading{flex-wrap:wrap}
+@media(max-width:340px){#settings-body .settings-pager{gap:3px}}

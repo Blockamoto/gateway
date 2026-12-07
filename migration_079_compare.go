@@ -18,6 +18,7 @@ import (
 type migration079Comparison struct {
 	Receipt                                                string
 	Locator, Spender, ContinuousLocator, ContinuousSpender migration079ComparisonLayer
+	SparseValues, SparseScripts                            migration079ComparisonLayer
 }
 type migration079ComparisonLayer struct {
 	State, MembershipDigest                                                       string
@@ -133,6 +134,15 @@ func migration079Compare(m migration079Manifest, headers []byte) (migration079Co
 	if err := migration079Continuous("txo-spender", m, headers, staged, fields, &report.ContinuousSpender); err != nil {
 		return report, fmt.Errorf("continuous txo-spender: %w", err)
 	}
+	for _, id := range []string{"txio-values", "txio-scripts"} {
+		layer := &report.SparseValues
+		if id == "txio-scripts" {
+			layer = &report.SparseScripts
+		}
+		if err := migration079SparseFacts(id, m, headers, staged, fields, layer); err != nil {
+			return report, fmt.Errorf("sparse %s: %w", id, err)
+		}
+	}
 	return report, nil
 }
 
@@ -191,10 +201,31 @@ func migration079CompareHeight(reader *indexStore, staged *bTrackStore, fields b
 	if c.DependencyFingerprint != expected {
 		return false, 0, fmt.Errorf("sparse dependency identity differs")
 	}
-	return migration079CompareBatch(reader, staged, fields, b, headers, ranges)
+	return migration079CompareBatch(reader, staged, fields, b, headers, ranges, nil)
 }
 
-func migration079CompareBatch(reader *indexStore, staged *bTrackStore, fields bTXIOFields, b indexBatch, headers []byte, ranges []bTrackRange) (bool, int, error) {
+func migration079StagedTXIO(staged *bTrackStore, fields bTXIOFields, h int64, hash string, ranges []bTrackRange) (bTrackResult, []bTXIOTx, error) {
+	i := sort.Search(len(ranges), func(i int) bool { return ranges[i].End >= h })
+	if i == len(ranges) || ranges[i].Start > h {
+		return bTrackResult{Height: h, Hash: hash}, nil, nil
+	}
+	if staged == nil {
+		return bTrackResult{}, nil, fmt.Errorf("missing staged recipe")
+	}
+	ctx := context.Background()
+	body, _, found, err := staged.Read(ctx, h, hash)
+	var result bTrackResult
+	if err != nil || !found || json.Unmarshal(body, &result) != nil || result.Height != h || result.Hash != hash || result.Index != staged.trackID || result.Revision != staged.revision {
+		return bTrackResult{}, nil, fmt.Errorf("missing or damaged staged answer")
+	}
+	txs, err := bTXIORows(ctx, result, fields)
+	if err != nil {
+		return bTrackResult{}, nil, err
+	}
+	return result, txs, nil
+}
+
+func migration079CompareBatch(reader *indexStore, staged *bTrackStore, fields bTXIOFields, b indexBatch, headers []byte, ranges []bTrackRange, checkOutputs func([]bTXIOTx) error) (bool, int, error) {
 	c := b.Checkpoint
 	h := c.Height
 	var rows []transactionLocatorEntry
@@ -204,26 +235,12 @@ func migration079CompareBatch(reader *indexStore, staged *bTrackStore, fields bT
 			return false, 0, err
 		}
 	}
-	i := sort.Search(len(ranges), func(i int) bool { return ranges[i].End >= h })
-	if i == len(ranges) || ranges[i].Start > h {
-		if b.Spenders != nil {
-			// Check every published translation even if there is no staged answer.
-			return false, 0, migration079CompareSpends(reader, b, bTrackResult{Height: h, Hash: c.BlockHash}, nil, headers)
-		}
-		return false, 0, nil
-	}
-	if staged == nil {
-		return false, 0, fmt.Errorf("missing staged recipe")
-	}
-	ctx := context.Background()
-	body, _, found, err := staged.Read(ctx, h, c.BlockHash)
-	var result bTrackResult
-	if err != nil || !found || json.Unmarshal(body, &result) != nil || result.Height != h || result.Hash != c.BlockHash || result.Index != staged.trackID || result.Revision != staged.revision {
-		return false, 0, fmt.Errorf("missing or damaged staged answer")
-	}
-	txs, err := bTXIORows(ctx, result, fields)
+	result, txs, err := migration079StagedTXIO(staged, fields, h, c.BlockHash, ranges)
 	if err != nil {
 		return false, 0, err
+	}
+	if rows != nil && txs == nil {
+		return false, 0, nil
 	}
 	if rows != nil {
 		if len(rows) != len(txs) || len(rows) != len(result.Transactions) {
@@ -238,6 +255,14 @@ func migration079CompareBatch(reader *indexStore, staged *bTrackStore, fields bT
 	}
 	if err := migration079CompareSpends(reader, b, result, txs, headers); err != nil {
 		return false, 0, err
+	}
+	if checkOutputs != nil {
+		if err := checkOutputs(txs); err != nil {
+			return false, 0, err
+		}
+	}
+	if txs == nil {
+		return false, 0, nil
 	}
 	return true, len(b.Spenders.Rows), nil
 }

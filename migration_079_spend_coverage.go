@@ -8,11 +8,12 @@ import (
 // These counts describe the original index, including blocks missing from
 // the stage. A declared fact layer is not proof of its external page contents.
 type migration079SpendCoverage struct {
-	FullyPositionedBlocks, UnresolvedInputs   int64
-	DeclaredValueBlocks, DeclaredScriptBlocks int64
+	FullyPositionedBlocks, UnresolvedInputs                          int64
+	DeclaredValueBlocks, DeclaredScriptBlocks                        int64
+	VerifiedValues, VerifiedScripts, ComparedValues, ComparedScripts int64
 }
 
-func (layer *migration079ComparisonLayer) checkSpendCoverage(head indexHead, b indexBatch) error {
+func (layer *migration079ComparisonLayer) checkSpendCoverage(head indexHead, b indexBatch, reader *indexStore, txs []bTXIOTx) error {
 	if layer.SpendEvidence == nil {
 		layer.SpendEvidence = &migration079SpendCoverage{}
 	}
@@ -51,5 +52,5 @@ func (layer *migration079ComparisonLayer) checkSpendCoverage(head indexHead, b i
 	if scripts {
 		e.DeclaredScriptBlocks++
 	}
-	return nil
+	return e.verifyOutputs(reader, b, txs, values, scripts)
 }

@@ -48,7 +48,35 @@ def frozen(vectors, name):
     return json.loads(match[1])
 
 
-def spender_fixture(source, vectors, missing_translation):
+def output_facts(source, block_hash, fault):
+    # 60a085a shared_output_facts_075.go stores content-addressed compact JSON.
+    # Use the block-one coinbase output from the mainnetBlockOne wire vector.
+    script = ("410496b538e853519c726a2c91e61ec11600ae1390813a627c66fb8be7947be63c52"
+              "da7589379515d4e0a604f8141781e62294721166bf621e73a82cbf2342c858eeac")
+    row = {"tx": 0, "output": 0, "value_sats": 5_000_000_000, "script_pub_key": script}
+    anchor = {"schema": 1, "height": 1, "block_hash": block_hash, "values": True, "scripts": True}
+    page = {**anchor, "outputs": [row]}
+    page_hash = digest(page)
+    require(page_hash == "c550fa80b85446b58dc9f8b5949b585d94ae28e2d0e6a715159285a1e5076ca1",
+            "Block one output fact vector changed")
+    pages = source / "indexes" / "output-facts-v1" / page_hash[:2]
+    pages.mkdir(parents=True)
+    if fault == "damaged-page":
+        row["value_sats"] -= 1  # Preserve the original name and pinned reference.
+    (pages / f"{page_hash}.json").write_bytes(encode(page))
+
+    # The optional layer has its own checksum. It must not rewrite the
+    # original immutable spender commitment or claim any staged comparison.
+    layer = {**anchor, "output_facts": {"0.0.1": {"page": page_hash, "row": 0}}, "checksum": ""}
+    layer["checksum"] = digest(layer)
+    if fault == "damaged-enrichment":
+        layer["checksum"] = "0" * 64
+    layers = source / "indexes" / "txo-spender" / "output-layers" / "0"
+    layers.mkdir(parents=True)
+    (layers / f"1-{block_hash}.json").write_bytes(encode(layer))
+
+
+def spender_fixture(source, vectors, fault):
     batch = frozen(vectors, "Spender1")
     bridge = frozen(vectors, "Bridge1")
     cp, spent = batch["checkpoint"], batch["spenders"]
@@ -76,9 +104,9 @@ def spender_fixture(source, vectors, missing_translation):
     root = source / "indexes" / "txo-spender"
     (root / "commits").mkdir(parents=True)
     (root / "commits" / f"{tip}.json").write_bytes(encode(batch))
-    # The coinbase-only block has complete link coverage and no value or
-    # script enrichment. Preserve the writer's layer-coverage checksum.
-    layers = {"txio-links": [{"from": 1, "to": 1}]}
+    output_facts(source, cp["block_hash"], fault)
+    # Go serializes map keys in lexical order when hashing layer coverage.
+    layers = {key: [{"from": 1, "to": 1}] for key in ("txio-links", "txio-scripts", "txio-values")}
     layer_hash = digest({"Schema": 1, "Commitment": tip, "Complete": True, "Layers": layers})
     (root / "head.json").write_bytes(encode({
         "txio_layers_schema": 1, "txio_layers": layers, "txio_layers_complete": True,
@@ -87,7 +115,7 @@ def spender_fixture(source, vectors, missing_translation):
     }))
     translations = source / "indexes" / "tx-locator" / "txio-translation-v1" / "commits"
     translations.mkdir(parents=True)
-    if not missing_translation:
+    if fault != "missing-translation":
         (translations / (spent["locator_ref"] + ".json")).write_bytes(encode(bridge))
 
 
@@ -123,7 +151,7 @@ def fixture(source, fault):
         "locator_layout": "packed-buckets-v1", "commitment": COMMITMENTS[1],
         "retention": "ephemeral", "published": False,
     }))
-    spender_fixture(source, vectors, fault == "missing-translation")
+    spender_fixture(source, vectors, fault)
 
 
 def inventory(root):
@@ -175,7 +203,11 @@ def check(exe, scratch, fault):
                     "ComparedBlocks": 0, "ComparedRows": 0, "StageOnlyBlocks": 0}
         require(all(layer[k] == v for k, v in expected.items()), layer)
         require(report[name]["LegacyBlocks"] == 0, f"{name} rows leaked into sparse coverage")
-    print("PASS two linked 0.7.9 locator blocks and one V3 spender, zero bodies, no_overlap")
+    facts = report["ContinuousSpender"]["SpendEvidence"]
+    for key, count in (("VerifiedValues", 1), ("VerifiedScripts", 1),
+                       ("ComparedValues", 0), ("ComparedScripts", 0)):
+        require(type(facts[key]) is int and facts[key] == count, facts)
+    print("PASS two linked locators, V3 spender, one verified value and script, no body comparisons")
 
 
 def main():
@@ -186,7 +218,7 @@ def main():
     require(REVIEW.resolve().is_relative_to(ROOT), "Review folder must stay in this checkout")
     REVIEW.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=REVIEW, prefix="migration-079-continuous-") as tmp:
-        for fault in (None, "missing-parent", "missing-translation"):
+        for fault in (None, "missing-parent", "missing-translation", "damaged-page", "damaged-enrichment"):
             check(exe, Path(tmp) / (fault or "linked"), fault)
 
 

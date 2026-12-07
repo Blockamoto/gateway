@@ -140,7 +140,13 @@
 .table-field-draft details{margin:8px 0}
 .table-field-draft pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .table-field-actions{display:flex;flex-wrap:wrap;gap:6px}
-.table-saved-block details p{margin:4px 0}.table-saved-block td{overflow-wrap:anywhere}.table-saved-block td code{display:block;font-size:11px}
+#indexed-fields-panel .sheet-recipe-choice label{display:flex;align-items:center;gap:8px;cursor:pointer;flex:1;min-width:0;flex-wrap:wrap}
+#indexed-fields-panel .sheet-recipe-choice button{display:flex;align-items:center;gap:8px;text-align:left;min-width:0;overflow-wrap:anywhere;border:0;background:transparent;color:inherit}
+#indexed-fields-panel .sheet-recipe-choice input{flex:none}
+.sheet-grid>thead>tr>th[data-recipe-column] .sheet-sort{color:var(--accent);max-width:22rem}
+.sheet-grid .sheet-recipe-value{max-width:30rem;overflow:auto}
+.sheet-grid .sheet-recipe-value[data-saved-bottle]{display:block;white-space:normal;min-width:12rem}
+
 @media(max-width:520px){.table-source-field{grid-template-columns:auto minmax(0,1fr)}.table-source-field code{grid-column:2}}
 .index-browser-controls{display:flex;align-items:end;flex-wrap:wrap;gap:8px 12px}
 .index-browser-controls label{display:grid;gap:4px;font-size:12px;color:var(--muted);min-width:0}

@@ -88,4 +88,4 @@ A rule that writes before it reads can see its own write. For a rule that needs 
 
 A named vial can hold one scalar per result or a whole record. A single recipe can collect several vials. In Timeline, expand the recipe and open a vial in Table. The saved fields view shows one block at a time. Expand a whole Memory record to see both the input fields and the outcome. A block may be fully checked even when a filter emits no rows.
 
-For a range, open **Table → Collections → Changes**. Choose **Balances** for a stateful collection at a specific block. The balance reader reconstructs the last applied value for each key, including keys unchanged during that block. See [requirements and limits](ALCHEMY-COLLECTIONS.md).
+For a range, open **Table → Collections → Records**. Choose **Balances** for a stateful collection at a specific block. The balance reader reconstructs the last applied value for each key, including keys unchanged during that block. See [requirements and limits](ALCHEMY-COLLECTIONS.md).

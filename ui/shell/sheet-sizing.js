@@ -4,21 +4,22 @@
 window.GatewaySheetSizing=function(table,headers,body,signal){
   const doc=table.ownerDocument,wrap=table.parentElement;
   const group=doc.createElement('colgroup');
-  const columns=headers.map(()=>group.appendChild(doc.createElement('col')));
+  const columns=[];
   table.prepend(group);
   table.classList.add('sheet-sized');
-  const manual=new Map(),minimum=48;
+  const manual=new WeakMap(),minimum=48;
   let natural=[],frame,available,checkbox;
   function layout(){
     if(!natural.length)return;
-    const widths=natural.map((w,i)=>headers[i].hidden?0:manual.get(i)??w);
-    const total=widths.reduce((sum,w)=>sum+w,0),auto=widths.filter((w,i)=>w&&!manual.has(i)).length;
+    if(natural.length!==headers.length)return;
+    const widths=natural.map((w,i)=>headers[i].hidden?0:manual.get(headers[i])??w);
+    const total=widths.reduce((sum,w)=>sum+w,0),auto=widths.filter((w,i)=>w&&!manual.has(headers[i])).length;
     const visible=columns.filter((_,i)=>!headers[i].hidden);
     if(group.children.length!==visible.length||visible.some((col,i)=>col!==group.children[i]))group.replaceChildren(...visible);
     const extra=auto?Math.max(0,available-total)/auto:0;
     columns.forEach((col,i)=>{
       if(headers[i].hidden)return;
-      const width=widths[i]+(manual.has(i)?0:extra);
+      const width=widths[i]+(manual.has(headers[i])?0:extra);
       col.style.width=width+'px';
       headers[i].lastElementChild.setAttribute('aria-valuenow',Math.round(width));
     });
@@ -33,7 +34,7 @@ window.GatewaySheetSizing=function(table,headers,body,signal){
     table.classList.add('sheet-measuring');
     const style=getComputedStyle(headers[0]);
     const inset=parseFloat(style.paddingLeft)+parseFloat(style.paddingRight)+parseFloat(style.borderRightWidth);
-    natural=headers.map(th=>Math.max(minimum,Math.ceil(th.firstElementChild.getBoundingClientRect().width+th.querySelector('.sheet-filter').offsetWidth+inset+4)));
+    natural=headers.map(th=>Math.max(minimum,Math.ceil(th.firstElementChild.getBoundingClientRect().width+(th.querySelector('.sheet-filter')?.offsetWidth||0)+inset+4)));
     let tick;
     for(const row of body.rows){
       if(!row.hasAttribute('data-position'))continue;
@@ -60,7 +61,7 @@ window.GatewaySheetSizing=function(table,headers,body,signal){
   });
   observer.observe(wrap);
   signal.addEventListener('abort',()=>{observer.disconnect();cancelAnimationFrame(frame);},{once:true});
-  headers.forEach((th,i)=>{
+  function register(th){
     const grip=doc.createElement('span');
     grip.className='sheet-resize';
     grip.title='Drag to resize. Double-click to fit';
@@ -72,10 +73,10 @@ window.GatewaySheetSizing=function(table,headers,body,signal){
     th.append(grip);
     let drag;
     function resize(width){
-      manual.set(i,Math.max(minimum,Math.round(width)));
+      manual.set(th,Math.max(minimum,Math.round(width)));
       layout();
     }
-    function fit(){manual.delete(i);schedule();}
+    function fit(){manual.delete(th);schedule();}
     grip.onpointerdown=e=>{
       if(e.button!==0||!e.isPrimary)return;
       e.preventDefault();
@@ -95,7 +96,15 @@ window.GatewaySheetSizing=function(table,headers,body,signal){
       else return;
       e.preventDefault();e.stopPropagation();
     };
-  });
-  schedule();
+  }
+  schedule.syncHeaders=()=>{
+    columns.length=headers.length;
+    headers.forEach((th,i)=>{
+      columns[i]??=doc.createElement('col');
+      if(!th.querySelector('.sheet-resize'))register(th);
+    });
+    schedule();
+  };
+  schedule.syncHeaders();
   return schedule;
 };

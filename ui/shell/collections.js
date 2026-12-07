@@ -46,6 +46,15 @@
           result.recordKeys=Object.keys(global.GatewayAlchemyPresets.allocationKinds);
         }
         const ledger=steps.find(step=>step.startsWith('ledger '));
+        // A transaction ledger emits positions for its individual events. Only
+        // use the outer coordinates supplied by Gateway, never an outpoint in
+        // the payload (a spending input describes a different, earlier output).
+        if(ledger&&!suffix&&!steps.some(s=>/^(sum|min|max|count|commit) by /.test(s))){
+          const mode=ledger.split(' ')[1];
+          if(mode==='spends')result.tableLevels=['input'];
+          else if(['outputs','historical_sat_ranges','satline'].includes(mode))result.tableLevels=['output'];
+          else if(['utxo','addresses','address_history','sat_ranges'].includes(mode))result.tableLevels=['input','output'];
+        }
         if(steps.at(-1)?.startsWith('commit by ')){result.recordKeys=Object.keys(global.GatewayAlchemy.commitmentFields);result.level='block'}
         if(ledger&&steps.every(s=>s===ledger||/^(filter |first by |since |between )/.test(s)))result.recordKeys=Object.keys(global.GatewayAlchemy.recordFields(path));
         if(reader&&steps.every(step=>step===reader||step.startsWith('filter ')||step.startsWith('first by ')||step.startsWith('since ')||step.startsWith('between '))){

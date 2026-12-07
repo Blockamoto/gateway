@@ -179,9 +179,13 @@
     const listing=el('details',null,'cb-coverage');
     listing.hidden=true;
     dialog.append(bar,tools,listing,note,results);(host||doc.body).append(dialog);
-    let controller=new AbortController(),balances,entries=[],mode='Changes';
+    let controller=new AbortController(),balances,entries=[],mode='Records';
     const recipe=el('select'),vial=el('select'),field=el('select'),check=el('input');
     const from=input('First saved',true),to=input('Last saved',true),value=input('All saved rows'),point=input('Transaction ID:output'),direction=el('select');
+    const recordView=el('select');
+    option(recordView,'records','Records');option(recordView,'snapshot','As of block');
+    const isSnapshot=()=>mode==='Records'&&recordView.value==='snapshot';
+    const asOfMode=()=>isSnapshot()||mode==='Balances'||mode==='Positions';
     const sat=input('Sat number or TXID:vout:offset'),funding=el('select');
     option(direction,'output','Output → spends');option(direction,'input','Input → output');
     value.value=options.query||'';check.type='checkbox';
@@ -192,7 +196,7 @@
     const view={embedded:!!host,dispose(){
       if(current!==view)return;
       if(host&&tabs.childElementCount&&entry())remembered={id:entry().id,revision:entry().revision,mode,
-        bottle:vial.value,field:field.value,inputs:Object.fromEntries(Object.entries(inputs).map(([k,n])=>[k,n.value]))};
+        bottle:vial.value,field:field.value,snapshot:isSnapshot(),inputs:Object.fromEntries(Object.entries(inputs).map(([k,n])=>[k,n.value]))};
       current=null;stop();dialog.remove();
     }};
     current=view;
@@ -223,7 +227,7 @@
     function range(){
       const q={};
       for(const [key,n] of [['from',from],['to',to]]){
-        if(key==='from'&&['Balances','Sats'].includes(mode))continue;
+        if(key==='from'&&asOfMode())continue;
         const t=n.value.trim();if(!t)continue;
         if(!/^\d+$/.test(t)||Number(t)>2147483647)throw Error('Use whole block heights from zero.');
         q[key]=Number(t);
@@ -268,24 +272,54 @@
     function showKind(){
       const kinds=global.GatewayCollectionKinds;
       badge.hidden=true;badge.replaceChildren();delete badge.dataset.kind;
-      if(!kinds||!vial.value||!['Changes','Balances'].includes(mode))return;
-      const kind=mode==='Balances'?'state':kinds.kind(entry().recipe,vial.value);
+      if(!kinds||!vial.value||!['Records','Balances'].includes(mode))return;
+      const kind=mode==='Balances'||isSnapshot()?'state':kinds.kind(entry().recipe,vial.value);
       badge.dataset.kind=kind;
       badge.innerHTML=kinds.icon(kind);
       badge.append(el('span',kinds.label(kind)));
-      const hint=kind==='aggregates'?'Calculated over a group or range of blocks.':
+      const hint=isSnapshot()?'Unspent outputs after the selected block.':kind==='aggregates'?'Calculated over a group or range of blocks.':
         kind==='state'?(mode==='Balances'?'Balances as of the selected block.':'Changes to tracked state, one update at a time.'):
         'Individual saved values or records at their source positions.';
       badge.title=hint;badge.setAttribute('aria-label',kinds.label(kind)+'. '+hint);
       badge.hidden=false;
     }
-    function vialChanged(){
+    function ledgerChoice(e,b){
+      if(!e?.state?.keyed||!e.state.ledger||e.state.origin!==0||b?.source!=='decoded_tx')return null;
+      const [step,project,...rest]=b.steps;
+      if(!step||rest.length)return null;
+      const match=/^ledger (utxo|addresses|sat_ranges(?:(?: (?:first|last)){3})?)$/.exec(step);
+      if(!match)return null;
+      const [mode,take='first',fill='first',reserve='last']=match[1].split(' ');
+      const field=project?.match(/^field (outpoint|txid|vout|height|tx_index|value_sats|coinbase|script_pubkey|address|state|ranges)$/)?.[1];
+      if(project&&!field||field==='ranges'&&mode!=='sat_ranges'||field==='address'&&mode!=='addresses')return null;
+      return {mode,field,take,fill,reserve};
+    }
+    function recordControls(){
+      const focus=doc.activeElement;
+      tools.replaceChildren(label('Recipe',recipe),label('Collection',vial));
+      const choice=ledgerChoice(entry(),selected());
+      if(choice)tools.append(label('View',recordView));
+      else recordView.value='records';
       showKind();
+      if(isSnapshot()){
+        reset();
+        note.textContent='Show unspent outputs after this block, including outputs created earlier. The first page checks saved history.';
+      }else{
+        const include=label('Searchable',check);include.className='cb-check';
+        tools.append(label('Field',field),include);
+        fieldChanged();
+      }
+      rangeControls();
+      if(tools.contains(focus))focus.focus({preventScroll:true});
+    }
+    recordView.onchange=recordControls;
+    function vialChanged(){
+      recordView.value='records';
       const b=selected();field.replaceChildren();option(field,'','Whole value');
       const keys=b?keysFor(b):new Set();
       for(const key of keys)option(field,key,key===sourceID?'Source transaction ID':key.replaceAll('_',' '));
       if(keys.has(options.field))field.value=options.field;
-      fieldChanged();
+      recordControls();
     }
     function populate(){
       vial.replaceChildren();
@@ -299,7 +333,61 @@
         note.textContent=check.checked?'Included in top-bar searches on this device. Type find followed by a value.':'Removed from top-bar searches. The saved data is unchanged.';
       }catch{check.checked=false;note.textContent='Search preferences could not be stored.'}
     };
-    async function run(offset=0,snapshot=''){
+    async function readLedger(e,height,signal,nav={}){
+      const b=selected(),choice=ledgerChoice(e,b);
+      if(!choice)throw Error('Choose an unfiltered output ledger.');
+      const {cursor,previous=[],unit,hash}=nav;
+      const params=new URLSearchParams({index:e.id,revision:e.revision,height,snapshot:b.id,limit:40});
+      if(cursor)params.set('cursor',cursor);
+      note.textContent=cursor?'Reading saved outputs…':'Checking saved history through block '+fmt(height)+'…';
+      const d=await api('/api/v1/index/browser?'+params,{signal});
+      if(signal.aborted)return;
+      if(d.index!==e.id||d.revision!==e.revision||d.height!==height||!/^[0-9a-f]{64}$/.test(d.block_hash))
+        throw Error('The saved recipe or block changed. Reopen Collections.');
+      if(d.state==='not_run')throw Error('No saved snapshot at this height. The unspent set is unknown.');
+      if(d.state!=='covered'||!d.unit||d.snapshot?.name!==b.id||d.snapshot.mode!==choice.mode||
+         d.snapshot.field!==choice.field||!Array.isArray(d.page?.coins)||d.page.coins.length>40||
+         (cursor&&(hash!==d.block_hash||unit!==d.unit)))throw Error('The output snapshot changed or could not be verified.');
+      const {coins,next}=d.page;
+      if(next&&(!d.first_cursor||typeof next!=='string'||next===cursor||previous.includes(next)))
+        throw Error('The output snapshot stopped advancing.');
+      const title={utxo:'UTXO set',addresses:'Address UTXOs',sat_ranges:'Unspent sat ranges'}[choice.mode];
+      note.textContent=title+' · After block '+fmt(height)+' · Revision '+e.revision.slice(0,10);
+      const table=el('table'),header=table.createTHead().insertRow(),body=table.createTBody();
+      table.setAttribute('aria-label',title+' after block '+height);
+      const projection=choice.field;
+      const columns=projection?[projection==='value_sats'?'Amount (sats)':projection.replaceAll('_',' ')]:['Created at block','Amount (sats)','Unspent output'];
+      for(const key of columns)header.append(el('th',key));
+      for(const coin of coins){
+        const tr=body.insertRow();
+        if(!coin||typeof coin!=='object'||Array.isArray(coin))throw Error('Invalid saved output.');
+        if(projection){
+          if(!Object.hasOwn(coin,projection)||Object.keys(coin).length!==1)throw Error('Invalid saved field.');
+          if(projection!=='ranges'){
+            const val=coin[projection];
+            tr.insertCell().textContent=val==null?'—':typeof val==='number'?fmt(val):String(val);
+            continue;
+          }
+        }else{
+          if(coin.state!=='unspent'||!Number.isSafeInteger(coin.height)||coin.height<0||coin.height>height||
+             !Number.isSafeInteger(coin.value_sats)||coin.value_sats<0||!coin.outpoint)throw Error('Invalid saved unspent output.');
+          tr.insertCell().textContent=fmt(coin.height);
+          tr.insertCell().textContent=fmt(coin.value_sats);
+        }
+        const cell=tr.insertCell();
+        if(!projection)cell.append(el('small',coin.outpoint));
+        if(!global.GatewayBottleTable?.mount(cell,coin,b.label))cell.append(el('code',JSON.stringify(coin)));
+      }
+      if(coins.length)results.append(table);
+      else results.append(el('p',next||previous.length?'No unspent outputs on this page.':'No unspent outputs at this height.'));
+      const pages=el('div',null,'cb-pager');
+      const move=(key,history)=>run(0,'',{cursor:key,previous:history,hash:d.block_hash,unit:d.unit});
+      if(previous.length)pages.append(button('Previous',()=>move(previous.at(-1),previous.slice(0,-1))));
+      pages.append(el('span','Page '+fmt(previous.length+1)));
+      if(next)pages.append(button('Next',()=>move(next,[...previous,cursor||d.first_cursor])));
+      results.append(pages);
+    }
+    async function run(offset=0,snapshot='',nav){
       const paging=results.contains(doc.activeElement)&&doc.activeElement.tagName==='BUTTON'?doc.activeElement.textContent:'';
       reset();const signal=controller.signal;
       const cancel=button('Cancel lookup',()=>{
@@ -312,7 +400,8 @@
       try{
         const e=entry(),bounds=range(),term=value.value;
         note.textContent='Checking saved blocks…';
-        if(mode==='Sats'){
+        if(isSnapshot())return await readLedger(e,snapshotHeight(e,bounds),signal,nav);
+        if(mode==='Positions'){
           const height=snapshotHeight(e,bounds);
           note.textContent='Checking saved history through block '+fmt(height)+'…';
           const q=new URLSearchParams({recipe:e.id,revision:e.revision,height});
@@ -369,7 +458,7 @@
         if(mode==='Search'){
           if(!term)throw Error('Enter an exact value to search.');
           const tx=searchAll.value==='tx',targets=sources(entries,tx);
-          if(!targets.length)throw Error(tx?'No indexed transaction collections.':'In Changes, tick Searchable on a field to include it here.');
+          if(!targets.length)throw Error(tx?'No indexed transaction collections.':'In Records, tick Searchable on a field to include it here.');
           if(tx){
             const summary=await transactionPositions(term,targets,url=>api(url,{signal}),bounds,(n,total,source)=>{
               if(signal.aborted)throw new DOMException('Cancelled','AbortError');
@@ -395,7 +484,7 @@
               if(s.error||summary.conflict)detail.append(el('p',title+' · '+(s.error||s.coverage)));
               else{
                 const open=button(title+' · View saved rows',()=>{
-                  recipe.value=String(entries.findIndex(e=>e.id===s.id));selectTab('Changes');
+                  recipe.value=String(entries.findIndex(e=>e.id===s.id));selectTab('Records');
                   vial.value=s.bottle;vialChanged();field.value=sourceID;fieldChanged();
                   value.value=term.trim().toLowerCase();run();
                 });
@@ -413,7 +502,7 @@
               const d=await api(lookup(e,b,k,term,bounds),{signal});if(signal.aborted)return;
               count+=d.total;if(d.missing||!d.covered||k&&!d.field_present)unknown++;
               const line=button(title+' · '+fmt(d.total)+' matches',()=>{
-                recipe.value=String(entries.indexOf(e));selectTab('Changes');vial.value=b.id;vialChanged();field.value=k;fieldChanged();run(0,d.snapshot);
+                recipe.value=String(entries.indexOf(e));selectTab('Records');vial.value=b.id;vialChanged();field.value=k;fieldChanged();run(0,d.snapshot);
               });
               results.append(line,el('p',coverage(d)+(k&&!d.field_present?' · No saved values for this field':'')));if(d.matches?.length)renderRows(results,d.matches.slice(0,3),false,b.id);
             }catch(err){if(signal.aborted)return;unknown++;results.append(el('p',title+' · '+err.message))}
@@ -436,7 +525,7 @@
         if(signal.aborted)return;
         note.textContent=err.message;
         global.GatewayIndexBrowser?.recoveryGuide?.(results,err.dexPage);
-        if(snapshot&&!err.dexPage&&err.status===409)results.append(button('Restart from page one',()=>run()));
+        if(!err.dexPage&&(nav?.cursor||snapshot&&err.status===409))results.append(button('Restart from page one',()=>run()));
       }finally{
         const restore=!signal.aborted&&doc.activeElement===cancel;
         cancel.remove();
@@ -446,8 +535,23 @@
         }
       }
     }
+    // Match the snapshot reader's admission rule. A projected or filtered
+    // stream cannot establish the live ranges even if the vial is named sats.
+    function positionRules(e){
+      for(const b of bottles()){
+        const spec=ledgerChoice(e,b);
+        if(spec?.mode!=='sat_ranges'||spec.field)continue;
+        const {take,fill,reserve}=spec;
+        const end=d=>d==='first'?'start':'end';
+        return b.label+' · Take sats from the '+end(take)+' · Fill outputs from the '+end(fill)+' · Reserve fees from the '+end(reserve)+'.';
+      }
+      return null;
+    }
+    const positions=button('Positions',()=>selectTab('Positions'));
     function selectTab(name){
-      mode=name;reset();tools.replaceChildren();badge.hidden=true;
+      const rules=positionRules(entry());
+      positions.hidden=!rules;
+      mode=name==='Positions'&&!rules?'Records':name;reset();tools.replaceChildren();badge.hidden=true;
       for(const b of tabs.children)b.setAttribute('aria-pressed',String(b.textContent===mode));
       if(!entries.length){
         tabs.hidden=true;
@@ -458,12 +562,11 @@
         return;
       }
       if(mode!=='Search')tools.append(label('Recipe',recipe));
-      if(mode==='Changes'){
-        populate();const include=label('Searchable',check);include.className='cb-check';
-        tools.append(label('Collection',vial),label('Field',field),include);
-      }else if(mode==='Sats'){
+      if(mode==='Records'){
+        populate();return;
+      }else if(mode==='Positions'){
         tools.append(label('Sat or position',sat));
-        note.textContent='Choose a recipe that collects whole sat ranges. Look up a sat number or enter TXID:output:offset.';
+        note.textContent=rules+' Enter a sat number or TXID:output:offset.';
       }else if(mode==='Search')tools.append(label('Search in',searchAll));
       else if(mode==='Balances'){
         vial.replaceChildren();for(const c of GatewayCollectionBalances.choices(entry()))option(vial,c.id,c.label);
@@ -485,13 +588,16 @@
         }
         note.textContent='Use a recipe with whole transactions, inputs or both previous output fields.';
       }
-      const asOf=mode==='Balances'||mode==='Sats';
+      rangeControls();
+    }
+    function rangeControls(){
+      const asOf=asOfMode();
       const latest=asOf?(options.height??listedCoverage(entry()).latest):undefined;
       to.placeholder=asOf?(Number.isSafeInteger(latest)?'Default block '+latest:'Enter a height'):'Last saved';
       if(mode==='Balances'&&vial.value)note.textContent=Number.isSafeInteger(latest)?'Leave the height blank to check block '+fmt(latest)+'.':'Choose a height to check the balance snapshot.';
       if(!asOf)tools.append(label('From',from));
-      tools.append(label(['Balances','Sats'].includes(mode)?'As of block':'Through',to));
-      if(mode==='Changes'||mode==='Search')tools.append(label('Exact value',value));
+      tools.append(label(asOf?'As of block':'Through',to));
+      if(!asOf&&(mode==='Records'||mode==='Search'))tools.append(label('Exact value',value));
       const go=button(mode==='Search'?'Search':'Show',()=>run());go.className='cb-go';tools.append(go);
       results.replaceChildren();showListing();
     }
@@ -502,7 +608,7 @@
     };
     funding.onchange=()=>{reset();showListing();note.textContent=funding.value?'Funding uses its own saved history up to the spend or range end.':'Using the selected recipe only.'};
     direction.onchange=()=>{point.value='';point.placeholder=direction.value==='input'?'i0.2.800000':'Transaction ID:output';reset()};
-    vial.onchange=()=>mode==='Changes'?vialChanged():(reset(),showKind());field.onchange=fieldChanged;
+    vial.onchange=()=>mode==='Records'?vialChanged():(reset(),showKind());field.onchange=fieldChanged;
     for(const control of [value,point,sat,from,to,searchAll])control.oninput=()=>reset();
     tools.onkeydown=e=>{if(e.key==='Enter'&&e.target.tagName==='INPUT'&&e.target!==check){e.preventDefault();run()}};
     const initial=controller.signal;
@@ -519,7 +625,8 @@
         if(!b)throw Error('This collection is unavailable in the selected revision.');
         if(options.field&&!keysFor(b).has(options.field))throw Error('This field cannot be searched individually. Open the whole collection in Table.');
       }
-      for(const title of ['Changes','Balances','Spend links','Sats','Search'])tabs.append(button(title,()=>selectTab(title)));
+      for(const title of ['Records','Balances','Spend links'])tabs.append(button(title,()=>selectTab(title)));
+      tabs.append(positions,button('Search',()=>selectTab('Search')));
       // Restore only the controls. Coverage and rows must always come from a fresh read.
       if(restore){
         const i=entries.findIndex(e=>e.id===restore.id&&e.revision===restore.revision);
@@ -531,17 +638,18 @@
           selectTab(restore.mode);
           if(restore.mode==='Spend links'&&[...funding.options].some(o=>o.value===restore.inputs.funding))funding.value=restore.inputs.funding;
           if(restore.mode==='Spend links')showListing();
-          if(['Changes','Balances'].includes(mode)&&[...vial.options].some(o=>o.value===restore.bottle)){
+          if(['Records','Balances'].includes(mode)&&[...vial.options].some(o=>o.value===restore.bottle)){
             vial.value=restore.bottle;
-            if(mode==='Changes'){
+            if(mode==='Records'){
               vialChanged();
               if([...field.options].some(o=>o.value===restore.field)){field.value=restore.field;fieldChanged()}
+              if(restore.snapshot&&ledgerChoice(entry(),selected())){recordView.value='snapshot';recordControls()}
             }else showKind();
           }
           return;
         }
       }
-      selectTab(options.query?'Search':'Changes');
+      selectTab(options.query?'Search':'Records');
       if(entries.length&&(options.query||options.bottle))run();
     }).catch(err=>{if(!initial.aborted)note.textContent=err.message});
   }

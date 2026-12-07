@@ -13,7 +13,7 @@ async function main(){
     page.on('pageerror',e=>errors.push(e.message));
     await page.route('http://127.0.0.1/',route=>route.fulfill({contentType:'text/html',body:'<main></main>'}));
     await page.goto('http://127.0.0.1/');
-    for(const file of ['bitcoin-sheet.js','table-fields.js','index-browser.js'])await page.addScriptTag({path:path.join(__dirname,'../ui/shell',file)});
+    for(const file of ['bitcoin-sheet.js','table-fields.js','index-browser.js','collections.js'])await page.addScriptTag({path:path.join(__dirname,'../ui/shell',file)});
     const block={height:0,block_hash:'000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f'};
     await page.evaluate(block=>{
       const ready={...block,state:'ready',storage:'temporary',header:{offset:0,length:80},transaction_count:31};
@@ -27,6 +27,7 @@ async function main(){
       window.fetch=async(url,options)=>{
         const {pathname,searchParams}=new URL(url,'https://example.invalid');
         const view=searchParams.get('view');
+        if(pathname.endsWith('/recipe-tracks')&&!options.body)return Response.json({recipes:[{id:'healthy',title:'Good recipe',kind:'blocks',schema:{amount:'uint'},revision:'r1'}]});
         if(pathname.endsWith('/recipe-tracks')||pathname.endsWith('/result')){
           const body=JSON.parse(options.body);writes.push(body);
           if(pathname.endsWith('/result'))return Response.json({...body,unit:'c'.repeat(64)});
@@ -42,12 +43,13 @@ async function main(){
         }
         if(pathname.endsWith('/blocks'))return Response.json({rows:[block],total:1});
         if(pathname.endsWith('/saved')){
-          const broken={index:'broken',title:'Broken recipe',state:'corrupt',error:'private-fixture-path'};
+          const broken={index:'healthy',revision:'r1',title:'Broken recipe',state:'corrupt',error:'private-fixture-path'};
           if(!window.savedMode)return Response.json({...block,rows:[],coverage:[broken],total:0});
-          if(window.savedMode==='empty')return Response.json({...block,rows:[],coverage:[{state:'not_run'},{state:'checked_empty'}],total:0});
+          if(window.savedMode==='empty')return Response.json({...block,rows:[],coverage:[{index:'healthy',revision:'r1',state:'checked_empty'}],total:0});
           const offset=Number(searchParams.get('offset'));
-          const rows=[{index:'healthy',title:'Good recipe',fields:{amount:offset+1}}];
-          return Response.json({...block,rows,coverage:[broken,{index:'healthy',state:'covered',row_count:2,revision:'r1',unit:window.replacement?'new':'old'}],total:2,...(offset?{}:{next_offset:1})});
+          if(offset&&window.savedMode==='mixed')window.replacement=true;
+          const rows=[{index:'healthy',revision:'r1',title:'Good recipe',fields:{amount:offset+1}}];
+          return Response.json({...block,rows,coverage:[{index:'healthy',state:'covered',row_count:2,revision:'r1',unit:window.replacement?'new':'old'}],total:2,...(offset?{}:{next_offset:1})});
         }
         if(pathname.endsWith('/fetch')){
           posts.push(JSON.parse(options.body));
@@ -132,26 +134,23 @@ async function main(){
     await button('Block 0').waitFor();
     await button('Sort Blocks by Height').click();
     await button('Block 0').click();
-    const saved=page.locator('.table-saved-block'),reload=button('Reload saved fields');
-    await reload.waitFor();
-    assert.match(await saved.innerText(),/Could not read saved fields for 1 recipe/);
+    await button('Fields').click();
+    await page.getByRole('checkbox',{name:/Show Good recipe/}).check();
+    await button('Close').click();
+    const saved=page.locator('td[data-recipe-column]');
+    await saved.getByText('Unreadable result').waitFor();
     assert.doesNotMatch(await saved.innerText(),/private-fixture-path/);
     await page.evaluate(()=>{window.savedMode='mixed';});
-    await reload.focus();await page.keyboard.press('Enter');
-    await saved.getByText('amount = 1').waitFor();
-    await page.evaluate(()=>{window.replacement=true});
-    await button('Show more saved rows').click();
-    await saved.getByText(/changed/).waitFor();
-    assert.doesNotMatch(await saved.innerText(),/amount = [12]/,'Rows from a replaced unit remained visible');
-    await reload.click();
-    await saved.getByText('amount = 1').waitFor();
-    await button('Show more saved rows').click();
-    await saved.getByText('amount = 2').waitFor();
-    assert.match(await saved.innerText(),/2 of 2 saved rows/);
-    assert.match(await saved.innerText(),/Could not read saved fields for 1 recipe/);
+    await page.evaluate(()=>table.refreshTable());await saved.getByText('Saved results changed').waitFor();
+    assert.doesNotMatch(await saved.innerText(),/matches/,'Rows from a replaced unit remained visible');
+    await page.evaluate(()=>table.refreshTable());await saved.getByText('2 matches').waitFor();
     await page.setViewportSize({width:320,height:640});
     await page.evaluate(()=>{window.savedMode='empty';});
-    await reload.tap();await saved.waitFor({state:'hidden'});
+    await page.evaluate(()=>table.refreshTable());await saved.getByText('No match').waitFor();
+    await button('Fields').click();
+    await page.getByRole('checkbox',{name:/Show Good recipe/}).uncheck();
+    await button('Close').click();
+    await saved.waitFor({state:'detached'});
     await page.setViewportSize({width:1280,height:720});
     const tx=button('Transaction 0');
     await tx.tap();

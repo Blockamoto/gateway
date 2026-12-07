@@ -435,10 +435,13 @@ async function main() {
     assert.equal((await get('/api/v1/table/block?height='+height)).state,'missing_body');
     assert.deepEqual((await get(rowsPath)).rows,combined.rows);
     await page.goto(runtime.url+'/indexes?embedded=1&height='+height+'#table');
-    await page.getByRole('table',{name:'Fields from all saved recipes'}).getByText(/script_pubkey/).first().waitFor();
+    await page.getByRole('button',{name:'Retry',exact:true}).waitFor();
+    await page.evaluate(({recipeId,height})=>window.dispatchEvent(new CustomEvent('gateway:show-collection',{detail:{recipeId,height,collection:'script_pubkey'}})),{recipeId:row.index,height});
+    const solo=page.locator('.sheet-collection');
+    await solo.getByText(expected.script_pubkey,{exact:true}).first().waitFor();
     assert.equal(await page.getByText(/Recipe coverage/).count(),0);
     assert.equal(await page.locator('#index-browser-coverage').count(),0);
-    const savedPosition=page.getByRole('table',{name:'Fields from all saved recipes'}).locator('tbody tr').filter({hasText:'script_pubkey'}).first().locator('td').nth(1);
+    const savedPosition=solo.locator('tbody tr').first().locator('td').first();
     assert.equal(await savedPosition.evaluate(td=>td.firstChild.textContent),'1.2.'+height);
     await page.getByRole('button',{name:'Retry',exact:true}).waitFor();
     assert.deepEqual(acquisitions,[{height,block_hash:hash}]);

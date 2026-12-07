@@ -147,3 +147,9 @@ Overview now leads to the same source details as Process. Discovery reuses the P
 ## Next review
 
 Investigate the six legacy sparse-index failures with a frozen, isolated fixture. Establish the exact failing publication boundary and separate legacy record construction from current release admission. Prove that a disabled track still cannot publish and that migrated sparse history preserves missing heights and rejects contradictory evidence. Recheck active-chain recovery before claiming parity. In the editor, verify that a failed source refresh cannot leave a stale producer shape or an apparently valid replacement selected.
+
+## Unified Table review
+
+The compiled two-block demo checked an amount, transaction sum, block sum and UTXO event side by side at desktop and phone widths. The snapshot after block one showed a single 5,000,000,000 sat output. The picker tests covered five levels, duplicate positions, reordering, revision changes and mismatched transaction IDs and block hashes. All 46 preset round trips passed. Two external-fixture browser scripts were syntax checked only. This does not establish full-chain parity.
+
+Next measure reads per visible column on dense pages, including mixed coverage. Preserve the distinction between no match and no index. Keep the separate legacy fixture investigation above open. The older positional inscription suite still encounters disabled consumers.

@@ -13,7 +13,7 @@ async function main(){
     const load=async()=>{
       await page.goto('http://localhost/');
       await page.addStyleTag({path:path.join(root,'alchemy.css')});
-      for(const file of ['script-opcodes.js','alchemy-fields.js','alchemy-protocols.js','alchemy-presets.js','alchemy.js']){
+      for(const file of ['script-opcodes.js','alchemy-fields.js','alchemy-protocols.js','alchemy-presets.js','alchemy.js','collections.js']){
         const source=path.join(root,file);
         if(fs.existsSync(source))await page.addScriptTag({path:source});
       }
@@ -25,6 +25,15 @@ async function main(){
     const accept=()=>page.once('dialog',d=>d.accept());
     try{
       await load();
+      const positions=await page.evaluate(()=>{
+        const describe=steps=>GatewayCollections.describe({recipe:['blocks','state from 0','ingredient decoded_tx',...steps,'collect result'].join('\n')})[0];
+        return [['ledger utxo'],['ledger spends'],['ledger outputs','field value_sats'],['ledger sat_ranges last first first'],['ledger outputs','field value_sats','sum by block']].map(steps=>{
+          const v=describe(steps);
+          return v.tableLevels||[v.level];
+        });
+      });
+      assert.deepEqual(positions,[['input','output'],['input'],['output'],['input','output'],['block']]);
+
       const templates=await page.evaluate(()=>GatewayAlchemy.templates());
       assert(templates.length>=20);
       page.on('dialog',dialog=>dialog.accept());

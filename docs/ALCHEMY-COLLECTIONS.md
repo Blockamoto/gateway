@@ -8,7 +8,11 @@ In Overview, choose **Source details** beside the saved input. Process opens the
 
 ## Reading the glassware
 
-**Table** has two sources. **Bitcoin** shows the Bitcoin field grid. **Collections** shows one saved recipe and one of its named outputs at a time. Choose the recipe, collection and optional field, then **Show**. Switch back to Bitcoin to inspect a position. Returning to Collections restores the controls for the same revision. Press **Show** to refresh the rows.
+In **Table → Bitcoin → Fields**, search by recipe name. Tick a saved result to add its column beside the Bitcoin fields. Expand a block, transaction or input to see deeper rows. Selecting a column only reads saved data. It never starts a recipe. Choose the field name to inspect its saved values directly.
+
+Each value needs a matching position in the same block and recipe revision. A transaction total belongs on its transaction row. A UTXO creation belongs on the new output and a spend belongs on the spending input. Multiple matches open a detail view. **No match** means a checked position has no matching result. **Not indexed** means no saved coverage. A missing or changed source cannot supply a value.
+
+**Table → Collections** lets you browse the full recipe independently of individual Bitcoin rows. Choose the recipe, collection and optional field, then **Show**. Use this view for results spanning multiple blocks, for state snapshots and for results without a matching Bitcoin position. Returning to Collections restores the controls for the same revision. Press **Show** to refresh the rows.
 
 Collect and Overview infer each vessel from the branch that feeds it. No storage settings are required.
 
@@ -18,7 +22,7 @@ Collect and Overview infer each vessel from the branch that feeds it. No storage
 | Aggregates · graduated cylinder | Results combined across a group or time range | A sum per transaction, a running total or a count every 32 blocks |
 | State · round reservoir | A whole supported ledger or a balance snapshot | An address ledger, unspent outputs or sat ranges |
 
-**Changes** lists saved updates even for a state vessel. To see balances at a particular height, choose **Balances** and set **As of block**. A filtered stream alone cannot establish a complete balance. A recipe can collect several outputs with different numbers of rows. Gateway keeps them separate and uses their saved positions to relate them. The glassware affects presentation only. It does not alter stored recipes, revisions or indexed results.
+**Records** lists saved updates even for a state vessel. To see balances at a particular height, choose **Balances** and set **As of block**. A filtered stream alone cannot establish a complete balance. A recipe can collect several outputs with different numbers of rows. Gateway keeps them separate and uses their saved positions to relate them. The glassware affects presentation only. It does not alter stored recipes, revisions or indexed results.
 
 ## Before you run a query
 
@@ -26,11 +30,19 @@ Expand **Recipe coverage at open** to see the saved ranges listed for this revis
 
 - **No saved blocks** means the listing found no results on the selected chain. An indexed block with zero matching rows still counts as a saved block.
 - **Partial listing** means more blocks may exist beyond the displayed range. The listing checks up to 4,096 saved anchors. **Coverage unavailable** means the listing cannot establish the range.
-- **Show** checks the actual request, including any missing blocks. A listed block alone does not prove that a particular field was saved. When the latest height is unknown, Balances and Sats require **As of block** unless opened with a specific height.
+- **Show** checks the actual request, including any missing blocks. A listed block alone does not prove that a particular field was saved. When the latest height is unknown, snapshots, Balances and Positions require **As of block** unless opened with a specific height.
 
 Switch to Bitcoin and back to refresh the recipe listing. Search spans recipes and reports coverage by source.
 
-## Changes and Search
+## Unspent outputs at a block
+
+In **Records**, select an unfiltered UTXO, address or sat range ledger. Under **View**, choose **As of block**, enter a height and choose **Show**. The snapshot includes outputs created earlier that remain unspent after the selected block. **Records** shows saved events across a range instead. Selecting a different vial resets the view to Records.
+
+A directly collected ledger field such as an amount can also show a snapshot of just that field. A filtered event stream or a history of created outputs cannot establish the live set. For totals grouped by holder, use **Balances**.
+
+The first page checks saved history from Genesis. **Next** and **Previous** stay on the same block, recipe revision and saved snapshot. An empty page can have a next page because other kinds of saved keys share the index. If a page expires or its source changes, choose **Restart from page one** to verify history again. An unavailable snapshot leaves the unspent set unknown.
+
+## Records and Search
 
 Choose one collection and an optional scalar field inside its records. Leave the exact value blank to browse. Block bounds include both endpoints and default to the saved extent. A checked block can have zero matches. Missing blocks remain unknown. Click a position to open it in Table. Positions on different vials can differ, even within one transaction.
 
@@ -42,7 +54,7 @@ Search checks up to twelve collections from the same recipe revision and block r
 
 Select **Saved values** beside a transaction position to read the collected data without requesting a raw block. Choose a source under **Saved collection**. **Source details** identifies the transaction, selected block hash, recipe revision and saved result. Gateway checks those identities again for each page. Long values are previews up to 4,096 UTF-8 bytes. **Back to results** or Escape returns to the same search. The separate position button still opens the Bitcoin view, which may need a block source.
 
-Expand **Coverage by collection** to see the checked ranges, gaps and unavailable sources. Search previews up to 200 distinct positions per collection. **View saved rows** starts a fresh query in Changes with the selected field and range, where you can page through the underlying rows. A filtered recipe can establish a match within what it saved. An absence there does not rule out a transaction elsewhere.
+Expand **Coverage by collection** to see the checked ranges, gaps and unavailable sources. Search previews up to 200 distinct positions per collection. **View saved rows** starts a fresh query in Records with the selected field and range, where you can page through the underlying rows. A filtered recipe can establish a match within what it saved. An absence there does not rule out a transaction elsewhere.
 
 The first exact lookup builds local search files on demand for saved packs. Subsequent searches check the source and reuse matching files. Changing a range or filter starts a new search. When a saved result changes between pages, use **Restart from page one** to read the latest results. The browser shows up to 40 rows per page, or the first three matches per collection in cross-collection search. Click a collection header for the full paged list. A repeated page can reuse match counts for unchanged search files. Fresh searches recheck candidate pages. Choose **Cancel lookup** to stop a search while keeping the selection. Long values may be abbreviated. The original collection stays intact.
 
@@ -54,7 +66,7 @@ For address ledgers, **Unspent holdings only** checks the saved range and reads 
 
 These results inherit the underlying recipe's rules. The experimental BRC-20 tracker covers classic tickers. A complete history for a recipe cannot by itself prove agreement with another indexer.
 
-## Spend links and Sats
+## Spend links and Positions
 
 **Spend links** accepts a transaction ID and output number separated by a colon, or a spending input such as `i0.2.800000` (input 0 in transaction 2 of block 800000). It uses saved transaction coordinates and previous output references. Values and scripts appear when retained. A missing spender alone leaves status unknown. A verified unspent checkpoint can establish that an output remained live at the selected height.
 
@@ -62,13 +74,13 @@ If a different recipe kept the original outputs, choose **Funding recipe** in Sp
 
 For example, a spending input at block 101 can point back to an output from block 1. Set the main range to 101–101 and select the earlier output collection. Gateway looks up the transaction ID and output number in that collection through the spend height. Seeing the funding amount does not show that the output is still unspent. Missing funding evidence stays unknown, and ambiguous or conflicting evidence stops the lookup.
 
-**Sats** requires an unfiltered Sat ranges ledger from Genesis. Enter a sat number or `TXID:output:offset` and the snapshot height. The output direction uses a keyed lookup. Searching by sat number scans live ranges in bounded pages and may take time. Leaving the view cancels that search. No live position and no verified snapshot are distinct results.
+**Positions** appears only when the selected recipe collects a complete, unfiltered Sat ranges ledger from Genesis. The view shows how the recipe takes sats, fills outputs and reserves fees. Historical rows, filtered events and individual fields remain available in Records. Enter a sat number or `TXID:output:offset` and the snapshot height. The output direction uses a keyed lookup. Searching by sat number scans live ranges in bounded pages and may take time. Leaving the view cancels that search. No live position and no verified snapshot are distinct results.
 
 A fresh holdings, sat or Table snapshot request verifies the saved units and their links back to the track origin. This initial check grows with the history. Table can reuse that verification in either direction for five minutes from the first page. Sat continuations have a five-minute window after each page. They still check the selected header and checkpoint. Start a fresh lookup to recheck the earlier files after a repair. Restarting Gateway also expires those continuations.
 
 ## Recovering saved fields
 
-A recipe can report a checked block even when its saved values can no longer be read. In **Changes**, open **How to recover saved fields** for the affected height and storage folder. **Saved results** also shows the block hash, recipe revision and result ID. A missing page means the file was absent. Damage means a length, checksum or data check failed. An unreadable page calls for checking access to the index drive first. None of these proves that a raw Bitcoin block is missing or that the recipe found zero matches.
+A recipe can report a checked block even when its saved values can no longer be read. In **Records**, open **How to recover saved fields** for the affected height and storage folder. **Saved results** also shows the block hash, recipe revision and result ID. A missing page means the file was absent. Damage means a length, checksum or data check failed. An unreadable page calls for checking access to the index drive first. None of these proves that a raw Bitcoin block is missing or that the recipe found zero matches.
 
 An error naming `track-results-v1` means the recipe's own result pack could not be read. The error identifies the affected block. Restoring only shared fields cannot replace a missing receipt.
 

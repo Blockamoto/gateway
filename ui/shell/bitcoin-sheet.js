@@ -59,7 +59,7 @@ window.GatewayBitcoinSheet=(()=>{
     if(Number.isSafeInteger(input))return 'i'+input+'.'+parent;
     return Number.isSafeInteger(output)?output+'.'+parent:parent;
   }
-  function mount({parent,kind,coords={},mode,hint,fieldsButton,hiddenFields,onPage,selectRow,request,signal,initialHeight,expand,describe,keep,prepareBlock}){
+  function mount({parent,kind,coords={},mode,hint,fieldsButton,hiddenFields,recipeFields,parentTxid,onPage,selectRow,request,signal,initialHeight,expand,describe,keep,prepareBlock}){
     const doc=parent.ownerDocument;
     function el(tag,text,cls){
       const n=doc.createElement(tag);
@@ -225,13 +225,49 @@ window.GatewayBitcoinSheet=(()=>{
       filter.className='sheet-filter';filter.setAttribute('aria-haspopup','dialog');filter.setAttribute('aria-expanded','false');
       th.append(b,filter);header.append(th);return th;
     });
-    const fitColumns=window.GatewaySheetSizing?.(table,headers,body,signal);
+    // Recipe columns are read-only joins. Never pass their IDs to Bitcoin sort/filter.
+    const sizedHeaders=[...headers];
+    const fitColumns=window.GatewaySheetSizing?.(table,sizedHeaders,body,signal);
+    let recipeFlight,selected=[];
+    function applyRecipes(force=false){
+      if(!recipeFields||signal.aborted)return;
+      const next=recipeFields.columns(kind,coords);
+      if(!force&&next.length===selected.length&&next.every((c,i)=>c===selected[i]))return;
+      recipeFlight?.abort();
+      selected=next;
+      for(const th of sizedHeaders.splice(headers.length))th.remove();
+      for(const column of selected){
+        const th=el('th');th.scope='col';th.dataset.recipeColumn=column.id;
+        const open=button(column.label,'Open collection '+column.label,column.open);
+        open.className='sheet-sort';open.title=column.label+' · View saved results';
+        th.append(open);header.append(th);sizedHeaders.push(th);
+      }
+      fitColumns?.syncHeaders();
+      for(const target of targets.values()){
+        const {line}=target;
+        while(line.cells.length>keys.length)line.deleteCell(-1);
+        line.nextElementSibling.cells[0].colSpan=sizedHeaders.length;
+      }
+      if(!selected.length||!targets.size)return;
+      recipeFlight=new AbortController();
+      const readSignal=AbortSignal.any([signal,recipeFlight.signal]);
+      for(const column of selected){
+        const cells=[];
+        for(const {data,line} of targets.values()){
+          const td=line.insertCell(),content=el('div','…','sheet-value sheet-recipe-value');
+          td.dataset.recipeColumn=column.id;td.append(content);
+          cells.push({data:{txid:parentTxid,...coords,...data},content});
+        }
+        recipeFields.render(column,cells,coords,readSignal,fitColumns);
+      }
+    }
     function applyFields(){
       headers.forEach((th,i)=>{
         const hide=i!==0&&hiddenFields?.has(kind+'.'+keys[i])===true;
         th.hidden=hide;
         for(const {line} of targets.values())line.cells[i].hidden=hide;
       });
+      applyRecipes();
       fitColumns?.();
     }
     function openFilter(k,trigger){
@@ -393,14 +429,16 @@ window.GatewayBitcoinSheet=(()=>{
           selectRow?.(data,wait);
         };
         line.tabIndex=0;
-        const control='button,input,select,label,a,textarea';
+        const control='button,input,select,label,a,textarea,[data-saved-bottle]';
         line.onmousedown=event=>{
           // Keep drag-to-copy, but don't let a quick second click select a word.
           if(event.detail===2&&!event.target.closest(control))event.preventDefault();
         };
         line.onclick=event=>{
           if(event.target.closest(control)||doc.getSelection()?.toString())return;
-          const key=keys[event.target.closest('td')?.cellIndex];
+          const picked=event.target.closest('td');
+          if(picked?.hasAttribute('data-recipe-column')){select();picked.setAttribute('data-picked','');return;}
+          const key=keys[picked?.cellIndex];
           if(opened.has(identity)){
             closeRow();
             if(line.hasAttribute('aria-current'))mark(line,key);
@@ -430,6 +468,7 @@ window.GatewayBitcoinSheet=(()=>{
             else expand(child,data,AbortSignal.any([signal,entry.controller.signal]));
           }
           const {child,ready}=opened.get(identity);
+          for(const n of child.querySelectorAll('.btc-sheet'))n.gatewaySheet?.applyFields();
           return Promise.resolve(ready).then(()=>child);
         }
         targets.set(pos,{line,data,open,inner});
@@ -445,6 +484,7 @@ window.GatewayBitcoinSheet=(()=>{
         toggle.className='index-browser-disclosure';
         toggle.setAttribute('aria-expanded',String(opened.has(identity)));
         function paintCells(){
+          const saved=Array.from(line.cells).slice(keys.length);
           line.replaceChildren();
           if(view)view.bind(drafts);
           for(const k of keys){
@@ -477,6 +517,7 @@ window.GatewayBitcoinSheet=(()=>{
             }
             td.append(content);
           }
+          line.append(...saved);
         }
         paintCells();
         if(opened.has(identity))inner.append(opened.get(identity).child);
@@ -489,6 +530,7 @@ window.GatewayBitcoinSheet=(()=>{
         if(!visible.has(key)&&!view.hasDraft()){view.dispose();blockViews.delete(key);}
       }
       body.replaceChildren(fragment);
+      applyRecipes(true);
       applyFields();
       onPage?.(rows);
 
@@ -584,7 +626,7 @@ window.GatewayBitcoinSheet=(()=>{
     if(initialHeight!==undefined)query.from=String(initialHeight);
     ready=load(0);
     sheet.dataset.sheetKind=kind;
-    sheet.gatewaySheet={refresh,reveal,applyFields,target:height=>targets.get(height),first:()=>displayed[0]?.height};
+    sheet.gatewaySheet={refresh,reveal,applyFields,refreshRecipes:()=>applyRecipes(true),target:height=>targets.get(height),first:()=>displayed[0]?.height};
     return sheet.gatewaySheet;
   }
   return {mount,blocator,columns,names,titles,display};

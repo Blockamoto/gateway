@@ -17,7 +17,7 @@ async function main(){
     await page.addStyleTag({path:path.resolve(__dirname,'../ui/shell/index-browser.css')});
     await page.evaluate(()=>{
       const block={height:0,block_hash:'0'.repeat(64),transaction_count:1,state:'ready',storage:'temporary'};
-      const entry={schema:{custom_field:'text'},id:'demo',revision:'1'.repeat(64),title:'Offline'};
+      const entry={schema:{custom_field:'text',total:'uint'},id:'demo',revision:'1'.repeat(64),title:'Offline'};
       const value=JSON.stringify({header:{nonce:2083236893,merkle_root:'1'.repeat(64)},transaction_count:1,
         transactions:[{inputs:[],outputs:[{value_sats:5000000000,script_pubkey:'ab'.repeat(3000)}]}]});
       const rows=[{fields:{bottle:'custom_field',value,group:'block'}},{fields:{bottle:'total',value:50,group:'block'}}];
@@ -38,8 +38,9 @@ async function main(){
             const rows=Array.from({length:Math.max(0,Math.min(limit,total-offset))},(_,i)=>({tx_index:i+offset,fields:{paged:i+offset}}));
             return Response.json({...block,coverage:[{index:'demo',title:'Offline',state:'covered',row_count:total}],rows,total,next_offset:offset+limit<total?offset+limit:null});
           }
-          const selected=key==='custom_field'?[{tx_index:0,output_index:0,fields:rows[0].fields}]:[];
-          return Response.json({...block,coverage:[{index:'demo',title:'Offline',state:key==='missing'?'not_run':'covered'}],rows:selected,total:selected.length});
+          const selected=searchParams.get('limit')==='200'?rows.filter(r=>r.fields.bottle===key).map(r=>({...r,index:entry.id,revision:entry.revision})):
+            key==='custom_field'?[{tx_index:0,output_index:0,fields:rows[0].fields}]:[];
+          return Response.json({...block,coverage:[{index:'demo',revision:entry.revision,title:'Offline',state:key==='missing'?'not_run':'covered'}],rows:selected,total:selected.length});
         }
         if(pathname.endsWith('/saved'))return Response.json({...block,coverage:[],rows:rows.map(row=>({...row,title:entry.title})),total:2});
         window.bodyRequests++;
@@ -56,7 +57,7 @@ async function main(){
     await nonce.uncheck();
     assert.equal(await page.locator('.sheet-grid th[hidden]').count(),1);
     await nonce.check();
-    await chooser.getByRole('button',{name:/Offline/}).click();
+    await chooser.getByRole('button',{name:/Offline.*Custom field/}).click();
     const focus=page.locator('.sheet-collection');
     await focus.getByText('0.0.0',{exact:true}).waitFor();
     assert.equal(await focus.locator('.bt-record').count(),1);
@@ -89,13 +90,18 @@ async function main(){
     assert.equal(await page.evaluate(()=>window.bodyRequests),0);
     await focus.getByRole('button',{name:'Close'}).click();
     await page.getByRole('button',{name:'Block 0',exact:true}).click();
-    const saved=page.locator('.table-saved-block'),editor=page.frameLocator('iframe').locator('body');
+    assert.equal(await page.locator('.table-saved-block').count(),0);
+    await fields.click();
+    await chooser.getByRole('checkbox',{name:/Show Offline.*Custom field/}).check();
+    await chooser.getByRole('checkbox',{name:/Show Offline.*Total/}).check();
+    await chooser.getByRole('button',{name:'Close'}).click();
+    const saved=page.locator('.sheet-grid[aria-label=Blocks] > tbody > tr[data-position]'),editor=page.frameLocator('iframe').locator('body');
     for(const container of [saved,editor]){
       const record=container.locator('.bt-record');
       await record.waitFor();
       const before=await page.evaluate(()=>window.events);
       assert.doesNotMatch(await container.innerText(),/"header"|\{"nonce"/);
-      assert.match(await container.innerText(),/custom_field/);
+      if(container===editor)assert.match(await container.innerText(),/custom_field/);
       assert.match(await container.innerText(),/\b50\b/);
       const toggle=record.locator(':scope > .bt-button');
       if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();

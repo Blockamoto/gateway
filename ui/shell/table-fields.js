@@ -86,6 +86,119 @@ window.GatewayTableFields=(()=>{
     fieldsButton.setAttribute('aria-haspopup','dialog');fieldsButton.setAttribute('aria-expanded','false');
     const focusPanel=make('section',undefined,'sheet-collection');
     let focused=null,focusRequest,focusHeight,registryRequest,focusOffset=0,focusStamp;
+    // Select fields by producer and vial, and pin the revision the user chose.
+    // A value's own keys never establish its Bitcoin position.
+    const selected=new Map();
+    const rowKinds={block:'blocks',tx:'transactions',input:'inputs',output:'outputs',witness:'witnesses',token:'script'};
+    const indices=['tx_index','input_index','output_index','item_index','token_index'];
+    const positionKey=row=>indices.map(k=>row[k]??'').join('/');
+    function descriptor(entry,vial){
+      const id=JSON.stringify([entry.id,vial.id]);
+      const owner=vial.level==='token'?/^(input|output|witness)_/.exec(vial.source)?.[1]:null;
+      return {id,recipe:entry.id,revision:entry.revision,key:vial.id,kinds:(vial.tableLevels||[vial.level]).map(level=>rowKinds[level]).filter(Boolean),owner,
+        label:entry.title+' · '+vial.label,opcode:vial.opcode,
+        open:()=>focusCollection(entry.id,vial.id,vial.label,undefined,entry.title,undefined,vial.opcode)};
+    }
+    // The API reads a verified block slot per request. Limit concurrency even
+    // when many block-level columns are enabled together.
+    const queue=[];
+    let busy=0;
+    function pump(){
+      while(busy<4&&queue.length){
+        const job=queue.shift();
+        if(job.signal.aborted){job.reject(job.signal.reason);continue}
+        busy++;
+        request(job.url,undefined,job.signal).then(job.resolve,job.reject).finally(()=>{busy--;pump()});
+      }
+    }
+    const readPage=(url,signal)=>new Promise((resolve,reject)=>{queue.push({url,signal,resolve,reject});pump()});
+    async function joinSaved(column,cells,coords,signal,resize,parentUnit){
+      const {height,block_hash}=cells[0].data;
+      const query=new URLSearchParams({height,block_hash,recipe:column.recipe,collection:column.key,limit:200});
+      for(const k of indices.slice(0,4))if(count(coords[k]))query.set(k,coords[k]);
+      const targets=new Map(cells.map(c=>[positionKey(c.data),{...c,matches:0}]));
+      let stamp,offset=0;
+      try{
+        if(!hash(block_hash)||!count(height))throw Error('Missing block position');
+        for(;;){
+          query.set('offset',offset);
+          const result=await readPage('/api/v1/table/saved?'+query,signal);
+          if(signal.aborted)return;
+          if(result.height!==height||result.block_hash!==block_hash)throw Error('Block changed');
+          const coverage=result.coverage.find(c=>c.index===column.recipe);
+          if(!coverage)throw Error('Recipe unavailable');
+          if(coverage.revision!==column.revision)throw Error('Recipe changed');
+          const signature=JSON.stringify([result.total,coverage.unit,coverage.state,coverage.row_count]);
+          if(parentUnit&&coverage.unit!==parentUnit||offset&&signature!==stamp)throw Error('Saved results changed');
+          stamp=signature;
+          if(coverage.state==='not_run')throw Error('Not indexed');
+          if(!['covered','checked_empty'].includes(coverage.state))throw Error('Unreadable result');
+          if(!offset&&result.total>4000){
+            // Restrict very large joins to the visible positions. A snapshot
+            // must never silently drop matches beyond a client-side row cap.
+            const k=indices.find(k=>count(cells[0].data[k])&&!count(coords[k])&&k!=='token_index');
+            if(k&&cells.every(c=>count(c.data[k]))){
+              const groups=new Map();
+              for(const cell of cells){
+                const pos=cell.data[k];
+                if(!groups.has(pos))groups.set(pos,[]);
+                groups.get(pos).push(cell);
+              }
+              for(const [pos,subset] of groups)joinSaved(column,subset,{...coords,[k]:pos},signal,resize,coverage.unit);
+              return;
+            }
+          }
+          for(const row of result.rows){
+            if(row.index!==column.recipe||row.revision!==column.revision)throw Error('Recipe changed');
+            const cell=targets.get(positionKey(row));
+            if(!cell)continue;
+            if(count(cell.data.tx_index)&&(!hash(cell.data.txid)||row.txid!==cell.data.txid)){
+              cell.conflict=true;continue;
+            }
+            const f=row.fields||{};
+            if(f.bottle===column.key&&Object.hasOwn(f,'value'))cell.value=f.value;
+            else if(Object.hasOwn(f,column.key))cell.value=f[column.key];
+            else cell.conflict=true;
+            cell.matches++;
+          }
+          offset+=result.rows.length;
+          if(!count(result.total)||offset>result.total)throw Error('Invalid result count');
+          if(offset===result.total)break;
+          if(result.next_offset!==offset||!result.rows.length)throw Error('Incomplete result');
+
+        }
+        for(const {content,value:val,matches,conflict} of targets.values()){
+          content.replaceChildren();
+          if(conflict||!matches){
+            content.textContent=conflict?'Position mismatch':'No match';
+          }else if(matches>1){
+            content.append(button(matches+' matches',()=>focusCollection(column.recipe,column.key,column.label,height)));
+          }else{
+            if(window.GatewayBottleTable?.mount(content,val,column.key,{opcode:column.opcode}))content.dataset.savedBottle='';
+            else content.append(make('span',typeof val==='number'?val.toLocaleString('en-US'):val==null?'—':typeof val==='object'?JSON.stringify(val):String(val)));
+          }
+        }
+      }catch(error){
+        if(signal.aborted)return;
+        for(const {content} of cells)content.textContent=error.message;
+      }
+      resize?.();
+    }
+    const recipeFields={
+      columns(kind,coords){
+        const owner=count(coords.item_index)?'witness':count(coords.output_index)?'output':'input';
+        return [...selected.values()].filter(c=>c.kinds.includes(kind)&&(!c.owner||owner===c.owner));
+      },
+      render(column,cells,coords,signal,resize){
+        if(!cells.length)return;
+        if(column.kinds.includes('blocks')&&!count(coords.height))for(const cell of cells)joinSaved(column,[cell],coords,signal,resize);
+        else joinSaved(column,cells,coords,signal,resize);
+      }
+    };
+    function refreshRecipes(){
+      if(!selected.size)return;
+      for(const n of listing.querySelectorAll('.btc-sheet'))n.gatewaySheet?.refreshRecipes();
+    }
     function applyFields(){
       listing.querySelectorAll('.btc-sheet').forEach(n=>n.gatewaySheet?.applyFields());
     }
@@ -100,7 +213,7 @@ window.GatewayTableFields=(()=>{
       heading.append(make('strong','Table fields'),button('Close',close));
       const search=make('input');search.type='search';search.placeholder='Find a field or recipe';search.setAttribute('aria-label','Find a field or recipe');
       const list=make('div',undefined,'sheet-chooser-list');
-      const all=button('Show all columns',()=>{hiddenFields.clear();applyFields();list.querySelectorAll('input').forEach(n=>n.checked=true)});
+      const all=button('Show all Bitcoin columns',()=>{hiddenFields.clear();applyFields();list.querySelectorAll('label[data-choice] input').forEach(n=>n.checked=true)});
       chooser.replaceChildren(heading,search,all,list);
       if(focused)heading.insertBefore(button('Clear selection',()=>{closeCollection();close()}),heading.lastChild);
       const saved=details('Saved recipes',list);saved.open=true;
@@ -122,7 +235,7 @@ window.GatewayTableFields=(()=>{
           box.type='checkbox';box.checked=!hiddenFields.has(id);box.disabled=i===0;
           const item=label(display(key),box);item.prepend(box);
           item.dataset.choice=(titles[kind]+' '+display(key)+' '+key).toLowerCase();
-          if(['difficulty_period','halving_era','subsidy_sats','height','block_hash','txid','wtxid','coinbase','weight','stripped_size'].includes(key))item.append(make('small','Derived'));
+          if(/(^|_)(offset|length)$/.test(key)||['difficulty_period','halving_era','subsidy_sats','height','block_hash','txid','wtxid','coinbase','weight','stripped_size'].includes(key))item.append(make('small','Derived'));
           box.onchange=()=>{if(box.checked)hiddenFields.delete(id);else hiddenFields.add(id);applyFields()};
           section.append(item);
         }
@@ -131,13 +244,27 @@ window.GatewayTableFields=(()=>{
       const signal=registryRequest.signal;
       request('/api/v1/index/recipe-tracks',undefined,signal).then(({recipes})=>{
         if(signal.aborted)return;
+        let removed=false;
+        for(const [id,c] of selected){
+          if(!recipes?.some(d=>d.id===c.recipe&&d.revision===c.revision)){selected.delete(id);removed=true}
+        }
+        if(removed)applyFields();
         for(const d of recipes||[]){
           for(const child of window.GatewayCollections?.describe(d)||[]){
-            const name=d.title+' · '+child.label;
-            const item=button(name,()=>{close();focusCollection(d.id,child.id,child.label,undefined,d.title,undefined,child.opcode)});
-            item.append(make('small',child.level));item.dataset.choice=(name+' '+child.id+' '+child.level).toLowerCase();
-            item.setAttribute('aria-pressed',String(focused?.id===d.id&&focused?.key===child.id));
-            saved.append(item);
+            const column=descriptor(d,child),name=column.label;
+            const choice=make('div',undefined,'sheet-recipe-choice');
+            const levels=column.kinds.map(k=>titles[k]).join(' / ');
+            const open=button(levels?'Browse':name,()=>{close();column.open()});
+            open.setAttribute('aria-label','Browse '+name);
+            open.setAttribute('aria-pressed',String(focused?.id===d.id&&focused?.key===child.id));
+            if(levels){
+              const box=make('input');box.type='checkbox';box.checked=selected.get(column.id)?.revision===column.revision;
+              box.setAttribute('aria-label','Show '+name+' in '+levels);
+              box.onchange=()=>{if(box.checked)selected.set(column.id,column);else selected.delete(column.id);applyFields()};
+              const caption=label(name,box);caption.prepend(box);caption.append(make('small',levels));choice.append(caption);
+            }else open.append(make('small',child.level));
+            choice.dataset.choice=(name+' '+child.id+' '+child.level+' '+levels).toLowerCase();
+            choice.append(open);saved.append(choice);
           }
         }
         if(saved.querySelector('button'))loading.remove();else loading.textContent='No saved recipe fields.';
@@ -169,6 +296,7 @@ window.GatewayTableFields=(()=>{
     function refreshTable(){
       if(root.hidden)return;
       if(focused&&focusPanel.isConnected&&!doc.hidden&&!root.closest('[hidden]'))showCollection(focusHeight,focusOffset,true,true);
+      refreshRecipes();
       return sheet?.refresh();
     }
     const collectionPageSize=30;
@@ -295,7 +423,7 @@ window.GatewayTableFields=(()=>{
       session=new AbortController();
       listing.replaceChildren();
       sheet=window.GatewayBitcoinSheet.mount({
-        parent:listing,kind:'blocks',mode,hint,fieldsButton,hiddenFields,request,
+        parent:listing,kind:'blocks',mode,hint,fieldsButton,hiddenFields,recipeFields,request,
         onPage:rows=>{if(focused&&rows.length)showCollection(rows.some(r=>r.height===focusHeight)?focusHeight:rows[0].height)},signal:session.signal,initialHeight,
         describe:row=>'Block '+row.height,selectRow:(data,wait)=>selectRow(coordinates(data),wait),
         prepareBlock:row=>mountBlock(row,session.signal)
@@ -315,77 +443,9 @@ window.GatewayTableFields=(()=>{
       const life=new AbortController();
       const feedback=make('p','','index-browser-status');feedback.setAttribute('role','status');
       const tree=make('div',undefined,'table-source-tree');
-      const saved=make('section',undefined,'table-saved-block'),choices=new Map();
-      panel.append(feedback,tree,saved);
-      let controller=null,current=blockRow,savedRequest=0,loadingBlock=false;
-      function readSaved(h,expected,signal){
-        const ticket=++savedRequest;
-        saved.hidden=true;
-        saved.replaceChildren(make('h2','Saved fields at block '+h));
-        const state=make('p','','index-browser-status'),wrap=make('div',undefined,'index-browser-table-wrap');
-        state.setAttribute('role','status');
-        const table=make('table',undefined,'index-browser-table'),head=table.createTHead().insertRow(),body=table.createTBody();
-        table.setAttribute('aria-label','Fields from all saved recipes');
-        for(const title of ['Recipe','Position','Saved fields']){const th=make('th',title);th.scope='col';head.append(th);}
-        wrap.append(table);
-        const more=button('Show more saved rows',()=>load());
-        const reload=button('Reload saved fields',()=>readSaved(h,expected,signal));
-        more.hidden=reload.hidden=wrap.hidden=true;
-        saved.append(state,wrap,more,reload);
-        let offset=0,blockHash=expected,loading=false,revisionSet='';
-        async function load(){
-          if(loading)return;
-          more.hidden=reload.hidden=true;state.textContent='Reading saved fields…';loading=true;
-          try{
-            const params=new URLSearchParams({height:h,offset,limit:30});if(blockHash)params.set('block_hash',blockHash);
-            const data=await request('/api/v1/table/saved?'+params,undefined,signal);
-            if(ticket!==savedRequest||signal.aborted)return;
-            if(data.height!==h||!hash(data.block_hash)||(blockHash&&blockHash!==data.block_hash)||!Array.isArray(data.rows)||!Array.isArray(data.coverage)){
-              wrap.hidden=true;body.replaceChildren();
-              throw Error('Saved result identity changed. Reopen the block to refresh.');
-            }
-            blockHash=data.block_hash;
-            const stamp=JSON.stringify(data.coverage.map(c=>[c.index,c.revision,c.state,c.unit,c.row_count]));
-            if(offset&&stamp!==revisionSet){
-              wrap.hidden=true;body.replaceChildren();
-              throw Error('Saved results changed. Reload saved fields to see the current rows.');
-            }
-            revisionSet=stamp;
-            // A successful response may still contain unreadable saved recipes.
-            const unreadable=data.coverage.filter(c=>c.state==='corrupt').length;
-            if(offset===0)saved.hidden=!data.rows.length&&!unreadable;
-            for(const item of data.rows){
-              const line=body.insertRow();savedRow(line,{...item,height:h,block_hash:blockHash,transaction_count:current.transaction_count});line.insertCell().textContent=item.title||item.index;
-              const where=line.insertCell();
-              where.textContent=window.GatewayBitcoinSheet.blocator({...item,height:h});
-              if(count(item.item_index))where.append(' / witness '+item.item_index);
-              if(item.txid)where.append(make('code',item.txid));
-              const values=line.insertCell();
-              const fields=item.fields||{},nested=make('div');
-              const structured=typeof fields.bottle==='string'&&globalThis.GatewayBottleTable?.mount(nested,fields.value,fields.bottle);
-              for(const [k,v] of Object.entries(fields)){
-                if(structured&&k==='value')continue;
-                values.append(make('div',k+' = '+(typeof v==='string'?v:JSON.stringify(v))));
-              }
-              if(structured){
-                nested.dataset.savedBottle='';
-                values.append(nested);
-              }
-            }
-            wrap.hidden=body.rows.length===0;
-            const summary=body.rows.length?body.rows.length+' of '+data.total+' saved rows.':'';
-            const warning=unreadable?'Could not read saved fields for '+unreadable+(unreadable===1?' recipe.':' recipes.'):'';
-            state.textContent=[summary,warning].filter(Boolean).join(' ');
-            reload.hidden=!unreadable;
-            if(data.next_offset!==undefined){
-              if(!count(data.next_offset)||data.next_offset<=offset)throw Error('Saved-field page did not advance.');
-              offset=data.next_offset;more.hidden=false;
-            }
-          }catch(error){if(ticket===savedRequest&&!signal.aborted){saved.hidden=false;state.textContent=error.message;reload.hidden=false;}}
-          finally{loading=false;}
-        }
-        load();
-      }
+      const choices=new Map();
+      panel.append(feedback,tree);
+      let controller=null,current=blockRow,loadingBlock=false;
       function position(kind,row){
         if(kind==='blocks'||kind==='headers')return singular[kind]+' '+current.height;
         const label=singular[kind]+' '+row[ordinal[kind]];
@@ -472,7 +532,7 @@ window.GatewayTableFields=(()=>{
               draft.receipt=result;draft.status='Saved '+entry.title+' · checked block '+draft.height+'.';
             }
           }catch(error){if(!signal.aborted)draft.status=(registered&&publish?'Recipe saved. Fields could not be saved. ':'')+error.message;}
-          finally{draft.saving=false;if(!signal.aborted){draft.status+=placement;for(const tick of draft.ticks)tick.disabled=false;renderDraft(draft);if(registered){onSaved(draft.id,draft.height,false);readSaved(draft.height,draft.hash,signal);}}}
+          finally{draft.saving=false;if(!signal.aborted){draft.status+=placement;for(const tick of draft.ticks)tick.disabled=false;renderDraft(draft);if(registered){onSaved(draft.id,draft.height,false);refreshRecipes();}}}
         }
       }
       function checkbox(draft,name){
@@ -525,7 +585,7 @@ window.GatewayTableFields=(()=>{
         // Only selected rows need to outlive a page of the sheet.
         const pageDrafts=new WeakMap();
         window.GatewayBitcoinSheet.mount({
-          parent,kind,hiddenFields,coords:{height:current.height,block_hash:current.block_hash,...coords},request:nestedRequest,signal,
+          parent,kind,hiddenFields,recipeFields,parentTxid:tokens?base.row.txid:base.txid,coords:{height:current.height,block_hash:current.block_hash,...coords},request:nestedRequest,signal,
           selectRow:(data,wait)=>selectRow(coordinates({height:current.height,block_hash:current.block_hash,
             transaction_count:current.transaction_count,...(tokens?base.row:base),...data}),wait),
           describe:data=>tokens?'Token '+data.token_index:position(kind,rowFor(data)),
@@ -587,7 +647,6 @@ window.GatewayTableFields=(()=>{
         tree.replaceChildren();
         feedback.hidden=false;
         feedback.textContent='Loading transactions...';
-        readSaved(height,block_hash,signal);
         try{
           const url='/api/v1/table/block';
           const check=data=>{

@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 async function check({page,act,stage,review,click,open,code,collect}){
   await page.evaluate(()=>{
     window.vialFixtures=[{...window.saved,coverage:[{start_height:0,end_height:0},{start_height:2,end_height:2}]},
-      {id:'ledger',title:'Ledger',revision:'abcd',recipe:GatewayAlchemy.templates().find(t=>t.title==='BRC-20 index').recipe}];
+      {id:'ledger',title:'Messages',revision:'abcd',recipe:GatewayAlchemy.templates().find(t=>t.title==='BRC-20 messages').recipe}];
   });
   await page.locator('#al-from').fill('0');await page.locator('#al-to').fill('2');
   await page.locator('#al-from').fill('');
@@ -18,7 +18,7 @@ async function check({page,act,stage,review,click,open,code,collect}){
   const select=review.getByLabel('Indexed collection');
   await select.selectOption({label:'Split amounts · large by tx'});
   assert.match(await review.locator('.al-vial-status').innerText(),/missing block 1/);
-  assert.match(await select.innerText(),/brc20 balances · available/);
+  assert.match(await select.innerText(),/brc20 messages · amount/);
   await review.getByText('Use as input',{exact:true}).click();
   await review.getByText('Requirements',{exact:true}).waitFor();
   assert.match(await review.innerText(),/missing block 1/);
@@ -63,11 +63,11 @@ async function check({page,act,stage,review,click,open,code,collect}){
   await source.getByText('Split amounts · Records').waitFor();
   assert.equal(await source.evaluate(d=>d.scrollWidth<=d.clientWidth+1),true);
   await review.getByText('Change saved vial',{exact:true}).click();
-  await select.selectOption({label:'Ledger · brc20 balances · available'});
+  await select.selectOption({label:'Messages · brc20 messages · amount'});
   await review.getByRole('button',{name:'Use as input'}).click();
   await source.locator('summary').click();
-  await source.getByText('Field · available').waitFor();
-  await source.getByText('Collect brc20_balances').waitFor();
+  await source.getByText('Field · amount').waitFor();
+  await source.getByText('Collect brc20_messages').waitFor();
   console.log('PASS saved transaction total to new block sum, record columns, missing history, pinned recipe round trip');
 }
 withEditor(check).catch(e=>{console.error(e);process.exitCode=1});

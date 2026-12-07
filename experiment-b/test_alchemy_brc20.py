@@ -158,24 +158,8 @@ ingredient decoded_tx
 track brc20_balances
 field available
 collect amounts"""
-        steps, definition = alchemy.plan([l.split() for l in recipe.splitlines()])
-        self.assertTrue(definition["keyed"])
-        state = KeyedState()
-        budget = dict(work=500000, out=100000, bytes=32000000)
-        seed = block(1, ("fund", [], [(100,ALICE)]*3))
-        self.assertEqual(alchemy.run_block(steps,definition,b"",1,seed,{},budget,state), [])
-        b = block(2, ("cb", [], [(5000,BOB)]),
-                  ("a", [("fund",0)], [(90,BOB)]),
-                  ("b", [("fund",1)], [(90,ALICE)]),
-                  ("c", [("fund",2)], [(90,ALICE)]))
-        reveal(b, 1, "deploy", max="5")
-        reveal(b, 2, "mint", amt="5")
-        reveal(b, 3, "transfer", amt="1.5")
-        rows = alchemy.run_block(steps,definition,b"",2,b,{},budget,state)
-        self.assertEqual([json.loads(r["value"])["event"] for r in rows if r["bottle"] == "events"],
-                         ["deploy", "mint", "reserve"])
-        self.assertEqual([(r["tx_index"], r["value"]) for r in rows if r["bottle"] == "amounts"],
-                         [(2, "5"), (3, "3.5")])
+        with self.assertRaisesRegex(ValueError, "Retired Alchemy step 'track'"):
+            alchemy.plan([l.split() for l in recipe.splitlines()])
 
     def test_real_witness_candidates_without_balance_claims(self):
         from collections import defaultdict

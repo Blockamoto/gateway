@@ -6,7 +6,6 @@ never executable expressions. Structural matches do not verify prevouts.
 import base64
 from dataclasses import dataclass
 from itertools import groupby
-from hashlib import sha256
 import json
 import re
 
@@ -342,41 +341,3 @@ def read_rows(rows, reader, budget):
                 raise ValueError("Structure matches exceed the byte budget; choose fewer blocks")
             results.append(record)
     return results
-
-
-class Commitment:
-    kinds = {**dict.fromkeys(("outcome_hash", "chain_hash", "final_hash", "registry_hash", "block_hash"), "hash256"),
-             "winner_count": "uint", "start_height": "uint", "height": "uint"}
-
-
-def commit(rows, keyed, height, source, key, registry, step):
-    """Commit first occurrences, starting at the first zero key, including later empty blocks.
-
-    The registry is a literal input to the digest. It does not authenticate
-    the user's reader or prove any of its input records.
-    """
-    slot = f"commit/{step}"
-    keyed.load([slot])
-    last = keyed.values.get(slot)
-    if last is None:
-        if not any(r["_fields"].get(key) == 0 for r in rows):
-            return []
-        last = dict(start_height=height, height=height-1, final_hash="00"*32, chain_hash="00"*32)
-    if last["height"] + 1 != height:
-        raise ValueError("Commit requires consecutive block heights")
-    ids = []
-    for row in rows:
-        record = row["_fields"]
-        txid, index = record["txid"], record["match_index"]
-        if not re.fullmatch(r"[a-fA-F0-9]{64}", txid) or not 0 <= index < 2**32:
-            raise ValueError("Commit requires a transaction ID and a 32-bit match index")
-        ids.append(bytes.fromhex(txid) + index.to_bytes(4, "big"))
-    if len(set(ids)) != len(ids):
-        raise ValueError("Cannot commit a duplicate record identity")
-    outcome = sha256(b"".join(sorted(ids))).hexdigest()
-    chain = sha256(bytes.fromhex(last["chain_hash"] + outcome)).hexdigest()
-    final = sha256(bytes.fromhex(last["final_hash"] + source + registry + chain)).hexdigest()
-    result = dict(height=height, block_hash=source, start_height=last["start_height"], winner_count=len(ids),
-                  outcome_hash=outcome, chain_hash=chain, final_hash=final, registry_hash=registry)
-    keyed.put(slot, result)
-    return [dict(height=height, _fields=result, value=json.dumps(result, separators=(",", ":")))]

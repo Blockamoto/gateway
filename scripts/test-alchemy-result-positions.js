@@ -19,9 +19,13 @@ async function run({page,stage,open,act,code}){
   await page.addScriptTag({path:path.join(__dirname,'..','ui','shell','collections.js')});
   for(const [steps,level,label,key,levels] of recipes){
     const recipe='blocks\n'+steps+'\ncollect result';
-    await open(recipe);await stage(2);
     const saved=await page.evaluate(recipe=>GatewayCollections.describe({recipe})[0],recipe);
     assert.equal(saved.level,level,steps);assert.deepEqual(saved.tableLevels,levels,steps);
+    if(steps.startsWith('state from 0')){
+      await assert.rejects(page.evaluate(text=>GatewayAlchemy.parse(text),recipe),/retired/);
+      continue; // Table can still describe these historical rows.
+    }
+    await open(recipe);await stage(2);
     await page.locator('.al-vial-slot.is-kept .al-vial-open').click();
     const detail=page.locator('.al-position-keys');
     assert.equal(await detail.locator('strong').textContent(),'Position · '+label,steps);

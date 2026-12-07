@@ -7,8 +7,6 @@ import alchemy
 from engine import instructions
 from alchemy_ord import DEFAULT_RULES
 from alchemy_ledger import KeyedState
-from test_alchemy_ledger import block
-from test_alchemy_ord import TEXT, witness
 
 
 def step(**kwargs):
@@ -29,33 +27,8 @@ class PositionRecipes(unittest.TestCase):
                 (alt, "unseen by event", "check"),
                 (alt, "first by event", "filtered"),
                 (alt, "tally by event", "counts")])
-        plan, spec = alchemy.plan(instructions(recipe))
-        saved = {}
-        for h in range(1,4):
-            txs = [("cb"+str(h),[],[(5000000000,"51")])]
-            if h > 1:
-                txs.append(("spend"+str(h),[("cb"+str(h-1),0)],[(5000000000,"51")]))
-            b = block(h,*txs)
-            if h > 1:
-                witness(b,1,0,TEXT+TEXT)
-            state = KeyedState(lambda keys:{k:saved.get(k) for k in keys})
-            rows = alchemy.run_block(plan,spec,b"",h,b,{},dict(work=10000,out=1000,bytes=1000000),state)
-            saved.update(json.loads(json.dumps(state.changes)))
-            def results(key):
-                return [r["value"] for r in rows if r["bottle"] == key]
-            self.assertEqual(results("copy"),results("before"))
-            if h == 2:
-                self.assertEqual(results("before"),[0,-1])
-                self.assertEqual(results("other"),[0,1])
-                self.assertEqual(results("check"),[True,False])
-                self.assertEqual(len(results("filtered")),1)
-                self.assertEqual(results("counts"),[1,2])
-            if h == 3:
-                self.assertEqual(results("before"),[1,2])
-                self.assertEqual(results("other"),[2,3])
-                self.assertEqual(results("check"),[False,False])
-                self.assertEqual(results("filtered"),[])
-                self.assertEqual(results("counts"),[3,4])
+        with self.assertRaisesRegex(ValueError, "Retired Alchemy step 'number_positions'"):
+            alchemy.plan(instructions(recipe))
 
     def test_missing_and_invalid(self):
         rows = [dict(_fields=x) for x in [{},{"x":0},{"x":0},{"x":None}]]

@@ -14,18 +14,18 @@ func TestAlchemyMemoryCheckpoint(t *testing.T) {
 	installBlockOneHeader063(t, a)
 	const text = `blocks
 state from 0
-ingredient decoded_tx
-ledger outputs
-memory totals add vout value_sats
+ingredient value_sats
+allocate 5000000000 first first last
+memory totals add destination length
 field memory_after
 collect running
-ingredient decoded_tx
-ledger outputs
-memory totals lookup vout -
+ingredient value_sats
+allocate 5000000000 first first last
+memory totals lookup destination -
 field memory_after
 collect current`
 	e, err := a.saveBTrack(ctx, bTrackEntry{ID: "alchemy-memory", Title: "Running totals", Recipe: text}, "")
-	if err != nil || e.State == nil || !e.State.Keyed || !e.State.Ledger {
+	if err != nil || e.State == nil || !e.State.Keyed || e.State.Ledger {
 		t.Fatal(e, err)
 	}
 	a.indexRunSourceBlock = func(_ context.Context, t blockTarget, _ string) (blockView, error) { return blocks[t.Height], nil }

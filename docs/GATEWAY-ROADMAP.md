@@ -2,13 +2,23 @@
 
 ## Bitcoin explorer and recipe boundaries
 
-Keep block and transaction views, sat navigation and both position lookup directions available. Bitmap district and parcel names no longer open explorer resources in this preview. Their recipes remain in Alchemy and existing data stays intact. Custom resolution rules are deferred.
+Keep block and transaction views, sat navigation and both position lookup directions available. Bitmap district and parcel names no longer open explorer resources in this preview. The editable district and parcel candidate recipes remain. The district chain and verified parcel claims used retired steps. Existing data stays intact. Custom resolution rules are deferred.
 
 The [independent FIFO test](../experiment-b/test_alchemy_range_inputs.py) compares complete inputs and outputs with just the previous transaction ID, previous output number and output amount, joined by original coordinates. With the transaction's vector sizes and a known block 9 reward as starting state, both projections match the tracker on block 170, transaction 1. A separate case checks equal amounts, a split across inputs and a fee. The test client refuses incomplete references, amounts and missing prior ranges. This proves allocation for those examples, not a full replay or a field-only production recipe.
 
 The [Process inventory](ALCHEMY-PROCESS-INVENTORY.md) and [recipe parity review](ALCHEMY-RECIPE-PARITY.md) identify the first shared gap. Make those columns explicit recipe inputs. Keep script eligibility separate from allocation. Test each Process option from a blank bench, including any path through Collect and a subsequent recipe. Compare positions, values and retained columns and require precise errors for missing data.
 
 For numbering, compare an independent calculation from Bitcoin issuance, ordered input references and amounts against known examples, including splits, fees, historical replacements and unclaimed rewards. A call to an existing sat lookup or a pre-numbered range is insufficient evidence. The engine still supplies numbering internally. The current [audit](GATEWAY-GENERALISATION-AUDIT.md) records other rules that need the same test.
+
+## Active Alchemy boundary
+
+The [inventory of 46 earlier drafts](ALCHEMY-RECIPE-PARITY.md) is now a record of 22 active examples and 24 retired ones. Only reproducible recipes belong in the library. The planner rejects specialist operations, including hidden text paths. The previous ledgers are test references outside the shipped interpreter. Existing Table metadata stays readable. A saved result cannot be refreshed by a retired step.
+
+The [next design](ALCHEMY-FIELD-JOINS.md) addresses the main missing operation, combining selected fields and saved results by original identity. The offline range comparison checks that a missing final output cannot inflate fees. The shipped engine has no replacement sat tracker yet.
+
+## Earlier experiments and historical notes
+
+The following entries describe earlier builds. Some recipes and controls described below have been retired.
 
 ## Registration checks
 

@@ -113,8 +113,7 @@ collect btc""")
         for recipe in ("blocks\ningredient decoded_tx\ncollect txs",
                        "blocks\ningredient raw_block\ncollect raw",
                        "blocks\ningredient value_sats\ncollect amounts\ningredient nonce\ncollect nonce",
-                       "blocks\nstate from 0\ningredient value_sats\ncollect total running",
-                       "blocks\nstate from 0\ningredient decoded_tx\nledger utxo\ncollect utxo"):
+                       "blocks\nstate from 0\ningredient value_sats\ncollect total running"):
             with self.subTest(recipe=recipe):
                 self.assertNotIn("saved_ingredient",self.plan(recipe))
                 with self.assertRaises(ValueError):

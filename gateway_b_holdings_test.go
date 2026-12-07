@@ -24,7 +24,7 @@ func testBHoldingsPinAndCoverage(t *testing.T, path string) {
 	a, blocks := transactionRunFixture(t)
 	defer a.registerBRecipeRoutes(http.NewServeMux())()
 	raw, _ := installBlockOneHeader063(t, a)
-	e, err := a.saveBTrack(ctx, bTrackEntry{ID: "test-holdings", Title: "Holdings", Recipe: "blocks\nstate from 0\n" + path + "\ncollect owners\nfilter event eq create\ncollect filtered"}, "")
+	e, err := archivedEntry(t, a, bTrackEntry{ID: "test-holdings", Title: "Holdings", Recipe: "blocks\nstate from 0\n" + path + "\ncollect owners\nfilter event eq create\ncollect filtered"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func testBHoldingsPinAndCoverage(t *testing.T, path string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		payload, err := a.evaluateBTrackFrom(ctx, e, blocks[h], prior)
+		payload, err := archivedPayload(t, a, e, blocks[h], prior)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -164,7 +164,7 @@ func TestBHoldingsEarlierDamage(t *testing.T) {
 	installBlockOneHeader063(t, a)
 	tip := blockView{Height: 2}
 	installRunProtocolHeader(t, a, &tip)
-	e, err := a.saveBTrack(ctx, bTrackEntry{ID: "prefix-holdings", Title: "Prefix", Recipe: "blocks\nstate from 0\ningredient decoded_tx\nledger addresses\ncollect owners"}, "")
+	e, err := archivedEntry(t, a, bTrackEntry{ID: "prefix-holdings", Title: "Prefix", Recipe: "blocks\nstate from 0\ningredient decoded_tx\nledger addresses\ncollect owners"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import alchemy_colour as colour
 from alchemy_ledger import KeyedState, issuance
-from alchemy_operations import previous_amounts
+from legacy_reference.operations import previous_amounts
 from test_alchemy_ledger import block
 
 A, B, C, D, E, F = [f"{n:064x}" for n in range(1,7)]
@@ -67,10 +67,8 @@ branch moves
 field length
 collect length"""
         with tempfile.TemporaryDirectory() as tmp:
-            rows = Engine(tmp).run(recipe,dict(mode="range", start=0, end=1)).rows
-        self.assertEqual([r["bottle"] for r in rows],["seed","moves","length"])
-        self.assertEqual(rows[0]["value"],rows[1]["value"])
-        self.assertEqual(rows[2]["value"],4_999_999_999)
+            with self.assertRaisesRegex(ValueError, "Retired Alchemy step 'mark'"):
+                Engine(tmp).run(recipe,dict(mode="range", start=0, end=1))
 
     def test_policy_directions_fee_and_sparse_origins(self):
         from test_alchemy_allocation import POLICIES, reference

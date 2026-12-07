@@ -1,17 +1,17 @@
 'use strict';
-// Registration and proof of spend remain separate results in the editor.
+// Registration and lookup tested against an ordinary user-defined record.
 const assert=require('node:assert/strict');
 const {withEditor}=require('./test-alchemy-stages');
 async function check({page,stage,item,review,click,collect,open,code,act}){
   const input=name=>page.locator('#al-memory-'+name);
   const choose=(name,value)=>input(name).selectOption(value);
-  const source=await page.evaluate(()=>{
-    const rules=GatewayPositionRules;
-    const token=rules.encode({...rules.defaults(),marker:'6f7264',parent_tag:'03'});
-    return 'blocks\nstate from 0\ningredient decoded_tx\nnumber_positions '+token;
-  });
+  // A generic external record, with no built-in concept of provenance.
+  const config=Object.entries({position_id:'text',height:'uint',flagged:'bool',parent_id:'text',
+    claimed_parent_id:'text',parent_verified:'bool',location:'text',outpoint:'text',body:'hex',
+    number:'text'}).map(([name,type])=>({name,type,path:[name]}));
+  const source='blocks\nstate from 0\ningredient raw_block\nparse json '+Buffer.from(JSON.stringify(config)).toString('base64url');
   await open(source+'\ncollect positions');await stage(1);
-  await item('Number marked positions').click();await click('op:memory');
+  await review.locator('button.al-review-item').last().click();await click('op:memory');
   await input('store').fill('registry');await choose('action','first');
   await choose('key','position_id');await choose('value','height');
   await choose('if','flagged');await choose('literal','false');
@@ -49,7 +49,7 @@ async function check({page,stage,item,review,click,collect,open,code,act}){
       check('memory reg lookup claimed_parent_id -\nmemory reg first position_id height'),
       check('memory reg first position_id,outpoint height\nmemory reg lookup claimed_parent_id,location -'),
       check('memory reg first position_id,outpoint height\nmemory reg lookup outpoint,position_id -'),
-      check('memory reg first txid height\nmemory reg lookup body -'),
+      check('memory reg first position_id height\nmemory reg lookup body -'),
       check('memory reg first height height\nmemory reg lookup number -'),
       check('memory reg first position_id height\nfilter flagged eq false\nmemory reg lookup claimed_parent_id -'),
       check('memory reg first position_id height\nmemory reg add parent_id height'),
@@ -57,9 +57,9 @@ async function check({page,stage,item,review,click,collect,open,code,act}){
     ];
   },source);
   assert.deepEqual(diagnostics.slice(0,2),['OK','OK']);
-  for(const [i,pattern] of [/position/,/hash256/,/uint/,/same source/,/Writes/,/needs 1 key field/].entries())assert.match(diagnostics[i+2],pattern);
+  for(const [i,pattern] of [/position/,/text/,/uint/,/same source/,/Writes/,/needs 1 key field/].entries())assert.match(diagnostics[i+2],pattern);
 }
 (async()=>{
   for(const width of [1230,390])await withEditor(check,{width,height:850});
-  console.log('PASS registration aliases, independent lookup and spend fields, key type and order checks, desktop and narrow layouts');
+  console.log('PASS registration aliases, independent lookup and parsed fields, key type and order checks, desktop and narrow layouts');
 })().catch(e=>{console.error(e);process.exitCode=1});

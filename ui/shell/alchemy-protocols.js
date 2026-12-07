@@ -4,20 +4,17 @@
   const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
   const base={name:'Extract inscriptions',start:[{op:0},{op:99},{push:'6f7264'}],end:104,separator:'',
     fields:[{tag:'01',name:'content_type',type:'utf8'}]};
-  // Active single-slot registry from bitmapChainRegistryFor(bitmap-district-chain-dev-v1).
-  const registry='850b7e6b4fa103c3016caf284e3b8e76c5a6183e108fa887f42f30d6db301428';
   const rule={pattern:'{district}.bitmap',media:'text/plain',media_field:'content_type',max_height:'district',charset:'bytes'};
   const district={...base,name:'Read district claims',body_rule:rule};
-  const canonical={...district,name:'Read exact district bytes',body_rule:{...rule,charset:'bytes'}};
   const parcel={...base,name:'Read parcel candidates',fields:[...base.fields,{tag:'03',name:'parent',type:'ref'}],
     body_rule:{...rule,pattern:'{parcel}.{district}.bitmap',max_height:''}};
-  const linkConfig={registry_pattern:'{district}.bitmap',claim_pattern:'{parcel}.{district}.bitmap',
-    registry_key:'district',item_key:'parcel',media:'text/plain',start:792435};
+  // Only used to inspect earlier indexed results, never to create a recipe.
+  const linkKeys=['claim_pattern','item_key','media','registry_key','registry_pattern','start'];
   const linkOutputs={registered_id:'text',target_count:'uint',parent_matches:'bool',within_target:'bool',
     claim_status:'text',claim_valid:'bool',claim_winner_id:'text'};
   function validateLink(c){
     const key=k=>typeof k==='string'&&/^[a-z][a-z0-9_]{0,47}$/.test(k);
-    if(!c||Object.keys(c).sort().join()!==Object.keys(linkConfig).sort().join()||
+    if(!c||Object.keys(c).sort().join()!==linkKeys.join()||
         !Number.isSafeInteger(c.start)||c.start<0||c.start>2147483647)
       throw Error('Choose a starting height and the two claim patterns.');
     const keys=[c.registry_key,c.item_key];
@@ -39,21 +36,14 @@
     validateLink(c);
     return {...linkOutputs,[c.registry_key]:'uint',[c.item_key]:'uint'};
   }
-  function linkedPreset(){
-    const positions={...global.GatewayPositionRules.defaults(),marker:'6f7264',parent_tag:'03',start:792435};
-    return {title:'Bitmap parcel claims',group:'Inscriptions & Bitmap',
-      description:'From Genesis, check the first District registration, transaction bounds and the parent spend. Keep the decisions and first eligible Parcels. Experimental.',
-      recipe:['blocks','state from 0','ingredient decoded_tx','number_positions '+token(positions),
-        'link_claims '+token(linkConfig),'collect parcel_checks','filter claim_valid eq true','collect parcels'].join('\n')};
-  }
   function token(value){
     const bytes=new TextEncoder().encode(JSON.stringify(value));
     return btoa(Array.from(bytes,b=>String.fromCharCode(b)).join('')).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
   }
-  function example(s,label,title,bottle,description,first='',digest=''){
+  function example(s,label,title,bottle,description,first=''){
     const encoded=token(s);
     const recipe=['blocks',first&&'state from 792435','ingredient decoded_witness_script','structure '+encoded,
-      first&&'first by '+first,digest&&'commit by '+first+' '+digest,'collect '+bottle].filter(Boolean).join('\n');
+      first&&'first by '+first,'collect '+bottle].filter(Boolean).join('\n');
     return {s,label,title,recipe,description};
   }
   const presets=[
@@ -62,9 +52,7 @@
     example(district,'Bitmap districts','Bitmap districts','districts',
       'From block 792435, keep the first eligible claim per district. Match exact ASCII bytes in text/plain, ignore the charset and check the reveal height.','district'),
     example(parcel,'Bitmap parcel candidates','Bitmap parcel candidates','parcel_candidates',
-      'Match exact ASCII bytes and read the first declared parent. Use Bitmap parcel claims to check the winning district, parent spend and transaction count.'),
-    example(canonical,'Bitmap district chain','Bitmap district chain','district_chain',
-      'Commit exact-byte district matches from the first 0.bitmap, including empty blocks. Uses the legacy registry. This does not certify the input history.','district',registry)
+      'Match exact ASCII bytes and read the first declared parent. A match alone does not verify ownership.')
   ];
   // These are full recipes, not additional envelope readers. Every parsing
   // and filtering step can be edited independently of the inscription marker.
@@ -92,10 +80,6 @@
       {name:'first_value',path:['attributes',0,'value'],type:'text'}
     ];
     return [
-      ...(global.GatewayPositionRules?[linkedPreset()]:[]),
-      {title:'SRC-20 messages',group:'Protocols',description:'Read deploy, mint and transfer fields from Stamps. Message data only, without balance checks.',
-        recipe:['blocks','ingredient decoded_tx','resolve stamps','filter protocol eq SRC-20','field content',
-          'parse json '+token([...brc20,...['amt','max','lim','dec'].map(key=>({name:key+'_units',path:[key],type:'uint'}))]),'collect src20_messages'].join('\n')},
       message('BRC-420 deployments','Read proposed licenses and royalty prices. Confirm source ownership separately.',
         'brc-420',{source_id:'id',name:'name',maximum:'max',price:'price'},'brc420_deployments','filter operation eq deploy'),
       message('BRC 2.0 messages','Read programmable contract deployments, calls and signed transaction data without executing them.',
@@ -165,5 +149,5 @@
     if(charset==='declared'&&!media)throw Error('Set a media type to read the declared charset.');
     return {body_rule:{pattern,media,media_field,max_height,charset}};
   }
-  global.GatewayAlchemyProtocols={presets,editor,fields,read,registry,messages,referenceRecipe,linkConfig,linkKinds,validateLink};
+  global.GatewayAlchemyProtocols={presets,editor,fields,read,messages,referenceRecipe,linkKinds,validateLink};
 })(window);

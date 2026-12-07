@@ -160,7 +160,7 @@ func TestBTrackSnapshotPages(t *testing.T) {
 }
 
 func TestBTrackSnapshotSelectedCheckpoint(t *testing.T) {
-	ctx := context.Background()
+
 	a, blocks := transactionRunFixture(t)
 	stop := a.registerBRecipeRoutes(http.NewServeMux())
 	defer stop()
@@ -177,23 +177,11 @@ ingredient decoded_tx
 ledger addresses
 field address
 collect destinations`
-	e, err := a.saveBTrack(ctx, bTrackEntry{ID: "snapshots-test", Title: "Snapshots", Recipe: recipe}, "")
+	e, err := archivedEntry(t, a, bTrackEntry{ID: "snapshots-test", Title: "Snapshots", Recipe: recipe})
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.indexRunSourceBlock = func(_ context.Context, t blockTarget, _ string) (blockView, error) { return blocks[t.Height], nil }
-	z, one := int64(0), int64(1)
-	req := indexRunRequest{In: &z, Out: &one, Consumers: []indexRunSelection{{Index: e.ID, Recipe: true, Armed: true}}}
-	plan, err := a.planIndexRun(ctx, req)
-	if err != nil || !plan.Ready {
-		t.Fatal(plan, err)
-	}
-	if _, err = a.startIndexRun(ctx, req, plan.PlanID); err != nil {
-		t.Fatal(err)
-	}
-	if done := waitRun(t, a); done.Run.State != "complete" {
-		t.Fatal(done.Run)
-	}
+	publishArchived(t, a, e, blocks[0], blocks[1])
 	a.indexRunSourceBlock = nil
 	for _, name := range []string{"unspent", "ranges", "destinations", "unknown"} {
 		w := indexInterfaceCall(indexInterfaceHandler(a), "GET", "/api/v1/index/browser?height=1&index="+e.ID+"&revision="+e.Revision+"&snapshot="+name, "")

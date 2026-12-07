@@ -136,30 +136,16 @@ collect live`)
 }
 
 func testBTXIOUTXOProof(t *testing.T, recipe string) {
-	ctx := context.Background()
+
 	a, blocks := transactionRunFixture(t)
 	stop := a.registerBRecipeRoutes(http.NewServeMux())
 	defer stop()
 	installBlockOneHeader063(t, a)
-	e, err := a.saveBTrack(ctx, bTrackEntry{ID: "link-proof", Title: "Live proof", Recipe: recipe}, "")
+	e, err := archivedEntry(t, a, bTrackEntry{ID: "link-proof", Title: "Live proof", Recipe: recipe})
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.indexRunSourceBlock = func(_ context.Context, target blockTarget, _ string) (blockView, error) {
-		return blocks[target.Height], nil
-	}
-	start, end := int64(0), int64(1)
-	req := indexRunRequest{In: &start, Out: &end, Consumers: []indexRunSelection{{Index: e.ID, Recipe: true, Armed: true}}}
-	plan, err := a.planIndexRun(ctx, req)
-	if err != nil || !plan.Ready {
-		t.Fatal(plan, err)
-	}
-	if _, err = a.startIndexRun(ctx, req, plan.PlanID); err != nil {
-		t.Fatal(err)
-	}
-	if done := waitRun(t, a); done.Run.State != "complete" {
-		t.Fatal(done.Run)
-	}
+	publishArchived(t, a, e, blocks[0], blocks[1])
 	a.indexRunSourceBlock = nil
 	for h, want := range []string{"unspendable", "unspent"} {
 		got := txioTestQuery(t, a, e, "outpoint="+blocks[int64(h)].Transactions[0].TxID+":0", 200)

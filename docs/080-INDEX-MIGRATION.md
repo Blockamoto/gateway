@@ -4,6 +4,10 @@ Scope covers the [0.7.9 catalogue][catalog] at `60a085a` and the experimental Al
 
 The catalogue has **15 literal definitions, 9 fixed Bitmap profiles and 2 lookup-only definitions**, plus dynamic profile instances. The [release gates][gate] and [Bitmap capabilities][caps] override catalogue build flags. The [Timeline layout][layout] also exposes projections with different names. The rows below account for those distinctions.
 
+## Recipe retirement boundary
+
+The [active library](ALCHEMY-RECIPE-PARITY.md) no longer offers 24 specialised drafts. Existing data and old recipe descriptions remain on disk. Read-only access to earlier results does not qualify as a replacement for a legacy index. Keep migration blocked for each missing producer until the user can reproduce its behaviour using editable steps, including lookups, coverage, snapshots and recovery. Frozen two-block fixtures exercise the older readers independently of the active interpreter. No installed profile is converted by this change.
+
 ## Experimental follow-up
 
 The table below records the original audit. [Collections](ALCHEMY-COLLECTIONS.md) now has exact saved-value lookup, bidirectional spend navigation, historical holder balances and sat position queries. A separate [staging command](080-MIGRATION-CLI.md) inventories older data and verifies supported imports without switching profiles. The District and Parcel examples now use original bytes. The new linked-claim recipe checks the winning registration, parent spend, target transaction count and first eligible pair. Fixture results alone cannot establish full-chain parity.

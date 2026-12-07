@@ -1,14 +1,13 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"testing"
 )
 
 func TestAlchemyLedgerCheckpoint(t *testing.T) {
-	ctx := context.Background()
+
 	a, blocks := transactionRunFixture(t)
 	stop := a.registerBRecipeRoutes(http.NewServeMux())
 	defer stop()
@@ -26,24 +25,11 @@ collect first_coinbase
 ingredient decoded_tx
 ledger satline
 collect trace`
-	e, err := a.saveBTrack(ctx, bTrackEntry{ID: "alchemy-ledger", Title: "Live ledger", Recipe: text}, "")
+	e, err := archivedEntry(t, a, bTrackEntry{ID: "alchemy-ledger", Title: "Live ledger", Recipe: text})
 	if err != nil || e.State == nil || !e.State.Keyed || !e.State.Ledger {
 		t.Fatal(e, err)
 	}
-	a.indexRunSourceBlock = func(_ context.Context, t blockTarget, _ string) (blockView, error) { return blocks[t.Height], nil }
-	for _, h := range []int64{0, 1} {
-		req := indexRunRequest{In: &h, Out: &h, Consumers: []indexRunSelection{{Index: e.ID, Recipe: true, Armed: true}}}
-		plan, err := a.planIndexRun(ctx, req)
-		if err != nil || !plan.Ready {
-			t.Fatal(plan, err)
-		}
-		if _, err = a.startIndexRun(ctx, req, plan.PlanID); err != nil {
-			t.Fatal(err)
-		}
-		if done := waitRun(t, a); done.Run.State != "complete" {
-			t.Fatal(done.Run)
-		}
-	}
+	publishArchived(t, a, e, blocks[0], blocks[1])
 	store, err := openBTrackStore(a.dataDir, e.ID, e.Revision)
 	if err != nil {
 		t.Fatal(err)

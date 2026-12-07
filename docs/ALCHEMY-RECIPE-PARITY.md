@@ -1,6 +1,10 @@
 # Can the recipes be rebuilt from Bitcoin fields?
 
-Experimental branch, 7 December 2026. The unit of this audit is one editable draft, including individual BRC variants and their combined presets. A recipe opening in Alchemy only proves that the editor accepts it. The stronger question is which rules a user can change or recreate.
+**Current library** · 22 drafts remain. The 24 rows marked **Bundled** below are historical examples removed from the library and runtime. Existing results keep their original identities. The editor can describe the old records for Table, but cannot edit or run retired instructions. See the [field and vial design](ALCHEMY-FIELD-JOINS.md) for the acceptance criteria.
+
+The compiled preview ran all 22 active examples. Fourteen produced matching rows on blocks 0, 1 or 792435. The other eight returned no matches and still require positive fixtures. The browser saved all active drafts. All 24 retired texts and 12 older spellings failed the run check. The checks for historical snapshots use [frozen rows and key changes](../testdata/alchemy-retired.json) generated with the previous interpreter at `42d40ac` on blocks 0 and 1. The [test reader](../gateway_b_archive_test.go) reconstructs isolated store envelopes. These are tests of reading earlier results, not proof of a migration or a way to resume a retired calculation.
+
+**Pre-removal audit** · Experimental branch, 7 December 2026. The unit of this audit is one editable draft, including individual BRC variants and their combined presets. A recipe opening in Alchemy only proves that the editor accepts it. The stronger question is which rules a user can change or recreate.
 
 | Classification | Count | Meaning |
 | --- | ---: | --- |
@@ -73,7 +77,7 @@ A saved running total can also lose its original coverage when collected again. 
 
 ## Evidence and next experiment
 
-- The [compiled preview check](../scripts/test-alchemy-raw-presets.js) runs all drafts on local blocks 0 and 1 or their declared start, retrying empty stateless projections at 792435. Run `node scripts/test-alchemy-raw-presets.js http://127.0.0.1:PORT` with a disposable preview containing all three bodies. It confirmed 28 nonempty result counts using the complete run count, checked the district winner and compared all six selected field values and positions with whole records. The other 18 returned no rows. Add positive and invalid examples for these before claiming parity.
+- Before retirement, the [compiled preview check](../scripts/test-alchemy-raw-presets.js) runs all drafts on local blocks 0 and 1 or their declared start, retrying empty stateless projections at 792435. Run `node scripts/test-alchemy-raw-presets.js http://127.0.0.1:PORT` with a disposable preview containing all three bodies. It confirmed 28 nonempty result counts using the complete run count, checked the district winner and compared all six selected field values and positions with whole records. The other 18 returned no rows. Add positive and invalid examples for these before claiming parity.
 
 - Loaded all 46 texts via the editor registry, round-tripped them using [the protocol test](../scripts/test-alchemy-protocol-presets.js), decoded their reader configurations and passed them through [the planner and executor](../experiment-b/alchemy.py). Ran 44 on the local Genesis and block 1 fixtures with separate in-memory state per recipe. Zero matching rows on early blocks do not exercise later protocol decisions.
 - Ran the 13 witness-based drafts with no earlier state requirement on [archived block 792435](bitmap-evidence/source-manifest.json), including the remaining two presets whose state starts there. Saw 877 envelope matches, 877 reveal offsets, 394 BRC-20 messages, district zero and a commitment with one winner. These are fixture results, not a historical replay.

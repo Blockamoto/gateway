@@ -9,6 +9,7 @@ import tempfile
 from dataclasses import dataclass
 
 import alchemy
+from alchemy_state import KeyedState
 import bitcoin
 import sources
 from cbor_reader import CBORBudget, CBORDecodeError, decode_cbor
@@ -329,7 +330,7 @@ class Engine:
             if definition and definition.get("keyed") and keyed is None:
                 if prior_state is not None:
                     raise ValueError("A prior keyed checkpoint is required")
-                keyed = alchemy.alchemy_ledger.KeyedState()
+                keyed = KeyedState()
         else:
             definition = state_definition(lines)
         state = None

@@ -61,7 +61,7 @@ async function main(){
     await address.fill('alchemy.gateway');await address.press('Enter');
     await frame.locator('#workspace-alchemy-panel #al-title').waitFor();
     const names=await frame.locator('#workspace-alchemy-panel').evaluate(()=>GatewayAlchemy.templates().map(t=>t.title));
-    assert(names.includes('Bitmap districts')&&names.includes('Bitmap parcel claims'));
+    assert(names.includes('Bitmap districts')&&names.includes('Bitmap parcel candidates')&&!names.includes('Bitmap parcel claims')&&!names.includes('Bitmap district chain'));
     assert.deepEqual(bitmapRequests,[]);assert.deepEqual(errors,[]);
     console.log('PASS typed and direct Bitmap rejection, Bitcoin block and satpoint navigation, preserved sat route and Bitmap recipes');
   }finally{await browser.close()}

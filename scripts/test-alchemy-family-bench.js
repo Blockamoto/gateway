@@ -5,7 +5,6 @@ const assert=require('node:assert/strict');
 const {withEditor}=require('./test-alchemy-stages');
 
 const families={
-  'BRC-20 index':['BRC-20 messages','BRC-20 activity','BRC-20 balance changes'],
   'BRC-420 index':['BRC-420 deployments','BRC-420 mint candidates'],
   'BRC 2.0 index':['BRC 2.0 messages','BRC 2.0 withdrawals']
 };
@@ -85,39 +84,25 @@ async function verify({page,act,click,code,stage,review,item,collect}){
     await stage(1);await item('Header').click();await click('calculate');
     assert(await act('field:height').isVisible());
   }
-  await click('new');await stage(0);await click('browse:Transaction');await stage(1);
   const steps=review.locator('.al-library-steps');
-  await steps.locator('summary').click();
   const choice=steps.locator('select');
-  const option=choice.locator('option').filter({hasText:'BRC-20 activity'});
-  assert.equal(await option.count(),1);
-  await choice.selectOption({label:await option.textContent()});
-  await fits(review);
-  await steps.getByRole('button',{name:'Add branch'}).click();
-  assert(await item('BRC-20 activity').isVisible());
-  await stage(2);await item('BRC-20 activity').click();await collect('brc20_events');
-  assert.equal(await code(),recipe('BRC-20 activity'));
+  await click('new');await stage(0);
+  for(const g of ['Transaction','Input','Witness'])await click('browse:'+g,'browse:'+g);
+  await click('browse:Witness script candidate');
+  await stage(1);await steps.locator('summary').click();
+  assert.equal(await choice.locator('option').filter({hasText:'BRC-20 activity'}).count(),0);
+  const opt=choice.locator('option').filter({hasText:'BRC-20 messages'});
+  assert.equal(await opt.count(),1);
+  await choice.selectOption({label:await opt.textContent()});
+  await fits(review);await steps.getByRole('button').click();await stage(2);
+  await item('brc-20').click();await collect('brc20_messages');
+  assert.equal(await code(),recipe('BRC-20 messages'));
   await click('test');
   await page.waitForFunction(()=>calls.some(c=>c.kind==='test'));
   const run=await page.evaluate(()=>calls.findLast(c=>c.kind==='test'));
-  assert.equal(run.recipe,recipe('BRC-20 activity'));
-  assert.equal(run.from,0);
+  assert.equal(run.recipe,recipe('BRC-20 messages'));
   assert.equal(await page.evaluate(()=>calls.some(c=>c.kind==='save'||c.kind==='track')),false);
-  await click('collapse','new');await stage(0);
-  for(const g of ['Transaction','Input','Witness'])await click('browse:'+g,'browse:'+g);
-  await click('browse:Witness script candidate');
-  for(const title of families['BRC-20 index']){
-    await stage(1);await steps.locator('summary').click();
-    const opt=choice.locator('option').filter({hasText:title});
-    await choice.selectOption({label:await opt.textContent()});
-    if(title==='BRC-20 activity')assert.match(await steps.innerText(),/Add Transactions and branch/);
-    await steps.getByRole('button').click();await stage(2);
-    const name=recipe(title).split('collect ').at(-1);
-    const target=title==='BRC-20 messages'?item('brc-20'):item(title);
-    await target.click();await collect(name);
-  }
-  assert.equal(await code(),recipe('BRC-20 index'));
-  console.log('PASS',page.viewportSize().width,'px: grouped drafts, ordinary block fields and blank-bench BRC-20 activity');
+  console.log('PASS',page.viewportSize().width,'px grouped drafts, ordinary block fields and blank-bench BRC-20 messages');
 }
 (async()=>{
   for(const viewport of [{width:1280,height:840},{width:390,height:844}])await withEditor(verify,viewport);

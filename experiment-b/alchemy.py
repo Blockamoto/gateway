@@ -10,8 +10,6 @@ import json
 import alchemy_fields
 import alchemy_structure
 import alchemy_parse
-import alchemy_allocation
-import alchemy_ledger
 import alchemy_operations as operations
 import bitcoin
 
@@ -156,6 +154,15 @@ def source_contract(spec, producer, height=None):
     raise ValueError("The selected source vial does not exist at that revision")
 
 
+# Old recipes remain readable as saved data. Never translate a retired step
+# into a similar-looking projection that changes the records or checkpoint.
+RETIRED_STEPS = frozenset({
+    "inputs", "outputs", "creation_status", "derive_address", "assign_ranges",
+    "remove_spent", "movements", "ledger", "track", "resolve", "mark",
+    "propagate", "number_positions", "link_claims", "commit",
+})
+
+
 def plan(lines):
     spec = source_spec(lines)
     stream, origin, collected = None, None, False
@@ -165,13 +172,10 @@ def plan(lines):
     paths, saved_paths, programs, stores = {}, {}, {}, {}
     path, parent = None, None
     keyed = False
-    sat_policy = None
-    seed, saved_seeds, colours = None, {}, {}
-    output_steps = {"outputs", "inputs", "creation_status", "derive_address", "assign_ranges",
-                    "remove_spent", "movements"}
-    tracking, saved_tracking = None, {}
     for n, (op, *args) in enumerate(lines[1:], 2):
         try:
+            if op in RETIRED_STEPS:
+                raise ValueError(f"Retired Alchemy step '{op}'. Rebuild this recipe with supported steps before running it.")
             if op == "source":
                 continue
             if op == "state":
@@ -183,10 +187,6 @@ def plan(lines):
             if op not in ("branch", "collect", "memory"):
                 edge = (None if op == "ingredient" else (path, parent), tuple(lines[n-1]))
                 path, parent = paths.setdefault(edge, len(paths)), None
-            if op not in ("mark", "propagate", "collect", "branch"):
-                seed = None
-            if op not in output_steps and op not in ("branch", "collect"):
-                tracking = None
             if op in ("ingredient", "branch"):
                 if stream and not collected:
                     raise ValueError("Collect this stream before starting another")
@@ -199,14 +199,8 @@ def plan(lines):
                         level, kind = spec["level"], SAVED_TYPES[spec["kind"]]
                     else:
                         level, kind = alchemy_fields.field_info(args[0])
-                        # Preserve an untouched source through collect/branch. No
-                        # ledger runs until a tracking operation actually uses it.
-                        if args[0] in ("decoded_input", "decoded_output"):
-                            tracking = args[0]
                     stream = Stream(level, kind, args[0])
                 else:
-                    seed = saved_seeds.get(args[0])
-                    tracking = saved_tracking.get(args[0])
                     stream = saved.get(args[0])
                     if not stream:
                         raise ValueError("Branch from an earlier per-block bottle")
@@ -221,10 +215,6 @@ def plan(lines):
                 if not mode:
                     saved[name] = stream
                     saved_paths[name] = (path, parent)
-                    if tracking is not None:
-                        saved_tracking[name] = tracking
-                    if seed is not None:
-                        saved_seeds[name] = seed
                 else:
                     if stream.kind not in NUMERIC or origin is None:
                         raise ValueError("Running bottles require state from <height> and numeric values")
@@ -240,97 +230,11 @@ def plan(lines):
                 collected = True
             else:
                 collected = False
-                if op == "mark":
-                    import alchemy_colour
-                    if lines[n-2] != ["ingredient", "decoded_tx"]:
-                        raise ValueError("Mark an output on complete transactions")
-                    seed = operations.mark_config(args)
-                    args = seed
-                    stream = Stream("tx", "record", stream.field, structure=operations.Record(alchemy_colour.KINDS))
-                elif op == "propagate":
-                    if len(args) not in (0, 3) or seed is None or origin != 0:
-                        raise ValueError("Propagate needs an unfiltered mark and state from 0")
-                    policy = alchemy_allocation.validate(args or alchemy_allocation.DEFAULT)
-                    args = dict(label=seed["label"], seed=seed, policy=policy)
-                    if colours.setdefault(seed["label"], args) != args:
-                        raise ValueError("Use different colour labels for different ranges or allocation rules")
-                    if policy != alchemy_allocation.DEFAULT:
-                        import alchemy_colour
-                        stream = Stream("tx", "record", stream.field, structure=operations.Record(alchemy_colour.ORDERED_KINDS))
-                    seed, keyed = None, True
-                elif op == "allocate":
+                if op == "allocate":
                     if stream.kind != "uint":
                         raise ValueError("Distribute requires a non-negative count")
                     args = operations.allocation_config(args)
                     stream = Stream(stream.level, "record", stream.field, structure=operations.Record(operations.ALLOCATION_KINDS))
-                elif op in output_steps:
-                    if op != "assign_ranges" and args:
-                        raise ValueError(f"{op} takes no arguments")
-                    if origin != 0:
-                        raise ValueError("Tracking requires state from 0")
-                    if op in ("outputs", "inputs", "creation_status"):
-                        legacy = op != "creation_status" and lines[n-2] == ["ingredient", "decoded_tx"]
-                        if not (legacy or (op == "inputs" and tracking == "decoded_input") or
-                                (op == "creation_status" and tracking == "decoded_output")):
-                            raise ValueError("Choose complete inputs for spend resolution or outputs for creation status")
-                        request = alchemy_ledger.OutputPlan(inputs=op == "inputs")
-                        policy = None
-                    else:
-                        if tracking == "decoded_output":
-                            request, policy = alchemy_ledger.OutputPlan(), None
-                        elif isinstance(tracking, tuple):
-                            request, policy = tracking
-                        else:
-                            raise ValueError("This step needs an unfiltered output stream")
-                        request = request.extend(op)
-                        if op == "assign_ranges":
-                            policy = alchemy_allocation.validate(args)
-                            if sat_policy is not None and policy != sat_policy:
-                                raise ValueError("Use one sat allocation rule per recipe. Compare different rules in separate recipes")
-                            sat_policy = policy
-                        # Fuse consecutive steps into one subscription. Preserve
-                        # an intermediate result if the recipe collected it.
-                        if steps[-1][0] == "ledger":
-                            steps.pop()
-                    tracking = None if op == "creation_status" else (request, policy)
-                    keyed = True
-                    op, args = "ledger", [request, *(policy or ())]
-                    stream = Stream("tx", "record", stream.field, structure=operations.Record(request.kinds(policy)))
-                elif op == "ledger":
-                    if (origin != 0 or len(args) not in (1, 4) or args[0] not in alchemy_ledger.MODES or
-                            lines[n-2] != ["ingredient", "decoded_tx"]):
-                        raise ValueError("Ledger requires state from 0 and unfiltered decoded transactions")
-                    if args[0] in alchemy_ledger.SAT_MODES:
-                        policy = alchemy_allocation.validate(args[1:] or alchemy_allocation.DEFAULT)
-                        if sat_policy is not None and policy != sat_policy:
-                            raise ValueError("Use one sat allocation rule per recipe. Compare different rules in separate recipes")
-                        sat_policy = policy
-                    elif len(args) != 1:
-                        raise ValueError("Only sat ledgers take allocation rules")
-                    keyed = True
-                    stream = Stream("tx", "record", stream.field, structure=alchemy_ledger.Projection)
-                elif op == "number_positions":
-                    if origin != 0 or len(args) != 1 or lines[n-2] != ["ingredient", "decoded_tx"]:
-                        raise ValueError("Number marked positions requires complete transactions and state from 0")
-                    args, kinds = operations.position_config(args[0])
-                    keyed = True
-                    stream = Stream("tx", "record", stream.field, structure=operations.Record(kinds))
-                elif op == "link_claims":
-                    if len(args) != 1 or steps[-1][0] != "number_positions":
-                        raise ValueError("Link claims directly after Number marked positions")
-                    args, kinds = operations.claim_config(args[0], steps[-1][1], stream.structure.kinds)
-                    stream = Stream("tx", "record", stream.field, structure=operations.Record(kinds))
-                elif op in ("track", "resolve"):
-                    if len(args) != 1 or lines[n-2] != ["ingredient", "decoded_tx"]:
-                        raise ValueError("Choose complete transactions for this reader")
-                    kinds = operations.schema(op, args[0])
-                    if not kinds:
-                        raise ValueError("Unknown transaction reader")
-                    if op == "track":
-                        if origin != 0:
-                            raise ValueError("Tracking spends requires state from 0")
-                        keyed = True
-                    stream = Stream("tx", "record", stream.field, structure=operations.Record(kinds))
                 elif op == "memory":
                     if origin is None or stream.kind != "record":
                         raise ValueError("Memory requires a record and state from <height>")
@@ -362,17 +266,6 @@ def plan(lines):
                     if not codec or (codec[0] != stream.kind and not (codec[0] == "bytes" and stream.kind == "hash256")):
                         raise ValueError("Choose a compatible encoding and source type")
                     stream = Stream(stream.level, codec[1], stream.field)
-                elif op == "commit":
-                    if (origin is None or len(args) != 3 or args[0] != "by" or
-                            stream.kind != "record" or stream.level != "token" or
-                            not isinstance(stream.structure, alchemy_structure.Reader) or
-                            stream.structure.kinds.get(args[1]) != "uint" or
-                            not re.fullmatch(r"[0-9a-fA-F]{64}", args[2]) or
-                            lines[n-2] != ["first", "by", args[1]]):
-                        raise ValueError("Commit by requires the previous first-by numeric key and a 32-byte registry hash")
-                    keyed = True
-                    args = [args[1], args[2].lower(), n]
-                    stream = Stream("block", "record", stream.field, structure=alchemy_structure.Commitment)
                 elif op in ("first", "unseen"):
                     if (origin is None or len(args) != 2 or args[0] != "by" or stream.kind != "record"
                             or args[1] not in stream.structure.kinds):
@@ -484,7 +377,7 @@ def plan(lines):
         raise ValueError("End each branch with collect <name>")
     if keyed:
         return steps, {"origin":origin, "slots":slots, "keyed":True,
-                       "ledger":any(op == "ledger" for op, _, _ in steps)}
+                       "ledger":False}
     if origin is not None and not slots:
         raise ValueError("Only running or recurring bottles need a state declaration")
     return steps, {"origin": origin, "slots": slots} if slots else None
@@ -655,28 +548,12 @@ def run_saved(steps, definition, field, height, block_hash, selected, budget):
 def run_block(steps, definition, raw, height, block, state, budget, keyed=None):
     if steps and steps[0][2].field.startswith("saved_"):
         raise ValueError("This recipe requires a verified collection input, never a raw block")
-    modes = {args[0] for op,args,_ in steps if op == "ledger"}
-    tracks = {args[0] for op,args,_ in steps if op == "track"}
-    if any(op == "number_positions" for op,_,_ in steps):
-        tracks.add("inscriptions")
-    if any(op == "propagate" for op,_,_ in steps):
-        tracks.add("colour")
-    # A combined recipe uses the shared spend ledger once. A position-only
-    # scan can use the much smaller previous-amount projection instead.
-    positions = tracks.intersection(("inscriptions", "colour"))
-    brc20 = tracks.intersection(("brc20_events", "brc20_balances"))
-    if tracks and (modes or "prevouts" in tracks or (positions and brc20)):
-        modes.add("spends")
-    policy = next((tuple(args[1:]) for op,args,_ in steps if op == "ledger" and len(args) == 4),
-                  alchemy_allocation.DEFAULT)
-    ledger = alchemy_ledger.transition(block, height, keyed, modes, budget, policy=policy) if modes else {}
-    projections = operations.project(steps, raw, block, height, keyed, budget, ledger)
     return _run_steps(steps, height, block.header["block_hash"], budget, definition=definition,
-                      raw=raw, block=block, state=state, keyed=keyed, ledger=ledger, projections=projections)
+                      raw=raw, block=block, state=state, keyed=keyed)
 
 
 def _run_steps(steps, height, block_hash, budget, *, selected=None, definition=None,
-               raw=None, block=None, state=None, keyed=None, ledger=None, projections=None):
+               raw=None, block=None, state=None, keyed=None):
     saved, rows, output = {}, [], []
     memory = {}
     reused = {args[0] for op, args, _ in steps if op == "branch"}
@@ -694,8 +571,6 @@ def _run_steps(steps, height, block_hash, budget, *, selected=None, definition=N
             active, lower = True, 0
             if selected is not None:
                 rows = selected
-            elif index+1 < len(steps) and steps[index+1][0] in ("ledger", "track", "resolve", "mark", "number_positions"):
-                rows = []  # Ledger reads the verified transaction vectors directly.
             elif args[0] == script_field:
                 rows = instructions
             else:
@@ -717,21 +592,8 @@ def _run_steps(steps, height, block_hash, budget, *, selected=None, definition=N
             if op == "collect" and args[0] in reused:
                 saved[args[0]] = ([], False, lower)
             continue
-        elif op == "number_positions":
-            rows = projections[("positions", args["id"])]
-        elif op == "link_claims":
-            rows = projections[("claims", args["id"])]
         elif op == "allocate":
             rows = operations.distribute(rows, budget, *args)
-        elif op == "ledger":
-            rows = ledger[args[0]]
-        elif op == "mark":
-            import alchemy_colour
-            rows = operations.records("colour", alchemy_colour.seeds(block, height, args), block, height, budget)
-        elif op == "propagate":
-            rows = projections[("colour", args["label"])]
-        elif op in ("track", "resolve"):
-            rows = projections[args[0]]
         elif op == "memory":
             path, program, position, reader_format = args
             if path not in memory:
@@ -741,8 +603,6 @@ def _run_steps(steps, height, block_hash, budget, *, selected=None, definition=N
             rows = operations.tally(rows, keyed, *args)
         elif op in ("encode", "decode"):
             rows = operations.converted(rows, op, args[0], budget)
-        elif op == "commit":
-            rows = alchemy_structure.commit(rows, keyed, height, block.header["block_hash"], *args)
         elif op in ("first", "unseen"):
             rows = keyed.first(rows, *args, check=op == "unseen")
         elif op == "sequence":
@@ -825,8 +685,9 @@ def _run_steps(steps, height, block_hash, budget, *, selected=None, definition=N
                 fields.update(bottle=name, value=value, group=level, height=height,
                               block_hash=block_hash, from_height=start)
                 output.append(fields)
+        elif op != "btc":  # BTC formatting is applied only when collecting.
+            raise ValueError(f"Unsupported Alchemy step '{op}'")
         budget["work"] -= len(rows)
         if budget["work"] < 0:
             raise ValueError("Alchemy exceeds the intermediate row budget; select fewer blocks")
     return output
-

@@ -1,44 +1,41 @@
 import json
-import tempfile
 import unittest
 
 from alchemy_ledger import KeyedState, MODES, transition, issuance, BIP30
 from bitcoin import ParsedBlock
-from engine import Engine
 
 
 def block(n, *txs, hash_=None):
     b = ParsedBlock({"block_hash":hash_ or f"{n:064x}"})
     for i, (txid, inputs, outputs) in enumerate(txs):
-        b.transactions.append(dict(tx_index=i, txid=txid, coinbase=i == 0))
+        identity = dict(tx_index=i, txid=txid, block_hash=b.header["block_hash"])
+        b.transactions.append(dict(**identity, coinbase=i == 0, input_count=len(inputs), output_count=len(outputs)))
         for j, (prev_txid, prev_vout) in enumerate(inputs):
-            b.inputs.append(dict(tx_index=i, input_index=j, prev_txid=prev_txid, prev_vout=prev_vout))
+            b.inputs.append(dict(**identity, input_index=j, prev_txid=prev_txid, prev_vout=prev_vout))
         for j, (value, script) in enumerate(outputs):
-            b.outputs.append(dict(tx_index=i, txid=txid, output_index=j, value_sats=value, script_pubkey=script))
+            b.outputs.append(dict(**identity, output_index=j, value_sats=value, script_pubkey=script))
     return b
 
 
 class LedgerTests(unittest.TestCase):
     def test_real_early_chain(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            e = Engine(tmp)
-            recipe = "blocks\nstate from 0\n" + "\n".join(
-                f"ingredient decoded_tx\nledger {m}\ncollect {m}" for m in sorted(MODES))
-            result = e.run(recipe, {"mode":"range","start":0,"end":1})
-            values = {(r["bottle"], r["height"]):json.loads(r["value"]) for r in result.rows}
-            self.assertNotIn(("utxo", 0), values)
-            self.assertEqual(values["outputs", 0]["state"], "genesis_unspendable")
-            self.assertEqual(values["historical_sat_ranges", 0]["ranges"], [[0,5000000000]])
-            self.assertEqual(values["sat_ranges", 1]["ranges"], [[5000000000,10000000000]])
-            self.assertEqual(values["utxo", 1]["value_sats"], 5000000000)
-            self.assertEqual(values["addresses", 1]["address"], values["address_history", 1]["address"])
-            self.assertTrue(values["addresses", 1]["address"])
-            filtered = "blocks\nstate from 0\ningredient decoded_tx\nledger outputs\nfield value_sats\nfilter ge 1\ncollect value"
-            self.assertEqual(e.run(filtered, {"mode":"single","height":0}).rows[0]["value"],5000000000)
-            for invalid in (recipe.replace("from 0", "from 1"), recipe.replace("decoded_tx", "value_sats"),
-                            recipe.replace("state from 0\n", ""), recipe.replace("ledger", "filter origin normal\nledger")):
-                with self.assertRaises(ValueError):
-                    e.plan(invalid, {"mode":"single","height":0})
+        import bitcoin
+        import sources
+        state = KeyedState()
+        values = {}
+        for height in (0, 1):
+            parsed = bitcoin.parse_block(sources.load_height(height)[0], selected_mainnet_height=height)
+            results = transition(parsed, height, state, MODES, {})
+            for name, rows in results.items():
+                for row in rows:
+                    values[name, height] = json.loads(row["value"])
+        self.assertNotIn(("utxo", 0), values)
+        self.assertEqual(values["outputs", 0]["state"], "genesis_unspendable")
+        self.assertEqual(values["historical_sat_ranges", 0]["ranges"], [[0,5000000000]])
+        self.assertEqual(values["sat_ranges", 1]["ranges"], [[5000000000,10000000000]])
+        self.assertEqual(values["utxo", 1]["value_sats"], 5000000000)
+        self.assertEqual(values["addresses", 1]["address"], values["address_history", 1]["address"])
+        self.assertTrue(values["addresses", 1]["address"])
 
     def test_same_block_and_fee_order(self):
         state = KeyedState()

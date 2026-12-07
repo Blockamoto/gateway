@@ -8,7 +8,6 @@ import (
 	"os"
 	"sort"
 	"testing"
-	"time"
 )
 
 func TestBSatRangePositions(t *testing.T) {
@@ -93,13 +92,13 @@ func TestBSatRangePageResume(t *testing.T) {
 	}
 }
 
-func TestBSatLivePauseRestartFork(t *testing.T) {
-	t.Run("legacy", func(t *testing.T) { testBSatLivePauseRestartFork(t, "legacy") })
-	t.Run("explicit", func(t *testing.T) { testBSatLivePauseRestartFork(t, "explicit") })
-	t.Run("direct", func(t *testing.T) { testBSatLivePauseRestartFork(t, "direct") })
+func TestBSatArchivedRestartFork(t *testing.T) {
+	t.Run("legacy", func(t *testing.T) { testBSatArchivedRestartFork(t, "legacy") })
+	t.Run("explicit", func(t *testing.T) { testBSatArchivedRestartFork(t, "explicit") })
+	t.Run("direct", func(t *testing.T) { testBSatArchivedRestartFork(t, "direct") })
 }
 
-func testBSatLivePauseRestartFork(t *testing.T, source string) {
+func testBSatArchivedRestartFork(t *testing.T, source string) {
 	ctx := context.Background()
 	a, blocks := transactionRunFixture(t)
 	closeWorker := a.registerBRecipeRoutes(http.NewServeMux())
@@ -135,7 +134,7 @@ branch history
 movements
 collect hops`
 	}
-	e, err := a.saveBTrack(ctx, bTrackEntry{ID: "sat-recovery", Title: "Sat recovery", Recipe: recipe}, "")
+	e, err := archivedEntry(t, a, bTrackEntry{ID: "sat-recovery", Title: "Sat recovery", Recipe: recipe})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,35 +156,7 @@ collect hops`
 		}
 		return result
 	}
-	a.indexRunSourceBlock = func(_ context.Context, target blockTarget, _ string) (blockView, error) {
-		return blocks[target.Height], nil
-	}
-	req := indexRunRequest{Consumers: []indexRunSelection{{Index: e.ID, Recipe: true, Armed: true, Live: true}}}
-	plan, err := a.planIndexRun(ctx, req)
-	if err != nil || !plan.Ready {
-		t.Fatal(plan, err)
-	}
-	run, err := a.startIndexRun(ctx, req, plan.PlanID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wait := func(owner *app, h int64) {
-		t.Helper()
-		waitRunCondition(t, owner, func(doc indexRunDocument) bool {
-			return doc.Run != nil && doc.Run.State == "waiting" && len(doc.Run.Consumers) == 1 && doc.Run.Consumers[0].Height == h && doc.Run.Consumers[0].BlockHash == blocks[h].Hash
-		})
-	}
-	pause := func(owner *app) {
-		t.Helper()
-		if _, err := owner.controlIndexRun(ctx, run.Run.ID, "pause"); err != nil {
-			t.Fatal(err)
-		}
-		if done := waitRun(t, owner); done.Run.State != "paused" {
-			t.Fatal(done.Run)
-		}
-	}
-	wait(a, 0)
-	pause(a)
+	publishArchived(t, a, e, blocks[0])
 	genesis, unit := bStateTestRead(t, open(), blocks[0])
 	if genesis.Checkpoint.Root != bEmptyTree || len(genesis.Rows) != 2 {
 		t.Fatal("Genesis must be historical only", genesis)
@@ -195,33 +166,14 @@ collect hops`
 	}
 	closeWorker()
 	closeWorker = nil
-	raw, hash := installBlockOneHeader063(t, a)
+	raw, _ := installBlockOneHeader063(t, a)
 	reopened := &app{dataDir: a.dataDir, headersPath: a.headersPath, settings: a.settings, status: a.getStatus(), cacheIndex: newCacheIndex(), coverage: newCoverageState()}
 	stop := reopened.registerBRecipeRoutes(http.NewServeMux())
 	defer stop()
 	if got := lookup(reopened, "height=1&sat=5000000000", 200); got.State != "not_run" {
 		t.Fatal(got)
 	}
-	requested := make(chan string, 8)
-	reopened.indexRunSourceBlock = func(ctx context.Context, target blockTarget, _ string) (blockView, error) {
-		select {
-		case requested <- target.HashDisplay:
-		case <-ctx.Done():
-			return blockView{}, ctx.Err()
-		}
-		if target.Height == 1 && target.HashDisplay == hash {
-			return blocks[1], nil
-		}
-		<-ctx.Done()
-		return blockView{}, ctx.Err()
-	}
-	if _, err := reopened.controlIndexRun(ctx, run.Run.ID, "resume"); err != nil {
-		t.Fatal(err)
-	}
-	wait(reopened, 1)
-	if got := <-requested; got != hash {
-		t.Fatal("restarted from wrong height", got)
-	}
+	publishArchived(t, reopened, e, blocks[1])
 	result, childUnit := bStateTestRead(t, open(), blocks[1])
 	if result.Checkpoint.ParentUnit != unit || result.Checkpoint.ParentHash != blocks[0].Hash || result.Checkpoint.Root == genesis.Checkpoint.Root || len(result.Rows) != 3 {
 		t.Fatal("disconnected range state", result)
@@ -262,14 +214,6 @@ collect hops`
 	fork := append([]byte(nil), raw[:80]...)
 	fork[79] ^= 1
 	other := replace(fork)
-	select {
-	case got := <-requested:
-		if got != other {
-			t.Fatal("live resume requested wrong fork", got)
-		}
-	case <-time.After(15 * time.Second):
-		t.Fatal("replacement was not requested")
-	}
 	if got := lookup(reopened, "height=1&sat=5000000000", 200); got.State != "not_run" || got.Hash != other || got.Unit != "" {
 		t.Fatal("orphaned proof exposed", got)
 	}
@@ -278,7 +222,7 @@ collect hops`
 	if browse.Code != 200 || json.Unmarshal(browse.Body.Bytes(), &reply) != nil || reply.State != "not_run" {
 		t.Fatal(browse.Body.String())
 	}
-	pause(reopened)
+
 	if _, _, ok, err := open().Read(ctx, 1, other); err != nil || ok {
 		t.Fatal("published missing fork body", err)
 	}

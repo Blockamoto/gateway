@@ -2,6 +2,7 @@
 // Run against a disposable compiled preview with local blocks 0, 1 and 792435.
 // This uses Run Test only. No recipes are registered or indexed.
 const assert = require('node:assert/strict');
+const {active, retired, legacy} = require('./test-alchemy-catalogue');
 const path = require('node:path');
 const os = require('node:os');
 const { chromium } = (() => {
@@ -25,7 +26,7 @@ async function main() {
     await page.goto(base.origin + '/indexes?embedded=1&focus=alchemy.gateway', {waitUntil:'domcontentloaded'});
     await page.waitForFunction(() => window.GatewayAlchemy?.templates);
     const drafts = await page.evaluate(() => GatewayAlchemy.templates());
-    assert.equal(drafts.length, 46, 'Update the audit when the library changes');
+    assert.deepEqual(drafts.map(d=>d.title).sort(), [...active].sort());
     const run = (recipe, height) => page.evaluate(async ({recipe, height}) => {
       const start = height ?? Number(recipe.match(/^state from (\d+)$/m)?.[1] || 0);
       const res = await fetch('/api/run', {
@@ -41,13 +42,9 @@ async function main() {
     const expectedCounts = new Map([
       ['Block headers',2], ['Raw blocks',2], ['Fields',6], ['Transaction locator',2],
       ['Block height and hash',4], ['Output spender links',4], ['Output values',2],
-      ['Output scripts',2], ['UTXO set',1], ['Historical outputs',2], ['Address UTXOs',1],
-      ['Address history',2], ['Sat ranges',1], ['Historical sat ranges',2], ['Satline',2],
-      ['Inscriptions',877], ['Bitmap districts',1], ['Bitmap district chain',1],
-      ['Inscription positions',877], ['SRC-20 messages',3], ['BRC-20 messages',394],
-      ['Counterparty',15], ['Bitcoin Stamps',3], ['Counter ranges',2],
-      ['Mark an output',1], ['Coloured coins',1], ['Distribute a count',1],
-      ['Custom coloured coins',1]
+      ['Output scripts',2], ['Inscriptions',877], ['Bitmap districts',1],
+      ['Inscription positions',877], ['BRC-20 messages',394],
+      ['Counter ranges',2], ['Distribute a count',1]
     ]);
     let populated = 0;
     const failures = [];
@@ -64,13 +61,9 @@ async function main() {
           assert.equal(rows.length, 1);
           assert.equal(rows[0].height, 792435);
           const record = JSON.parse(rows[0].value);
-          if (title === 'Bitmap districts') {
-            assert.equal(record.district, 0);
-            assert.equal(record.tx_index, 953);
-          } else {
-            assert.equal(title, 'Bitmap district chain');
-            assert.equal(record.winner_count, 1);
-          }
+          assert.equal(title, 'Bitmap districts');
+          assert.equal(record.district, 0);
+          assert.equal(record.tx_index, 953);
         }
         console.log(title, count, rows[0]?.height ?? '-');
       } catch (error) { failures.push([title, error.message]); }
@@ -90,6 +83,9 @@ async function main() {
     assert.equal(expected.length, 6);
     const byField = (a,b) => a.height - b.height || a.bottle.localeCompare(b.bottle);
     assert.deepEqual(fields.sort(byField), expected.sort(byField));
+    for (const [title, recipe] of Object.entries({...retired,...legacy})) {
+      await assert.rejects(run(recipe), /retired|unavailable|unsupported|no longer|not supported|disabled|not available|built-in|bundled/i, title);
+    }
     assert.deepEqual(errors, []);
     console.log('Whole and selected values and positions match on blocks 0 and 1');
   } finally { await browser.close(); }

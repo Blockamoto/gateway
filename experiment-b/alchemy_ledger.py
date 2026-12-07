@@ -1,9 +1,11 @@
-"""Ordered projections over a checkpointed map. Preview keeps only the test's keys.
+"""Offline reference only. Excluded from the Gateway runtime.
+
+Ordered projections over a checkpointed map. Preview keeps only the test's keys.
 In a timeline run, Go supplies touched keys from an immutable predecessor tree.
 """
 from collections import defaultdict
 from typing import NamedTuple
-import json
+from alchemy_state import KeyedState, compact
 
 from alchemy_address import destination
 from alchemy_allocation import DEFAULT, allocate, validate
@@ -74,47 +76,8 @@ BIP30 = {91842:"00000000000a4d0a398161ffc163c503763b1f4360639393e0e4c8e300e0caec
          91880:"00000000000743f190a18c5577a3c2d2a1f610ae9601ac046a38084ccb7cd721"}
 
 
-def compact(value):
-    return json.dumps(value, separators=(",", ":"), allow_nan=False)
-
-
 class Projection:
     kinds = KINDS
-
-
-class KeyedState:
-    def __init__(self, lookup=None):
-        self.lookup = lookup
-        self.values = {}
-        self.changes = {}
-
-    def load(self, keys):
-        if self.lookup:
-            missing = list(dict.fromkeys(k for k in keys if k not in self.values))
-            for i in range(0, len(missing), 1024):
-                self.values.update(self.lookup(missing[i:i+1024]))
-
-    def put(self, key, value):
-        self.values[key] = value
-        if self.lookup:
-            self.changes[key] = value
-
-    def first(self, rows, name, step, *, check=False):
-        # A check preserves every row. Absent keys never become a shared key.
-        # Keep the original first-by namespace for existing checkpoints.
-        keys = [f"first/{step}/{compact(r['_fields'][name])}" if r["_fields"].get(name) is not None
-                else None for r in rows]
-        self.load(k for k in keys if k is not None)
-        result = []
-        for key, row in zip(keys, rows):
-            fresh = key is not None and not self.values.get(key)
-            if fresh:
-                self.put(key, True)
-            if check:
-                result.append(dict(row, value=fresh))
-            elif fresh:
-                result.append(row)
-        return result
 
 
 def issuance(height):
@@ -158,7 +121,7 @@ def _read_ranges(coin, directional, txid, vin):
         raise ValueError("Sat ranges differ from the previous output amount")
 
 
-def _distribute(stream, total, outputs, policy):
+def _distribute(stream, total, sizes, policy):
     spans = []
     pos = 0
     for part in stream:
@@ -166,7 +129,6 @@ def _distribute(stream, total, outputs, policy):
         pos += part.length
     if pos != total:
         raise ValueError("Sat ranges differ from the available amount")
-    sizes = [row["value_sats"] for row, _ in outputs]
     if sum(sizes) > total:
         raise ValueError("Outputs exceed input amount or coinbase reward")
     result = defaultdict(list)
@@ -180,6 +142,55 @@ def _distribute(stream, total, outputs, policy):
                                  source.spending_txid, source.input_index,
                                  step * source.source_stride))
     return result
+
+
+def _vectors(block):
+    """Validate complete source positions before reading or modifying a checkpoint.
+
+    Counts come from the transaction, never from the surviving rows. In
+    particular dropping the last output must not increase the apparent fee.
+    """
+    txs = block.transactions
+    block_hash = block.header["block_hash"]
+    inputs, outputs = defaultdict(list), defaultdict(list)
+    for i, tx in enumerate(txs):
+        if (type(tx.get("tx_index")) is not int or tx["tx_index"] != i or
+                tx.get("block_hash") != block_hash or not isinstance(tx.get("txid"), str) or not tx["txid"]):
+            raise ValueError(f"Wrong transaction identity at position {i}")
+    for kind, rows, groups in (("input", block.inputs, inputs), ("output", block.outputs, outputs)):
+        index = kind + "_index"
+        for row in rows:
+            i = row.get("tx_index")
+            if (type(i) is not int or not 0 <= i < len(txs) or
+                    row.get("block_hash") != block_hash or row.get("txid") != txs[i]["txid"]):
+                raise ValueError(f"Wrong transaction identity for {kind} at transaction {i}")
+            if kind == "input" and i == 0:
+                continue  # Coinbase has no funding outpoint.
+            group = groups[i]
+            n = row.get(index)
+            if type(n) is not int or n != len(group):
+                raise ValueError(f"Expected {kind} {len(group)} at transaction {i}, got {n}")
+            if kind == "input":
+                if (not isinstance(row.get("prev_txid"), str) or not row["prev_txid"] or
+                        type(row.get("prev_vout")) is not int or not 0 <= row["prev_vout"] <= 0xffffffff):
+                    raise ValueError(f"Invalid funding reference at transaction {i} input {n}")
+                point = row["prev_txid"] + ":" + str(row["prev_vout"])
+            else:
+                if type(row.get("value_sats")) is not int or row["value_sats"] < 0:
+                    raise ValueError(f"Invalid amount at transaction {i} output {n}")
+                if not isinstance(row.get("script_pubkey"), str):
+                    raise ValueError(f"Missing eligibility script at transaction {i} output {n}")
+                point = row["txid"] + ":" + str(n)
+            group.append((row, point))
+        count = kind + "_count"
+        for i, tx in enumerate(txs):
+            if kind == "input" and i == 0:
+                continue
+            expected = tx.get(count)
+            actual = len(groups.get(i, ()))
+            if type(expected) is not int or actual != expected:
+                raise ValueError(f"Expected {expected} {kind} rows at transaction {i}, got {actual}")
+    return inputs, outputs
 
 
 def transition(block, height, keyed, modes, budget, policy=DEFAULT):
@@ -199,12 +210,7 @@ def transition(block, height, keyed, modes, budget, policy=DEFAULT):
     txs = block.transactions
     if not txs or not txs[0]["coinbase"] or any(t["coinbase"] for t in txs[1:]):
         raise ValueError("Ledger requires a single initial coinbase")
-    inputs, outputs = defaultdict(list), defaultdict(list)
-    for r in block.inputs:
-        if r["tx_index"]:
-            inputs[r["tx_index"]].append((r, r["prev_txid"]+":"+str(r["prev_vout"])))
-    for r in block.outputs:
-        outputs[r["tx_index"]].append((r, r["txid"]+":"+str(r["output_index"])))
+    inputs, outputs = _vectors(block)
     keyed.load("coin/"+point for group in (inputs, outputs) for items in group.values() for _, point in items)
     keyed.load("count/"+txid for txid in {t["txid"] for t in txs} | {r["prev_txid"] for r in block.inputs if r["tx_index"]})
 
@@ -257,7 +263,8 @@ def transition(block, height, keyed, modes, budget, policy=DEFAULT):
         if sats:
             # Subsidy always comes first. Fees retain their input order within
             # a transaction and are appended in transaction order.
-            assigned = _distribute(stream, available, outputs[i], DEFAULT if cb else policy)
+            sizes = [row["value_sats"] for row, _ in outputs[i]]
+            assigned = _distribute(stream, available, sizes, DEFAULT if cb else policy)
         for slot, (r, point) in enumerate(outputs[i]):
             n, value, script = r["output_index"], r["value_sats"], r["script_pubkey"]
             available -= value

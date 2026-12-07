@@ -4,7 +4,7 @@ import unittest
 from types import SimpleNamespace
 
 import alchemy
-import alchemy_operations as ops
+from legacy_reference import operations as ops
 from alchemy_ledger import KeyedState
 from engine import instructions
 from test_alchemy_ledger import block
@@ -25,6 +25,12 @@ def recipe(config=RULE, **rules):
             "\ncollect checks\nfilter claim_valid eq true\ncollect winners")
 
 
+def claim_rules(config=RULE, **rules):
+    lines = instructions(recipe(config, **rules))
+    position, kinds = ops.position_config(lines[3][1])
+    return ops.claim_config(lines[4][1], position, kinds)[0]
+
+
 def claim(body, *parents, media=b"text/plain"):
     def push(raw):
         return bytes([len(raw)]).hex() + raw.hex()
@@ -34,7 +40,9 @@ def claim(body, *parents, media=b"text/plain"):
 
 class LinkedClaimTests(unittest.TestCase):
     def test_checked_child_order_checkpoint_and_target_bounds(self):
-        plan, definition = alchemy.plan(instructions(recipe()))
+        from alchemy_ord import MODES, transition
+        rules = dict(DEFAULT_RULES, start=1, parent_tag="03")
+        config = claim_rules()
         bad, early, other, second = (c*64 for c in "1234")
         blocks = [
             block(0,("g",[],[(subsidy(0),"51")])),
@@ -58,16 +66,19 @@ class LinkedClaimTests(unittest.TestCase):
             for h,b in enumerate(blocks):
                 if resume:
                     state = KeyedState(lambda keys:{k:store.get(k) for k in keys})
-                rows.extend(alchemy.run_block(plan,definition,b"",h,b,{},
-                            dict(work=20000,out=1000,bytes=1000000),state))
+                funding = ops.previous_amounts(b, h, state)
+                positions = transition(b, h, state, MODES, {}, funding=funding, ruleset=rules)["inscriptions"]
+                for row in positions:
+                    row["position_id"] = row.pop("inscription_id")
+                rows.extend(ops.linked_claims(positions, config, b, h, state))
                 store.update(json.loads(json.dumps(state.changes)))
             return rows
         rows = run(False)
         self.assertEqual(rows, run(True))
-        checks = [json.loads(r["value"]) for r in rows if r["bottle"]=="checks"]
+        checks = rows
         self.assertEqual([r["claim_status"] for r in checks],
                          ["missing_registration","parent_mismatch","outside_target","accepted","future_target","duplicate"])
-        winner, = [json.loads(r["value"]) for r in rows if r["bottle"]=="winners"]
+        winner, = [r for r in rows if r["claim_valid"]]
         self.assertEqual(winner["registered_id"],PARENT+"i0")
         self.assertEqual(winner["target_count"],1)
         self.assertTrue(winner["parent_matches"])
@@ -77,8 +88,7 @@ class LinkedClaimTests(unittest.TestCase):
     def test_physical_order_and_custom_grammar(self):
         settings=dict(RULE,registry_pattern="{height_key}.test",claim_pattern="{ordinal}.{height_key}.test",
                       registry_key="height_key",item_key="ordinal")
-        plan, _ = alchemy.plan(instructions(recipe(settings)))
-        config = plan[2][1]
+        config = claim_rules(settings)
         state = KeyedState()
         def apply(rows,h):
             return ops.linked_claims(rows,config,SimpleNamespace(transactions=[0]),h,state)

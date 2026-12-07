@@ -21,7 +21,7 @@ const bTrackSource = "workbench.block"
 // rows remain readable after an interpreter update; continuing a run requires
 // reviewing the recipe under that implementation.
 var bTrackInterpreter = sync.OnceValue(func() string {
-	files := []string{"bitcoin.py", "engine.py", "cbor_reader.py", "script_flow.py", "node_worker.py", "alchemy.py", "alchemy_fields.py", "alchemy_structure.py", "alchemy_ledger.py", "alchemy_address.py", "alchemy_parse.py", "alchemy_operations.py", "alchemy_protocols.py", "alchemy_brc20.py", "alchemy_ord.py", "alchemy_colour.py", "alchemy_allocation.py", "alchemy_positions.py"}
+	files := []string{"bitcoin.py", "engine.py", "cbor_reader.py", "script_flow.py", "node_worker.py", "alchemy.py", "alchemy_fields.py", "alchemy_structure.py", "alchemy_state.py", "alchemy_parse.py", "alchemy_operations.py", "alchemy_allocation.py"}
 	hashes := make([]string, 0, len(files))
 	for _, name := range files {
 		data, err := bRecipeRuntime.ReadFile("experiment-b/" + name)
@@ -64,19 +64,43 @@ func validBTrackID(id string) bool {
 	return err != nil
 }
 
+// Archived projections remain inspectable. Their original interpreters
+// could also execute specialised steps which the current engine omits.
+// Match whole operation names, never names supplied to collect or branch.
+func (e bTrackEntry) retiredStep() string {
+	if e.Kind != "alchemy" {
+		return ""
+	}
+	for _, line := range strings.FieldsFunc(e.Recipe, func(r rune) bool {
+		switch r {
+		case '\n', '\r', '\v', '\f', 0x1c, 0x1d, 0x1e, 0x85, 0x2028, 0x2029:
+			return true
+		}
+		return false
+	}) {
+		if words := strings.Fields(line); len(words) > 0 {
+			switch words[0] {
+			case "inputs", "outputs", "creation_status", "derive_address", "assign_ranges", "remove_spent", "movements", "ledger", "track", "resolve", "mark", "propagate", "number_positions", "link_claims", "commit":
+				return words[0]
+			}
+		}
+	}
+	return ""
+}
+
 func (e bTrackEntry) canRun() bool {
-	if e.ID == blockHeightIndex || !e.Runnable || e.Interpreter == "" {
+	if e.ID == blockHeightIndex || !e.Runnable || e.Interpreter == "" || e.retiredStep() != "" {
 		return false
 	}
 	current := bTrackInterpreter()
 	if e.Interpreter == current {
 		return true
 	}
-	// Newer entries in this audited list only add operations. An unreviewed
+	// Compatibility applies only after rejecting retired steps. An unreviewed
 	// interpreter may run its own recipes but never inherits older revisions.
 	previous := false
 	for _, version := range []string{priorTableInterpreter, sparseTableInterpreter, blockFieldsInterpreter,
-		alchemyInterpreter, extendedAlchemyInterpreter, bottleInterpreter, structureInterpreter, ledgerInterpreter, parseInterpreter, progressInterpreter, sourceSpanInterpreter, instructionInterpreter, instructionFieldInterpreter, sharedScriptInterpreter, opcodeSetInterpreter, operationInterpreter, rangeInterpreter, colourInterpreter, allocationInterpreter, positionInterpreter, counterInterpreter, portableCounterInterpreter, directFieldInterpreter, savedFieldInterpreter, memoryInterpreter, registrationInterpreter, linkedClaimsInterpreter, outputStepsInterpreter, directOutputsInterpreter} {
+		alchemyInterpreter, extendedAlchemyInterpreter, bottleInterpreter, structureInterpreter, ledgerInterpreter, parseInterpreter, progressInterpreter, sourceSpanInterpreter, instructionInterpreter, instructionFieldInterpreter, sharedScriptInterpreter, opcodeSetInterpreter, operationInterpreter, rangeInterpreter, colourInterpreter, allocationInterpreter, positionInterpreter, counterInterpreter, portableCounterInterpreter, directFieldInterpreter, savedFieldInterpreter, memoryInterpreter, registrationInterpreter, linkedClaimsInterpreter, outputStepsInterpreter, directOutputsInterpreter, rawAlchemyInterpreter} {
 		if version == current {
 			return previous
 		}
@@ -86,6 +110,9 @@ func (e bTrackEntry) canRun() bool {
 	}
 	return false
 }
+
+// The raw editor retires specialised operations. Surviving operations retain their row format.
+const rawAlchemyInterpreter = "60eac37acd808109be2b6b310701fd6f79d1f6326008256577b59ce60405527e"
 
 // Saved field evaluation keeps the live recipe and checkpoint formats unchanged.
 const directFieldInterpreter = "57cd45d7f9d2b8e99514cb48bb4df7d52ae0df201806d99d4a44553c6820a187"

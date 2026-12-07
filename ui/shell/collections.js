@@ -10,7 +10,7 @@
     const text=entry.recipe||'';
     if(/^\s*ingredient\s/m.test(text)){
       let parsed;
-      try{parsed=global.GatewayAlchemy.parse(text)}catch{return []}
+      try{parsed=(global.GatewayAlchemy.inspect || global.GatewayAlchemy.parse)(text)}catch{return []}
       return parsed.bottles.map(({name,path,suffix})=>{
         // Readers handle the same saved rows for explicit and legacy paths.
         // Retain the original recipe for editing and revision checks.

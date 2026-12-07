@@ -18,7 +18,7 @@
     if(!text||typeof text!=='string'||!global.GatewayAlchemy?.parse)return 'records';
     if(text!==last){
       try{
-        const {bottles}=global.GatewayAlchemy.parse(text);
+        const {bottles}=(global.GatewayAlchemy.inspect || global.GatewayAlchemy.parse)(text);
         byName=new Map(bottles.map(b=>[b.name,fromPath(b.path,b.suffix)]));
         last=text;
       }catch{return 'records'}

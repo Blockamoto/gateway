@@ -7,8 +7,6 @@ import alchemy
 import alchemy_operations as operations
 from engine import Engine, instructions
 from test_alchemy_colour_recipe import SEED, BLUE
-from test_alchemy_ledger import block
-from alchemy_ledger import KeyedState
 
 
 class DistributionTests(unittest.TestCase):
@@ -42,14 +40,8 @@ collect leftover"""
     def test_stateful_recipe(self):
         text = ("blocks\nstate from 0\n"+SEED+"\npropagate last first first\nfield origin_step\ncollect direction\n"
                 "ingredient decoded_tx\nledger satline last first first\nfield stride\ncollect stride")
-        steps,spec = alchemy.plan(instructions(text))
-        blocks = [block(1,(BLUE,[],[(1000,"51")])),
-                  block(2,("cb",[],[(5000000050,"51")]),("spend",[(BLUE,0)],[(950,"51")]))]
-        state = KeyedState()
-        for h,b in enumerate(blocks,1):
-            rows = alchemy.run_block(steps,spec,b"",h,b,{},dict(work=2000,out=1000,bytes=1000000),state)
-        for name in ("stride","direction"):
-            self.assertIn(-1,[row["value"] for row in rows if row["bottle"]==name])
+        with self.assertRaisesRegex(ValueError, "Retired Alchemy step 'mark'"):
+            alchemy.plan(instructions(text))
 
     def test_invalid_rules(self):
         for rule in ("1,,2","1,-2","18446744073709551615,1","1,"*32+"1","5 first"):

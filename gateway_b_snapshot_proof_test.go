@@ -51,7 +51,7 @@ func TestBSatAndTXIOHistoryProof(t *testing.T) {
 	installBlockOneHeader063(t, a)
 	tip := blockView{Height: 2}
 	installRunProtocolHeader(t, a, &tip)
-	e, err := a.saveBTrack(ctx, bTrackEntry{ID: "sat-prefix-proof", Title: "Sat prefix", Recipe: "blocks\nstate from 0\ningredient decoded_tx\ncollect transactions\ningredient decoded_tx\nledger utxo\ncollect live\ningredient decoded_tx\nledger sat_ranges\ncollect ranges"}, "")
+	e, err := archivedEntry(t, a, bTrackEntry{ID: "sat-prefix-proof", Title: "Sat prefix", Recipe: "blocks\nstate from 0\ningredient decoded_tx\ncollect transactions\ningredient decoded_tx\nledger utxo\ncollect live\ningredient decoded_tx\nledger sat_ranges\ncollect ranges"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestBSatAndTXIOHistoryProof(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		payload, err := a.evaluateBTrackFrom(ctx, e, blocks[h], prior)
+		payload, err := archivedPayload(t, a, e, blocks[h], prior)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -175,7 +175,7 @@ func TestBTableFirstPageProof(t *testing.T) {
 	a, blocks := transactionRunFixture(t)
 	defer a.registerBRecipeRoutes(http.NewServeMux())()
 	installBlockOneHeader063(t, a)
-	e, err := a.saveBTrack(ctx, bTrackEntry{ID: "table-first", Title: "Front", Recipe: "blocks\nstate from 0\ningredient decoded_tx\nledger utxo\ncollect live\ningredient decoded_tx\nledger addresses\ncollect addresses"}, "")
+	e, err := archivedEntry(t, a, bTrackEntry{ID: "table-first", Title: "Front", Recipe: "blocks\nstate from 0\ningredient decoded_tx\nledger utxo\ncollect live\ningredient decoded_tx\nledger addresses\ncollect addresses"})
 	if err != nil {
 		t.Fatal(err)
 	}

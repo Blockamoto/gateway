@@ -23,7 +23,7 @@ import (
 // Its private Python child implements the byte language and never binds a socket.
 // Only legacy anchor receipts are bundled. Every indexed height comes from the node.
 //
-//go:embed experiment-b/node_worker.py experiment-b/recipe_api.py experiment-b/engine.py experiment-b/alchemy.py experiment-b/alchemy_operations.py experiment-b/alchemy_protocols.py experiment-b/alchemy_brc20.py experiment-b/alchemy_ord.py experiment-b/alchemy_positions.py experiment-b/alchemy_colour.py experiment-b/alchemy_allocation.py experiment-b/alchemy_fields.py experiment-b/alchemy_structure.py experiment-b/alchemy_ledger.py experiment-b/alchemy_address.py experiment-b/alchemy_parse.py experiment-b/sources.py experiment-b/bitcoin.py experiment-b/script_flow.py experiment-b/cbor_reader.py experiment-b/tutorials/*.json experiment-b/fixtures/selected-headers.json experiment-b/fixtures/validated-header-receipt.json
+//go:embed experiment-b/node_worker.py experiment-b/recipe_api.py experiment-b/engine.py experiment-b/alchemy.py experiment-b/alchemy_operations.py experiment-b/alchemy_allocation.py experiment-b/alchemy_fields.py experiment-b/alchemy_structure.py experiment-b/alchemy_state.py experiment-b/alchemy_parse.py experiment-b/sources.py experiment-b/bitcoin.py experiment-b/script_flow.py experiment-b/cbor_reader.py experiment-b/tutorials/*.json experiment-b/fixtures/selected-headers.json experiment-b/fixtures/validated-header-receipt.json
 var bRecipeRuntime embed.FS
 
 //go:embed experiment-b/ui/index.html experiment-b/ui/app.js experiment-b/ui/styles.css

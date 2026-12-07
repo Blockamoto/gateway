@@ -9,25 +9,38 @@ async function main(){
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  const registry=url.origin+'/api/v1/index/recipe-tracks';
  const recipeList=async()=> (await (await page.request.get(registry)).json()).recipes;
- const ws=page.frameLocator('#indexes-module'),a=ws.locator('#workspace-alchemy-panel');
+ const a=page.locator('#workspace-alchemy-panel');
  const act=k=>a.locator('[data-al-action="'+k+'"]');
  const pick=async name=>a.getByText(name,{exact:true}).first().click();
  page.setDefaultTimeout(16000);
  try{
    assert.equal((await recipeList()).length,0);
-   await page.goto(url.href+'?resolve=alchemy.gateway',{waitUntil:'domcontentloaded'});
-   await page.locator('#setup-close').click();
-   await page.locator('#gateway-setup').waitFor({state:'hidden'});
-   await act('presets').click();
+   // Keep setup isolated. A shell reload on setup dismissal would replace this frame.
+   await page.goto(url.origin+'/indexes?embedded=1&focus=alchemy.gateway',{waitUntil:'domcontentloaded'});
+   await act('library').click();
    const presets=await a.evaluate(()=>window.GatewayAlchemy.templates());
-   assert(presets.length>=21);
-   await act('preset:0').waitFor();await pick('Sat ranges');
-   assert.equal(await a.locator('#al-from').inputValue(),'0');
-   assert.equal(await a.locator('#al-to').inputValue(),'1');
-   const response=page.waitForResponse(r=>r.url().endsWith('/api/run'),{timeout:55000});
-   await act('test').click();
-   const r=await response;const result=await r.json();assert(r.ok(),result.error);
-   assert.deepEqual(JSON.parse(result.rows[0].value).ranges,[[5000000000,10000000000]]);
+   assert.deepEqual(presets.map(p=>p.title).sort(),[...require('./test-alchemy-catalogue').active].sort());
+   await act('preset:0').waitFor();await act('preset:'+presets.findIndex(t=>t.title==='Fields')).click();
+   await a.locator('#al-from').fill('0');
+   await a.locator('#al-to').fill('1');
+   async function runDraft(){
+     // Capture the real response before the editor changes view.
+     const data=new Promise((resolve,reject)=>page.route('**/api/run',async route=>{
+       try{
+         const response=await route.fetch({timeout:55000});
+         const frames=(await response.text()).trim().split(/\r?\n/).map(line=>JSON.parse(line));
+         const body=frames.at(-1).result||frames.at(-1);
+         await route.fulfill({response});
+         assert(response.ok(),body.error);
+         resolve(body);
+       }catch(error){reject(error)}
+     },{times:1}).catch(reject));
+     await act('test').click();
+     return data;
+   }
+   const result=await runDraft();
+   assert.equal(result.count,6);
+   assert.deepEqual(result.rows.filter(row=>row.bottle==='transaction_count').map(row=>row.value),[1,1]);
    await a.locator('.bt-record').first().waitFor();
    await act('collapse').click();
    await act('add').click();
@@ -35,19 +48,19 @@ async function main(){
    assert.equal((await recipeList()).length,1);
    await act('new').click();await act('library').click();
    await act('load:0').click();
-   assert.equal(await a.locator('#al-title').inputValue(),'Sat ranges');
+   assert.equal(await a.locator('#al-title').inputValue(),'Fields');
    await act('library').click();await act('shelf:Presets').click();
    await pick('Inscriptions');
    assert.equal(await a.locator('#al-from').inputValue(),'767430');
    for(const [i,t] of presets.entries()){
-     if(t.title==='Sat ranges')continue;
+     if(t.title==='Fields')continue;
      const saved=await page.request.post(registry,{headers:{Origin:url.origin},data:{id:'example-'+i,title:t.title,recipe:t.recipe}});
      const body=await saved.json();assert(saved.ok(),t.title+' '+body.error);
      assert.equal(body.entry.runnable,true,t.title);
    }
    assert.equal((await recipeList()).length,presets.length);
    const layout=await (await page.request.get(url.origin+'/api/v1/index/layout/hierarchy')).json();
-   assert.equal(layout.nodes.length,1);
+   assert.equal(layout.nodes.length,1); // Only the UI action requested Timeline placement.
    // The inscription draft is deliberately unsaved in this disposable profile.
    page.once('dialog',dialog=>dialog.accept());
    // Use existing local fixtures, including a one-byte CBOR integer (01)
@@ -68,16 +81,14 @@ async function main(){
        check();
      }),title);
      await a.locator('#al-from').fill('0');await a.locator('#al-to').fill('0');
-     const run=page.waitForResponse(r=>r.url().endsWith('/api/run'),{timeout:55000});
-     await act('test').click();
-     const response=await run,result=await response.json();assert(response.ok(),result.error);
+     const result=await runDraft();
      assert(result.rows?.length,JSON.stringify(result).slice(0,450));
      assert.deepEqual(JSON.parse(result.rows[0].value),{_alchemy_reader:format,sample:n});
      await a.locator('.bt-record .bt-grid').getByText(n.toLocaleString('en-US'),{exact:true}).waitFor();
      await act('collapse').click();
    }
    assert.deepEqual(errors,[]);
-   console.log('All '+presets.length+' templates saved and runnable. Sat ranges tested on blocks 0–1, added and reopened. No other placement. JSON and CBOR loaded and tested in the compiled editor.');
+   console.log('All '+presets.length+' templates saved and runnable. Fields tested on blocks 0–1, added and reopened. Only the UI submission added a Timeline track. JSON and CBOR loaded and tested in the compiled editor.');
  }catch(e){console.error(errors,await a.locator('.al-controls').innerText({timeout:900}).catch(()=>''),await a.locator('#al-alert').textContent({timeout:900}).catch(()=>''));throw e}
  finally{await browser.close()}
 }

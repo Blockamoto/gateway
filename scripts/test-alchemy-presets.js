@@ -35,17 +35,17 @@ async function main(){
       assert.deepEqual(positions,[['input','output'],['input'],['output'],['input','output'],['block']]);
 
       const templates=await page.evaluate(()=>GatewayAlchemy.templates());
-      assert(templates.length>=20);
+      assert.deepEqual(templates.map(t=>t.title).sort(),[...require('./test-alchemy-catalogue').active].sort());
       page.on('dialog',dialog=>dialog.accept());
       for(const key of ['extract','filter','calculate','bottle','branch'])assert(await act(key).isVisible());
       assert.equal(await act('process').count(),0);
       await click('extract','group:Transaction','add-picks');
-      for(const category of ['check','measure','hash','calculate','encode','track'])
+      for(const category of ['check','measure','hash','calculate','encode'])
         assert(await act(category).isVisible(),category);
-      await click('track');
+      assert.equal(await act('track').count(),0);
       assert.equal(await act('op:outputs').count(),0,'No duplicate output extraction on Transactions');
       assert.equal(await act('op:ledger').count(),0,'No preset-only tracker selector');
-      await click('continue','check');
+      await click('check');
       assert(await act('field:has_witness').isVisible());
       assert(await act('field:coinbase').isVisible());
       assert.equal(await act('field:txid').count(),0);
@@ -57,11 +57,6 @@ async function main(){
       assert.equal(await code(),'blocks\ningredient txid\ncollect txid\ningredient wtxid\ncollect wtxid');
       await click('new','encode','codec:encode base64','decode','codec:decode base64','measure','op:measure','bottle','collect');
       assert.match(await code(),/ingredient raw_block\nencode base64\ndecode base64\nmeasure bytes/);
-      await click('new','track','operation:prevouts','calculate','op:tally','tally:event','bottle','collect');
-      assert.match(await code(),/state from 0\ningredient decoded_tx\ntrack prevouts\ntally by event/);
-      await click('new','track','operation:prevouts','op:field','project:value_sats','calculate','op:sum','connect','bottle','collect');
-      assert.match(await code(),/state from 0\ningredient decoded_tx\ntrack prevouts\nfield value_sats\nsum by block/);
-      assert(await page.locator('#al-origin').isDisabled());
       await click('new');
       assert.equal(await act('inspect').count(),0);
       await click('filter','filter-source:height');
@@ -127,15 +122,12 @@ async function main(){
         assert.equal(await code(),p.recipe,p.title);
         assert(await act('save').isEnabled());
       }
-      await click('new','extract','group:Transaction','add-picks','extract','group:Output','add-picks','track','op:remove_spent','op:field','project:value_sats','bottle');
-      await page.locator('#al-name').fill('amount');await click('collect');
-      assert.match(await code(),/state from 0\ningredient decoded_output\nremove_spent\nfield value_sats\ncollect amount/);
       await page.setViewportSize({width:390,height:840});
       await click('library');
       assert(await page.locator('.al-controls').evaluate(e=>e.scrollWidth<=e.clientWidth+2));
       await click('preset:0');
       assert.deepEqual(errors,[]);
-      console.log(templates.length+' templates opened and round-tripped, root filter, filtered sums, from-scratch ledger field and mobile picker passed');
+      console.log(templates.length+' templates opened and round-tripped, root filter, filtered sums, raw fields and mobile picker passed');
     }catch(e){console.log(errors,await page.locator('#al-alert').textContent());throw e}
   }finally{await browser.close()}
 }

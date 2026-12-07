@@ -15,7 +15,7 @@ import (
 // Run the same witness stacks and spends through the 0.7.9 numbering store and
 // the editable Jubilee split recipe. The seed supplies known 100-sat prevouts,
 // not a mainnet checkpoint. These are relative numbers from an empty history.
-func TestBJubileeLegacyAndRecipe(t *testing.T) {
+func TestBJubileeArchivedNumbering(t *testing.T) {
 	const jubilee = 824544
 	plain := inscriptionTestScript(nil, []byte("x"))
 	pointer := inscriptionTestScript([]byte{2}, []byte{0}, nil, []byte("p"))
@@ -140,15 +140,10 @@ func TestBJubileeLegacyAndRecipe(t *testing.T) {
 const bJubileeCompare = `
 import base64, json, sys
 sys.path.insert(0,"experiment-b")
-import alchemy, alchemy_ord
+import alchemy_ord
 from alchemy_ledger import KeyedState
 from bitcoin import ParsedBlock
-from engine import instructions
-op = "number_positions " + base64.urlsafe_b64encode(json.dumps(alchemy_ord.DEFAULT_RULES).encode()).decode().rstrip("=")
-recipe = "\n".join(["blocks","state from 0",
-    "ingredient decoded_tx",op,"between 0 824543","collect before_jubilee",
-    "ingredient decoded_tx",op,"between 824544 *","collect from_jubilee"])
-steps, definition = alchemy.plan(instructions(recipe))
+from legacy_reference.operations import previous_amounts
 case=json.load(sys.stdin)
 saved, results = case["saved"] or {}, []
 for h, txs in enumerate(case["blocks"],case["start"]):
@@ -163,11 +158,10 @@ for h, txs in enumerate(case["blocks"],case["start"]):
         for j, vout in enumerate(tx["outputs"]):
             b.outputs.append(dict(tx_index=i,txid=tx["txid"],output_index=j,value_sats=vout["value_sats"],script_pubkey="51"))
     state = KeyedState(lambda keys: {k:saved.get(k) for k in keys})
-    rows = alchemy.run_block(steps,definition,b"",h,b,{},dict(work=500000,out=100000,bytes=32000000),state)
+    prior = previous_amounts(b,h,state)
+    rows = alchemy_ord.transition(b,h,state,{"inscriptions"},dict(work=500000,out=100000,bytes=32000000),funding=prior)
     saved.update(json.loads(json.dumps(state.changes)))
-    for row in rows:
-        assert row["bottle"] == ("before_jubilee" if h<824544 else "from_jubilee")
-        v=json.loads(row["value"])
+    for v in rows["inscriptions"]:
         results.append(dict(id=v["inscription_id"],number=v["inscription_number"],sequence=v["sequence_number"],
                             height=v["height"],vindicated=v["vindicated"],unbound=v["unbound"]))
 print(json.dumps(dict(state=saved,rows=results),sort_keys=True))

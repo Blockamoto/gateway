@@ -48,8 +48,8 @@ const instructionParts={
 };
 const instructionField=(first,key)=>Object.hasOwn(instructionParts,key)&&field(first.split('_')[1]+'_'+key);
 const names={tx:'Transaction',input:'Input',output:'Output',block:'Block',witness:'Witness item',token:'Script instruction'};
-const operations=global.GatewayAlchemyPresets?.operations||{};
-const firstReward='0e3e2357e806b6cdb1f70b54c3a3a17b6714ee1f0e68bebb44a74b1efd512098';
+// Read legacy schemas only for Table. No operation in this registry is editable.
+const operations=global.GatewayAlchemyLegacy?.operations||{};
 const markStep=step=>step?.startsWith('mark ');
 const defaultAllocationOrder='first first last';
 const propagates=step=>/^propagate(?: |$)/.test(step);
@@ -68,10 +68,7 @@ function checkedCapacities(text){
   if(values.reduce((n,v)=>n+BigInt(v),0n)>18446744073709551615n)throw Error('The total exceeds the largest unsigned 64-bit value.');
   return values.join(',');
 }
-function orderName(policy){
-  const [take,fill,reserve]=words(policy);
-  return (take==='first'?'First':'Last')+' in · '+fill+' out · fees '+reserve;
-}
+
 const sequenceStep=step=>step?.startsWith('sequence ');
 const counterDefault=direction=>direction==='up'?'0':'-1';
 function counterStart(text){
@@ -82,19 +79,19 @@ function counterStart(text){
 const claimStep=step=>step?.startsWith('link_claims ');
 function claimRules(source,config){
   if(!positionStep(source))throw Error('Link claims immediately after numbering marked positions.');
-  const rules=global.GatewayPositionRules.decode(words(source)[1]);
+  const rules=global.GatewayAlchemyLegacy.decode(words(source)[1]);
   if(!rules.parent_tag)throw Error('Set a parent tag in Edit rules before linking claims.');
   protocols.validateLink(config);
   if(config.start<Math.max(rules.start,rules.number_from||0))throw Error('Start checking claims at or after position numbering begins.');
-  const fields=global.GatewayPositionRules.fields(rules);
+  const fields=global.GatewayAlchemyLegacy.fields(rules);
   if(Object.keys(protocols.linkKinds(config)).some(k=>Object.hasOwn(fields,k)||Object.hasOwn(memoryFields,k)))throw Error('Use distinct names for claim, Memory and position fields.');
   return config;
 }
 const positionStep=step=>step?.startsWith('number_positions ');
-const operationOf=step=>positionStep(step)?{title:'Number marked positions',kinds:global.GatewayPositionRules.fields(global.GatewayPositionRules.decode(words(step)[1]))}:
+const operationOf=step=>positionStep(step)?{title:'Number marked positions',kinds:global.GatewayAlchemyLegacy.fields(global.GatewayAlchemyLegacy.decode(words(step)[1]))}:
   step?.startsWith('allocate ')?{title:'Distribution',kinds:global.GatewayAlchemyPresets.allocationKinds}:
   markStep(step)||propagates(step)
-  ?{title:propagates(step)?'Propagated marks':'Marked output',kinds:propagates(step)&&orderOf(step)!==defaultAllocationOrder?global.GatewayAlchemyPresets.orderedColourKinds:global.GatewayAlchemyPresets.colourKinds}
+  ?{title:propagates(step)?'Propagated marks':'Marked output',kinds:propagates(step)&&orderOf(step)!==defaultAllocationOrder?global.GatewayAlchemyLegacy.orderedColourKinds:global.GatewayAlchemyLegacy.colourKinds}
   :Object.values(operations).find(item=>item.step===step);
 function checkedMark(txid,vout,start,length,label){
   const uint=n=>/^(?:0|[1-9][0-9]*)$/.test(n);
@@ -115,23 +112,22 @@ const codecs={
   'decode hex':['text','hex','Hex','Read hexadecimal text as bytes'],
   'decode base64':['text','hex','Base64','Read Base64 text as bytes']
 };
-const tracking={
-  outputs:['Output history','Earlier recipe step · Creation records'],
-  creation_status:['Check creation status','Identify eligibility at creation and include the outpoint and destination'],
-  inputs:['Resolve spent outputs','Match each input to the output it spends, including its value and script'],
-  derive_address:['Derive address','Read destinations from recognised scripts and include their payments and spends'],
-  assign_ranges:['Assign ranges','Allocate numbered units across outputs and fees in the order you choose'],
-  remove_spent:['Remove spent outputs','State · Add eligible outputs by transaction ID and output number, then remove them on spend'],
-  movements:['Trace movements','Records · Follow each range from its source to its destination, including fees']
-};
-const processes={...Object.fromEntries(Object.entries(tracking).map(([k,[title]])=>[k,title])),link_claims:'Link claims',memory:'Memory',unseen:'First time seen?',number_positions:'Number marked positions',allocate:'Distribute',mark:'Mark an output',propagate:'Propagate',encode:'Encode',decode:'Decode',resolve:'Decode',track:'Track',tally:'Running count',opcodes:'Opcode filter',instruction:'Instruction field',parse:'Parse',since:'Height range',between:'Height range',sequence:'Counter',commit:'Commit results',ledger:'Track outputs',first:'First occurrence',structure:'Read structure',field:'Extract field',slice:'Slice bytes',sum:'Sum',count:'Count',min:'Minimum',max:'Maximum',filter:'Filter',btc:'To BTC',measure:'Byte length',hash256:'Double SHA-256'};
+const tracking=new Set(['outputs','inputs','creation_status','derive_address','assign_ranges','remove_spent','movements']);
+const retired=new Set([...tracking,'link_claims','number_positions','mark','propagate','resolve','track','commit','ledger']);
+const retiredMessage=op=>'This recipe uses the retired '+op.replaceAll('_',' ')+' step. Saved results remain available in Table. Build a new recipe from editable steps.';
+const processes={memory:'Memory',unseen:'First time seen?',allocate:'Distribute',encode:'Encode',decode:'Decode',tally:'Running count',opcodes:'Opcode filter',instruction:'Instruction field',parse:'Parse',since:'Height range',between:'Height range',sequence:'Counter',first:'First occurrence',structure:'Read structure',field:'Extract field',slice:'Slice bytes',sum:'Sum',count:'Count',min:'Minimum',max:'Maximum',filter:'Filter',btc:'To BTC',measure:'Byte length',hash256:'Double SHA-256'};
+function assertEditable(text){
+  for(const line of text.split(/[\r\n]+/)){
+    const [op]=words(line.trim());
+    if(retired.has(op))throw Error(retiredMessage(op));
+  }
+}
 // The engine encodes cross-block sums as a collection suffix. Render that
 // suffix as an explicit terminal Sum vessel, preserving the on-disk recipe.
 const ranges={difficulty:'Difficulty period',halving:'Halving era',every:'Every N blocks',running:'Running total'};
 const rangeOf=p=>p.at(-1)?.startsWith('range ')?p.at(-1).slice(6):'';
 const visualPath=b=>b.suffix?[...b.path,'range '+b.suffix]:b.path.slice();
-const needsState=b=>!!b.suffix||b.path.some(s=>Object.hasOwn(tracking,words(s)[0])||/^(?:ledger |track |number_positions |propagate(?: |$)|first by |unseen by |tally by |sequence |memory |range )/.test(s));
-const fromGenesis=p=>p.some(step=>Object.hasOwn(tracking,words(step)[0])||propagates(step)||/^(?:track|ledger|number_positions) /.test(step));
+const needsState=b=>!!b.suffix||b.path.some(s=>/^(?:first by |unseen by |tally by |sequence |memory |range )/.test(s));
 // Preserve the visible path. Older field and Table readers use the equivalent
 // ledger schema, including any projection after the tracking operations.
 const trackingPaths={
@@ -155,25 +151,15 @@ function trackingMode(p){
     trackingPaths[k].every((op,i)=>words(p[i+1])[0]===op));
 }
 function ledgerPath(p){
-  if(p.length<2||!Object.hasOwn(tracking,words(p[1])[0]))return p;
+  if(p.length<2||!tracking.has(words(p[1])[0]))return p;
   let end=2;
-  while(end<p.length&&Object.hasOwn(tracking,words(p[end])[0]))end++;
+  while(end<p.length&&tracking.has(words(p[end])[0]))end++;
   const mode=trackingMode(p.slice(0,end));
   if(!mode)return p;
   const order=satMode(mode)?orderOf(p[p[0]==='decoded_output'?1:2]):defaultAllocationOrder;
   return ['decoded_tx','ledger '+mode+(order===defaultAllocationOrder?'':' '+order),...p.slice(end)];
 }
 const ledgerMode=p=>ledgerPath(p).find(step=>step.startsWith('ledger '))?.split(' ')[1];
-const ledgers={
-  utxo:['UTXO set','Track creations, spends and replacements'],
-  outputs:['Historical outputs','Keep creation records, including spent outputs'],
-  spends:['Spends','Follow inputs to previous outputs'],
-  addresses:['Address UTXOs','Track payments and spends by destination'],
-  address_history:['Address history','Record each payment at creation'],
-  sat_ranges:['Sat ranges','State · Add created outputs and remove spent ones to see unspent ranges at a block'],
-  historical_sat_ranges:['Historical sat ranges','Records · Keep each output’s ranges at creation, even after it is spent'],
-  satline:['Satline','Records · Follow each range from its source to its destination, including fees']
-};
 function ledgerFields(mode){
   const types={event:'text',outpoint:'text',txid:'hex',vout:'number',value_sats:'sats',script_pubkey:'hex',height:'number',tx_index:'number',coinbase:'bool',state:'text'};
   if(['addresses','address_history'].includes(mode))types.address='text';
@@ -355,7 +341,7 @@ function info(path){
     const step=path[i];
     const [op,,group]=words(step);
     if(op==='structure'||op==='parse'||op==='allocate'){type='record';hash=false;signed=false}
-    if(Object.hasOwn(tracking,op)||['resolve','track','ledger','number_positions','mark','propagate'].includes(op)){type='record';level='tx';hash=false}
+    if(tracking.has(op)||['resolve','track','ledger','number_positions','mark','propagate'].includes(op)){type='record';level='tx';hash=false}
     if(op==='encode'||op==='decode'){type=codecs[step][1];hash=false}
     if(op==='unseen'){type='bool';hash=false;signed=false}
     if(op==='tally'||op==='sequence'){type='number';hash=false;signed=op==='sequence'&&step!=='sequence up'}
@@ -394,14 +380,7 @@ function compile(bottles,origin){
   let last=[];
   for(const {path,name,suffix} of bottles){
     let at;
-    // A saved counter or memory update is a shared step, even when a separate
-    // ingredient has intervened. Reuse it instead of numbering rows again.
-    const numbered=seen.findLast(b=>!b.suffix&&b.path.some(step=>/^(sequence|memory) /.test(step))&&prefix(b.path,path));
-    // Readers and trackers need complete transactions as their immediate input.
-    if(!numbered&&/^(?:(?:resolve|track|ledger|mark|number_positions) |outputs$|inputs$)/.test(path[1])&&last[1]!==path[1]&&
-       !(markStep(path[1])&&seen.some(b=>!b.suffix&&b.path.length>=2&&prefix(b.path,path)))){
-      lines.push('ingredient '+ingredient(path[0]));at=1;
-    }else if(prefix(last,path)&&last.length)at=last.length;
+    if(prefix(last,path)&&last.length)at=last.length;
     else{
       const prior=seen.filter(b=>!b.suffix&&prefix(b.path,path)).sort((a,b)=>b.path.length-a.path.length)[0];
       if(prior){lines.push('branch '+prior.name);at=prior.path.length}
@@ -410,7 +389,9 @@ function compile(bottles,origin){
     lines.push(...path.slice(at),'collect '+name+(suffix?' '+suffix:''));
     last=path;seen.push({path,name,suffix});
   }
-  return lines.join('\n');
+  const text=lines.join('\n');
+  assertEditable(text);
+  return text;
 }
 // Hash the compiled recipe only. Preserve each operation's arguments exactly,
 // including internal whitespace in text values. No local save metadata is used.
@@ -423,6 +404,12 @@ async function fingerprint(text){
     local:lines.some(line=>/^source\s/.test(line))};
 }
 function parse(text){
+  assertEditable(text);
+  return inspect(text);
+}
+// Read-only schema inspection permits historical operation names. Recompiling
+// the result still goes through the editability gate above.
+function inspect(text){
   const lines=text.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
   if(lines.shift()!=='blocks')throw new Error('This saved recipe uses a legacy format. Its saved results remain available on the timeline.');
   let path=[],origin=0;
@@ -436,7 +423,7 @@ function parse(text){
     else if(op==='ingredient'&&!input&&field(arg))path=[arg];
     else if(op==='branch'&&bottles.some(b=>b.name===arg))path=bottles.find(b=>b.name===arg).path.slice();
     else if(op==='collect'&&path.length&&identifier.test(arg))bottles.push({name:arg,path:path.slice(),suffix:rest.join(' ')});
-    else if(Object.hasOwn(processes,op)&&path.length){
+    else if((Object.hasOwn(processes,op)||retired.has(op))&&path.length){
       if(op==='structure')decodeReader(line);
       if(op==='mark'&&(path.length!==1||path[0]!=='decoded_tx'||rest.length!==4||checkedMark(arg,...rest)!==line))
         throw Error('Choose complete transactions before marking an output.');
@@ -446,7 +433,7 @@ function parse(text){
         if(!info(path).unsigned||!arg)throw Error('Choose an unsigned count or amount to distribute.');
         checkedCapacities(arg);
       }
-      if(Object.hasOwn(tracking,op)){
+      if(tracking.has(op)){
         if(!hasOrigin||origin!==0||!trackingMode([...path,line])||
            (op==='assign_ranges'?line!=='assign_ranges '+orderOf(line):line!==op))
           throw Error('Choose compatible input or output steps and start tracking at Genesis.');
@@ -470,7 +457,7 @@ function parse(text){
       }
       if(op==='number_positions'){
         if(origin!==0||path.length!==1||path[0]!=='decoded_tx'||!arg||rest.length)throw Error('Number marked positions on complete transactions from Genesis.');
-        global.GatewayPositionRules.decode(arg);
+        global.GatewayAlchemyLegacy.decode(arg);
       }
       if(op==='memory'){
         if(!hasOrigin)throw Error('Add state from <height> immediately after blocks before using memory.');
@@ -481,7 +468,7 @@ function parse(text){
         if(info(path).hash||!canParse(arg,info(path).type))throw Error('Choose bytes or JSON text before parsing.');
         parserRules(line);
       }
-      if(op==='ledger'&&(path.length!==1||path[0]!=='decoded_tx'||!Object.hasOwn(ledgers,arg)))throw Error('Choose Transactions before tracking outputs.');
+      if(op==='ledger'&&(path.length!==1||path[0]!=='decoded_tx'||!Object.hasOwn(trackingPaths,arg)))throw Error('Choose Transactions before tracking outputs.');
       if(op==='opcodes'){
         if(!instructionPath(path)||rest.length)throw Error('Choose a Bitcoin script before selecting opcodes.');
         selectionCodes(arg);
@@ -499,10 +486,8 @@ function parse(text){
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const btn=(a,label,cls='',extra='')=>'<button type="button" data-al-action="'+esc(a)+'" class="'+cls+'" '+extra+'>'+esc(label)+'</button>';
 const opts=(items,sel)=>items.map(([k,n])=>'<option value="'+esc(k)+'" '+(String(sel)===k?'selected':'')+'>'+esc(n)+'</option>').join('');
-const rangeTitles={sat_ranges:'Unspent ranges',historical_sat_ranges:'Ranges at creation',satline:'Range movements'};
 function processTitle(step){
-  const [op,mode]=words(step);
-  if(op==='ledger'&&satMode(mode))return rangeTitles[mode];
+  const [op]=words(step);
   return processes[op]||friendly(op);
 }
 function describe(step){
@@ -519,22 +504,14 @@ function describe(step){
   }
   if(op==='instruction')return instructionParts[v][0];
   if(op==='field')return friendly(v);
-  if(op==='assign_ranges')return orderName(orderOf(step));
-  if(Object.hasOwn(tracking,op))return tracking[op][1];
-  if(op==='ledger')return ledgers[v][0]+(satMode(v)?' · '+orderName(orderOf(step)):'');
-  if(op==='mark'){
-    const [,,,offset,length,label]=words(step);
-    return label+' · output '+group+' · '+(length==='*'?'from sat '+offset:length+' sats at '+offset);
-  }
-  if(op==='propagate')return 'Through spends · '+orderName(orderOf(step));
+
   if(op==='allocate')return v.split(',').length+' destinations · '+(orderOf(step)===defaultAllocationOrder?'Default order':'Custom order');
-  if(op==='resolve'||op==='track')return operationOf(step).title;
+
   if(op==='encode'||op==='decode')return codecs[step][2];
   if(op==='tally')return 'By '+friendly(group);
-  if(op==='link_claims')return decodeReader(step).claim_pattern;
-  if(op==='number_positions')return 'From Genesis';
+
   if(op==='unseen'||op==='first')return 'By '+friendly(group);
-  if(op==='commit')return 'Chain by '+friendly(group);
+
   if(op==='sequence'&&group!==undefined)return (v==='up'?'Up':'Down')+' from '+group;
   if(op==='sequence')return v==='up'?'0, 1, 2, …':'−1, −2, −3, …';
   if(op==='since'||op==='between'&&group==='*')return 'From block '+v;
@@ -616,7 +593,6 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     '<div class="al-state"><label title="Run consecutive blocks from this height">Track start <input id="al-origin" type="number" min="0" value="0"></label></div>'+
     '<div class="al-row al-scope"><label>From <input type="number" min="0" id="al-from" value="'+start+'"></label><label>To <input type="number" min="0" id="al-to" value="'+start+'"></label>'+
     btn('test','Run test','primary','title="Test up to 32 consecutive blocks. Missing blocks are fetched temporarily."')+'</div></div>'+
-    '<div id="al-history" hidden></div>'+
     '<div id="al-alert" role="status" hidden></div><div class="al-workspace"><div class="al-scene"><canvas class="al-sky" aria-hidden="true"></canvas><div class="al-viewbar"><div class="al-route"></div></div><div class="al-scroll"><div class="al-tree"></div></div></div>'+
     '<div class="al-controls"></div>'+
     '<section class="al-drawer" id="al-drawer" aria-label="Alchemy results" hidden><div class="al-tools"><div class="al-summary" role="status"></div>'+
@@ -845,22 +821,10 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     const parent=path.length===1&&owner.get(path[0]);
     return parent&&bottles.some(b=>lineage(groupFor(field(b.path[0]))).includes(parent));
   }
-  function trackingHistory(){
-    const steps=new Set([path,...bottles.map(b=>b.path)].flatMap(p=>p.filter(s=>positionStep(s)||s==='track inscriptions')));
-    const summary=id('history');
-    summary.hidden=!steps.size;
-    if(!steps.size){summary.textContent='';return}
-    const starts=[...new Set([...steps].map(step=>{
-      if(!positionStep(step))return 767430;
-      const rules=global.GatewayPositionRules.decode(words(step)[1]);
-      return Math.max(rules.start,rules.number_from||0);
-    }))].sort((a,b)=>a-b);
-    const heights=starts.map(h=>Number(h).toLocaleString('en-US')).join(', ');
-    summary.textContent='Run Test needs spend history from Genesis. The timeline can resume from a matching checkpoint. Matches can receive numbers from '+(starts.length===1?'block ':'blocks ')+heights+'.';
-  }
+
   function actions(){
     updateStages();
-    trackingHistory();
+
     const done=!textDraft&&!paused.size&&panel!=='reader'&&panel!=='parser'&&bottles.length>0&&!!id('title').value.trim();
     // New recipes have one creation action. Editing a saved recipe must
     // respect a track that the user has deliberately removed.
@@ -892,7 +856,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     }
     q('.al-state').hidden=!needsState({path})&&!hasStatefulPath();
     id('title').disabled=id('origin').disabled=id('from').disabled=id('to').disabled=busy;
-    if(fromGenesis(path)||tips.some(fromGenesis)||bottles.some(b=>fromGenesis(b.path)))id('origin').disabled=true;
+
     controls.inert=stage.inert=busy;
     action('test').textContent=busy&&active==='test'?'Testing…':'Run test';
   }
@@ -996,7 +960,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     return f.group;
   }
   // The same inventory drives the menu and its shelf. Never show an empty category.
-  const categories={check:'Check',measure:'Measure',hash:'Hash',calculate:'Calculate',encode:'Encode',decode:'Decode',track:'Track'};
+  const categories={check:'Check',measure:'Measure',hash:'Hash',calculate:'Calculate',encode:'Encode',decode:'Decode'};
   const fieldCategory=f=>f.type==='bool'?'check':
     ['block_hash','txid','wtxid'].includes(f.id)?'hash':
     ['block_size','block_weight','tx_weight','stripped_size','tx_length'].includes(f.id)?'measure':
@@ -1023,26 +987,12 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       }
     }
     const op=(category,key,hint)=>add(category,{action:'op:'+key,title:parserLabels[key]||processes[key],hint});
-    if(root||source==='Transaction'||source==='Output')op('track','mark','Label an output or a range of sats within it');
-    if(positionStep(p.at(-1))&&protocols?.linkConfig&&global.GatewayPositionRules.decode(words(p.at(-1))[1]).parent_tag)
-      op('check','link_claims','Verify parent registration, its spend, the target count and the first valid claim');
-    if(markStep(p.at(-1)))add('track',{action:'propagate',title:'Propagate',hint:'Follow the marked sats through later spends from Genesis'});
-    if(root||source==='Transaction'){
-      // Protocol recipes live in the library. Only Bitcoin sources belong here.
-      const lookup=operations.prevouts;
-      if(lookup)add('track',{action:'operation:prevouts',title:lookup.title,hint:lookup.description});
-      if(global.GatewayPositionRules)op('track','number_positions','Follow positions through spends and assign numbers using your rules');
-    }
-    if(source==='Input')op('track','inputs',tracking.inputs[1]+'. Uses transaction history from Genesis.');
-    if(p[0]==='decoded_output'||p[1]==='outputs')for(const key of ['derive_address','assign_ranges','remove_spent','movements','creation_status']){
-      if(trackingMode([...p,key]))op('track',key,tracking[key][1]+(p.length===1?'. Uses transaction history from Genesis.':''));
-    }
+
     if(completeWitness(p))op('decode','structure','Match instructions and read fields');
     if(x.type==='record'){
       op('check','unseen','Return true the first time each key appears and false when it repeats');
       op('calculate','tally','Count each distinct key across blocks');
-      if(p.at(-1).startsWith('first by ')&&scriptReader(p.slice(0,-1))&&recordFields(p)[words(p.at(-1))[2]]==='number')
-        op('hash','commit','Chain the first matches in block order');
+
     }
     add('calculate',{action:'sequence:up',title:'Count up',hint:'Number each row from 0, then 1, 2, …'});
     add('calculate',{action:'sequence:down',title:'Count down',hint:'Number each row from −1, then −2, −3, …'});
@@ -1255,11 +1205,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       libraryPaths=[...distinct.values()];
     }
     const activeSource=k=>model.sources.some(s=>equal(s,[k])&&!blocked(s));
-    // Tracking spends needs complete transactions in addition to the witness
-    // script. Make that extra read explicit and retain both independent paths.
-    const extra=p=>p[0]==='decoded_tx'&&!activeSource('decoded_tx');
-    const choices=libraryPaths.filter(({p})=>activeSource(p[0])||
-      extra(p)&&activeSource('decoded_witness_script')&&!blocked(['decoded_tx'])&&p[1].startsWith('track '));
+    const choices=libraryPaths.filter(({p})=>activeSource(p[0]));
     if(!choices.length)return;
     const box=add(review,'details','','al-vial-source al-library-steps');
     add(box,'summary','Use preset steps');
@@ -1281,9 +1227,9 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     },'primary');
     select.onchange=()=>{
       const {p,origin}=choices[select.selectedIndex];
-      use.textContent=extra(p)?'Add Transactions and branch':'Add branch';
+
       use.disabled=model.steps.some(s=>equal(s,p));
-      hint.textContent=use.disabled?'Already on the bench.':(extra(p)?'Also read complete transactions for spend history. ':'')+p.slice(1).map(s=>describe(s)).join(' / ')+
+      hint.textContent=use.disabled?'Already on the bench.':p.slice(1).map(s=>describe(s)).join(' / ')+
         (needsState(collection(p,''))?' / History from block '+origin:'');
     };
     select.onchange();
@@ -1646,8 +1592,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     for(const step of b.path.slice(1)){
       const [op,condition,level]=words(step),x=info(p);
       if(['sum','min','max','count'].includes(op)&&(!x.groups.includes(level)||(op!=='count'&&!x.numeric)))return false;
-      if(Object.hasOwn(tracking,op)&&!trackingMode([...p,step]))return false;
-      if(['resolve','track','ledger','number_positions','mark','propagate'].includes(op)&&next!=='decoded_tx')return false;
+
       if(['encode','decode'].includes(op)&&x.type!==codecs[step][0])return false;
       if(op==='structure'&&next!=='decoded_witness_script')return false;
       if(op==='parse'&&(x.hash||!canParse(condition,x.type)))return false;
@@ -2096,11 +2041,10 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
             (path.at(-1).startsWith('opcodes ')?btn('edit-opcodes','Edit opcodes'):'')+
             (completeWitness(path)?btn('read','Read structure'):'')+
             (sequenceStep(path.at(-1))?btn('edit-counter','Edit counter'):'')+
-            (positionStep(path.at(-1))?btn('edit-positions','Edit rules'):'')+
-            (claimStep(path.at(-1))?btn('edit-claims','Edit claims'):'')+
+
             (scriptReader(path)?btn('edit-reader','Edit rules'):'')+
             (allocatable(path.at(-1))?btn('edit-allocation','Edit allocation'):'')+
-            (markStep(path.at(-1))||propagates(path.at(-1))?btn('edit-mark','Edit mark'):'')+
+
             (path.at(-1).startsWith('parse ')?btn('edit-parser','Edit fields'):'')+
             (path.at(-1).startsWith('memory ')?btn('edit-memory','Edit memory'):'')+
             (input.type==='record'?btn('op:field','Extract field')+btn('op:memory','Memory','','title="Look up or update a value for each key across blocks"'):'')+
@@ -2384,23 +2328,18 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       return ['structure','field','range'].includes(op)?describe(s):(processes[op]||friendly(op))+' · '+describe(s);
     })].join(' → ');
   }
-  function checkColourConflict(step,previous){
-    if(bottles.some(({path:p})=>propagates(p[2])&&p[1]!==previous&&p[1]!==step&&words(p[1])[5]===words(step)[5]))
-      throw Error('Another tracked range already uses this label. Choose a different label.');
-  }
+
   function allocationOrder(){return directionNames.map(name=>id(name).value).join(' ')}
   function showAllocation(){
-    const generic=!!id('capacities'),policy=allocationOrder();
+    const policy=allocationOrder();
     const [take,fill,reserve]=words(policy);
     const title=id('order-name'),example=id('order-example');
-    title.textContent=generic?(policy===defaultAllocationOrder?'Default order':'Custom order'):orderName(policy);
+    title.textContent=policy===defaultAllocationOrder?'Default order':'Custom order';
     title.classList.toggle('al-custom',policy!==defaultAllocationOrder);
     try{
-      // The generic example matches the six-unit preset. Fees use two sats.
-      // Use integer endpoints, with no expansion into individual satoshis.
-      const sizes=checkedCapacities(generic?id('capacities').value:'2,3').split(',').map(BigInt);
+      const sizes=checkedCapacities(id('capacities').value).split(',').map(BigInt);
       const paid=sizes.reduce((n,size)=>n+size,0n);
-      const excess=generic?1n:2n;
+      const excess=1n;
       const total=paid+excess>18446744073709551615n?18446744073709551615n:paid+excess;
       const base=reserve==='first'?total-paid:0n;
       let used=0n;
@@ -2409,44 +2348,25 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
         const pos=fill==='first'?used:paid-used-size;
         const low=base+(take==='first'?pos:paid-pos-size),high=low+size-1n;
         used+=size;
-        return '<div><span>'+(generic?'Destination ':'Output ')+i+'</span><strong>'+
+        return '<div><span>Destination '+i+'</span><strong>'+
           (size===0n?'Empty':take==='first'?span(low,high):span(high,low))+'</strong></div>';
       });
-      example.innerHTML='<p>Example · '+total+(generic?' units':' sats')+' numbered from 0</p>'+
-        rows.join('')+'<div><span>'+(generic?'Remainder':'Fee')+'</span><strong>'+
+      example.innerHTML='<p>Example · '+total+' units numbered from 0</p>'+
+        rows.join('')+'<div><span>Remainder</span><strong>'+
         (total===paid?'Empty':reserve==='first'?span(0n,base-1n):span(paid,total-1n))+'</strong></div>';
     }catch(e){example.textContent=e.message}
   }
   function applyAllocation(){
     const previous=path.at(-1),editing=op==='edit-allocation';
     const policy=allocationOrder();
-    const generic=!!id('capacities');
-    const ranges=previous?.startsWith('assign_ranges ');
-    const base=ranges?'assign_ranges':generic?'allocate '+checkedCapacities(id('capacities').value):propagates(previous)?'propagate':'ledger '+ledgerMode(path);
-    let step=ranges||generic||policy!==defaultAllocationOrder?base+' '+policy:base;
+    const step='allocate '+checkedCapacities(id('capacities').value)+' '+policy;
     if(!editing){connect(step);return}
-    // Preserve explicit default directions if an imported step used them.
-    if(!generic&&policy===orderOf(previous))step=previous;
+
     if(step!==previous){
       const next=[...path.slice(0,-1),step],all=[...bottles.map(b=>b.path),...tips];
       if(all.some(p=>prefix(next,p)))throw Error('That allocation already has a branch. Select its flask to continue.');
-      const shared=ranges||previous.startsWith('ledger ');
-      const affected=all.filter(p=>shared?satMode(ledgerMode(p)):prefix(path,p));
-      // The signed direction fields exist only on custom trackers.
-      if(!generic&&policy===defaultAllocationOrder){
-        const removed=shared?['stride','source_stride']:['source_step','origin_step'];
-        for(const p of affected)for(const child of p.slice(shared?(p[1]==='outputs'?3:2):path.length)){
-          if(/^(commit by |parse |allocate )/.test(child))break;
-          const field=dependencyFields(child).find(k=>removed.includes(k));
-          if(field)throw Error('Remove the branch using '+field+' before switching to first in, first out with fees last.');
-        }
-      }
-      for(const p of affected){
-        if(!shared)p[path.length-1]=step;
-        else if(p[0]==='decoded_output')p[1]='assign_ranges '+policy;
-        else if(p[1]==='outputs')p[2]='assign_ranges '+policy;
-        else p[1]='ledger '+ledgerMode(p)+(policy===defaultAllocationOrder?'':' '+policy);
-      }
+      const affected=all.filter(p=>prefix(path,p));
+      for(const p of affected)p[path.length-1]=step;
       if(affected.length)change();
       path=next;arrival=step;clearTest();
     }
@@ -2705,68 +2625,32 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
           btn('apply-counter','Update counter','primary');
         return
       }
-      if(op==='link_claims'||op==='edit-claims'){
-        const editing=op==='edit-claims',config=editing?decodeReader(path.at(-1)):protocols.linkConfig;
-        const labels={registry_pattern:'Registration pattern',claim_pattern:'Claim pattern',registry_key:'Block height key',item_key:'Transaction index key',media:'Media type',start:'First eligible block'};
-        controls.innerHTML=header('Link claims',back)+note('Each registration names a block. A claim must spend the registered parent and name a transaction within that block. The first valid pair wins.')+
-          Object.entries(labels).map(([k,label])=>'<label>'+label+'<input id="al-claim-'+k+'" value="'+esc(String(config[k]))+'" spellcheck="false"></label>').join('')+
-          note('Use braces around each decimal key in the patterns. Claims are checked against the original bytes.')+
-          btn('apply-claims',editing?'Update claims':'Link claims','primary');
-        return
-      }
-      if(op==='number_positions'||op==='edit-positions'){
-        const rules=global.GatewayPositionRules,editing=op==='edit-positions';
-        const config=editing?rules.decode(words(path.at(-1))[1]):rules.defaults();
-        controls.innerHTML=header('Number marked positions',back)+'<div id="al-position-rules" class="al-reader"></div>'+
-          '<div class="al-row al-position-actions">'+btn('apply-positions',editing?'Update rules':'Connect','primary')+'</div>';
-        rules.render(id('position-rules'),config);
-        return
-      }
+
       if(op==='edit-allocation'||op==='allocate'){
         const editing=op==='edit-allocation';
         const step=editing?path.at(-1):'allocate 2,3 '+defaultAllocationOrder;
-        const generic=step.startsWith('allocate '),directions=words(orderOf(step));
-        const labels=generic?['Take units from','Fill destinations from','Reserve remainder from']:['Take sats from','Fill outputs from','Reserve fees from'];
+        const directions=words(orderOf(step));
+        const labels=['Take units from','Fill destinations from','Reserve remainder from'];
         const options=[['first','First'],['last','Last']];
-        controls.innerHTML=header(generic?'Distribute':'Allocation',back)+
+        controls.innerHTML=header('Distribute',back)+
           '<div class="al-allocation">'+
-          (generic?'<label>Destination sizes<input id="al-capacities" value="'+esc(words(step)[1])+'" spellcheck="false" autocomplete="off"></label>'+
-            note('Enter up to 32 sizes separated by commas. Smaller inputs can leave destinations partly filled or empty.'):'')+
-          '<div class="al-order-row"><strong id="al-order-name"></strong>'+(generic?btn('reset-allocation','Use default'):'')+'</div>'+
+          '<label>Destination sizes<input id="al-capacities" value="'+esc(words(step)[1])+'" spellcheck="false" autocomplete="off"></label>'+
+            note('Enter up to 32 sizes separated by commas. Smaller inputs can leave destinations partly filled or empty.')+
+          '<div class="al-order-row"><strong id="al-order-name"></strong>'+btn('reset-allocation','Use default')+'</div>'+
           directionNames.map((name,i)=>select(name,labels[i],options,directions[i])).join('')+
-          note(generic?'Reserve the remainder first. The other units fill each destination in the chosen order.':'Set the fee aside first. The remaining sats fill outputs in the chosen order.')+
+          note('Reserve the remainder first. The other units fill each destination in the chosen order.')+
           '<div id="al-order-example" aria-live="polite"></div>'+
-          (editing?note(step.startsWith('ledger ')||step.startsWith('assign_ranges ')?'Updates all numbered range branches in this recipe.':'Updates all branches below this flask.'):'')+
+          (editing?note('Updates all branches below this flask.'):'')+
           btn('apply-allocation',editing?'Update allocation':'Connect','primary')+'</div>';
         showAllocation();return
       }
-      if(op==='mark'){
-        const editing=markStep(path[1]);
-        const [,txid,vout,offset,length,label]=editing?words(path[1]):['mark',firstReward,'0','0','*','blue'];
-        const input=(key,title,value,attrs='')=>'<label>'+title+'<input id="al-mark-'+key+'" value="'+esc(value)+'" spellcheck="false" autocomplete="off" '+attrs+'></label>';
-        controls.innerHTML=header(editing?'Edit mark':'Mark an output',back)+
-          note('Use the transaction that created the output. Output numbers and sat offsets start at zero.')+
-          '<div class="al-mark"><label>Funding transaction ID<textarea id="al-mark-txid" rows="3" spellcheck="false" autocomplete="off">'+esc(txid)+'</textarea></label>'+
-          '<div class="al-gate">'+input('vout','Output number',vout,'inputmode="numeric"')+input('label','Label',label)+
-          input('start','First sat offset',offset,'inputmode="numeric" placeholder="0"')+
-          input('length','Length in sats',length==='*'?'':length,'inputmode="numeric" placeholder="Remainder"')+'</div></div>'+
-          note('Leave length blank to mark through the end of the output. The range must fit the funded amount.')+
-          (editing?note('This edit updates every connected branch of this mark.'):note('The example uses the first output of block 1. Run a test at the funding block to see the mark.'))+
-          btn('apply-mark',editing?'Update mark':'Connect','primary')+
-          note('Choose Track → Propagate on the mark to follow later spends from Genesis.');
-        return
-      }
+
       if(op==='since'){
         const existing=isGate(path.at(-1));
         controls.innerHTML=header(existing?'Edit height range':'Height range',back)+
           heightInputs(path)+note('Both endpoints are included. Leave the first blank for Genesis or the last blank to keep going.')+
           note(existing?'This updates every branch below this flask. Clear both fields to remove the range.':'Only blocks in this range pass to the next step. Earlier steps still run.')+
           btn('since',existing?'Update range':'Connect','primary');
-        return
-      }
-      if(op==='commit'){
-        controls.innerHTML=header('Commit results',back)+note('Start at the first winning zero. Include every later block, even when there are no matches.')+
-          '<label>Registry hash<input id="al-registry" maxlength="64" spellcheck="false" placeholder="64 hex characters"></label>'+btn('commit','Connect');
         return
       }
 
@@ -2781,7 +2665,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       }
       if(op==='field'){
         const source=recordSource(path);
-        const label=source.startsWith('parse ')?words(source)[1].toUpperCase():source.startsWith('commit by ')?'Commit results':source.startsWith('ledger ')?ledgers[ledgerMode(path)][0]:operationOf(source)?.title||decodeReader(source).name;
+        const label=source.startsWith('parse ')?words(source)[1].toUpperCase():operationOf(source)?.title||decodeReader(source).name;
         controls.innerHTML=header('Extract from '+label,back)+'<div class="al-grid">'+Object.entries(recordFields(path)).map(([k,t])=>choice('project:'+k,friendly(k),({text:'Text',hex:'Hex bytes',number:'Number',bool:'True or false',sats:'Satoshis'})[t])).join('')+'</div>'+note('Each match can feed several branches. Select the reader again to extract another field.');
         return
       }
@@ -2820,7 +2704,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       return
     }
     if(panel==='bottle'||panel==='save-field'){
-      const prev=bottles[picked],suggestion=tipNames.get(JSON.stringify(path))||(path.at(-1).startsWith('instruction ')?words(path.at(-1))[1]:scriptReader(path)?'matches':path.at(-1).startsWith('field ')?words(path.at(-1))[1]:path.length===1?(savedInput(path[0])?field(path[0]).column||field(path[0]).bottle:path[0]):markStep(path.at(-1))?words(path.at(-1))[5]:propagates(path.at(-1))?'propagated':path.at(-1).startsWith('allocate ')?'distribution':positionStep(path.at(-1))?'positions':claimStep(path.at(-1))?'claims':operationOf(path.at(-1))?words(path.at(-1))[1]:rangeOf(path)?'sum_'+interval(collection(path,'')).toLowerCase().replace(/ /g,'_'):words(path.at(-1))[0]+'_'+x.level).replace(/[^a-z0-9_]/g,'_');
+      const prev=bottles[picked],suggestion=tipNames.get(JSON.stringify(path))||(path.at(-1).startsWith('instruction ')?words(path.at(-1))[1]:scriptReader(path)?'matches':path.at(-1).startsWith('field ')?words(path.at(-1))[1]:path.length===1?(savedInput(path[0])?field(path[0]).column||field(path[0]).bottle:path[0]):path.at(-1).startsWith('allocate ')?'distribution':operationOf(path.at(-1))?words(path.at(-1))[1]:rangeOf(path)?'sum_'+interval(collection(path,'')).toLowerCase().replace(/ /g,'_'):words(path.at(-1))[0]+'_'+x.level).replace(/[^a-z0-9_]/g,'_');
       let name=suggestion,k=2;while(bottles.some(b=>b.name===name))name=suggestion+'_'+k++;
       const input='<label>Field name<input id="al-name" maxlength="48" value="'+esc(prev?.name||name)+'"></label>';
       if(panel==='save-field'){
@@ -2927,6 +2811,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
           if(rest.length&&!/^(running|every [1-9]\d*)$/.test(rest.join(' ')))fail('Expected running or every followed by a block count.');
           names.add(arg);
         }
+        if(retired.has(op))fail(retiredMessage(op));
         if(!['blocks','state','source','ingredient','branch','collect'].includes(op)&&!Object.hasOwn(processes,op))fail('Unknown recipe operation.');
       }
       if(!names.size||!lines.at(-1).startsWith('collect '))throw Error('End the recipe with collect and a name.');
@@ -3407,8 +3292,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       if(!template)throw Error('Reopen the recipe library to choose a template.');
       reset(template);saved=null;dirty=true;root.scrollTop=0;
       if(template.title==='Distribute a count')id('from').value=id('to').value=6;
-      else if(bottles.some(b=>fromGenesis(b.path)))id('to').value=1;
-      else if(bottles.some(b=>b.path[1]?.startsWith('mark '+firstReward+' ')))id('from').value=id('to').value=1;
+
       render();showSaved();
       message(template.title+' · Editable draft. '+template.description);
       return
@@ -3425,7 +3309,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     if(cmd==='edit-parser'){openParser(words(path.at(-1))[1],true);return}
     if(!path.length&&cmd==='op'){
       if(arg==='since'){panel='block-range';group='Block';render();return}
-      group=['mark','number_positions'].includes(arg)?'Transaction':'Raw';path=[whole[group]];
+      group='Raw';path=[whole[group]];
     }
     if(cmd==='op'&&Object.hasOwn(parserLabels,arg)){openParser(arg,false);return}
     if(cmd==='add-parse'){
@@ -3476,11 +3360,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       }
       keepTip(next);alignRange(next);path=next;arrival=next.at(-1);panel='continue';picked=-1;view='preview';clearTest();render();return
     }
-    if(cmd==='commit'){
-      const hash=id('registry').value.trim().toLowerCase();
-      if(!/^[0-9a-f]{64}$/.test(hash))throw Error('Enter a 32-byte registry hash in hex.');
-      connect('commit by '+words(path.at(-1))[2]+' '+hash);return
-    }
+
     if(cmd==='edit-memory'){panel='config';op=cmd;render();return}
     if(cmd==='apply-memory'){
       const store=id('memory-store').value.trim(),action=id('memory-action').value;
@@ -3530,89 +3410,13 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       }
       panel='continue';picked=-1;view='preview';render();return
     }
-    if(cmd==='edit-claims'){panel='config';op=cmd;render();return}
-    if(cmd==='edit-positions'){panel='config';op=cmd;render();return}
-    if(cmd==='apply-positions'||cmd==='apply-claims'){
-      const rules=global.GatewayPositionRules;
-      let step;
-      if(cmd==='apply-claims'){
-        const config=Object.fromEntries(Object.keys(protocols.linkConfig).map(k=>[k,id('claim-'+k).value.trim()]));
-        if(!/^(0|[1-9][0-9]*)$/.test(config.start))throw Error('Enter a whole starting height from zero.');
-        config.start=Number(config.start);
-        step='link_claims '+encodeReader(claimRules(path.at(op==='edit-claims'?-2:-1),config));
-        if(op!=='edit-claims'){connect(step);return}
-      }else step='number_positions '+rules.encode(rules.read(id('position-rules')));
-      if(op==='edit-positions'||op==='edit-claims'){
-        const affected=[...bottles.map(b=>b.path),...tips].filter(p=>prefix(path,p));
-        const next=[...path.slice(0,-1),step];
-        if(!equal(path,next)){
-          const before=recordFields(path),after=recordFields(next);
-          for(const p of affected)for(const child of p.slice(shared?(p[1]==='outputs'?3:2):path.length)){
-            if(claimStep(child))claimRules(step,decodeReader(child));
-            if(/^(commit by |parse |allocate )/.test(child))break;
-            const key=dependencyFields(child).find(k=>before[k]!==after[k]);
-            if(key)throw Error('A connected branch uses '+friendly(key)+'. Keep that field or remove the branch first.');
-          }
-          if([...bottles.map(b=>b.path),...tips].some(p=>prefix(next,p)))throw Error('These rules already have a branch. Select its flask to continue.');
-          for(const p of affected)p[path.length-1]=step;
-          if(affected.length)change();
-          path=next;arrival=step;clearTest();
-        }
-        panel='continue';picked=-1;view='preview';render();return
-      }
-      if(hasStatefulPath()&&Number(id('origin').value)!==0)throw Error('Following positions starts at Genesis. Set the track start to 0 first.');
-      id('origin').value=id('from').value=id('to').value=0;
-      path=['decoded_tx'];group='Transaction';connect(step);return
-    }
+
     if(cmd==='edit-allocation'){panel='config';op=cmd;render();return}
     if(cmd==='reset-allocation'&&id('capacities')){
       directionNames.forEach((key,i)=>{id(key).value=words(defaultAllocationOrder)[i]});showAllocation();return
     }
     if(cmd==='apply-allocation'){applyAllocation();return}
-    if(cmd==='edit-mark'){panel='config';op='mark';render();return}
-    if(cmd==='apply-mark'){
-      const read=key=>id('mark-'+key).value.trim();
-      const step=checkedMark(read('txid').toLowerCase(),read('vout'),read('start')||'0',read('length')||'*',read('label'));
-      const editing=markStep(path[1]),previous=path[1];
-      if(editing&&step!==previous){
-        const all=[...bottles.map(b=>b.path),...tips];
-        if(all.some(p=>p[1]===step))throw Error('That mark already exists. Open its flask to add a branch.');
-        const affected=all.filter(p=>p[1]===previous);
-        if(propagates(path[2])||affected.some(p=>propagates(p[2])))checkColourConflict(step,previous);
-        for(const p of affected)p[1]=step;
-        path[1]=step;
-        if(affected.length)change();
-      }
-      const demo=words(step)[1]===firstReward;
-      if(demo&&!bottles.some(needsState)&&!needsState({path}))id('from').value=id('to').value=1;
-      if(editing){panel='continue';arrival=step;clearTest();render();return}
-      path=['decoded_tx'];group='Transaction';connect(step);return
-    }
-    if(cmd==='propagate'){
-      if(!markStep(path.at(-1)))throw Error('Choose a marked output first.');
-      checkColourConflict(path[1]);
-      if(hasStatefulPath()&&Number(id('origin').value)!==0)throw Error('Propagating a mark requires a track start of 0.');
-      id('origin').value=id('from').value=0;
-      id('to').value=words(path[1])[1]===firstReward?1:0;
-      const existing=[...bottles.map(b=>b.path),...tips].find(p=>p[1]===path[1]&&propagates(p[2]));
-      connect(existing?.[2]||'propagate');return
-    }
-    if(cmd==='op'&&Object.hasOwn(tracking,arg)){
-      if(!trackingMode([...path,arg]))throw Error('Choose a compatible tracking input.');
-      if(hasStatefulPath()&&Number(id('origin').value)!==0)throw Error('Tracking requires a track start of 0.');
-      if(!hasStatefulPath())id('from').value=id('to').value=0;
-      id('origin').value=0;
-      const existing=arg==='assign_ranges'&&[...bottles.map(b=>b.path),...tips].find(p=>satMode(ledgerMode(p)));
-      connect(arg==='assign_ranges'?arg+' '+(existing?orderOf(ledgerPath(existing)[1]):defaultAllocationOrder):arg);return
-    }
-    if(cmd==='operation'){
-      const step=operations[arg].step;
-      if(fromGenesis([step])){
-        if(hasStatefulPath()&&Number(id('origin').value)!==0)throw Error('Tracking outputs starts at Genesis. Set the track start to 0 first.');
-        id('origin').value=id('from').value=id('to').value=0;
-      }
-      path=['decoded_tx'];group='Transaction';connect(step);return
-    }
+
     if(['sequence','first','unseen','tally'].includes(cmd)){
       if(!path.length){path=['height'];group='Block'}
       if(!hasStatefulPath()&&!needsState({path})){
@@ -3786,11 +3590,17 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
     render()
   }
   let library=[];
-  const templates=global.GatewayAlchemyPresets?.templates(ledgers,trackingPaths)||[];
+  const templates=global.GatewayAlchemyPresets?.templates()||[];
   function showLibrary(tab){
     const savedTab=tab==='Saved';
     const tabs=['Saved','Presets'].map(n=>btn('shelf:'+n,n,'','aria-pressed="'+(tab===n)+'"')).join('');
     const card=(key,item)=>'<button type="button" class="al-choice" data-al-action="'+esc(key)+'"><span>'+esc(item.title)+'</span><small>'+esc(item.description||'Open the saved recipe')+'</small></button>';
+    const savedCard=(item,i)=>{
+      try{assertEditable(item.recipe)}catch(e){
+        return '<div class="al-choice" aria-disabled="true"><span>'+esc(item.title)+'</span><small>'+esc(e.message)+'</small></div>';
+      }
+      return card('load:'+i,item);
+    };
     const groups=[...new Set(templates.filter(t=>!t.parentTitle).map(t=>t.group))];
     const family=(item,i)=>{
       const variants=templates.map((t,j)=>t.parentTitle===item.title?card('preset:'+j,t):'').join('');
@@ -3798,7 +3608,7 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
       return variants?'<div class="al-preset-family">'+main+'<details><summary>Choose individual outputs</summary>'+variants+'</details></div>':main;
     };
     controls.innerHTML='<div class="al-tools"><h2>Recipe library</h2><div class="al-row">'+tabs+btn('continue','Close')+'</div></div>'+
-      (savedTab?(library.length?'<div class="al-grid">'+library.map((item,i)=>card('load:'+i,item)).join('')+'</div>':'<p class="al-note">No saved recipes yet. Choose a preset to start a draft.</p>'):
+      (savedTab?(library.length?'<div class="al-grid">'+library.map(savedCard).join('')+'</div>':'<p class="al-note">No saved recipes yet. Choose a preset to start a draft.</p>'):
         '<p class="al-note">Open a preset to change its fields and processes. Save your own copy when ready.</p>'+
         groups.map(g=>'<h3>'+esc(g)+'</h3><div class="al-grid">'+templates.map((item,i)=>item.group===g&&!item.parentTitle?family(item,i):'').join('')+'</div>').join(''));
     controls.scrollTop=0;
@@ -4093,8 +3903,6 @@ function mount({root,preview,validateText,page,save,addTrack,list,load,onActivit
   return {open,setVisible(v){visible=v;if(v)graph();else openTicket++},destroy(){stopLiquid();tubeObserver.disconnect();benchObserver.disconnect();skyObserver.disconnect();observer.disconnect();unsubscribe?.();el.remove()}};
 }
 
-
-
 // Ingredient medallions and extract drops share the brasswork of the vessels.
 let extractionGlassSerial=0;
 function extractionGlass(group){
@@ -4248,8 +4056,8 @@ function glass(c,kind,full,selected,phase=1){
   }
 
   const filter=kind==='filter'||kind==='first',meter=['count','measure','sequence','tally'].includes(kind);
-  const track=Object.hasOwn(tracking,kind)||['link_claims','memory','track','ledger','number_positions','propagate','mark'].includes(kind);
-  const crystal=['hash','hash256','commit'].includes(kind);
+  const track=kind==='memory';
+  const crystal=['hash','hash256'].includes(kind);
   const cone=['sum','min','max','calculate','allocate'].includes(kind);
   const reader=['parse','json','cbor','structure','decode','encode','resolve','field','instruction','opcodes'].includes(kind);
   const out=kind==='out';
@@ -4316,8 +4124,8 @@ function glass(c,kind,full,selected,phase=1){
   if(kind==='sequence'||kind==='tally')etch('M-10 11H-4V0H3V-11H9');
   if(kind==='check'||kind==='unseen')etch('M-18 0L-5 13 18 -11');
   if(crystal)etch('M-4 -13L-10 17M10 -13L4 17M-15 -4H16M-16 8H15');
-  if(track&&kind!=='mark')etch('M-23 0H-5L4 -12H22M-5 0L4 12H22M14 -19L22 -12 14 -5M14 5L22 12 14 19');
-  if(kind==='mark'){ring(15,'#0b2634',7);ring(15,gold,3.8);etch('M-20 0H-9M9 0H20M0 -20V-9M0 9V20')}
+  if(track)etch('M-23 0H-5L4 -12H22M-5 0L4 12H22M14 -19L22 -12 14 -5M14 5L22 12 14 19');
+
   if(kind==='encode')etch('M-19 -10L-7 2 -19 14M19 -10L7 2 19 14');
   if(kind==='decode'||kind==='resolve')etch('M-7 -10L-19 2 -7 14M7 -10L19 2 7 14');
   if(kind==='between'||kind==='since')etch('M-17 -10V16M17 -10V16M-17 3H17M-8 -5L-17 3 -8 11M8 -5L17 3 8 11');
@@ -4344,5 +4152,5 @@ function glass(c,kind,full,selected,phase=1){
   path('M-30 46L-32 49H-24L-23 46M30 46L32 49H24L23 46',gold,1,brass);
 }
 
-global.GatewayAlchemy={resultPosition,ledgerPath,mount,compile,parse,fingerprint,recordFields,ledgerFields,commitmentFields,templates:()=>global.GatewayAlchemyPresets.templates(ledgers,trackingPaths),readSchema:decodeReader,readerFields};
+global.GatewayAlchemy={resultPosition,ledgerPath,mount,compile,parse,inspect,fingerprint,recordFields,ledgerFields,commitmentFields,templates:()=>global.GatewayAlchemyPresets.templates(),readSchema:decodeReader,readerFields};
 })(window);

@@ -7,6 +7,9 @@ global.window=global;
 for(const file of ['script-opcodes','alchemy-fields','alchemy-protocols','alchemy-presets','alchemy'])require('../ui/shell/'+file+'.js');
 
 const templates=GatewayAlchemy.templates();
+const {active,retired}=require('./test-alchemy-catalogue');
+assert.deepEqual(templates.map(t=>t.title).sort(),[...active].sort());
+for(const [title,recipe] of Object.entries(retired))assert.throws(()=>GatewayAlchemy.parse(recipe),undefined,title);
 const find=title=>templates.find(t=>t.title===title).recipe;
 const brc=find('BRC-20 messages'),metadata=find('Inscription metadata (CBOR)');
 const mapping=(text,op)=>JSON.parse(Buffer.from(text.split('\n').find(l=>l.startsWith(op+' ')).slice(op.length+1),'base64url'));
@@ -15,10 +18,10 @@ assert.deepEqual(mapping(metadata,'parse cbor').find(f=>f.name==='first_trait').
 assert.equal(mapping(brc,'parse json').find(f=>f.name==='amount').type,'text');
 assert.match(brc,/\nfilter protocol eq brc-20\n/);
 
-const families=['BRC-20 index','BRC-420 index','BRC 2.0 index'];
-for(const [i,title] of families.entries()){
+const families=['BRC-420 index','BRC 2.0 index'];
+for(const title of families){
   const variants=templates.filter(t=>t.parentTitle===title);
-  assert.equal(variants.length,[3,2,2][i]);
+  assert.equal(variants.length,2);
   assert.deepEqual(GatewayAlchemy.parse(find(title)).bottles,
     variants.flatMap(t=>GatewayAlchemy.parse(t.recipe).bottles));
 }
@@ -51,7 +54,7 @@ def evaluate(recipe, script, named=False):
         return [(r["bottle"], r["value"]) for r in rows]
     return [r["value"] for r in rows]
 
-brc, metadata, licenses, program, withdrawals, references, index20, index420, index2, fields = json.load(sys.stdin)
+brc, metadata, licenses, program, withdrawals, references, index420, index2, fields = json.load(sys.stdin)
 source = "ab"*32 + "i3"
 def message(**values):
     return envelope(json.dumps(values).encode())
@@ -77,33 +80,12 @@ for combined, left, right in [(index420,licenses,references),(index2,program,wit
     expected = evaluate(left,mixed,True) + evaluate(right,mixed,True)
     assert len(expected)==2 and evaluate(combined,mixed,True)==expected
 
-# The combined tracker uses one state history and preserves message candidates
-# even when a later operation cannot spend the claimed amount.
-from test_alchemy_brc20 import ALICE, BOB, block, reveal, KeyedState
-steps, definition = alchemy.plan([s.split() for s in index20.splitlines()])
-state = KeyedState()
-def ledger(height,b):
-    for j,w in enumerate(b.witness):
-        w["data_offset"] = 80 + j * 300
-    rows=alchemy.run_block(steps,definition,b"",height,b,{},dict(work=500000,out=100000,bytes=32000000),state)
-    result={}
-    for r in rows:
-        result.setdefault(r["bottle"],[]).append(json.loads(r["value"]))
-    return result
-assert not ledger(767429,block(1,("fund",[],[(100,ALICE)]*4)))
-b=block(2,("cb",[],[(5000,BOB)]),("a",[("fund",0)],[(90,BOB)]),("b",[("fund",1)],[(90,ALICE)]),
-        ("c",[("fund",2)],[(90,ALICE)]),("d",[("fund",3)],[(90,ALICE)]))
-reveal(b,1,"deploy",max="5")
-reveal(b,2,"mint",amt="5")
-reveal(b,3,"transfer",amt="1.5")
-reveal(b,4,"transfer",amt="4")
-result=ledger(767430,b)
-assert [r["operation"] for r in result["brc20_messages"]]==["deploy","mint","transfer","transfer"]
-assert [r["event"] for r in result["brc20_events"]]==["deploy","mint","reserve"]
-assert [r["available"] for r in result["brc20_balances"]]==["5","3.5"]
-sent=ledger(767431,block(3,("cb3",[],[(5000,ALICE)]),("send",[("c",0)],[(90,BOB)])))
-assert "brc20_messages" not in sent and [r["event"] for r in sent["brc20_events"]]==["send"]
-assert [r["total"] for r in sent["brc20_balances"]]==["3.5","1.5"]
+# These messages remain available as candidate data irrespective of balances.
+events = b"".join(message(p="brc-20", op=op, tick="DEMO", amt=amount) for op,amount in [
+    ("deploy","5"),("mint","5"),("transfer","1.5"),("transfer","4")])
+rows = [json.loads(v) for v in evaluate(brc, events)]
+assert [r["operation"] for r in rows] == ["deploy","mint","transfer","transfer"]
+assert [r["amount"] for r in rows] == ["5","5","1.5","4"]
 
 # All three user-selectable fields reproduce the former whole record.
 import bitcoin, sources

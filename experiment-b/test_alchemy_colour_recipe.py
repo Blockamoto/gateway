@@ -1,5 +1,4 @@
 """Exercise Mark, Propagate and the surrounding recipe machinery."""
-import json
 import tempfile
 import unittest
 
@@ -7,9 +6,7 @@ import alchemy
 import alchemy_colour
 import bitcoin
 import sources
-from alchemy_ledger import KeyedState
 from engine import Engine, instructions
-from test_alchemy_ledger import block
 
 BLUE = "ab"*32
 SEED = "ingredient decoded_tx\nmark " + BLUE + " 0 0 * blue"
@@ -21,37 +18,16 @@ class ColourRecipeTests(unittest.TestCase):
         recipe = "blocks\n"+SEED.replace(BLUE,BLOCK_ONE)+"\ncollect blue"
         with tempfile.TemporaryDirectory() as tmp:
             engine = Engine(tmp)
-            result = engine.run(recipe, dict(mode="single",height=1))
-            self.assertEqual(json.loads(result.rows[0]["value"])["length"],5000000000)
-            tracking = recipe.replace("blocks\n","blocks\nstate from 0\n").replace("0 * blue","0 1000 blue")
-            tracking += "\npropagate\nfield length\ncollect length"
-            result = engine.run(tracking,dict(mode="range",start=0,end=1))
-            self.assertEqual(result.rows[-1]["value"],1000)
+            with self.assertRaisesRegex(ValueError, "Retired Alchemy step 'mark'"):
+                engine.run(recipe, dict(mode="single",height=1))
 
     def test_shared_ledger_and_two_labels(self):
         recipe = ("blocks\nstate from 0\n"+SEED+"\ncollect initial\npropagate\ncollect blue\n"
                   "ingredient decoded_tx\ntrack prevouts\ncollect funding\n"
                   "branch initial\npropagate\nfilter event eq move\nfield length\nsum by block\ncollect moved\n"+
                   SEED.replace("0 * blue","50 60 red")+"\npropagate\nbetween 2 *\ncollect red")
-        steps,spec = alchemy.plan(instructions(recipe))
-        blocks = [block(1,(BLUE,[],[(1000,"51"),(300,"51")])),
-                  block(2,("cb",[],[(5000000050,"51")]),("spending",[(BLUE,1),(BLUE,0)],[(500,"51"),(750,"51")]))]
-        saved = {}
-        for h,b in enumerate(blocks,1):
-            state = KeyedState(lambda keys:{key:saved.get(key) for key in keys})
-            rows = alchemy.run_block(steps,spec,b"",h,b,{},dict(work=2000,out=1000,bytes=1000000),state)
-            saved.update(json.loads(json.dumps(state.changes)))
-            if h==1:
-                self.assertFalse(any(r["bottle"]=="red" for r in rows))
-        def results(name):
-            return [json.loads(row["value"]) for row in rows if row["bottle"]==name]
-        blue = results("blue")
-        self.assertEqual([(r["offset"],r["origin_offset"],r["length"]) for r in blue],
-                         [(300,0,200),(0,200,750),(5000000000,950,50)])
-        self.assertEqual(results("red")[0]["offset"],350)
-        self.assertEqual(results("red")[0]["length"],60)
-        self.assertEqual(next(r["value"] for r in rows if r["bottle"]=="moved"),950)
-        self.assertFalse(any(k.startswith("amount/") for k in saved))
+        with self.assertRaisesRegex(ValueError, "Retired Alchemy step 'mark'"):
+            alchemy.plan(instructions(recipe))
 
     def test_plan_rejects_ambiguous_or_invalid_marks(self):
         for body in [SEED+"\nfilter event eq seed\npropagate",SEED+"\npropagate\npropagate",

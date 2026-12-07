@@ -9,11 +9,9 @@ import json
 from pathlib import Path
 import unittest
 
-import alchemy
-import alchemy_operations as ops
-from engine import instructions
+from legacy_reference import operations as ops
 from alchemy_ledger import KeyedState
-from test_alchemy_linked_claims import RULE, recipe
+from test_alchemy_linked_claims import RULE, claim_rules
 from alchemy_ord import DEFAULT_RULES, MODES, transition, _envelopes
 from bitcoin import ParsedBlock, parse_block
 
@@ -76,8 +74,7 @@ class ParentEvidenceTests(unittest.TestCase):
         envelope, = _envelopes(stack, parent_tag=b"\\x03")
         self.assertEqual(bytes.fromhex(envelope["body"]), b"0.bitmap")
         registration = dict(envelope, tx_index=tx["tx_index"], position_id=PARENT)
-        steps, _ = alchemy.plan(instructions(recipe(dict(RULE, start=792435), start=792435)))
-        config = steps[2][1]
+        config = claim_rules(dict(RULE, start=792435), start=792435)
         counts = len(read(0).transactions)
         self.assertEqual(counts, 1)
 

@@ -36,7 +36,7 @@ func TestBBalancesSelectedHistory(t *testing.T) {
 	a, blocks := transactionRunFixture(t)
 	defer a.registerBRecipeRoutes(http.NewServeMux())()
 	installBlockOneHeader063(t, a)
-	const recipe = "blocks\nstate from 0\ningredient decoded_tx\nledger outputs\nmemory totals add height value_sats\ncollect balances\nfilter memory_applied eq true\ncollect filtered"
+	const recipe = "blocks\nstate from 0\ningredient decoded_header\nparse json W3sibmFtZSI6ICJub25jZSIsICJwYXRoIjogWyJub25jZSJdLCAidHlwZSI6ICJ1aW50In0sIHsibmFtZSI6ICJ0aW1lc3RhbXAiLCAicGF0aCI6IFsidGltZXN0YW1wIl0sICJ0eXBlIjogInVpbnQifV0\nmemory totals add nonce timestamp\ncollect balances\nfilter memory_applied eq true\ncollect filtered"
 	e, err := a.saveBTrack(ctx, bTrackEntry{ID: "test-balances", Title: "Balances", Recipe: recipe}, "")
 	if err != nil {
 		t.Fatal(err)
@@ -86,15 +86,15 @@ func TestBBalancesSelectedHistory(t *testing.T) {
 		t.Fatal(first)
 	}
 	row := first["rows"].([]any)[0].(map[string]any)
-	if row["total"] != "5000000000" || row["changed"] != float64(0) {
+	if row["total"] != "1231006505" || row["changed"] != float64(0) {
 		t.Fatal(row)
 	}
 	more := "&cursor=" + first["next"].(string)
 	call(0, "balances", more, 409)
 	call(1, "balances", more+"&key=1", 409)
-	scoped := call(1, "balances", "&key=0", 200)
+	scoped := call(1, "balances", "&key=2083236893", 200)
 	for scoped["state"] == "checking" {
-		scoped = call(1, "balances", "&key=0&cursor="+scoped["next"].(string), 200)
+		scoped = call(1, "balances", "&key=2083236893&cursor="+scoped["next"].(string), 200)
 	}
 	if scoped["count"] != float64(1) || scoped["changes"] != float64(1) || scoped["checked_through"] != float64(1) {
 		t.Fatal(scoped)
@@ -106,7 +106,7 @@ func TestBBalancesSelectedHistory(t *testing.T) {
 	call(1, "balances", more, 409)
 	call(1, "balances", "&offset=0", 400)
 	back := "&cursor=" + last["page_cursor"].(string) + "&offset=0"
-	call(1, "balances", back+"&key=0", 409)
+	call(1, "balances", back+"&key=2083236893", 409)
 	again := call(1, "balances", back, 200)
 	if again["offset"] != float64(0) || again["page_cursor"] != nil || again["rows"].([]any)[0].(map[string]any)["changed"] != float64(0) {
 		t.Fatal(again)

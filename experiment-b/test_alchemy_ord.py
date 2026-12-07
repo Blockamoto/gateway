@@ -148,18 +148,8 @@ collect numbers
 ingredient decoded_tx
 ledger historical_sat_ranges
 collect ranges"""
-        steps, definition = alchemy.plan([l.split() for l in recipe.splitlines()])
-        state = KeyedState()
-        budget = dict(work=500000, out=100000, bytes=32000000)
-        seed = block(JUBILEE-2, ("fund",[],[(100,OP_TRUE)]))
-        alchemy.run_block(steps,definition,b"",JUBILEE-2,seed,{},budget,state)
-        b = block(JUBILEE-1, ("cb",[],[(subsidy(JUBILEE-1),OP_TRUE)]),
-                  ("first",[("fund",0)],[(100,OP_TRUE)]))
-        witness(b,1,0,TEXT+TEXT)
-        rows = alchemy.run_block(steps,definition,b"",JUBILEE-1,b,{},budget,state)
-        self.assertEqual([r["value"] for r in rows if r["bottle"]=="numbers"],[0,-1])
-        self.assertEqual(len([r for r in rows if r["bottle"]=="ranges"]),2)
-        self.assertEqual(len([r for r in rows if r["bottle"]=="records"]),2)
+        with self.assertRaisesRegex(ValueError, "Retired Alchemy step 'track'"):
+            alchemy.plan([l.split() for l in recipe.splitlines()])
 
     def test_pinned_mainnet_envelopes(self):
         import bitcoin

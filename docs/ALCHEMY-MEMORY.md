@@ -9,30 +9,30 @@ Open **Alchemy** in a new draft. Choose **Recipe text**, paste the following, th
 ```text
 blocks
 state from 0
-ingredient decoded_tx
-ledger outputs
-memory totals add vout value_sats
+ingredient value_sats
+allocate 5000000000 first first last
+memory totals add destination length
 field memory_after
 collect running
-ingredient decoded_tx
-ledger outputs
-memory totals lookup vout -
+ingredient value_sats
+allocate 5000000000 first first last
+memory totals lookup destination -
 field memory_after
 collect current
 ```
 
-Each block has one output at index zero. The first branch adds its amount to the value stored under that index. The second reads the same key without changing it.
+Each block has one 50 BTC output. Distribute places its full amount in destination zero. The first branch adds the length of that allocation to the value stored for the destination. The second reads the same key without changing it.
 
 | Block | Running total in sats | Lookup in sats |
 | --- | ---: | ---: |
 | 0 | 5,000,000,000 | 5,000,000,000 |
 | 1 | 10,000,000,000 | 10,000,000,000 |
 
-This example groups unrelated outputs by their position for demonstration. A wallet balance would need an ownership key and rules for spends.
+This example groups both allocations by their shared destination for demonstration. A wallet balance would need an ownership key and rules for spends.
 
 ## Build a rule from a record
 
-In **Process**, select a record and choose **Memory**. From a blank bench, one way to produce a record is **Extract â†’ Transactions**, then **Process â†’ Transactions â†’ Track â†’ Previous output lookup**.
+In **Process**, select a record and choose **Memory**. From a blank bench, extract **Transactions → Outputs → Amount**. In **Process**, choose **Calculate → Distribute**, set a single capacity of 5000000000 and apply. Select the resulting record to add a Memory step.
 
 1. Name the memory and choose an action. **Look up** reads the current value. **Set if absent** accepts the first qualifying write. **Set** replaces a value. **Add** and **Subtract** update it.
 2. Choose one to four key fields in a consistent order. A pair such as asset and holder keeps separate totals for each holder of each asset.
@@ -49,7 +49,11 @@ In **Process**, select a record and choose **Memory**. From a blank bench, one w
 
 Memory belongs to a recipe revision and its checkpoint history. Use the same input path for a named store. Writes share one ordered key definition. Lookups may select other fields with matching types in the same positions. Adjacent rules run in source row order. A shared step feeding several collections writes once. A gap in prior coverage needs a compatible checkpoint or replay.
 
-## Verify a claimed parent before writing
+## Earlier parent tracking examples
+
+The next two sections document saved data from the previous preview. The current editor cannot run these examples. Verification of spent parents needs a general input lookup before these recipes can return.
+
+### Verify a claimed parent before writing
 
 1. Open **Presets â†’ Inscription numbers**. Under **Process**, select **Number marked positions â†’ Edit rules**.
 2. In **Verify parent links**, enter `03` as the parent tag and update the rules. Leaving the tag blank keeps the original fields. The matching range must include the parent's original registration.
@@ -64,7 +68,7 @@ The tracker follows the parent's position through spends. The child transaction 
 
 The [parent evidence test](../experiment-b/test_alchemy_parent_evidence.py) checks the original child transaction in block 843701 against the documented prior position and both funding amounts. It repeats the check with an unrelated parent ID and expects rejection. Run it from `experiment-b` with `python -B -m unittest test_alchemy_parent_evidence`.
 
-## Require both registration and proof of spend
+### Require both registration and proof of spend
 
 In the position rules choose **Position ID and number** and set the parent tag to `03`. Choose which positions qualify for registration. The following fragment uses a two-byte body as a deliberately simple example condition. Replace that condition with your actual registration rule. These lines go after the generated `number_positions` step.
 

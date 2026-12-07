@@ -58,22 +58,7 @@ async function main(){
       await click('edit-counter');await input.fill('101');
       assert(await page.locator('.al-controls').evaluate(e=>e.scrollWidth<=e.clientWidth+2));
       await click('apply-counter');assert.equal(await code(),base.replace('sequence up','sequence up 101')+'\nfilter ge 10\ncollect later');
-      const preset=await page.evaluate(()=>GatewayAlchemy.templates().find(p=>p.title==='Inscription numbers').recipe);
-      await open(preset);
-      assert.match(await history.innerText(),/Genesis.*matching checkpoint.*block 767,430/);
-      await click('edit-positions');
-      assert(await page.locator('.al-controls').evaluate(e=>e.scrollWidth<=e.clientWidth+2));
-      for(const [key,value] of Object.entries({number_from:'824544',regular_first:'101',flagged_first:'-51',sequence_first:'9007199254740993'})){
-        await page.locator('#al-position-'+key).fill(value);
-      }
-      await click('apply-positions');
-      assert.match(await history.innerText(),/824,544/);
-      assert.equal(await page.locator('#al-origin').inputValue(),'0');
-      const configured=await code();
-      await open(configured);await click('edit-positions');
-      assert.equal(await page.locator('#al-position-sequence_first').inputValue(),'9007199254740993');
-      assert.equal(await page.locator('#al-position-regular_first').inputValue(),'101');
-      await click('apply-positions');assert.equal(await code(),configured);
+      assert.equal(await act('edit-positions').count(),0);
       await click('new');assert(!(await history.isVisible()));
       assert.deepEqual(errors,[]);
       console.log('PASS default and custom counter precision, unsigned descendants, branch updates, tracking history and mobile layout');
@@ -81,4 +66,3 @@ async function main(){
   }finally{await browser.close()}
 }
 main().catch(err=>{console.error(err);process.exitCode=1});
-

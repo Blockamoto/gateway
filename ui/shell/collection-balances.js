@@ -5,7 +5,7 @@
   function choices(entry){
     if(!entry?.recipe)return [];
     const writers=new Map();
-    for(const {path} of global.GatewayAlchemy.parse(entry.recipe).bottles){
+    for(const {path} of (global.GatewayAlchemy.inspect || global.GatewayAlchemy.parse)(entry.recipe).bottles){
       path.forEach((step,index)=>{
         if(!step.startsWith('memory '))return;
         const [,store,action]=step.split(/\s+/);

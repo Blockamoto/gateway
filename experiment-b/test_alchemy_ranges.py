@@ -97,7 +97,7 @@ collect unrestricted"""
         self.assertEqual(len([r for r in rows if r[0]=="unrestricted"]),4)
 
     def test_sparse_funding(self):
-        from alchemy_operations import previous_amounts
+        from legacy_reference.operations import previous_amounts
         state = KeyedState()
         previous_amounts(block(1, ("a", [], [(0,"51"),(23,"51")])), 1, state)
         data = block(2, ("b",[],[]), ("c",[("a",0),("a",1)],[(20,"51")]), ("d",[("c",0)],[]))

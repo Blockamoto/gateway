@@ -1,4 +1,4 @@
-"""Independent FIFO proof. Only the comparison oracle runs Gateway's ledger.
+"""Independent FIFO proof. The comparison uses an offline reference ledger.
 
 The reference client knows the funding ranges at the start of the spend.
 It does not establish that checkpoint's provenance or replay the whole chain.
@@ -7,11 +7,9 @@ import json
 import unittest
 from collections import deque
 
-import alchemy
 import alchemy_fields
 import bitcoin
-from alchemy_ledger import KeyedState
-from engine import instructions
+from alchemy_ledger import KeyedState, transition
 from test_alchemy_ledger import block
 
 # Real mainnet block 170, also used by TestRecipeVerifiedSourceRealTransactionOrder.
@@ -97,7 +95,7 @@ def fifo(position, input_count, output_count, columns, prior):
 
 
 def gateway(raw, parsed, prior):
-    """Compare with production Assign ranges, including fees paid to coinbase."""
+    """Compare with the retired reference implementation, including fees paid to coinbase."""
     store = {}
     for point, parts in prior.items():
         txid = point.split(":")[0]
@@ -105,11 +103,7 @@ def gateway(raw, parsed, prior):
                                       value_sats=sum(b-a for a, b in parts), ranges=parts)
         store["count/" + txid] = store.get("count/" + txid, 0) + 1
     keyed = KeyedState(lambda keys: {key: store.get(key) for key in keys})
-    steps, definition = alchemy.plan(instructions(
-        "blocks\nstate from 0\ningredient decoded_output\n"
-        "assign_ranges first first last\nmovements\ncollect hops"))
-    rows = alchemy.run_block(steps, definition, raw, 170, parsed, {},
-                             dict(work=50000, out=1000, bytes=1000000), keyed)
+    rows = transition(parsed, 170, keyed, {"satline"}, {})["satline"]
     hops = []
     for row in rows:
         part = json.loads(row["value"])
@@ -162,6 +156,27 @@ class RangeInputTests(unittest.TestCase):
             (1, "b:1", 0, 1, 2, 20, 23),
             (1, "b:1", 3, "fee", 0, 23, 25),
         ])
+
+    def test_incomplete_vectors_fail_before_keyed_state_access(self):
+        for mutate, error in [
+                (lambda b: b.outputs.pop(), "Expected 2 output rows at transaction 1, got 1"),
+                (lambda b: b.inputs.pop(), "Expected 1 input rows at transaction 1, got 0"),
+                (lambda b: b.outputs[-1].update(output_index=0), "Expected output 1"),
+                (lambda b: b.outputs[-1].update(output_index=True), "Expected output 1"),
+                (lambda b: b.inputs[-1].update(txid="00"*32), "Wrong transaction identity"),
+                (lambda b: b.outputs[-1].update(block_hash="00"*32), "Wrong transaction identity"),
+                (lambda b: b.inputs[-1].pop("prev_vout"), "Invalid funding reference"),
+                (lambda b: b.inputs[-1].pop("prev_txid"), "Invalid funding reference"),
+                (lambda b: b.outputs[-1].pop("value_sats"), "Invalid amount"),
+                (lambda b: b.outputs[-1].pop("script_pubkey"), "Missing eligibility script")]:
+            with self.subTest(error=error):
+                parsed = bitcoin.parse_block(BLOCK_170, selected_mainnet_height=170)
+                mutate(parsed)
+                state = KeyedState(lambda _: self.fail("Read a checkpoint before verifying fields"))
+                with self.assertRaisesRegex(ValueError, error):
+                    transition(parsed, 170, state, {"satline", "utxo"}, {})
+                self.assertEqual(state.changes, {})
+                self.assertEqual(state.values, {})
 
     def test_client_rejects_incomplete_projections_before_allocating(self):
         for name, index, where in [("prev_txid", 0, "input 0"), ("prev_vout", 0, "input 0"),

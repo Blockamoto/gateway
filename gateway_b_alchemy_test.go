@@ -7,15 +7,16 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 )
 
 func TestAlchemyInterpreterCompatibility(t *testing.T) {
-	if got := bTrackInterpreter(); got != directOutputsInterpreter {
+	if got := bTrackInterpreter(); got != rawAlchemyInterpreter {
 		t.Fatalf("review the new interpreter for compatibility before updating the pin: %s", got)
 	}
 	for _, version := range []string{priorTableInterpreter, sparseTableInterpreter, blockFieldsInterpreter,
-		alchemyInterpreter, extendedAlchemyInterpreter, bottleInterpreter, structureInterpreter, ledgerInterpreter, parseInterpreter, progressInterpreter, sourceSpanInterpreter, instructionInterpreter, instructionFieldInterpreter, sharedScriptInterpreter, opcodeSetInterpreter, operationInterpreter, rangeInterpreter, colourInterpreter, allocationInterpreter, positionInterpreter, counterInterpreter, portableCounterInterpreter, directFieldInterpreter, savedFieldInterpreter, memoryInterpreter, registrationInterpreter, linkedClaimsInterpreter, outputStepsInterpreter, directOutputsInterpreter} {
+		alchemyInterpreter, extendedAlchemyInterpreter, bottleInterpreter, structureInterpreter, ledgerInterpreter, parseInterpreter, progressInterpreter, sourceSpanInterpreter, instructionInterpreter, instructionFieldInterpreter, sharedScriptInterpreter, opcodeSetInterpreter, operationInterpreter, rangeInterpreter, colourInterpreter, allocationInterpreter, positionInterpreter, counterInterpreter, portableCounterInterpreter, directFieldInterpreter, savedFieldInterpreter, memoryInterpreter, registrationInterpreter, linkedClaimsInterpreter, outputStepsInterpreter, directOutputsInterpreter, rawAlchemyInterpreter} {
 		prior := bTrackEntry{ID: "sample", Runnable: true, Interpreter: version}
 		if !prior.canRun() {
 			t.Fatalf("previous recipes must remain runnable: %s", version)
@@ -174,10 +175,9 @@ ingredient txid
 between 0 0
 sequence down
 collect negative
-ingredient decoded_tx
-track inscriptions
+ingredient txid
 between 824544 *
-collect numbered
+collect future
 ingredient txid
 sequence up 101
 collect manual`
@@ -214,58 +214,42 @@ collect manual`
 	}
 }
 
-func TestAlchemyColourCheckpoints(t *testing.T) {
+func TestAlchemyRetiredSteps(t *testing.T) {
 	ctx := context.Background()
-	a, blocks := transactionRunFixture(t)
+	a, _ := transactionRunFixture(t)
 	closeWorker := a.registerBRecipeRoutes(http.NewServeMux())
 	defer closeWorker()
-	installBlockOneHeader063(t, a)
-	const text = `blocks
-state from 0
-ingredient decoded_tx
-mark 0e3e2357e806b6cdb1f70b54c3a3a17b6714ee1f0e68bebb44a74b1efd512098 0 5 1000 blue
-collect seed
-propagate
-collect movements
-field length
-collect sats`
-	e, err := a.saveBTrack(ctx, bTrackEntry{ID: "alchemy-colour", Recipe: text, Title: "Test branches"}, "")
-	if err != nil || e.Kind != "alchemy" || e.State == nil || !e.State.Keyed {
-		t.Fatal(e, err)
+	for _, op := range []string{"inputs", "outputs", "creation_status", "derive_address", "assign_ranges", "remove_spent", "movements", "ledger utxo", "track brc20_events", "resolve stamps", "mark", "propagate", "number_positions", "link_claims", "commit by district"} {
+		text := "blocks\r\nstate from 0\ringredient decoded_tx\n  " + op + "\ncollect result"
+		entry := bTrackEntry{ID: "retired-check", Title: "Earlier draft", Recipe: text, Kind: "alchemy", Interpreter: directOutputsInterpreter, Runnable: true}
+		if entry.canRun() || entry.retiredStep() != strings.Fields(op)[0] {
+			t.Fatalf("older track should stay read-only for %s", op)
+		}
+		if _, err := a.saveBTrack(ctx, entry, ""); err == nil || !strings.Contains(err.Error(), "Retired Alchemy step") {
+			t.Fatalf("save must reject %s before writing a revision, got %v", op, err)
+		}
 	}
-	a.indexRunSourceBlock = func(_ context.Context, target blockTarget, _ string) (blockView, error) {
-		return blocks[target.Height], nil
+	entries, err := a.bTrackHeads(ctx)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("rejected drafts changed the library: %v %v", entries, err)
 	}
-	lo, hi := int64(0), int64(1)
-	req := indexRunRequest{In: &lo, Out: &hi, Consumers: []indexRunSelection{{Index: e.ID, Recipe: true, Armed: true}}}
-	plan, err := a.planIndexRun(ctx, req)
-	if err != nil || !plan.Ready {
-		t.Fatal(plan, err)
+	e := bTrackEntry{ID: "still-valid", Kind: "alchemy", Recipe: "blocks\ningredient value_sats\ncollect ledger", Interpreter: directOutputsInterpreter, Runnable: true}
+	if !e.canRun() {
+		t.Fatal("a bottle name is not an operation")
 	}
-	if _, err := a.startIndexRun(ctx, req, plan.PlanID); err != nil {
+	e.Kind, e.Recipe = "outputs", "blocks\ntransactions\noutputs"
+	if !e.canRun() {
+		t.Fatal("ordinary Bitcoin output projection must remain available")
+	}
+}
+
+func TestAlchemyRuntimeBoundary(t *testing.T) {
+	for _, name := range []string{"ledger", "address", "protocols", "brc20", "ord", "positions", "colour"} {
+		if _, err := bRecipeRuntime.ReadFile("experiment-b/alchemy_" + name + ".py"); err == nil {
+			t.Fatalf("specialised reader shipped: %s", name)
+		}
+	}
+	if _, err := bRecipeRuntime.ReadFile("experiment-b/alchemy_state.py"); err != nil {
 		t.Fatal(err)
-	}
-	if done := waitRun(t, a); done.Run.State != "complete" {
-		t.Fatal(done.Run)
-	}
-	store, err := openBTrackStore(a.dataDir, e.ID, e.Revision)
-	if err != nil {
-		t.Fatal(err)
-	}
-	genesis, first := bStateTestRead(t, store, blocks[0])
-	second, _ := bStateTestRead(t, store, blocks[1])
-	if len(genesis.Rows) != 0 || len(second.Rows) != 3 || second.Checkpoint.ParentUnit != first ||
-		string(second.Rows[2].Fields["value"]) != "1000" {
-		t.Fatal("incorrect mark or propagation history", genesis.Rows, second.Rows)
-	}
-	var raw string
-	var record struct {
-		Label string
-		Offset int
-		Event string
-	}
-	if json.Unmarshal(second.Rows[1].Fields["value"], &raw) != nil || json.Unmarshal([]byte(raw), &record) != nil ||
-		record.Label != "blue" || record.Offset != 5 || record.Event != "seed" {
-		t.Fatal("lost seed metadata", second.Rows[1])
 	}
 }

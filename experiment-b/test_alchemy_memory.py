@@ -129,8 +129,8 @@ class MemoryTests(unittest.TestCase):
                 records([event()],step+"\ncollect c")
 
     def test_real_blocks_and_required_history(self):
-        recipe = ("blocks\nstate from 0\ningredient decoded_tx\nledger outputs\n"
-                  "memory totals add event value_sats\nfield memory_after\ncollect amounts")
+        recipe = ("blocks\nstate from 0\ningredient value_sats\nallocate 5000000000 first first last\n"
+                  "memory totals add event length\nfield memory_after\ncollect amounts")
         with tempfile.TemporaryDirectory() as tmp:
             engine = Engine(tmp)
             result = engine.run(recipe, {"mode":"range","start":0,"end":1})

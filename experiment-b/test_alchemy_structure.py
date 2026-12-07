@@ -77,7 +77,8 @@ class StructureTests(unittest.TestCase):
         source = bytes(range(32, 64)).hex()
         state = alchemy_ledger.KeyedState()
         def step(rows, height):
-            return alchemy_structure.commit(rows, state, height, source, "district", registry, 6)
+            from legacy_reference.operations import commit
+            return commit(rows, state, height, source, "district", registry, 6)
         row = dict(_fields=dict(txid=bytes(range(32)).hex(), match_index=513, district=0))
         self.assertEqual(step([], 6), [])
         first = step([row], 7)[0]["_fields"]
@@ -92,24 +93,12 @@ class StructureTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "consecutive"):
             step([], 10)
 
-    def test_commit_recipe_starts_at_zero_and_exposes_fields(self):
+    def test_commit_recipe_is_retired_even_after_first(self):
         lines = [["blocks"], ["state", "from", "792435"], ["ingredient", "decoded_witness_script"],
                  instruction(**ORD), ["first", "by", "district"], ["commit", "by", "district", "aa"*32],
                  ["field", "winner_count"], ["collect", "counts"]]
-        steps, definition = alchemy.plan(lines)
-        keyed = alchemy_ledger.KeyedState()
-        for height, body, expected in [(792435, b"1.bitmap", []), (792436, b"0.bitmap", [1]), (792437, b"1.bitmap", [0])]:
-            block = SimpleNamespace(
-                transactions=[dict(tx_index=0, txid=f"{height:064x}", coinbase=False)],
-                witness=[dict(tx_index=0, input_index=0, item_index=i, data=value, data_offset=80)
-                         for i, value in enumerate((inscription(body), "c0"+"00"*32))],
-                header={"block_hash": "bb"*32})
-            rows = alchemy.run_block(steps, definition, b"", height, block, None,
-                                     dict(work=500000, out=100000, bytes=32000000), keyed)
-            self.assertEqual([r["value"] for r in rows], expected)
-        for broken in [lines[:4]+lines[5:], lines[:5]+[["commit","by","district","abc"]]+lines[6:]]:
-            with self.assertRaisesRegex(ValueError, "Commit by"):
-                alchemy.plan(broken)
+        with self.assertRaisesRegex(ValueError, "Retired Alchemy step 'commit'"):
+            alchemy.plan(lines)
 
     def test_decimal_capture_filters_whole_bytes_and_preserves_envelope_positions(self):
         invalid = [b"05.bitmap", b"43.bitmap", b"5.Bitmap", b"5.bitmap\n", b" 5.bitmap",

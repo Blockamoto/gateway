@@ -268,6 +268,25 @@ window.GatewayBitcoinSheet=(()=>{
       fitColumns?.syncHeaders();
       for(const {line} of targets.values())line.nextElementSibling.cells[0].colSpan=sizedHeaders.length;
     }
+    function refreshPublished(id,revision,from,to){
+      if(signal.aborted||!recipeFlights.size)return;
+      let i=keys.length;
+      for(const [column,flight] of recipeFlights){
+        const slot=i++;
+        if(column.recipe!==id)continue;
+        const cells=[];
+        for(const {data,line} of targets.values()){
+          const height=data.height??coords.height;
+          if(column.revision===revision&&(height<from||height>to))continue;
+          // An older in-flight response can only write to the detached node.
+          const content=el('div','…','sheet-value sheet-recipe-value');
+          line.cells[slot].replaceChildren(content);
+          if(column.revision!==revision){content.textContent='Recipe changed';continue}
+          cells.push({data:{txid:parentTxid,...coords,...data},content});
+        }
+        if(cells.length)recipeFields.render(column,cells,coords,AbortSignal.any([signal,flight.signal]),fitColumns);
+      }
+    }
     function applyFields(){
       headers.forEach((th,i)=>{
         const hide=i!==0&&hiddenFields?.has(kind+'.'+keys[i])===true;
@@ -633,7 +652,7 @@ window.GatewayBitcoinSheet=(()=>{
     if(initialHeight!==undefined)query.from=String(initialHeight);
     ready=load(0);
     sheet.dataset.sheetKind=kind;
-    sheet.gatewaySheet={refresh,reveal,applyFields,refreshRecipes:()=>applyRecipes(true),target:height=>targets.get(height),first:()=>displayed[0]?.height};
+    sheet.gatewaySheet={refresh,reveal,applyFields,refreshPublished,refreshRecipes:()=>applyRecipes(true),target:height=>targets.get(height),first:()=>displayed[0]?.height};
     return sheet.gatewaySheet;
   }
   return {mount,blocator,columns,names,titles,display};

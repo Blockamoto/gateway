@@ -177,3 +177,11 @@ A compiled browser trace isolated the extra three requests to the Explorer confi
 On the 30-height compiled demo the per-block column used three batch requests both before and after expanding block 1 and transaction 0, previously three then six. Desktop and narrow layouts preserved the four matching amounts, 28 uncovered blocks and UTXO snapshot. Tests replaced a block anchor and filled one gap while leaving another unindexed. Workspace, nested recovery and nine migration scenarios passed. This is a browser request measurement, not a disk benchmark.
 
 Next review the gap between a long-running recipe publishing a block and the matching Table cell becoming visible. Test mid-run publication and an interrupted run without refreshing every column on every poll. Legacy sparse-index parity is still open.
+
+## Published recipe rows
+
+An active consumer can advance independently of Bitcoin header and body coverage. The Table controller now treats a changed checkpoint as a hint to read the relevant visible positions. Each read still requires the selected revision and block hash. A replacement or rollback rechecks earlier positions. Unchanged polls do no extra work. Earlier requests can only update their detached cells.
+
+At 1360 and 390 pixels a second client started a two-block run while the compiled Table displayed 30 unindexed cells beside another recipe. Both values appeared on the next progress observation with one saved-field request for that recipe only. The other 28 heights stayed unindexed. The fixture tested repeated checkpoints, advances, rollbacks to before Genesis, an out-of-view update, a replaced block and partial publication. Workspace polling, recovery, the joined UTXO view and all nine migration CLI scenarios passed. The compiled run was short. Sustained concurrent indexing and legacy sparse parity remain open.
+
+Next hold a read across a rewind and a second publication. Check stale-response isolation, hidden rows, long-running progress, and any redundant network work queued during fast updates. Verify the earlier sparse-index fixtures separately without enabling disabled consumers.

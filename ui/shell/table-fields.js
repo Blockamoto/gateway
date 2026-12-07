@@ -239,6 +239,13 @@ window.GatewayTableFields=(()=>{
         else joinSaved(column,cells,coords,signal,resize);
       }
     };
+    function refreshPublished(id,revision,from,to){
+      if(root.hidden||doc.hidden||root.closest('[hidden]'))return;
+      if(focused?.id===id&&focusHeight>=from&&focusHeight<=to&&focusPanel.isConnected)
+        showCollection(focusHeight,focusOffset,true,true);
+      if(!selected.size)return;
+      for(const n of listing.querySelectorAll('.btc-sheet'))n.gatewaySheet?.refreshPublished(id,revision,from,to);
+    }
     function refreshRecipes(){
       if(!selected.size)return;
       for(const n of listing.querySelectorAll('.btc-sheet'))n.gatewaySheet?.refreshRecipes();
@@ -762,7 +769,7 @@ window.GatewayTableFields=(()=>{
       if(focused)return refreshTable();
       if(!root.hidden)return sheet?.refresh();
     }
-    return {activate,follow,savedRow,cancelFollow,refresh:refreshTable,refreshBlockView};
+    return {activate,follow,savedRow,cancelFollow,refresh:refreshTable,refreshBlockView,refreshPublished};
   }
   // Give each source its own scroll container. Hiding the Bitcoin sheet keeps
   // its grid, paging, filters and unsaved recipe draft in the same DOM.

@@ -88,6 +88,28 @@ const $ = id => document.getElementById(id);
 if (new URLSearchParams(location.search).get('embedded') === '1') document.body.classList.add('embedded');
 let selectedIndex='', definitions=[], status=null, timeline, explorer, resources;
 let tableCoverage;
+const tableProgress=new Map();
+// A reported checkpoint is a reason to re-read the saved values, never
+// evidence that a row exists. The normal Table readers verify every height.
+function refreshPublishedRows(run,fullRead){
+ const active=new Set();
+ for(const c of run?.consumers||[]){
+   if(!c.recipe_revision||!Number.isSafeInteger(c.height)||c.height< -1)continue;
+   const key=JSON.stringify([run.id,c.index,c.recipe_revision]);
+   active.add(key);
+   const old=tableProgress.get(key),height=c.height,added=c.added_blocks||0;
+   const stamp=JSON.stringify([height,added,c.block_hash,c.commitment]);
+   if(old?.stamp===stamp)continue;
+   tableProgress.set(key,{height,added,stamp});
+   if(fullRead||(!added&&!old?.added))continue;
+   // A regression or a replacement may invalidate earlier positions too.
+   const forward=old&&old.added>0&&height>old.height&&added>=old.added;
+   const from=forward?old.height+1:0;
+   const to=old&&!forward?Math.max(old.height,height):height;
+   indexBrowser.refreshPublished(c.index,c.recipe_revision,from,to);
+ }
+ for(const key of tableProgress.keys())if(!active.has(key))tableProgress.delete(key);
+}
 let fetching=false, refreshAgain=false, fullRefreshPending=false, statusRevision=0, refreshPromise, progressTimer=null;
 const terminalObservations=new Map();
 function message(text, error = false, source = 'action') {
@@ -154,7 +176,9 @@ async function refresh({progressOnly=false}={}) {
       timeline.health(healthy,{render:false}); timeline.render(status);alchemy.update(status);
       if(healthy&&workspaceVisible&&!document.hidden){
         const coverage=JSON.stringify(status.timeline?.tracks?.filter(t=>['headers','blocks','block-height','block-hashes'].includes(t.id)).map(t=>[t.id,t.coverage,t.tip]));
-        if(coverage!==tableCoverage||recovering||terminalRefresh){tableCoverage=coverage;indexBrowser.refreshTable();}
+        const fullRead=coverage!==tableCoverage||recovering||terminalRefresh;
+        if(fullRead){tableCoverage=coverage;indexBrowser.refreshTable();}
+        refreshPublishedRows(status.run?.run,fullRead);
       }
       resources?.health?.(healthy,{render:false});
       if(workspaceVisible)resources?.updateStatus?.();

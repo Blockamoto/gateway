@@ -22,7 +22,7 @@ const window={
   GatewayIndexTimeline:{mount(options){timelineOptions=options;return {health(){},render(status){received=status;},select:id=>selections.push(id),refreshRecipes(){},cancelPendingNavigation(){},acceptGlobalResource(){}};}},
   GatewayTimelineExplorer:{mount(){return {cancelResource(){},focus:value=>focus.push(value),navigate:address=>focus.push(address),health(){},setTab:name=>tabs.push(name),addToolPane:name=>panes.push(name)};}},
   GatewayAlchemyBridge:{mount({explorer}){explorer.addToolPane('alchemy');return {update(){},open(){}};}},
-  GatewayIndexBrowser:{mount(){return {activate(){},follow:value=>focus.push(value),refreshTable(){reads.push('all')},refreshBlockView(){reads.push('block')},refreshRecipes(){},suspend(){}};}},
+  GatewayIndexBrowser:{mount(){return {activate(){},follow:value=>focus.push(value),refreshTable(){reads.push('all')},refreshBlockView(){reads.push('block')},refreshPublished(...args){reads.push(Array.from(args))},refreshRecipes(){},suspend(){}};}},
   GatewayIndexWorkspace:{mountLayout(){}},
   GatewayWorkspaceResources:{mount(options){return {overview:address=>options.onResolved(address),health(){},updateStatus(){},showIndexDelete(){},suspend(){}};}}
 };
@@ -73,6 +73,16 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
   assert.equal(delay,1000,'Active jobs refresh progress more frequently');
   vm.runInContext("refreshSparseCoverage('table')",context);
   assert.equal(reads.at(-1),'all','An active run may have published a result');
+  const publish=run=>{context.trackRun=run;vm.runInContext('refreshPublishedRows(trackRun,false)',context)};
+  const consumer={index:'saved-recipe',recipe_revision:'pinned',height:4,added_blocks:1};
+  const run={id:'active',consumers:[consumer,{index:'headers',height:25}]};
+  const start=reads.length;
+  publish(run);publish(run);
+  consumer.height=6;consumer.added_blocks=3;publish(run);
+  consumer.height=3;consumer.added_blocks=1;publish(run);
+  assert.deepEqual(reads.slice(start),[['saved-recipe','pinned',0,4],['saved-recipe','pinned',5,6],['saved-recipe','pinned',0,6]]);
+  consumer.height=-1;consumer.added_blocks=0;publish(run);
+  assert.deepEqual(reads.at(-1),['saved-recipe','pinned',0,3],'Discarded checkpoints invalidate formerly covered heights');
   const beforeTerminal=reads.length;
   snapshot.run.run.state='complete';
   await vm.runInContext('refresh({progressOnly:true})',context);

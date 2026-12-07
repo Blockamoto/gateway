@@ -29,6 +29,7 @@ window.GatewayIndexBrowser=(()=>{
       follow(value){if(active)return inspector.follow?.(value);},
       refreshTable(){if(active)inspector.refresh?.();},
       refreshBlockView(){if(active)inspector.refreshBlockView();},
+      refreshPublished(...args){if(active)inspector.refreshPublished(...args);},
       suspend(){active=false;inspector.cancelFollow?.();}
     };
   }

@@ -41,7 +41,7 @@ const {chromium}=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-pri
           if(pathname.endsWith('/recipe-tracks'))return Response.json({recipes:entries});
           if(pathname.endsWith('/saved-blocks')){
             const index=q.get('recipe'),revision=q.get('revision'),batch=q.get('blocks').split(',');
-            if(batch.length!==10||revision!=='a'.repeat(64)||q.get('collection')!=='score')failures.push(url);
+            if(batch.length>10||revision!=='a'.repeat(64)||q.get('collection')!=='score')failures.push(url);
             reads.push(index);
             const pages=batch.map(pair=>{
               const height=Number(pair.split(':')[0]),anchor=data.blocks[height];
@@ -151,10 +151,17 @@ const {chromium}=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-pri
       assert.deepEqual(await readCounts(),[13,15,12],'A replaced block must revalidate the visible recipe columns');
       const beta=page.locator('td[data-recipe-column*="beta"]');
       await beta.nth(1).getByText('Not indexed',{exact:true}).waitFor();
+      await page.evaluate(()=>{window.published=1;table.refreshPublished('beta','a'.repeat(64),1,1)});
+      await beta.nth(1).getByText('1',{exact:true}).waitFor();
+      assert.deepEqual(await readCounts(),[13,16,12],'Only the recipe at the published height was re-read');
+      await page.evaluate(()=>table.refreshPublished('beta','a'.repeat(64),30,60));
+      assert.deepEqual(await readCounts(),[13,16,12],'Progress beyond the visible page requires no reads');
+      await page.evaluate(()=>{window.published=undefined;return table.refresh()});
+      await beta.nth(1).getByText('Not indexed',{exact:true}).waitFor();
       await page.evaluate(()=>{window.published=1;return table.refresh()});
       await beta.nth(1).getByText('1',{exact:true}).waitFor();
       assert.equal(await beta.nth(3).textContent(),'Not indexed');
-      assert.deepEqual(await readCounts(),[16,18,15],'Publication refresh must re-read visible results');
+      assert.deepEqual(await readCounts(),[19,22,18],'Publication refresh must re-read visible results');
       assert.deepEqual(await page.evaluate(()=>failures),[]);assert.deepEqual(errors,[]);
       await page.close();
       console.log('PASS recipe columns, all five row types, reordered outputs, missing coverage, conflicting IDs, revision and fork',width);

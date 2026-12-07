@@ -158,6 +158,33 @@ def fixture(source, fault):
     spender_fixture(source, vectors, fault)
 
 
+def write_locator_file(path, data, midstate):
+    # Go SHA-256 MarshalBinary state for files with one full compression
+    # block. Freeze the state after 64 bytes and append the buffered tail.
+    require(64 <= len(data) < 128, "Unexpected locator fixture length")
+    state = (b"sha\x03" + bytes.fromhex(midstate) + data[64:].ljust(64, b"\0") +
+             struct.pack(">Q", len(data)))
+    path.write_bytes(data)
+    path.with_name(path.name + ".receipt.json").write_bytes(encode({
+        "schema": 1, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+        "hash_state": base64.b64encode(state).decode("ascii"),
+    }))
+
+
+def active_fixture(source, conflict):
+    # Keep the head correct. In the conflict case the Genesis slot repeats
+    # the tip, with valid CRCs and a receipt for the actual table bytes.
+    table = b""
+    for commitment in (COMMITMENTS[1] if conflict else COMMITMENTS[0], COMMITMENTS[1]):
+        raw = bytes.fromhex(commitment)
+        table += raw + struct.pack("<I", zlib.crc32(raw))
+    midstate = ("5e17eb9a542e289b410f6ccc2e9350a2bf3a33366560d6f21d30048222547b99" if conflict else
+                "bc0f6afd760ce0e91af22a07986cb2288396839570297c6d4ca24132b3c9bbb7")
+    folder = source / "indexes" / "tx-locator" / "locators-v1"
+    folder.mkdir(exist_ok=True)
+    write_locator_file(folder / "active-packed-commits.bin", table, midstate)
+
+
 def reverse_fixture(source, conflict):
     # Retain Genesis only. This is the stock mainnet coinbase, with the
     # same 0.7.9 segment framing and catalogue offsets as the Go fixture.
@@ -187,15 +214,8 @@ def reverse_fixture(source, conflict):
     name = txid.hex()[2:4] + ".bin"
     record = struct.pack("<B32s32sQI", 1, txid, bytes.fromhex(COMMITMENTS[0]), 0, int(conflict))
     record += struct.pack("<I", zlib.crc32(record))
-    (shard / name).write_bytes(record)
-    # Go SHA-256 MarshalBinary state. The first 64 bytes of each record
-    # are identical, so the frozen compression state is shared.
-    mid = bytes.fromhex("1d7932cb3bb034277d97ddabedbd376085f1c313ac1aefa0342efc1bfd82cdc5")
-    state = b"sha\x03" + mid + record[64:].ljust(64, b"\0") + struct.pack(">Q", len(record))
-    (shard / (name + ".receipt.json")).write_bytes(encode({
-        "schema": 1, "bytes": len(record), "sha256": hashlib.sha256(record).hexdigest(),
-        "hash_state": base64.b64encode(state).decode("ascii"),
-    }))
+    # The ordinal follows the first 64 bytes, so both cases share a midstate.
+    write_locator_file(shard / name, record, "1d7932cb3bb034277d97ddabedbd376085f1c313ac1aefa0342efc1bfd82cdc5")
     return len(body)
 
 
@@ -206,11 +226,13 @@ def inventory(root):
             for p in [root, *root.rglob("*")]}
 
 
-def check(exe, scratch, fault, *, reverse=False):
+def check(exe, scratch, fault, *, reverse=False, active=False):
     source, stage = scratch / "source", scratch / "stage"
     # Construct each source before staging it, so a missing predecessor is
     # rejected by the chain check and not by an inventory change.
     fixture(source, fault)
+    if active:
+        active_fixture(source, fault == "wrong-interior")
     retained = reverse_fixture(source, fault == 'wrong-ordinal') if reverse else 0
     original = inventory(source)
 
@@ -238,14 +260,21 @@ def check(exe, scratch, fault, *, reverse=False):
     require(inventory(source) == original, "Compare modified the original profile")
     require(inventory(stage) == baseline, "Compare modified the staged profile or receipt")
     if fault:
-        expected = b"continuous tx-locator" if fault in ("missing-parent", "wrong-ordinal") else b"continuous txo-spender"
+        locator_fault = fault in ("missing-parent", "wrong-ordinal", "wrong-interior")
+        expected = b"continuous tx-locator" if locator_fault else b"continuous txo-spender"
         require(compared.returncode == 1 and not compared.stdout.strip() and
                 expected in compared.stderr.lower(), f"Expected {fault} rejection: {compared!r}")
+        if fault == "wrong-interior":
+            require(b"active table commitment mismatch at height 0" in compared.stderr.lower(),
+                    f"Expected Genesis commitment mismatch: {compared!r}")
         print(f"PASS {fault} rejected without changing either profile")
         return
     require(compared.returncode == 0, f"Compare failed: {compared.stderr!r}")
     report = json.loads(compared.stdout)
     require(report["Receipt"] == receipt["Checksum"], "Comparison used a different receipt")
+    if active:
+        table = report["ContinuousLocator"]["Active"]
+        require(table["State"] == "matched" and table["Checked"] == 2, table)
     lookup = report["ContinuousLocator"]["Reverse"]
     if reverse:
         expected = {"State": "matched", "Checked": 1, "Matched": 1, "Missing": 0}
@@ -264,7 +293,10 @@ def check(exe, scratch, fault, *, reverse=False):
     for key, count in (("VerifiedValues", 1), ("VerifiedScripts", 1),
                        ("ComparedValues", 0), ("ComparedScripts", 0)):
         require(type(facts[key]) is int and facts[key] == count, facts)
-    print("PASS two linked locators, V3 spender, one verified value and script, no body comparisons")
+    if active:
+        print("PASS both active locator commitments match the linked chain without retained bodies")
+    else:
+        print("PASS two linked locators, V3 spender, one verified value and script, no body comparisons")
 
 
 def main():
@@ -284,6 +316,8 @@ def main():
             check(exe, Path(tmp) / (fault or "linked"), fault)
         for fault in (None, "wrong-ordinal"):
             check(exe, Path(tmp) / (fault or "reverse"), fault, reverse=True)
+        for fault in (None, "wrong-interior"):
+            check(exe, Path(tmp) / (fault or "active"), fault, active=True)
 
 
 if __name__ == "__main__":

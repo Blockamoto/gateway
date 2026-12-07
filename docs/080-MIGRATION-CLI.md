@@ -72,7 +72,9 @@ When a continuous locator head exists, **ContinuousLocator.Reverse** reports a s
 - `missing` or `partial` means none or only some resolved. The original transaction inventory can still match. An old fork alone cannot establish a hit.
 - `no_overlap` means there was no retained transaction to check.
 
-The reader checks legacy shards and, for packed heads, the selected inner bucket. It disables repair and rejects corrupt receipts, data without a receipt and conflicting selected positions. Each distinct TXID gets one bounded lookup. Other buckets and the separate active-height table remain unchecked.
+The reader checks legacy shards and, for packed heads, the selected inner bucket. It disables repair and rejects corrupt receipts, data without a receipt and conflicting selected positions. Each distinct TXID gets one bounded lookup. Other buckets remain unchecked.
+
+**ContinuousLocator.Active** and **ContinuousSpender.Active** compare the active-height table with the linked checkpoints, including heights without retained bodies. If both table and receipt are absent, the state is `unavailable`. An incomplete pair, invalid size, digest mismatch, damaged slot or conflicting commitment stops comparison. A matched table reports `Checked` for the visible range. After a rewind, `ExtraSlots` counts acknowledged slots beyond the head. Their checksums are checked but their commitments do not extend the visible chain. The reader loads at most 64 MiB per table and never repairs the source.
 
 **ContinuousSpender** walks the native spend chain independently. It checks the original dependency fingerprint, checkpoint ancestry, layer metadata and immutable V3 translations, including heights without a staged body. For V2 and V3 the ordered transaction IDs must reproduce each header's Merkle root. For overlapping blocks the transaction input, previous transaction ID and output number must agree with the rebuilt recipe. A coinbase-only block can match with zero spend rows. A missing translation or conflicting spend stops the command without a partial report.
 
@@ -86,7 +88,7 @@ This is a comparison of selected stored facts. It does not validate every accele
 
 ### Reproduce the offline checks
 
-Run `python scripts/test-migration-079-continuous.py PATH_TO_GATEWAY_EXE` from the repository with a compiled client. The script checks two linked mainnet headers with and without the Genesis body. It compares a valid reverse result and rejects a rehashed wrong transaction position. It verifies rejection of a missing predecessor, missing translation, damaged output page or damaged enrichment record and checks both directory trees for writes. The Go test `TestMigration079CompareContinuousLocator` also covers full and partial overlap, a mixed legacy chain, invalid layouts and tampering.
+Run `python scripts/test-migration-079-continuous.py PATH_TO_GATEWAY_EXE` from the repository with a compiled client. The script checks two linked mainnet headers with and without the Genesis body. It compares a valid reverse result and rejects a rehashed wrong transaction position. With no retained bodies it also checks two active slots and rejects an incorrect first slot with a valid checksum and recomputed receipt. It verifies rejection of a missing predecessor, missing translation, damaged output page or damaged enrichment record and checks both directory trees for writes. The Go test `TestMigration079CompareContinuousLocator` also covers full and partial overlap, a mixed legacy chain, invalid layouts and tampering.
 
 ## Withdraw a comparison
 

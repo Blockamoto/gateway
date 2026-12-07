@@ -105,6 +105,7 @@ func migration079Continuous(id string, m migration079Manifest, headers []byte, s
 	}
 	reader := &indexStore{profileRoot: m.Source, dir: dir, definition: d, head: head}
 	var reverse migration079ReverseSample
+	var active migration079Active
 	layer.MembershipDigest = head.Commitment
 	next := head.Commitment
 	var from, height int64
@@ -139,6 +140,16 @@ func migration079Continuous(id string, m migration079Manifest, headers []byte, s
 		}
 		if c.From != from || c.Height != height || height < 0 || height >= int64(len(headers)/80) || from < 0 || from > height {
 			return fmt.Errorf("checkpoint gap or invalid range at height %d", height)
+		}
+		if layer.LegacyBlocks == 0 {
+			active, err = migration079ReadActive(reader, &c)
+			if err != nil {
+				return err
+			}
+			layer.Active = &active.report
+		}
+		if err := active.check(height, next); err != nil {
+			return err
 		}
 		header := headers[height*80 : height*80+80]
 		hash := hash256(header)

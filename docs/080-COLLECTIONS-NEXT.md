@@ -108,6 +108,13 @@ The 92 focused Go tests passed, including a 3,000-position selection bound, dupl
 
 Table now offers Bitcoin and Collections as sources. Only one recipe output supplies rows at a time. The UI uses the producer path to label Records, Aggregates and State. The two-block offline fixture returned one 5,000,000,000 sat total per block. In the compiled app, Edge at 1290 and 390 pixels passed source switching, restored filters with no stale rows, missing coverage, cancellation, balance and sat checks, spend links, transaction lookup and position navigation. The transaction jump initially left the wrong source active, and the split view squeezed the selector. Both cases passed after correction. Separate editor tests verified three sealed shapes in Overview and Collect and unchanged recipe text. The seven compiled migration cases passed again. No stored format or migration behavior changed.
 
-## Next review
+## Active-height review brief
 
 Check the separate active-height table against the actual linked commitments. Read its acknowledged prefix once, verify SHA-256 and per-slot CRCs, then compare each selected slot during the backwards walk. Keep absent legacy tables distinct from damaged receipts, handle a nonzero start and a stale suffix after rewind, and record how much was checked. Test a wrong interior commitment with a valid CRC and recomputed receipt. Keep both profiles unchanged and avoid live repair or cache writes.
+
+
+The read-only comparison verified legacy, packed and spender tables from a nonzero start, reported an extra slot after rewind and rejected incomplete pairs, damaged data and a rehashed interior mismatch. It reads each table once without using the live repair cache. All 16 top-level migration tests and nine compiled CLI scenarios passed. The clean offline preview accepted 46 recipes and the empty Collections link returned to Alchemy. No changes to the Table UI or installed profiles were required.
+
+## Next review
+
+Inspect the funding coordinates on continuous spend records. Where the staged profile has the referenced block, compare its transaction ID and output bounds with the declared position. Count independently matched and unverifiable positions separately. Test a valid outpoint with a wrong height or transaction index, a missing funding body and an earlier transaction in the same block. Prefer bounded reads grouped by funding height, keep the comparison read-only, and never turn missing evidence into a verified balance. Review how the result is explained in the CLI alongside the existing positional coverage counts.

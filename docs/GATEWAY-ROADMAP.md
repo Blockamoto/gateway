@@ -157,3 +157,11 @@ Next, [split composite fields](ALCHEMY-FIELD-JOINS.md) behind grouped selection 
 ### Individual collection vials
 
 The [individual vial contract](ALCHEMY-FIELD-JOINS.md) now applies to all 22 library drafts. Test projections against unchanged Bitcoin fields, archived script matches and typed saved sources. Next, verify dense Timeline writes and recovery costs, including repeated child groups and sparse records with no selected values. Keep independent-source joins and packaging separate.
+
+### Header-only consistency
+
+Setup still authored a combined header and Timeline requested a body for split headers. Align setup with the six-vial preset, preserve prior setup receipts, and compare the header-only path with full block evaluation.
+
+The compiled setup saved twice produced a single track identical to the six-field Block headers preset. Header-only runs have no transaction count. A prior combined base recipe remains reusable without creating a duplicate. All nine compiled 0.7.9 migration scenarios passed on isolated copies.
+
+The opt-in TestBTrackDenseFieldsVials ran the actual Fields preset through the verified worker and column store on block 792435. All 111,197 rows reopened with identical logical bytes and digest (48,357,620 bytes before storage compression). The 59-second test includes fixture setup, evaluation, publication and replay. It does not measure sustained indexing throughput. Next, profile repeated reads of these dense results for the visible Table fields and compare peak memory. Full-chain storage, nested repeated groups and complete legacy parity remain open.

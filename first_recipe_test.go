@@ -76,7 +76,7 @@ func TestSetupReusesPriorBaseRecipeWithoutReceipt(t *testing.T) {
 	a := independentTestApp(t)
 	defer a.registerBRecipeRoutes(http.NewServeMux())()
 	ctx := context.Background()
-	entry, err := a.saveBTrack(ctx, bTrackEntry{ID: "base-recipe", Title: baseRecipeTitle, Recipe: baseRecipeText(false)}, "")
+	entry, err := a.saveBTrack(ctx, bTrackEntry{ID: "base-recipe", Title: baseRecipeTitle, Recipe: legacyBaseHeader}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,56 @@ func TestSetupBaseRecipeNoBody(t *testing.T) {
 		t.Fatal(err)
 	}
 	var want bTrackResult
-	if err = json.Unmarshal(full, &want); err != nil || len(got.Rows) != 1 || indexDigest(got.Rows) != indexDigest(want.Rows) {
+	if err = json.Unmarshal(full, &want); err != nil || len(got.Rows) != 6 || indexDigest(got.Rows) != indexDigest(want.Rows) {
 		t.Fatal(got.Rows, want.Rows, err)
+	}
+}
+
+func TestSetupHeaderProjectionAliases(t *testing.T) {
+	a, blocks := transactionRunFixture(t)
+	defer a.registerBRecipeRoutes(http.NewServeMux())()
+	ctx := context.Background()
+	b := blocks[0]
+	raw, _, err := exactVerifiedBlockPayload(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	header := b
+	header.verifiedHeader = raw[:80]
+	header.VerificationState = "selected_header_only"
+	for i, recipe := range []string{legacyBaseHeader, "blocks\ningredient decoded_header\ncollect proof field nonce\ncollect parent field previous_hash"} {
+		e, err := a.saveBTrack(ctx, bTrackEntry{ID: fmt.Sprintf("header-case-%d", i), Title: "Header", Recipe: recipe}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := a.evaluateBTrack(ctx, e, header)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := a.evaluateBTrack(ctx, e, b)
+		var only, full bTrackResult
+		if err != nil || json.Unmarshal(got, &only) != nil || json.Unmarshal(want, &full) != nil {
+			t.Fatalf("header projection failed: %v", err)
+		}
+		// A full block also proves its inventory count, absent from an 80-byte header.
+		if only.TransactionCount != 0 || full.TransactionCount != len(b.Transactions) {
+			t.Fatal("unexpected header or full block transaction count")
+		}
+		full.TransactionCount = 0
+		if indexDigest(only) != indexDigest(full) {
+			t.Fatalf("header-only disagreement\n%s\n%s", got, want)
+		}
+		for _, extra := range []string{"ingredient transaction_count\ncollect count", "collect x field value_sats", "filter eq 1", "collect x running"} {
+			bad := e
+			bad.Recipe += "\n" + extra
+			if len(bad.headerVials()) != 0 {
+				t.Fatalf("accepted non-header step %q", extra)
+			}
+		}
+		header.Hash = strings.Repeat("0", 64)
+		if _, err := e.headerResult(header); err == nil {
+			t.Fatal("accepted different header")
+		}
+		header.Hash = b.Hash
 	}
 }

@@ -8,18 +8,27 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
 
 const baseRecipeTitle = "Base recipe"
 
+const legacyBaseHeader = "blocks\ningredient decoded_header\ncollect decoded_header"
+
+var headerVialKeys = [...]string{"header_version", "previous_hash", "merkle_root", "timestamp", "bits", "nonce"}
+
 func baseRecipeText(raw bool) string {
-	field := "decoded_header"
 	if raw {
-		field = "raw_block"
+		return "blocks\ningredient raw_block\ncollect raw_block"
 	}
-	return "blocks\ningredient " + field + "\ncollect " + field
+	var text strings.Builder
+	text.WriteString("blocks\ningredient decoded_header")
+	for _, key := range headerVialKeys {
+		text.WriteString("\ncollect " + key + " field " + key)
+	}
+	return text.String()
 }
 
 // Keep setup as a recipe author. After the first placement Alchemy owns the
@@ -53,7 +62,7 @@ func (a *app) configureBaseRecipe(ctx context.Context, s *setupProgress, choice 
 			if err != nil {
 				return err
 			}
-			if existing.Title == baseRecipeTitle && existing.Recipe == text && existing.canRun() {
+			if existing.Title == baseRecipeTitle && (existing.Recipe == text || !choice.Blocks && existing.Recipe == legacyBaseHeader) && existing.canRun() {
 				// A missing setup receipt does not imply a new recipe. A
 				// compatible older interpreter gives the same text a different
 				// revision. Keep that revision and its saved results intact.
@@ -188,25 +197,35 @@ func (a *app) migrateBaseRecipe(ctx context.Context) {
 
 // This optimization belongs to the recipe shape, never to the installation
 // track ID. Edited recipes needing body data use normal verified block input.
-func (e bTrackEntry) headerBottle() string {
+type headerVial struct{ name, key string }
+
+func (e bTrackEntry) headerVials() []headerVial {
 	if e.Kind != "alchemy" || e.State != nil {
-		return ""
+		return nil
 	}
 	lines := strings.Split(strings.TrimSpace(e.Recipe), "\n")
-	if len(lines) != 3 || strings.TrimSpace(lines[0]) != "blocks" || strings.TrimSpace(lines[1]) != "ingredient decoded_header" {
-		return ""
+	if len(lines) < 3 || strings.TrimSpace(lines[0]) != "blocks" || strings.TrimSpace(lines[1]) != "ingredient decoded_header" {
+		return nil
 	}
-	last := strings.Fields(lines[2])
-	if len(last) != 2 || last[0] != "collect" {
-		return ""
+	var result []headerVial
+	for _, line := range lines[2:] {
+		w := strings.Fields(line)
+		if len(w) == 2 && w[0] == "collect" {
+			result = append(result, headerVial{name: w[1]})
+			continue
+		}
+		if len(w) != 4 || w[0] != "collect" || w[2] != "field" || !slices.Contains(headerVialKeys[:], w[3]) {
+			return nil
+		}
+		result = append(result, headerVial{name: w[1], key: w[3]})
 	}
-	return last[1]
+	return result
 }
 
 func (e bTrackEntry) headerResult(b blockView) (json.RawMessage, error) {
-	name := e.headerBottle()
+	vials := e.headerVials()
 	raw := b.verifiedHeader
-	if name == "" || len(raw) != 80 || !b.Verification.HeaderChainMatch || b.Height < 0 {
+	if len(vials) == 0 || len(raw) != 80 || !b.Verification.HeaderChainMatch || b.Height < 0 {
 		return nil, fmt.Errorf("recipe requires a verified selected header")
 	}
 	hash := hash256(raw)
@@ -215,16 +234,27 @@ func (e bTrackEntry) headerResult(b blockView) (json.RawMessage, error) {
 	}
 	// Match alchemy_fields._header, including signed version and field order.
 	read := binary.LittleEndian.Uint32
-	value := fmt.Sprintf(`{"version":%d,"previous_hash":"%s","merkle_root":"%s","timestamp":%d,"bits":%d,"nonce":%d}`, int32(read(raw)), reverseHex(raw[4:36]), reverseHex(raw[36:68]), read(raw[68:]), read(raw[72:]), read(raw[76:]))
-	fields := make(map[string]json.RawMessage, len(e.Schema))
-	for key := range e.Schema {
-		fields[key] = json.RawMessage("null")
+	values := map[string]any{
+		"header_version": int32(read(raw)), "previous_hash": reverseHex(raw[4:36]), "merkle_root": reverseHex(raw[36:68]),
+		"timestamp": read(raw[68:]), "bits": read(raw[72:]), "nonce": read(raw[76:]),
 	}
-	for k, v := range map[string]any{"height": b.Height, "from_height": b.Height, "block_hash": b.Hash, "bottle": name, "value": value, "group": "block"} {
-		if _, ok := e.Schema[k]; !ok {
-			return nil, fmt.Errorf("invalid header recipe schema")
+	rows := make([]bTrackRow, 0, len(vials))
+	for _, vial := range vials {
+		value := values[vial.key]
+		if vial.key == "" {
+			value = fmt.Sprintf(`{"version":%d,"previous_hash":"%s","merkle_root":"%s","timestamp":%d,"bits":%d,"nonce":%d}`, values["header_version"], values["previous_hash"], values["merkle_root"], values["timestamp"], values["bits"], values["nonce"])
 		}
-		fields[k], _ = json.Marshal(v)
+		fields := make(map[string]json.RawMessage, len(e.Schema))
+		for key := range e.Schema {
+			fields[key] = json.RawMessage("null")
+		}
+		for k, v := range map[string]any{"height": b.Height, "from_height": b.Height, "block_hash": b.Hash, "bottle": vial.name, "value": value, "group": "block"} {
+			if _, ok := e.Schema[k]; !ok {
+				return nil, fmt.Errorf("invalid header recipe schema")
+			}
+			fields[k], _ = json.Marshal(v)
+		}
+		rows = append(rows, bTrackRow{Fields: fields})
 	}
-	return json.Marshal(bTrackResult{Height: b.Height, Hash: b.Hash, Index: e.ID, Revision: e.Revision, Kind: e.Kind, Schema: e.Schema, Transactions: []bTrackTransaction{}, Rows: []bTrackRow{{Fields: fields}}})
+	return json.Marshal(bTrackResult{Height: b.Height, Hash: b.Hash, Index: e.ID, Revision: e.Revision, Kind: e.Kind, Schema: e.Schema, Transactions: []bTrackTransaction{}, Rows: rows})
 }

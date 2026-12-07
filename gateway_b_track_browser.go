@@ -153,7 +153,7 @@ func (a *app) handleBTrackBrowser(w http.ResponseWriter, r *http.Request) {
 	}
 	reply["unit"], reply["state"], reply["row_count"] = unit, "covered", len(result.Rows)
 	// A header alone contains no transaction count.
-	if count := max(result.TransactionCount, len(result.Transactions)); count > 0 || entry.headerBottle() == "" {
+	if count := max(result.TransactionCount, len(result.Transactions)); count > 0 || len(entry.headerVials()) == 0 {
 		reply["transaction_count"] = count
 	}
 	if entry.State != nil {

@@ -89,6 +89,14 @@ Choose **+ Field**, pick a row level and enter the name and calculation together
 
 A bare name is relative to the current row. Use brackets for calculated names with spaces or fixed paths such as `[block.0.tx.0.output.0.value_sats]`. A full block hash can replace the height. Indexes start at zero. The prototype supports same-level formulas, native ancestors and fixed block, transaction, input and output fields. Missing values show **Unknown**. Open a block to load more of its data. Hover an error cell to see why the calculation failed.
 
+## Inspect a built-in function
+
+Open **Functions** and choose a name under **Built-in functions · Read only**. You can also click a name in **Syntax and built-in functions**. Try `FORMAT_DECIMAL` to see why eight places give you text with trailing zeros. Expand **JavaScript helpers** where available to see the routines the function calls.
+
+The editor shows the JavaScript used by the formula engine. Some functions use information supplied by the interpreter. For example, `POSITION()` receives the original coordinate and `SUM_BEFORE(field)` reads totals computed in source order by Gateway. Those inputs are separate from the arguments you type in the formula bar.
+
+You can select and copy the source. Save, Delete and the save shortcut are unavailable for built-ins. Switching back to your own function restores your draft while this dialog is open. Built-ins remain part of the runtime. The recipe exports your own definitions, and your JavaScript runs in a separate sandbox without direct access to interpreter internals.
+
 ## Write a reusable function
 
 Choose **Functions** and save a named JavaScript definition.
@@ -113,6 +121,6 @@ This preview recalculates loaded pages. It does not publish an index, retain sta
 
 The local worker bundle is built from the locked packages in `scripts/table-runtime`. Rebuild there with `npm ci --ignore-scripts` followed by `npm run build`. Runtime source and licence notices are embedded for offline use.
 
-Run `node scripts/test-table-expressions.js`, `node scripts/test-table-worker.js`, and `node scripts/test-table-recipe-columns.js`. For the full editor, run `node scripts/test-table-formulas-browser.js http://127.0.0.1:PORT` against a disposable preview containing blocks 0 and 1. The browser scripts use the local Playwright install and Edge.
+Run `node scripts/test-table-expressions.js`, `node scripts/test-table-worker.js`, and `node scripts/test-table-recipe-columns.js`. For the full editor, run `node scripts/test-table-formulas-browser.js http://127.0.0.1:PORT` and `node scripts/test-table-builtins-browser.js http://127.0.0.1:PORT` against a disposable preview containing blocks 0 and 1. The browser scripts use the local Playwright install and Edge.
 
 Run `node scripts/test-table-bitcoin-formulas.js` to check the exported definitions against boundary cases. Supply a local preview URL as the last argument to replay all transaction rows in block 908657 when that archived source is available. Run `node scripts/test-table-bitcoin-formulas-browser.js http://127.0.0.1:PORT` to exercise the formula buttons and the complete package.

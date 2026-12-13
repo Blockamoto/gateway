@@ -344,7 +344,7 @@ window.GatewayTableFormulas=(()=>{
       message('',false,problem);expanded.showModal();longInput.focus();
     }
     const fnDialog=dialog('Functions','function-editor');
-    const picker=select('function-list','Custom functions');
+    const picker=select('function-list','Select a function');
     const definition=id(node('textarea'),'definition','Function definition');
     definition.spellcheck=false;definition.autocomplete='off';definition.maxLength=16384;
     const example='function DOUBLE(x) {\n  return x * 2n;\n}';
@@ -356,37 +356,98 @@ window.GatewayTableFormulas=(()=>{
     const saveFn=button('save-function','Save function',()=>saveFunction(false),null,'tf-primary');
     const addExample=button('example','Use example',()=>{definition.value=example;definition.focus();});
     fnActions.append(deleteFn,addExample,saveFn);
-    const description=node('p','Write a named JavaScript function. Bitcoin integers arrive as BigInt. Return an integer, text, true, false or null.','tf-description');
+    const customHelp='Write a named JavaScript function. Bitcoin integers arrive as BigInt. Return an integer, text, true, false or null.';
+    const description=node('p',customHelp,'tf-description');
     const help=node('details',null,'tf-help');
+    const signature=node('code'),badge=node('span','Built-in · Read only');
+    const heading=node('div',null,'tf-source-heading');
+    heading.append(signature,badge);
+    const helpers=node('details',null,'tf-help tf-source-helpers');
+    const helperSource=node('pre');
+    helpers.append(node('summary','JavaScript helpers'),helperSource);
+    const builtInList=node('div',null,'tf-builtins');
+    const sorted=[...builtins].sort();
+    for(const name of sorted){
+      const link=button(null,name,()=>{
+        picker.value='builtin:'+name;
+        chooseFn();
+        picker.focus();
+        fnDialog.scrollTop=0;
+      });
+      builtInList.append(link);
+    }
     help.append(node('summary','Syntax and built-in functions'),
       node('p','Use 2n for exact integers. Call a saved JavaScript helper by its exact name. The editor supports loops, conditions and string operations. External access, time and randomness are unavailable.'),
       node('p','For a short expression you can also write DOUBLE(x) = x * 2. In the formula bar try Double height = DOUBLE(height).'),
-      node('code',builtins.join('  ·  ')));
-    fnDialog.append(picker,description,definition,fnInfo,help,fnStatus,fnActions);
+      node('p','Select a built-in to read its JavaScript. Built-ins run in the formula engine. Your own JavaScript functions run in a separate sandbox.'),
+      builtInList);
+    fnDialog.append(picker,heading,description,definition,fnInfo,helpers,help,fnStatus,fnActions);
+    const drafts=new Map();
+    let selectedKey=null;
+    const isBuiltin=key=>key.startsWith('builtin:');
     function chooseFn(){
-      const selected=book.functions[Number(picker.value)];
-      const fn=picker.value===''?null:engine.functions.find(f=>f.source===selected.trim());
-      definition.value=fn?.source||'';
-      fnInfo.textContent=fn?'Source SHA-256 · '+fn.sourceHash+'\nWith dependencies · '+fn.fingerprint:'';
-      deleteFn.hidden=!fn;addExample.hidden=!!fn;
+      if(selectedKey!==null&&!isBuiltin(selectedKey))drafts.set(selectedKey,definition.value);
+      selectedKey=picker.value;
+      const locked=isBuiltin(selectedKey);
+      definition.readOnly=locked;
+      fnDialog.toggleAttribute('data-inspecting',locked);
+      heading.hidden=!locked;
+      fnActions.hidden=locked;
+      fnInfo.hidden=locked;
+      help.open=false;
+      helpers.hidden=true;
+      helpers.open=false;
+      helperSource.textContent='';
+      for(const control of [saveFn,deleteFn,addExample])control.disabled=control.hidden=locked;
       message('',false,fnStatus);
+      if(locked){
+        const info=window.GatewayExpressions.inspectBuiltin(selectedKey.slice(8));
+        signature.textContent=info.signature;
+        description.textContent=info.description;
+        definition.value=info.source;
+        fnInfo.textContent='';
+        if(info.helpers.length){
+          helperSource.textContent=info.helpers.join('\n\n');
+          helpers.hidden=false;
+        }
+      }else{
+        const selected=book.functions[Number(selectedKey)];
+        const fn=selectedKey===''?null:engine.functions.find(f=>f.source===selected.trim());
+        definition.value=drafts.get(selectedKey)??fn?.source??'';
+        description.textContent=customHelp;
+        fnInfo.textContent=fn?'Source SHA-256 · '+fn.sourceHash+'\nWith dependencies · '+fn.fingerprint:'';
+        deleteFn.hidden=!fn;addExample.hidden=!!fn;
+      }
+      definition.setSelectionRange(0,0);
+      definition.scrollTop=definition.scrollLeft=0;
     }
     function openFunctions(){
+      selectedKey=null;
+      drafts.clear();
       picker.replaceChildren();option(picker,'','＋ New function');
+      const mine=node('optgroup');mine.label='Your functions';
       book.functions.forEach((source,i)=>{
         const f=engine.functions.find(f=>f.source===source.trim());
-        option(picker,String(i),f.name+'('+f.parameters.join(', ')+')');
+        option(mine,String(i),f.name+'('+f.parameters.join(', ')+')');
       });
+      if(mine.children.length)picker.append(mine);
+      const standard=node('optgroup');standard.label='Built-in functions · Read only';
+      for(const name of sorted)option(standard,'builtin:'+name,name);
+      picker.append(standard);
       chooseFn();fnDialog.showModal();definition.focus();
     }
     picker.onchange=chooseFn;
     definition.onkeydown=e=>{
-      if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();saveFn.click();}
-      else if(e.key==='Tab'&&!e.shiftKey&&definition.selectionStart!==definition.selectionEnd){
+      if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){
+        e.preventDefault();
+        if(!definition.readOnly)saveFn.click();
+      }
+      else if(!definition.readOnly&&e.key==='Tab'&&!e.shiftKey&&definition.selectionStart!==definition.selectionEnd){
         e.preventDefault();definition.setRangeText('  ',definition.selectionStart,definition.selectionEnd,'end');
       }
     };
     function saveFunction(deleting){
+      if(definition.readOnly||isBuiltin(picker.value))return;
       action(()=>{
         const functions=[...book.functions];
         const i=picker.value===''?functions.length:Number(picker.value);

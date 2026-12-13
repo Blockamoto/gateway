@@ -46,6 +46,14 @@
 .tf-help code{overflow-wrap:anywhere}
 .tf-dialog :is(textarea,select,input){width:100%}
 .tf-dialog textarea{min-height:165px;max-height:40vh;line-height:1.65;resize:vertical;tab-size:2;padding:12px}
+#tf-function-editor{grid-template-columns:minmax(0,1fr);width:min(640px,calc(100vw - 28px))}
+.tf-source-heading{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.tf-source-heading code{font:600 13px/1.45 ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
+.tf-source-heading span{font-size:11px;color:var(--accent);background:color-mix(in srgb,var(--accent) 9%,var(--panel));padding:4px 8px;border-radius:5px}
+#tf-function-editor[data-inspecting] textarea{min-height:155px;height:clamp(170px,30vh,275px);cursor:text;user-select:text}
+.tf-source-helpers pre{margin:8px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:28vh;overflow:auto;font:12px/1.5 ui-monospace,Consolas,monospace;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:10px}
+.tf-builtins{display:flex;flex-wrap:wrap;gap:5px}
+.tf-dialog .tf-builtins button{padding:3px 7px;min-height:25px;font:11px/1.5 ui-monospace,Consolas,monospace;color:var(--accent)}
 .tf-actions{justify-content:flex-end;flex-wrap:wrap}
 .tf-dialog .tf-actions button{min-height:33px}
 .tf-info{white-space:pre-line;color:var(--muted);font:11px/1.4 ui-monospace,monospace;overflow-wrap:anywhere}

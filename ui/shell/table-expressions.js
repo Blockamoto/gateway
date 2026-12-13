@@ -9,13 +9,6 @@ host.GatewayExpressions=(()=>{
   const fail=message=>{throw new Error(message)};
   const canonical=s=>s.trim().toLowerCase();
   const reserved=name=>['true','false','null','__proto__','prototype','constructor'].includes(canonical(name));
-  const arities={
-    IF:3,AND:[1,32],OR:[1,32],NOT:1,IS_UNKNOWN:1,COALESCE:[1,32],
-    SUM:[1,32],MIN:[1,32],MAX:[1,32],ABS:1,MOD:2,QUOTIENT:2,FORMAT_DECIMAL:2,
-    LEN:1,LEFT:[1,2],RIGHT:[1,2],LOWER:1,UPPER:1,CONCAT:[1,32],VALUE:1,
-    POSITION:0,SUM_BEFORE:1,COMPACT_SIZE_LEN:1,SHA256:1,SHA256_TEXT:1,HASH256:1,REVERSE_BYTES:1,BYTE_LEN:1,BYTE_AT:2,BIT_RSHIFT:2
-  };
-  const builtins=Object.freeze(Object.keys(arities));
   // These fields have exact prefix sums in the source page. An arbitrary
   // expression would need access to all siblings, including unloaded rows.
   const summable=Object.freeze({
@@ -107,19 +100,8 @@ host.GatewayExpressions=(()=>{
       return this.rendered=new TextDecoder().decode(ascii);
     }
   }
-  const byteFunctions=new Set(['BYTE_LEN','BYTE_AT','SHA256','HASH256','REVERSE_BYTES']);
-  function bytes(name,a,b){
-    const view=a instanceof HexView?a:new HexView(a);
-    switch(name){
-    case 'BYTE_LEN':return BigInt(view.length);
-    case 'BYTE_AT':{
-      const index=int(b);
-      if(index<0n||index>=BigInt(view.length))fail('Byte index outside this field. Indexing starts at zero.');
-      return BigInt(view.at(Number(index)));
-    }
-    case 'SHA256':case 'HASH256':return view.hashHex(name==='HASH256');
-    case 'REVERSE_BYTES':return a instanceof HexView?view.reverse():view.reverse().toHex();
-    }
+  function byteView(value) {
+    return value instanceof HexView ? value : new HexView(value);
   }
   function normal(value){
     if(value instanceof HexView)fail('Large byte fields require a byte function.');
@@ -253,44 +235,184 @@ host.GatewayExpressions=(()=>{
     }
     fail('Unknown operator.');
   }
-  function builtin(name,args){
-    const [a,b]=args;
-    switch(name){
-    case 'VALUE':return int(a);
-    case 'COMPACT_SIZE_LEN':{
-      const n=int(a);
-      if(n<0n||n>0xffffffffffffffffn)fail('CompactSize needs an unsigned 64-bit integer.');
-      return n<253n?1n:n<=65535n?3n:n<=4294967295n?5n:9n;
+  // The inspector and the evaluator share these exact function objects.
+  // Lazy functions read arguments on demand. Context functions receive
+  // trusted row coordinates or prefix data, never an arbitrary JS callback.
+  function IF(read) {
+    const condition = read(0);
+    if (condition === null) return null;
+    return truth(condition) ? read(1) : read(2);
+  }
+  function AND(...values) {
+    return values.every(truth);
+  }
+  function OR(...values) {
+    return values.some(truth);
+  }
+  function NOT(value) {
+    return !truth(value);
+  }
+  function IS_UNKNOWN(read) {
+    return read(0) === null;
+  }
+  function COALESCE(read, count) {
+    for (let i = 0; i < count; i++) {
+      const value = read(i);
+      if (value !== null) return value;
     }
-    case 'NOT':return !truth(a);
-    case 'AND':return args.every(truth);
-    case 'OR':return args.some(truth);
-    case 'SUM':return args.reduce((sum,n)=>sum+int(n),0n);
-    case 'MIN':return args.map(int).reduce((x,y)=>x<y?x:y);
-    case 'MAX':return args.map(int).reduce((x,y)=>x>y?x:y);
-    case 'ABS':return int(a)<0n?-int(a):int(a);
-    case 'QUOTIENT':
-      if(int(b)===0n)fail('Division by zero.');
-      return int(a)/int(b);
-    case 'MOD':return binary('%',a,b);
-    case 'FORMAT_DECIMAL':{
-      const n=int(a),places=bounded(b,256),sign=n<0n?'-':'';
-      const digits=String(n<0n?-n:n).padStart(places+1,'0');
-      return sign+(places?digits.slice(0,-places)+'.'+digits.slice(-places):digits);
+    return null;
+  }
+  function SUM(...values) {
+    return values.reduce((total, value) => total + int(value), 0n);
+  }
+  function MIN(...values) {
+    return values.map(int).reduce((a, b) => a < b ? a : b);
+  }
+  function MAX(...values) {
+    return values.map(int).reduce((a, b) => a > b ? a : b);
+  }
+  function ABS(value) {
+    const n = int(value);
+    return n < 0n ? -n : n;
+  }
+  function MOD(value, divisor) {
+    const n = int(value), d = int(divisor);
+    if (d === 0n) fail('Division by zero.');
+    return n % d;
+  }
+  function QUOTIENT(value, divisor) {
+    const d = int(divisor);
+    if (d === 0n) fail('Division by zero.');
+    return int(value) / d;
+  }
+  function FORMAT_DECIMAL(value, places) {
+    const n = int(value);
+    const scale = bounded(places, 256);
+    const sign = n < 0n ? '-' : '';
+    const digits = String(n < 0n ? -n : n).padStart(scale + 1, '0');
+    if (scale === 0) return sign + digits;
+    return sign + digits.slice(0, -scale) + '.' + digits.slice(-scale);
+  }
+  function LEN(text) {
+    return BigInt([...String(text)].length);
+  }
+  function LEFT(text, count = 1n) {
+    return [...String(text)].slice(0, bounded(count, MAX_TEXT)).join('');
+  }
+  function RIGHT(text, count = 1n) {
+    const n = bounded(count, MAX_TEXT);
+    return n ? [...String(text)].slice(-n).join('') : '';
+  }
+  function LOWER(text) {
+    return String(text).toLowerCase();
+  }
+  function UPPER(text) {
+    return String(text).toUpperCase();
+  }
+  function CONCAT(...values) {
+    return values.join('');
+  }
+  function VALUE(text) {
+    return int(text);
+  }
+  function POSITION(position) {
+    if (position == null) return null;
+    if (!Number.isSafeInteger(position) || position < 0) {
+      fail('Invalid source position.');
     }
-    case 'CONCAT':return args.join('');
-    case 'LEN':return BigInt([...String(a)].length);
-    case 'LEFT':return [...String(a)].slice(0,bounded(b??1n,MAX_TEXT)).join('');
-    case 'RIGHT':{
-      const n=bounded(b??1n,MAX_TEXT);
-      return n?[...String(a)].slice(-n).join(''):'';
+    return BigInt(position);
+  }
+  function SUM_BEFORE(field, totals) {
+    if (!totals || !Object.hasOwn(totals, field)) return null;
+    if (totals[field] == null) return null;
+    return int(scalar(totals[field]));
+  }
+  function COMPACT_SIZE_LEN(value) {
+    const n = int(value);
+    if (n < 0n || n > 0xffffffffffffffffn) {
+      fail('CompactSize needs an unsigned 64-bit integer.');
     }
-    case 'LOWER':return String(a).toLowerCase();
-    case 'UPPER':return String(a).toUpperCase();
-    case 'SHA256_TEXT':return hex(sha256(utf8.encode(String(a))));
-    case 'BIT_RSHIFT':return int(a)>>BigInt(bounded(b,4096));
+    if (n < 253n) return 1n;
+    if (n <= 65535n) return 3n;
+    if (n <= 4294967295n) return 5n;
+    return 9n;
+  }
+  function SHA256(bytes) {
+    return byteView(bytes).hashHex(false);
+  }
+  function SHA256_TEXT(text) {
+    return hex(sha256(utf8.encode(String(text))));
+  }
+  function HASH256(bytes) {
+    return byteView(bytes).hashHex(true);
+  }
+  function REVERSE_BYTES(bytes) {
+    const reversed = byteView(bytes).reverse();
+    return bytes instanceof HexView ? reversed : reversed.toHex();
+  }
+  function BYTE_LEN(bytes) {
+    return BigInt(byteView(bytes).length);
+  }
+  function BYTE_AT(bytes, index) {
+    const view = byteView(bytes);
+    const i = int(index);
+    if (i < 0n || i >= BigInt(view.length)) {
+      fail('Byte index outside this field. Indexing starts at zero.');
     }
-    fail('Unknown function '+name+'.');
+    return BigInt(view.at(Number(i)));
+  }
+  function BIT_RSHIFT(value, count) {
+    return int(value) >> BigInt(bounded(count, 4096));
+  }
+
+  const library=new Map();
+  function register(fn,arity,params,description,helpers=[],mode='value'){
+    library.set(fn.name,{fn,arity,signature:fn.name+'('+params+')',description,helpers,mode});
+  }
+  const integers=[int,scalar,fail],limits=[bounded,...integers];
+  const hashes=[sha256,rotate,hex],views=[byteView,HexView,...hashes,fail];
+  register(IF,3,'condition, yes, no','Reads the condition and evaluates only the selected branch. The interpreter supplies read(index).',[truth,fail],'lazy');
+  register(AND,[1,32],'value, …','Returns true when all the values are true.',[truth,fail]);
+  register(OR,[1,32],'value, …','Returns true when any value is true.',[truth,fail]);
+  register(NOT,1,'value','Reverses a Boolean condition.',[truth,fail]);
+  register(IS_UNKNOWN,1,'value','Tests for a missing value. The interpreter supplies read(index).',[],'lazy');
+  register(COALESCE,[1,32],'value, …','Returns the first known value. The interpreter supplies read(index) and the argument count.',[],'lazy');
+  register(SUM,[1,32],'value, …','Adds the supplied integers.',integers);
+  register(MIN,[1,32],'value, …','Finds the smallest integer.',integers);
+  register(MAX,[1,32],'value, …','Finds the largest integer.',integers);
+  register(ABS,1,'value','Returns the magnitude of an integer.',integers);
+  register(MOD,2,'value, divisor','Returns the remainder after integer division.',integers);
+  register(QUOTIENT,2,'value, divisor','Divides integers and rounds towards zero.',integers);
+  register(FORMAT_DECIMAL,2,'value, places','Returns text with a fixed decimal point. For example, FORMAT_DECIMAL(123000000, 8) returns “1.23000000”.',limits);
+  register(LEN,1,'text','Counts Unicode code points in text.');
+  register(LEFT,[1,2],'text, [count]','Takes characters from the start. The default count is one.',limits);
+  register(RIGHT,[1,2],'text, [count]','Takes characters from the end. The default count is one.',limits);
+  register(LOWER,1,'text','Converts text to lowercase.');
+  register(UPPER,1,'text','Converts text to uppercase.');
+  register(CONCAT,[1,32],'value, …','Joins the values as text.');
+  register(VALUE,1,'text','Reads a signed whole number from text.',integers);
+  register(POSITION,0,'','Table supplies the original zero-based position in the chain or parent. Sorting leaves it unchanged.',[fail],'position');
+  register(SUM_BEFORE,1,'field','Reads the sum of earlier siblings. Gateway computes totals in source order and supplies them to this function.',integers,'prefix');
+  register(COMPACT_SIZE_LEN,1,'value','Counts the bytes needed for a Bitcoin CompactSize integer.',integers);
+  register(SHA256,1,'bytes','Hashes hexadecimal bytes once. Expand the helpers to inspect the hash implementation.',views,'bytes');
+  register(SHA256_TEXT,1,'text','Hashes the UTF-8 bytes of text once.',[...hashes,HexView,fail]);
+  register(HASH256,1,'bytes','Hashes hexadecimal bytes twice with SHA-256.',views,'bytes');
+  register(REVERSE_BYTES,1,'bytes','Reverses byte order while keeping each byte intact.',views,'bytes');
+  register(BYTE_LEN,1,'bytes','Counts the bytes in hexadecimal data.',views,'bytes');
+  register(BYTE_AT,2,'bytes, index','Reads one byte at a zero-based index.',[...views,...integers],'bytes');
+  register(BIT_RSHIFT,2,'value, count','Shifts the integer right by the specified number of bits.',limits);
+  const builtins=Object.freeze([...library.keys()]);
+
+  function inspectBuiltin(name){
+    const item=library.get(name);
+    if(!item)return null;
+    // Display source only. No string is evaluated or passed to the worker.
+    const source=fn=>Function.prototype.toString.call(fn).replace(/^  /gm,'');
+    const helpers=[...new Set(item.helpers)].map(fn=>{
+      const code=source(fn);
+      return /^(function|class) /.test(code)?code:'const '+fn.name+' = '+code+';';
+    });
+    return {name,signature:item.signature,description:item.description,source:source(item.fn),helpers};
   }
 
   function compile({functions=[],formulas=[],external=[],columns=host.GatewayBitcoinSheet?.columns}={}){
@@ -359,8 +481,8 @@ host.GatewayExpressions=(()=>{
         }else if(kind==='call'){
           entry.calls.add(name);
           const target=custom.get(name);
-          if(!target&&!Object.hasOwn(arities,name))fail('Unknown function '+name+'.');
-          const arity=target?target.args.length:arities[name];
+          if(!target&&!library.has(name))fail('Unknown function '+name+'.');
+          const arity=target?target.args.length:library.get(name).arity;
           const [lo,hi]=Array.isArray(arity)?arity:[arity,arity];
           if(node.length-2<lo||node.length-2>hi)fail(name+' expects '+(lo===hi?lo:lo+'–'+hi)+' argument'+(hi===1?'':'s')+'.');
           if(name==='SUM_BEFORE'){
@@ -439,32 +561,12 @@ host.GatewayExpressions=(()=>{
         }
         case 'binary':return checked(binary(name,normal(arg(0)),normal(arg(1))));
         case 'call':{
-          // Position is the zero-based ordinal in the source hierarchy.
-          // No page, sort or filter offset participates in an expression.
-          if(name==='POSITION'){
-            const pos=context.position;
-            if(pos==null)return null;
-            if(!Number.isSafeInteger(pos)||pos<0)fail('Invalid source position.');
-            return BigInt(pos);
-          }
-          if(name==='SUM_BEFORE'){
-            // The argument names a column. The value on this row is not part
-            // of its prefix, even if that value happens to be missing.
-            const key=node[2][1],sums=context.sumBefore;
-            if(!sums||!Object.hasOwn(sums,key)||sums[key]==null)return null;
-            return int(scalar(sums[key]));
-          }
-          if(name==='IF'){
-            const condition=arg(0);
-            return condition===null?null:arg(truth(condition)?1:2);
-          }
-          if(name==='IS_UNKNOWN')return arg(0)===null;
+          const item=library.get(name);
+          if(item?.mode==='position')return item.fn(context.position);
+          if(item?.mode==='prefix')return item.fn(node[2][1],context.sumBefore);
+          if(item?.mode==='lazy')return item.fn(arg,node.length-2);
           const args=[];
-          for(let i=0;i<node.length-2;i++){
-            const value=arg(i);
-            if(name==='COALESCE'&&value!==null)return value;
-            args.push(value);
-          }
+          for(let i=0;i<node.length-2;i++)args.push(arg(i));
           const fn=custom.get(name);
           if(fn?.external){
             if(typeof context.call!=='function')fail('No JavaScript runtime for '+fn.name+'.');
@@ -472,9 +574,9 @@ host.GatewayExpressions=(()=>{
           }
           if(fn)return run(fn.tree,new Map(fn.args.map((p,i)=>[p,args[i]])),depth+1);
           if(args.includes(null))return null;
-          if(byteFunctions.has(name))return checked(bytes(name,args[0],normal(args[1])));
+          if(item.mode==='bytes')return checked(item.fn(args[0],normal(args[1])));
           for(const value of args)normal(value);
-          return checked(builtin(name,args));
+          return checked(item.fn(...args));
         }
         }
         fail('Invalid expression.');
@@ -495,6 +597,6 @@ host.GatewayExpressions=(()=>{
     }
     return Object.freeze({fields,functions:fnList,fingerprint,evaluate});
   }
-  return Object.freeze({compile,builtins,summable});
+  return Object.freeze({compile,builtins,summable,inspectBuiltin});
 })();
 })(typeof window==='undefined'?globalThis:window);

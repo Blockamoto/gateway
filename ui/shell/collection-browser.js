@@ -556,10 +556,10 @@
       for(const b of tabs.children)b.setAttribute('aria-pressed',String(b.textContent===mode));
       if(!entries.length){
         tabs.hidden=true;
-        note.textContent='No saved Alchemy recipes yet.';
-        const start=button('Open Alchemy',()=>{close();doc.dispatchEvent(new CustomEvent('gateway:show-alchemy'))});
+        note.textContent='No indexed collections yet.';
+        const start=button('Back to Bitcoin fields',()=>{close();doc.dispatchEvent(new CustomEvent('gateway:recipe-editor'))});
         start.className='cb-go';
-        results.append(el('p','Choose a preset or build a recipe. Collect the results you want, then save the recipe and run it on Timeline.'),start);
+        results.append(el('p','Browse Bitcoin fields and write formulas in Table. Saved collections from earlier recipes remain available here.'),start);
         return;
       }
       if(mode!=='Search')tools.append(label('Recipe',recipe));

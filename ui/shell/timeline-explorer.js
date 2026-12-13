@@ -19,11 +19,10 @@ window.GatewayTimelineExplorer = (() => {
     const explorer = element('div',undefined,'timeline-explorer-panel'); explorer.id='timeline-explorer-panel'; explorer.setAttribute('role','tabpanel'); explorer.setAttribute('aria-labelledby','timeline-explorer-tab'); explorer.tabIndex=0; explorer.hidden=true;
     const inspectorTab = element('button','Track inspector'); inspectorTab.id='timeline-inspector-tab'; inspectorTab.type='button'; inspectorTab.setAttribute('role','tab'); inspectorTab.setAttribute('aria-controls',inspector.id);
     const explorerTab = element('button','Details'); explorerTab.id='timeline-explorer-tab'; explorerTab.type='button'; explorerTab.setAttribute('role','tab'); explorerTab.setAttribute('aria-controls',explorer.id);
-    const order=['indexes','index','explorer','alchemy','inspector','peers','settings'];
+    const order=['indexes','index','explorer','inspector','peers','settings'];
     const icons={
       index:'M3 4h18v16H3z M3 9h18M3 14h18M9 9v11',
       explorer:'M6 3h8l5 5v13H6z M14 3v6h5M9 13h7M9 17h5',
-      alchemy:'M9 3h6m-5 0v6a7 7 0 1 0 4 0V3M6 15q3-2 6 0t6 0M18 3v5m-2.5-2.5h5',
       indexes:'M12 3l10 5-10 5L2 8z M2 12l10 5 10-5M2 16l10 5 10-5',
       inspector:'M3 6h4m4 0h10M3 12h10m4 0h4M3 18h5m4 0h9M7 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0M13 12a2 2 0 1 0 4 0 2 2 0 1 0-4 0M8 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
       peers:'M10.5 7.5l-4 7M13.5 7.5l4 7M8 17h8M9 5a3 3 0 1 0 6 0 3 3 0 1 0-6 0M2 17a3 3 0 1 0 6 0 3 3 0 1 0-6 0M16 17a3 3 0 1 0 6 0 3 3 0 1 0-6 0',
@@ -39,14 +38,7 @@ window.GatewayTimelineExplorer = (() => {
     function insertTab(tab,name){
       const label=tab.textContent;
       tab.setAttribute('aria-label',label);tab.title=label;tab.dataset.tool=name;
-      const symbol=icon(name);
-      if(name==='alchemy'){
-        // Anchor the bubbles outside the masked Observatory artwork.
-        const flask=element('span',undefined,'sidebar-flask');
-        flask.setAttribute('aria-hidden','true');
-        flask.append(symbol);
-        tab.replaceChildren(flask);
-      }else tab.replaceChildren(symbol);
+      tab.replaceChildren(icon(name));
       tab.append(element('span',label,'workspace-tab-label'));
       const next=[...tabs.children].find(other=>order.indexOf(other.dataset.tool)>order.indexOf(name));
       tabs.insertBefore(tab,next||null);
@@ -99,7 +91,7 @@ window.GatewayTimelineExplorer = (() => {
     function addressOf(value){if(validHeight(value.inputIndex))return 'i'+value.inputIndex+'.'+value.txIndex+'.'+value.height+'.bitcoin';if(validHeight(value.satOffset)&&validHeight(value.outputIndex))return value.satOffset+'.'+value.outputIndex+'.'+value.txIndex+'.'+value.height+'.bitcoin';if(validHeight(value.outputIndex))return value.outputIndex+'.'+value.txIndex+'.'+value.height+'.bitcoin';if(validHeight(value.txIndex))return value.txIndex+'.'+value.height+'.bitcoin';return value.height+'.bitcoin';}
     const setTab = (name, explicit=true) => {
       if(dead)return;
-      if(resourcePanels.has(name)&&!panes.has(name)){activateResource(name);name='explorer';}if(name==='details')name='explorer';if(name==='recipe'||name==='recipes')name='alchemy';
+      if(resourcePanels.has(name)&&!panes.has(name)){activateResource(name);name='explorer';}if(name==='details')name='explorer';if(name==='recipe'||name==='recipes'||name==='alchemy')name='index';
       const previousActive=active;active=panes.has(name)?name:'inspector';if(explicit)explicitTab=true;
       for(const [key,{panel,tab}] of panes) { const selected=key===active;panel.hidden=!selected;tab.setAttribute('aria-selected',String(selected));tab.tabIndex=selected?0:-1; }
       explorer.hidden=active!=='explorer'||resource!=='block';

@@ -281,7 +281,7 @@ window.GatewayIndexTimeline = (() => {
     const registryStatus=el('p','','presentation-status');registryStatus.setAttribute('role','status');
     const sourceTracks=()=>['block-height','headers','blocks'].map(id=>({id}));
     const pickRecipe=button('Use saved recipe',null,null,()=>{presentation.begin('track');formHost.hidden=false;formHost.querySelector('[aria-label="Recipe to add"]')?.focus();});
-    const createRecipe=button('Create recipe',null,null,()=>{dialog.close();doc.dispatchEvent(new doc.defaultView.CustomEvent('gateway:recipe-editor'));});
+    const createRecipe=button('Open Table',null,null,()=>{dialog.close();doc.dispatchEvent(new doc.defaultView.CustomEvent('gateway:recipe-editor'));});
     const category=button('Add category',null,null,()=>{presentation.begin('category');formHost.hidden=false;formHost.querySelector('input')?.focus();});
     const close=button('Close',null,null,()=>dialog.close());
     choices.append(createRecipe,pickRecipe,category);dialog.append(dialogTitle,choices,registryStatus,formHost,close);doc.body.append(dialog);
@@ -302,7 +302,7 @@ window.GatewayIndexTimeline = (() => {
           recipes.set(item.id,{...item,name:item.title||item.id,savedRecipe:true,buildable:item.runnable===true});
         }
         registryReady=true;registryError='';
-        registryStatus.textContent=recipes.size?'':'No saved recipes. Choose Create recipe to write one.';
+        registryStatus.textContent=recipes.size?'':'No saved recipes. Open Table to work with Bitcoin fields.';
         presentation?.refresh();transport?.update(snapshot);if(!compact.hidden)drawPositionLane(compactScrubber);
         doc.dispatchEvent(new doc.defaultView.CustomEvent('gateway:recipe-registry'));
       }catch(error){

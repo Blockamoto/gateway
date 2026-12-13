@@ -59,7 +59,7 @@ window.GatewayBitcoinSheet=(()=>{
     if(Number.isSafeInteger(input))return 'i'+input+'.'+parent;
     return Number.isSafeInteger(output)?output+'.'+parent:parent;
   }
-  function mount({parent,kind,coords={},mode,hint,fieldsButton,hiddenFields,recipeFields,parentTxid,onPage,selectRow,request,signal,initialHeight,expand,describe,keep,prepareBlock}){
+  function mount({parent,kind,coords={},ancestors={},mode,hint,fieldsButton,hiddenFields,recipeFields,parentTxid,onPage,selectRow,request,signal,initialHeight,expand,describe,keep,prepareBlock}){
     const doc=parent.ownerDocument;
     function el(tag,text,cls){
       const n=doc.createElement(tag);
@@ -161,7 +161,7 @@ window.GatewayBitcoinSheet=(()=>{
       });
       if(key!==undefined){
         line.dataset.pickedKey=key;
-        line.cells[keys.indexOf(key)].setAttribute('data-picked','');
+        line.cells[headers[keys.indexOf(key)].cellIndex].setAttribute('data-picked','');
       }
       line.setAttribute('aria-current','true');
     }
@@ -228,12 +228,75 @@ window.GatewayBitcoinSheet=(()=>{
     // Recipe columns are read-only joins. Never pass their IDs to Bitcoin sort/filter.
     const sizedHeaders=[...headers];
     const fitColumns=window.GatewaySheetSizing?.(table,sizedHeaders,body,signal);
+    // Formula columns belong to this level only. Keep the position column
+    // first and indexed recipe results last, independent of hidden fields.
+    const formulas=recipeFields?.formulas;
+    let formulaVersion,formulaHeaders=[];
+    async function calculate(rows){
+      if(!formulaHeaders.length||!rows.length||signal.aborted)return;
+      const version=formulaVersion;
+      const cells=rows.map(({line})=>formulaHeaders.map((th,i)=>{
+        const td=line.insertCell(i+1);
+        td.dataset.formula=th.dataset.formula;
+        td.append(el('div','…','sheet-value'));
+        return td;
+      }));
+      let results,failure;
+      try{results=await formulas.evaluate(kind,rows.map(row=>row.data),ancestors);}
+      catch(err){failure=err.message||String(err);}
+      if(signal.aborted||version!==formulas.version)return;
+      for(const [i,row] of cells.entries()){
+        // Each repaint replaces the cells, including when expanding a block
+        // supplies previously unavailable header or body values.
+        if(!body.contains(row[0]))continue;
+        for(const td of row){
+          const value=results?.[i]?.[td.dataset.formula];
+          const error=failure||value?.error;
+          const text=error?'Error':value==null?'Unknown':String(value);
+          const label=el('span',text);
+          if(error){td.dataset.error='';td.title=error;}
+          else if(value==null)td.dataset.unknown='';
+          else if(typeof value==='string'){label.className='sheet-hex';label.title=text;}
+          td.firstElementChild.replaceChildren(label);
+        }
+      }
+      fitColumns?.();
+    }
+    function applyFormulas(newPage=false){
+      if(!formulas||signal.aborted)return;
+      if(formulaVersion!==formulas.version){
+        formulaVersion=formulas.version;
+        const existing=new Map(formulaHeaders.map(th=>[th.dataset.formula,th]));
+        if(!newPage&&formulaHeaders.length){
+          for(const {line} of targets.values())for(const th of formulaHeaders)line.deleteCell(1);
+        }
+        sizedHeaders.splice(1,formulaHeaders.length);
+        formulaHeaders=formulas.fields(kind).map(field=>{
+          const th=existing.get(field.name)||el('th');
+          existing.delete(field.name);
+          th.scope='col';th.dataset.formula=field.name;th.title=field.source;
+          if(!th.firstElementChild){
+            const edit=button(field.name,'Edit formula '+field.name);
+            edit.className='sheet-sort';
+            th.append(edit);
+          }
+          th.onclick=event=>{if(!event.target.closest('.sheet-resize'))formulas.edit(field);};
+          return th;
+        });
+        for(const th of existing.values())th.remove();
+        headers[0].after(...formulaHeaders);
+        sizedHeaders.splice(1,0,...formulaHeaders);
+        fitColumns?.syncHeaders();
+      }else if(!newPage)return;
+      for(const {line} of targets.values())line.nextElementSibling.cells[0].colSpan=sizedHeaders.length;
+      calculate([...targets.values()]);
+    }
     // Selection order is insertion order. Keep surviving cells (including
     // in-flight reads and manual widths) only for this exact rendered page.
     // Page changes, refresh and recovery always request fresh coverage.
     const recipeFlights=new Map();
     function applyRecipes(force=false){
-      if(!recipeFields||signal.aborted)return;
+      if(!recipeFields?.columns||signal.aborted)return;
       const next=recipeFields.columns(kind,coords);
       const current=[...recipeFlights.keys()];
       if(!force&&next.length===current.length&&next.every((c,i)=>c===current[i]))return;
@@ -244,9 +307,10 @@ window.GatewayBitcoinSheet=(()=>{
         if(!force&&next.includes(column))continue;
         recipeFlights.get(column).abort();
         recipeFlights.delete(column);
-        sizedHeaders.splice(headers.length+i,1)[0].remove();
+        const slot=headers.length+formulaHeaders.length+i;
+        sizedHeaders.splice(slot,1)[0].remove();
         for(const {line} of targets.values()){
-          if(line.cells.length>keys.length+i)line.deleteCell(keys.length+i);
+          if(line.cells.length>slot)line.deleteCell(slot);
         }
       }
       for(const column of next){
@@ -270,7 +334,7 @@ window.GatewayBitcoinSheet=(()=>{
     }
     function refreshPublished(id,revision,from,to){
       if(signal.aborted||!recipeFlights.size)return;
-      let i=keys.length;
+      let i=keys.length+formulaHeaders.length;
       for(const [column,flight] of recipeFlights){
         const slot=i++;
         if(column.recipe!==id)continue;
@@ -288,10 +352,11 @@ window.GatewayBitcoinSheet=(()=>{
       }
     }
     function applyFields(){
+      applyFormulas();
       headers.forEach((th,i)=>{
         const hide=i!==0&&hiddenFields?.has(kind+'.'+keys[i])===true;
         th.hidden=hide;
-        for(const {line} of targets.values())line.cells[i].hidden=hide;
+        for(const {line} of targets.values())line.cells[th.cellIndex].hidden=hide;
       });
       applyRecipes();
       fitColumns?.();
@@ -439,7 +504,12 @@ window.GatewayBitcoinSheet=(()=>{
             view=prepareBlock(data);
             blockViews.set(identity,view);
           }
-          view.update=dataPatch=>{Object.assign(data,dataPatch);paintCells();fitColumns?.();};
+          view.update=dataPatch=>{
+            Object.assign(data,dataPatch);
+            paintCells();
+            calculate([{line,data}]);
+            fitColumns?.();
+          };
         }
         const detail=el('tr',undefined,'sheet-extra'),cell=el('td'),inner=el('div',undefined,'sheet-inside');
         cell.colSpan=keys.length;cell.append(inner);detail.append(cell);
@@ -463,8 +533,8 @@ window.GatewayBitcoinSheet=(()=>{
         line.onclick=event=>{
           if(event.target.closest(control)||doc.getSelection()?.toString())return;
           const picked=event.target.closest('td');
-          if(picked?.hasAttribute('data-recipe-column')){select();picked.setAttribute('data-picked','');return;}
-          const key=keys[picked?.cellIndex];
+          if(picked?.matches('[data-recipe-column],[data-formula]')){select();picked.setAttribute('data-picked','');return;}
+          const key=keys[headers.indexOf(sizedHeaders[picked?.cellIndex])];
           if(opened.has(identity)){
             closeRow();
             if(line.hasAttribute('aria-current'))mark(line,key);
@@ -510,7 +580,7 @@ window.GatewayBitcoinSheet=(()=>{
         toggle.className='index-browser-disclosure';
         toggle.setAttribute('aria-expanded',String(opened.has(identity)));
         function paintCells(){
-          const saved=Array.from(line.cells).slice(keys.length);
+          const saved=Array.from(line.cells).slice(keys.length+formulaHeaders.length);
           line.replaceChildren();
           if(view)view.bind(drafts);
           for(const k of keys){
@@ -556,6 +626,7 @@ window.GatewayBitcoinSheet=(()=>{
         if(!visible.has(key)&&!view.hasDraft()){view.dispose();blockViews.delete(key);}
       }
       body.replaceChildren(fragment);
+      applyFormulas(true);
       applyRecipes(true);
       applyFields();
       onPage?.(rows);

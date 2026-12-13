@@ -22,7 +22,7 @@ func (a *app) registerGatewayRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/settings/visited-blocks", a.handleVisitedBlocks)
 	mux.HandleFunc("/api/v1/setup", a.handleSetup)
 	mux.HandleFunc("/api/v1/setup/folder", a.handleSetupFolder)
- mux.HandleFunc("/api/v1/setup/index-folder", a.handleIndexFolder)
+	mux.HandleFunc("/api/v1/setup/index-folder", a.handleIndexFolder)
 	mux.HandleFunc("/api/v1/headers", a.handleHeaderControl)
 	mux.HandleFunc("/api/v1/network", a.handleNetworkStatus)
 	mux.HandleFunc("/api/v1/data-coverage", a.handleDataCoverage)
@@ -112,7 +112,7 @@ func (a *app) handleShellAsset(w http.ResponseWriter, r *http.Request) {
 		"explorer-features.js", "gateway-mark.svg", "observatory.svg", "observatory-mark.svg", "observatory-dial.svg", "observatory-icons.svg", "details-lens.svg", "gateway.ico", "index-cards.css",
 		"index-cards.js", "index-help-content.js", "index-help.css", "index-help.js",
 		"index-progress.js", "index-scrollbar-geometry.js", "index-timeline.css", "index-timeline.js", "index-presentation.css", "index-presentation.js", "index-browser.css", "index-browser.js",
-		"index-transport.js", "index-workspace.js", "bitcoin-sheet.js", "sheet-sizing.js", "table-fields.js", "navigation.css", "network.css",
+		"index-transport.js", "index-workspace.js", "bitcoin-sheet.js", "sheet-sizing.js", "table-fields.js", "table-formulas.js", "table-formulas.css", "table-expressions.js", "table-worker.js", "table-runtime.js", "navigation.css", "network.css",
 		"network.js", "recipe-ai-tools.js", "recipe-document.js", "recipe-editor.css",
 		"recipe-editor.js", "recipe-flow-editor.css", "recipe-flow-editor.js", "recipe-flow-program-editor.js",
 		"recipe-flow-program.js", "recipe-flow-starters.js", "recipe-help-content.js", "recipe-help-host.js",
@@ -148,6 +148,11 @@ func (a *app) handleShellAsset(w http.ResponseWriter, r *http.Request) {
 	if name == "recipe-help.html" {
 		ct = "text/html; charset=utf-8"
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+	}
+	if name == "table-worker.js" {
+		// Only the dedicated QuickJS worker may compile the local WASM runtime.
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'none'; worker-src 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 	}
 	if strings.HasSuffix(name, ".js") {

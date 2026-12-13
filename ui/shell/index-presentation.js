@@ -124,7 +124,7 @@
         handle.addEventListener('keydown',async event=>{if(!event.altKey||!['ArrowUp','ArrowDown'].includes(event.key))return;event.preventDefault();event.stopPropagation();const siblings=nodes.filter(n=>(n.parent||'')===(node.parent||'')),at=siblings.findIndex(n=>n.id===node.id),next=at+(event.key==='ArrowUp'?-1:1);if(next<0||next>=siblings.length)return;if(await move(node.id,siblings[next].id,next>at))[...container.children].find(row=>row.dataset.presentationId===node.id)?.querySelector('.timeline-reorder-handle')?.focus();});head.append(handle);
         row.addEventListener('dragover',event=>{const source=nodes.find(n=>n.id===dragging);if(!source||source.id===node.id||(source.parent||'')!==(node.parent||''))return;event.preventDefault();event.stopPropagation();row.dataset.reorderDrop='true';event.dataTransfer.dropEffect='move';});row.addEventListener('dragleave',()=>delete row.dataset.reorderDrop);row.addEventListener('drop',event=>{if(!dragging)return;event.preventDefault();event.stopPropagation();const source=dragging;dragging=null;delete row.dataset.reorderDrop;move(source,node.id,event.clientY>row.getBoundingClientRect().top+row.getBoundingClientRect().height/2);});
         const go=button(node.name,()=>{
-          if(d?.savedRecipe&&!d.locked)doc.dispatchEvent(new global.CustomEvent('gateway:edit-recipe',{detail:{recipeId:node.index}}));
+          if(d?.savedRecipe&&!d.locked)doc.dispatchEvent(new global.CustomEvent('gateway:inspect-recipe-output',{detail:{id:node.index,revision:d.revision}}));
           else openNode(node);
         });go.className='presentation-select';go.setAttribute('aria-pressed',String(selected===node.id));go.title='Open '+node.name;const actions=el('div',undefined,'timeline-track-actions');
         if(d&&doc.defaultView?.GatewayIndexHelp)actions.append(doc.defaultView.GatewayIndexHelp.controls({document:doc,id:d.id,definition:()=>definitionFor(d.id)}));
@@ -146,7 +146,7 @@
           settings.title='Timeline row settings for '+node.name;
           settings.setAttribute('aria-label',settings.title);
           head.insertBefore(settings,actions);
-          go.title='Edit '+node.name+' in Alchemy. Arm and Live apply to all collections.';
+          go.title='View '+node.name+' in Table. Arm and Live apply to all collections.';
         }
         else {const canvas=el('canvas');canvas.setAttribute('role','img');lane.append(canvas);lanes.push({node,canvas});}
         lane.addEventListener('click',event=>{openNode(node);navigate?.(event.clientX);});row.append(lane);items.push(row);

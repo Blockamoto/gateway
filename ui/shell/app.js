@@ -37,7 +37,7 @@
   }
  };
  navigation?.addEventListener('currententrychange',()=>window.dispatchEvent(new Event('gateway:resource-history')));
- const pageLabels={indexes:'Overview',index:'Table',explorer:'Details',alchemy:'Alchemy',inspector:'Track inspector',peers:'Peers',settings:'Settings'};
+ const pageLabels={indexes:'Overview',index:'Table',explorer:'Details',inspector:'Track inspector',peers:'Peers',settings:'Settings'};
  function setCurrentAddress(address){
   current=address;
   $('address-form').classList.toggle('has-resource',!address.toLowerCase().endsWith('.gateway'));
@@ -71,7 +71,7 @@
  async function navigate(address,history=true,serviceSection=null){
   dismissArrival();
   address=String(address||'.gateway').trim();
-  if(/^(recipes?|recipe-editor)\.gateway$/i.test(address)||(!history&&/^#recipes?$/.test(location.hash)))address='alchemy.gateway';
+  if(/^(alchemy|recipes?|recipe-editor)\.gateway$/i.test(address)||(!history&&/^#recipes?$/.test(location.hash)))address='table.gateway';
   if(panelEmbedded&&history){if(panelVisible)serviceMessage({type:'gateway:workspace-service-navigate',address});return;}const ticket=++sequence;workspaceEchoAllowed=false;
   if(/^[0-9]+$/.test(address)&&address.length!==64){
    const height=Number(address);
@@ -82,7 +82,7 @@
   if(height!==null&&/^\d+$/.test(height)&&Number(height)<=2147483647)address=Number(height)+'.bitcoin';
   const exceptions=['settings.gateway','peers.gateway'];
   $('address-form').classList.remove('editing-address');
-  if(!workspaceFrame)pageTitle(table?'index':({'alchemy.gateway':'alchemy','settings.gateway':'settings','peers.gateway':'peers','.gateway':'indexes','home.gateway':'indexes','indexes.gateway':'indexes'})[address]||'explorer');
+  if(!workspaceFrame)pageTitle(table?'index':({'table.gateway':'index','collections.gateway':'index','settings.gateway':'settings','peers.gateway':'peers','.gateway':'indexes','home.gateway':'indexes','indexes.gateway':'indexes'})[address]||'explorer');
   workspaceNavigationId=ticket;workspaceEchoAllowed=true;addressEdited=false;setCurrentAddress(address);notice('');window.GatewayUpdates.unmount();if(activityTimer){clearTimeout(activityTimer);activityTimer=null;}
   if(history){window.history.pushState({address},'',location.pathname+'?resolve='+encodeURIComponent(address));}
   if(panelEmbedded&&exceptions.includes(address)){

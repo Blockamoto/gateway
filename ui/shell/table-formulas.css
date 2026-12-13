@@ -1,0 +1,90 @@
+/* One compact editing surface above all six levels of the Bitcoin grid. */
+#workspace-table-panel[data-table-source=collections] :is(.tf-stage,.tf-tools),.tf-dialog [hidden],.tf-stage [hidden]{display:none!important}
+#workspace-table-panel .table-source-bar{gap:12px;flex-wrap:wrap;padding:5px 10px}
+.tf-stage{flex:none;min-width:0;background:var(--panel);container-type:inline-size}
+.tf-tools,.tf-bar,.tf-actions,.tf-top{display:flex;align-items:center;gap:6px;min-width:0}
+.tf-tools{flex:1 1 355px;flex-wrap:wrap;border-left:1px solid var(--line);padding-left:12px}
+.tf-tools .tf-stamp{margin-left:auto;flex:1;text-align:right;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--muted);font-size:11px}
+.tf-tools #tf-fields{max-width:130px;min-width:70px;text-overflow:ellipsis}
+.tf-bar{padding:5px 10px 7px;gap:4px;border-bottom:1px solid var(--line)}
+#workspace-table-panel :is(.tf-tools,.tf-bar) :is(button,input,select),.tf-dialog :is(button,input,select,textarea){
+  box-sizing:border-box;font:inherit;font-size:12px;line-height:1.4;font-weight:500;cursor:pointer;min-height:29px;
+  color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:5px;padding:4px 9px;margin:0;min-width:0;width:auto
+}
+#workspace-table-panel .tf-tools button{flex:none;background:transparent;border-color:transparent;white-space:nowrap}
+#workspace-table-panel .tf-tools #tf-new{font-weight:650;color:var(--accent);background:color-mix(in srgb,var(--accent) 9%,var(--panel))}
+#workspace-table-panel .tf-tools #tf-fields{width:106px}
+#workspace-table-panel .tf-bar select{background:var(--bg);padding-inline:5px}
+#workspace-table-panel .tf-bar #tf-scope{width:132px}
+#workspace-table-panel .tf-bar #tf-insert{width:85px}
+#workspace-table-panel .tf-bar #tf-expression,.tf-dialog textarea,.tf-dialog input{
+  font:13px/1.5 ui-monospace,Consolas,monospace;cursor:text;flex:1;min-width:0;background:var(--bg);border-radius:4px
+}
+.tf-fx{font:italic 600 17px/1 Georgia,serif;letter-spacing:-1px;color:var(--accent);padding:0 5px 3px}
+#workspace-table-panel .tf-bar button{font-size:16px;min-width:32px;line-height:20px;padding:3px 6px}
+#workspace-table-panel .tf-bar .tf-primary,.tf-dialog .tf-primary{background:var(--accent);border-color:var(--accent);font-weight:700;color:var(--bg)}
+#workspace-table-panel :is(.tf-bar,.tf-tools) :is(button,select):hover,.tf-dialog button:hover{border-color:var(--accent)}
+#workspace-table-panel :is(.tf-bar,.tf-tools) :focus-visible,.tf-dialog :focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.tf-status{font-size:12px;line-height:1.4;overflow-wrap:anywhere;color:var(--muted);max-height:70px;overflow:auto}
+.tf-stage .tf-status{padding:4px 10px;border-bottom:1px solid var(--line)}
+.tf-status[data-error],.sheet-grid td[data-formula][data-error],.tf-dialog #tf-delete-function{color:var(--bad,#dc5645)}
+.tf-stage[aria-busy] .tf-bar{opacity:.7;pointer-events:none}
+.sheet-grid th[data-formula],.sheet-grid td[data-formula]{background:color-mix(in srgb,var(--accent) 4%,var(--panel))}
+.sheet-grid th[data-formula]{box-shadow:inset 0 2px var(--accent)}
+.sheet-grid th[data-formula] button.sheet-sort{color:var(--accent);font-weight:650}
+.sheet-grid th[data-formula] button.sheet-sort::before{content:"ƒx";margin-right:4px;font-style:italic;font-family:Georgia,serif}
+.sheet-grid td[data-formula][data-unknown]{color:var(--muted);font-style:italic}
+.tf-dialog{width:min(540px,calc(100vw - 28px));max-height:calc(100dvh - 32px);max-width:100%;padding:18px;overflow:auto;
+  border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--text);box-shadow:0 16px 74px #0003;box-sizing:border-box;margin:auto}
+.tf-dialog[open]{display:grid;gap:12px}
+.tf-dialog::backdrop{background:rgb(0 0 0 / .36)}
+.tf-top{justify-content:space-between}
+.tf-top h2{font-size:17px;line-height:1.2;margin:0}
+.tf-top .tf-close{font-size:20px;border:none;padding:0 6px;line-height:1}
+.tf-dialog .tf-description,.tf-dialog .tf-help{line-height:1.5;font-size:12px;color:var(--muted);margin:0}
+.tf-help summary{cursor:pointer;font-weight:600;color:var(--text)}
+.tf-help code{overflow-wrap:anywhere}
+.tf-dialog :is(textarea,select,input){width:100%}
+.tf-dialog textarea{min-height:165px;max-height:40vh;line-height:1.65;resize:vertical;tab-size:2;padding:12px}
+.tf-actions{justify-content:flex-end;flex-wrap:wrap}
+.tf-dialog .tf-actions button{min-height:33px}
+.tf-info{white-space:pre-line;color:var(--muted);font:11px/1.4 ui-monospace,monospace;overflow-wrap:anywhere}
+.tf-info:empty,.tf-dialog .tf-status:empty{display:none}
+.tf-details{display:grid;gap:5px;font-size:12px;max-height:32vh;overflow:auto}
+.tf-details button{text-align:left;overflow-wrap:anywhere}
+.tf-review{font-size:13px}
+.tf-review pre{font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);max-height:26vh;overflow:auto;padding:10px}
+@container(max-width:790px){
+  .tf-tools .tf-stamp{display:none}
+  #workspace-table-panel .tf-tools #tf-fields{max-width:115px}
+}
+@container(max-width:595px){
+  .tf-tools{border:0;padding:0;flex-basis:100%;gap:4px}
+  #workspace-table-panel .tf-tools #tf-fields{max-width:115px;flex:1}
+  #workspace-table-panel .tf-tools :is(button,select){padding:4px 5px}
+}
+@media(max-width:650px){
+  #workspace-table-panel .table-source-bar{gap:3px;padding:4px 6px}
+  .tf-tools{border:0;padding:0;gap:2px;justify-content:space-between}
+  .tf-tools .tf-stamp{display:none}
+  #workspace-table-panel .tf-tools :is(button,select){padding:4px 5px}
+  #workspace-table-panel .tf-tools #tf-fields{max-width:95px;width:26%}
+  .tf-dialog{padding:12px}
+}
+@container(max-width:540px){
+  .tf-bar{display:grid;grid-template-columns:30px minmax(0,1fr) 34px 34px;gap:4px;padding:4px 6px 6px}
+  .tf-fx{grid-area:2/1;padding:0 3px}
+  #workspace-table-panel .tf-bar #tf-scope{grid-area:1/1/2/3;width:100%}
+  #workspace-table-panel .tf-bar #tf-insert{grid-area:1/3/2/5;width:100%;font-size:11px}
+  #workspace-table-panel .tf-bar #tf-expression{grid-area:2/2;width:100%}
+  .tf-bar #tf-remove{grid-area:2/3}
+  #workspace-table-panel .tf-bar:has(#tf-remove[hidden]) #tf-expression{grid-column-end:4}
+  .tf-bar #tf-apply{grid-area:2/4}
+}
+
+#workspace-table-panel .tf-bar .tf-fx{font:italic 600 17px/1 Georgia,serif;color:var(--accent);background:transparent;border-color:transparent}
+#workspace-table-panel .tf-bar .tf-fx:hover{border-color:var(--accent)}
+.sheet-sized:not(.sheet-measuring)>thead>tr>th[data-formula]>.sheet-sort{max-width:100%}
+#workspace-table-panel .tf-bar #tf-remove:hover{color:var(--red);border-color:currentColor}
+#workspace-table-panel .tf-tools #tf-fields{width:clamp(105px,15vw,210px)}
+.tf-dialog #tf-long{min-height:108px}

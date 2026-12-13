@@ -37,27 +37,6 @@ window.GatewayTableFields=(()=>{
     lines.push('select '+[...draft.fields].join(' '));
     return lines.join('\n');
   }
-  // Exact-position predicates and byte slices must stay in Table until the
-  // visual editor can preserve them. Never broaden an exact draft silently.
-  function alchemyDraft(draft){
-    if(draft.exact||draft.token||!window.GatewayAlchemyFields)return null;
-    const aliases={
-      blocks:{offset:'block_offset',length:'block_size',raw:'raw_block',version:'header_version'},
-      headers:{offset:'header_offset',length:'header_length',version:'header_version'},
-      transactions:{offset:'tx_offset',length:'tx_length',version:'tx_version',weight:'tx_weight'},
-      inputs:{offset:'input_offset',length:'input_length',script_offset:'input_script_offset',script_length:'input_script_length'},
-      outputs:{offset:'output_offset',length:'output_length',script_offset:'output_script_offset',script_length:'output_script_length'},
-      witnesses:{item_index:'witness_index',offset:'witness_offset',length:'witness_length',data_offset:'witness_data_offset',data_length:'witness_data_length',data:'witness_item'}
-    };
-    const levels={blocks:'block',headers:'block',transactions:'tx',inputs:'input',outputs:'output',witnesses:'witness'};
-    const lines=['blocks'];
-    for(const key of draft.fields){
-      const id=aliases[draft.kind]?.[key]||key;
-      if(!window.GatewayAlchemyFields.some(f=>f.id===id&&f.level===levels[draft.kind]))return null;
-      lines.push('ingredient '+id,'collect '+id);
-    }
-    return lines.join('\n');
-  }
   function mount({document:doc,root,onSaved,sparsePolicy,getHeight,addTrack}){
     const make=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
     const button=(label,action)=>{const n=make('button',label);n.type='button';n.onclick=action;return n;};
@@ -65,10 +44,10 @@ window.GatewayTableFields=(()=>{
     const details=(name,parent)=>{const n=make('details'),summary=make('summary',name);n.append(summary);parent.append(n);return n;};
     const listing=make('div');
     const hint=make('span',undefined,'sheet-mode-hint');
-    const mode=button('Build recipe',()=>setMode(!root.hasAttribute('data-building-recipe')));
+    const mode=button('Save raw fields',()=>setMode(!root.hasAttribute('data-building-recipe')));
     function setMode(enabled){
       root.toggleAttribute('data-building-recipe',enabled);
-      mode.textContent=enabled?'Back to table':'Build recipe';
+      mode.textContent=enabled?'Back to table':'Save raw fields';
       mode.setAttribute('aria-pressed',String(enabled));
       mode.title=enabled?'Return to browsing without losing your draft':'Tick fields to build a recipe';
       hint.hidden=!enabled;
@@ -231,7 +210,9 @@ window.GatewayTableFields=(()=>{
       }
       resize?.();
     }
+    const formulas=window.GatewayTableFormulas?.create(doc,root,()=>applyFields());
     const recipeFields={
+      formulas,
       columns(kind,coords){
         const owner=count(coords.item_index)?'witness':count(coords.output_index)?'output':'input';
         return [...selected.values()].filter(c=>c.kinds.includes(kind)&&(!c.owner||owner===c.owner));
@@ -537,17 +518,12 @@ window.GatewayTableFields=(()=>{
         scope.value=draft.exact?'exact':'all';scope.disabled=!!draft.token;
         const preview=details('Recipe text',panel),code=make('pre',selectionRecipe(draft));preview.append(code);
         panel.prepend(title,make('p',[...draft.fields].join(', '),'table-field-list'),controls);
-        scope.onchange=()=>{draft.exact=scope.value==='exact';edited();code.textContent=selectionRecipe(draft);toAlchemy.hidden=!alchemyDraft(draft);};
+        scope.onchange=()=>{draft.exact=scope.value==='exact';edited();code.textContent=selectionRecipe(draft);};
         controls.append(label('Recipe name',name),label('Apply to',scope));
         const status=make('p',draft.status||'','index-browser-status');status.setAttribute('role','status');
         const actions=make('div',undefined,'table-field-actions');
         const saveRecipe=button('Save recipe',()=>save(false)),saveResult=button('Save fields for this block',()=>save(true));
-        const toAlchemy=button('Open in Alchemy',()=>{
-          const recipe=alchemyDraft(draft);
-          if(recipe)doc.dispatchEvent(new CustomEvent('gateway:table-recipe',{detail:{recipe,title:draft.name||'Table selection',height:draft.height}}));
-        });
-        toAlchemy.hidden=!alchemyDraft(draft);
-        actions.append(saveRecipe,saveResult,toAlchemy);
+        actions.append(saveRecipe,saveResult);
         const help=make('p','New runnable recipes appear on Timeline. Save fields for this block also stores the results here.','index-browser-status');
         panel.append(help,actions,status);draft.host.append(panel);
         const viewSaved=draft.receipt&&button('View saved fields',()=>onSaved(draft.entry.id,draft.height,true,draft.receipt.revision));
@@ -647,7 +623,7 @@ window.GatewayTableFields=(()=>{
         // Only selected rows need to outlive a page of the sheet.
         const pageDrafts=new WeakMap();
         window.GatewayBitcoinSheet.mount({
-          parent,kind,hiddenFields,recipeFields,parentTxid:tokens?base.row.txid:base.txid,coords:{height:current.height,block_hash:current.block_hash,...coords},request:nestedRequest,signal,
+          parent,kind,hiddenFields,recipeFields,ancestors:{block:{...blockRow,...current},tx:tokens?base.tx:base._tx},parentTxid:tokens?base.row.txid:base.txid,coords:{height:current.height,block_hash:current.block_hash,...coords},request:nestedRequest,signal,
           selectRow:(data,wait)=>selectRow(coordinates({height:current.height,block_hash:current.block_hash,
             transaction_count:current.transaction_count,...(tokens?base.row:base),...data}),wait),
           describe:data=>tokens?'Token '+data.token_index:position(kind,rowFor(data)),
@@ -679,14 +655,14 @@ window.GatewayTableFields=(()=>{
           },
           expand:(section,data,childSignal)=>{
             const row=rowFor(data);
-            const tx={tx_index:row.tx_index,txid:row.txid,output_count:row.output_count};
+            const tx={tx_index:row.tx_index,txid:row.txid,output_count:row.output_count,_tx:kind==='transactions'?row:base._tx};
             if(kind==='transactions'){
               nested(section,'inputs',{tx_index:row.tx_index},tx,childSignal);
               nested(section,'outputs',{tx_index:row.tx_index},tx,childSignal);
             }else{
               const selector={...coords,[ordinal[kind]]:row[ordinal[kind]]};
               if(kind==='inputs')nested(section,'witnesses',selector,{...tx,input_index:row.input_index},childSignal);
-              nested(section,'script',selector,{owner:kind,row},childSignal);
+              nested(section,'script',selector,{owner:kind,row,tx:base._tx},childSignal);
             }
           }
         });
@@ -803,6 +779,7 @@ window.GatewayTableFields=(()=>{
     const collections=source('Collections',host,'collections.gateway');
     toolbar.append(switcher);
     panel.append(toolbar,bitcoin,host);
+    bitcoin.tableFormulas?.mount(toolbar,panel);
     function display(saved){
       panel.dataset.tableSource=saved?'collections':'bitcoin';
       bitcoin.hidden=saved;host.hidden=!saved;

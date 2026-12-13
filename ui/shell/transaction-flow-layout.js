@@ -93,7 +93,8 @@
     const make=(tag,attributes={})=>{const node=doc.createElementNS(ns,tag);for(const [key,value]of Object.entries(attributes))if(value!==null&&value!==undefined)node.setAttribute(key,String(value));return node;};
     const svg=make('svg',{class:'transaction-flow-svg',viewBox:'0 0 '+result.width+' '+(result.height+10),role:'img','aria-label':'Transaction input and output value flow','data-reference':'mempool-bowtie','data-input-count':result.inputCount,'data-output-count':result.outputCount});
     const defs=make('defs');svg.append(defs);
-    const tooltip=make('g',{id:prefix+'details',class:'flow-value-tooltip',role:'tooltip','aria-hidden':'true',style:'display:none;pointer-events:none'});
+    const tooltip=make('g',{id:prefix+'details',class:'flow-value-tooltip',role:'tooltip','aria-hidden':'true','pointer-events':'none'});
+    tooltip.style.display='none';
     const hideTooltip=()=>{tooltip.style.display='none';tooltip.setAttribute('aria-hidden','true');};
     svg.disposeFlow=()=>{hideTooltip();};
     const colors=['#9339f4','#007cfa'];

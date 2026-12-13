@@ -1,6 +1,9 @@
 /* Keep the source selector outside the scrolling grid so nested Bitcoin
    headings and the bottom pager still pin to the same viewport. */
 #workspace-table-panel.timeline-explorer-panel{display:flex;flex-direction:column;padding:0;overflow:hidden;scrollbar-gutter:auto;background:var(--panel)}
+#workspace-table-panel[data-inspecting-results]>:not(#table-inspection){display:none}
+#table-inspection{overflow:auto;min-height:0;flex:1;padding:10px}
+#table-inspection h2{font-size:14px;margin:0}
 .table-source-bar{container-type:inline-size;display:flex;align-items:center;flex:none;padding:6px 10px;border-bottom:1px solid var(--line);background:var(--panel)}
 .table-source-switch{display:inline-flex;box-sizing:border-box;min-width:0;flex-wrap:wrap;gap:2px;padding:2px;max-width:100%;background:var(--bg);border:1px solid var(--line);border-radius:8px}
 #workspace-table-panel .table-source-switch button{min-width:0;overflow-wrap:anywhere;flex:auto;background:transparent;border:1px solid transparent;border-radius:5px;min-height:28px;padding:3px 12px;color:var(--muted);font-size:12px;font-weight:600;cursor:pointer}

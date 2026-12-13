@@ -73,7 +73,7 @@ func (a *app) handleIndexPage(w http.ResponseWriter, r *http.Request) {
 	if frameSource == "" {
 		frameSource = " 'none'"
 	}
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'self' 'nonce-"+nonce+"'; connect-src 'self'; img-src 'self' data:"+contentSource+"; media-src"+frameSource+"; frame-src 'self'"+contentSource+"; object-src 'none'; frame-ancestors "+ancestors+"; base-uri 'none'; form-action 'self'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'self' 'nonce-"+nonce+"'; connect-src 'self'; worker-src 'self'; img-src 'self' data:"+contentSource+"; media-src"+frameSource+"; frame-src 'self'"+contentSource+"; object-src 'none'; frame-ancestors "+ancestors+"; base-uri 'none'; form-action 'self'")
 	bootstrap, _ := json.Marshal(map[string]any{"content_origin": a.contentURL})
 	page := strings.ReplaceAll(string(body), "__INDEX_NONCE__", nonce)
 	page = strings.Replace(page, "__INDEX_BOOTSTRAP__", string(bootstrap), 1)

@@ -1,0 +1,441 @@
+'use strict';
+// Definition storage is separate from indexed Bitcoin data. Only the page being
+// viewed is evaluated. The embedded worker is the only executor of user JS.
+window.GatewayTableFormulas=(()=>{
+  const format='gateway.table/1',runtime='quickjs-wasm-0.32.0/table-js-1',expressions='table-expression-v1';
+  const storageKey='gateway.table.workbook.v1';
+  const fail=message=>{throw new Error(message)};
+  const errorText=e=>String(e?.message||e).slice(0,500);
+  const empty=()=>({name:'Untitled recipe',functions:[],formulas:[]});
+  const isJS=s=>/^\s*function\b/.test(s);
+  const jsSources=doc=>doc.functions.filter(isJS);
+  const norm=s=>s.trim().toLowerCase();
+  const fixed=/^block\.(\d{1,10}|[a-f0-9]{64})(?:\.tx\.(\d{1,9})(?:\.(output|input)\.(\d{1,9}))?)?\.(\w+)$/;
+  function executor(){
+    let worker,queue=Promise.resolve(),id=0;
+    function send(payload){
+      return new Promise((resolve,reject)=>{
+        if(!worker)worker=new Worker('/shell/table-worker.js');
+        const ticket=++id;
+        const stop=message=>{
+          clearTimeout(timer);worker.terminate();worker=null;reject(Error(message));
+        };
+        const timer=setTimeout(()=>stop('Function execution timed out.'),4500);
+        worker.onmessage=({data})=>{
+          if(data.id!==ticket)return;
+          clearTimeout(timer);
+          if(data.error)reject(Error(data.error));else resolve(data.result);
+        };
+        worker.onerror=()=>stop('Could not start the JavaScript engine.');
+        try{worker.postMessage({...payload,id:ticket});}catch(e){stop(errorText(e));}
+      });
+    }
+    return payload=>{
+      const next=queue.then(()=>send(payload));
+      queue=next.catch(()=>{});
+      return next;
+    };
+  }
+  function create(doc,root,redraw){
+    const {compile,builtins}=window.GatewayExpressions;
+    const {columns,titles,display}=window.GatewayBitcoinSheet;
+    const run=executor();
+    let book=empty(),engine=compile(),external=[],version=0,editing=null,busy=false;
+    const fields=scope=>engine.fields.filter(f=>f.scope===scope);
+    const namesFor=scope=>{
+      const keys=[...columns[scope]];
+      if(scope!=='blocks')keys.push(...columns.blocks.map(k=>'parent_block.'+k));
+      if(!['blocks','transactions'].includes(scope))keys.push(...columns.transactions.map(k=>'parent_tx.'+k));
+      return keys;
+    };
+    function checkReferences(plan){
+      for(const field of plan.fields){
+        const valid=new Set([...namesFor(field.scope),...plan.fields.filter(f=>f.scope===field.scope).map(f=>norm(f.name))]);
+        const pins=new Set();
+        for(const ref of field.references){
+          if(valid.has(ref))continue;
+          const match=fixed.exec(ref);
+          if(!match||!columns[match[3]?match[3]+'s':match[2]?'transactions':'blocks'].includes(match[5]))
+            fail('Unknown field '+ref+' in '+titles[field.scope]+'.');
+          pins.add(ref);
+        }
+        if(pins.size>8)fail('Use up to eight fixed references per field.');
+      }
+      if(new Set(plan.fields.flatMap(f=>f.references.filter(r=>fixed.test(r)))).size>16)
+        fail('Use up to 16 fixed references per recipe.');
+    }
+    const execution=(next,js)=>({functions:next.functions.filter(f=>!isJS(f)),external:js,formulas:next.formulas});
+    function prepare(next,accept){
+      if(typeof next?.name!=='string'||next.name.length>80||!next.name.trim()||
+        !Array.isArray(next.functions)||!Array.isArray(next.formulas)||next.functions.length+next.formulas.length>128||
+        next.functions.some(s=>typeof s!=='string'||s.length>16384)||
+        next.formulas.some(f=>typeof f?.source!=='string'||!Object.hasOwn(columns,f.scope)))fail('Invalid Table recipe.');
+      const clean={name:next.name.trim(),functions:[...next.functions],formulas:next.formulas.map(({scope,source})=>({scope,source}))};
+      if(clean.formulas.some(f=>/[\r\n]/.test(f.source)))fail('Use one line per formula.');
+      const finish=js=>{
+        const plan=compile(execution(clean,js));
+        checkReferences(plan);
+        return accept({book:clean,engine:plan,external:js});
+      };
+      const sources=jsSources(clean);
+      if(!sources.length)return finish([]);
+      if(JSON.stringify(sources)===JSON.stringify(jsSources(book)))return finish(external);
+      return run({action:'validate',sources}).then(finish);
+    }
+    function pack(data){
+      const {book:b,engine:e}=data;
+      return {format,runtime,expressions,recipe:b,fingerprint:e.fingerprint,
+        dependencies:e.functions.map(f=>({name:f.name,sourceHash:f.sourceHash,fingerprint:f.fingerprint}))};
+    }
+    function unpack(data,accept){
+      if(data?.format!==format||data.runtime!==runtime||data.expressions!==expressions)fail('Incompatible Table package or function runtime.');
+      return prepare(data.recipe,result=>{
+        const expected=pack(result);
+        if(data.fingerprint!==expected.fingerprint||!Array.isArray(data.dependencies)||
+          data.dependencies.length!==expected.dependencies.length||
+          expected.dependencies.some(({name,sourceHash,fingerprint})=>!data.dependencies.some(d=>d?.name===name&&d.sourceHash===sourceHash&&d.fingerprint===fingerprint)))
+          fail('A formula or function is missing or its fingerprint has changed.');
+        return accept(result);
+      });
+    }
+    // Fixed references are read from local Table APIs only. Never fetch a
+    // missing block from peers or perform a write during recalculation.
+    async function fixedValue(ref,requests){
+      const [,block,tx,kind,index,key]=fixed.exec(ref);
+      const load=async(path,params)=>{
+        const url='/api/v1/table/'+path+'?'+new URLSearchParams({...params,limit:1,offset:0});
+        if(!requests.has(url))requests.set(url,fetch(url,{signal:AbortSignal.timeout(5000)}).then(async response=>{
+          if(!response.ok)fail('Fixed reference unavailable at '+ref+'.');
+          return response.json();
+        }));
+        return requests.get(url);
+      };
+      const hash=block.length===64;
+      const page=await load('blocks',hash?{'eq.block_hash':block}:{from:block,to:block});
+      const row=page.rows?.[0];
+      if(!row||(hash?row.block_hash!==block:row.height!==Number(block)))return null;
+      if(!tx)return row[key]??null;
+      const pos=kind?index:tx;
+      const child=await load('block',{height:row.height,block_hash:row.block_hash,view:kind?kind+'s':'transactions',
+        ...(kind?{tx_index:tx}:{}),from:pos,to:pos});
+      if(child.block_hash!==row.block_hash||child.height!==row.height||child.state!=='ready')return null;
+      const item=child.rows?.[0];
+      return item?.[(kind||'tx')+'_index']===Number(pos)?item[key]??null:null;
+    }
+    async function evaluate(scope,raw,ancestors={}){
+      const plan=engine,config=execution(book,external),defs=fields(scope);
+      const refs={},keys=new Set(defs.flatMap(f=>f.references)),requests=new Map(),lookups=[];
+      const block=ancestors.block||{},header=block.header||{};
+      for(const name of keys){
+        if(name.startsWith('parent_tx.'))refs[name]=ancestors.tx?.[name.slice(10)]??null;
+        else if(name.startsWith('parent_block.')){
+          const key=name.slice(13);
+          refs[name]=block[key]??header[key]??(key==='header_offset'?header.offset:key==='header_length'?header.length:null)??null;
+        }else if(fixed.test(name))lookups.push(fixedValue(name,requests).then(value=>{refs[name]=value;}));
+      }
+      if(lookups.length)await Promise.all(lookups);
+      const rows=raw.map(r=>({data:Object.fromEntries(columns[scope].filter(k=>keys.has(k)).map(k=>[k,r[k]??null])),refs}));
+      // Keep ordinary formulas on the fast path even when the recipe also
+      // contains JavaScript functions used by unrelated row levels.
+      const functions=new Map(plan.functions.map(f=>[f.name.toUpperCase(),f]));
+      const visited=new Set();
+      function needsJS(name){
+        if(visited.has(name))return false;
+        visited.add(name);
+        const fn=functions.get(name);
+        return !!fn&&(fn.external||fn.calls.some(needsJS));
+      }
+      if(defs.some(f=>f.calls.some(needsJS)))return run({action:'evaluate',book:config,scope,rows,cellErrors:true});
+      return rows.map(({data})=>{
+        try{return plan.evaluate(scope,data,{cellErrors:true,resolve:key=>refs[key]})}
+        catch(e){return Object.fromEntries(defs.map(f=>[f.name,{error:errorText(e)}]));}
+      });
+    }
+    function node(tag,text,cls){
+      const el=doc.createElement(tag);
+      if(text!==null&&text!==undefined)el.textContent=text;
+      if(cls)el.className=cls;
+      return el;
+    }
+    const id=(el,name,label)=>{
+      if(name)el.id='tf-'+name;
+      if(label){el.setAttribute('aria-label',label);el.title=label;}
+      return el;
+    };
+    const button=(key,label,click,title,cls)=>{
+      const el=id(node('button',label,cls),key,title);
+      el.type='button';el.onclick=click;
+      return el;
+    };
+    const select=(key,label)=>id(node('select'),key,label);
+    const option=(parent,key,label)=>{const opt=node('option',label);opt.value=key;parent.append(opt);return opt;};
+    const status=id(node('div',null,'tf-status'),'status');
+    status.setAttribute('role','status');
+    const message=(text='',error=false,target=status)=>{
+      target.textContent=text;
+      target.toggleAttribute('data-error',error);
+      target.hidden=!text;
+    };
+    function action(fn,target=status){
+      if(busy)return;
+      message('',false,target);
+      const error=e=>message(errorText(e),true,target);
+      try{
+        const pending=fn();
+        if(pending?.then){
+          busy=true;stage.setAttribute('aria-busy','true');
+          pending.catch(error).finally(()=>{busy=false;stage.removeAttribute('aria-busy');});
+        }
+      }catch(e){error(e);}
+    }
+    function dialog(title,key){
+      const el=id(node('dialog',null,'tf-dialog'),key);
+      const heading=id(node('h2',title),key+'-title');
+      el.setAttribute('aria-labelledby',heading.id);
+      const top=node('div',null,'tf-top');
+      top.append(heading,button(null,'×',()=>el.close(),'Close','tf-close'));
+      el.append(top);doc.body.append(el);
+      return el;
+    }
+    const tools=node('div',null,'tf-tools'),stage=node('div',null,'tf-stage'),bar=node('div',null,'tf-bar');
+    const scope=select('scope','Apply formula to each row in');
+    for(const [k,name] of Object.entries(titles))option(scope,k,name);
+    const input=id(node('input'),'expression','Named field formula');
+    input.type='text';input.spellcheck=false;input.autocomplete='off';input.maxLength=4096;
+    const samples={blocks:'Next height = height + 1',transactions:'Outputs = output_count',inputs:'Outpoint = CONCAT(prev_txid, ":", prev_vout)',
+      outputs:'Value BTC = FORMAT_DECIMAL(value_sats, 8)',script:'Is push data = is_push',witnesses:'Size = data_length'};
+    const fieldList=select('fields','Calculated fields');
+    const remove=button('remove','⌫',()=>action(()=>changeField(true)),'Remove calculated field');
+    const start=button('new','＋ Field',()=>edit(null),'New calculated field');
+    const apply=button('apply','✓',()=>action(()=>changeField(false)),'Apply formula','tf-primary');
+    const label=button('expand','ƒx',expandFormula,'Open formula editor','tf-fx');
+    const stamp=node('span',null,'tf-stamp');
+    const choices=select('insert','Insert a field or function');
+    function syncOptions(){
+      input.placeholder=samples[scope.value];
+      choices.replaceChildren();option(choices,'','Insert…');
+      const group=(title,items,fn)=>{
+        const g=node('optgroup');g.label=title;
+        for(const k of items){const [value,text]=fn(k);option(g,value,text);}
+        if(g.children.length)choices.append(g);
+      };
+      group(titles[scope.value],columns[scope.value],key=>[key,display(key)]);
+      group('Calculated fields',fields(scope.value).filter(f=>f!==editing),f=>['['+f.name+']',f.name]);
+      group('Parent fields',namesFor(scope.value).filter(k=>k.includes('.')),k=>[k,k]);
+      group('My functions',engine.functions,f=>[f.name+'()',f.name+'('+f.parameters.join(', ')+')']);
+      group('Functions',builtins,k=>[k+'()',k]);
+      fieldList.replaceChildren();
+      option(fieldList,'','Fields · '+engine.fields.length);
+      engine.fields.forEach((f,i)=>option(fieldList,String(i),f.name+' · '+titles[f.scope]));
+      fieldList.value=editing?String(engine.fields.indexOf(editing)):'';
+      fieldList.disabled=!engine.fields.length;
+      remove.hidden=!editing;
+      stamp.textContent=book.name;
+      stamp.title='Saved in this browser · '+engine.fingerprint;
+    }
+    function edit(f,focus=true){
+      editing=f;
+      input.value=f?.source||'';
+      if(f)scope.value=f.scope;
+      message();syncOptions();
+      if(focus){input.focus();input.select();}
+    }
+    function install(data,i=-1,persist=true){
+      const json=JSON.stringify(pack(data));
+      if(new TextEncoder().encode(json).byteLength>1024*1024)fail('Recipes must be under 1 MB.');
+      if(persist)localStorage.setItem(storageKey,json);
+      ({engine,book,external}=data);
+      version++;
+      edit(engine.fields[i]||null,false);
+      redraw();
+    }
+    function changeField(deleting){
+      const i=editing?engine.fields.indexOf(editing):book.formulas.length;
+      const formulas=[...book.formulas];
+      if(deleting)formulas.splice(i,1);
+      else formulas[i]={source:input.value.trim(),scope:scope.value};
+      return prepare({...book,formulas},data=>{
+        install(data,deleting?-1:i);
+        if(!deleting&&!root.querySelector('[data-sheet-kind="'+scope.value+'"]'))message('Expand a parent row to see '+titles[scope.value].toLowerCase()+'.');
+      });
+    }
+    fieldList.onchange=()=>edit(fieldList.value===''?null:engine.fields[Number(fieldList.value)]);
+    choices.onchange=()=>{
+      const text=choices.value;
+      if(!text)return;
+      const pos=input.selectionStart;
+      input.setRangeText(text,pos,input.selectionEnd,'end');
+      if(text.endsWith('()'))input.setSelectionRange(pos+text.length-1,pos+text.length-1);
+      choices.value='';input.focus();
+    };
+    scope.onchange=()=>{if(editing)edit(null);else syncOptions();};
+    input.onkeydown=e=>{
+      if(e.key==='Enter'){e.preventDefault();apply.click();}
+      if(e.key==='Escape')edit(editing);
+    };
+
+    const expanded=dialog('Field formula','expanded');
+    const longInput=id(node('textarea'),'long','Full formula');
+    longInput.spellcheck=false;longInput.maxLength=4096;
+    const instruction=node('p',null,'tf-description');
+    const problem=node('div',null,'tf-status');problem.setAttribute('role','alert');
+    const editorActions=node('div',null,'tf-actions');
+    const reference=node('details',null,'tf-help');
+    reference.append(node('summary','How to reference a field'),
+      node('p','Use a field name for the current row. Put names with spaces in brackets, such as [Double height]. Select a calculated heading to edit its formula.'),
+      node('p','Use parent_block.height or parent_tx.txid for an ancestor. For a fixed position use [block.0.tx.0.output.0.value_sats]. A full block hash can replace the height. Indexes start at zero.'),
+      node('p','The result is Unknown when required data is missing. Opening a block can make more fields available.'));
+    editorActions.append(button('insert-example','Use example',()=>{longInput.value=samples[scope.value];longInput.focus();}),
+      button('confirm-field','Apply field',()=>action(()=>{
+        const value=longInput.value.replace(/[\r\n]+/g,' ');
+        const old=input.value;
+        input.value=value;
+        try{changeField(false);}catch(e){input.value=old;throw e;}
+        expanded.close();
+      },problem),null,'tf-primary'));
+    expanded.append(instruction,longInput,reference,problem,editorActions);
+    function expandFormula(){
+      longInput.placeholder=samples[scope.value];longInput.value=input.value;
+      instruction.textContent=titles[scope.value]+' · Enter a field name, an equals sign and a calculation. It applies to every row at this level.';
+      message('',false,problem);expanded.showModal();longInput.focus();
+    }
+    const fnDialog=dialog('Functions','function-editor');
+    const picker=select('function-list','Custom functions');
+    const definition=id(node('textarea'),'definition','Function definition');
+    definition.spellcheck=false;definition.autocomplete='off';definition.maxLength=16384;
+    const example='function DOUBLE(x) {\n  return x * 2n;\n}';
+    definition.placeholder=example;
+    const fnStatus=node('div',null,'tf-status'),fnInfo=node('div',null,'tf-info');
+    fnStatus.setAttribute('role','alert');
+    const fnActions=node('div',null,'tf-actions');
+    const deleteFn=button('delete-function','Delete',()=>saveFunction(true));
+    const saveFn=button('save-function','Save function',()=>saveFunction(false),null,'tf-primary');
+    const addExample=button('example','Use example',()=>{definition.value=example;definition.focus();});
+    fnActions.append(deleteFn,addExample,saveFn);
+    const description=node('p','Write a named JavaScript function. Bitcoin integers arrive as BigInt. Return an integer, text, true, false or null.','tf-description');
+    const help=node('details',null,'tf-help');
+    help.append(node('summary','Syntax and built-in functions'),
+      node('p','Use 2n for exact integers. Call a saved JavaScript helper by its exact name. The editor supports loops, conditions and string operations. External access, time and randomness are unavailable.'),
+      node('p','For a short expression you can also write DOUBLE(x) = x * 2. In the formula bar try Double height = DOUBLE(height).'),
+      node('code',builtins.join('  ·  ')));
+    fnDialog.append(picker,description,definition,fnInfo,help,fnStatus,fnActions);
+    function chooseFn(){
+      const selected=book.functions[Number(picker.value)];
+      const fn=picker.value===''?null:engine.functions.find(f=>f.source===selected.trim());
+      definition.value=fn?.source||'';
+      fnInfo.textContent=fn?'Source SHA-256 · '+fn.sourceHash+'\nWith dependencies · '+fn.fingerprint:'';
+      deleteFn.hidden=!fn;addExample.hidden=!!fn;
+      message('',false,fnStatus);
+    }
+    function openFunctions(){
+      picker.replaceChildren();option(picker,'','＋ New function');
+      book.functions.forEach((source,i)=>{
+        const f=engine.functions.find(f=>f.source===source.trim());
+        option(picker,String(i),f.name+'('+f.parameters.join(', ')+')');
+      });
+      chooseFn();fnDialog.showModal();definition.focus();
+    }
+    picker.onchange=chooseFn;
+    definition.onkeydown=e=>{
+      if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();saveFn.click();}
+      else if(e.key==='Tab'&&!e.shiftKey&&definition.selectionStart!==definition.selectionEnd){
+        e.preventDefault();definition.setRangeText('  ',definition.selectionStart,definition.selectionEnd,'end');
+      }
+    };
+    function saveFunction(deleting){
+      action(()=>{
+        const functions=[...book.functions];
+        const i=picker.value===''?functions.length:Number(picker.value);
+        if(deleting)functions.splice(i,1);
+        else functions[i]=definition.value.trim();
+        const draft=input.value,level=scope.value;
+        return prepare({...book,functions},data=>{
+          install(data,engine.fields.indexOf(editing));
+          scope.value=level;input.value=draft;syncOptions();
+          fnDialog.close();
+          message(deleting?'Function removed.':'Function saved in this browser.');
+        });
+      },fnStatus);
+    }
+
+    const recipes=dialog('Table recipe','recipe-editor');
+    const recipeName=id(node('input'),'name','Recipe name');
+    recipeName.maxLength=80;recipeName.placeholder='Name this recipe';
+    const details=node('div',null,'tf-details');
+    const recipeStatus=node('div',null,'tf-status');recipeStatus.setAttribute('role','alert');
+    const actions=node('div',null,'tf-actions');
+    const file=id(node('input'),'file','Import a Table recipe');file.type='file';file.accept='.json,application/json';file.hidden=true;
+    let incoming;
+    const applyImport=button('confirm-import','Replace with import',()=>action(()=>{
+      if(!incoming)return;
+      install(incoming);incoming=null;recipes.close();message('Imported '+book.name+'.');
+    },recipeStatus),null,'tf-primary');
+    const review=node('div',null,'tf-review');
+    const source=node('pre');
+    const dismissImport=button('discard-import','Cancel import',()=>{incoming=null;review.hidden=true;actions.hidden=false;recipeName.disabled=false;});
+    const confirm=node('div',null,'tf-actions');confirm.append(dismissImport,applyImport);
+    review.append(node('strong','Check this recipe before replacing the open one'),source,confirm);
+    file.onchange=()=>{
+      const item=file.files[0];
+      if(!item)return;
+      file.value='';
+      action(async()=>{
+        if(item.size>1024*1024)fail('Recipes must be under 1 MB.');
+        const raw=JSON.parse(await item.text());
+        await unpack(raw,data=>{
+          incoming=data;review.hidden=false;actions.hidden=true;recipeName.disabled=true;
+          source.textContent=[data.book.name,data.engine.fingerprint,...data.book.functions,
+            ...data.book.formulas.map(f=>titles[f.scope]+'  /  '+f.source)].join('\n\n');
+        });
+      },recipeStatus);
+    };
+    const saveRecipe=download=>action(()=>{
+      const name=recipeName.value.trim();
+      if(!name)fail('Enter a recipe name.');
+      const data={book:{...book,name},engine,external};
+      const json=JSON.stringify(pack(data),null,2);
+      if(new TextEncoder().encode(json).byteLength>1024*1024)fail('Recipes must be under 1 MB.');
+      localStorage.setItem(storageKey,JSON.stringify(pack(data)));
+      book=data.book;syncOptions();
+      if(download){
+        const a=node('a');
+        a.download=(name.replace(/[^\p{L}\p{N}_-]+/gu,'-')||'recipe')+'.table.json';
+        a.href=URL.createObjectURL(new Blob([json],{type:'application/json'}));
+        doc.body.append(a);a.click();a.remove();
+        setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+      }
+      recipes.close();message(download?'Recipe exported.':'Recipe saved in this browser.');
+    },recipeStatus);
+    actions.append(button('import','Import…',()=>file.click()),button('export','Export JSON',()=>saveRecipe(true)),
+      button('save','Save',()=>saveRecipe(false),null,'tf-primary'));
+    recipes.append(node('p','The current recipe is autosaved in this browser. Export its formulas and function definitions to keep a portable copy. Bitcoin data stays local.','tf-description'),
+      recipeName,details,file,review,recipeStatus,actions);
+    function openRecipe(){
+      incoming=null;review.hidden=true;actions.hidden=false;recipeName.disabled=false;
+      recipeName.value=book.name;
+      details.replaceChildren(node('strong',engine.fields.length+' calculated fields  ·  '+engine.functions.length+' functions'));
+      for(const field of engine.fields){
+        details.append(button(null,titles[field.scope]+'   /   '+field.name,()=>{recipes.close();edit(field);},field.source));
+      }
+      details.append(node('div',engine.fingerprint,'tf-info'));
+      message('',false,recipeStatus);
+      recipes.showModal();recipeName.select();
+    }
+
+    const api={get version(){return version;},evaluate,edit,fields,
+      mount(toolbar,panel){
+        tools.append(start,fieldList,button('functions','Functions',openFunctions),button('recipe','Recipe',openRecipe),stamp);
+        toolbar.append(tools);
+        bar.append(scope,label,input,choices,remove,apply);
+        stage.append(bar,status);panel.insertBefore(stage,root);
+        edit(null,false);
+        action(()=>{
+          const json=localStorage.getItem(storageKey);
+          if(json)return unpack(JSON.parse(json),data=>install(data,-1,false));
+        });
+      }};
+    root.tableFormulas=api;
+    return api;
+  }
+  return {create};
+})();

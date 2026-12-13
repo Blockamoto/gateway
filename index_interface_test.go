@@ -207,7 +207,7 @@ func TestIndexInterfaceRejectsInvalidRequestsWithoutStarting(t *testing.T) {
 		}
 	}
 	r := indexInterfaceCall(handler, "POST", "/api/v1/index/build", `{"index":"inscription-numbering"}`)
-	if r.Code != 409 || !strings.Contains(r.Body.String(), "locked in this testing build") {
+	if r.Code != 409 || !strings.Contains(r.Body.String(), "inscription-numbering is unavailable in the Block Hashes, Headers and Raw Blocks catalogue") {
 		t.Fatal("numbering not explicitly unavailable", r.Code, r.Body.String())
 	}
 	if _, err := os.Stat(filepath.Join(a.dataDir, "indexes", "job.json")); !os.IsNotExist(err) {
@@ -264,6 +264,9 @@ func TestIndexInterfaceManagementIsolationAndPageCSP(t *testing.T) {
 	csp := first.Header().Get("Content-Security-Policy")
 	if first.Code != 200 || !strings.Contains(csp, "frame-ancestors 'none'") || !strings.Contains(csp, "script-src 'nonce-") || strings.Contains(csp, "unsafe-inline") || strings.Contains(first.Body.String(), "__INDEX_NONCE__") {
 		t.Fatal("index page protection missing", first.Code, csp)
+	}
+	if !strings.Contains(csp, "worker-src 'self'") || strings.Contains(csp, "unsafe-eval") {
+		t.Fatal("keep WebAssembly evaluation outside the index page", csp)
 	}
 	if first.Body.String() == second.Body.String() {
 		t.Fatal("CSP nonce reused")
@@ -351,5 +354,27 @@ func TestIndexInterfaceRuntimeRejectsRemoteAndRedirectTargets(t *testing.T) {
 	defer remote.client.CloseIdleConnections()
 	if _, err = remote.request(context.Background(), "/api/v1/runtime/ping", nil); err == nil || visited {
 		t.Fatal("runtime followed a redirect", err, visited)
+	}
+}
+
+func TestTableWorkspaceRuntimeBoundary(t *testing.T) {
+	a := &app{}
+	for _, file := range []string{"table-formulas.js", "table-formulas.css", "table-expressions.js", "table-runtime.js", "table-worker.js"} {
+		r := httptest.NewRequest("GET", "/shell/"+file, nil)
+		w := httptest.NewRecorder()
+		a.handleShellAsset(w, r)
+		if w.Code != http.StatusOK || w.Body.Len() == 0 {
+			t.Fatalf("unavailable Table asset %s (%d)", file, w.Code)
+		}
+		csp := w.Header().Get("Content-Security-Policy")
+		if file == "table-worker.js" {
+			for _, rule := range []string{"default-src 'none'", "script-src 'self' 'wasm-unsafe-eval'", "connect-src 'none'", "worker-src 'none'"} {
+				if !strings.Contains(csp, rule) {
+					t.Fatalf("missing worker rule %s in %s", rule, csp)
+				}
+			}
+		} else if strings.Contains(csp, "unsafe-eval") {
+			t.Fatalf("unexpected evaluation permission for %s", file)
+		}
 	}
 }

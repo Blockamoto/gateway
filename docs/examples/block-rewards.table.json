@@ -1,0 +1,43 @@
+{
+  "format": "gateway.table/1",
+  "runtime": "quickjs-wasm-0.32.0/table-js-1",
+  "expressions": "table-expression-v1",
+  "recipe": {
+    "name": "Block rewards and outputs",
+    "functions": [
+      "function ERA(height) {\n  return height / 210000n;\n}",
+      "function NEXT_HALVING(height) {\n  return (ERA(height) + 1n) * 210000n;\n}"
+    ],
+    "formulas": [
+      {
+        "scope": "blocks",
+        "source": "Next halving = NEXT_HALVING(height)"
+      },
+      {
+        "scope": "blocks",
+        "source": "Blocks left = [Next halving] - height"
+      },
+      {
+        "scope": "outputs",
+        "source": "Amount BTC = FORMAT_DECIMAL(value_sats, 8)"
+      },
+      {
+        "scope": "script",
+        "source": "Push size = IF(is_push, data_length, 0)"
+      }
+    ]
+  },
+  "fingerprint": "099e276563aeba69f8cf47561d3540a10a9084c9306988d134d09ea00213f827",
+  "dependencies": [
+    {
+      "name": "ERA",
+      "sourceHash": "205c4378eaaa1a378a7e057e4b70607dc5228e227be8822d46f94498820cdaa6",
+      "fingerprint": "d9a7f512a7830f679d6d3e2a1e6f8bd09a86d77873ff361a0c65e3b51b3231c9"
+    },
+    {
+      "name": "NEXT_HALVING",
+      "sourceHash": "cc77ce7545fb545a32037b4c001586ae1da3b6fbd3defb82ff2ee2714c924f09",
+      "fingerprint": "4a24ff8bd311a1aa70fe468c46b36f2eae2ef40ca9410153812e2c8b11621a80"
+    }
+  ]
+}

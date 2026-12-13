@@ -8,3 +8,5 @@ docs/bitmap-evidence/** -text
 *.syso binary
 *.raw binary
 *.bin binary
+# esbuild embeds the QuickJS WebAssembly payload in a JavaScript literal.
+ui/shell/table-runtime.js binary linguist-generated=true

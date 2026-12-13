@@ -53,7 +53,7 @@
       const fields=Object.keys(definition.schema||{});
       if(fields.length)paragraphs.push('Saves '+fields.join(', ')+'.');
     }
-    paragraphs.push('Choose Browse saved fields on the timeline to inspect the stored rows in Alchemy.');
+    paragraphs.push('Choose Browse saved fields on the timeline to inspect the stored rows in Table.');
     return {title, paragraphs};
   }
   function get(id, definition) {

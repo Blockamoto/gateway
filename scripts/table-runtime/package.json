@@ -1,0 +1,13 @@
+{
+  "name": "gateway-table-runtime",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "@jitl/quickjs-singlefile-browser-release-sync": "0.32.0",
+    "acorn": "8.15.0",
+    "esbuild": "0.28.2",
+    "quickjs-emscripten-core": "0.32.0"
+  }
+}

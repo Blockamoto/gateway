@@ -9,9 +9,9 @@ window.GatewayBitcoinSheet=(()=>{
       derived:['length','offset','header_offset','header_length','count_offset','count_length','difficulty_period','halving_era','subsidy_sats']
     },
     transactions:{
-      ids:['tx_index','txid','wtxid'],
+      ids:['tx_index','txid'],
       raw:['version','marker','flag','input_count','output_count','locktime'],
-      derived:['length','stripped_size','weight','has_witness','coinbase','offset']
+      derived:['length','stripped_size','weight','has_witness','wtxid','coinbase','offset']
     },
     inputs:{
       ids:['input_index'],
@@ -633,7 +633,7 @@ window.GatewayBitcoinSheet=(()=>{
         toggle.className='index-browser-disclosure';
         toggle.setAttribute('aria-expanded',String(opened.has(identity)));
         function paintCells(){
-          const checked=formulas?.compare?.(kind,data);
+          const checked=formulas?.compare?.(kind,data,undefined,ancestors);
           const saved=Array.from(line.cells).slice(keys.length+formulaHeaders.length);
           line.replaceChildren();
           if(view)view.bind(drafts);
@@ -723,13 +723,14 @@ window.GatewayBitcoinSheet=(()=>{
       }
       const params=new URLSearchParams({...coords,...query,offset:start,limit:pageSize,sort,order});
       if(!blocks)params.set('view',kind);
-      if(formulas?.sourceKeys?.(kind).length)params.set('formula_data','1');
+      if(formulas)params.set('formula_data','1');
       try{
         const data=await request((blocks?'/api/v1/table/blocks?':'/api/v1/table/block?')+params,undefined,local.signal);
         if(signal.aborted||ticket!==serial)return;
         if(!blocks&&(data.height!==coords.height||data.block_hash!==coords.block_hash))throw Error('The selected block changed. Refresh the table.');
         if(!blocks&&data.state!=='ready')throw Error('Block bytes unavailable. Select Retry to check again.');
         if(!Array.isArray(data.rows)||!Number.isSafeInteger(data.total)||data.total<0)throw Error('Invalid Table response.');
+        formulas?.bindPage?.(kind,data);
         // The last page can disappear between clicking Next and reading the result.
         if(start>0&&start>=data.total){
           const last=Math.max(0,Math.floor((data.total-1)/pageSize)*pageSize);

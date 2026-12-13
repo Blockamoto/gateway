@@ -17,6 +17,12 @@ window.GatewaySheetSizing=function(table,headers,body,signal){
     const visible=columns.filter((_,i)=>!headers[i].hidden);
     if(group.children.length!==visible.length||visible.some((col,i)=>col!==group.children[i]))group.replaceChildren(...visible);
     const extra=auto?Math.max(0,available-total)/auto:0;
+    // A narrow split pane (or a manually widened locator) can otherwise
+    // leave the rightmost fields hidden behind the first cell at full scroll.
+    const first=widths[0]+(manual.has(headers[0])?0:extra);
+    const pinned=first<=available*.4;
+    table.classList.toggle('sheet-scroll-first',!pinned);
+    wrap.style.scrollPaddingInlineStart=pinned?first+'px':'0px';
     columns.forEach((col,i)=>{
       if(headers[i].hidden)return;
       const width=widths[i]+(manual.has(headers[i])?0:extra);

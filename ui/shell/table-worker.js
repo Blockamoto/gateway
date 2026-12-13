@@ -195,8 +195,8 @@ async function evaluate({book,scope,rows,cellErrors=false}){
       fail(name+' · '+(/interrupted/i.test(message)?'JavaScript time limit exceeded.':message));
     }
   }
-  return rows.map(({data,refs,position})=>plan.evaluate(scope,data,{
-    position,cellErrors,resolve:path=>refs&&Object.hasOwn(refs,path)?refs[path]:undefined,call
+  return rows.map(({data,refs,position,sumBefore})=>plan.evaluate(scope,data,{
+    position,sumBefore,cellErrors,resolve:path=>refs&&Object.hasOwn(refs,path)?refs[path]:undefined,call
   }));
 }
 self.onmessage=async({data:request})=>{

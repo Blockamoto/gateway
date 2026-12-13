@@ -16,6 +16,14 @@
       },
       {
         "scope": "blocks",
+        "source": "Block offset = 0"
+      },
+      {
+        "scope": "blocks",
+        "source": "Header offset = 0"
+      },
+      {
+        "scope": "blocks",
         "source": "Header bytes = BYTE_LEN(header_hex)"
       },
       {
@@ -56,6 +64,10 @@
       },
       {
         "scope": "transactions",
+        "source": "Transaction offset = BYTE_LEN(parent_block.header_hex) + COMPACT_SIZE_LEN(parent_block.transaction_count) + SUM_BEFORE(length)"
+      },
+      {
+        "scope": "transactions",
         "source": "Transaction bytes = BYTE_LEN(raw_hex)"
       },
       {
@@ -80,6 +92,10 @@
       },
       {
         "scope": "inputs",
+        "source": "Input offset = parent_tx.offset + 4 + IF(parent_tx.has_witness, 2, 0) + COMPACT_SIZE_LEN(parent_tx.input_count) + SUM_BEFORE(length)"
+      },
+      {
+        "scope": "inputs",
         "source": "Input script bytes = BYTE_LEN(script_sig)"
       },
       {
@@ -96,6 +112,10 @@
       },
       {
         "scope": "outputs",
+        "source": "Output offset = parent_tx.offset + 4 + IF(parent_tx.has_witness, 2, 0) + COMPACT_SIZE_LEN(parent_tx.input_count) + inputs_bytes + COMPACT_SIZE_LEN(parent_tx.output_count) + SUM_BEFORE(length)"
+      },
+      {
+        "scope": "outputs",
         "source": "Output script bytes = BYTE_LEN(script_pubkey)"
       },
       {
@@ -109,6 +129,10 @@
       {
         "scope": "witnesses",
         "source": "Witness item index = POSITION()"
+      },
+      {
+        "scope": "witnesses",
+        "source": "Witness item offset = stack_offset + COMPACT_SIZE_LEN(item_count) + SUM_BEFORE(length)"
       },
       {
         "scope": "witnesses",
@@ -129,6 +153,10 @@
       {
         "scope": "script",
         "source": "Instruction index = POSITION()"
+      },
+      {
+        "scope": "script",
+        "source": "Instruction offset = script_start + SUM_BEFORE(length)"
       },
       {
         "scope": "script",
@@ -156,6 +184,6 @@
       }
     ]
   },
-  "fingerprint": "8c7c357587750cb7b9739a5fa467910e0441f3cedee94b71b001a23668c00f42",
+  "fingerprint": "63682ada5023e4083b9ead6a69d6a9448527fd84d4fd9bbe4a878eac97b2b6f0",
   "dependencies": []
 }

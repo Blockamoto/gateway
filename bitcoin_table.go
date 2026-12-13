@@ -321,6 +321,18 @@ func (q tableBlockQuery) populate(ctx context.Context, b *blockView, reply map[s
 	case "inputs":
 		return q.page(ctx, reply, len(t.Inputs), &tableSheet{tx: t, block: b})
 	case "outputs":
+		if q.formulaData {
+			// The transaction count prefixes, marker, flag and witness data
+			// are outside the vector of serialized input records.
+			bytes := 0
+			for i := range t.Inputs {
+				if i%4096 == 0 && ctx.Err() != nil {
+					return ctx.Err()
+				}
+				bytes += tableInputBytes(&t.Inputs[i])
+			}
+			reply["inputs_bytes"] = bytes
+		}
 		return q.page(ctx, reply, len(t.Outputs), &tableSheet{tx: t})
 	case "witnesses", "script":
 		return q.bytesView(ctx, b, t, reply)
@@ -353,10 +365,17 @@ func (q tableBlockQuery) bytesView(ctx context.Context, b *blockView, t *transac
 		reply["count_offset"], reply["count_length"] = in.witnessOffset, len(prefix)
 		sheet := tableSheet{in: in, inputIndex: q.input}
 		end := q.item + 1
+		var prior tableSheet
 		if q.view == "witnesses" {
 			sheet.candidate = tableWitnessScriptCandidate(in.Witness)
 			sheet.witnessBase, end, _ = q.scanWindow(len(in.Witness))
 			sheet.witness = make([]tableWitnessPosition, 0, end-sheet.witnessBase)
+			// Sum skipped items as they are decoded. Keep just one scratch
+			// position instead of retaining every item before this window.
+			if q.formulaData && sheet.witnessBase > 0 && end > sheet.witnessBase {
+				sheet.witnessPrefix = newTablePrefix(q.view)
+				prior = tableSheet{in: in, inputIndex: q.input, witness: make([]tableWitnessPosition, 1)}
+			}
 		}
 		for i := 0; i < end; i++ {
 			if i%4096 == 0 && ctx.Err() != nil {
@@ -371,6 +390,10 @@ func (q tableBlockQuery) bytesView(ctx context.Context, b *blockView, t *transac
 			p.off += size
 			if q.view == "witnesses" && i >= sheet.witnessBase {
 				sheet.witness = append(sheet.witness, tableWitnessPosition{off, start})
+			} else if sheet.witnessPrefix != nil {
+				prior.witnessBase = i
+				prior.witness[0] = tableWitnessPosition{off, start}
+				sheet.witnessPrefix.add(&prior, i)
 			}
 		}
 		if q.view == "witnesses" {

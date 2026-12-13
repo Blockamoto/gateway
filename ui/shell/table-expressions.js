@@ -13,9 +13,18 @@ host.GatewayExpressions=(()=>{
     IF:3,AND:[1,32],OR:[1,32],NOT:1,IS_UNKNOWN:1,COALESCE:[1,32],
     SUM:[1,32],MIN:[1,32],MAX:[1,32],ABS:1,MOD:2,QUOTIENT:2,FORMAT_DECIMAL:2,
     LEN:1,LEFT:[1,2],RIGHT:[1,2],LOWER:1,UPPER:1,CONCAT:[1,32],VALUE:1,
-    POSITION:0,SHA256:1,SHA256_TEXT:1,HASH256:1,REVERSE_BYTES:1,BYTE_LEN:1,BYTE_AT:2,BIT_RSHIFT:2
+    POSITION:0,SUM_BEFORE:1,COMPACT_SIZE_LEN:1,SHA256:1,SHA256_TEXT:1,HASH256:1,REVERSE_BYTES:1,BYTE_LEN:1,BYTE_AT:2,BIT_RSHIFT:2
   };
   const builtins=Object.freeze(Object.keys(arities));
+  // These fields have exact prefix sums in the source page. An arbitrary
+  // expression would need access to all siblings, including unloaded rows.
+  const summable=Object.freeze({
+    transactions:'tx_index version offset length input_count output_count locktime stripped_size weight marker flag'.split(' '),
+    inputs:'input_index offset length prev_vout sequence script_offset script_length item_count'.split(' '),
+    outputs:'output_index offset length value_sats script_offset script_length'.split(' '),
+    witnesses:'item_index item_count offset length data_offset data_length'.split(' '),
+    script:'token_index opcode offset length data_offset data_length'.split(' ')
+  });
   const precedence={'=':1,'==':1,'!=':1,'<>':1,'>':1,'<':1,'>=':1,'<=':1,'&':2,'+':3,'-':3,'*':4,'/':4,'%':4,'^':5};
   const utf8=new TextEncoder();
 
@@ -248,6 +257,11 @@ host.GatewayExpressions=(()=>{
     const [a,b]=args;
     switch(name){
     case 'VALUE':return int(a);
+    case 'COMPACT_SIZE_LEN':{
+      const n=int(a);
+      if(n<0n||n>0xffffffffffffffffn)fail('CompactSize needs an unsigned 64-bit integer.');
+      return n<253n?1n:n<=65535n?3n:n<=4294967295n?5n:9n;
+    }
     case 'NOT':return !truth(a);
     case 'AND':return args.every(truth);
     case 'OR':return args.some(truth);
@@ -349,6 +363,12 @@ host.GatewayExpressions=(()=>{
           const arity=target?target.args.length:arities[name];
           const [lo,hi]=Array.isArray(arity)?arity:[arity,arity];
           if(node.length-2<lo||node.length-2>hi)fail(name+' expects '+(lo===hi?lo:lo+'–'+hi)+' argument'+(hi===1?'':'s')+'.');
+          if(name==='SUM_BEFORE'){
+            const options=summable[entry.scope];
+            if(!options)fail('Use SUM_BEFORE in a transaction, input, output, witness item or script field.');
+            if(node[2][0]!=='ref'||!options.includes(node[2][1])||byScope.get(entry.scope).has(node[2][1]))
+              fail('SUM_BEFORE takes one numeric source field at this level, such as length.');
+          }
           if(target)deps.add(link(target));
         }
         for(let i=2;i<node.length;i++)visit(node[i],depth+1);
@@ -427,6 +447,13 @@ host.GatewayExpressions=(()=>{
             if(!Number.isSafeInteger(pos)||pos<0)fail('Invalid source position.');
             return BigInt(pos);
           }
+          if(name==='SUM_BEFORE'){
+            // The argument names a column. The value on this row is not part
+            // of its prefix, even if that value happens to be missing.
+            const key=node[2][1],sums=context.sumBefore;
+            if(!sums||!Object.hasOwn(sums,key)||sums[key]==null)return null;
+            return int(scalar(sums[key]));
+          }
           if(name==='IF'){
             const condition=arg(0);
             return condition===null?null:arg(truth(condition)?1:2);
@@ -468,6 +495,6 @@ host.GatewayExpressions=(()=>{
     }
     return Object.freeze({fields,functions:fnList,fingerprint,evaluate});
   }
-  return Object.freeze({compile,builtins});
+  return Object.freeze({compile,builtins,summable});
 })();
 })(typeof window==='undefined'?globalThis:window);

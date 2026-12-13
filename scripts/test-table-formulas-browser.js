@@ -147,10 +147,22 @@ async function check(browser,origin,width){
     assert.deepEqual(await pushes.allTextContents(),['65','0']);
     await apply('Source order = POSITION()','script');
     const tokens=ws.getByRole('table',{name:'Script tokens',exact:true});
+    // The Genesis public key push consumes its opcode and 65 bytes. The
+    // following OP_CHECKSIG therefore has 66 preceding bytes, even if sorted first.
+    await apply('Earlier bytes = SUM_BEFORE(length)','script');
+    const earlier=tokens.locator('td[data-formula="Earlier bytes"]');
+    await earlier.nth(1).filter({hasText:/^66$/}).waitFor();
+    assert.deepEqual(await earlier.allTextContents(),['0','66']);
+    await apply('Double earlier bytes = DOUBLE(SUM_BEFORE(length))','script');
+    const doubled=tokens.locator('td[data-formula="Double earlier bytes"]');
+    await doubled.nth(1).filter({hasText:/^132$/}).waitFor();
+    assert.deepEqual(await doubled.allTextContents(),['0','132']);
     await tokens.getByRole('button',{name:'Sort Script tokens by Token',exact:true}).click();
     await tokens.locator(':scope > tbody > tr[data-position="1"]:first-child > td[data-formula="Source order"]').filter({hasText:/^1$/}).waitFor();
     assert.deepEqual(await tokens.locator('td[data-formula="Source order"]').allTextContents(),['1','0'],
       'Original instruction positions must survive reversing the view');
+    assert.deepEqual(await earlier.allTextContents(),['66','0'],'Sort must not change the preceding byte sums');
+    assert.deepEqual(await doubled.allTextContents(),['132','0'],'JavaScript helpers receive the same source-order sums');
     const overlaps=await ws.locator('.tf-tools').evaluate(row=>{
       const items=Array.from(row.children).map(el=>el.getBoundingClientRect()).filter(b=>b.width>0);
       return items.some((a,i)=>items.slice(i+1).some(b=>a.left<b.right&&a.right>b.left&&a.top<b.bottom&&a.bottom>b.top));

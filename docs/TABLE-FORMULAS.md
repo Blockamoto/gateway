@@ -4,7 +4,7 @@ Table is the editor and the Bitcoin explorer. An expression applies to one level
 
 ## Inspect Bitcoin fields
 
-Each grid starts with its identifiers, followed by the fields encoded in the Bitcoin data. Custom calculations, byte measurements and other derived fields appear to their right. A transaction’s two hashes stay beside its transaction index.
+Each grid starts with its identifiers, followed by the fields encoded in the Bitcoin data. Custom calculations, byte measurements and other derived fields appear to their right. The transaction index and transaction ID come first. The witness transaction ID sits with the other calculated fields.
 
 Select a calculated heading such as **Block hash**, or click a value in that column, to inspect the formula in the bar. The arrow beside a calculated heading sorts the column. The disclosure button expands a row. When you have unfinished edits, selecting cells preserves your draft. Select a heading and press Enter to include its formula in your recipe at its current position. Give the calculation a different name to compare a second column with the original. **Recipe → Add Bitcoin formulas** adds the complete set. You can also import [Bitcoin fields](examples/bitcoin-fields.table.json).
 
@@ -25,18 +25,42 @@ Select a calculated heading such as **Block hash**, or click a value in that col
 
 These numbers come from the same source coordinates that drive navigation. They cannot be reconstructed from one isolated row’s bytes. Sorting, filtering and paging leave them unchanged. Missing position data yields **Unknown**. In a formula such as `Output number = POSITION() + 1`, the displayed numbering starts at one and the underlying output index still starts at zero. To pass the position to a custom JavaScript function, use it as an argument in the formula.
 
+### Running sums and byte offsets
+
+In **Transactions**, select the **Offset** heading to inspect the formula. Choose **Insert → Sum before this row** to use the same operation in your own calculation.
+
+```text
+Transaction offset = BYTE_LEN(parent_block.header_hex) + COMPACT_SIZE_LEN(parent_block.transaction_count) + SUM_BEFORE(length)
+```
+
+Offsets count bytes from the start of the block. In block 908,657 the header occupies 80 bytes and the count of 3,113 transactions occupies three. The first transaction starts at byte 83. Its 378 bytes place the next transaction at byte 461. `COMPACT_SIZE_LEN(n)` returns the encoded width of an unsigned Bitcoin count or length.
+
+`SUM_BEFORE(field)` adds a numeric source column over all earlier items with the same parent, excluding the current item. The first item starts at zero. Sorting, filtering or opening a later page leaves the sum unchanged. An earlier missing value makes that field’s sum unknown. Other columns still work.
+
+| Scope | Example | What it adds |
+| --- | --- | --- |
+| Transactions | `SUM_BEFORE(length)` | Full sizes of preceding transactions in this block, including witnesses |
+| Inputs | `SUM_BEFORE(script_length)` | Earlier input script sizes in this transaction |
+| Outputs | `SUM_BEFORE(value_sats) + value_sats` | Output amounts up to and including this output |
+| Witness items | `SUM_BEFORE(length)` | Earlier item sizes with length prefixes, within this input |
+| Script instructions | `SUM_BEFORE(length)` | Bytes consumed by earlier instructions in this script |
+
+The argument must be a numeric source column at that level. You can pass the result to your own function. Summing arbitrary calculated expressions and accumulating across the block chain are outside this preview.
+
+The block and its header start at zero. Input and output starts use the parent transaction’s position, version width, optional witness marker and flag, and the encoded counts. Outputs also use the byte size of all serialized inputs. Witness and instruction offsets use the parser’s stack and script starts as anchors. Table retains those anchors and the original byte positions for navigation and comparison.
+
 ### What the 68 columns represent
 
 | Level | Identifiers | Bitcoin data | Further measurements and calculations |
 | --- | --- | --- | --- |
 | Block | Height, hash | Six header fields, transaction count | Block and header starts and lengths, count offset and length, difficulty period, halving era, subsidy |
-| Transaction | Index, transaction ID, witness transaction ID | Version, marker, flag, input and output counts, locktime | Total and stripped bytes, weight, witness and coinbase checks, byte start |
+| Transaction | Index, transaction ID | Version, marker, flag, input and output counts, locktime | Total and stripped bytes, weight, witness flag, witness transaction ID, coinbase check, byte start |
 | Input | Index | Previous outpoint, script bytes, sequence, witness count | Input bytes, script start and length, byte start |
 | Output | Index | Amount and locking script | Output bytes, script start and length, byte start |
 | Witness | Item index | Stack count and payload | Item bytes, payload start and length, possible script, byte start |
 | Script token | Instruction index | Instruction and extracted payload | Opcode number, instruction bytes, data push flag, parse error, byte start, payload start and length |
 
-The 37 formulas run against the currently loaded rows. Table compares the results with Gateway’s Bitcoin parser. A disagreement flags the cell and leaves the original navigation and sort keys intact. The position formulas expose the parser’s source order and do not independently verify it. Block length uses a measured end position in the local source. This shares a measurement with the parser. It cannot be inferred from the header alone.
+The 44 formulas evaluate the loaded rows. Running sums also include earlier siblings outside the page. Table compares the results with Gateway’s Bitcoin parser. A disagreement flags the cell and leaves the original navigation and sort keys intact. The position formulas expose the parser’s source order and do not independently verify it. Block length uses a measured end position in the local source. This shares a measurement with the parser. It cannot be inferred from the header alone.
 
 Open a block to load its body before checking body-dependent values. A hash-only record can still display its existing hash when there are no header bytes to recompute it. Missing values never certify a match. A witness candidate checks only stack shape, including a possible annex. It does not prove the spending conditions.
 

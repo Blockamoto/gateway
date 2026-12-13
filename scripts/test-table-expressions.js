@@ -16,6 +16,26 @@ for(const position of [-1,2.5,Number.MAX_SAFE_INTEGER+1,'0']){
   assert.throws(()=>single('POSITION()',{}, {position}),/Invalid source position/);
 }
 
+// Prefixes are exact sibling totals, not a fold over currently displayed rows.
+assert.equal(single('SUM_BEFORE(value_sats)',{value_sats:null},{sumBefore:{value_sats:'0'}}),0n);
+assert.equal(single('SUM_BEFORE(value_sats) + value_sats',{value_sats:42},{sumBefore:{value_sats:'9007199254740993'}}),9007199254741035n);
+assert.equal(single('SUM_BEFORE(length)',{length:33}),null);
+assert.equal(single('SUM_BEFORE(length)',{length:33},{sumBefore:{length:null}}),null);
+assert.equal(single('SUM_BEFORE(length)',{length:33},{sumBefore:Object.create({length:'5'})}),null);
+assert.throws(()=>single('SUM_BEFORE(length + 1)'),/numeric source/);
+assert.throws(()=>single('SUM_BEFORE(script_pubkey)'),/numeric source/);
+assert.throws(()=>single('SUM_BEFORE(parent_tx.length)'),/numeric source/);
+assert.throws(()=>compile({formulas:[field('New = SUM_BEFORE(length)','blocks')]}),/transaction, input/);
+assert.throws(()=>compile({functions:['prefix(a) = SUM_BEFORE(a)']}),/transaction, input/);
+assert.throws(()=>compile({formulas:[field('calc = 7'),field('New = SUM_BEFORE(calc)')]}),/numeric source/);
+assert.equal(compile({formulas:[field('Version sum = SUM_BEFORE(version)','transactions')]})
+  .evaluate('transactions',{version:3},{sumBefore:{version:'-32'}})['Version sum'],-32n);
+for(const [num,width] of [['0',1],['252',1],['253',3],['65535',3],['65536',5],['4294967295',5],['4294967296',9],['18446744073709551615',9]]){
+  assert.equal(single('COMPACT_SIZE_LEN('+num+')'),BigInt(width));
+}
+assert.throws(()=>single('COMPACT_SIZE_LEN(-1)'),/unsigned/);
+assert.throws(()=>single('COMPACT_SIZE_LEN(18446744073709551616)'),/unsigned/);
+
 const fields=[
   field('Doubled = BTC(2 * value_sats)'),
   field('=Value BTC = BTC(self.value_sats)'),

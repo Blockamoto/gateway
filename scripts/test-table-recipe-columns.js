@@ -117,7 +117,7 @@ const {chromium}=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-pri
       const measured=chooser.locator('[data-choice^="blocks bytes length "]');
       assert.match(await measured.innerText(),/Formula/);
       assert.equal(await measured.locator('small').getAttribute('title'),'Block bytes = body_end - offset');
-      assert.match(await chooser.locator('[data-choice="blocks offset offset"]').innerText(),/Position/);
+      assert.equal(await chooser.locator('[data-choice^="blocks offset offset "] small').getAttribute('title'),'Block offset = 0');
       for(const kind of ['blocks','transactions','inputs','outputs','witnesses'])await chooser.getByRole('checkbox',{name:new RegExp('Show '+kind)}).check();
       await chooser.getByRole('button',{name:'Close'}).click();
       for(const [kind,values] of Object.entries({blocks:['0'],transactions:['11','No match','10'],inputs:['20'],outputs:['31','30'],witnesses:['40']})){

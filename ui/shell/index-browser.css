@@ -169,7 +169,7 @@
 .sheet-raw-choice{display:inline-flex;align-items:center;gap:4px;order:1;color:var(--muted)}
 #indexed-fields-panel:not([data-building-recipe]) :is(.sheet-keep,.sheet-raw-choice,.table-field-draft){display:none}
 #indexed-fields-panel:not([data-building-recipe]) .table-source-field{grid-template-columns:minmax(8em,auto) 1fr}
-.sheet-grid>thead>tr>th:first-child,.sheet-grid>tbody>tr[data-position]>td:first-child{position:sticky;left:0;z-index:1;background:var(--panel)}
+.sheet-grid:not(.sheet-scroll-first)>thead>tr>th:first-child,.sheet-grid:not(.sheet-scroll-first)>tbody>tr[data-position]>td:first-child{position:sticky;left:0;z-index:1;background:var(--panel)}
 #indexed-fields-panel{
   --sheet-heading:color-mix(in srgb,var(--text) 11%,var(--panel));
   --sheet-stripe:color-mix(in srgb,var(--text) 3.8%,var(--panel));

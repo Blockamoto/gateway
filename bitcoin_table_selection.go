@@ -14,7 +14,7 @@ import (
 )
 
 // The column definitions are shared by query validation, selection and JSON
-// rendering. A query reads only its filter and sort cells off-page.
+// rendering. Formula pages can also project numeric prefixes off-page.
 type tableSheet struct {
 	script                []byte
 	scriptStart           int
@@ -25,6 +25,9 @@ type tableSheet struct {
 	inputIndex, candidate int
 	witness               []tableWitnessPosition
 	witnessBase           int
+	witnessPrefix         *tablePrefix
+	cachedToken           recipeStreamScriptToken
+	cachedTokenNumber     int // one-based, zero means no token cached
 }
 
 type tableWitnessPosition struct{ offset, data int }
@@ -37,11 +40,15 @@ type tableColumn struct {
 func tablePosition(_ *tableSheet, i int) any { return i }
 
 func (s *tableSheet) token(i int) recipeStreamScriptToken {
-	t := recipeStreamScriptHeader(s.script, int(s.tokenStarts[i]))
-	if !t.valid {
-		t.end = len(s.script)
+	// Length, payload offset and payload length share the same parse.
+	if s.cachedTokenNumber != i+1 {
+		s.cachedToken = recipeStreamScriptHeader(s.script, int(s.tokenStarts[i]))
+		if !s.cachedToken.valid {
+			s.cachedToken.end = len(s.script)
+		}
+		s.cachedTokenNumber = i + 1
 	}
-	return t
+	return s.cachedToken
 }
 
 var tableSheetColumns = map[string]map[string]tableColumn{
@@ -113,10 +120,7 @@ var tableSheetColumns = map[string]map[string]tableColumn{
 	"inputs": {
 		"input_index": {true, tablePosition},
 		"offset":      {true, func(s *tableSheet, i int) any { return s.tx.Inputs[i].wireOffset }},
-		"length": {true, func(s *tableSheet, i int) any {
-			v := &s.tx.Inputs[i]
-			return v.scriptOffset + len(v.ScriptSig)/2 + 4 - v.wireOffset
-		}},
+		"length":      {true, func(s *tableSheet, i int) any { return tableInputBytes(&s.tx.Inputs[i]) }},
 		"prev_txid": {false, func(s *tableSheet, i int) any {
 			v := &s.tx.Inputs[i]
 			if v.Coinbase {
@@ -139,12 +143,9 @@ var tableSheetColumns = map[string]map[string]tableColumn{
 		"item_count":    {true, func(s *tableSheet, i int) any { return len(s.tx.Inputs[i].Witness) }},
 	},
 	"outputs": {
-		"output_index": {true, tablePosition},
-		"offset":       {true, func(s *tableSheet, i int) any { return s.tx.Outputs[i].wireOffset }},
-		"length": {true, func(s *tableSheet, i int) any {
-			v := &s.tx.Outputs[i]
-			return v.scriptOffset + len(v.ScriptPubKey)/2 - v.wireOffset
-		}},
+		"output_index":  {true, tablePosition},
+		"offset":        {true, func(s *tableSheet, i int) any { return s.tx.Outputs[i].wireOffset }},
+		"length":        {true, func(s *tableSheet, i int) any { return 8 + tableScriptBytes(s.tx.Outputs[i].ScriptPubKey) }},
 		"value_sats":    {true, func(s *tableSheet, i int) any { return s.tx.Outputs[i].ValueSats }},
 		"script_offset": {true, func(s *tableSheet, i int) any { return s.tx.Outputs[i].scriptOffset }},
 		"script_length": {true, func(s *tableSheet, i int) any { return len(s.tx.Outputs[i].ScriptPubKey) / 2 }},
@@ -326,7 +327,7 @@ func tableKey(value any) tableSortKey {
 }
 
 // Position ranges are applied before selection. Without a column operation,
-// only the requested page needs to be decoded.
+// only the requested page needs to be rendered.
 func (q tableBlockQuery) scanWindow(count int) (int, int, int) {
 	end := count
 	if q.until != 0 {
@@ -357,6 +358,7 @@ func (q tableBlockQuery) page(ctx context.Context, reply map[string]any, count i
 	// Materialize wire bytes only after filtering, sorting and paging. Keep
 	// them out of the searchable column definitions and the decoded cache.
 	budget := coreBlockMessageBytes
+	var targets []tablePrefixTarget
 	emit := func(i int) error {
 		row := make(map[string]any, len(cols))
 		for name, column := range cols {
@@ -365,6 +367,7 @@ func (q tableBlockQuery) page(ctx context.Context, reply map[string]any, count i
 			}
 		}
 		if q.formulaData {
+			targets = append(targets, tablePrefixTarget{i, row})
 			switch q.view {
 			case "transactions":
 				tx := &s.block.Transactions[i]
@@ -434,6 +437,11 @@ rowsLoop:
 			if err := emit(m.index); err != nil {
 				return err
 			}
+		}
+	}
+	if len(targets) > 0 {
+		if err := s.formulaPrefixes(ctx, q.view, targets); err != nil {
+			return err
 		}
 	}
 	reply["rows"], reply["total"], reply["unfiltered_total"] = rows, total, count

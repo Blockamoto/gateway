@@ -82,6 +82,14 @@
   .tf-bar #tf-apply{grid-area:2/4}
 }
 
+@container(max-width:280px){
+  #workspace-table-panel .tf-bar{grid-template-columns:30px minmax(0,1fr) 34px 34px}
+  #workspace-table-panel .tf-bar #tf-scope{grid-column:1/-1}
+  #workspace-table-panel .tf-bar #tf-insert{grid-row:2;grid-column:2/3;padding-inline:2px}
+  #workspace-table-panel .tf-bar:has(#tf-remove[hidden]) #tf-insert{grid-column-end:4}
+  #workspace-table-panel .tf-bar #tf-expression,
+  #workspace-table-panel .tf-bar:has(#tf-remove[hidden]) #tf-expression{grid-row:3;grid-column:1/-1;width:100%}
+}
 #workspace-table-panel .tf-bar .tf-fx{font:italic 600 17px/1 Georgia,serif;color:var(--accent);background:transparent;border-color:transparent}
 #workspace-table-panel .tf-bar .tf-fx:hover{border-color:var(--accent)}
 .sheet-sized:not(.sheet-measuring)>thead>tr>th[data-formula]>.sheet-sort{max-width:100%}

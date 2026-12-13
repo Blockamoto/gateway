@@ -37,7 +37,7 @@ window.GatewayTableFormulas=(()=>{
     };
   }
   function create(doc,root,redraw){
-    const {compile,builtins}=window.GatewayExpressions;
+    const {compile,builtins,summable}=window.GatewayExpressions;
     const {titles,display,columns:native}=window.GatewayBitcoinSheet;
     const catalogue=window.GatewayBitcoinFormulas;
     const {columns,compare,positionOf}=catalogue.create(window.GatewayBitcoinSheet,window.GatewayExpressions);
@@ -121,22 +121,20 @@ window.GatewayTableFormulas=(()=>{
       const child=await load('block',{height:row.height,block_hash:row.block_hash,view:kind?kind+'s':'transactions',
         ...(kind?{tx_index:tx}:{}),from:pos,to:pos});
       if(child.block_hash!==row.block_hash||child.height!==row.height||child.state!=='ready')return null;
+      if(kind&&child.rows)catalogue.bindPage(kind+'s',child);
       const item=child.rows?.[0];
       return item?.[(kind||'tx')+'_index']===Number(pos)?item[key]??null:null;
     }
     async function evaluate(scope,raw,ancestors={}){
       const plan=engine,config=execution(book,external),defs=fields(scope);
       const refs={},keys=new Set(defs.flatMap(f=>f.references)),requests=new Map(),lookups=[];
-      const block=ancestors.block||{},header=block.header||{};
       for(const name of keys){
-        if(name.startsWith('parent_tx.'))refs[name]=ancestors.tx?.[name.slice(10)]??null;
-        else if(name.startsWith('parent_block.')){
-          const key=name.slice(13);
-          refs[name]=block[key]??header[key]??(key==='header_offset'?header.offset:key==='header_length'?header.length:null)??null;
-        }else if(fixed.test(name))lookups.push(fixedValue(name,requests).then(value=>{refs[name]=value;}));
+        const parent=catalogue.parentValue(name,ancestors);
+        if(parent!==undefined)refs[name]=parent;
+        else if(fixed.test(name))lookups.push(fixedValue(name,requests).then(value=>{refs[name]=value;}));
       }
       if(lookups.length)await Promise.all(lookups);
-      const rows=raw.map(r=>({position:positionOf(scope,r),data:Object.fromEntries(columns[scope].filter(k=>keys.has(k)).map(k=>[k,r[k]??null])),refs}));
+      const rows=raw.map(r=>({position:positionOf(scope,r),sumBefore:r.sum_before,data:Object.fromEntries(columns[scope].filter(k=>keys.has(k)).map(k=>[k,r[k]??null])),refs}));
       // Keep ordinary formulas on the fast path even when the recipe also
       // contains JavaScript functions used by unrelated row levels.
       const functions=new Map(plan.functions.map(f=>[f.name.toUpperCase(),f]));
@@ -148,8 +146,8 @@ window.GatewayTableFormulas=(()=>{
         return !!fn&&(fn.external||fn.calls.some(needsJS));
       }
       if(defs.some(f=>f.calls.some(needsJS)))return run({action:'evaluate',book:config,scope,rows,cellErrors:true});
-      return rows.map(({data,position})=>{
-        try{return plan.evaluate(scope,data,{position,cellErrors:true,resolve:key=>refs[key]})}
+      return rows.map(({data,position,sumBefore})=>{
+        try{return plan.evaluate(scope,data,{position,sumBefore,cellErrors:true,resolve:key=>refs[key]})}
         catch(e){return Object.fromEntries(defs.map(f=>[f.name,{error:errorText(e)}]));}
       });
     }
@@ -227,7 +225,8 @@ window.GatewayTableFormulas=(()=>{
       group('Calculated fields',fields(scope.value).filter(f=>f!==editing),f=>['['+f.name+']',f.name]);
       group('Parent fields',namesFor(scope.value).filter(k=>k.includes('.')),k=>[k,k]);
       group('My functions',engine.functions,f=>[f.name+'()',f.name+'('+f.parameters.join(', ')+')']);
-      group('Functions',builtins,k=>[k+'()',k]);
+      group('Sum before this row',summable[scope.value]||[],k=>['SUM_BEFORE('+k+')',display(k)]);
+      group('Functions',builtins.filter(k=>k!=='SUM_BEFORE'),k=>[k+'()',k]);
       fieldList.replaceChildren();
       option(fieldList,'','Fields · '+engine.fields.length);
       engine.fields.forEach((f,i)=>option(fieldList,String(i),f.name+' · '+titles[f.scope]));
@@ -326,6 +325,8 @@ window.GatewayTableFormulas=(()=>{
     reference.append(node('summary','How to reference a field'),
       node('p','Use a field name for the current row. Put names with spaces in brackets, such as [Double height]. Select a calculated heading to edit its formula.'),
       node('p','POSITION() counts from zero in the original chain, block, input or output list, witness stack or script. Sorting and filtering leave it unchanged.'),
+      node('p','SUM_BEFORE(length) adds the sizes of earlier items under the same parent, even on other pages. On outputs, SUM_BEFORE(value_sats) totals earlier amounts. Missing earlier values give Unknown.'),
+      node('p','COMPACT_SIZE_LEN(n) counts the bytes needed to encode a Bitcoin count or length.'),
       node('p','Use parent_block.height or parent_tx.txid for an ancestor. For a fixed position use [block.0.tx.0.output.0.value_sats]. A full block hash can replace the height. Indexes start at zero.'),
       node('p','The result is Unknown when required data is missing. Opening a block can make more fields available.'));
     editorActions.append(button('insert-example','Use example',()=>{longInput.value=samples[scope.value];longInput.focus();}),
@@ -476,7 +477,7 @@ window.GatewayTableFormulas=(()=>{
 
     const api={get version(){return version;},evaluate,edit,showBitcoin,inspect,compare,
       fields:kind=>fields(kind).filter(f=>!catalogue.includes(f)),
-      definition:catalogue.find,
+      definition:catalogue.find,bindPage:catalogue.bindPage,
       sourceKeys:kind=>Object.keys(catalogue.sources[kind]||{}),
       included:def=>engine.fields.some(f=>f.scope===def.scope&&f.source===def.source),
       mount(toolbar,panel){

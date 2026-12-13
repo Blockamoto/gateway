@@ -119,10 +119,81 @@ for(const [config,error] of [
 ])assert.throws(()=>compile(config),error);
 const expensive=Array.from({length:20},(_,i)=>'F'+i+'(n)='+(i?'F'+(i-1)+'(n)+F'+(i-1)+'(n)':'n'));
 assert.throws(()=>compile({functions:expensive,formulas:[field('N=F19(1)')]}).evaluate('outputs',{}),/limit/);
-console.log('Table expression checks passed for field identity, dependencies, resolver, custom functions, exact math, hashing, errors and limits.');
+
 
 assert.equal(plan.functions[0].sourceHash,sha(functions[0]));
 const independent=compile({formulas:[field('Divided = 10 / value_sats'),field('Still valid = value_sats + 1')]});
 const cells=independent.evaluate('outputs',{value_sats:0},{cellErrors:true});
 assert.match(cells.Divided.error,/zero/);
 assert.equal(cells['Still valid'],1n);
+
+
+for(const name of ['BYTE_LEN','BYTE_AT','BIT_RSHIFT'])assert.ok(builtins.includes(name));
+assert.equal(single('BYTE_LEN("")'),0n);
+assert.equal(single('BYTE_LEN("00ABff")'),3n);
+assert.equal(single('BYTE_AT("00ABff",0)'),0n);
+assert.equal(single('BYTE_AT("00ABff",1)'),171n);
+assert.equal(single('BYTE_AT("00ABff",2)'),255n);
+assert.equal(single('BYTE_AT(null,0)'),null);
+assert.equal(single('BYTE_AT("00",null)'),null);
+assert.equal(single('BIT_RSHIFT(5000000000, QUOTIENT(210000,210000))'),2500000000n);
+assert.equal(single('BIT_RSHIFT(5000000000,32)'),1n);
+assert.equal(single('BIT_RSHIFT(5000000000,33)'),0n);
+assert.equal(single('BIT_RSHIFT(2^245,128)'),1n<<117n);
+assert.equal(single('BIT_RSHIFT(-7,1)'),-4n);
+assert.equal(single('BIT_RSHIFT(42,0)'),42n);
+assert.equal(single('BIT_RSHIFT(1,4096)'),0n);
+for(const [body,err] of [
+  ['BYTE_AT("00",1)',/outside/],['BYTE_AT("00",-1)',/outside/],['BYTE_AT("",0)',/outside/],
+  ['BYTE_AT("000g",0)',/hexadecimal/],['BYTE_LEN("f")',/hexadecimal/],['BYTE_LEN(42)',/hexadecimal/],
+  ['BYTE_AT("abc0",true)',/integer/],['BYTE_AT("00")',/expects/],['BIT_RSHIFT(1,-1)',/expected/i],
+  ['BIT_RSHIFT(1,4097)',/expected/i],['BIT_RSHIFT(null,1,2)',/expects/]
+])assert.throws(()=>single(body),err,body);
+
+// Stress the native byte path with a full-sized block. Check first/last bytes,
+// reversal, exact hashes, per-row cache reuse and the older text/JS boundaries.
+const blockBytes=Buffer.alloc(4000000);
+for(let i=0;i<blockBytes.length;i++)blockBytes[i]=i&255;
+const bigHex=blockBytes.toString('hex');
+const reversed=Buffer.from(blockBytes).reverse();
+const raw={raw_hex:bigHex,header_hex:bigHex,stripped_hex:bigHex};
+const largePlan=compile({
+  functions:['HASH_BYTES(x) = HASH256(x)'],
+  formulas:['Size = BYTE_LEN(raw_hex)','Last = BYTE_AT(raw_hex,3999999)',
+    'First reversed = BYTE_AT(REVERSE_BYTES(raw_hex),0)',
+    'Hash = SHA256(raw_hex)','Double hash = HASH_BYTES(raw_hex)',
+    'Reverse hash = SHA256(REVERSE_BYTES(raw_hex))','Other = BYTE_LEN(stripped_hex)',
+    'Header = BYTE_AT(header_hex,128)'].map(s=>field(s,'blocks'))
+});
+assert.deepEqual(largePlan.evaluate('blocks',raw),{
+  Size:4000000n,Last:255n,'First reversed':255n,Hash:sha(blockBytes),
+  'Double hash':sha(Buffer.from(sha(blockBytes),'hex')),'Reverse hash':sha(reversed),Other:4000000n,Header:128n
+});
+assert.equal(single('REVERSE_BYTES(raw_hex)',raw),reversed.toString('hex'));
+for(const key of ['script_sig','script_pubkey','token_bytes','data']){
+  assert.equal(single('BYTE_LEN('+key+')',{[key]:bigHex}),4000000n);
+  assert.equal(single('BYTE_AT('+key+',3999999)',{[key]:bigHex}),255n);
+}
+// Identical references share validation and both cached digest forms.
+let witnessReads=0;
+const repeated=compile({formulas:Array.from({length:96},(_,i)=>field('Hash '+i+' = '+
+  (i%3===0?'SHA256(data)':i%3===1?'HASH256(data)':'SHA256(REVERSE_BYTES(data))'),'witnesses'))});
+const hashes=repeated.evaluate('witnesses',{get data(){witnessReads++;return bigHex}});
+assert.equal(witnessReads,1);
+const expectedHashes=[sha(blockBytes),sha(Buffer.from(sha(blockBytes),'hex')),sha(reversed)];
+for(let i=0;i<96;i++)assert.equal(hashes['Hash '+i],expectedHashes[i%3]);
+assert.equal(single('BYTE_LEN(parent_tx.raw_hex)',{},{resolve:()=>bigHex}),4000000n);
+assert.throws(()=>single('BYTE_LEN(raw_hex)',{raw_hex:bigHex+'00'}),/limit/);
+assert.throws(()=>single('BYTE_AT(raw_hex,0)',{raw_hex:bigHex.slice(0,-1)+'!' }),/hexadecimal/);
+assert.throws(()=>single('BYTE_AT(raw_hex,4000000)',raw),/outside/);
+assert.throws(()=>single('SHA256(other)',{other:bigHex}),/size limit/);
+assert.throws(()=>single('BYTE_LEN(CONCAT(a,b))',{a:'00'.repeat(65536),b:'ff'}),/size limit/);
+assert.throws(()=>single('CONCAT(raw_hex,"")',raw),/byte function/);
+assert.throws(()=>single('LEFT(REVERSE_BYTES(raw_hex),1)',raw),/byte function/);
+assert.throws(()=>single('raw_hex & raw_hex',raw),/byte function/);
+let userCalls=0;
+const restricted=compile({external:[js],formulas:[field('TryRaw = Times2(raw_hex)')]});
+assert.throws(()=>restricted.evaluate('outputs',raw,{call:()=>{userCalls++;return 1n}}),/byte function/);
+assert.equal(userCalls,0);
+assert.throws(()=>restricted.evaluate('outputs',{raw_hex:'00'},{call:()=>bigHex}),/size limit/);
+console.log('Table expression checks passed for field identity, dependencies, resolver, custom functions, exact math, hashing, errors and limits.');

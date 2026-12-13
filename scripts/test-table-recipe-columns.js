@@ -12,7 +12,7 @@ const {chromium}=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-pri
       const errors=[];page.on('pageerror',e=>errors.push(e.message));
       await page.route('http://127.0.0.1/',r=>r.fulfill({contentType:'text/html',body:'<main id="indexed-fields-panel"></main>'}));
       await page.goto('http://127.0.0.1/');
-      for(const name of ['bitcoin-sheet','sheet-sizing','collections','table-fields'])await page.addScriptTag({path:path.resolve(__dirname,'../ui/shell/'+name+'.js')});
+      for(const name of ['bitcoin-sheet','sheet-sizing','collections','table-expressions','table-derived','table-formulas','table-fields'])await page.addScriptTag({path:path.resolve(__dirname,'../ui/shell/'+name+'.js')});
       await page.addStyleTag({path:path.resolve(__dirname,'../ui/shell/index-browser.css')});
       await page.evaluate(()=>{
         const block={height:0,block_hash:'0'.repeat(64)},tx={tx_index:3,txid:'f'.repeat(64)};
@@ -114,8 +114,10 @@ const {chromium}=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-pri
       await button('Fields').click();
       const chooser=page.locator('.sheet-field-chooser');
       await button('Show all Bitcoin columns').click();assert.deepEqual(await page.evaluate(()=>reads),[]);
-      assert.match(await chooser.locator('[data-choice="blocks bytes length"]').innerText(),/Derived/);
-      assert.match(await chooser.locator('[data-choice="blocks offset offset"]').innerText(),/Derived/);
+      const measured=chooser.locator('[data-choice^="blocks bytes length "]');
+      assert.match(await measured.innerText(),/Formula/);
+      assert.equal(await measured.locator('small').getAttribute('title'),'Block bytes = body_end - offset');
+      assert.match(await chooser.locator('[data-choice="blocks offset offset"]').innerText(),/Position/);
       for(const kind of ['blocks','transactions','inputs','outputs','witnesses'])await chooser.getByRole('checkbox',{name:new RegExp('Show '+kind)}).check();
       await chooser.getByRole('button',{name:'Close'}).click();
       for(const [kind,values] of Object.entries({blocks:['0'],transactions:['11','No match','10'],inputs:['20'],outputs:['31','30'],witnesses:['40']})){

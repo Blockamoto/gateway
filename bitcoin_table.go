@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -159,6 +160,11 @@ func parseTableBlockQuery(r *http.Request) (tableBlockQuery, error) {
 		case "from", "to", "sort", "order":
 			selectRows = true
 			continue
+		case "formula_data":
+			if err := q.setFormulaData(v[0]); err != nil {
+				return q, err
+			}
+			continue
 		case "view", "block_hash":
 			continue
 		}
@@ -228,8 +234,9 @@ func (a *app) handleTableBlock(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var body struct {
-			Height *int64 `json:"height"`
-			Hash   string `json:"block_hash"`
+			Height      *int64 `json:"height"`
+			Hash        string `json:"block_hash"`
+			FormulaData bool   `json:"formula_data"`
 		}
 		if !indexRequestBody(w, r, &body) {
 			return
@@ -239,6 +246,7 @@ func (a *app) handleTableBlock(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		q = tableBlockQuery{height: *body.Height, hash: body.Hash, view: "overview", limit: 32}
+		q.formulaData = body.FormulaData
 	} else {
 		if !indexMethod(w, r, http.MethodGet) {
 			return
@@ -276,7 +284,12 @@ func (a *app) handleTableBlock(w http.ResponseWriter, r *http.Request) {
 		reply["storage"] = "temporary"
 	}
 	reply["verification"], reply["transaction_count"], reply["length"] = b.Verification, b.TransactionCount, b.SerializedBytes
-	reply["header"] = map[string]any{"block_hash": b.Hash, "offset": 0, "length": 80, "version": b.Version, "previous_hash": b.PreviousBlockHash, "merkle_root": b.MerkleRoot, "timestamp": b.Time, "bits": binary.LittleEndian.Uint32(b.verifiedRaw[72:76]), "nonce": b.Nonce}
+	header := map[string]any{"block_hash": b.Hash, "offset": 0, "length": 80, "version": b.Version, "previous_hash": b.PreviousBlockHash, "merkle_root": b.MerkleRoot, "timestamp": b.Time, "bits": binary.LittleEndian.Uint32(b.verifiedRaw[72:76]), "nonce": b.Nonce}
+	if q.formulaData {
+		header["header_hex"] = hex.EncodeToString(b.verifiedRaw[:80])
+		reply["body_end"] = len(b.verifiedRaw)
+	}
+	reply["header"] = header
 	reply["count_offset"], reply["count_length"] = 80, b.Transactions[0].wireOffset-80
 	if err = q.populate(ctx, b, reply); err != nil {
 		jsonError(w, 400, err)

@@ -208,6 +208,7 @@ window.GatewayBitcoinSheet=(()=>{
     function sortColumn(k,direction){
       sort=k;order=direction;load(0);
     }
+    const formulas=recipeFields?.formulas;
     const headers=keys.map(k=>{
       const th=el('th');th.scope='col';
       const b=button(display(k),'Sort '+name+' by '+display(k),()=>{
@@ -223,14 +224,20 @@ window.GatewayBitcoinSheet=(()=>{
       filter.onpointerdown=()=>{dismissing=filter.getAttribute('aria-expanded')==='true';};
       filter.onkeydown=()=>{dismissing=false;};
       filter.className='sheet-filter';filter.setAttribute('aria-haspopup','dialog');filter.setAttribute('aria-expanded','false');
-      th.append(b,filter);header.append(th);return th;
+      th.append(b);
+      const def=formulas?.definition?.(kind,k);
+      if(def){
+        th.dataset.bitcoinFormula=k;
+        const fx=button('ƒx','Inspect '+def.name+' formula',()=>formulas.showBitcoin(def));
+        fx.title=def.source;fx.className='sheet-fx';th.append(fx);
+      }
+      th.append(filter);header.append(th);return th;
     });
     // Recipe columns are read-only joins. Never pass their IDs to Bitcoin sort/filter.
     const sizedHeaders=[...headers];
     const fitColumns=window.GatewaySheetSizing?.(table,sizedHeaders,body,signal);
     // Formula columns belong to this level only. Keep the position column
     // first and indexed recipe results last, independent of hidden fields.
-    const formulas=recipeFields?.formulas;
     let formulaVersion,formulaHeaders=[];
     async function calculate(rows){
       if(!formulaHeaders.length||!rows.length||signal.aborted)return;
@@ -266,6 +273,10 @@ window.GatewayBitcoinSheet=(()=>{
       if(!formulas||signal.aborted)return;
       if(formulaVersion!==formulas.version){
         formulaVersion=formulas.version;
+        for(const th of headers){
+          const def=formulas.definition?.(kind,th.dataset.bitcoinFormula);
+          if(def)th.toggleAttribute('data-in-recipe',formulas.included(def));
+        }
         const existing=new Map(formulaHeaders.map(th=>[th.dataset.formula,th]));
         if(!newPage&&formulaHeaders.length){
           for(const {line} of targets.values())for(const th of formulaHeaders)line.deleteCell(1);
@@ -580,6 +591,7 @@ window.GatewayBitcoinSheet=(()=>{
         toggle.className='index-browser-disclosure';
         toggle.setAttribute('aria-expanded',String(opened.has(identity)));
         function paintCells(){
+          const checked=formulas?.compare?.(kind,data);
           const saved=Array.from(line.cells).slice(keys.length+formulaHeaders.length);
           line.replaceChildren();
           if(view)view.bind(drafts);
@@ -587,7 +599,21 @@ window.GatewayBitcoinSheet=(()=>{
             const td=line.insertCell();
             td.hidden=headers[td.cellIndex].hidden;
             if(line.dataset.pickedKey===k)td.setAttribute('data-picked','');
-            const val=data[k];
+            const proof=checked?.[k];
+            let val=data[k];
+            if(proof){
+              td.dataset.bitcoinFormula=k;
+              td.dataset.formulaCheck=proof.check;
+              if(proof.check==='match'){
+                if(proof.value!==null)val=typeof proof.value==='bigint'?Number(proof.value):proof.value;
+                td.title=proof.source+' · Matches the source';
+              }else if(proof.check==='unavailable'){
+                td.title=proof.source+' · Missing source data. Showing the stored value if available.';
+              }else{
+                td.title=proof.source+' · '+(proof.value?.error||'Formula returned '+String(proof.value))+'. Showing the original field.';
+                td.setAttribute('aria-label',String(val??'Unknown')+' · '+td.title);
+              }
+            }
             const content=el('div',undefined,'sheet-value');
             if(view&&k!==primary&&!['difficulty_period','halving_era','subsidy_sats'].includes(k))view.keep(content,k);
             else if(keep&&val!=null)keep(content,data,k,drafts);
@@ -655,6 +681,7 @@ window.GatewayBitcoinSheet=(()=>{
       }
       const params=new URLSearchParams({...coords,...query,offset:start,limit:pageSize,sort,order});
       if(!blocks)params.set('view',kind);
+      if(formulas?.sourceKeys?.(kind).length)params.set('formula_data','1');
       try{
         const data=await request((blocks?'/api/v1/table/blocks?':'/api/v1/table/block?')+params,undefined,local.signal);
         if(signal.aborted||ticket!==serial)return;
@@ -672,7 +699,7 @@ window.GatewayBitcoinSheet=(()=>{
           // Keep expanded transaction grids, drafts, input focus and scroll position intact.
           for(const [i,row] of data.rows.entries()){
             const old=displayed[i],patch={};
-            for(const key of [...keys,'body_source']){
+            for(const key of [...keys,'body_source',...(formulas?.sourceKeys?.(kind)||[])]){
               if(row[key]===undefined&&opened.has(row.block_hash))continue;
               if(old[key]!==row[key])patch[key]=row[key];
             }

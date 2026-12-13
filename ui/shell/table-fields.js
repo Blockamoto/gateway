@@ -277,7 +277,11 @@ window.GatewayTableFields=(()=>{
           box.type='checkbox';box.checked=!hiddenFields.has(id);box.disabled=i===0;
           const item=label(display(key),box);item.prepend(box);
           item.dataset.choice=(titles[kind]+' '+display(key)+' '+key).toLowerCase();
-          if(/(^|_)(offset|length)$/.test(key)||['difficulty_period','halving_era','subsidy_sats','height','block_hash','txid','wtxid','coinbase','weight','stripped_size'].includes(key))item.append(make('small','Derived'));
+          const def=formulas?.definition(kind,key);
+          if(def){
+            const badge=make('small','ƒx Formula');badge.title=def.source;item.append(badge);
+            item.dataset.choice+=' formula derived '+def.source.toLowerCase();
+          }else if(!i||key==='offset'||key==='header_offset')item.append(make('small','Position'));
           box.onchange=()=>{if(box.checked)hiddenFields.delete(id);else hiddenFields.add(id);applyFields()};
           section.append(item);
         }
@@ -674,7 +678,7 @@ window.GatewayTableFields=(()=>{
         feedback.hidden=true;
         const {offset:header_offset,length:header_length,...header}=data.header;
         view.update({...header,body_source:data.storage==='temporary'?'Temporary':'Local',header_offset,header_length,offset:0,length:data.length,
-          transaction_count:data.transaction_count,count_offset:data.count_offset,count_length:data.count_length});
+          transaction_count:data.transaction_count,count_offset:data.count_offset,count_length:data.count_length,body_end:data.body_end});
         nested(tree,'transactions',{});
       }
       async function openBlock(){
@@ -695,12 +699,12 @@ window.GatewayTableFields=(()=>{
           if(signal.aborted)return;
           let data;
           if(!retain){
-            data=await request(url+'?'+new URLSearchParams({height,block_hash}),undefined,signal);
+            data=await request(url+'?'+new URLSearchParams({height,block_hash,...(formulas?{formula_data:1}:{})}),undefined,signal);
             if(signal.aborted)return;
             check(data);
           }
           if(retain||data.state==='missing_body'){
-            data=await request(url+'/fetch',{height,block_hash},signal);
+            data=await request(url+'/fetch',{height,block_hash,...(formulas?{formula_data:true}:{})},signal);
             if(signal.aborted)return;
             check(data);
           }

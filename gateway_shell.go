@@ -112,7 +112,7 @@ func (a *app) handleShellAsset(w http.ResponseWriter, r *http.Request) {
 		"explorer-features.js", "gateway-mark.svg", "observatory.svg", "observatory-mark.svg", "observatory-dial.svg", "observatory-icons.svg", "details-lens.svg", "gateway.ico", "index-cards.css",
 		"index-cards.js", "index-help-content.js", "index-help.css", "index-help.js",
 		"index-progress.js", "index-scrollbar-geometry.js", "index-timeline.css", "index-timeline.js", "index-presentation.css", "index-presentation.js", "index-browser.css", "index-browser.js",
-		"index-transport.js", "index-workspace.js", "bitcoin-sheet.js", "sheet-sizing.js", "table-fields.js", "table-formulas.js", "table-formulas.css", "table-expressions.js", "table-worker.js", "table-runtime.js", "navigation.css", "network.css",
+		"index-transport.js", "index-workspace.js", "bitcoin-sheet.js", "sheet-sizing.js", "table-fields.js", "table-formulas.js", "table-derived.js", "table-formulas.css", "table-expressions.js", "table-worker.js", "table-runtime.js", "navigation.css", "network.css",
 		"network.js", "recipe-ai-tools.js", "recipe-document.js", "recipe-editor.css",
 		"recipe-editor.js", "recipe-flow-editor.css", "recipe-flow-editor.js", "recipe-flow-program-editor.js",
 		"recipe-flow-program.js", "recipe-flow-starters.js", "recipe-help-content.js", "recipe-help-host.js",

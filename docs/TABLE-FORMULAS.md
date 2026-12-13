@@ -2,6 +2,36 @@
 
 Table is the editor and the Bitcoin explorer. An expression applies to one level of the hierarchy. Each result stays beside its original block, transaction, input, output, witness item or script instruction when the native rows are sorted or filtered.
 
+## Inspect Bitcoin fields
+
+Select **ƒx** beside **Block hash**. The formula bar displays the calculation, and the adjacent column title still sorts. Press Enter to include that exact formula in your recipe at its current position. Give the calculation a different name to compare a second column with the original. **Recipe → Add Bitcoin formulas** adds the complete set. You can also import [Bitcoin fields](examples/bitcoin-fields.table.json).
+
+| Scope | Formula |
+| --- | --- |
+| Blocks | `Block hash = REVERSE_BYTES(HASH256(header_hex))` |
+| Transactions | `Transaction ID = REVERSE_BYTES(HASH256(stripped_hex))` |
+| Transactions | `Witness transaction ID = REVERSE_BYTES(HASH256(raw_hex))` |
+| Transactions | `Transaction weight = 3 * BYTE_LEN(stripped_hex) + BYTE_LEN(raw_hex)` |
+
+`HASH256` applies SHA-256 twice to bytes represented in hex. `REVERSE_BYTES` puts the digest into display order. A block hash uses the [80-byte header](https://developer.bitcoin.org/reference/block_chain.html#block-headers). The two transaction IDs use the [serializations defined in BIP 141](https://bips.dev/141/#transaction-id). They agree when the transaction has no witness.
+
+### What the 68 columns represent
+
+| Level | Calculated or measured with formulas | Original fields and structural coordinates |
+| --- | --- | --- |
+| Block | Hash, header and block lengths, count offset and length, difficulty period, halving era, subsidy | Height, block and header start, six header fields and transaction count |
+| Transaction | Both IDs, total and stripped bytes, weight, witness flag derived from sizes, coinbase test | Index, byte start, version, marker, flag, input and output counts, locktime |
+| Input | Input bytes, script start and length | Index, byte start, previous outpoint, script bytes, sequence, witness count |
+| Output | Output bytes, script start and length | Index, byte start, amount and locking script |
+| Witness | Item bytes, payload start and length, possible script | Item index, byte start, stack count and payload |
+| Script token | Opcode, instruction bytes, data push flag, parse error, payload start and length | Token index, byte start, instruction and extracted payload |
+
+The 31 formulas run against the currently loaded rows. Their results are compared with Gateway’s Bitcoin parser. A disagreement flags the cell and leaves the original navigation and sort keys intact. The first byte of each row and its original index are structural coordinates. Changing sort order leaves them unchanged. Block length uses a measured end position in the local source. This shares a measurement with the parser. It cannot be inferred from the header alone.
+
+Open a block to load its body before checking body-dependent values. A hash-only record can still display its existing hash when there are no header bytes to recompute it. Missing values never certify a match. A witness candidate checks only stack shape, including a possible annex. It does not prove the spending conditions.
+
+`BYTE_AT(hex, index)` uses a zero-based index. `BYTE_LEN(hex)` counts bytes. `BIT_RSHIFT(integer, count)` shifts an integer right. The large raw inputs are bounded to the size of a block. JavaScript functions still have a smaller input limit.
+
 ## Try the example
 
 1. In Table, select **Recipe → Import** and choose [block-rewards.table.json](examples/block-rewards.table.json). Review the definitions. Importing replaces the open recipe, so export any existing work first.
@@ -50,3 +80,5 @@ This preview recalculates loaded pages. It does not publish an index, retain sta
 The local worker bundle is built from the locked packages in `scripts/table-runtime`. Rebuild there with `npm ci --ignore-scripts` followed by `npm run build`. Runtime source and licence notices are embedded for offline use.
 
 Run `node scripts/test-table-expressions.js`, `node scripts/test-table-worker.js`, and `node scripts/test-table-recipe-columns.js`. For the full editor, run `node scripts/test-table-formulas-browser.js http://127.0.0.1:PORT` against a disposable preview containing blocks 0 and 1. The browser scripts use the local Playwright install and Edge.
+
+Run `node scripts/test-table-bitcoin-formulas.js` to check the exported definitions against boundary cases. Supply a local preview URL as the last argument to replay all transaction rows in block 908657 when that archived source is available. Run `node scripts/test-table-bitcoin-formulas-browser.js http://127.0.0.1:PORT` to exercise the formula buttons and the complete package.

@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"math"
@@ -170,6 +171,15 @@ type tableSelection struct {
 	sort        string
 	desc        bool
 	filters     []tableFilter
+	formulaData bool
+}
+
+func (q *tableSelection) setFormulaData(value string) error {
+	if value != "1" && value != "0" {
+		return fmt.Errorf("formula_data must be 0 or 1")
+	}
+	q.formulaData = value == "1"
+	return nil
 }
 
 type tableFilter struct {
@@ -344,14 +354,32 @@ func (q tableBlockQuery) page(ctx context.Context, reply map[string]any, count i
 		key   tableSortKey
 	}
 	rows := make([]map[string]any, 0, min(end-first, q.limit))
-	emit := func(i int) {
+	// Materialize wire bytes only after filtering, sorting and paging. Keep
+	// them out of the searchable column definitions and the decoded cache.
+	budget := coreBlockMessageBytes
+	emit := func(i int) error {
 		row := make(map[string]any, len(cols))
 		for name, column := range cols {
 			if value := column.read(s, i); value != nil {
 				row[name] = value
 			}
 		}
+		if q.formulaData {
+			switch q.view {
+			case "transactions":
+				tx := &s.block.Transactions[i]
+				if err := tableFormulaTransaction(row, tx, s.block.verifiedRaw, budget); err != nil {
+					return err
+				}
+				budget -= tx.Size + tx.StrippedSize
+			case "witnesses":
+				stack := s.in.Witness
+				tableFormulaWitness(row, "last_item", stack, len(stack)-1)
+				tableFormulaWitness(row, "penultimate_item", stack, len(stack)-2)
+			}
+		}
 		rows = append(rows, row)
+		return nil
 	}
 	var sorted []match
 	if q.sort != "" {
@@ -373,7 +401,9 @@ rowsLoop:
 		if q.sort != "" {
 			sorted = append(sorted, match{i, tableKey(order.read(s, i))})
 		} else if len(q.filters) == 0 || total >= q.offset && len(rows) < q.limit {
-			emit(i)
+			if err := emit(i); err != nil {
+				return err
+			}
 		}
 		if len(q.filters) != 0 || q.sort != "" {
 			total++
@@ -401,7 +431,9 @@ rowsLoop:
 		})
 		start := min(q.offset, total)
 		for _, m := range sorted[start:min(total, start+q.limit)] {
-			emit(m.index)
+			if err := emit(m.index); err != nil {
+				return err
+			}
 		}
 	}
 	reply["rows"], reply["total"], reply["unfiltered_total"] = rows, total, count
@@ -409,4 +441,49 @@ rowsLoop:
 		reply["next_offset"] = q.offset + len(rows)
 	}
 	return nil
+}
+
+// The two serializations together fit within the block weight limit.
+// Reuse the encoded wire bytes so stripped_hex retains the original
+// CompactSize encodings, version and locktime, without a second parse.
+func tableFormulaTransaction(row map[string]any, tx *transactionView, raw []byte, budget int) error {
+	start, size := tx.wireOffset, tx.Size
+	if len(raw) > coreBlockMessageBytes || start < 0 || size < 8 || size > len(raw)-start ||
+		len(tx.Inputs) == 0 || tx.StrippedSize < 8 || tx.StrippedSize > budget-size {
+		return fmt.Errorf("inconsistent transaction byte range")
+	}
+	end := start + size
+	input := &tx.Inputs[0]
+	bodyEnd := end - 4
+	if tx.Segwit {
+		bodyEnd = input.witnessOffset
+		if bodyEnd >= end-4 || bodyEnd <= start+6 || bodyEnd-start+2 != tx.StrippedSize {
+			return fmt.Errorf("inconsistent transaction witness offset")
+		}
+	} else if size != tx.StrippedSize {
+		return fmt.Errorf("inconsistent transaction size")
+	}
+	prev := input.wireOffset
+	if prev < start+5 || prev > bodyEnd-36 {
+		return fmt.Errorf("inconsistent input reference")
+	}
+	encoded := hex.EncodeToString(raw[start:end])
+	row["raw_hex"], row["stripped_hex"] = encoded, encoded
+	if tx.Segwit {
+		// Retain version, input/output vectors and locktime. Skip the
+		// marker and flag after version, and all stacks before locktime.
+		row["stripped_hex"] = encoded[:8] + encoded[12:2*(bodyEnd-start)] + encoded[len(encoded)-8:]
+	}
+	row["first_prev_txid"] = reverseHex(raw[prev : prev+32])
+	row["first_prev_vout"] = binary.LittleEndian.Uint32(raw[prev+32 : prev+36])
+	return nil
+}
+
+func tableFormulaWitness(row map[string]any, name string, stack []string, i int) {
+	item := ""
+	if i >= 0 {
+		item = stack[i]
+	}
+	row[name+"_prefix"] = item[:min(2, len(item))]
+	row[name+"_length"] = len(item) / 2
 }

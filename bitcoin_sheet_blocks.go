@@ -30,6 +30,8 @@ type sheetBlockRow struct {
 	Offset       int    `json:"offset"`
 	HeaderOffset int    `json:"header_offset"`
 	HeaderLength int    `json:"header_length"`
+	HeaderHex    string `json:"header_hex,omitempty"`
+	BodyEnd      int    `json:"body_end,omitempty"`
 	*SheetHeader
 	*SheetBody
 }
@@ -63,6 +65,10 @@ func parseSheetBlocks(r *http.Request) (sheetBlocksQuery, error) {
 			return q, fmt.Errorf("one %s required", name)
 		}
 		switch name {
+		case "formula_data":
+			if err := q.setFormulaData(v[0]); err != nil {
+				return q, err
+			}
 		case "from", "to", "limit", "offset":
 			n, err := bBrowserNumber(values, name, 0)
 			if err != nil {
@@ -219,6 +225,9 @@ func (a *app) sheetBlocksPage(ctx context.Context, q sheetBlocksQuery) (sheetBlo
 		hdr, body := local.at(h, target.HashRaw, target.ExpectedHeader, true)
 		row.SheetBody = body
 		if body != nil {
+			if q.formulaData {
+				row.BodyEnd = body.Length
+			}
 			row.Source = "Local"
 			if p := local.temporary[h]; p != nil && hash256(p.Header[:]) == target.HashRaw {
 				row.Source = local.sources[h]
@@ -226,6 +235,9 @@ func (a *app) sheetBlocksPage(ctx context.Context, q sheetBlocksQuery) (sheetBlo
 		}
 		if len(hdr) == 80 {
 			row.SheetHeader = decodeSheetHeader(hdr)
+			if q.formulaData {
+				row.HeaderHex = hex.EncodeToString(hdr)
+			}
 		}
 		page.Rows = append(page.Rows, row)
 	}

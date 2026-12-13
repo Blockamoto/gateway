@@ -4,7 +4,8 @@
 (function(host){
 host.GatewayExpressions=(()=>{
   const scopes=new Set(['blocks','transactions','inputs','outputs','witnesses','script']);
-  const MAX_TEXT=131072, MAX_INT=1n<<4096n, MAX_DEPTH=40;
+  const nativeHex=/(?:^|\.)(?:raw_hex|stripped_hex|header_hex|script_sig|script_pubkey|token_bytes|data)$/;
+  const MAX_RAW_HEX=8000000, MAX_TEXT=131072, MAX_INT=1n<<4096n, MAX_DEPTH=40;
   const fail=message=>{throw new Error(message)};
   const canonical=s=>s.trim().toLowerCase();
   const reserved=name=>['true','false','null','__proto__','prototype','constructor'].includes(canonical(name));
@@ -12,7 +13,7 @@ host.GatewayExpressions=(()=>{
     IF:3,AND:[1,32],OR:[1,32],NOT:1,IS_UNKNOWN:1,COALESCE:[1,32],
     SUM:[1,32],MIN:[1,32],MAX:[1,32],ABS:1,MOD:2,QUOTIENT:2,FORMAT_DECIMAL:2,
     LEN:1,LEFT:[1,2],RIGHT:[1,2],LOWER:1,UPPER:1,CONCAT:[1,32],VALUE:1,
-    SHA256:1,SHA256_TEXT:1,HASH256:1,REVERSE_BYTES:1
+    SHA256:1,SHA256_TEXT:1,HASH256:1,REVERSE_BYTES:1,BYTE_LEN:1,BYTE_AT:2,BIT_RSHIFT:2
   };
   const builtins=Object.freeze(Object.keys(arities));
   const precedence={'=':1,'==':1,'!=':1,'<>':1,'>':1,'<':1,'>=':1,'<=':1,'&':2,'+':3,'-':3,'*':4,'/':4,'%':4,'^':5};
@@ -33,7 +34,12 @@ host.GatewayExpressions=(()=>{
   const rotate=(x,n)=>(x>>>n)|(x<<(32-n));
   function sha256(bytes){
     const data=new Uint8Array((bytes.length+72)&~63),view=new DataView(data.buffer);
-    data.set(bytes);data[bytes.length]=128;view.setUint32(data.length-4,bytes.length*8);
+    if(bytes instanceof HexView){
+      // Decode directly into the padded buffer. No per-byte substring or
+      // parseInt, and no second full-size copy of the decoded block.
+      for(let i=0;i<bytes.length;i++)data[i]=bytes.at(i);
+    }else data.set(bytes);
+    data[bytes.length]=128;view.setUint32(data.length-4,bytes.length*8);
     const h=new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]);
     const w=new Uint32Array(64);
     for(let base=0;base<data.length;base+=64){
@@ -42,24 +48,73 @@ host.GatewayExpressions=(()=>{
         const x=w[i-15],y=w[i-2];
         w[i]=w[i-16]+(rotate(x,7)^rotate(x,18)^(x>>>3))+w[i-7]+(rotate(y,17)^rotate(y,19)^(y>>>10));
       }
-      let [a,b,c,d,e,f,g,z]=h;
+      let a=h[0],b=h[1],c=h[2],d=h[3],e=h[4],f=h[5],g=h[6],z=h[7];
       for(let i=0;i<64;i++){
         const t=z+(rotate(e,6)^rotate(e,11)^rotate(e,25))+((e&f)^(~e&g))+K[i]+w[i];
         const s=(rotate(a,2)^rotate(a,13)^rotate(a,22))+((a&b)^(a&c)^(b&c));
         z=g;g=f;f=e;e=d+t|0;d=c;c=b;b=a;a=t+s|0;
       }
-      [a,b,c,d,e,f,g,z].forEach((v,i)=>{h[i]+=v});
+      h[0]+=a;h[1]+=b;h[2]+=c;h[3]+=d;h[4]+=e;h[5]+=f;h[6]+=g;h[7]+=z;
     }
     for(let i=0;i<8;i++)view.setUint32(i*4,h[i]);
     return data.slice(0,32);
   }
   const hex=bytes=>Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
   const digest=parts=>hex(sha256(utf8.encode(JSON.stringify(['table-expression-v1',...parts]))));
-  function unhex(s){
-    if(typeof s!=='string'||s.length%2||/[^a-f0-9]/i.test(s))fail('Expected whole bytes in hexadecimal.');
-    const bytes=new Uint8Array(s.length/2);
-    for(let i=0;i<bytes.length;i++)bytes[i]=parseInt(s.slice(i*2,i*2+2),16);
-    return bytes;
+  const alphabet='0123456789abcdef',nibbles=new Uint8Array(128);
+  for(let i=0;i<16;i++){
+    nibbles[alphabet.charCodeAt(i)]=i;
+    nibbles[alphabet.toUpperCase().charCodeAt(i)]=i;
+  }
+  // Oversized native inputs are bounded, read-only byte views, never user
+  // strings. Reversal only changes the index mapping. Each orientation is
+  // validated and hashed at most once per source in a row.
+  class HexView{
+    constructor(text,opposite=null){
+      if(!opposite){
+        if(typeof text!=='string'||text.length%2||/[^a-f0-9]/i.test(text))fail('Expected whole bytes in hexadecimal.');
+      }
+      this.text=text;this.length=text.length/2;
+      this.opposite=opposite;this.reversed=!!opposite;
+    }
+    at(i){
+      const p=2*(this.reversed?this.length-1-i:i);
+      return (nibbles[this.text.charCodeAt(p)]<<4)|nibbles[this.text.charCodeAt(p+1)];
+    }
+    reverse(){return this.opposite??=new HexView(this.text,this)}
+    hash(){return this.digest??=sha256(this)}
+    hashHex(double){
+      if(double)return this.doubleHex??=hex(sha256(this.hash()));
+      return this.singleHex??=hex(this.hash());
+    }
+    toHex(){
+      if(this.rendered!==undefined)return this.rendered;
+      if(!this.reversed)return this.text;
+      const ascii=new Uint8Array(this.text.length);
+      for(let i=0;i<this.length;i++){
+        const byte=this.at(i);
+        ascii[2*i]=alphabet.charCodeAt(byte>>4);ascii[2*i+1]=alphabet.charCodeAt(byte&15);
+      }
+      return this.rendered=new TextDecoder().decode(ascii);
+    }
+  }
+  const byteFunctions=new Set(['BYTE_LEN','BYTE_AT','SHA256','HASH256','REVERSE_BYTES']);
+  function bytes(name,a,b){
+    const view=a instanceof HexView?a:new HexView(a);
+    switch(name){
+    case 'BYTE_LEN':return BigInt(view.length);
+    case 'BYTE_AT':{
+      const index=int(b);
+      if(index<0n||index>=BigInt(view.length))fail('Byte index outside this field. Indexing starts at zero.');
+      return BigInt(view.at(Number(index)));
+    }
+    case 'SHA256':case 'HASH256':return view.hashHex(name==='HASH256');
+    case 'REVERSE_BYTES':return a instanceof HexView?view.reverse():view.reverse().toHex();
+    }
+  }
+  function normal(value){
+    if(value instanceof HexView)fail('Large byte fields require a byte function.');
+    return value;
   }
 
   // A small precedence parser. Strings use doubled quotes, and [field names]
@@ -218,10 +273,8 @@ host.GatewayExpressions=(()=>{
     }
     case 'LOWER':return String(a).toLowerCase();
     case 'UPPER':return String(a).toUpperCase();
-    case 'SHA256':return hex(sha256(unhex(a)));
     case 'SHA256_TEXT':return hex(sha256(utf8.encode(String(a))));
-    case 'HASH256':return hex(sha256(sha256(unhex(a))));
-    case 'REVERSE_BYTES':return hex(unhex(a).reverse());
+    case 'BIT_RSHIFT':return int(a)>>BigInt(bounded(b,4096));
     }
     fail('Unknown function '+name+'.');
   }
@@ -331,8 +384,9 @@ host.GatewayExpressions=(()=>{
         if(keys.has(id)||defs.has(id))fail('Ambiguous field '+key+'.');
         keys.set(id,key);
       }
-      let remaining=16384,characters=4*1024*1024;
+      let remaining=16384,characters=4*1024*1024,rawCharacters=4*MAX_RAW_HEX;
       function checked(x){
+        if(x instanceof HexView)return x;
         const value=scalar(x);
         if(typeof value==='string'&&(characters-=value.length)<0)fail('Text processing limit exceeded.');
         return value;
@@ -344,7 +398,10 @@ host.GatewayExpressions=(()=>{
         else if(keys.has(name))value=row[keys.get(name)]??null;
         else if(typeof context.resolve==='function')value=context.resolve(name,row,scope);
         if(value===undefined)fail('Unknown field '+name+' in '+scope+'.');
-        value=checked(value);
+        if(!defs.has(name)&&typeof value==='string'&&value.length>MAX_TEXT&&nativeHex.test(name)){
+          if(value.length>MAX_RAW_HEX||(rawCharacters-=value.length)<0)fail('Raw byte field limit exceeded.');
+          value=new HexView(value);
+        }else value=checked(value);
         cache.set(name,value);
         return value;
       }
@@ -360,7 +417,7 @@ host.GatewayExpressions=(()=>{
           const v=arg(0);
           return v===null?null:name==='-'?-int(v):int(v);
         }
-        case 'binary':return checked(binary(name,arg(0),arg(1)));
+        case 'binary':return checked(binary(name,normal(arg(0)),normal(arg(1))));
         case 'call':{
           if(name==='IF'){
             const condition=arg(0);
@@ -376,10 +433,12 @@ host.GatewayExpressions=(()=>{
           const fn=custom.get(name);
           if(fn?.external){
             if(typeof context.call!=='function')fail('No JavaScript runtime for '+fn.name+'.');
-            return checked(context.call(fn.name,args));
+            return checked(context.call(fn.name,args.map(normal)));
           }
           if(fn)return run(fn.tree,new Map(fn.args.map((p,i)=>[p,args[i]])),depth+1);
           if(args.includes(null))return null;
+          if(byteFunctions.has(name))return checked(bytes(name,args[0],normal(args[1])));
+          for(const value of args)normal(value);
           return checked(builtin(name,args));
         }
         }
@@ -387,7 +446,10 @@ host.GatewayExpressions=(()=>{
       }
       const out={};
       for(const [name,entry] of defs){
-        try{out[entry.name]=read(name,0)}
+        try{
+          const value=read(name,0);
+          out[entry.name]=value instanceof HexView?value.toHex():value;
+        }
         catch(err){
           const message=entry.name+' · '+err.message;
           if(!context.cellErrors)throw Error(message);

@@ -13,10 +13,23 @@ const packet=JSON.parse(fs.readFileSync(path.join(__dirname,'../docs/examples/bi
 const plan=GatewayExpressions.compile({...packet.recipe,columns});
 assert.equal(plan.fingerprint,packet.fingerprint);
 assert.deepEqual(packet.recipe.formulas,library.definitions.map(({scope,source})=>({scope,source})));
-assert.equal(new Set(library.definitions.map(d=>d.scope+'.'+d.key)).size,31);
+assert.equal(new Set(library.definitions.map(d=>d.scope+'.'+d.key)).size,37);
 for(const d of library.definitions){
   const single=GatewayExpressions.compile({columns,formulas:[d]});
   assert(!single.fields[0].references.includes(d.key),'circular source for '+d.name);
+}
+for(const [scope,layout] of Object.entries(GatewayBitcoinSheet.layout)){
+  const key=layout.ids[0];
+  const def=library.find(scope,key);
+  assert(def.source.endsWith(' = POSITION()'));
+  const position=GatewayExpressions.compile({columns,formulas:[def]});
+  for(const i of [170,0,4001,2]){
+    assert.equal(position.evaluate(scope,{},{position:i})[def.name],BigInt(i));
+    assert.equal(compare(scope,{[key]:i})[key].check,'match');
+    assert.equal(compare(scope,{[key]:i},i+1)[key].check,'mismatch');
+  }
+  assert.equal(compare(scope,{})[key].check,'unavailable');
+  assert.equal(new Set(columns[scope]).size,columns[scope].length);
 }
 const hash=buf=>createHash('sha256').update(createHash('sha256').update(buf).digest()).digest().reverse().toString('hex');
 const genesis=fs.readFileSync(path.join(__dirname,'../experiment-b/fixtures/0.raw'));
@@ -34,13 +47,13 @@ for(const [height,era,subsidy] of [[209999,0,5000000000],[210000,1,2500000000],[
   verify('blocks',{...block,height,halving_era:era,difficulty_period:Math.floor(height/2016),subsidy_sats:subsidy});
 }
 const tx=genesis.subarray(81);
-verify('transactions',{raw_hex:tx.toString('hex'),stripped_hex:tx.toString('hex'),length:tx.length,
+verify('transactions',{tx_index:0,raw_hex:tx.toString('hex'),stripped_hex:tx.toString('hex'),length:tx.length,
   stripped_size:tx.length,weight:4*tx.length,txid:hash(tx),wtxid:hash(tx),input_count:1,first_prev_txid:'0'.repeat(64),
   first_prev_vout:4294967295,coinbase:true,has_witness:false});
 for(const [n,w] of [[0,1],[252,1],[253,3],[65535,3],[65536,5]]){
   const script='00'.repeat(n),offset=31;
-  verify('outputs',{offset,length:n+8+w,script_offset:offset+8+w,script_length:n,script_pubkey:script});
-  verify('inputs',{offset,length:n+40+w,script_offset:offset+36+w,script_length:n,script_sig:script});
+  verify('outputs',{output_index:11,offset,length:n+8+w,script_offset:offset+8+w,script_length:n,script_pubkey:script});
+  verify('inputs',{input_index:4,offset,length:n+40+w,script_offset:offset+36+w,script_length:n,script_sig:script});
   for(const [last,prior,idx,count,hit] of [['c0','',0,2,true],['50','c1',0,3,true],['50','c1',1,3,false],['c2','',0,2,false],['c0','',0,1,false]]){
     verify('witnesses',{offset,length:n+w,data_offset:offset+w,data:script,data_length:n,item_index:idx,item_count:count,
       last_item_prefix:last,penultimate_item_prefix:prior,last_item_length:33,penultimate_item_length:65,script_candidate:hit});
@@ -49,7 +62,7 @@ for(const [n,w] of [[0,1],[252,1],[253,3],[65535,3],[65536,5]]){
 for(const [bytes,valid,headerLen] of [['00',true,1],['01ff',true,1],['4c01ff',true,2],['4d0100ff',true,3],
   ['4e01000000ff',true,5],['4c',false],['4d01',false],['4e010000',false],['4effffffff',false],['02ff',false],['ac',true]]){
   const opcode=parseInt(bytes.slice(0,2),16),push=opcode<=78;
-  const row={offset:123,opcode,is_push:push,token_bytes:bytes,length:bytes.length/2,error:valid?null:'incomplete data push',
+  const row={token_index:8,offset:123,opcode,is_push:push,token_bytes:bytes,length:bytes.length/2,error:valid?null:'incomplete data push',
     data:valid?(push?bytes.slice(headerLen*2):null):bytes,data_length:push&&valid?bytes.length/2-headerLen:null,data_offset:push&&valid?123+headerLen:null};
   for(const [key,proof] of Object.entries(compare('script',row))){
     assert(!['error','mismatch'].includes(proof.check),key+' for '+bytes+' '+proof.value);
@@ -82,6 +95,6 @@ async function replay(url){
     assert(p.rows.length>0);
   }
   assert(witness>0);
-  console.log('Verified all seven transaction formulas at block '+height+' for '+offset+' transactions, '+witness+' with witnesses.');
+  console.log('Verified all eight transaction formulas at block '+height+' for '+offset+' transactions, '+witness+' with witnesses.');
 }
 if(process.argv[2])replay(process.argv[2]).catch(e=>{console.error(e);process.exitCode=1});

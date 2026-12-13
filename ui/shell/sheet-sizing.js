@@ -34,7 +34,7 @@ window.GatewaySheetSizing=function(table,headers,body,signal){
     table.classList.add('sheet-measuring');
     const style=getComputedStyle(headers[0]);
     const inset=parseFloat(style.paddingLeft)+parseFloat(style.paddingRight)+parseFloat(style.borderRightWidth);
-    natural=headers.map(th=>Math.max(minimum,Math.ceil(th.firstElementChild.getBoundingClientRect().width+(th.querySelector('.sheet-filter')?.offsetWidth||0)+(th.querySelector('.sheet-fx')?.offsetWidth||0)+inset+4)));
+    natural=headers.map(th=>Math.max(minimum,Math.ceil(th.firstElementChild.getBoundingClientRect().width+(th.querySelector('.sheet-filter')?.offsetWidth||0)+(th.hasAttribute('data-bitcoin-formula')?th.querySelector('.sheet-sort').offsetWidth:0)+inset+4)));
     let tick;
     for(const row of body.rows){
       if(!row.hasAttribute('data-position'))continue;

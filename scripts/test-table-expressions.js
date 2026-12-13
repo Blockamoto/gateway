@@ -8,6 +8,14 @@ const field=(source,scope='outputs')=>({scope,source});
 const single=(body,row={},ctx={})=>compile({formulas:[field('Result = '+body)]}).evaluate('outputs',row,ctx).Result;
 const sha=data=>createHash('sha256').update(data).digest('hex');
 
+assert.equal(single('POSITION()',{}, {position:0}),0n);
+assert.equal(single('POSITION() + 1',{output_index:27},{position:4}),5n);
+assert.equal(single('POSITION()', {height:999}),null);
+assert.throws(()=>single('POSITION(1)'),/expects 0/);
+for(const position of [-1,2.5,Number.MAX_SAFE_INTEGER+1,'0']){
+  assert.throws(()=>single('POSITION()',{}, {position}),/Invalid source position/);
+}
+
 const fields=[
   field('Doubled = BTC(2 * value_sats)'),
   field('=Value BTC = BTC(self.value_sats)'),

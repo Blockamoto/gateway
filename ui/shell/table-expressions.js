@@ -13,7 +13,7 @@ host.GatewayExpressions=(()=>{
     IF:3,AND:[1,32],OR:[1,32],NOT:1,IS_UNKNOWN:1,COALESCE:[1,32],
     SUM:[1,32],MIN:[1,32],MAX:[1,32],ABS:1,MOD:2,QUOTIENT:2,FORMAT_DECIMAL:2,
     LEN:1,LEFT:[1,2],RIGHT:[1,2],LOWER:1,UPPER:1,CONCAT:[1,32],VALUE:1,
-    SHA256:1,SHA256_TEXT:1,HASH256:1,REVERSE_BYTES:1,BYTE_LEN:1,BYTE_AT:2,BIT_RSHIFT:2
+    POSITION:0,SHA256:1,SHA256_TEXT:1,HASH256:1,REVERSE_BYTES:1,BYTE_LEN:1,BYTE_AT:2,BIT_RSHIFT:2
   };
   const builtins=Object.freeze(Object.keys(arities));
   const precedence={'=':1,'==':1,'!=':1,'<>':1,'>':1,'<':1,'>=':1,'<=':1,'&':2,'+':3,'-':3,'*':4,'/':4,'%':4,'^':5};
@@ -419,6 +419,14 @@ host.GatewayExpressions=(()=>{
         }
         case 'binary':return checked(binary(name,normal(arg(0)),normal(arg(1))));
         case 'call':{
+          // Position is the zero-based ordinal in the source hierarchy.
+          // No page, sort or filter offset participates in an expression.
+          if(name==='POSITION'){
+            const pos=context.position;
+            if(pos==null)return null;
+            if(!Number.isSafeInteger(pos)||pos<0)fail('Invalid source position.');
+            return BigInt(pos);
+          }
           if(name==='IF'){
             const condition=arg(0);
             return condition===null?null:arg(truth(condition)?1:2);

@@ -4,29 +4,39 @@ Table is the editor and the Bitcoin explorer. An expression applies to one level
 
 ## Inspect Bitcoin fields
 
-Select **ƒx** beside **Block hash**. The formula bar displays the calculation, and the adjacent column title still sorts. Press Enter to include that exact formula in your recipe at its current position. Give the calculation a different name to compare a second column with the original. **Recipe → Add Bitcoin formulas** adds the complete set. You can also import [Bitcoin fields](examples/bitcoin-fields.table.json).
+Each grid starts with its identifiers, followed by the fields encoded in the Bitcoin data. Custom calculations, byte measurements and other derived fields appear to their right. A transaction’s two hashes stay beside its transaction index.
+
+Select a calculated heading such as **Block hash**, or click a value in that column, to inspect the formula in the bar. The arrow beside a calculated heading sorts the column. The disclosure button expands a row. When you have unfinished edits, selecting cells preserves your draft. Select a heading and press Enter to include its formula in your recipe at its current position. Give the calculation a different name to compare a second column with the original. **Recipe → Add Bitcoin formulas** adds the complete set. You can also import [Bitcoin fields](examples/bitcoin-fields.table.json).
 
 | Scope | Formula |
 | --- | --- |
+| Blocks | `Block height = POSITION()` |
 | Blocks | `Block hash = REVERSE_BYTES(HASH256(header_hex))` |
+| Transactions | `Transaction index = POSITION()` |
 | Transactions | `Transaction ID = REVERSE_BYTES(HASH256(stripped_hex))` |
 | Transactions | `Witness transaction ID = REVERSE_BYTES(HASH256(raw_hex))` |
 | Transactions | `Transaction weight = 3 * BYTE_LEN(stripped_hex) + BYTE_LEN(raw_hex)` |
 
 `HASH256` applies SHA-256 twice to bytes represented in hex. `REVERSE_BYTES` puts the digest into display order. A block hash uses the [80-byte header](https://developer.bitcoin.org/reference/block_chain.html#block-headers). The two transaction IDs use the [serializations defined in BIP 141](https://bips.dev/141/#transaction-id). They agree when the transaction has no witness.
 
+### Source positions
+
+`POSITION()` reads the zero-based place of the current record within its source. The chain supplies the height, starting with Genesis at zero. Bitcoin’s parser supplies the original order of transactions within a block, inputs and outputs in their respective lists, witness items within a stack and instructions within a script. Filtering for a repeated opcode keeps the index of every occurrence. A script instruction’s position counts instructions, while its byte offset counts bytes.
+
+These numbers come from the same source coordinates that drive navigation. They cannot be reconstructed from one isolated row’s bytes. Sorting, filtering and paging leave them unchanged. Missing position data yields **Unknown**. In a formula such as `Output number = POSITION() + 1`, the displayed numbering starts at one and the underlying output index still starts at zero. To pass the position to a custom JavaScript function, use it as an argument in the formula.
+
 ### What the 68 columns represent
 
-| Level | Calculated or measured with formulas | Original fields and structural coordinates |
-| --- | --- | --- |
-| Block | Hash, header and block lengths, count offset and length, difficulty period, halving era, subsidy | Height, block and header start, six header fields and transaction count |
-| Transaction | Both IDs, total and stripped bytes, weight, witness flag derived from sizes, coinbase test | Index, byte start, version, marker, flag, input and output counts, locktime |
-| Input | Input bytes, script start and length | Index, byte start, previous outpoint, script bytes, sequence, witness count |
-| Output | Output bytes, script start and length | Index, byte start, amount and locking script |
-| Witness | Item bytes, payload start and length, possible script | Item index, byte start, stack count and payload |
-| Script token | Opcode, instruction bytes, data push flag, parse error, payload start and length | Token index, byte start, instruction and extracted payload |
+| Level | Identifiers | Bitcoin data | Further measurements and calculations |
+| --- | --- | --- | --- |
+| Block | Height, hash | Six header fields, transaction count | Block and header starts and lengths, count offset and length, difficulty period, halving era, subsidy |
+| Transaction | Index, transaction ID, witness transaction ID | Version, marker, flag, input and output counts, locktime | Total and stripped bytes, weight, witness and coinbase checks, byte start |
+| Input | Index | Previous outpoint, script bytes, sequence, witness count | Input bytes, script start and length, byte start |
+| Output | Index | Amount and locking script | Output bytes, script start and length, byte start |
+| Witness | Item index | Stack count and payload | Item bytes, payload start and length, possible script, byte start |
+| Script token | Instruction index | Instruction and extracted payload | Opcode number, instruction bytes, data push flag, parse error, byte start, payload start and length |
 
-The 31 formulas run against the currently loaded rows. Their results are compared with Gateway’s Bitcoin parser. A disagreement flags the cell and leaves the original navigation and sort keys intact. The first byte of each row and its original index are structural coordinates. Changing sort order leaves them unchanged. Block length uses a measured end position in the local source. This shares a measurement with the parser. It cannot be inferred from the header alone.
+The 37 formulas run against the currently loaded rows. Table compares the results with Gateway’s Bitcoin parser. A disagreement flags the cell and leaves the original navigation and sort keys intact. The position formulas expose the parser’s source order and do not independently verify it. Block length uses a measured end position in the local source. This shares a measurement with the parser. It cannot be inferred from the header alone.
 
 Open a block to load its body before checking body-dependent values. A hash-only record can still display its existing hash when there are no header bytes to recompute it. Missing values never certify a match. A witness candidate checks only stack shape, including a possible annex. It does not prove the spending conditions.
 

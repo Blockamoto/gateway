@@ -89,16 +89,25 @@
 #workspace-table-panel .tf-tools #tf-fields{width:clamp(105px,15vw,210px)}
 .tf-dialog #tf-long{min-height:108px}
 
-/* Native sorting and filtering stay independent of the formula inspector. */
+/* The title opens the formula, the adjacent arrow sorts it. */
 #indexed-fields-panel .sheet-grid>thead>tr>th>.sheet-fx{
-  width:24px;padding:0;min-height:22px;font:italic 600 13px Georgia,serif;color:var(--accent);
-  border-radius:4px;opacity:.85;vertical-align:middle
+  max-width:calc(100% - 43px);overflow:hidden;white-space:nowrap;text-overflow:ellipsis
 }
-#indexed-fields-panel .sheet-grid>thead>tr>th>.sheet-fx:hover,
-#indexed-fields-panel .sheet-grid>thead>tr>th[data-in-recipe]>.sheet-fx{
-  background:color-mix(in srgb,var(--accent) 16%,var(--panel));opacity:1;text-decoration:none
+#indexed-fields-panel .sheet-measuring>thead>tr>th>.sheet-fx{max-width:none;width:max-content}
+.sheet-grid .sheet-fx::after{
+  content:'ƒx';font:italic 600 12px Georgia,serif;color:var(--accent);margin-left:5px
 }
-.sheet-sized:not(.sheet-measuring)>thead>tr>th[data-bitcoin-formula]>.sheet-sort{max-width:calc(100% - 48px)}
+.sheet-grid th[data-in-recipe]>.sheet-fx::after{
+  background:color-mix(in srgb,var(--accent) 16%,var(--panel));border-radius:3px;padding:1px 3px
+}
+#indexed-fields-panel .sheet-grid>thead>tr>th[data-bitcoin-formula]>.sheet-sort{
+  width:20px;max-width:none;min-height:22px;line-height:1;color:var(--muted);border-radius:3px
+}
+#indexed-fields-panel .sheet-grid>thead>tr>th[data-bitcoin-formula]>.sheet-sort:hover{
+  background:color-mix(in srgb,var(--accent) 15%,var(--panel));text-decoration:none
+}
+.sheet-grid th[data-bitcoin-formula]:not([aria-sort])>.sheet-sort::after{content:'\2195'}
+.sheet-grid td:is([data-bitcoin-formula],[data-formula]){cursor:pointer}
 .sheet-grid td:is([data-formula-check=mismatch],[data-formula-check=error]){
   box-shadow:inset 3px 0 var(--red);color:var(--red);background:color-mix(in srgb,var(--red) 7%,var(--panel))
 }

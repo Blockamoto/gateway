@@ -62,6 +62,13 @@ async function check(browser,origin,width){
     await apply('Next = PLUS_ONE([Double height])');
     await column('Next',[1,3]);
 
+    // Clicking a custom value reopens that calculation, even after the raw fields.
+    const doubleCell=blocks.locator(':scope > tbody > tr[data-position="1"] > td[data-formula="Double height"]');
+    await doubleCell.click();
+    assert.match(await field.inputValue(),/DOUBLE\(height\)/);
+    assert.equal(await doubleCell.evaluate(td=>td.cellIndex),await header('Double height').evaluate(th=>th.cellIndex));
+    assert(await header('Double height').evaluate(th=>th.cellIndex>=9),'Custom fields follow identifiers and all seven raw block fields');
+
     // Editing the dependency should update both columns without adding another.
     await header('Double height').click();
     assert.match(await field.inputValue(),/DOUBLE\(height\)/);
@@ -80,6 +87,8 @@ async function check(browser,origin,width){
     await blocks.getByRole('button',{name:'Block 1',exact:true}).waitFor();
     await column('Double height',[10,12]);
     await column('Next',[11,13]);
+    await apply('Double source order = DOUBLE(POSITION())');
+    await column('Double source order',[0,2]);
     await apply('Genesis height = [block.0.height]');
     await column('Genesis height',[0,0]);
 
@@ -112,6 +121,7 @@ async function check(browser,origin,width){
     assert.equal(await header('Genesis height').count(),0,'Review must leave workbook intact');
     await ws.locator('#tf-confirm-import').click();
     await column('Genesis height',[0,0]);
+    await column('Double source order',[0,2]);
     await column('Next',[11,13]);
     await blocks.getByRole('button',{name:'Block 0',exact:true}).click();
     await ws.getByRole('button',{name:'Transaction 0',exact:true}).click();
@@ -121,6 +131,7 @@ async function check(browser,origin,width){
     const amount=outputs.locator('td[data-formula="Value BTC"]');
     await amount.filter({hasText:'50.00000000'}).waitFor();
     assert.equal((await amount.innerText()).trim(),'50.00000000');
+    assert(await amount.evaluate(td=>td.cellIndex>=3),'Output formulas follow the index, amount and locking script');
     assert.equal(await blocks.locator(':scope > thead > tr > th[data-formula="Value BTC"]').count(),0);
     await apply('Position = parent_tx.tx_index + parent_block.height + output_index','outputs');
     await outputs.locator('td[data-formula="Position"]').filter({hasText:/^0$/}).waitFor();
@@ -134,6 +145,12 @@ async function check(browser,origin,width){
     const pushes=ws.locator('td[data-formula="Push size"]');
     await pushes.filter({hasText:'65'}).first().waitFor();
     assert.deepEqual(await pushes.allTextContents(),['65','0']);
+    await apply('Source order = POSITION()','script');
+    const tokens=ws.getByRole('table',{name:'Script tokens',exact:true});
+    await tokens.getByRole('button',{name:'Sort Script tokens by Token',exact:true}).click();
+    await tokens.locator(':scope > tbody > tr[data-position="1"]:first-child > td[data-formula="Source order"]').filter({hasText:/^1$/}).waitFor();
+    assert.deepEqual(await tokens.locator('td[data-formula="Source order"]').allTextContents(),['1','0'],
+      'Original instruction positions must survive reversing the view');
     const overlaps=await ws.locator('.tf-tools').evaluate(row=>{
       const items=Array.from(row.children).map(el=>el.getBoundingClientRect()).filter(b=>b.width>0);
       return items.some((a,i)=>items.slice(i+1).some(b=>a.left<b.right&&a.right>b.left&&a.top<b.bottom&&a.bottom>b.top));

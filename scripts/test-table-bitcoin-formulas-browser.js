@@ -15,6 +15,23 @@ const hashes=[
 const hashSource='Block hash = REVERSE_BYTES(HASH256(header_hex))';
 const customSource='My hash = REVERSE_BYTES(HASH256(header_hex))';
 
+// Only the order of groups and the order of identifiers is fixed here.
+// Raw fields can follow the wire format within the second group.
+const layout={
+  blocks:[['height','block_hash'],['transaction_count','version','previous_hash','merkle_root','timestamp','bits','nonce']],
+  transactions:[['tx_index','txid','wtxid'],['version','marker','flag','input_count','output_count','locktime']],
+  inputs:[['input_index'],['prev_txid','prev_vout','sequence','script_sig','item_count']],
+  outputs:[['output_index'],['value_sats','script_pubkey']],
+  witnesses:[['item_index'],['data','item_count']],
+  script:[['token_index'],['token_bytes','data']]
+};
+function checkLayout(scope,keys){
+  const [ids,raw]=layout[scope];
+  assert.deepEqual(keys.slice(0,ids.length),ids,scope+' identifiers must come first');
+  assert.deepEqual(keys.slice(ids.length,ids.length+raw.length).sort(),[...raw].sort(),
+    scope+' raw fields must precede all measurements and calculations');
+}
+
 async function check(browser,origin,width){
   const context=await browser.newContext({baseURL:origin,viewport:{width,height:840}});
   const page=await context.newPage();
@@ -39,6 +56,19 @@ async function check(browser,origin,width){
     assert.equal(packet.recipe.name,'Bitcoin checks');
     return packet;
   };
+  const checkHeaders=async grid=>{
+    const {scope,keys}=await grid.evaluate(node=>{
+      const sheet=window.GatewayBitcoinSheet,scope=node.closest('[data-sheet-kind]').dataset.sheetKind;
+      const keys=Array.from(node.tHead.rows[0].cells,th=>{
+        if(th.dataset.formula)return th.dataset.formula;
+        const label=th.querySelector('button[aria-label^="Sort "]')?.getAttribute('aria-label');
+        return sheet.columns[scope].find(k=>label==='Sort '+sheet.titles[scope]+' by '+sheet.display(k));
+      });
+      return {scope,keys};
+    });
+    assert(!keys.includes(undefined)&&!keys.includes(null),scope+' missing a sort control');
+    checkLayout(scope,keys);
+  };
   const checkHashes=async custom=>{
     for(const [height,hash] of hashes.entries()){
       const block=row(blocks,height);
@@ -58,6 +88,7 @@ async function check(browser,origin,width){
     const grid=table(name);
     const fields=grid.locator(':scope > thead > tr > th[data-bitcoin-formula]');
     await fields.first().waitFor({state:'attached'});
+    await checkHeaders(grid);
     const keys=await fields.evaluateAll(list=>list.map(th=>th.dataset.bitcoinFormula));
     assert.equal(new Set(keys).size,count,name+' formula coverage');
     const cells=row(grid,pos).locator(':scope > td[data-bitcoin-formula]');
@@ -75,6 +106,22 @@ async function check(browser,origin,width){
   try{
     await page.goto('/?resolve=table.gateway',{waitUntil:'domcontentloaded'});
     await blocks.getByRole('button',{name:'Block 1',exact:true}).waitFor();
+    // Include the witness layout even when the two sample blocks predate witness data.
+    const catalogue=await blocks.evaluate(()=>window.GatewayBitcoinSheet.columns);
+    for(const scope of Object.keys(layout))checkLayout(scope,catalogue[scope]);
+    const height=blocks.locator(':scope > thead > tr > th[data-bitcoin-formula="height"]');
+    await height.locator('button.sheet-fx').click();
+    assert.equal(await input.inputValue(),'Block height = POSITION()');
+    assert.equal(await height.getAttribute('aria-sort'),'ascending','Inspecting the title must not sort');
+    const tableURL=page.url();
+    await row(blocks,1).locator(':scope > td[data-bitcoin-formula="block_hash"] .sheet-hex').click();
+    assert.equal(await input.inputValue(),hashSource,'Inspect a derived value by clicking its cell');
+    assert.equal((await fx.innerText()).trim(),'Block hash');
+    assert.equal(page.url(),tableURL,'Inspecting a hash should leave Table selected');
+    await input.fill('Unfinished check = POSITION() +');
+    await height.locator('button.sheet-fx').click();
+    assert.equal(await input.inputValue(),'Unfinished check = POSITION() +','Inspecting another column preserves a draft');
+    await input.press('Escape');
     await fx.click();
     assert.equal(await ws.locator('#tf-scope').inputValue(),'blocks');
     assert.equal(await input.inputValue(),hashSource);
@@ -90,7 +137,9 @@ async function check(browser,origin,width){
     await checkHashes(false);
     const all=await exportRecipe();
     const formulas=all.recipe.formulas;
-    assert.equal(formulas.length,31,'All Bitcoin formulas must be included exactly once');
+    assert.equal(formulas.length,37,'All Bitcoin formulas must be included exactly once');
+    assert.deepEqual(formulas.filter(f=>f.source.endsWith(' = POSITION()')).map(f=>f.scope).sort(),
+      Object.keys(layout).sort(),'Exactly one original position formula per level');
     assert.equal(formulas.filter(f=>f.scope==='blocks'&&f.source===hashSource).length,1);
     assert.deepEqual([...new Set(formulas.map(f=>f.scope))].sort(),
       ['blocks','inputs','outputs','script','transactions','witnesses']);
@@ -100,6 +149,7 @@ async function check(browser,origin,width){
     await input.fill(customSource);
     await ws.locator('#tf-apply').click();
     await checkHashes(true);
+    await checkHeaders(blocks);
     await page.reload({waitUntil:'domcontentloaded'});
     await checkHashes(true);
     await ws.locator('#tf-recipe').click();
@@ -118,19 +168,26 @@ async function check(browser,origin,width){
       const open=blocks.getByRole('button',{name:'Block '+pos,exact:true});
       await open.click();
       await row(blocks,pos).locator(':scope > td[data-bitcoin-formula="length"][data-formula-check="match"]').waitFor({state:'attached'});
-      await checkRow('Blocks',pos,8);
+      await checkRow('Blocks',pos,9);
       if(pos)await open.click();
     }
-    await checkRow('Transactions',0,7);
+    await checkRow('Transactions',0,8);
     await ws.getByRole('button',{name:'Transaction 0',exact:true}).click();
-    await checkRow('Inputs',0,3);
-    await checkRow('Outputs',0,3);
+    await checkRow('Inputs',0,4);
+    await checkRow('Outputs',0,4);
     await row(table('Outputs'),0).locator('.index-browser-disclosure').click();
-    await checkRow('Script tokens',0,6);
-    await checkRow('Script tokens',1,6);
+    await checkRow('Script tokens',0,7);
+    await checkRow('Script tokens',1,7);
+    const tokens=table('Script tokens');
+    await tokens.getByRole('button',{name:'Sort Script tokens by Token',exact:true}).click();
+    await tokens.locator(':scope > tbody > tr[data-position="1"]:first-child').waitFor();
+    await checkRow('Script tokens',1,7);
+    await row(tokens,1).locator(':scope > td[data-bitcoin-formula="token_index"]').click();
+    assert.equal(await input.inputValue(),'Instruction index = POSITION()');
+    assert.equal(await ws.locator('#tf-scope').inputValue(),'script');
     assert.equal(await ws.locator('td[data-formula-check="mismatch"], td[data-formula-check="error"]').count(),0);
     assert.deepEqual(errors,[]);
-    console.log('PASS Bitcoin formulas at '+width+'px: '+formulas.length+' checks, pin, edit, export/import, reload, blocks 0–1, genesis transaction, inputs, outputs and script');
+    console.log('PASS Bitcoin formulas at '+width+'px: '+formulas.length+' checks, column order, inspection, sort, pin, edit, export/import, reload, blocks 0–1, genesis transaction, inputs, outputs and script');
   }catch(error){
     console.error({width,errors,status:await ws.locator('#tf-status').textContent({timeout:1000}).catch(()=>null),
       alerts:await ws.locator('.tf-dialog [role=alert]').allTextContents()});

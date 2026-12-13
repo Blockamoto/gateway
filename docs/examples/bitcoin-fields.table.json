@@ -8,6 +8,10 @@
     "formulas": [
       {
         "scope": "blocks",
+        "source": "Block height = POSITION()"
+      },
+      {
+        "scope": "blocks",
         "source": "Block hash = REVERSE_BYTES(HASH256(header_hex))"
       },
       {
@@ -40,6 +44,10 @@
       },
       {
         "scope": "transactions",
+        "source": "Transaction index = POSITION()"
+      },
+      {
+        "scope": "transactions",
         "source": "Transaction ID = REVERSE_BYTES(HASH256(stripped_hex))"
       },
       {
@@ -68,6 +76,10 @@
       },
       {
         "scope": "inputs",
+        "source": "Input index = POSITION()"
+      },
+      {
+        "scope": "inputs",
         "source": "Input script bytes = BYTE_LEN(script_sig)"
       },
       {
@@ -80,6 +92,10 @@
       },
       {
         "scope": "outputs",
+        "source": "Output index = POSITION()"
+      },
+      {
+        "scope": "outputs",
         "source": "Output script bytes = BYTE_LEN(script_pubkey)"
       },
       {
@@ -89,6 +105,10 @@
       {
         "scope": "outputs",
         "source": "Output bytes = 8 + IF(BYTE_LEN(script_pubkey) < 253, 1, IF(BYTE_LEN(script_pubkey) <= 65535, 3, IF(BYTE_LEN(script_pubkey) <= 4294967295, 5, 9))) + BYTE_LEN(script_pubkey)"
+      },
+      {
+        "scope": "witnesses",
+        "source": "Witness item index = POSITION()"
       },
       {
         "scope": "witnesses",
@@ -105,6 +125,10 @@
       {
         "scope": "witnesses",
         "source": "Possible witness script = IF(AND(item_count >= 2, last_item_prefix = \"50\"), AND(item_count >= 3, item_index = item_count - 3, OR(penultimate_item_prefix = \"c0\", penultimate_item_prefix = \"c1\"), penultimate_item_length >= 33, penultimate_item_length <= 4129, MOD(penultimate_item_length - 33, 32) = 0), AND(item_count >= 2, item_index = item_count - 2, OR(last_item_prefix = \"c0\", last_item_prefix = \"c1\"), last_item_length >= 33, last_item_length <= 4129, MOD(last_item_length - 33, 32) = 0))"
+      },
+      {
+        "scope": "script",
+        "source": "Instruction index = POSITION()"
       },
       {
         "scope": "script",
@@ -132,6 +156,6 @@
       }
     ]
   },
-  "fingerprint": "f746714248c5c3c741d02c311f0b2021b0995ab027b2409f27d6b9e33e9498f6",
+  "fingerprint": "8c7c357587750cb7b9739a5fa467910e0441f3cedee94b71b001a23668c00f42",
   "dependencies": []
 }

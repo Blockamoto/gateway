@@ -1,13 +1,40 @@
 'use strict';
 window.GatewayBitcoinSheet=(()=>{
-  const columns={
-    blocks:['height','block_hash','transaction_count','length','version','previous_hash','merkle_root','timestamp','bits','nonce','offset','header_offset','header_length','count_offset','count_length','difficulty_period','halving_era','subsidy_sats'],
-    transactions:['tx_index','txid','input_count','output_count','length','has_witness','version','locktime','weight','marker','flag','wtxid','offset','stripped_size','coinbase'],
-    inputs:['input_index','prev_txid','prev_vout','sequence','script_sig','item_count','length','script_length','offset','script_offset'],
-    outputs:['output_index','value_sats','script_pubkey','script_length','length','offset','script_offset'],
-    script:['token_index','opcode','token_bytes','is_push','data','offset','length','data_offset','data_length','error'],
-    witnesses:['item_index','data','data_length','script_candidate','item_count','offset','length','data_offset']
+  // The left side follows source identity and wire order. Measurements,
+  // offsets and user calculations stay to their right at every nesting level.
+  const layout={
+    blocks:{
+      ids:['height','block_hash'],
+      raw:['version','previous_hash','merkle_root','timestamp','bits','nonce','transaction_count'],
+      derived:['length','offset','header_offset','header_length','count_offset','count_length','difficulty_period','halving_era','subsidy_sats']
+    },
+    transactions:{
+      ids:['tx_index','txid','wtxid'],
+      raw:['version','marker','flag','input_count','output_count','locktime'],
+      derived:['length','stripped_size','weight','has_witness','coinbase','offset']
+    },
+    inputs:{
+      ids:['input_index'],
+      raw:['prev_txid','prev_vout','script_sig','sequence','item_count'],
+      derived:['length','script_length','offset','script_offset']
+    },
+    outputs:{
+      ids:['output_index'],
+      raw:['value_sats','script_pubkey'],
+      derived:['length','script_length','offset','script_offset']
+    },
+    script:{
+      ids:['token_index'],
+      raw:['token_bytes','data'],
+      derived:['opcode','is_push','length','offset','data_offset','data_length','error']
+    },
+    witnesses:{
+      ids:['item_index'],
+      raw:['item_count','data'],
+      derived:['length','data_length','offset','data_offset','script_candidate']
+    }
   };
+  const columns=Object.fromEntries(Object.entries(layout).map(([scope,{ids,raw,derived}])=>[scope,[...ids,...raw,...derived]]));
   const names={
     difficulty_period:'Difficulty period',halving_era:'Halving era',subsidy_sats:'Subsidy (sats)',
     token_index:'Token',token_bytes:'Token bytes',is_push:'Push',error:'Error',height:'Height',transaction_count:'Transactions',previous_hash:'Previous hash',merkle_root:'Merkle root',
@@ -210,8 +237,9 @@ window.GatewayBitcoinSheet=(()=>{
     }
     const formulas=recipeFields?.formulas;
     const headers=keys.map(k=>{
-      const th=el('th');th.scope='col';
-      const b=button(display(k),'Sort '+name+' by '+display(k),()=>{
+      const th=el('th');th.scope='col';th.dataset.field=k;
+      const def=formulas?.definition?.(kind,k);
+      const b=button(def?'':display(k),'Sort '+name+' by '+display(k),()=>{
         sortColumn(k,sort===k&&order==='asc'?'desc':'asc');
       });
       b.className='sheet-sort';
@@ -224,26 +252,26 @@ window.GatewayBitcoinSheet=(()=>{
       filter.onpointerdown=()=>{dismissing=filter.getAttribute('aria-expanded')==='true';};
       filter.onkeydown=()=>{dismissing=false;};
       filter.className='sheet-filter';filter.setAttribute('aria-haspopup','dialog');filter.setAttribute('aria-expanded','false');
-      th.append(b);
-      const def=formulas?.definition?.(kind,k);
       if(def){
         th.dataset.bitcoinFormula=k;
-        const fx=button('ƒx','Inspect '+def.name+' formula',()=>formulas.showBitcoin(def));
+        const fx=button(display(k),'Inspect '+def.name+' formula',()=>formulas.inspect(kind,k,undefined,true));
         fx.title=def.source;fx.className='sheet-fx';th.append(fx);
+        b.title='Sort by '+display(k);
       }
-      th.append(filter);header.append(th);return th;
+      th.append(b,filter);header.append(th);return th;
     });
     // Recipe columns are read-only joins. Never pass their IDs to Bitcoin sort/filter.
     const sizedHeaders=[...headers];
     const fitColumns=window.GatewaySheetSizing?.(table,sizedHeaders,body,signal);
-    // Formula columns belong to this level only. Keep the position column
-    // first and indexed recipe results last, independent of hidden fields.
+    // Keep the same insertion slot for headers, cells and widths, including
+    // when a field is hidden or an expanded block repaints its values.
+    const formulaSlot=layout[kind].ids.length+layout[kind].raw.length;
     let formulaVersion,formulaHeaders=[];
     async function calculate(rows){
       if(!formulaHeaders.length||!rows.length||signal.aborted)return;
       const version=formulaVersion;
       const cells=rows.map(({line})=>formulaHeaders.map((th,i)=>{
-        const td=line.insertCell(i+1);
+        const td=line.insertCell(formulaSlot+i);
         td.dataset.formula=th.dataset.formula;
         td.append(el('div','…','sheet-value'));
         return td;
@@ -279,9 +307,9 @@ window.GatewayBitcoinSheet=(()=>{
         }
         const existing=new Map(formulaHeaders.map(th=>[th.dataset.formula,th]));
         if(!newPage&&formulaHeaders.length){
-          for(const {line} of targets.values())for(const th of formulaHeaders)line.deleteCell(1);
+          for(const {line} of targets.values())for(const th of formulaHeaders)line.deleteCell(formulaSlot);
         }
-        sizedHeaders.splice(1,formulaHeaders.length);
+        sizedHeaders.splice(formulaSlot,formulaHeaders.length);
         formulaHeaders=formulas.fields(kind).map(field=>{
           const th=existing.get(field.name)||el('th');
           existing.delete(field.name);
@@ -291,12 +319,12 @@ window.GatewayBitcoinSheet=(()=>{
             edit.className='sheet-sort';
             th.append(edit);
           }
-          th.onclick=event=>{if(!event.target.closest('.sheet-resize'))formulas.edit(field);};
+          th.onclick=event=>{if(!event.target.closest('.sheet-resize'))formulas.inspect(kind,undefined,field.name,true);};
           return th;
         });
         for(const th of existing.values())th.remove();
-        headers[0].after(...formulaHeaders);
-        sizedHeaders.splice(1,0,...formulaHeaders);
+        headers[formulaSlot].before(...formulaHeaders);
+        sizedHeaders.splice(formulaSlot,0,...formulaHeaders);
         fitColumns?.syncHeaders();
       }else if(!newPage)return;
       for(const {line} of targets.values())line.nextElementSibling.cells[0].colSpan=sizedHeaders.length;
@@ -544,8 +572,22 @@ window.GatewayBitcoinSheet=(()=>{
         line.onclick=event=>{
           if(event.target.closest(control)||doc.getSelection()?.toString())return;
           const picked=event.target.closest('td');
-          if(picked?.matches('[data-recipe-column],[data-formula]')){select();picked.setAttribute('data-picked','');return;}
+          if(picked?.matches('[data-recipe-column],[data-formula]')){
+            if(picked.dataset.formula){
+              formulas.inspect(kind,undefined,picked.dataset.formula);
+              mark(line);
+            }else select();
+            picked.setAttribute('data-picked','');return;
+          }
           const key=keys[headers.indexOf(sizedHeaders[picked?.cellIndex])];
+          if(key!==undefined)formulas?.inspect(kind,key);
+          // Selecting a calculation is local to Table. Only a second click
+          // opens its source. Locators and disclosure controls still open directly.
+          if(picked?.hasAttribute('data-bitcoin-formula')&&key!==primary&&!opened.has(identity)){
+            if(kind!=='script'&&line.hasAttribute('aria-current')&&line.dataset.pickedKey===key)select(open(),key);
+            else mark(line,key);
+            return;
+          }
           if(opened.has(identity)){
             closeRow();
             if(line.hasAttribute('aria-current'))mark(line,key);
@@ -753,5 +795,5 @@ window.GatewayBitcoinSheet=(()=>{
     sheet.gatewaySheet={refresh,reveal,applyFields,refreshPublished,refreshRecipes:()=>applyRecipes(true),target:height=>targets.get(height),first:()=>displayed[0]?.height};
     return sheet.gatewaySheet;
   }
-  return {mount,blocator,columns,names,titles,display};
+  return {mount,blocator,columns,names,titles,display,layout};
 })();

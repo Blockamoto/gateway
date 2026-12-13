@@ -40,7 +40,7 @@ window.GatewayTableFormulas=(()=>{
     const {compile,builtins}=window.GatewayExpressions;
     const {titles,display,columns:native}=window.GatewayBitcoinSheet;
     const catalogue=window.GatewayBitcoinFormulas;
-    const {columns,compare}=catalogue.create(window.GatewayBitcoinSheet,window.GatewayExpressions);
+    const {columns,compare,positionOf}=catalogue.create(window.GatewayBitcoinSheet,window.GatewayExpressions);
     const run=executor();
     let book=empty(),engine=compile(),external=[],version=0,editing=null,busy=false;
     const fields=scope=>engine.fields.filter(f=>f.scope===scope);
@@ -136,7 +136,7 @@ window.GatewayTableFormulas=(()=>{
         }else if(fixed.test(name))lookups.push(fixedValue(name,requests).then(value=>{refs[name]=value;}));
       }
       if(lookups.length)await Promise.all(lookups);
-      const rows=raw.map(r=>({data:Object.fromEntries(columns[scope].filter(k=>keys.has(k)).map(k=>[k,r[k]??null])),refs}));
+      const rows=raw.map(r=>({position:positionOf(scope,r),data:Object.fromEntries(columns[scope].filter(k=>keys.has(k)).map(k=>[k,r[k]??null])),refs}));
       // Keep ordinary formulas on the fast path even when the recipe also
       // contains JavaScript functions used by unrelated row levels.
       const functions=new Map(plan.functions.map(f=>[f.name.toUpperCase(),f]));
@@ -148,8 +148,8 @@ window.GatewayTableFormulas=(()=>{
         return !!fn&&(fn.external||fn.calls.some(needsJS));
       }
       if(defs.some(f=>f.calls.some(needsJS)))return run({action:'evaluate',book:config,scope,rows,cellErrors:true});
-      return rows.map(({data})=>{
-        try{return plan.evaluate(scope,data,{cellErrors:true,resolve:key=>refs[key]})}
+      return rows.map(({data,position})=>{
+        try{return plan.evaluate(scope,data,{position,cellErrors:true,resolve:key=>refs[key]})}
         catch(e){return Object.fromEntries(defs.map(f=>[f.name,{error:errorText(e)}]));}
       });
     }
@@ -237,19 +237,42 @@ window.GatewayTableFormulas=(()=>{
       stamp.textContent=book.name;
       stamp.title='Saved in this browser · '+engine.fingerprint;
     }
+    let initialText='';
     function edit(f,focus=true){
       editing=f;
-      input.value=f?.source||'';
+      initialText=input.value=f?.source||'';
       if(f)scope.value=f.scope;
       message();syncOptions();
       if(focus){input.focus();input.select();}
     }
-    function showBitcoin(def){
+    // Inspecting cells should not open a mobile keyboard, change the scope
+    // of an unfinished calculation, or discard it while browsing nested rows.
+    function inspect(kind,key,custom,focus=false){
+      if(busy)return;
+      if(input.value!==initialText){
+        message('Your formula has edits. Apply them or press Escape in the bar before inspecting another field.');
+        return;
+      }
+      if(custom){
+        const field=fields(kind).find(f=>f.name===custom);
+        if(field)edit(field,focus);
+        return;
+      }
+      const def=catalogue.find(kind,key);
+      if(def)return showBitcoin(def,focus);
+      scope.value=kind;
+      edit(null,false);
+      const label=key==='offset'||key==='header_offset'?'Source byte position':'Bitcoin field';
+      input.placeholder=display(key)+' · '+label+' · '+key;
+    }
+    function showBitcoin(def,focus=true){
       const match=engine.fields.find(f=>f.scope===def.scope&&f.source===def.source);
       scope.value=def.scope;
       edit(match||null,false);
-      input.value=def.source;
-      input.focus();input.setSelectionRange(0,0);
+      initialText=input.value=def.source;
+      if(focus)input.focus({preventScroll:true});
+      input.setSelectionRange(0,0);
+      input.scrollLeft=0;
       const hint=match?'In this recipe. Editing creates a separate calculation.':'Apply to include this column in your recipe.';
       message([def.tip,hint].filter(Boolean).join(' '));
     }
@@ -284,7 +307,7 @@ window.GatewayTableFormulas=(()=>{
       }
       const pos=input.selectionStart;
       input.setRangeText(text,pos,input.selectionEnd,'end');
-      if(text.endsWith('()'))input.setSelectionRange(pos+text.length-1,pos+text.length-1);
+      if(text.endsWith('()')&&text!=='POSITION()')input.setSelectionRange(pos+text.length-1,pos+text.length-1);
       choices.value='';input.focus();
     };
     scope.onchange=()=>{if(editing)edit(null);else syncOptions();};
@@ -302,6 +325,7 @@ window.GatewayTableFormulas=(()=>{
     const reference=node('details',null,'tf-help');
     reference.append(node('summary','How to reference a field'),
       node('p','Use a field name for the current row. Put names with spaces in brackets, such as [Double height]. Select a calculated heading to edit its formula.'),
+      node('p','POSITION() counts from zero in the original chain, block, input or output list, witness stack or script. Sorting and filtering leave it unchanged.'),
       node('p','Use parent_block.height or parent_tx.txid for an ancestor. For a fixed position use [block.0.tx.0.output.0.value_sats]. A full block hash can replace the height. Indexes start at zero.'),
       node('p','The result is Unknown when required data is missing. Opening a block can make more fields available.'));
     editorActions.append(button('insert-example','Use example',()=>{longInput.value=samples[scope.value];longInput.focus();}),
@@ -429,8 +453,8 @@ window.GatewayTableFormulas=(()=>{
       const pending=catalogue.definitions.filter(d=>!book.formulas.some(f=>f.scope===d.scope&&f.source===d.source));
       const formulas=[...book.formulas,...pending.map(({scope,source})=>({scope,source}))];
       return prepare({...book,name:recipeName.value,formulas},data=>{
-        install(data);recipes.close();showBitcoin(catalogue.definitions[0]);
-        message(pending.length+' formulas added. Select ƒx on a Bitcoin heading to inspect one.');
+        install(data);recipes.close();showBitcoin(catalogue.find('blocks','block_hash'));
+        message(pending.length+' formulas added. Select a calculated heading or cell to inspect its formula.');
       });
     },recipeStatus));
     actions.append(addBitcoin,button('import','Import…',()=>file.click()),button('export','Export JSON',()=>saveRecipe(true)),
@@ -450,7 +474,7 @@ window.GatewayTableFormulas=(()=>{
       recipes.showModal();recipeName.select();
     }
 
-    const api={get version(){return version;},evaluate,edit,showBitcoin,compare,
+    const api={get version(){return version;},evaluate,edit,showBitcoin,inspect,compare,
       fields:kind=>fields(kind).filter(f=>!catalogue.includes(f)),
       definition:catalogue.find,
       sourceKeys:kind=>Object.keys(catalogue.sources[kind]||{}),

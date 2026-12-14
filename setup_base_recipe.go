@@ -89,7 +89,7 @@ func (a *app) configureBaseRecipe(ctx context.Context, s *setupProgress, choice 
 		if err = a.placeBaseRecipe(ctx, entry); err != nil {
 			return err
 		}
-		if err = a.prepareBaseRecipe(entry.ID, migration); err != nil {
+		if err = a.prepareBaseRecipe(entry.ID, migration, choice.Blocks); err != nil {
 			return err
 		}
 	}
@@ -131,7 +131,7 @@ func (a *app) placeBaseRecipe(ctx context.Context, e bTrackEntry) error {
 
 // Indexing still requires Play. No separate Raw Blocks consumer is necessary:
 // the raw_block ingredient uses the normal shared Alchemy result store.
-func (a *app) prepareBaseRecipe(id string, migration bool) error {
+func (a *app) prepareBaseRecipe(id string, migration, raw bool) error {
 	a.indexRunMu.Lock()
 	defer a.indexRunMu.Unlock()
 	if err := a.loadIndexRunLocked(); err != nil {
@@ -161,7 +161,7 @@ func (a *app) prepareBaseRecipe(id string, migration bool) error {
 		zero := int64(0)
 		req.In = &zero
 	}
-	req.Consumers = append(kept, indexRunSelection{Index: id, Recipe: true, Armed: armed})
+	req.Consumers = append(kept, indexRunSelection{Index: id, Recipe: true, Armed: armed, Live: armed && !migration && !raw})
 	normalized, err := normalizeStoredIndexRunRequest(req)
 	if err != nil {
 		return err
@@ -223,6 +223,10 @@ func (e bTrackEntry) headerVials() []headerVial {
 }
 
 func (e bTrackEntry) headerResult(b blockView) (json.RawMessage, error) {
+	return e.projectHeader(b, 0)
+}
+
+func (e bTrackEntry) projectHeader(b blockView, transactionCount int) (json.RawMessage, error) {
 	vials := e.headerVials()
 	raw := b.verifiedHeader
 	if len(vials) == 0 || len(raw) != 80 || !b.Verification.HeaderChainMatch || b.Height < 0 {
@@ -256,5 +260,5 @@ func (e bTrackEntry) headerResult(b blockView) (json.RawMessage, error) {
 		}
 		rows = append(rows, bTrackRow{Fields: fields})
 	}
-	return json.Marshal(bTrackResult{Height: b.Height, Hash: b.Hash, Index: e.ID, Revision: e.Revision, Kind: e.Kind, Schema: e.Schema, Transactions: []bTrackTransaction{}, Rows: rows})
+	return json.Marshal(bTrackResult{Height: b.Height, Hash: b.Hash, Index: e.ID, Revision: e.Revision, Kind: e.Kind, Schema: e.Schema, Transactions: []bTrackTransaction{}, TransactionCount: transactionCount, Rows: rows})
 }

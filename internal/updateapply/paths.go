@@ -3,6 +3,8 @@
 package updateapply
 
 import (
+	"../appdir"
+
 	"fmt"
 	"os"
 	"path/filepath"
@@ -35,7 +37,7 @@ func CheckPath(path string) error {
 		if e == nil && (st.Mode()&os.ModeSymlink != 0 || isReparse(p)) {
 			return fmt.Errorf("linked/reparse update path refused: %s", p)
 		}
-		if p == filepath.Dir(p) {
+		if p == filepath.Dir(p) || appdir.Boundary(p, st) {
 			break
 		}
 	}

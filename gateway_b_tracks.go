@@ -326,7 +326,18 @@ func (a *app) saveBTrack(ctx context.Context, e bTrackEntry, previous string) (b
 		}
 		request["producer"] = producer.Recipe
 	}
-	if err := a.bTrackCall(ctx, "plan", request, &plan); err != nil {
+	// The two fixed setup recipes have a known Workbench contract. Keep
+	// arbitrary recipe text on the normal interpreter path.
+	if e.Recipe == baseRecipeText(false) || e.Recipe == baseRecipeText(true) {
+		plan.Version, plan.Kind, plan.Runnable = "gateway-b/1", "alchemy", true
+		for _, line := range strings.Split(e.Recipe, "\n") {
+			plan.Lines = append(plan.Lines, strings.Fields(line))
+		}
+		plan.Schema = map[string]string{"bottle": "text", "value": "scalar", "group": "text", "height": "uint", "block_hash": "hash256", "tx_index": "uint?", "txid": "hash256?", "input_index": "uint?", "output_index": "uint?", "item_index": "uint?", "token_index": "uint?", "from_height": "uint"}
+		if e.Recipe == baseRecipeText(false) {
+			plan.Schema["occurrence_index"] = "uint?"
+		}
+	} else if err := a.bTrackCall(ctx, "plan", request, &plan); err != nil {
 		return e, err
 	}
 	e.Schema, e.Kind, e.Runnable, e.State = plan.Schema, plan.Kind, plan.Runnable, plan.State

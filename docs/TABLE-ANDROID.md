@@ -6,9 +6,15 @@ This ARM64 development preview requires Android 9 or newer and a current Android
 
 1. Open Gateway Table. Before the engine starts, review **Connect to Bitcoin peers** and **Sync Bitcoin headers**. Both start selected.
 2. Use **Enter Gateway** to apply your choice. Outbound peers can see your IP address. Sync can use mobile data. Clearing the peers option keeps the bundled 0–170 sample offline. Clearing only the headers option leaves outbound peers enabled.
-3. Look for connections and an advancing header height in Network. Header synchronization does not download every historical block body. Review your choices later in **Settings → Connection**. Background operation depends on Android process management.
+3. Finish guided setup with **Headers only** and enter the workspace. Look for connections and an advancing header height in Network. Header synchronization does not download every historical block body. Review your choices later in **Settings → Connection**. Background operation depends on Android process management.
 4. For a bounded test, open **Table → Index → Bitcoin data**, choose **All fields**, set 0–170 and save. Try the [block 9 spend](TABLE-INDEXING.md). Export outputs at 170 in JSON and CSV using the system document picker. This bridge limits each export to 8 MiB.
 5. Close and reopen the app. Check connection settings, the saved range and the three outputs again. Android removes private profile data on uninstall. Save exports first.
+
+## Upgrading from Preview 3
+
+Choose **Update** to retain the existing connection choice, headers and saved fields. The native connection screen and guided setup have separate completion records. If guided setup is unfinished, complete the carousel. Check for **Base recipe** on the timeline. A fresh Headers only track starts armed with Live selected. Table reads verified headers directly as they arrive. Press Play and review the range to store recipe results. Saved field ranges remain unchanged when new headers arrive.
+
+Preview 4 handles the system alias above Android’s private files directory and retains link checks inside it. The two fixed Base recipe choices work without Python on the selected chain. Custom Workbench recipes still require Python. Test on a phone before relying on background synchronization or exports.
 
 ## Build from a neutral checkout
 
@@ -19,7 +25,7 @@ python3 scripts/build-table-android.py \
   --tools "$ANDROID_HOME/build-tools/36.0.0" \
   --jar "$ANDROID_HOME/platforms/android-36/android.jar" \
   --key-dir "$PRIVATE_PREVIEW_KEYS" \
-  --out build/Gateway-Table-Android-03.apk
+  --out build/Gateway-Table-Android-04.apk
 GO111MODULE=off CGO_ENABLED=0 go test -count=1 -run '^TestTable(Mobile|DesktopProfile)' .
 ```
 

@@ -144,7 +144,7 @@ public final class GatewayActivity extends Activity {
                 }
             }
             int code = child.waitFor();
-            String detail = "Preview 3 · " + stage + cause;
+            String detail = "Preview 4 · " + stage + cause;
             if (!closing) runOnUiThread(() -> message("Gateway stopped (" + code + ").\n" + detail +
                 "\n\nPlease share this message. Keep your app data in place."));
         } catch (Exception e) {

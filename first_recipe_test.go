@@ -221,3 +221,47 @@ func TestSetupHeaderProjectionAliases(t *testing.T) {
 		header.Hash = b.Hash
 	}
 }
+
+func TestTableMobileSetupContract(t *testing.T) {
+	a, blocks := transactionRunFixture(t)
+	defer a.registerBRecipeRoutes(http.NewServeMux())()
+	original := tableMobileBuild
+	defer func() { tableMobileBuild = original }()
+	ctx := context.Background()
+	for _, raw := range []bool{false, true} {
+		text := baseRecipeText(raw)
+		e, err := a.saveBTrack(ctx, bTrackEntry{ID: fmt.Sprintf("fixed-%v", raw), Title: "Fixed", Recipe: text}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var plan struct {
+			Schema  map[string]string
+			Kind    string
+			Version string
+			Lines   [][]string
+		}
+		if err = a.bTrackCall(ctx, "plan", map[string]string{"recipe": text}, &plan); err != nil {
+			t.Fatal(err)
+		}
+		if plan.Version != "gateway-b/1" || plan.Kind != e.Kind || indexDigest(plan.Schema) != indexDigest(e.Schema) {
+			t.Fatal(plan)
+		}
+		tableMobileBuild = ""
+		want, err := a.evaluateBTrack(ctx, e, blocks[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		tableMobileBuild = "1"
+		got, err := a.evaluateBTrack(ctx, e, blocks[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m, n bTrackResult
+		if json.Unmarshal(want, &m) != nil || json.Unmarshal(got, &n) != nil || indexDigest(m) != indexDigest(n) {
+			t.Fatalf("raw=%v want %.600s got %.600s", raw, want, got)
+		}
+	}
+	if !shouldShowSetup(true, false) || shouldShowSetup(true, true) {
+		t.Fatal("mobile setup state")
+	}
+}

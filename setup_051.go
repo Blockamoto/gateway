@@ -215,7 +215,7 @@ func (a *app) setupSnapshot() map[string]any {
 	if progress.FirstRecipe != nil {
 		retention.Enabled = progress.FirstRecipe.Blocks
 	}
-	return map[string]any{"retention": retention, "portable_preview": portablePreviewBuild != "", "browser_routing_note": previewRoutingNote, "progress": progress, "mode": mode, "version": appVersion, "data_directory": a.dataDir, "index_directory": gatewayIndexSelection(a.dataDir), "show_automatically": !settings.Onboarded && !progress.Completed, "settings": settings.public(), "core": inspectCore(settings), "core_store": a.coreStoreStatusView(), "mounted_preparation": mountedPreparationInfo(settings), "browser": browser, "native_host_registered": a.nativeHostReady(progress.Browser), "system": a.systemStatus(), "headers": a.getStatus(), "network": network, "pending": pending, "note": "Completing setup records your choices. Connectivity, browser approval and data readiness remain separate live states."}
+	return map[string]any{"retention": retention, "portable_preview": portablePreviewBuild != "", "browser_routing_note": previewRoutingNote, "progress": progress, "mode": mode, "version": appVersion, "data_directory": a.dataDir, "index_directory": gatewayIndexSelection(a.dataDir), "show_automatically": shouldShowSetup(settings.Onboarded, progress.Completed), "settings": settings.public(), "core": inspectCore(settings), "core_store": a.coreStoreStatusView(), "mounted_preparation": mountedPreparationInfo(settings), "browser": browser, "native_host_registered": a.nativeHostReady(progress.Browser), "system": a.systemStatus(), "headers": a.getStatus(), "network": network, "pending": pending, "note": "Completing setup records your choices. Connectivity, browser approval and data readiness remain separate live states."}
 }
 
 // Caller holds setupMu until both completion records agree. Keep the exact
@@ -387,4 +387,9 @@ func (a *app) recordCompanionNavigation(address string) {
 	s.Updated = s.NavigationAt
 	b, _ := json.MarshalIndent(s, "", "  ")
 	_ = atomicWriteBytes(a.setupPath(), b)
+}
+
+// The Android host records network consent separately from the setup carousel.
+func shouldShowSetup(onboarded, completed bool) bool {
+	return !completed && (!onboarded || tableMobileBuild != "")
 }

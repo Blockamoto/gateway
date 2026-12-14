@@ -3,6 +3,8 @@
 package cleanup
 
 import (
+	"../appdir"
+
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -95,7 +97,7 @@ func checkAncestors(path string) error {
 		if e == nil && (st.Mode()&os.ModeSymlink != 0 || isReparse(p)) {
 			return fmt.Errorf("refusing linked/reparse path: %s", p)
 		}
-		if p == filepath.Dir(p) {
+		if p == filepath.Dir(p) || appdir.Boundary(p, st) {
 			break
 		}
 	}

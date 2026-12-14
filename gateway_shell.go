@@ -80,7 +80,7 @@ func (a *app) serveGatewayShell(w http.ResponseWriter, r *http.Request) {
 	onboarded := a.settings.Onboarded
 	a.settingsMu.RUnlock()
 	a.setupMu.Lock()
-	setupFirst := !onboarded && !a.readSetup().Completed
+	setupFirst := shouldShowSetup(onboarded, a.readSetup().Completed)
 	a.setupMu.Unlock()
 	bootstrap, _ := json.Marshal(map[string]any{"setup_first": setupFirst, "version": appVersion, "address": address, "activation": id, "content_origin": a.contentURL, "from_satline": r.URL.Query().Get("from_satline"), "satline_hop": r.URL.Query().Get("satline_hop"), "release_availability": releaseAvailability()})
 	b, e := gatewayShell.ReadFile("ui/shell/index.html")

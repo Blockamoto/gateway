@@ -61,6 +61,27 @@ func (a *app) evaluateBTrackFrom(ctx context.Context, e bTrackEntry, b blockView
 	if err != nil {
 		return nil, err
 	}
+	// A mixed run may supply a whole verified block to a header recipe.
+	if tableMobileBuild != "" && e.Interpreter == bTrackInterpreter() && b.Verification.HeaderChainMatch {
+		if e.Recipe == baseRecipeText(false) {
+			b.verifiedHeader = raw[:80]
+			return e.projectHeader(b, len(b.Transactions))
+		}
+		if e.Recipe == baseRecipeText(true) {
+			fields := make(map[string]json.RawMessage, len(e.Schema))
+			for key := range e.Schema {
+				fields[key] = json.RawMessage("null")
+			}
+			for key, v := range map[string]any{"height": b.Height, "from_height": b.Height, "block_hash": b.Hash, "bottle": "raw_block", "value": hex.EncodeToString(raw), "group": "block"} {
+				fields[key], _ = json.Marshal(v)
+			}
+			result, err := json.Marshal(bTrackResult{Height: b.Height, Hash: b.Hash, Index: e.ID, Revision: e.Revision, Kind: e.Kind, Schema: e.Schema, Transactions: []bTrackTransaction{}, TransactionCount: len(b.Transactions), Rows: []bTrackRow{{Fields: fields}}})
+			if len(result) > bTrackResultMaxBytes {
+				return nil, fmt.Errorf("Workbench result exceeds per-block result budget")
+			}
+			return result, err
+		}
+	}
 	anchor := map[string]any{"kind": "gateway", "network": "mainnet", "evidence": evidence, "height": b.Height, "block_hash": b.Hash, "size": len(raw), "sha256": hex.EncodeToString(proof.SHA[:])}
 	request := map[string]any{"recipe": e.Recipe, "raw": raw, "anchor": anchor}
 	if e.State != nil && b.Height != e.State.Origin {

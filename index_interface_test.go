@@ -359,7 +359,7 @@ func TestIndexInterfaceRuntimeRejectsRemoteAndRedirectTargets(t *testing.T) {
 
 func TestTableWorkspaceRuntimeBoundary(t *testing.T) {
 	a := &app{}
-	for _, file := range []string{"table-formulas.js", "table-derived.js", "table-formulas.css", "table-expressions.js", "table-runtime.js", "table-worker.js"} {
+	for _, file := range []string{"table-formulas.js", "table-derived.js", "table-field-library.js", "examples/table-index-address.json", "examples/table-index-outpoints.json", "examples/table-index-chain.json", "examples/table-index-scripts.json", "examples/table-index-issuance.json", "table-formulas.css", "table-expressions.js", "table-runtime.js", "table-worker.js"} {
 		r := httptest.NewRequest("GET", "/shell/"+file, nil)
 		w := httptest.NewRecorder()
 		a.handleShellAsset(w, r)

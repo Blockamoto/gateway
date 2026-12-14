@@ -12,7 +12,7 @@ import (
 
 func TestShellAssetRevalidation(t *testing.T) {
 	a := &app{}
-	for _, name := range []string{"table-formulas.js", "table-scan.js", "examples/table-state-utxo.json", "theme.css", "gateway-mark.svg", "recipe-help.html"} {
+	for _, name := range []string{"table-formulas.js", "table-field-library.js", "examples/table-index-address.json", "table-scan.js", "examples/table-state-utxo.json", "theme.css", "gateway-mark.svg", "recipe-help.html"} {
 		t.Run(name, func(t *testing.T) {
 			file := "ui/shell/" + name
 			if strings.HasPrefix(name, "examples/") {

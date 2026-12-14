@@ -36,7 +36,7 @@ function merkle(leaves){
   }
   return tree[0];
 }
-function decode(bytes,height,expected){
+function decode(bytes,height,expected,includeTransactionBytes=false){
   assert.equal(id(bytes.subarray(0,80)),expected);
   let at=80;
   function take(n){assert(at+n<=bytes.length);at+=n;return bytes.subarray(at-n,at);}
@@ -58,8 +58,8 @@ function decode(bytes,height,expected){
     const body=at,input_count=count(),records=[];
     for(let i=0;i<input_count;i++){
       const prev_txid=Buffer.from(take(32)).reverse().toString('hex'),prev_vout=take(4).readUInt32LE();
-      take(count());take(4);
-      records.push({input_index:i,prev_txid,prev_vout,items:[]});
+      const script=take(count());take(4);
+      records.push({input_index:i,prev_txid,prev_vout,items:[],script});
     }
     const output_count=count(),destinations=[];
     for(let output_index=0;output_index<output_count;output_index++){
@@ -86,9 +86,15 @@ function decode(bytes,height,expected){
     }
     const identity={height,block_hash,tx_index,txid:id(tx)};
     transactions.push({...identity,input_count,output_count,has_witness});
+    if(includeTransactionBytes){
+      const length=at-txStart;
+      Object.assign(transactions.at(-1),{offset:txStart,length,stripped_size:tx.length,
+        stripped_hex:tx.toString('hex'),weight:3*tx.length+length,coinbase:tx_index===0,flag:has_witness?1:null});
+    }
     for(const output of destinations)outputs.push({...identity,...output});
-    for(const {input_index,prev_txid,prev_vout,items} of records){
+    for(const {input_index,prev_txid,prev_vout,items,script} of records){
       inputs.push({...identity,input_index,prev_txid,prev_vout,item_count:items.length});
+      if(includeTransactionBytes)inputs.at(-1).script_sig=script.toString('hex');
       for(const item of items)witnesses.push({...identity,input_index,...item});
     }
   }

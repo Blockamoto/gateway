@@ -1,0 +1,72 @@
+{
+  "name": "Blocks and transactions",
+  "description": "Block time and compact target, serialized transaction measurements and totals. Block totals appear on the last transaction in the original order. Reading stripped transaction bytes requires storing the complete block.",
+  "functions": [
+    "function UTC_BLOCK_TIME(seconds) {\n  if (seconds === null) return null;\n  if (seconds < 0n || seconds > 4294967295n) throw Error(\"Expected a Bitcoin header timestamp.\");\n  let days = seconds / 86400n;\n  let year = 1970;\n  for (; year <= 2106; year++) {\n    const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);\n    const span = leap ? 366n : 365n;\n    if (days < span) break;\n    days -= span;\n  }\n  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);\n  const months = [31n, leap ? 29n : 28n, 31n, 30n, 31n, 30n, 31n, 31n, 30n, 31n, 30n, 31n];\n  let month = 0;\n  while (days >= months.at(month)) {\n    days -= months.at(month);\n    month++;\n  }\n  return String(year) + \"-\" + String(month + 1).padStart(2, \"0\") + \"-\" +\n    String(days + 1n).padStart(2, \"0\") + \"T\" + String(seconds / 3600n % 24n).padStart(2, \"0\") +\n    \":\" + String(seconds / 60n % 60n).padStart(2, \"0\") + \":\" + String(seconds % 60n).padStart(2, \"0\") + \"Z\";\n}",
+    "function READ_LE_UINT(hex, position, width) {\n  \"use bytes\";\n  if (hex === null || position === null || width === null) return null;\n  const start = Number(position);\n  const size = Number(width);\n  if (size < 1 || size > 8 || start < 0 || (start + size) * 2 > hex.length) throw Error(\"Truncated integer.\");\n  let value = 0n;\n  for (let i = start + size - 1; i >= start; i--) {\n    const pair = hex.slice(i * 2, i * 2 + 2);\n    value = (value << 8n) + BigInt(\"0x\" + pair);\n  }\n  return value;\n}",
+    "function READ_COMPACT_SIZE(hex, position) {\n  \"use bytes\";\n  const tag = READ_LE_UINT(hex, position, 1n);\n  if (tag === null || tag < 253n) return tag;\n  const width = tag === 253n ? 2n : tag === 254n ? 4n : 8n;\n  const value = READ_LE_UINT(hex, position + 1n, width);\n  if (COMPACT_SIZE_LEN(value) !== width + 1n) throw Error(\"Noncanonical CompactSize integer.\");\n  return value;\n}",
+    "function OUTPUT_TOTAL(hex) {\n  \"use bytes\";\n  if (hex === null) return null;\n  const end = BigInt(hex.length) / 2n - 4n;\n  let cursor = 4n;\n  const inputs = READ_COMPACT_SIZE(hex, cursor);\n  cursor += COMPACT_SIZE_LEN(inputs);\n  if (inputs < 1n || inputs * 41n > end - cursor) throw Error(\"Expected a transaction without witness bytes.\");\n  for (let i = 0n; i < inputs; i++) {\n    cursor += 36n;\n    const size = READ_COMPACT_SIZE(hex, cursor);\n    cursor += COMPACT_SIZE_LEN(size) + size + 4n;\n  }\n  const outputs = READ_COMPACT_SIZE(hex, cursor);\n  cursor += COMPACT_SIZE_LEN(outputs);\n  if (outputs < 1n || outputs * 9n > end - cursor) throw Error(\"Invalid output count.\");\n  let total = 0n;\n  for (let i = 0n; i < outputs; i++) {\n    total += READ_LE_UINT(hex, cursor, 8n);\n    cursor += 8n;\n    const size = READ_COMPACT_SIZE(hex, cursor);\n    cursor += COMPACT_SIZE_LEN(size) + size;\n  }\n  if (cursor !== end || hex.length % 2) throw Error(\"Transaction length mismatch.\");\n  return total;\n}",
+    "function COUNT_FLAGS_BEFORE(flag) {\n  \"use prefix\";\n  if (this.position === 0n) return 0n;\n  return this.previous + (flag === null ? 0n : 1n);\n}"
+  ],
+  "descriptions": [
+    "Format the header timestamp in UTC using the Gregorian calendar. Works independently of the local clock and time zone.",
+    "Read one to eight bytes as an unsigned little-endian integer. Position and width are measured in bytes.",
+    "Read the CompactSize count beginning at a byte offset in a hex string. Reject truncated and non-minimal encodings.",
+    "Sum output amounts, in satoshis, from a transaction serialized without witness. Includes change and unspendable outputs.",
+    "Count earlier transactions with a witness flag in wire order. Transactions without witness omit both marker and flag."
+  ],
+  "formulas": [
+    {
+      "scope": "blocks",
+      "source": "Block coordinate = CONCAT(POSITION(), \"\")"
+    },
+    {
+      "scope": "blocks",
+      "source": "Block time UTC = UTC_BLOCK_TIME(timestamp)"
+    },
+    {
+      "scope": "blocks",
+      "source": "Bits hex = REVERSE_BYTES(RIGHT(LEFT(header_hex, 152), 8))"
+    },
+    {
+      "scope": "transactions",
+      "source": "TX coordinate = CONCAT(POSITION(), \".\", parent_block.height)"
+    },
+    {
+      "scope": "transactions",
+      "source": "Virtual bytes = QUOTIENT(weight + 3, 4)"
+    },
+    {
+      "scope": "transactions",
+      "source": "Output sats = OUTPUT_TOTAL(stripped_hex)"
+    },
+    {
+      "scope": "transactions",
+      "source": "Block input count = IF(POSITION() + 1 = parent_block.transaction_count, SUM_BEFORE(input_count) + input_count, null)"
+    },
+    {
+      "scope": "transactions",
+      "source": "Block output count = IF(POSITION() + 1 = parent_block.transaction_count, SUM_BEFORE(output_count) + output_count, null)"
+    },
+    {
+      "scope": "transactions",
+      "source": "Block witness TX count = IF(POSITION() + 1 = parent_block.transaction_count, COUNT_FLAGS_BEFORE(flag) + IF(has_witness, 1, 0), null)"
+    },
+    {
+      "scope": "transactions",
+      "source": "Block stripped bytes = IF(POSITION() + 1 = parent_block.transaction_count, BYTE_LEN(parent_block.header_hex) + COMPACT_SIZE_LEN(parent_block.transaction_count) + SUM_BEFORE(stripped_size) + stripped_size, null)"
+    },
+    {
+      "scope": "transactions",
+      "source": "Block weight = IF(POSITION() + 1 = parent_block.transaction_count, 3 * [Block stripped bytes] + offset + length, null)"
+    },
+    {
+      "scope": "transactions",
+      "source": "Block virtual bytes = IF(POSITION() + 1 = parent_block.transaction_count, QUOTIENT([Block weight] + 3, 4), null)"
+    }
+  ],
+  "secondary": [
+    "Block coordinate",
+    "TX coordinate"
+  ]
+}

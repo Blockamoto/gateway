@@ -1,0 +1,104 @@
+{
+  "name": "Outpoints and UTXO inputs",
+  "description": "Original input and output coordinates, spend references, UTXO creation rules and lookup keys. An eligible output can still be spent. Only replaying history can establish current ownership.",
+  "functions": [
+    "function COINBASE_TEXT(hex) {\n  \"use bytes\";\n  if (hex === null) return null;\n  if (hex.length % 2 || hex.length > 200) throw Error(\"Expected up to 100 bytes of coinbase script.\");\n  const printable = \" !\\\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\\\]^_`abcdefghijklmnopqrstuvwxyz{|}~\";\n  const runs = [];\n  let text = \"\";\n  for (let i = 0; i <= hex.length; i += 2) {\n    const byte = i < hex.length ? Number(\"0x\" + hex.slice(i, i + 2)) : 0;\n    if (byte >= 32 && byte <= 126) {\n      text += printable.at(byte - 32);\n    } else {\n      if (text.length >= 3) runs.push(text);\n      text = \"\";\n    }\n  }\n  return runs.join(\" · \");\n}"
+  ],
+  "descriptions": [
+    "Read printable ASCII runs of at least three bytes from the first coinbase input script, as displayed by Gateway 0.7.9. Push-length bytes can also be printable, as in the E before the Genesis headline."
+  ],
+  "formulas": [
+    {
+      "scope": "transactions",
+      "source": "Duplicate coinbase exception = AND(coinbase, POSITION() = 0, OR(AND(parent_block.height = 91842, parent_block.block_hash = \"00000000000a4d0a398161ffc163c503763b1f4360639393e0e4c8e300e0caec\"), AND(parent_block.height = 91880, parent_block.block_hash = \"00000000000743f190a18c5577a3c2d2a1f610ae9601ac046a38084ccb7cd721\")))"
+    },
+    {
+      "scope": "transactions",
+      "source": "UTXO transaction key = SHA256_TEXT(CONCAT(\"\"\"transaction:\", POSITION(), \".\", parent_block.height, \"\"\"\"))"
+    },
+    {
+      "scope": "transactions",
+      "source": "UTXO bridge key = SHA256_TEXT(CONCAT(\"\"\"outpoint-transaction:\", txid, \"\"\"\"))"
+    },
+    {
+      "scope": "inputs",
+      "source": "Input coordinate = CONCAT(\"i\", POSITION(), \".\", parent_tx.tx_index, \".\", parent_block.height)"
+    },
+    {
+      "scope": "inputs",
+      "source": "Coinbase input = AND(parent_tx.coinbase, POSITION() = 0)"
+    },
+    {
+      "scope": "inputs",
+      "source": "Coinbase hex = IF([Coinbase input], script_sig, null)"
+    },
+    {
+      "scope": "inputs",
+      "source": "Coinbase text = COINBASE_TEXT([Coinbase hex])"
+    },
+    {
+      "scope": "inputs",
+      "source": "Previous outpoint = IF(parent_tx.coinbase, null, CONCAT(prev_txid, \":\", prev_vout))"
+    },
+    {
+      "scope": "inputs",
+      "source": "Spend lookup key = SHA256_TEXT([Previous outpoint])"
+    },
+    {
+      "scope": "inputs",
+      "source": "TXIO input key = IF(parent_tx.coinbase, null, SHA256_TEXT(CONCAT(\"txio-v2:input:\", [Input coordinate])))"
+    },
+    {
+      "scope": "inputs",
+      "source": "Pending reference key = IF(parent_tx.coinbase, null, SHA256_TEXT(CONCAT(\"txio-v2:unresolved:\", [Input coordinate])))"
+    },
+    {
+      "scope": "outputs",
+      "source": "Output coordinate = CONCAT(POSITION(), \".\", parent_tx.tx_index, \".\", parent_block.height)"
+    },
+    {
+      "scope": "outputs",
+      "source": "Outpoint = CONCAT(parent_tx.txid, \":\", POSITION())"
+    },
+    {
+      "scope": "outputs",
+      "source": "Output lookup key = SHA256_TEXT([Outpoint])"
+    },
+    {
+      "scope": "outputs",
+      "source": "TXIO output key = SHA256_TEXT(CONCAT(\"txio-v2:output:\", [Output coordinate]))"
+    },
+    {
+      "scope": "outputs",
+      "source": "UTXO position key = SHA256_TEXT(CONCAT(\"\"\"output:\", [Output coordinate], \"\"\"\"))"
+    },
+    {
+      "scope": "outputs",
+      "source": "Coinbase output = parent_tx.coinbase"
+    },
+    {
+      "scope": "outputs",
+      "source": "Creation eligible = AND(parent_block.height > 0, BYTE_LEN(script_pubkey) <= 10000, IF(BYTE_LEN(script_pubkey) = 0, TRUE, BYTE_AT(script_pubkey, 0) != 106))"
+    },
+    {
+      "scope": "outputs",
+      "source": "Eligible amount = IF([Creation eligible], value_sats, null)"
+    },
+    {
+      "scope": "outputs",
+      "source": "Output sats so far = SUM_BEFORE(value_sats) + value_sats"
+    }
+  ],
+  "secondary": [
+    "UTXO transaction key",
+    "UTXO bridge key",
+    "Input coordinate",
+    "Spend lookup key",
+    "TXIO input key",
+    "Pending reference key",
+    "Output coordinate",
+    "Output lookup key",
+    "TXIO output key",
+    "UTXO position key"
+  ]
+}

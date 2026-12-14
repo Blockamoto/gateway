@@ -2,6 +2,8 @@
 
 Table is the editor and the Bitcoin explorer. An expression applies to one level of the hierarchy. Each result stays beside its original block, transaction, input, output, witness item or script instruction when the native rows are sorted or filtered.
 
+Open **Fields → Field library** to choose from [65 optional fields](TABLE-INDEX-FIELDS.md). You can inspect the formula before adding it. The editor brings along only the fields and functions it needs.
+
 ## Inspect Bitcoin fields
 
 Each grid starts with its identifiers, followed by the fields encoded in the Bitcoin data. Custom calculations, byte measurements and other derived fields appear to their right. The transaction index and transaction ID come first. The witness transaction ID sits with the other calculated fields.

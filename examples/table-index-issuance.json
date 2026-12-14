@@ -1,0 +1,70 @@
+{
+  "name": "Sat issuance",
+  "description": "Show the scheduled first and last sat of each subsidy and the first sat’s Ord properties. On coinbase outputs, count only newly issued sats and show their range with an exclusive end. Fees and later movements need separate history.",
+  "functions": [
+    "function SATS_BEFORE_HEIGHT(height) {\n  if (typeof height !== \"bigint\" || height < 0n) return null;\n  let total = 0n;\n  let subsidy = 5000000000n;\n  for (let left = height; left > 0n && subsidy > 0n; left -= 210000n) {\n    const blocks = left < 210000n ? left : 210000n;\n    total += subsidy * blocks;\n    subsidy >>= 1n;\n  }\n  return total;\n}",
+    "function SAT_RARITY(height, offset = 0n) {\n  const first = SATS_BEFORE_HEIGHT(height);\n  if (first === null || typeof offset !== \"bigint\" || offset < 0n) return null;\n  if (first + offset >= SATS_BEFORE_HEIGHT(height + 1n)) return null;\n  if (offset > 0n) return \"common\";\n  if (height === 0n) return \"mythic\";\n  if (height % 1260000n === 0n) return \"legendary\";\n  if (height % 210000n === 0n) return \"epic\";\n  if (height % 2016n === 0n) return \"rare\";\n  return \"uncommon\";\n}",
+    "function SAT_NAME(number) {\n  const supply = SATS_BEFORE_HEIGHT(33n * 210000n);\n  if (typeof number !== \"bigint\" || number < 0n || number >= supply) return null;\n  const letters = \"abcdefghijklmnopqrstuvwxyz\";\n  let name = \"\";\n  for (let n = supply - number; n > 0n; n /= 26n) {\n    n -= 1n;\n    name = letters.at(Number(n % 26n)) + name;\n  }\n  return name;\n}",
+    "function SAT_PERCENTILE(number) {\n  const supply = SATS_BEFORE_HEIGHT(33n * 210000n);\n  if (typeof number !== \"bigint\" || number < 0n || number >= supply) return null;\n  const text = String(Number(number) / Number(supply - 1n) * 100);\n  // Expand very small percentages without rounding or printing an exponent.\n  const exponent = text.indexOf(\"e-\");\n  if (exponent < 0) return text + \"%\";\n  const zeros = Number(text.slice(exponent + 2)) - 1;\n  return \"0.\" + \"0\".repeat(zeros) + text.slice(0, exponent).replace(\".\", \"\") + \"%\";\n}"
+  ],
+  "descriptions": [
+    "Count the sats scheduled before a block. Halve the integer reward every 210,000 blocks and stop once the reward reaches zero.",
+    "Classify an issued sat by its block height and zero-based subsidy offset. The first sat uses the highest applicable rarity.",
+    "Convert a zero-based sat number to its lowercase Ord name. Count back from the final supply using bijective base 26.",
+    "Format the sat number as a percentage of the last scheduled sat number. The 0.7.9 display uses floating-point division and plain decimal text."
+  ],
+  "formulas": [
+    {
+      "scope": "blocks",
+      "source": "Sats issued before = SATS_BEFORE_HEIGHT(height)"
+    },
+    {
+      "scope": "blocks",
+      "source": "First sat = IF(subsidy_sats > 0, [Sats issued before], null)"
+    },
+    {
+      "scope": "blocks",
+      "source": "Last sat = [First sat] + subsidy_sats - 1"
+    },
+    {
+      "scope": "blocks",
+      "source": "First sat rarity = IF(IS_UNKNOWN([First sat]), null, SAT_RARITY(height))"
+    },
+    {
+      "scope": "blocks",
+      "source": "First sat name = SAT_NAME([First sat])"
+    },
+    {
+      "scope": "blocks",
+      "source": "First sat decimal = IF(IS_UNKNOWN([First sat]), null, CONCAT(height, \".0\"))"
+    },
+    {
+      "scope": "blocks",
+      "source": "First sat degree = IF(IS_UNKNOWN([First sat]), null, CONCAT(QUOTIENT(height, 1260000), \"°\", MOD(height, 210000), \"′\", MOD(height, 2016), \"″0‴\"))"
+    },
+    {
+      "scope": "blocks",
+      "source": "First sat percentile = SAT_PERCENTILE([First sat])"
+    },
+    {
+      "scope": "outputs",
+      "source": "Issued sats = IF(parent_tx.coinbase, MIN(value_sats, MAX(0, parent_block.subsidy_sats - SUM_BEFORE(value_sats))), null)"
+    },
+    {
+      "scope": "outputs",
+      "source": "Subsidy offset = IF([Issued sats] > 0, SUM_BEFORE(value_sats), null)"
+    },
+    {
+      "scope": "outputs",
+      "source": "Issued range start = IF([Issued sats] > 0, SATS_BEFORE_HEIGHT(parent_block.height) + [Subsidy offset], null)"
+    },
+    {
+      "scope": "outputs",
+      "source": "Issued range end (exclusive) = [Issued range start] + [Issued sats]"
+    },
+    {
+      "scope": "outputs",
+      "source": "Issued range output offset = IF(IS_UNKNOWN([Issued range start]), null, 0)"
+    }
+  ]
+}

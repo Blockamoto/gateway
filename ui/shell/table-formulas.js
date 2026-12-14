@@ -675,7 +675,26 @@ window.GatewayTableFormulas=(()=>{
         message(pending.length+' formulas added. Select a calculated heading or cell to inspect its formula.');
       });
     },recipeStatus));
-    actions.append(addBitcoin,button('import','Import…',()=>file.click()),button('export','Export JSON',()=>saveRecipe(true)),
+    const library=window.GatewayTableFieldLibrary.mount({
+      node,id,button,dialog,option,select,prepare,action,message,titles,read:()=>({book,engine}),
+      commit:(data,i)=>{
+        if(input.value!==initialText)fail('Apply or discard your unfinished formula first.');
+        install(data,i);revealField(engine.fields[i]);
+      }
+    });
+    const openLibrary=()=>{
+      if(busy)return;
+      const fromRecipe=recipes.open,name=fromRecipe?recipeName.value.trim():book.name;
+      if(input.value!==initialText||!name){
+        message(!name?'Name your recipe first.':'Apply or discard your unfinished formula before adding fields.',
+          true,fromRecipe?recipeStatus:status);
+        return;
+      }
+      if(fromRecipe)recipes.close();
+      library.open(name);
+    };
+    const addLibrary=menuButton('browse-library','Field library…',openLibrary,library.box);
+    actions.append(addBitcoin,addLibrary,button('import','Import…',()=>file.click()),button('export','Export JSON',()=>saveRecipe(true)),
       button('save','Save',()=>saveRecipe(false),null,'tf-primary'));
     recipes.append(node('p','The current recipe is autosaved in this browser. Export its formulas and function definitions to keep a portable copy. Bitcoin data stays local.','tf-description'),
       recipeName,details,file,review,recipeStatus,actions);
@@ -719,10 +738,12 @@ window.GatewayTableFormulas=(()=>{
         tools.append(menuButton('functions','Functions',openFunctions,fnDialog));
         if(chooser&&controls){
           const actions=node('div',null,'sheet-field-actions');
-          actions.append(start,fieldList);
+          const browse=menuButton('open-library','Field library…',openLibrary,library.box);
+          actions.append(start,browse,fieldList);
           chooser.append(actions);
           const dismiss=()=>{if(chooser.matches(':popover-open'))chooser.hidePopover()};
           start.addEventListener('click',dismiss,true);
+          browse.addEventListener('click',dismiss,true);
           fieldList.addEventListener('change',dismiss,true);
           tools.append(controls);
         }else tools.append(start,fieldList);

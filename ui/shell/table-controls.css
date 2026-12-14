@@ -137,3 +137,9 @@ dialog.tf-dialog button.tf-primary:hover:enabled{background:color-mix(in srgb,va
   .sheet-field-chooser :is(summary,label){min-height:38px;align-content:center}
   #tf-field-chooser input[type=checkbox]{width:20px;height:20px}
 }
+.sheet-field-actions #tf-open-library{white-space:nowrap;color:var(--text);border:1px solid var(--line)}
+@media(max-width:540px){
+  .sheet-field-actions{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+  .sheet-field-actions select{grid-column:1/-1;width:100%}
+  #tf-recipe-editor>.tf-actions #tf-save{grid-column:1/-1}
+}

@@ -1,0 +1,56 @@
+{
+  "name": "Witness scripts and reveals",
+  "description": "Inspect witness positions and complete ord envelopes. Choose an occurrence inside the formula, counting from zero. The script position follows the earlier reveal scan. Proving the spend type also needs the previous output.",
+  "functions": [
+    "function READ_ORD_ENVELOPE(hex, occurrence, part) {\n  \"use bytes\";\n  if (hex === null || occurrence === null || occurrence < 0n || hex.length % 2) return null;\n  let p = 0;\n  let stage = 0;\n  let start = 0;\n  let count = 0n;\n  let found = null;\n  let tag = null;\n  let contentType = null;\n  let body = false;\n  let size = 0n;\n  let chunks = [];\n  while (p < hex.length) {\n    const offset = p / 2;\n    const op = Number(\"0x\" + hex.slice(p, p + 2));\n    p += 2;\n    const push = op <= 78;\n    let length = 0;\n    if (push) {\n      length = op;\n      if (op >= 76) {\n        const width = op === 76 ? 1 : op === 77 ? 2 : 4;\n        if (p + width * 2 > hex.length) return null;\n        length = 0;\n        for (let b = width - 1; b >= 0; b--) {\n          length = length * 256 + Number(\"0x\" + hex.slice(p + b * 2, p + b * 2 + 2));\n        }\n        p += width * 2;\n      }\n      if (p + length * 2 > hex.length) return null;\n    }\n    const dataAt = p;\n    p += length * 2;\n    if (stage === 1 && op === 99) {\n      stage = 2;\n      continue;\n    }\n    if (stage === 2 && push && length === 3 && hex.slice(dataAt, p).toLowerCase() === \"6f7264\") {\n      stage = 3;\n      body = false;\n      size = 0n;\n      chunks = [];\n      tag = null;\n      contentType = null;\n      continue;\n    }\n    if (stage !== 3) {\n      stage = push && length === 0 ? 1 : 0;\n      if (stage === 1) start = offset;\n      continue;\n    }\n    if (op === 104) {\n      if (count === occurrence) {\n        if (part === \"offset\") found = BigInt(start);\n        if (part === \"type\") found = contentType;\n        if (body && part === \"bytes\") found = size;\n        if (body && part === \"hash\") found = SHA256(chunks.join(\"\"));\n      }\n      count++;\n      stage = 0;\n      continue;\n    }\n    const numeric = op === 79 || (op >= 81 && op <= 96);\n    if (!push && !numeric) {\n      stage = 0;\n      continue;\n    }\n    if (count !== occurrence || part === \"count\" || part === \"offset\") continue;\n    const itemBytes = numeric ? 1 : length;\n    if (body && part !== \"hash\") {\n      size += BigInt(itemBytes);\n      continue;\n    }\n    const data = push ? hex.slice(dataAt, p).toLowerCase() : op === 79 ? \"81\" : (op - 80).toString(16).padStart(2, \"0\");\n    if (body) {\n      chunks.push(data);\n    } else if (tag !== null) {\n      if (tag === \"01\" && contentType === null) contentType = data;\n      tag = null;\n    } else if (data === \"\") {\n      body = true;\n    } else {\n      tag = data;\n    }\n  }\n  return part === \"count\" ? count : found;\n}"
+  ],
+  "descriptions": [
+    "Scan a hexadecimal script in instruction order. Choose count, offset, type (hex), bytes or hash for a zero-based envelope. A malformed push invalidates the script. Absent and empty bodies stay distinct."
+  ],
+  "formulas": [
+    {
+      "scope": "witnesses",
+      "source": "Annex candidate = AND(item_count >= 2, POSITION() + 1 = item_count, COALESCE(last_item_prefix, \"\") = \"50\")"
+    },
+    {
+      "scope": "witnesses",
+      "source": "Reveal script index = IF(AND(NOT(parent_tx.coinbase), POSITION() + IF(COALESCE(last_item_prefix, \"\") = \"50\", 3, 2) = item_count), POSITION(), null)"
+    },
+    {
+      "scope": "witnesses",
+      "source": "Reveal script hash = IF(IS_UNKNOWN([Reveal script index]), null, SHA256(data))"
+    },
+    {
+      "scope": "witnesses",
+      "source": "Envelope count = IF(IS_UNKNOWN([Reveal script index]), null, READ_ORD_ENVELOPE(data, 0, \"count\"))"
+    },
+    {
+      "scope": "witnesses",
+      "source": "First envelope offset = IF(IS_UNKNOWN([Reveal script index]), null, READ_ORD_ENVELOPE(data, 0, \"offset\"))"
+    },
+    {
+      "scope": "witnesses",
+      "source": "First content type hex = IF(IS_UNKNOWN([Reveal script index]), null, READ_ORD_ENVELOPE(data, 0, \"type\"))"
+    },
+    {
+      "scope": "witnesses",
+      "source": "First body bytes = IF(IS_UNKNOWN([Reveal script index]), null, READ_ORD_ENVELOPE(data, 0, \"bytes\"))"
+    },
+    {
+      "scope": "witnesses",
+      "source": "First content hash = IF(IS_UNKNOWN([Reveal script index]), null, READ_ORD_ENVELOPE(data, 0, \"hash\"))"
+    },
+    {
+      "scope": "script",
+      "source": "Offset in script = offset - script_start"
+    },
+    {
+      "scope": "script",
+      "source": "Push offset in script = data_offset - script_start"
+    },
+    {
+      "scope": "script",
+      "source": "Ord marker = IF(BYTE_LEN(data) = 3, data = \"6f7264\", FALSE)"
+    }
+  ]
+}

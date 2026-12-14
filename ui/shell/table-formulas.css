@@ -278,3 +278,51 @@
   #tf-index-dialog .tf-index-pages{justify-content:flex-end;gap:5px}
   #tf-index-dialog .tf-index-pages:has(#tf-calc-export-rows)>span{flex-basis:100%}
 }
+
+/* Field library. Let the result list scroll independently of the selection. */
+.tf-dialog#tf-library{width:min(620px,calc(100vw - 24px));max-height:min(800px,calc(100dvh - 24px));
+  grid-template-columns:minmax(0,1fr);gap:9px}
+.tf-lib-bar{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto);gap:8px}
+.tf-lib-bar select{max-width:235px}
+.tf-lib-list{min-height:92px;max-height:clamp(110px,48dvh,490px);border-block:1px solid var(--line);
+  overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;scrollbar-width:thin}
+.tf-lib-list>p{padding-block:12px}
+.tf-lib-list section{padding:10px 3px}
+.tf-lib-list section+section{border-top:1px solid var(--line)}
+.tf-lib-list h3{font-size:13px;margin:0 0 3px}
+.tf-lib-list .tf-description{margin-bottom:6px}
+.tf-lib-field{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 5px;align-items:center;
+  border-radius:5px;font-size:13px;position:relative}
+.tf-lib-field:is(:hover,:focus-within),.tf-lib-field:has(input:checked:enabled){background:color-mix(in srgb,var(--accent) 8%,var(--panel))}
+.tf-lib-field label{display:flex;gap:9px;align-items:center;cursor:pointer;min-height:34px;padding:0 5px}
+.tf-dialog .tf-lib-field input[type="checkbox"]{width:15px;height:15px;min-height:0;flex:none;padding:0;
+  border-radius:3px;accent-color:var(--accent);cursor:pointer}
+.tf-lib-field label>span{overflow-wrap:anywhere}
+.tf-lib-field small{margin-left:8px;font-size:11px;color:var(--muted);display:inline-block}
+.tf-lib-field .tf-lib-label,.tf-lib-field summary,.tf-lib-plan summary{color:var(--accent)}
+.tf-lib-field[data-added] label{color:var(--muted);cursor:default}
+.tf-lib-field details{display:contents}
+.tf-lib-field summary{font:italic 600 15px/1 Georgia,serif;list-style:none;cursor:pointer;padding:9px;border-radius:4px}
+.tf-lib-field summary::-webkit-details-marker{display:none}
+.tf-lib-field details[open] summary{background:color-mix(in srgb,var(--accent) 12%,var(--panel))}
+.tf-lib-field code{display:block;grid-column:1/-1;background:var(--bg);border:1px solid var(--line);
+  padding:7px 10px;margin:0 3px 5px;border-radius:5px;font:12px/1.5 ui-monospace,Consolas,monospace;
+  overflow-wrap:anywhere;white-space:pre-wrap}
+.tf-lib-field details::details-content{grid-column:1/-1;min-width:0}
+.tf-lib-more>summary,.tf-lib-plan summary{cursor:pointer;padding-block:6px;font-size:12px;font-weight:600}
+.tf-lib-more>summary{color:var(--muted)}
+.tf-lib-plan p{margin:3px 0;font-size:12px;line-height:1.45;overflow-wrap:anywhere;color:var(--muted)}
+#tf-library-clear{margin-right:auto}
+#tf-library .tf-actions{padding-top:1px}
+@media(max-width:520px){
+  #tf-library.tf-dialog{width:calc(100vw - 16px);max-height:calc(100dvh - 16px);padding:11px}
+  .tf-lib-bar{grid-template-columns:minmax(0,1fr)}
+  .tf-lib-bar select{max-width:none}
+  .tf-lib-field label{min-height:40px}
+  .tf-lib-field summary{padding:12px}
+  .tf-lib-field small{display:block;margin-left:0}
+  #tf-library .tf-actions{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+  #tf-library-clear{margin:0}
+  #tf-library .tf-actions button{padding:5px 8px;min-height:35px}
+  .tf-lib-list{max-height:clamp(80px,calc(100dvh - 390px),460px)}
+}

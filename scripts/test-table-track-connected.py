@@ -57,6 +57,11 @@ def main(args):
                 if not chunk:
                     raise EOFError("Header prefix changed during copy")
                 left -= dst.write(chunk)
+        if args.library:
+            # Only public blocks go into the disposable process. The header
+            # chain and validation still come from its active Bitcoin peers.
+            from table_sample import materialize
+            materialize(profile / "indexes")
         target = None
         for phase in (["layout"] if args.layout else ["save", "reopen"]):
             with LIFE["running"](client, profile, connected=True):
@@ -66,7 +71,13 @@ def main(args):
                 if target is None:
                     target = tip
                 env = dict(os.environ, GATEWAY_TRACK_TEST_PID=str(runtime["pid"]))
-                if phase == "layout":
+                if args.library:
+                    env["GATEWAY_LIBRARY_SAMPLE"] = str(folder / "library.table.json")
+                    if phase == "reopen":
+                        assert not list((profile / "indexes" / "sources").glob("*.block"))
+                    cmd = ["node", str(HERE / "test-table-field-library-browser.js"), runtime["url"],
+                           phase, str(args.width)]
+                elif phase == "layout":
                     cmd = ["node", str(HERE / "test-table-timeline-browser.js"), runtime["url"],
                            "--width=" + str(args.width)]
                 else:
@@ -75,7 +86,12 @@ def main(args):
                     if args.window:
                         cmd.append("window")
                 subprocess.run(cmd, check=True, timeout=360 + 60 * args.follow_minutes, env=env)
-                assert not list((profile / "indexes" / "sources").glob("*.block")), "Raw source retained"
+                if not args.library:
+                    assert not list((profile / "indexes" / "sources").glob("*.block")), "Raw source retained"
+            if args.library and phase == "save":
+                # Withhold the test fixture on the second launch. Only saved
+                # sources are available to the replay, with networking enabled.
+                (profile / "indexes" / "sources").rename(folder / "withheld")
 
 
 if __name__ == "__main__":
@@ -84,10 +100,13 @@ if __name__ == "__main__":
     parser.add_argument("--headers", type=Path, required=True, help="Recent public header chain")
     parser.add_argument("--width", type=int, choices=(1360, 390, 360, 320), default=1360)
     parser.add_argument("--window", action="store_true", help="Verify three independent rolling fields and raw block bytes")
+    parser.add_argument("--library", action="store_true", help="Test field selection, indexing and replay with the public fixture")
     parser.add_argument("--layout", action="store_true", help="Only test layout and range review")
     parser.add_argument("--follow-minutes", type=int, choices=range(61), default=0, metavar="0..60",
                         help="Wait up to this long for a new peer header and its Live field data")
     args = parser.parse_args()
+    if args.library and (args.layout or args.window or args.follow_minutes):
+        parser.error("Use --library on its own")
     if args.layout and (args.window or args.follow_minutes):
         parser.error("Choose either --layout or --follow-minutes")
     main(args)

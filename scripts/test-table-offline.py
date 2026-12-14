@@ -15,7 +15,8 @@ from table_sample import materialize
 ROOT = Path(__file__).resolve().parents[1]
 NODE_TESTS = ("expressions", "bitcoin-formulas", "header-reference", "export",
               "match", "match-messages", "match-parcel", "state", "state-flows", "state-scan", "state-reference",
-              "state-checkpoint", "continuous-audit", "find", "track-jobs")
+              "state-checkpoint", "continuous-audit", "find", "track-jobs",
+              "index-address", "index-issuance", "index-fields", "field-library")
 GO_TESTS = (r"^Test(ShellAssetRevalidation|SheetBlocks|BitcoinTable|BitcoinFields|Table(BlockHashes|Formula|Native|"
             r"Nested|Runs|Segments|Live|Peers|Checkpoint|Store|Workspace))")
 NEEDS_ARCHIVE_OR_PEERS = (r"^Test(TablePeersProductionOptIn|BitcoinTableOriginalPositions|BitcoinFieldsMainnetWitness|"

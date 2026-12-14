@@ -30,6 +30,8 @@ The public fixture in `testdata/table-0-170.bin` is a 38,530-byte sequence of Bi
 
 ## Coverage
 
+- [Field library](TABLE-INDEX-FIELDS.md) selection, dependencies, conflicts, capacity, address decoding, outpoints, issuance, transaction totals and witness scripts. For the connected browser path, use the [Timeline test setup](TABLE-TIMELINE.md#run-the-connected-checks) with `--library --width 1360` and `--library --width 320` in separate runs. The test uses its own data directory.
+
 - Field formulas, original positions, byte offsets, witness data, frozen 0.7.9 block hash references and JSON/CSV export.
 - Match and state recipes, including repeated instructions, public message and parcel examples, range allocation, spent outputs, rollback and scan pages.
 - Header, body and field selection, sparse reads, restart without original block files, revisions, concurrent replacement, damage detection, additive backfill and resumable chunks.

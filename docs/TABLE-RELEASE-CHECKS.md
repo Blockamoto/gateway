@@ -2,6 +2,14 @@
 
 Use the [portable walkthrough](TABLE-INDEXING.md), [clean checkout checks](TABLE-OFFLINE-TESTS.md), [field plan](TABLE-PARITY-PLAN.md) and [46-example inventory](TABLE-RECIPE-INVENTORY.md). This is a development checkpoint. Full Bitcoin body replay and release approval remain open.
 
+## Field library
+
+The [field catalogue](TABLE-INDEX-FIELDS.md) lists 65 optional formulas and 18 editable functions across five groups. [The mapping to 0.7.9](TABLE-079-FIELD-AUDIT.md) covers the 11 index and service families. Adding these fields leaves the existing historical calculations separate.
+
+- Individual additions, linked fields, matching definitions, conflicting functions, capacity and export round trips passed. The standard offline suite ran 19 JavaScript scripts and 113 Go tests.
+- On connected Windows builds at widths of 1,360 and 320 pixels, a fresh recipe selected Destination with its dependencies, then imported and exported all 65 fields. A restart in a new browser with the test source blocks withheld replayed the saved calculation for blocks 0–170. All 173 output rows matched without new block downloads. The narrow test used an emulated touch viewport.
+- In the archived block checks, 7,894 output scripts included 29 without a standard destination. The transaction and reveal checks covered 3,139 transactions, 12,756 witness items and 877 reveals. Issuance tests cover all 33 positive subsidy eras. These are bounded checks. Full body replay and serving validation remain open.
+
 ## Rolling Live windows and Raw blocks
 
 [Choose retention on the Timeline](TABLE-TIMELINE.md#choose-what-to-retain). The [retention review](TABLE-RETENTION-DESIGN.md) distinguishes keeping the latest heights from preserving references to current outputs. The [validation review](TABLE-NODE-VALIDATION-AUDIT.md) explains why Bitcoin peer serving stays off.

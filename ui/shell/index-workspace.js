@@ -57,7 +57,11 @@ window.GatewayIndexWorkspace = (() => {
       const compact = root.dataset.timelineCollapsed === 'true';
       divider.hidden = compact;
       const b = bounds();
-      const size = clamp(value ?? (drag?.node === divider ? drag.value : null) ?? (ratio === null ? b.fit : b.available * ratio), b.minimum, b.maximum);
+      // Let the tracks scroll instead of pushing every Table row offscreen.
+      // A manually sized divider continues to take precedence.
+      const auto = root.dataset.activePane==='index'
+        ? Math.min(b.fit,b.available*(root.clientWidth < 720 ? .40 : .50)) : b.fit;
+      const size = clamp(value ?? (drag?.node === divider ? drag.value : null) ?? (ratio === null ? auto : b.available * ratio), b.minimum, b.maximum);
       if (!compact) root.style.setProperty('--timeline-panel-height', size + 'px');
       paintPane();
       divider.setAttribute('aria-valuemin', String(Math.round(b.minimum)));
@@ -132,6 +136,7 @@ window.GatewayIndexWorkspace = (() => {
     }
     if(win.ResizeObserver&&upper)new win.ResizeObserver(()=>paintPane()).observe(upper);
     if(win.MutationObserver&&viewport)new win.MutationObserver(()=>paintPane()).observe(viewport,{attributes:true,attributeFilter:['data-resource']});
+    if(win.MutationObserver)new win.MutationObserver(()=>paint()).observe(root,{attributes:true,attributeFilter:['data-active-pane']});
     win.addEventListener('gateway:timeline-layout', () => {if(maximized==='timeline'&&root.dataset.timelineCollapsed==='true')restoreLayout();paint();});
     const panels=new Map([['inspector',inspector],['viewport',viewport],['timeline',editor]]);
     let hovered=null,activePanel='inspector',previous=null,restoredScroll=null;

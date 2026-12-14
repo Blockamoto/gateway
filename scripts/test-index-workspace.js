@@ -17,12 +17,12 @@ const snapshot={
 };
 const reads=[];
 const window={
-  GatewayTableFields:{mountSources(){return {dismiss(){return false},open(){},close(){},activate(){}};}},
+  GatewayTableFields:{mountToolbar(){}},
   addEventListener(type,fn){if(!listeners.has(type))listeners.set(type,[]);listeners.get(type).push(fn);},
-  GatewayIndexTimeline:{mount(options){timelineOptions=options;return {health(){},render(status){received=status;},select:id=>selections.push(id),refreshRecipes(){},cancelPendingNavigation(){},acceptGlobalResource(){}};}},
+  GatewayIndexTimeline:{mount(options){timelineOptions=options;return {attachTableFields(){},health(){},render(status){received=status;},select:id=>selections.push(id),refreshRecipes(){},cancelPendingNavigation(){},acceptGlobalResource(){}};}},
   GatewayTimelineExplorer:{mount(){return {cancelResource(){},focus:value=>focus.push(value),navigate:address=>focus.push(address),health(){},setTab:name=>tabs.push(name),addToolPane:name=>panes.push(name)};}},
   GatewayAlchemyBridge:{mount({explorer}){explorer.addToolPane('alchemy');return {update(){},open(){}};}},
-  GatewayIndexBrowser:{mount(){return {activate(){},follow:value=>focus.push(value),refreshTable(){reads.push('all')},refreshBlockView(){reads.push('block')},refreshPublished(...args){reads.push(Array.from(args))},refreshRecipes(){},suspend(){}};}},
+  GatewayIndexBrowser:{mount(){return {activate(){},follow:value=>focus.push(value),refreshTable(){reads.push('all')},refreshBlockView(){reads.push('block')},refreshRecipes(){},suspend(){}};}},
   GatewayIndexWorkspace:{mountLayout(){}},
   GatewayWorkspaceResources:{mount(options){return {overview:address=>options.onResolved(address),health(){},updateStatus(){},showIndexDelete(){},suspend(){}};}}
 };
@@ -44,12 +44,12 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
   assert.equal(selections.at(-1),'block-height','Default selection is independent of catalogue ordering');
   assert.equal(received.run.prepared.consumers[0].index,'saved-recipe');
   assert.equal(messages.find(value=>value.type==='gateway:index-status').localIndexes,1);
-  assert.deepEqual(panes,['alchemy','index']);
+  assert.deepEqual(panes,['index']);
   assert(!html.includes('/shell/index-recipe-tracks.js'));
-  for(const address of ['alchemy.gateway','recipe.gateway','recipes.gateway','recipe-editor.gateway']){
+  for(const address of ['collections.gateway','alchemy.gateway','recipe.gateway','recipes.gateway','recipe-editor.gateway']){
     tabs.length=0;
     await vm.runInContext("navigateWorkspace('"+address+"')",context);
-    assert.deepEqual(tabs,['alchemy'],address+' must reach Alchemy without starting work');
+    assert.deepEqual(tabs,['index'],address+' must reach Table without starting work');
   }
   timelineOptions.select('blocks','advanced');
   assert.equal(selections.at(-1),'blocks');
@@ -73,20 +73,10 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
   assert.equal(delay,1000,'Active jobs refresh progress more frequently');
   vm.runInContext("refreshSparseCoverage('table')",context);
   assert.equal(reads.at(-1),'all','An active run may have published a result');
-  const publish=run=>{context.trackRun=run;vm.runInContext('refreshPublishedRows(trackRun,false)',context)};
-  const consumer={index:'saved-recipe',recipe_revision:'pinned',height:4,added_blocks:1};
-  const run={id:'active',consumers:[consumer,{index:'headers',height:25}]};
-  const start=reads.length;
-  publish(run);publish(run);
-  consumer.height=6;consumer.added_blocks=3;publish(run);
-  consumer.height=3;consumer.added_blocks=1;publish(run);
-  assert.deepEqual(reads.slice(start),[['saved-recipe','pinned',0,4],['saved-recipe','pinned',5,6],['saved-recipe','pinned',0,6]]);
-  consumer.height=-1;consumer.added_blocks=0;publish(run);
-  assert.deepEqual(reads.at(-1),['saved-recipe','pinned',0,3],'Discarded checkpoints invalidate formerly covered heights');
   const beforeTerminal=reads.length;
   snapshot.run.run.state='complete';
   await vm.runInContext('refresh({progressOnly:true})',context);
-  assert(reads.length>beforeTerminal&&reads.at(-1)==='all','Recheck recipe columns on completion');
+  assert(reads.length>beforeTerminal&&reads.at(-1)==='all','Refresh Table on completion');
   assert.deepEqual(calls.slice(-2).map(call=>call[0]),['/api/v1/index/progress','/api/v1/index/status'],'A terminal progress observation refreshes detailed coverage');
   const visibility=async(visible,source=parent,origin=location.origin)=>{
     for(const fn of listeners.get('message'))fn({source,origin,data:{type:'gateway:workspace-visibility',visible}});

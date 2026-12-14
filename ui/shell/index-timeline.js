@@ -271,16 +271,18 @@ window.GatewayIndexTimeline = (() => {
     rulerRow.append(rulerLabel,ruler);
     const trackArea=el('div',undefined,'timeline-track-area'),trackViewport=el('div',undefined,'timeline-track-viewport');trackViewport.id='timeline-track-viewport';const playheadOverlay=el('div',undefined,'timeline-playhead-overlay'),playheadLine=el('div',undefined,'timeline-playhead-line'),hoverOverlay=el('div',undefined,'timeline-playhead-overlay'),hoverLine=el('div',undefined,'timeline-hover-line');playheadOverlay.setAttribute('aria-hidden','true');playheadOverlay.hidden=true;playheadOverlay.append(playheadLine);hoverOverlay.setAttribute('aria-hidden','true');hoverOverlay.hidden=true;hoverOverlay.append(hoverLine);let hoverPoint=null,shiftHeld=false;
     const recipeRows=el('div',undefined,'presentation-rows');recipeRows.hidden=true;
+    const tableRows=el('div',undefined,'tf-tracks');tableRows.hidden=true;
+    let tableFields=null;
     const addRow=el('div',undefined,'timeline-add-track-row');
     const addButton=button('+','timeline-add-index','Add to timeline',()=>openAddDialog());
     addButton.className='timeline-add-circle';addButton.setAttribute('aria-haspopup','dialog');
-    addRow.append(addButton,el('span','Add to timeline','timeline-add-label'));trackViewport.append(recipeRows,addRow);
+    addRow.append(addButton,el('span','Add to timeline','timeline-add-label'));trackViewport.append(tableRows,recipeRows,addRow);
     const dialog=el('dialog',undefined,'timeline-add-dialog'),dialogTitle=el('h2','Add to timeline');
     dialogTitle.id='timeline-add-title';dialog.setAttribute('aria-labelledby',dialogTitle.id);
     const choices=el('div',undefined,'presentation-actions'),formHost=el('div',undefined,'timeline-tracks-panel');
     const registryStatus=el('p','','presentation-status');registryStatus.setAttribute('role','status');
     const sourceTracks=()=>['block-height','headers','blocks'].map(id=>({id}));
-    const pickRecipe=button('Use saved recipe',null,null,()=>{presentation.begin('track');formHost.hidden=false;formHost.querySelector('[aria-label="Recipe to add"]')?.focus();});
+    const pickRecipe=button('Use profile recipe',null,null,()=>{presentation.begin('track');formHost.hidden=false;formHost.querySelector('[aria-label="Recipe to add"]')?.focus();});
     const createRecipe=button('Open Table',null,null,()=>{dialog.close();doc.dispatchEvent(new doc.defaultView.CustomEvent('gateway:recipe-editor'));});
     const category=button('Add category',null,null,()=>{presentation.begin('category');formHost.hidden=false;formHost.querySelector('input')?.focus();});
     const close=button('Close',null,null,()=>dialog.close());
@@ -302,18 +304,18 @@ window.GatewayIndexTimeline = (() => {
           recipes.set(item.id,{...item,name:item.title||item.id,savedRecipe:true,buildable:item.runnable===true});
         }
         registryReady=true;registryError='';
-        registryStatus.textContent=recipes.size?'':'No saved recipes. Open Table to work with Bitcoin fields.';
+        registryStatus.textContent=recipes.size?'Profile recipes are saved on this device. Table formulas appear on Timeline automatically.':'This profile has no saved recipes. Open Table and add a field to see it on Timeline.';
         presentation?.refresh();transport?.update(snapshot);if(!compact.hidden)drawPositionLane(compactScrubber);
         doc.dispatchEvent(new doc.defaultView.CustomEvent('gateway:recipe-registry'));
       }catch(error){
         if(serial===registrySerial){
-          registryReady=false;registryError='Could not read saved recipes. '+error.message;registryStatus.textContent=registryError;
+          registryReady=false;registryError='Could not read profile recipes. '+error.message;registryStatus.textContent=registryError;
           transport?.update(snapshot);if(!compact.hidden)drawPositionLane(compactScrubber);doc.dispatchEvent(new doc.defaultView.CustomEvent('gateway:recipe-registry'));
         }
       }
     }
     // Refresh only coverage during a run. Rebuilding the registry would
-    // interrupt keyboard focus and collapse the user's open collection rows.
+    // interrupt keyboard focus and reset the track settings form.
     let coverageRequest=false,lastCoverageRead=0,lastRunPosition='';
     async function refreshRunCoverage(){
       const run=snapshot.run?.run;
@@ -658,7 +660,7 @@ window.GatewayIndexTimeline = (() => {
     function pan(fraction){const v=navView(),span=v.to-v.from+1,from=Math.max(0,v.from+Math.round(span*fraction));setNavView({from,to:from+span-1});redraw();}
     const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
     function pointerAnchor(x){const rect=ruler.getBoundingClientRect();return clamp((x-rect.left)/Math.max(1,rect.width),0,1);}
-    function captureTrackAnchor(fraction){const viewport=trackViewport.getBoundingClientRect(),y=viewport.top+trackViewport.clientHeight*fraction,nodes=[...recipeRows.children],visible=nodes.map(node=>({node,rect:node.getBoundingClientRect()})).filter(item=>item.rect.height>0&&item.rect.width>0);const match=visible.find(item=>y>=item.rect.top&&y<=item.rect.bottom)||visible.reduce((best,item)=>!best||Math.abs(item.rect.top-y)<Math.abs(best.rect.top-y)?item:best,null);return match?{node:match.node,fraction:clamp((y-match.rect.top)/match.rect.height,0,1),viewportFraction:fraction}:null;}
+    function captureTrackAnchor(fraction){const viewport=trackViewport.getBoundingClientRect(),y=viewport.top+trackViewport.clientHeight*fraction,nodes=[...tableRows.querySelectorAll('.tf-track'),...recipeRows.children],visible=nodes.map(node=>({node,rect:node.getBoundingClientRect()})).filter(item=>item.rect.height>0&&item.rect.width>0);const match=visible.find(item=>y>=item.rect.top&&y<=item.rect.bottom)||visible.reduce((best,item)=>!best||Math.abs(item.rect.top-y)<Math.abs(best.rect.top-y)?item:best,null);return match?{node:match.node,fraction:clamp((y-match.rect.top)/match.rect.height,0,1),viewportFraction:fraction}:null;}
     function setTrackHeight(value,anchor=.5,reference){const saved=reference||captureTrackAnchor(anchor);trackHeight=clamp(value,24,220);root.style.setProperty('--timeline-track-height',trackHeight+'px');if(saved?.node.isConnected){const rect=saved.node.getBoundingClientRect(),viewport=trackViewport.getBoundingClientRect();trackViewport.scrollTop+=rect.top+rect.height*saved.fraction-(viewport.top+trackViewport.clientHeight*saved.viewportFraction);}save();redraw();}
     function updateScrollbars(){
       const v=navView(),max=navExtent(),span=v.to-v.from+1,total=max+1,length=horizontal.bar.clientWidth||1,geometry=window.GatewayIndexScrollbarGeometry?.geometry(v,max,length),minThumb=Math.min(36,length),size=geometry?.size??Math.max(minThumb,span/total*length),travel=Math.max(0,length-size);
@@ -678,7 +680,7 @@ window.GatewayIndexTimeline = (() => {
     doc.addEventListener('pointerdown',()=>{if(!drag&&!pinch)suppressClick=false;},{capture:true});
     function upperScroller(){
       const panel=[...inspector.querySelectorAll('.timeline-explorer-panel,.timeline-inspector-panel')].find(n=>!n.hidden);
-      if(panel?.id==='workspace-table-panel')return panel.querySelector('#indexed-fields-panel:not([hidden]),#table-collections:not([hidden])')||panel;
+      if(panel?.id==='workspace-table-panel')return panel.querySelector('#indexed-fields-panel:not([hidden])')||panel;
       return panel||inspector;
     }
     function beginDrag(event,data){if(event.button!==0)return;event.preventDefault();tooltip.hidden=true;const target=data.captureTarget||event.currentTarget;drag={...data,pointer:event.pointerId,x:event.clientX,y:event.clientY,view:{...navView()},scroll:trackViewport.scrollTop,upper:upperScroller(),upperScroll:upperScroller().scrollTop,height:trackHeight,moved:false,target};try{target.setPointerCapture(event.pointerId);}catch{};root.dataset.dragging=data.kind;}
@@ -904,7 +906,7 @@ window.GatewayIndexTimeline = (() => {
       const tip=snapshot.timeline?.tip_height;viewportLabel.textContent=format(v.from)+'–'+format(v.to)+' · '+(p?format(span)+' positions':blockCount(span))+(fit&&!p?' · Fit chain':' · Focused view');
       fitButton.setAttribute('aria-pressed',String(fit&&!p));
       root.dataset.from=String(v.from);root.dataset.to=String(v.to);root.dataset.fit=String(fit&&!p);
-      presentation?.draw();drawSharedPlayhead();renderInspector();updateScrollbars();transport?.paint();
+      presentation?.draw();tableFields?.draw();drawSharedPlayhead();renderInspector();updateScrollbars();transport?.paint();
       if(globalFocus)root.querySelector((globalFocus.ruler?'#timeline-ruler':'.timeline-compact')+' .timeline-global-handle.'+globalFocus.edge)?.focus({preventScroll:true});
       if(restore){const entry=entries.get(restore.id),reference=nearestMarker(selectedRanges(restore.id),restore),next=reference&&entry?.markers.querySelector('[data-height="'+reference.height+'"][data-edge="'+reference.edge+'"]');(next||entry?.canvas)?.focus({preventScroll:true});}
     }
@@ -912,7 +914,11 @@ window.GatewayIndexTimeline = (() => {
     function cancelPendingNavigation(){if(focusedResource?.fromTable)focusedResource=null;cancelHierarchy();endDrag();pinch=null;pointers.clear();spaceHeld=false;delete root.dataset.hand;hierarchyError='';paintHierarchy();}
     function validateFocusedAnchor(){const p=frame();if(!p||!loadHierarchy||hierarchyBusy)return;validationRequest?.abort();const controller=doc.defaultView.AbortController?new doc.defaultView.AbortController():null,ticket=hierarchySerial;validationRequest=controller;Promise.resolve(loadHierarchy(p,{signal:controller?.signal})).then(metadata=>{if(ticket===hierarchySerial&&frame()===p)acceptResource({kind:p.kind,height:p.height},metadata);}).catch(error=>{if(ticket===hierarchySerial&&error.name!=='AbortError'){invalidateAnchor(p.height,'Current block evidence is unavailable. Child positions need revalidation.');redraw();}}).finally(()=>{if(validationRequest===controller)validationRequest=null;});}
     function render(value=snapshot) {
-      const tip=value.timeline?.tip_hash,nextHeight=value.timeline?.tip_height,changed=Boolean(tip&&observedTip&&tip!==observedTip),stale=JSON.stringify((value.instances||[]).filter(i=>/stale_reorg|anchor_unavailable/.test(i.verification||'')).map(i=>[i.definition,i.verification,i.checkpoint]));if(stale!=='[]'&&stale!==observedStale||height(tipHeight)&&height(nextHeight)&&nextHeight<tipHeight){const currentHeight=frame()?.height;if(height(currentHeight))invalidateAnchor(currentHeight);hierarchyCache.clear();resourceAnchors.clear();}else if(changed)validateFocusedAnchor();observedStale=stale;if(tip)observedTip=tip;if(height(nextHeight))tipHeight=nextHeight;
+      const tip=value.timeline?.tip_hash,nextHeight=value.timeline?.tip_height,changed=!!observedStale&&(tip||'')!==observedTip,stale=JSON.stringify((value.instances||[]).filter(i=>/stale_reorg|anchor_unavailable/.test(i.verification||'')).map(i=>[i.definition,i.verification,i.checkpoint]));
+      const verificationChanged=!!observedStale&&stale!==observedStale;
+      const lostTip=!!observedTip&&!tip||height(tipHeight)&&(!height(nextHeight)||nextHeight<tipHeight);
+      if(stale!=='[]'&&stale!==observedStale||lostTip){const currentHeight=frame()?.height;if(height(currentHeight))invalidateAnchor(currentHeight);hierarchyCache.clear();resourceAnchors.clear();}else if(changed)validateFocusedAnchor();observedStale=stale;observedTip=tip||'';tipHeight=height(nextHeight)?nextHeight:null;
+      if(changed||lostTip||verificationChanged)tableFields?.chainChanged();
       snapshot=value;refreshRunCoverage();dimensions();root.dataset.healthy=String(healthy);draw();transport?.update(snapshot);
     }
     async function change(control,checked) {
@@ -931,6 +937,18 @@ window.GatewayIndexTimeline = (() => {
       getNavigationState:()=>({parent:frame()?{kind:frame().kind,height:frame().height,txIndex:frame().txIndex,outputIndex:frame().outputIndex}:null,known:healthy&&(!frame()||height(frame().count)),maximum:navExtent(),position:frame()?(frame().focused??navView().from):(playhead??navView().from),unit:frame()?(frame().kind==='block'?'transaction':frame().kind==='transaction'?'output':'sat offset'):'block'}),
       step:amount=>{if(!healthy||frame()&&!height(frame().count))return;const focused=frame()?(frame().focused??navView().from):(playhead??navView().from);focusPosition(clamp(focused+amount,0,navExtent()),true);},ascend,fitCurrentLevel
     };
+    result.attachTableFields=(fields,actions)=>{
+      tableFields=fields;
+      fields?.connect({
+        host:tableRows,drawLane:drawParentSummary,redraw,expand:()=>setCollapsed(false,false),
+        markedRange:()=>window.GatewayIndexTransport?.project(transport?.getGlobalMarks()),
+        viewRange(from,to){
+          returnParent(-1);
+          setCollapsed(false,false);dimensions();
+          setNavView({from,to});redraw();
+        },...actions
+      });
+    };
     result.getRecipes=getRecipes;result.refreshRecipes=refreshRecipes;
     result.addSavedRecipe=async(id,revision)=>{
       await refreshRecipes();
@@ -945,8 +963,7 @@ window.GatewayIndexTimeline = (() => {
     result.getRecipe=id=>recipes.get(id);result.registryReady=()=>registryReady;result.getRegistryError=()=>registryError;
     if(window.GatewayIndexPresentation){
       presentation=window.GatewayIndexPresentation.mount({document:doc,controls:formHost,container:recipeRows,api,definitionFor,getRecipes,getSources:sourceTracks,
-        drawLane:drawParentSummary,navigateCollection:x=>focusPosition(heightAt(x)),select:(id)=>sourceTracks().some(d=>d.id===id)?select(id,'advanced'):openAddDialog(true),onSaved:()=>dialog.close(),
-        onBrowse:id=>doc.dispatchEvent(new doc.defaultView.CustomEvent('gateway:inspect-recipe-output',{detail:{id}})),
+        drawLane:drawParentSummary,select:(id)=>sourceTracks().some(d=>d.id===id)?select(id,'advanced'):openAddDialog(true),onSaved:()=>dialog.close(),
         afterLayout:()=>render()});
     }
     doc.defaultView.addEventListener('message',event=>{

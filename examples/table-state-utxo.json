@@ -1,0 +1,35 @@
+{
+  "format": "gateway.table-state/1",
+  "name": "Unspent outputs",
+  "genesis": "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f",
+  "undo": 288,
+  "formulas": [
+    {
+      "scope": "inputs",
+      "source": "consume = NOT(coinbase)"
+    },
+    {
+      "scope": "outputs",
+      "source": "eligible = AND(height > 0, BYTE_LEN(script_pubkey) <= 10000, IF(BYTE_LEN(script_pubkey) = 0, TRUE, BYTE_AT(script_pubkey, 0) != 106))"
+    },
+    {
+      "scope": "transactions",
+      "source": "replace_live = AND(coinbase, OR(AND(height = 91842, block_hash = \"00000000000a4d0a398161ffc163c503763b1f4360639393e0e4c8e300e0caec\"), AND(height = 91880, block_hash = \"00000000000743f190a18c5577a3c2d2a1f610ae9601ac046a38084ccb7cd721\")))"
+    }
+  ],
+  "remove": {
+    "key": [
+      "prev_txid",
+      "prev_vout"
+    ],
+    "when": "consume"
+  },
+  "insert": {
+    "key": [
+      "txid",
+      "output_index"
+    ],
+    "when": "eligible",
+    "replace": "replace_live"
+  }
+}

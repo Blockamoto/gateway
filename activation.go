@@ -101,7 +101,9 @@ func (a *app) guardGateway(next http.Handler) http.Handler {
 				defer a.updateAPIWork.Done()
 			}
 			bodyLimit := int64(1 << 20)
-			if r.URL.Path == "/api/v1/index/recipes/metadata" {
+			if r.URL.Path == tableRunsRoute && r.Method == http.MethodPost {
+				bodyLimit = tableRunRequestBytes
+			} else if r.URL.Path == "/api/v1/index/recipes/metadata" {
 				// Hexadecimal mixed-CBOR transport has a separate bounded budget.
 				// Each exceptional endpoint retains its separate decoded-data cap.
 				bodyLimit = recipeMetadataMaxRequest

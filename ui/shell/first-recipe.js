@@ -17,7 +17,7 @@
   }
   function load(){return update()}
   async function save(value){
-    if(!value||!(value.hashes||value.headers||value.blocks))throw Error('Choose at least one bottle.');
+    if(!value||!(value.hashes||value.headers||value.blocks))throw Error('Choose the Bitcoin data to keep in the Base recipe.');
     await update({action:'save',first_recipe:value});
     const workspace=win.document.getElementById('indexes-module')?.contentWindow;
     if(workspace){

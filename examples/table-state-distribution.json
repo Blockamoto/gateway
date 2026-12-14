@@ -1,0 +1,18 @@
+{
+  "format": "gateway.table-state/1",
+  "name": "Distribute a count",
+  "genesis": "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f",
+  "undo": 288,
+  "formulas": [],
+  "distribution": {
+    "scope": "blocks",
+    "count": "height",
+    "capacities": [
+      "2",
+      "3"
+    ],
+    "input_order": "forward",
+    "output_order": "forward",
+    "reserve": "tail"
+  }
+}

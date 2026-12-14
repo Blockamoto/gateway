@@ -154,6 +154,7 @@ async function check(browser,origin,width){
     await fx.click();
     await input.fill(customSource);
     await ws.locator('#tf-apply').click();
+    await ws.locator('#tf-rename').click();
     await checkHashes(true);
     await checkHeaders(blocks);
     await page.reload({waitUntil:'domcontentloaded'});

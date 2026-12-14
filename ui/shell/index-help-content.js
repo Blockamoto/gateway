@@ -7,10 +7,10 @@
   if (root) root.GatewayIndexHelpContent = api;
 })(typeof window === 'object' ? window : null, function () {
   const cards = {
-    'group:blocks': { title:'Blocks', paragraphs:['Headers identify the selected Bitcoin chain. Raw Blocks retains verified bodies by hash. Block Hashes supplies an ordered list of block identifiers.', 'Expand the group to see each track’s saved coverage and controls.'] },
-    headers: { title:'Block Headers', paragraphs:['Headers identify each Bitcoin block and link it to the previous block. Gateway checks this chain when it verifies the body of a block.', 'Use Live to control independent header synchronization. Saved headers remain available when synchronization is paused.'] },
-    'block-height': { title:'Block Hashes', paragraphs:['Gateway maps Bitcoin block heights to hashes using your local chain data, starting at zero. Open a height to request its block and check the body against that hash.', 'Turn on Live for Block Headers to sync headers independently. Arm Raw Blocks to retain requested bodies.'] },
-    blocks: { title:'Raw Blocks', paragraphs:['Raw Blocks keeps complete verified Bitcoin block bodies so you can reopen their transactions locally.', 'Arm this track and press Play to retain blocks in the selected interval. Live follows new blocks. The saved-body coverage and backfill cursor are shown separately.'] }
+    'group:blocks': { title:'Blocks', paragraphs:['Headers link each block to the previous one. Raw Blocks stores complete block bodies. Block Hashes lists their identifiers in height order.', 'Open Table to explore Bitcoin fields. Choose Index, then Bitcoin data to check which fields you have saved.'] },
+    headers: { title:'Block Headers', paragraphs:['Headers identify each block and link it to the previous block. Gateway uses them to check block bodies.', 'Choose Resume headers in Gateway status to fetch new headers. Pausing keeps the headers already on this device.'] },
+    'block-height': { title:'Block Hashes', paragraphs:['Gateway maps block heights to hashes from your local chain, starting at zero. Open a block to check its body against that hash.', 'Select Block hash in Table to inspect its formula. Choose Index, then Block hash to check a saved range.'] },
+    blocks: { title:'Raw Blocks', paragraphs:['Raw Blocks keeps complete Bitcoin block bodies so you can reopen their transactions locally.', 'Choose Raw blocks in the Base recipe to keep full blocks. In Table, expand a block to see its transactions.'] }
   };
   const sources = {
     headers: [{name:'Bitcoin header source',requirement:'input',why:'Supplies the headers Gateway checks to identify the selected chain.'}],
@@ -19,16 +19,12 @@
   function recipeCard(id, definition) {
     const title=definition.name||definition.title||id;
     const lines=String(definition.recipe||'').split(/\r?\n/).map(line=>line.trim().split(/\s+/));
-    const paragraphs=[], bottles=[], streams=new Map();
+    const paragraphs=[], outputs=[], streams=new Map();
     const names={tx:'transaction',block:'block',input:'input',output:'output'};
-    const labels=globalThis.GatewayAlchemyFields||[];
     let path='', origin;
     for(const [op,a,b,c] of lines){
       if(op==='state' && a==='from')origin=b;
-      if(op==='ingredient'){
-        const field=labels.find(item=>item.id===a);
-        path=field ? field.group+' · '+field.label : (a||'').replaceAll('_',' ');
-      }
+      if(op==='ingredient')path=(a||'').replaceAll('_',' ');
       if(op==='branch')path=streams.get(a)||a;
       if(!path)continue;
       if(['sum','count','min','max'].includes(op))path+=' → '+op+' by '+(names[b]||b);
@@ -40,20 +36,21 @@
       if(op==='collect'){
         streams.set(a,path);
         const period=({'2016':'difficulty period','210000':'halving era'})[c]||c+' blocks';
-        const suffix=b==='field'?' → '+c.replaceAll('_',' '):b==='running'?' (running total)':b==='every'?' (total per '+period+')':'';
-        bottles.push(a+' — '+path+suffix);
+        const suffix=b==='field'&&c?' → '+c.replaceAll('_',' '):b==='running'?' (running total)':b==='every'?' (total per '+period+')':'';
+        outputs.push(a+' — '+path+suffix);
       }
     }
-    if(bottles.length){
+    if(outputs.length){
       if(origin!==undefined)paragraphs.push('Accumulates from block '+origin+'.');
-      paragraphs.push(...bottles);
+      paragraphs.push(...outputs);
     }else{
       const levels=lines.map(([op])=>op).filter(op=>['blocks','transactions','inputs','outputs','witness'].includes(op));
-      paragraphs.push(levels.length?'Reads '+levels.join(' → ')+'.':'Runs on each verified block in the selected range.');
+      paragraphs.push(levels.length?'Reads '+levels.join(' → ')+'.':'Reads Bitcoin data for the selected range.');
       const fields=Object.keys(definition.schema||{});
       if(fields.length)paragraphs.push('Saves '+fields.join(', ')+'.');
     }
-    paragraphs.push('Choose Browse saved fields on the timeline to inspect the stored rows in Table.');
+    paragraphs.push('This recipe belongs to your Gateway profile. Its Timeline lane shows which blocks were checked, including blocks with no matches.');
+    paragraphs.push('Table opens your current formulas separately. Use Index in Table to inspect saved calculations.');
     return {title, paragraphs};
   }
   function get(id, definition) {
@@ -64,7 +61,7 @@
   }
   function dependencies(id, definition) {
     const rows=(sources[id]||[]).map(row=>({...row}));
-    if(definition?.savedRecipe)rows.push({name:'Verified block source',requirement:'input',why:'Supplies a block body checked against the selected header. The recipe can save its fields while Raw Blocks is off.'});
+    if(definition?.savedRecipe)rows.push({name:'Verified block source',requirement:'input',why:'Supplies the block data for this profile recipe. Saving a calculation does not, by itself, keep the whole block.'});
     for(const requirement of definition?.dependencies||[]){
       if(typeof requirement==='string'&&cards[requirement]) rows.push({name:cards[requirement].title,otherTrack:true,requirement:'hard',why:'Required by the track definition.'});
     }

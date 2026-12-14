@@ -1,0 +1,29 @@
+{
+  "format": "gateway.table-state/1",
+  "name": "Mark an output",
+  "genesis": "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f",
+  "undo": 288,
+  "formulas": [
+    {
+      "scope": "outputs",
+      "source": "eligible = AND(height > 0, BYTE_LEN(script_pubkey) <= 10000, IF(BYTE_LEN(script_pubkey) = 0, TRUE, BYTE_AT(script_pubkey, 0) != 106))"
+    },
+    {
+      "scope": "outputs",
+      "source": "selectable = height > 0"
+    },
+    {
+      "scope": "outputs",
+      "source": "target = IF(eligible, IF(coinbase, \"coinbase\", \"output\"), \"burned\")"
+    }
+  ],
+  "mark": {
+    "txid": "0e3e2357e806b6cdb1f70b54c3a3a17b6714ee1f0e68bebb44a74b1efd512098",
+    "output_index": 0,
+    "offset": "0",
+    "length": null,
+    "label": "blue",
+    "when": "selectable",
+    "location": "target"
+  }
+}

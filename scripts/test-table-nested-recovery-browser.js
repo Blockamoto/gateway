@@ -11,14 +11,14 @@ async function main(){
     page.setDefaultTimeout(5000);
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
-    await page.route('http://127.0.0.1/',route=>route.fulfill({contentType:'text/html',body:'<main></main>'}));
+    await page.route('http://127.0.0.1/',route=>route.fulfill({contentType:'text/html',body:'<section><main></main></section>'}));
     await page.goto('http://127.0.0.1/');
-    for(const file of ['bitcoin-sheet.js','table-fields.js','index-browser.js','collections.js'])await page.addScriptTag({path:path.join(__dirname,'../ui/shell',file)});
+    for(const file of ['bitcoin-sheet.js','table-fields.js','index-browser.js'])await page.addScriptTag({path:path.join(__dirname,'../ui/shell',file)});
     const block={height:0,block_hash:'000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f'};
     await page.evaluate(block=>{
       const ready={...block,state:'ready',storage:'temporary',header:{offset:0,length:80},transaction_count:31};
       const counts={inputs:0,outputs:0};
-      window.writes=[];
+      window.legacyCalls=[];
       window.posts=[];
       window.pending=[];
       window.delayChildren=true;
@@ -27,11 +27,8 @@ async function main(){
       window.fetch=async(url,options)=>{
         const {pathname,searchParams}=new URL(url,'https://example.invalid');
         const view=searchParams.get('view');
-        if(pathname.endsWith('/recipe-tracks')&&!options.body)return Response.json({recipes:[{id:'healthy',title:'Good recipe',kind:'blocks',schema:{amount:'uint'},revision:'r1'}]});
-        if(pathname.endsWith('/recipe-tracks')||pathname.endsWith('/result')){
-          const body=JSON.parse(options.body);writes.push(body);
-          if(pathname.endsWith('/result'))return Response.json({...body,unit:'c'.repeat(64)});
-          return Response.json({entry:{...body,revision:(body.previous_revision?'b':'a').repeat(64)}});
+        if(['/recipe-tracks','/result','/saved','/saved-blocks'].some(path=>pathname.endsWith(path))){
+          legacyCalls.push(pathname);throw Error('Unexpected legacy request');
         }
         if(pathname.endsWith('/blocks')&&window.blockPages){
           const offset=Number(searchParams.get('offset'));
@@ -42,15 +39,6 @@ async function main(){
           return Response.json({rows,total:31});
         }
         if(pathname.endsWith('/blocks'))return Response.json({rows:[block],total:1});
-        if(pathname.endsWith('/saved')){
-          const broken={index:'healthy',revision:'r1',title:'Broken recipe',state:'corrupt',error:'private-fixture-path'};
-          if(!window.savedMode)return Response.json({...block,rows:[],coverage:[broken],total:0});
-          if(window.savedMode==='empty')return Response.json({...block,rows:[],coverage:[{index:'healthy',revision:'r1',state:'checked_empty'}],total:0});
-          const offset=Number(searchParams.get('offset'));
-          if(offset&&window.savedMode==='mixed')window.replacement=true;
-          const rows=[{index:'healthy',revision:'r1',title:'Good recipe',fields:{amount:offset+1}}];
-          return Response.json({...block,rows,coverage:[{index:'healthy',state:'covered',row_count:2,revision:'r1',unit:window.replacement?'new':'old'}],total:2,...(offset?{}:{next_offset:1})});
-        }
         if(pathname.endsWith('/fetch')){
           posts.push(JSON.parse(options.body));
           setTimeout(release,10);
@@ -81,17 +69,9 @@ async function main(){
         if(window.evicted)return Response.json({...block,state:'missing_body'});
         return Response.json({...ready,rows:[view==='inputs'?{input_index:0}:{output_index:0}],total:1});
       };
-      window.registryReads=0;window.opened=[];
-      const refreshRegistry=async()=>{
-        registryReads++;
-        if(window.delayRegistry)await new Promise(resolve=>{window.finishRegistry=resolve});
-      };
-      // The workspace owns the refresh when it opens the results inspector.
-      document.addEventListener('gateway:inspect-recipe-output',event=>{
-        opened.push(event.detail);
-        refreshRegistry();
-      });
-      window.table=GatewayIndexBrowser.mount({document,root:document.querySelector('main'),refreshRegistry,sparsePolicy:()=>false});
+      const bitcoin=document.querySelector('main');
+      window.table=GatewayIndexBrowser.mount({document,root:bitcoin,sparsePolicy:()=>false});
+      GatewayTableFields.mountToolbar({panel:bitcoin.parentNode,bitcoin});
       table.activate();
     },block);
     const button=name=>page.getByRole('button',{name,exact:true});
@@ -135,22 +115,16 @@ async function main(){
     await button('Sort Blocks by Height').click();
     await button('Block 0').click();
     await button('Fields').click();
-    await page.getByRole('checkbox',{name:/Show Good recipe/}).check();
-    await button('Close').click();
-    const saved=page.locator('td[data-recipe-column]');
-    await saved.getByText('Unreadable result').waitFor();
-    assert.doesNotMatch(await saved.innerText(),/private-fixture-path/);
-    await page.evaluate(()=>{window.savedMode='mixed';});
-    await page.evaluate(()=>table.refreshTable());await saved.getByText('Saved results changed').waitFor();
-    assert.doesNotMatch(await saved.innerText(),/matches/,'Rows from a replaced unit remained visible');
-    await page.evaluate(()=>table.refreshTable());await saved.getByText('2 matches').waitFor();
+    const chooser=page.getByRole('dialog',{name:'Table fields'});
+    await chooser.getByRole('searchbox').fill('blocks version');
+    const version=chooser.locator('label[data-choice^="blocks version "] input');
+    await version.uncheck();
+    await button('Sort Blocks by Version').waitFor({state:'hidden'});
     await page.setViewportSize({width:320,height:640});
-    await page.evaluate(()=>{window.savedMode='empty';});
-    await page.evaluate(()=>table.refreshTable());await saved.getByText('No match').waitFor();
-    await button('Fields').click();
-    await page.getByRole('checkbox',{name:/Show Good recipe/}).uncheck();
+    await version.check();
+    await button('Sort Blocks by Version').waitFor();
     await button('Close').click();
-    await saved.waitFor({state:'detached'});
+    assert.equal(await page.locator('[data-recipe-column],.table-source-switch,.table-field-draft').count(),0);
     await page.setViewportSize({width:1280,height:720});
     const tx=button('Transaction 0');
     await tx.tap();
@@ -229,42 +203,9 @@ async function main(){
     await button('Input 0 · transaction 2').waitFor();
     await button('Output 0 · transaction 2').waitFor();
     assert.deepEqual(await page.evaluate(()=>posts),[block,block,block]);
-    await button('Build recipe').click();
-    await page.getByRole('checkbox',{name:'Keep block_hash from Block 0',exact:true}).check();
-    const draft=page.locator('.table-field-draft').first(),scope=draft.getByLabel('Apply to');
-    const save=button('Save fields for this block'),receipt=button('View saved fields');
-    await save.click();await receipt.waitFor();
-    assert.equal(await page.evaluate(()=>registryReads),1,'Registration should refresh the catalogue');
-    await page.evaluate(()=>{window.delayRegistry=true});
-    await receipt.focus();await page.keyboard.press('Enter');
-    await page.waitForFunction(()=>!!window.finishRegistry);
-    const handoff=await page.evaluate(async()=>{
-      const immediate=opened.length;
-      table.suspend();table.activate();
-      window.delayRegistry=false;finishRegistry();
-      await new Promise(resolve=>requestAnimationFrame(resolve));
-      return {immediate,reads:registryReads,opened};
-    });
-    assert.deepEqual(handoff,{immediate:1,reads:2,opened:[{id:await page.evaluate(()=>writes[0].id),height:0,revision:'a'.repeat(64)}]});
-    await scope.focus();await page.keyboard.press('Home');
-    assert.equal(await scope.inputValue(),'all');
-    assert.equal(await receipt.count(),0,'Changed scope retained the old result link');
-    assert.doesNotMatch(await draft.innerText(),/checked block/);
-    assert(await scope.evaluate(el=>document.activeElement===el));
-    await page.setViewportSize({width:320,height:640});
-    await save.tap();await receipt.waitFor();
-    const name=draft.getByLabel('Recipe name');
-    await name.fill('A new name');
-    assert.equal(await receipt.count(),0,'Renamed draft retained the old result link');
-    assert.doesNotMatch(await draft.innerText(),/checked block/);
-    assert.equal(await name.inputValue(),'A new name');
-    assert(await name.evaluate(el=>document.activeElement===el));
-    const writes=await page.evaluate(()=>window.writes);
-    assert.equal(writes.length,4);
-    assert.match(writes[0].recipe,/where block_hash/);
-    assert.doesNotMatch(writes[2].recipe,/where block_hash/);
-    assert.equal(writes[2].previous_revision,'a'.repeat(64));
-    assert.equal(writes[3].revision,'b'.repeat(64));
+    await page.evaluate(()=>{table.suspend();table.activate()});
+    await button('Input 0 · transaction 2').waitFor();
+    assert.deepEqual(await page.evaluate(()=>legacyCalls),[]);
     assert.deepEqual(errors,[]);
     console.log('PASS collapse, pagination, visible sibling recovery, pinned block identity and bounded retries');
   }finally{await browser.close();}

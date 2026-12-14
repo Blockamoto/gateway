@@ -1,0 +1,48 @@
+# Gateway Table · experimental preview checks
+
+Use the [portable walkthrough](TABLE-INDEXING.md), [clean checkout checks](TABLE-OFFLINE-TESTS.md), [field plan](TABLE-PARITY-PLAN.md) and [46-example inventory](TABLE-RECIPE-INVENTORY.md). This is a development checkpoint. Full Bitcoin body replay and release approval remain open.
+
+## Local test status
+
+The isolated checkout passed eleven JavaScript scripts and 56 Go tests. An expanded local run with archival inputs passed 74 focused Go tests and skipped three disabled features. These selections overlap. The Windows portable executable passed the strict asset and cold restart checks. The compact ZIP rebuilt byte for byte with the same neutral source path, toolchain and archive name. See [the build instructions](TABLE-OFFLINE-TESTS.md) to avoid embedding personal folder names in executables.
+
+The unrestricted Go suite is still red. It stopped in `TestIndexLayoutPersistsAcrossPortsWithoutChangingIndexing` on both the development build and parent `97f5960`. They shared 154 failing top-level tests. One additional test requested the retired Alchemy script. Its updated check passed for active Table assets and verified the old routes stay closed. The broad suite did not complete, so no success is claimed for its remaining tests.
+
+## Interpreting the results
+
+- A formula in the workbook describes a field. Indexing and saving its values require an explicit action. The Timeline reports saved coverage separately from selection.
+- A local **header** establishes a block reference. A header cannot supply transaction count, transaction positions or spend evidence.
+- A saved **field interval** gives coverage for the fields actually saved. A later range can support a positive match, while absence of a spend in that range cannot establish that an output is still unspent.
+- A calculated **snapshot** is tied to an end height, block hash, source revision, runtime, recipe and result digest. Replaying is explicit. A missing field, changed source, damaged calculation or incomplete registration history must remain distinguishable from zero matching rows.
+- A long run saves independent chunks. The calculation worker still reads a single bounded Bitcoin data range. A complete long run of headers cannot stand in for a continuous UTXO or address index.
+
+## What has been checked against the earlier release
+
+These are the eleven 0.7.9 families. The field plan splits TXIO links and its optional layers into separate work items. Numbers in the second column identify historical examples in the inventory. They describe capabilities independently of the old Alchemy UI.
+
+| Family | Examples | Evidence | Remaining checks |
+| --- | --- | --- | --- |
+| Headers | 1, 3 | Seven pinned hashes against the earlier helper. Verified 979,013 selected headers through 979,012 including each header field, predecessor and double hash. Reopened after interruption, then checked all chunks again after a cold restart. | Different valid headers at one height exercise stale selection. Test a live reorganisation with competing body histories. |
+| Raw blocks and fields | 2, 4 | The Bitcoin grid exposes 44 formulas across six levels. Block 908657 reconstructed 1,569,487 bytes and 3,113 transactions from a saved complete selection with the external body removed. Incomplete witness data stayed unavailable. | Measure sustained throughput and storage for complete witness history. |
+| Transaction locator | 5 | Checked original transaction positions, all transaction formulas at 908657, spend lookups and off-page order. | Cross-chunk and historical duplicate transaction IDs need a complete lookup test. |
+| TXIO links, amounts and scripts | 6–8, 10, 11, 35 | Found the funding output in block 9 from the spend in 170 and traced back. Independent backfill retained the link and field coverage after restart. | Complete historical lookup under chain changes and interrupted multi-range fills. |
+| UTXO set | 9 | Snapshots compared at 0, 1, 9, 169 and 170. 171 live outputs at 170, including the effect of removing the block 9 output. Checked missing history, duplicates, a same-block spend and bounded undo. | Full history including the real duplicate-ID exceptions, incremental checkpoints and recovery beyond the undo window. |
+| Address history | 13 | The example keeps payment and spend records. The early range and constructed script cases exercise destination grouping. | Sparse and full history agreement for later script types across a long range. |
+| Current addresses | 12 | Aggregate currently live values by destination. The 0.7.9 reference checks compare the early checkpoint results. | Check later address forms, restored state and balances through a real fork. |
+| Sat ranges | 14, 15 | Five checkpoints and 344 sample lookups. Trace the split from 9 to 170 in either direction. | Complete issuance, fee, missing subsidy and fork histories across the chain. |
+| Inscriptions | 17, 21 | Matched 1,011 reveal records with the 0.7.9 helpers. Identity includes the original script occurrence. | Continuous positions after transfers, numbering and live ownership remain open. |
+| Standard districts | 18 | The editable rule found the first registration of district zero at 792435. | Full first-winner history and registry recovery. |
+| Standard parcels | 19, 22 | The archived parent and eleven positive spends check out. The claim at 843701 stays pending because earlier winners cannot be excluded. | Continuous parent and claim history plus target evidence. Never promote a partial match to ownership. |
+
+## Other examples
+
+- **16, 39–43.** Editable counters, distributions, range movements and marks exercise split, merge, fees and ordered traversal. The tests compare eight configured orderings. A bounded example does not establish a permanent live service.
+- **23–28, 33, 45 and 46.** See the [twelve parsed-record examples](TABLE-MATCH-REVIEW.md) for real and constructed matches. These report candidate fields. A match alone cannot establish settlement or a token balance.
+- **20, 29–32, 34, 36–38 and 44.** Further district-chain behaviour, protocol decoding, numbering and token accounting remain outside the demonstrated parity. No specialised explorer routes were added to simulate them.
+
+## Reproduce and challenge the checkpoint
+
+1. Run [the clean checkout suite](TABLE-OFFLINE-TESTS.md). The compact sample contains all 171 public blocks from Genesis through 170. The larger Windows profile adds eleven full blocks and a separate local header snapshot. Keep that profile and any user settings outside Git.
+2. With a temporary portable copy and source fields saved over 0–170, run `node scripts/test-table-calculations-browser.js http://127.0.0.1:PORT --temporary-profile`. It compares height and hash references, rejects an anchor past the end, saves, reloads, replays and traces a movement both ways. Run `scripts/test-table-download-browser.js` with the same arguments against a **different disposable profile** with headers through at least 600. The download test replaces its source selection.
+3. To challenge a long header run, see [the full header check](../scripts/test-table-full-headers.py). Supply a temporary local URL and the independent Genesis-first header file. Stop it part way, restart the same portable profile and continue. Restart again and use `--verify-only` to recheck each chunk and compare every record without adding new chunks.
+4. Release gates still include continuous body and state replay, durable cross-range calculation checkpoints, resource measurements, recovery from deep reorganisation and testing the Windows package on a second machine. The UI is a local test build. No live release, peer publication or migration of installed profiles is part of these checks.

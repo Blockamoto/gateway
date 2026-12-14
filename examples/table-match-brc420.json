@@ -1,0 +1,166 @@
+{
+  "format": "gateway.table-match/1",
+  "name": "BRC-420 deployment and reference candidates",
+  "start": 767430,
+  "stack": {
+    "annex_prefix": "50",
+    "select": "item = item_count - IF(annex, 3, 2)",
+    "exclude_coinbase": true
+  },
+  "match": {
+    "prefix": [
+      {
+        "push": ""
+      },
+      {
+        "opcode": 99
+      },
+      {
+        "push": "6f7264"
+      }
+    ],
+    "end": 104,
+    "numeric_pushes": true,
+    "separator": ""
+  },
+  "tags": [
+    {
+      "key": "01",
+      "name": "content_type",
+      "decode": "utf8",
+      "missing": "application/octet-stream"
+    },
+    {
+      "key": "09",
+      "name": "content_encoding",
+      "decode": "utf8"
+    },
+    {
+      "key": "03",
+      "name": "parents",
+      "decode": "reference",
+      "multiple": "all",
+      "infix": "i"
+    },
+    {
+      "key": "0b",
+      "name": "delegate",
+      "decode": "reference",
+      "infix": "i"
+    },
+    {
+      "key": "05",
+      "name": "metadata_hex",
+      "decode": "hex",
+      "multiple": "join"
+    },
+    {
+      "key": "02",
+      "name": "pointer",
+      "decode": "u64le"
+    }
+  ],
+  "formulas": [
+    "id = CONCAT(txid, \"i\", occurrence)",
+    "blocator = CONCAT(tx_index, \"i\", occurrence, \".\", height)",
+    "content_sha256 = SHA256(data)"
+  ],
+  "keep_payload": true,
+  "registries": [],
+  "readers": [
+    {
+      "name": "deployments",
+      "from": "body_hex",
+      "format": "json",
+      "fields": [
+        {
+          "name": "protocol",
+          "type": "text",
+          "path": [
+            "p"
+          ]
+        },
+        {
+          "name": "operation",
+          "type": "text",
+          "path": [
+            "op"
+          ]
+        },
+        {
+          "name": "source_id",
+          "type": "text",
+          "path": [
+            "id"
+          ]
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "path": [
+            "name"
+          ]
+        },
+        {
+          "name": "maximum",
+          "type": "text",
+          "path": [
+            "max"
+          ]
+        },
+        {
+          "name": "price",
+          "type": "text",
+          "path": [
+            "price"
+          ]
+        }
+      ],
+      "where": [
+        {
+          "key": "protocol",
+          "equals": "brc-420"
+        },
+        {
+          "key": "operation",
+          "equals": "deploy"
+        }
+      ]
+    },
+    {
+      "name": "references",
+      "from": "body_hex",
+      "format": "path",
+      "fields": [
+        {
+          "name": "source_id",
+          "type": "text",
+          "path": [
+            "reference"
+          ]
+        },
+        {
+          "name": "source_txid",
+          "type": "text",
+          "path": [
+            "digest"
+          ]
+        },
+        {
+          "name": "source_index",
+          "path": [
+            "index"
+          ],
+          "type": "uint"
+        }
+      ],
+      "where": [],
+      "capture": {
+        "prefix": "/content/",
+        "infix": "i",
+        "size": 64,
+        "bits": 32
+      }
+    }
+  ]
+}

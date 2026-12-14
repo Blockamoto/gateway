@@ -1,0 +1,30 @@
+/* Local chunks and the single Bitcoin data snapshot have distinct lifetimes. */
+.tf-segments{font-variant-numeric:tabular-nums}
+.tf-segment-switch{display:flex;align-items:center;gap:6px;min-width:0}
+.tf-dialog .tf-segment-switch select{min-width:0;flex:1 1 120px;text-overflow:ellipsis;font-weight:600}
+.tf-dialog .tf-segment-switch button{flex:none}
+.tf-segment-form,.tf-segment-summary{padding-top:12px;border-top:1px solid var(--line)}
+.tf-segments .tf-source-choices label{min-height:22px;cursor:pointer}
+.tf-segments .tf-description{overflow-wrap:anywhere;margin:0}
+.tf-segment-coverage{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;font-size:12px;line-height:1.5}
+.tf-segment-coverage>div{min-width:0;display:grid;gap:2px;padding-inline-start:10px;border-inline-start:2px solid var(--line)}
+.tf-segment-coverage>div:nth-child(2){border-color:var(--accent)}
+.tf-segment-coverage span,.tf-segment-actions span{color:var(--muted)}
+.tf-segment-coverage strong{overflow-wrap:anywhere}
+.tf-segment-actions>span{flex:1 1 auto}
+.tf-segment-summary .tf-index-meter{flex-wrap:wrap;gap:6px 10px}
+.tf-segment-summary .tf-index-meter progress{min-width:84px}
+.tf-segments [role=status]{max-height:none}
+.tf-segments[data-state=blocked] #tf-segment-status{color:var(--text)}
+@media(max-width:470px){
+  .tf-segment-switch{flex-wrap:wrap}
+  .tf-dialog .tf-segment-switch select{flex-basis:100%;min-height:34px}
+  .tf-segments .tf-source-choices label{min-height:29px}
+  .tf-segments .tf-index-head,.tf-segments .tf-index-summary{gap:6px;justify-content:flex-start}
+  .tf-segments .tf-index-head>button,.tf-segments .tf-index-summary>button{margin-inline-start:0;min-height:34px}
+  .tf-segment-actions>span:not(:empty){flex-basis:100%}
+  .tf-segment-coverage{grid-template-columns:minmax(0,1fr)}
+  .tf-segment-coverage>div{display:flex;gap:8px}
+  .tf-segment-coverage span{min-width:72px}
+  .tf-segment-actions>button{flex:1;min-width:unset}
+}

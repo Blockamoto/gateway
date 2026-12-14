@@ -115,12 +115,12 @@ JavaScript runs in a separate worker with a fresh QuickJS context per call. The 
 
 Each valid edit saves the current recipe in the browser for this Gateway origin. **Recipe → Export JSON** includes all definitions, JavaScript source hashes, dependency fingerprints and runtime versions. Export before moving to another browser, port or machine. The importer checks compatibility and dependencies before offering to replace the active recipe. Fingerprints establish consistency. They do not identify a trusted author.
 
-This preview recalculates loaded pages. It does not publish an index, retain state between blocks, automatically follow spends or exchange recipes with peers. Existing saved results remain under **Collections**. Old Alchemy links open Table.
+The grid recalculates loaded pages. For a saved range, use **Index → Bitcoin data**, then **Calculate**. See the [indexing walkthrough](TABLE-INDEXING.md) for offline replay, spending references, editable state examples, long runs and data exports. A recipe JSON contains definitions. Exporting verified rows is a separate step. Old Alchemy and Collections links open Table. This preview does not publish indexes or distribute recipes over the network.
 
 ## Development
 
 The local worker bundle is built from the locked packages in `scripts/table-runtime`. Rebuild there with `npm ci --ignore-scripts` followed by `npm run build`. Runtime source and licence notices are embedded for offline use.
 
-Run `node scripts/test-table-expressions.js`, `node scripts/test-table-worker.js`, and `node scripts/test-table-recipe-columns.js`. For the full editor, run `node scripts/test-table-formulas-browser.js http://127.0.0.1:PORT` and `node scripts/test-table-builtins-browser.js http://127.0.0.1:PORT` against a disposable preview containing blocks 0 and 1. The browser scripts use the local Playwright install and Edge.
+Run `node scripts/test-table-expressions.js`, `node scripts/test-table-worker.js`, and `node scripts/test-table-export.js`. For the full editor, run `node scripts/test-table-formulas-browser.js http://127.0.0.1:PORT` and `node scripts/test-table-builtins-browser.js http://127.0.0.1:PORT` against a disposable preview containing blocks 0 and 1. The browser scripts use the local Playwright install and Edge.
 
 Run `node scripts/test-table-bitcoin-formulas.js` to check the exported definitions against boundary cases. Supply a local preview URL as the last argument to replay all transaction rows in block 908657 when that archived source is available. Run `node scripts/test-table-bitcoin-formulas-browser.js http://127.0.0.1:PORT` to exercise the formula buttons and the complete package.

@@ -14,6 +14,14 @@ import (
 )
 
 //go:embed ui/shell/*
+//go:embed examples/table-match-brc2-programs.json examples/table-match-brc2-withdrawals.json examples/table-match-brc2.json
+//go:embed examples/table-match-brc20.json examples/table-match-brc420-deploy.json examples/table-match-brc420-references.json
+//go:embed examples/table-match-brc420.json examples/table-match-districts.json examples/table-match-inscriptions.json
+//go:embed examples/table-match-metadata.json examples/table-match-parcels.json examples/table-match-src20.json
+//go:embed examples/table-state-address.json examples/table-state-colours.json examples/table-state-counters.json
+//go:embed examples/table-state-custom-colours.json examples/table-state-distribution.json examples/table-state-mark.json
+//go:embed examples/table-state-movements.json examples/table-state-ranges.json examples/table-state-spent-mark.json
+//go:embed examples/table-state-utxo.json
 var gatewayShell embed.FS
 
 func writeJSON(w http.ResponseWriter, v any) { satlineReply(w, v) }
@@ -107,12 +115,20 @@ var shellAssetTags sync.Map
 func (a *app) handleShellAsset(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(r.URL.Path, "/shell/")
 	switch name {
-	case "transmutation.js", "transmutation.css", "first-recipe.js", "collections.js", "collection-kinds.js", "collection-browser.js", "collection-browser.css", "collection-balances.js", "script-opcodes.js", "bottle-table.js", "bottle-table.css", "alchemy-unpack.js", "alchemy-unpack.css", "alchemy-bench.css", "alchemy-rack.js", "alchemy-rack.css", "alchemy-apparatus.js", "alchemy-apparatus.css", "alchemy.js", "alchemy-presets.js", "alchemy-protocols.js", "alchemy-bridge.js", "alchemy-fields.js", "alchemy.css",
+	case "examples/table-state-movements.json", "examples/table-state-counters.json",
+		"examples/table-state-distribution.json", "examples/table-state-mark.json", "examples/table-state-colours.json",
+		"examples/table-state-custom-colours.json", "examples/table-state-spent-mark.json",
+		"examples/table-state-utxo.json", "examples/table-state-address.json", "examples/table-state-ranges.json",
+		"examples/table-match-inscriptions.json", "examples/table-match-districts.json", "examples/table-match-parcels.json",
+		"examples/table-match-metadata.json", "examples/table-match-brc20.json", "examples/table-match-brc420.json",
+		"examples/table-match-brc420-deploy.json", "examples/table-match-brc420-references.json", "examples/table-match-brc2.json",
+		"examples/table-match-brc2-programs.json", "examples/table-match-brc2-withdrawals.json", "examples/table-match-src20.json",
+		"transmutation.js", "transmutation.css", "first-recipe.js", "script-opcodes.js",
 		"app.js", "block-viewport.css", "block-viewport.js", "explorer-features.css",
 		"explorer-features.js", "gateway-mark.svg", "observatory.svg", "observatory-mark.svg", "observatory-dial.svg", "observatory-icons.svg", "details-lens.svg", "gateway.ico", "index-cards.css",
 		"index-cards.js", "index-help-content.js", "index-help.css", "index-help.js",
 		"index-progress.js", "index-scrollbar-geometry.js", "index-timeline.css", "index-timeline.js", "index-presentation.css", "index-presentation.js", "index-browser.css", "index-browser.js",
-		"index-transport.js", "index-workspace.js", "bitcoin-sheet.js", "sheet-sizing.js", "table-fields.js", "table-formulas.js", "table-derived.js", "table-formulas.css", "table-expressions.js", "table-worker.js", "table-runtime.js", "navigation.css", "network.css",
+		"index-transport.js", "index-workspace.js", "bitcoin-sheet.js", "sheet-sizing.js", "table-fields.js", "table-sources.js", "table-download.js", "table-export.js", "table-segments.js", "table-segments.css", "table-state.js", "table-scan.js", "table-match.js", "table-runs.js", "table-calculations.js", "table-index.js", "table-formulas.js", "table-derived.js", "table-formulas.css", "table-controls.css", "table-expressions.js", "table-worker.js", "table-runtime.js", "navigation.css", "network.css",
 		"network.js", "recipe-ai-tools.js", "recipe-document.js", "recipe-editor.css",
 		"recipe-editor.js", "recipe-flow-editor.css", "recipe-flow-editor.js", "recipe-flow-program-editor.js",
 		"recipe-flow-program.js", "recipe-flow-starters.js", "recipe-help-content.js", "recipe-help-host.js",
@@ -126,7 +142,11 @@ func (a *app) handleShellAsset(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	file, e := gatewayShell.Open("ui/shell/" + name)
+	asset := "ui/shell/" + name
+	if strings.HasPrefix(name, "examples/") {
+		asset = name
+	}
+	file, e := gatewayShell.Open(asset)
 	if e != nil {
 		http.NotFound(w, r)
 		return
@@ -145,6 +165,10 @@ func (a *app) handleShellAsset(w http.ResponseWriter, r *http.Request) {
 		shellAssetTags.Store(name, tag)
 	}
 	ct := "text/css; charset=utf-8"
+	if strings.HasSuffix(name, ".json") {
+		ct = "application/json; charset=utf-8"
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+	}
 	if name == "recipe-help.html" {
 		ct = "text/html; charset=utf-8"
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'")

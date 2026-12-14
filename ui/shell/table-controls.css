@@ -1,0 +1,69 @@
+/* Table-wide actions stay above the grid. Each expanded sheet keeps its own pager. */
+#workspace-table-panel{container:table-workspace / inline-size}
+/* A tall Timeline may leave less than a toolbar and one line of data.
+   Let the panel scroll to the grid instead of collapsing the grid to zero. */
+#workspace-table-panel.timeline-explorer-panel{overflow-y:auto}
+#workspace-table-panel #indexed-fields-panel.table-source-view{min-height:136px}
+#workspace-table-panel .table-source-bar{gap:4px clamp(4px,1vw,10px)}
+.sheet-controls{display:inline-flex;align-items:center;gap:2px}
+#workspace-table-panel .sheet-controls button{
+  background:transparent;border:1px solid transparent;border-radius:5px;min-height:30px;
+  padding:4px 7px;color:var(--text);font-size:12px;cursor:pointer;white-space:nowrap
+}
+#workspace-table-panel .sheet-controls button:hover{background:var(--bg);border-color:var(--line)}
+#workspace-table-panel .sheet-controls button:is([aria-expanded=true],[aria-pressed=true]){
+  color:var(--accent);background:color-mix(in srgb,var(--accent) 9%,var(--panel))
+}
+#workspace-table-panel .sheet-controls button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+#workspace-table-panel .tf-bar #tf-scope[data-intent=edit]{
+  border-color:color-mix(in srgb,var(--accent) 65%,var(--line));color:var(--accent)
+}
+@container(min-width:541px){
+  #workspace-table-panel .tf-bar #tf-scope{width:158px}
+}
+#tf-status #tf-rename{color:var(--accent);font-size:inherit;padding:2px 6px}
+#workspace-table-panel .sheet-grid :is(th,td)[data-field-saved]{
+  background:color-mix(in srgb,var(--accent) 16%,var(--panel));
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 55%,transparent)
+}
+@media(pointer:coarse){
+  #workspace-table-panel .sheet-controls button{min-height:36px}
+}
+@container(max-width:760px){
+  #workspace-table-panel .tf-tools{flex-basis:100%;border:0;padding:0}
+}
+@container(max-width:350px){
+  #workspace-table-panel .sheet-controls button{padding-inline:4px}
+}
+@container(max-width:315px){
+  #workspace-table-panel .tf-tools button{padding-inline:2px}
+  #workspace-table-panel .tf-tools #tf-fields{padding-inline:2px}
+}
+@container(max-width:280px){
+  #workspace-table-panel .tf-tools #tf-fields:disabled{display:none}
+  #workspace-table-panel .tf-tools:has(#tf-fields:enabled){
+    display:grid;grid-template-columns:1fr 1fr 1fr;gap:3px
+  }
+  #workspace-table-panel .tf-tools #tf-fields:enabled{grid-column:span 2;width:100%;max-width:none}
+}
+@container(max-width:235px){
+  #workspace-table-panel .sheet-controls button{padding-inline:2px}
+}
+/* The transaction viewer can leave under 120 pixels for Table. Keep the
+   actions on a single scrollable ribbon so the grid remains reachable. */
+@container table-workspace (max-width:227px){
+  #workspace-table-panel .table-source-bar{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
+  #workspace-table-panel .table-source-bar :is(.sheet-controls,.tf-tools),
+  #workspace-table-panel .tf-tools:has(#tf-fields:enabled){
+    display:flex;flex:0 0 max-content;flex-wrap:nowrap;max-width:none;gap:3px
+  }
+  #workspace-table-panel .tf-tools #tf-fields:enabled{width:90px;flex:none}
+  #workspace-table-panel .tf-bar{grid-template-columns:repeat(3,minmax(0,1fr));gap:2px;padding:2px}
+  #workspace-table-panel .tf-bar #tf-insert,
+  #workspace-table-panel .tf-bar:has(#tf-remove[hidden]) #tf-insert{grid-row:2;grid-column:1/-1}
+  #workspace-table-panel .tf-bar .tf-fx{grid-area:4/1}
+  #workspace-table-panel .tf-bar #tf-remove{grid-area:4/2}
+  #workspace-table-panel .tf-bar #tf-apply{grid-area:4/3}
+  #workspace-table-panel .sheet-listing>.sheet-footer{overflow-x:auto;flex-wrap:nowrap;padding-inline:2px}
+  #workspace-table-panel .sheet-listing>.sheet-footer .sheet-pager{flex:none;flex-wrap:nowrap}
+}

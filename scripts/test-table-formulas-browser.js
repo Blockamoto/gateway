@@ -139,8 +139,10 @@ async function check(browser,origin,width){
     await blocks.locator('td[data-formula="Test"][data-error]').first().waitFor();
     await column('Next',[11,13]);
     await apply('Original = [block.0.tx.0.output.0.value_sats]');
-    await column('Original',[5000000000,5000000000]);
-    await outputs.locator('tbody .index-browser-disclosure').first().click();
+    await column('Original',['5,000,000,000','5,000,000,000']);
+    const expandOutput=outputs.locator('tbody .index-browser-disclosure').first();
+    await expandOutput.evaluate(n=>n.scrollIntoView({block:'center',inline:'nearest'}));
+    await expandOutput.click();
     await apply('Push size = IF(is_push, data_length, 0)','script');
     const pushes=ws.locator('td[data-formula="Push size"]');
     await pushes.filter({hasText:'65'}).first().waitFor();
@@ -157,7 +159,10 @@ async function check(browser,origin,width){
     const doubled=tokens.locator('td[data-formula="Double earlier bytes"]');
     await doubled.nth(1).filter({hasText:/^132$/}).waitFor();
     assert.deepEqual(await doubled.allTextContents(),['0','132']);
-    await tokens.getByRole('button',{name:'Sort Script tokens by Token',exact:true}).click();
+    const sortTokens=tokens.getByRole('button',{name:'Sort Script tokens by Token',exact:true});
+    // The nested grid can start beneath the sticky root pager on phone widths.
+    await sortTokens.evaluate(n=>n.scrollIntoView({block:'center',inline:'nearest'}));
+    await sortTokens.click();
     await tokens.locator(':scope > tbody > tr[data-position="1"]:first-child > td[data-formula="Source order"]').filter({hasText:/^1$/}).waitFor();
     assert.deepEqual(await tokens.locator('td[data-formula="Source order"]').allTextContents(),['1','0'],
       'Original instruction positions must survive reversing the view');

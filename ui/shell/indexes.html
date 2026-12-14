@@ -22,7 +22,6 @@ if(window===window.top){
 <link rel="stylesheet" href="/shell/index-help.css">
 <link rel="stylesheet" href="/shell/index-presentation.css">
 <link rel="stylesheet" href="/shell/index-browser.css">
-<link rel="stylesheet" href="/shell/collection-browser.css">
 <link rel="stylesheet" href="/shell/transmutation.css">
 <link rel="stylesheet" href="/shell/explorer-features.css">
 <link rel="stylesheet" href="/shell/transaction-flow-layout.css">
@@ -30,14 +29,16 @@ if(window===window.top){
 <style nonce="__INDEX_NONCE__">
 main{max-width:1440px;margin:auto;padding:32px;min-width:0}.embedded main{padding:28px 24px}.embedded .index-top{display:none}.index-top{display:flex;justify-content:space-between}.small{font-size:13px;line-height:1.6}#message{padding:12px 16px;white-space:pre-wrap}#message[data-error="true"]{color:var(--red)}[hidden]{display:none!important}
 </style>
-<link rel="stylesheet" href="/shell/bottle-table.css">
 <link rel="stylesheet" href="/shell/theme.css">
 <link rel="stylesheet" href="/shell/table-formulas.css">
+<link rel="stylesheet" href="/shell/table-controls.css">
+<link rel="stylesheet" href="/shell/table-segments.css">
 <script nonce="__INDEX_NONCE__" src="/shell/theme.js"></script></head>
 <body class="indexes-workspace">
 <main>
 <nav class="index-top" aria-label="Index navigation"><a href="/">← Gateway home</a><a href="/?resolve=storage.gateway">Storage settings</a></nav>
 <div id="message" role="status" aria-live="polite" hidden></div>
+<template id="table-partial-warning">You cannot infer numbering or current ownership from partial history.</template>
 <section id="index-timeline" aria-label="Index timeline"></section>
 <section id="index-workspace" hidden>
   <h3>Track requirements</h3><dl id="index-requirements"></dl>
@@ -46,24 +47,26 @@ main{max-width:1440px;margin:auto;padding:32px;min-width:0}.embedded main{paddin
 </main>
 <script src="/shell/index-cards.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/first-recipe.js" nonce="__INDEX_NONCE__"></script>
-<script src="/shell/collections.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/index-transport.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/index-help-content.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/index-help.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/index-scrollbar-geometry.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/index-presentation.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/script-opcodes.js" nonce="__INDEX_NONCE__"></script>
-<script src="/shell/bottle-table.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/index-browser.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/sheet-sizing.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/table-expressions.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/table-derived.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/table-runs.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/table-calculations.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/table-segments.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/table-export.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/table-download.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/table-sources.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/table-index.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/table-formulas.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/bitcoin-sheet.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/transmutation.js" nonce="__INDEX_NONCE__"></script>
-<script src="/shell/collection-kinds.js" nonce="__INDEX_NONCE__"></script>
-<script src="/shell/collection-balances.js" nonce="__INDEX_NONCE__"></script>
-<script src="/shell/collection-browser.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/table-fields.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/index-timeline.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/index-workspace.js" nonce="__INDEX_NONCE__"></script>
@@ -73,11 +76,6 @@ main{max-width:1440px;margin:auto;padding:32px;min-width:0}.embedded main{paddin
 <script src="/shell/index-progress.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/workspace-resources.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/timeline-explorer.js" nonce="__INDEX_NONCE__"></script>
-<!-- Keep the legacy field catalogue and parser for saved Timeline results. -->
-<script src="/shell/alchemy-fields.js" nonce="__INDEX_NONCE__"></script>
-<script src="/shell/alchemy-protocols.js" nonce="__INDEX_NONCE__"></script>
-<script src="/shell/alchemy-presets.js" nonce="__INDEX_NONCE__"></script>
-<script src="/shell/alchemy.js" nonce="__INDEX_NONCE__"></script>
 <script id="index-bootstrap" type="application/json" nonce="__INDEX_NONCE__">__INDEX_BOOTSTRAP__</script>
 <script nonce="__INDEX_NONCE__">
 'use strict';
@@ -85,28 +83,6 @@ const $ = id => document.getElementById(id);
 if (new URLSearchParams(location.search).get('embedded') === '1') document.body.classList.add('embedded');
 let selectedIndex='', definitions=[], status=null, timeline, explorer, resources;
 let tableCoverage;
-const tableProgress=new Map();
-// A reported checkpoint is a reason to re-read the saved values, never
-// evidence that a row exists. The normal Table readers verify every height.
-function refreshPublishedRows(run,fullRead){
- const active=new Set();
- for(const c of run?.consumers||[]){
-   if(!c.recipe_revision||!Number.isSafeInteger(c.height)||c.height< -1)continue;
-   const key=JSON.stringify([run.id,c.index,c.recipe_revision]);
-   active.add(key);
-   const old=tableProgress.get(key),height=c.height,added=c.added_blocks||0;
-   const stamp=JSON.stringify([height,added,c.block_hash,c.commitment]);
-   if(old?.stamp===stamp)continue;
-   tableProgress.set(key,{height,added,stamp});
-   if(fullRead||(!added&&!old?.added))continue;
-   // A regression or a replacement may invalidate earlier positions too.
-   const forward=old&&old.added>0&&height>old.height&&added>=old.added;
-   const from=forward?old.height+1:0;
-   const to=old&&!forward?Math.max(old.height,height):height;
-   indexBrowser.refreshPublished(c.index,c.recipe_revision,from,to);
- }
- for(const key of tableProgress.keys())if(!active.has(key))tableProgress.delete(key);
-}
 let fetching=false, refreshAgain=false, fullRefreshPending=false, statusRevision=0, refreshPromise, progressTimer=null;
 const terminalObservations=new Map();
 function message(text, error = false, source = 'action') {
@@ -172,10 +148,11 @@ async function refresh({progressOnly=false}={}) {
       const recovering=$('index-timeline').dataset.healthy==='false';
       timeline.health(healthy,{render:false}); timeline.render(status);
       if(healthy&&workspaceVisible&&!document.hidden){
-        const coverage=JSON.stringify(status.timeline?.tracks?.filter(t=>['headers','blocks','block-height','block-hashes'].includes(t.id)).map(t=>[t.id,t.coverage,t.tip]));
+        const coverage=JSON.stringify([status.timeline?.tip_hash,status.timeline?.tip_height,
+          status.timeline?.tracks?.filter(t=>['headers','blocks','block-height','block-hashes'].includes(t.id)).map(t=>[t.id,t.coverage]),
+          (status.instances||[]).filter(i=>/stale_reorg|anchor_unavailable/.test(i.verification||'')).map(i=>[i.definition,i.verification])]);
         const fullRead=coverage!==tableCoverage||recovering||terminalRefresh;
         if(fullRead){tableCoverage=coverage;indexBrowser.refreshTable();}
-        refreshPublishedRows(status.run?.run,fullRead);
       }
       resources?.health?.(healthy,{render:false});
       if(workspaceVisible)resources?.updateStatus?.();
@@ -262,9 +239,8 @@ function syncFocusedEntity(value){
   publishFocus(value);
 }
 document.addEventListener('gateway:table-position',async event=>{
-  const {row,wait,fromCollection}=event.detail;
+  const {row,wait}=event.detail;
   resourceIntent();
-  if(fromCollection)indexBrowser.follow(row);
   const ticket=rowIntent;
   explorer.cancelResource?.();
   timeline.focusTableRow(row);
@@ -293,16 +269,15 @@ async function navigateWorkspace(value,options={}){
  timeline.cancelPendingNavigation();
  timeline.acceptGlobalResource?.({resource:'pending',address});
  navigationContext={id:Number.isSafeInteger(options.navigationId)?options.navigationId:workspaceHostNavigationId,historyMode:options.historyMode||'push',focus:options.focus===true,published:false};
- if(/^find\s+\S/i.test(address)||address==='collections.gateway'){
-   tableSources.open({query:address==='collections.gateway'?'':address.slice(5).trim()});
-   publishAddress(address);return;
+ if(/^find\s+\S/i.test(address)){
+   explorer.cancelResource();openLinkedTable(null);
+   browserPanel.tableFormulas?.fieldIndex?.find(address.slice(5).trim());
+   publishAddress('table.gateway');return;
  }
  if(options.table){openLinkedTable(options.height);return;}
- if(/^(?:table|alchemy|recipes?|recipe-editor)\.gateway$/i.test(address)){explorer.cancelResource();openLinkedTable(null);publishAddress('table.gateway');return;}
- const wasBrowsingCollections=tableSources.dismiss();
+ if(/^(?:table|collections|alchemy|recipes?|recipe-editor)\.gateway$/i.test(address)){explorer.cancelResource();openLinkedTable(null);publishAddress('table.gateway');return;}
  if(['settings.gateway','peers.gateway'].includes(address)){resources.openService(address.split('.')[0],{section:options.serviceSection});return;}
  if(['.gateway','home.gateway','gateway.gateway','bitcoin.gateway','indexes.gateway','activity.gateway','storage.gateway','sync.gateway'].includes(address)){resources.overview(address);return;}
- if(wasBrowsingCollections&&explorer.state().active==='index')tableSources.activate();
  lastResourceAddress=address;
  return explorer.navigate(address);
 }
@@ -314,6 +289,7 @@ window.addEventListener('message',event=>{
    navigateWorkspace(data.address,data).catch(error=>message(error.message,true));
  }
  if(data?.type==='gateway:workspace-visibility'){
+   if(!workspaceVisible&&data.visible===true)browserPanel.tableFormulas?.fieldIndex?.chainChanged();
    workspaceVisible=data.visible===true;
    if(workspaceVisible){indexBrowser.refreshTable();refresh();}
    else{cancelProgressPoll();timeline.cancelPendingNavigation();explorer.suspend?.();resources.suspend();}
@@ -332,62 +308,22 @@ explorer=window.GatewayTimelineExplorer.mount({root:$('timeline-inspector'),docu
 resources=window.GatewayWorkspaceResources.mount({document,explorer,timeline,status:()=>status,inspect:selectIndex,onNavigate:navigateWorkspace,onResolved:address=>publishAddress(address,true),refresh,notify:message});
 const browserPanel=document.createElement('section');
 browserPanel.id='indexed-fields-panel';
-const indexBrowser=window.GatewayIndexBrowser.mount({document,root:browserPanel,sparsePolicy:async()=>{await timeline.waitForChoices?.();return timeline.sparseState?.().enabled;},getHeight:timeline.getPlayhead,addTrack:timeline.addSavedRecipe,refreshRegistry:timeline.refreshRecipes});
+const indexBrowser=window.GatewayIndexBrowser.mount({document,root:browserPanel,sparsePolicy:async()=>{await timeline.waitForChoices?.();return timeline.sparseState?.().enabled;}});
 const tablePanel=document.createElement('section');
 tablePanel.id='workspace-table-panel';
 browserPanel.className='table-source-view';
-const tableSources=window.GatewayTableFields.mountSources({
-  panel:tablePanel,bitcoin:browserPanel,browser:indexBrowser,
-  selectTable(){closeSavedResults();explorer.cancelResource();if(explorer.state().active!=='index')explorer.setTab('index');},
-  navigate:address=>navigateWorkspace(address).catch(error=>message(error.message,true))
-});
-window.GatewayTableCollections={open:tableSources.open,close:tableSources.close};
-window.addEventListener('gateway:collection-browser',event=>{
-  resourceIntent();tableSources.open(event.detail);
-  publishAddress(event.detail?.query?'find '+event.detail.query:'collections.gateway');
-});
-explorer.addToolPane('index','Table',tablePanel,{onSelect:()=>tableSources.activate()});
-window.addEventListener('gateway:show-collection',event=>{
-  if(event.detail?.recipeId&&event.detail?.collection)openLinkedTable(null);
-},true);
-// Older tracks can still be inspected at their original revision in Table.
-let savedBrowser;
-function closeSavedResults(){
-  if(!tablePanel.hasAttribute('data-inspecting-results'))return;
-  savedBrowser.suspend();
-  $('table-inspection').hidden=true;
-  tablePanel.removeAttribute('data-inspecting-results');
-}
-function inspectResults({id,height,revision}={}){
-  if(!id)return;
-  resourceIntent();
-  explorer.cancelResource();
-  tableSources.dismiss();
-  explorer.setTab('index');
-  indexBrowser.suspend();
-  if(!savedBrowser){
-    const panel=document.createElement('section');panel.id='table-inspection';
-    panel.innerHTML='<header class="index-browser-controls"><button type="button">Back to Table</button><h2>Saved results</h2></header><p class="small muted">Check block coverage before using saved results. You cannot infer numbering or current ownership from partial history.</p><div id="saved-results"></div>';
-    tablePanel.append(panel);
-    panel.querySelector('button').onclick=()=>{openLinkedTable(null);$('table-source-bitcoin')?.focus();};
-    savedBrowser=window.GatewayIndexBrowser.mountSaved({document,root:$('saved-results'),api,getRecipes:timeline.getRecipes,
-      getRegistryError:timeline.getRegistryError,getHeight:timeline.getPlayhead});
+window.GatewayTableFields.mountToolbar({panel:tablePanel,bitcoin:browserPanel});
+timeline.attachTableFields(browserPanel.tableFormulas?.fieldIndex, {
+  showTable,
+  reveal(row){
+    showTable();
+    indexBrowser.follow(row);
   }
-  tablePanel.setAttribute('data-inspecting-results','');
-  const panel=$('table-inspection');
-  panel.hidden=false;
-  panel.scrollTop=0;
-  panel.querySelector('button').focus({preventScroll:true});
-  savedBrowser.activate(id,height,revision);
-  timeline.refreshRecipes();
-  publishAddress('table.gateway');
-}
-document.addEventListener('gateway:inspect-recipe-output',event=>inspectResults(event.detail));
-document.addEventListener('gateway:recipe-registry',()=>savedBrowser?.refreshRecipes());
-window.addEventListener('gateway:workspace-tab',closeSavedResults);
+});
+explorer.addToolPane('index','Table',tablePanel,{onSelect:()=>indexBrowser.activate()});
 function showTable(){navigateWorkspace('table.gateway').catch(error=>message(error.message,true));}
 for(const name of ['gateway:show-alchemy','gateway:recipe-editor','gateway:table-recipe'])document.addEventListener(name,showTable);
-document.addEventListener('gateway:edit-recipe',event=>inspectResults({id:event.detail?.recipeId}));
+for(const name of ['gateway:edit-recipe','gateway:inspect-recipe-output'])document.addEventListener(name,showTable);
 const tablePreference='gateway.table.active.'+(document.body.classList.contains('embedded')?'embedded':'standalone');
 let restoreTable=false;
 try{restoreTable=performance.getEntriesByType('navigation')[0]?.type==='reload'&&sessionStorage.getItem(tablePreference)==='yes';}catch{}
@@ -399,7 +335,7 @@ window.addEventListener('gateway:workspace-tab',event=>{
 });
 function openLinkedTable(raw=new URLSearchParams(location.search).get('height')){
  const h=raw!==null&&/^\d+$/.test(raw)&&Number(raw)<=2147483647?Number(raw):undefined;
- tableSources.dismiss();explorer.setTab('index');tableSources.activate(h);
+ explorer.setTab('index');indexBrowser.activate(h);
 }
 window.addEventListener('hashchange',()=>{if(workspaceReady&&location.hash==='#table')openLinkedTable();else if(workspaceReady&&/^#recipes?$/.test(location.hash))showTable();});
 refresh().then(()=>{

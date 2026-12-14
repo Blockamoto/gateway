@@ -1,0 +1,302 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"./internal/updateapply"
+)
+
+const (
+	tableSegmentsRoute       = "/api/v1/table/segments"
+	tableSegmentDirectory    = "segments"
+	tableSegmentPageSize     = 256
+	tableSegmentMaxPages     = 4096
+	tableSegmentMaxHeads     = 64
+	tableSegmentMaxHeadBytes = 1 << 20
+)
+
+// Immutable data pages are addressed by the hash of their bytes. Complete
+// groups of references are immutable too, so continuing a long index only
+// republishes the small head and tail. Publishing the head is the commit.
+type tableSegmentPlan struct {
+	Schema           int
+	Genesis          string
+	Verifier         uint32
+	From, To         int64
+	FromHash, ToHash string
+	Fields           bitcoinFields
+}
+type tableSegmentRef struct {
+	From, To int64
+	Hash     string
+	Bytes    int64
+}
+type tableSegmentHead struct {
+	Plan           tableSegmentPlan
+	Through, Bytes int64
+	Tip            string
+	Pages          []string
+	Tail           []tableSegmentRef
+	Checksum       string
+}
+
+func (plan tableSegmentPlan) id() string {
+	raw, _ := json.Marshal(plan)
+	return recipeStoreHash(raw)
+}
+func (h *tableSegmentHead) segments() int { return len(h.Pages)*tableSegmentPageSize + len(h.Tail) }
+func (h *tableSegmentHead) digest() string {
+	clone := *h
+	clone.Checksum = ""
+	raw, _ := json.Marshal(clone)
+	return recipeStoreHash(raw)
+}
+func tableSegmentRange(from, to int64) bool {
+	return from >= 0 && to >= from && to <= math.MaxInt32 && to-from < tableSegmentPageSize*tableSegmentMaxPages
+}
+func (h *tableSegmentHead) valid(id string) bool {
+	p := h.Plan
+	fields, err := parseBitcoinFields(p.Fields.names())
+	if err != nil || fields != p.Fields || p.Schema != bitcoinFieldSchema || p.Genesis != genesisHashDisplay ||
+		p.Verifier != blockVerifierVersion || p.id() != id || !tableSegmentRange(p.From, p.To) ||
+		!recipeStoreHashValid(p.FromHash) || !recipeStoreHashValid(p.ToHash) ||
+		h.Checksum != h.digest() || len(h.Pages) > tableSegmentMaxPages || len(h.Tail) >= tableSegmentPageSize ||
+		h.Through < p.From-1 || h.Through > p.To || h.Bytes < 0 || int64(h.segments()) > h.Through-p.From+1 {
+		return false
+	}
+	for _, v := range h.Pages {
+		if !recipeStoreHashValid(v) {
+			return false
+		}
+	}
+	if h.segments() == 0 {
+		return h.Tip == "" && h.Through == p.From-1 && h.Bytes == 0
+	}
+	if !recipeStoreHashValid(h.Tip) || h.Bytes == 0 || h.Through == p.To && h.Tip != p.ToHash {
+		return false
+	}
+	if n := len(h.Tail); n > 0 {
+		return h.Tail[n-1].To == h.Through && h.validRefs(h.Tail) && (len(h.Pages) > 0 || h.Tail[0].From == p.From)
+	}
+	return true
+}
+func (h *tableSegmentHead) validRefs(refs []tableSegmentRef) bool {
+	for i, r := range refs {
+		if r.From < h.Plan.From || r.To > h.Through || !bitcoinFieldBounds(r.From, r.To) ||
+			r.Bytes <= 0 || r.Bytes > bitcoinFieldMaxBytes || !recipeStoreHashValid(r.Hash) ||
+			(i > 0 && refs[i-1].To+1 != r.From) {
+			return false
+		}
+	}
+	return true
+}
+func (p tableStorePin) segmentsDir() string {
+	return filepath.Join(p.path, "recipe-workbench", tableFieldDirectory, tableSegmentDirectory)
+}
+func (p tableStorePin) segmentHeadPath(id string) string {
+	return filepath.Join(p.segmentsDir(), id+".head")
+}
+func (p tableStorePin) segmentBlobPath(digest string) string {
+	return filepath.Join(p.segmentsDir(), "data", digest[:2], digest+".bin")
+}
+
+var errTableSegmentDamage = errors.New("saved Table segment is damaged or incomplete")
+
+func (p tableStorePin) readHead(id string) (tableSegmentHead, error) {
+	var h tableSegmentHead
+	if !recipeStoreHashValid(id) {
+		return h, fmt.Errorf("invalid run identifier")
+	}
+	data, err := recipeStoreReadBounded(p.segmentHeadPath(id), tableSegmentMaxHeadBytes)
+	if err != nil {
+		return h, err
+	}
+	if json.Unmarshal(data, &h) != nil || !h.valid(id) {
+		return h, errTableSegmentDamage
+	}
+	canonical, _ := json.Marshal(h)
+	if !bytes.Equal(canonical, data) {
+		return h, errTableSegmentDamage
+	}
+	return h, nil
+}
+func (p tableStorePin) listHeads() ([]string, error) {
+	dir := p.segmentsDir()
+	if err := updateapply.CheckPath(dir); err != nil {
+		return nil, err
+	}
+	files, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return []string{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, file := range files {
+		id, ok := strings.CutSuffix(file.Name(), ".head")
+		if !ok || !recipeStoreHashValid(id) {
+			continue
+		}
+		if len(ids) >= tableSegmentMaxHeads {
+			return nil, fmt.Errorf("too many saved segmented ranges")
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+func (p tableStorePin) writeHead(ctx context.Context, h *tableSegmentHead) error {
+	h.Checksum = h.digest()
+	id := h.Plan.id()
+	if !h.valid(id) {
+		return errTableSegmentDamage
+	}
+	data, err := json.Marshal(h)
+	if err != nil {
+		return err
+	}
+	if len(data) > tableSegmentMaxHeadBytes {
+		return fmt.Errorf("segment directory is too large")
+	}
+	return p.save(ctx, p.segmentHeadPath(id), data)
+}
+
+func (p tableStorePin) writeSegmentObject(ctx context.Context, data []byte) (string, error) {
+	key := recipeStoreHash(data)
+	path := p.segmentBlobPath(key)
+	if err := updateapply.CheckPath(path); err != nil {
+		return "", err
+	}
+	f, actual, n, err := openBitcoinFieldFile(path)
+	if err != nil {
+		return "", err
+	}
+	if f != nil {
+		f.Close()
+		if n != len(data) || actual != key {
+			return "", errTableSegmentDamage
+		}
+		return key, nil
+	}
+	return key, p.save(ctx, path, data)
+}
+func (h *tableSegmentHead) append(ctx context.Context, p tableStorePin, fields *bitcoinFieldSet, data []byte) error {
+	if fields.meta.From != h.Through+1 || fields.meta.Fields != h.Plan.Fields || fields.meta.To > h.Plan.To {
+		return errTableSegmentDamage
+	}
+	key, err := p.writeSegmentObject(ctx, data)
+	if err != nil {
+		return err
+	}
+	last := hash256(fields.headers[len(fields.headers)-1].Header[:])
+	h.Through, h.Tip = fields.meta.To, reverseHex(last[:])
+	h.Bytes += int64(len(data))
+	h.Tail = append(h.Tail, tableSegmentRef{fields.meta.From, fields.meta.To, key, int64(len(data))})
+	if len(h.Tail) == tableSegmentPageSize {
+		raw, _ := json.Marshal(h.Tail)
+		hash, err := p.writeSegmentObject(ctx, raw)
+		if err != nil {
+			return err
+		}
+		h.Pages = append(h.Pages, hash)
+		h.Tail = nil
+	}
+	return p.writeHead(ctx, h)
+}
+
+func (h *tableSegmentHead) ref(p tableStorePin, chunk int) (tableSegmentRef, error) {
+	var zero tableSegmentRef
+	if chunk < 0 || chunk >= h.segments() {
+		return zero, fmt.Errorf("chunk is outside the saved range")
+	}
+	page := chunk / tableSegmentPageSize
+	if page == len(h.Pages) {
+		return h.Tail[chunk%tableSegmentPageSize], nil
+	}
+	digest := h.Pages[page]
+	raw, err := recipeStoreReadBounded(p.segmentBlobPath(digest), tableSegmentPageSize*256)
+	var refs []tableSegmentRef
+	if err != nil || recipeStoreHash(raw) != digest || json.Unmarshal(raw, &refs) != nil ||
+		len(refs) != tableSegmentPageSize || !h.validRefs(refs) {
+		return zero, errTableSegmentDamage
+	}
+	return refs[chunk%tableSegmentPageSize], nil
+}
+func (h *tableSegmentHead) openChunk(ctx context.Context, p tableStorePin, chunk int) (*bitcoinFieldSet, tableSegmentRef, error) {
+	r, err := h.ref(p, chunk)
+	if err != nil {
+		return nil, r, err
+	}
+	path := p.segmentBlobPath(r.Hash)
+	if err = updateapply.CheckPath(path); err != nil {
+		return nil, r, err
+	}
+	f, revision, n, err := openBitcoinFieldFile(path)
+	if err != nil {
+		return nil, r, err
+	}
+	if f == nil {
+		return nil, r, errTableSegmentDamage
+	}
+	defer f.Close()
+	if revision != r.Hash || int64(n) != r.Bytes {
+		return nil, r, errTableSegmentDamage
+	}
+	s, err := loadBitcoinFieldSnapshot(ctx, f, revision, n)
+	if err != nil {
+		return nil, r, err
+	}
+	if s.meta != newBitcoinFieldMeta(r.From, r.To, h.Plan.Fields) || s.additional != 0 {
+		return nil, r, errTableSegmentDamage
+	}
+	for i := range s.headers {
+		if s.available(i) != h.Plan.Fields {
+			return nil, r, errTableSegmentDamage
+		}
+	}
+	return s, r, nil
+}
+
+// Preserve the exact vectors through the last complete height if a later
+// body is missing or too big. No retry loop and no partial block is committed.
+func (a *app) collectSegment(ctx context.Context, h tableSegmentHead, limit int) (*bitcoinFieldSet, string, error) {
+	from := h.Through + 1
+	to := min(h.Plan.To, from+bitcoinFieldMaxBlocks-1)
+	headers, err := a.tableHeaderBatch(ctx, from, to)
+	if err != nil {
+		return nil, "", err
+	}
+	s := &bitcoinFieldSet{meta: newBitcoinFieldMeta(from, to, h.Plan.Fields)}
+	blocked := ""
+	for height := from; height <= to; height++ {
+		prior := *s
+		err := a.appendBitcoinHeight(ctx, s, height, headers, nil)
+		if errors.Is(err, errTableMissing) {
+			blocked = fmt.Sprintf("Missing local block %d. Supply it and continue.", height)
+		} else if errors.Is(err, errBitcoinFieldSize) || err == nil && s.size() > limit {
+			if height == from {
+				return nil, "", errBitcoinFieldSize
+			}
+		} else if err != nil {
+			return nil, "", err
+		} else {
+			continue
+		}
+		if height == from {
+			return nil, blocked, nil
+		}
+		*s = prior
+		s.meta.To = height - 1
+		break
+	}
+	s.finishBitcoinFields()
+	return s, blocked, nil
+}

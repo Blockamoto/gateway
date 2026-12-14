@@ -1,5 +1,5 @@
 /* One compact editing surface above all six levels of the Bitcoin grid. */
-#workspace-table-panel[data-table-source=collections] :is(.tf-stage,.tf-tools),.tf-dialog [hidden],.tf-stage [hidden]{display:none!important}
+.tf-dialog [hidden],.tf-stage [hidden]{display:none!important}
 #workspace-table-panel .table-source-bar{gap:12px;flex-wrap:wrap;padding:5px 10px}
 .tf-stage{flex:none;min-width:0;background:var(--panel);container-type:inline-size}
 .tf-tools,.tf-bar,.tf-actions,.tf-top{display:flex;align-items:center;gap:6px;min-width:0}
@@ -129,4 +129,154 @@
 }
 .sheet-grid td:is([data-formula-check=mismatch],[data-formula-check=error]) .sheet-value::before{
   content:'!';font-weight:700
+}
+
+/* The field index is a profile-level result, distinct from browser drafts. */
+#workspace-table-panel .tf-tools #tf-index{font-weight:600}
+#tf-index[data-index-state=ready]::before,.tf-track[data-state=ready] .tf-track-manage::before{
+  content:"";display:inline-block;width:6px;height:6px;border-radius:100%;background:var(--timeline-saved);margin-right:5px;vertical-align:2px
+}
+#tf-index-dialog{width:min(625px,calc(100vw - 24px));grid-template-columns:minmax(0,1fr);font-variant-numeric:tabular-nums}
+.tf-index-head,.tf-index-summary,.tf-index-pages,.tf-index-meter,.tf-index-confirm{
+  display:flex;align-items:center;gap:8px;font-size:12px;min-width:0
+}
+.tf-index-head>span{color:var(--muted)}
+.tf-dialog .tf-index-head>button,.tf-dialog .tf-index-summary>button{margin-inline-start:auto}
+.tf-index-formula{font:12px/1.5 ui-monospace,Consolas,monospace;overflow-wrap:anywhere;border-radius:5px;background:var(--bg);padding:9px 10px}
+.tf-index-form{display:grid;grid-template-columns:1fr 1fr auto;align-items:end;gap:10px}
+.tf-index-bound{display:grid;gap:5px;min-width:0;color:var(--muted);font-size:12px}
+.tf-dialog .tf-index-form input{height:34px;min-height:34px;width:100%;padding:6px 8px}
+.tf-dialog .tf-index-form button{height:34px;min-width:110px;font-weight:650}
+.tf-dialog button:disabled{cursor:default;opacity:.52}
+.tf-index-form+.tf-description{margin-top:-6px}
+.tf-index-meter progress{accent-color:var(--accent);width:100%;min-width:0;flex:1}
+.tf-index-summary{padding-top:12px;border-top:1px solid var(--line)}
+.tf-index-summary strong{overflow-wrap:anywhere}
+.tf-index-summary button{flex-shrink:0}
+.tf-index-confirm{padding:10px;line-height:1.5;flex-wrap:wrap;justify-content:flex-end;border-radius:5px;background:color-mix(in srgb,var(--accent) 9%,var(--bg))}
+.tf-index-confirm span{width:100%}
+.tf-dialog #tf-index-confirm{color:var(--accent);border-color:currentColor}
+.tf-index-values{table-layout:fixed;border-collapse:collapse;width:100%;font-size:12px;text-align:left}
+.tf-index-values td,.tf-index-values th{padding:7px;border-bottom:1px solid var(--line);color:var(--text)}
+.tf-index-values td:last-child{font:12px/1.4 ui-monospace,Consolas,monospace;overflow-wrap:anywhere;user-select:all}
+.tf-index-values th{color:var(--muted);font-weight:500;background:var(--bg)}
+.tf-index-values th:first-child{width:86px}
+.tf-dialog .tf-index-values button{padding:0;min-height:21px;border:0;color:var(--accent);background:transparent;font:inherit}
+.tf-dialog .tf-index-values button:hover{text-decoration:underline}
+.tf-index-pages>span{color:var(--muted);margin:0 auto 0 0}
+.tf-tracks .presentation-heading{display:flex;align-items:center;gap:6px;padding:0 8px 0 12px;box-sizing:border-box}
+.tf-tracks .presentation-heading>button:first-child{font:inherit;flex:1;min-width:0;text-align:left;min-height:20px}
+.tf-tracks .presentation-heading>button:first-child::before{content:"ƒx";font:italic 600 12px Georgia,serif;margin-right:6px;color:var(--accent)}
+.tf-tracks .tf-track-group .presentation-heading>button::before{content:"▸"}
+.tf-tracks .tf-track-group .presentation-heading>button[aria-expanded=true]::before{content:"▾"}
+.tf-track-group{font-weight:600;background:var(--bg)}
+.tf-tracks .presentation-heading small{font-size:10px;color:var(--muted);max-width:32%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tf-tracks .tf-track-manage{color:var(--accent);padding:2px 5px;border:1px solid var(--line);border-radius:4px;font-size:10px;flex:0 1 auto;max-width:44%;min-height:20px}
+.tf-tracks .presentation-heading button:hover{color:var(--accent);text-decoration:underline}
+.tf-tracks .presentation-heading button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.tf-track:not([data-state=ready]) .presentation-lane span,.tf-track-group .presentation-lane span{font-weight:400}
+.tf-track[data-state=stale] .tf-track-manage,.tf-track[data-state=damaged] .tf-track-manage{color:var(--bad,#dc5645)}
+@media(max-width:650px){
+  .tf-tools{flex-basis:100%;flex-wrap:nowrap}
+  #workspace-table-panel .tf-tools #tf-fields{width:auto;flex:1;min-width:50px}
+  #workspace-table-panel .tf-tools button{padding-inline:4px}
+}
+@media(max-width:470px){
+  .tf-index-form{gap:6px;grid-template-columns:1fr 1fr}
+  .tf-index-form button{grid-column:1/-1}
+  .tf-index-values td,.tf-index-values th{padding:4px}
+  .tf-index-values th:first-child{width:66px}
+  .tf-index-values td:last-child{font-size:11px}
+}
+
+.tf-index-page,.tf-source-results{display:grid;min-width:0;gap:12px;grid-template-columns:minmax(0,1fr)}
+.tf-index-head,.tf-index-summary{flex-wrap:wrap}
+.tf-index-tabs{display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding-bottom:8px;border-bottom:1px solid var(--line)}
+.tf-dialog .tf-index-tabs button{border-color:transparent;font-weight:600}
+.tf-index-tabs button[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 10%,var(--panel));color:var(--accent)}
+.tf-source-choices{border:0;min-width:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px 12px;margin:0}
+.tf-source-choices label{display:flex;align-items:center;gap:6px;font-size:12px;min-width:0}
+.tf-dialog .tf-source-choices input{width:15px;height:15px;min-height:15px;flex:0 0 15px;cursor:pointer;accent-color:var(--accent);padding:0}
+.tf-source-search{display:flex;gap:6px;align-items:center}
+.tf-dialog .tf-source-search :is(select,input){min-width:0}
+.tf-source-results{gap:8px}
+.tf-source-results .tf-description:empty{display:none}
+.tf-source-results>button{justify-self:start}
+.tf-source-scroll{max-height:29vh;overflow:auto;min-width:0;scrollbar-width:thin;outline-offset:1px}
+.tf-source-grid{border-collapse:separate;border-spacing:0;text-align:left;font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap;user-select:text}
+.tf-source-grid th,.tf-source-grid td{padding:4px 7px;border-bottom:1px solid var(--line);height:26px}
+.tf-source-grid th{position:sticky;top:0;z-index:1;background:var(--bg);color:var(--muted);font-weight:500}
+.tf-source-grid tbody tr:hover{background:color-mix(in srgb,var(--accent) 6%,var(--panel))}
+.tf-source-grid td button{padding:2px 4px;color:var(--accent);min-height:20px;font:inherit;border:0;margin-right:4px}
+.tf-source-grid td button:hover{text-decoration:underline}
+.tf-source-grid td textarea{width:19em;min-height:48px}
+.tf-index-head>.tf-description{flex:1 1 200px}
+.tf-dialog .tf-index-head>button+button,.tf-dialog .tf-index-summary>button+button{margin-inline-start:0}
+@media(max-width:520px){
+  .tf-source-choices{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .tf-source-search{flex-wrap:wrap}
+  .tf-dialog .tf-source-search select{width:100%}
+  .tf-index-summary strong,.tf-index-head>strong:first-child:last-of-type{width:100%}
+}
+
+#tf-index-dialog .tf-index-tabs button[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 14%,var(--panel));color:var(--accent);border-color:color-mix(in srgb,var(--accent) 38%,var(--panel))}
+.tf-calc-line{display:grid;align-items:end;gap:8px;grid-template-columns:minmax(150px,1.6fr) minmax(80px,1fr) auto}
+.tf-dialog .tf-calc-line :is(input,select){width:100%}
+.tf-dialog .tf-calc-line :is(button,input,select){height:34px}
+.tf-dialog #tf-calc-definition{width:100%;min-height:200px;white-space:pre;overflow:auto;margin:8px 0}
+.tf-calc-report{font-size:12px}
+.tf-dialog .tf-index-tabs{gap:4px}
+.tf-source-grid td details summary{cursor:pointer;color:var(--accent)}
+.tf-source-grid td details code{display:block;max-width:250px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:all}
+@media(max-width:500px){
+ .tf-calc-line{grid-template-columns:minmax(90px,1fr) auto}
+ .tf-calc-line>label:first-child{grid-column:1/-1}
+ #tf-index-dialog .tf-index-tabs button{padding-inline:6px}
+}
+
+.tf-dialog .tf-result-find{display:flex;flex-wrap:wrap}
+.tf-dialog .tf-result-find #tf-calc-table{flex:0 1 170px;max-width:100%}
+.tf-dialog .tf-result-find #tf-calc-kind{flex:0 1 130px}
+.tf-dialog .tf-result-find #tf-calc-filter{min-width:125px;flex:1 1 140px}
+@media(max-width:540px){
+ .tf-dialog .tf-result-find #tf-calc-table{flex-basis:100%}
+ .tf-dialog .tf-result-find #tf-calc-kind{flex-basis:100%}
+}
+.tf-field-coverage{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:3px 14px;margin:6px 0 0}
+.tf-field-coverage dd{margin:0;overflow-wrap:anywhere;color:var(--text)}
+
+.sheet-grid td[data-saved-hash]{box-shadow:inset 0 -2px var(--ok,#51ab83)}
+.tf-dialog #tf-runs{width:100%;font-weight:600}
+.tf-dialog #tf-run-status{font-size:12px;text-wrap:pretty}
+.tf-dialog .tf-index-head:has(#tf-run-status:empty):has(#tf-run-save[hidden]){display:none}
+.tf-track .tf-track-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Wide results for saved data. Keep the original narrow hash form. */
+#tf-index-dialog:is([data-section=calculate],[data-section=data],[data-section=long]){width:min(1024px,calc(100vw - 24px))}
+#tf-index-dialog .tf-source-scroll{max-height:clamp(160px,37dvh,360px);border:1px solid var(--line);border-radius:6px}
+#tf-index-dialog .tf-source-scroll:has(table:empty){display:none}
+#tf-index-dialog .tf-source-grid{min-width:100%;font-size:12px}
+.tf-run-help{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;line-height:1.5;font-size:12px;color:var(--muted);margin-top:-8px}
+.tf-run-help[data-check=missing]{margin-top:0;border-inline-start:2px solid var(--accent);padding-inline-start:10px;color:var(--text)}
+.tf-run-help span{flex:1 1 60%;overflow-wrap:anywhere}
+.tf-run-help button{max-width:100%}
+.tf-source-grid tr:focus-within{background:color-mix(in srgb,var(--accent) 6%,var(--panel))}
+#tf-index-dialog .tf-source-grid td{font-variant-numeric:tabular-nums}
+#tf-index-dialog .tf-source-grid td:first-child,#tf-index-dialog .tf-source-grid th:first-child{position:sticky;left:0;background:var(--panel);border-inline-end:1px solid var(--line);max-width:35vw;overflow:hidden;text-overflow:ellipsis}
+#tf-index-dialog .tf-source-grid th:first-child{background:var(--bg);z-index:2}
+
+#tf-export-dialog{font-variant-numeric:tabular-nums;grid-template-columns:minmax(0,1fr)}
+#tf-export-dialog>strong{overflow-wrap:anywhere}
+.tf-export-fields{display:grid;grid-template-columns:1.4fr .9fr;gap:12px 8px;min-width:0}
+.tf-export-fields :is(select,input){width:100%;min-width:0;box-sizing:border-box}
+#tf-export-dialog .tf-actions{display:flex;gap:6px;flex-wrap:wrap}
+#tf-export-dialog .tf-description{overflow-wrap:anywhere}
+#tf-export-dialog #tf-export-status{font-size:13px;line-height:1.5}
+#tf-index-dialog .tf-index-pages{flex-wrap:wrap}
+#tf-index-dialog .tf-index-pages>span{min-width:5em}
+#tf-index-dialog .tf-index-pages #tf-calc-export-rows{margin-right:auto}
+@media(max-width:480px){
+  #tf-export-dialog{padding:14px}
+  #tf-index-dialog .tf-index-pages{justify-content:flex-end;gap:5px}
+  #tf-index-dialog .tf-index-pages:has(#tf-calc-export-rows)>span{flex-basis:100%}
 }

@@ -127,5 +127,6 @@
     }
     return {columns,compare,positionOf};
   }
-  host.GatewayBitcoinFormulas={create,find,includes,definitions,sources,bindPage,parentValue};
+  const fixed=/^block\.(\d{1,10}|[a-f0-9]{64})(?:\.tx\.(\d{1,9})(?:\.(output|input)\.(\d{1,9}))?)?\.(\w+)$/;
+  host.GatewayBitcoinFormulas={fixed,create,find,includes,definitions,sources,bindPage,parentValue};
 })(typeof window==='undefined'?globalThis:window);

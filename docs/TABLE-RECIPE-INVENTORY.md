@@ -1,8 +1,8 @@
 # Previous recipes in Table
 
-Follow the [field-by-field plan](TABLE-PARITY-PLAN.md) for the review order and the first Block hash test. Restore Gateway 0.7.9 behaviour first. This list maps 46 historical examples to fields and checks. It introduces no new formulas, protocol buttons, imports or changes to saved data.
+See the [current results by index and example](TABLE-RELEASE-CHECKS.md) and the [field-by-field plan](TABLE-PARITY-PLAN.md) for the review order. Restore Gateway 0.7.9 behaviour first. This list maps 46 historical examples to fields and checks. It introduces no new formulas, protocol buttons, imports or changes to saved data.
 
-Start with the block hash in [Bitcoin fields](examples/bitcoin-fields.table.json). Inspect `Block hash = REVERSE_BYTES(HASH256(header_hex))`, save that one field, reload it and compare with the selected chain. The next question is whether it can be indexed, verified and recovered after the row leaves the screen. Table currently calculates on loaded rows. A saved formula alone cannot answer that question.
+Start with the block hash in [Bitcoin fields](examples/bitcoin-fields.table.json). Inspect `Block hash = REVERSE_BYTES(HASH256(header_hex))`, save that one field, reload it and compare with the selected chain. Use [Index → Block hash](TABLE-INDEXING.md) to save and verify it after the row leaves the screen. Saving the formula alone keeps its definition in the browser.
 
 **How to read the tables.** The numbers refer to the [historical library audit](ALCHEMY-RECIPE-PARITY.md). **Kept** means one of the 22 examples available in the final Alchemy library. **Retired** means one of 24 examples that depended on bundled decisions. Both labels describe history. Each proposed field gets its own definition in Table. Work down a row one field at a time. The last column identifies a check to pass before claiming that capability.
 

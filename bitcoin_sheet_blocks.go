@@ -241,6 +241,9 @@ func (a *app) sheetBlocksPage(ctx context.Context, q sheetBlocksQuery) (sheetBlo
 		}
 		page.Rows = append(page.Rows, row)
 	}
+	if err := local.saved.confirm(); err != nil {
+		return sheetBlocksPage{}, err
+	}
 	if end < page.Total {
 		page.Next = end
 	}

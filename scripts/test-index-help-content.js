@@ -49,3 +49,14 @@ console.log('PASS Headers and Raw Blocks help, dependency classification, indepe
 const recipe=text(help.get('sample',{savedRecipe:true,recipe:'blocks\nstate from 0\ningredient value_sats\nsum by tx\ncollect totals every 2016\nbranch totals\ncollect cumulative running'}));
 for(const phrase of ['from block 0','sum by transaction','difficulty period','cumulative','running total'])assert(recipe.includes(phrase),phrase);
 assert.match(text(help.get('simple',{savedRecipe:true,recipe:'blocks\ntransactions\noutputs',schema:{value_sats:'uint'}})),/outputs.*value_sats/);
+assert.match(recipe,/Gateway profile/);
+assert.match(recipe,/Table opens your current formulas separately/);
+assert.match(recipe,/Index in Table/);
+assert.match(text(help.get('group:blocks')),/Index, then Bitcoin data/);
+assert.match(text(help.get('headers')),/Resume headers/);
+assert.match(text(help.get('block-height')),/Block hash in Table/);
+for(const body of [recipe,...ids.map(id=>text(help.get(id)))])
+  assert.doesNotMatch(body,/Browse saved fields|saved rows|collection|bottle|vial|Alchemy/i);
+const incomplete=text(help.get('historical',{savedRecipe:true,recipe:'blocks\ningredient value_sats\ncollect subtotal field'}));
+assert.match(incomplete,/subtotal/,'A truncated field description must remain readable');
+console.log('PASS profile recipes and Table formulas use distinct help without retired actions.');

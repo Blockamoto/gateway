@@ -1,0 +1,92 @@
+{
+  "format": "gateway.table-match/1",
+  "name": "SRC-20 framed output messages",
+  "start": 793068,
+  "keep_payload": true,
+  "registries": [],
+  "frame": {
+    "length_bytes": 2,
+    "prefix": "7374616d703a"
+  },
+  "carriers": [
+    {
+      "name": "p2wsh",
+      "from": 865000,
+      "first_output": 1,
+      "prefix": "0020",
+      "suffix": "",
+      "max_size": 34,
+      "length": 32
+    },
+    {
+      "name": "multisig",
+      "from": 793068,
+      "first_output": 0,
+      "prefix": "51",
+      "suffix": "53ae",
+      "max_size": 205,
+      "pushes": {
+        "count": 3,
+        "lengths": [
+          33,
+          65
+        ],
+        "take": 2,
+        "trim": 1
+      },
+      "mask": "arc4_first_prev_txid"
+    }
+  ],
+  "readers": [
+    {
+      "name": "messages",
+      "from": "body_hex",
+      "format": "json",
+      "fields": [
+        {
+          "name": "protocol",
+          "path": [
+            "p"
+          ],
+          "type": "text"
+        },
+        {
+          "name": "operation",
+          "path": [
+            "op"
+          ],
+          "type": "text"
+        },
+        {
+          "name": "ticker",
+          "path": [
+            "tick"
+          ],
+          "type": "text"
+        },
+        {
+          "name": "amount",
+          "path": [
+            "amt"
+          ],
+          "type": "quantity"
+        },
+        {
+          "name": "amount_units_18",
+          "path": [
+            "amt"
+          ],
+          "type": "units",
+          "scale": 18
+        }
+      ],
+      "where": [
+        {
+          "key": "protocol",
+          "equals": "src-20",
+          "fold": true
+        }
+      ]
+    }
+  ]
+}

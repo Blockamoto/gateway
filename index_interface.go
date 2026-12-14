@@ -22,6 +22,10 @@ import (
 func (a *app) registerIndexRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/table/block", a.handleTableBlock)
 	mux.HandleFunc("/api/v1/table/blocks", a.handleTableBlocks)
+	mux.HandleFunc("/api/v1/table/block-hashes", a.handleTableBlockHashes)
+	mux.HandleFunc("/api/v1/table/bitcoin-fields", a.handleBitcoinFields)
+	mux.HandleFunc(tableRunsRoute, a.handleTableRuns)
+	mux.HandleFunc(tableSegmentsRoute, newTableSegments(a).handle)
 	mux.HandleFunc("/api/v1/table/saved", a.handleTableSaved)
 	mux.HandleFunc("/api/v1/table/saved-blocks", a.handleTableSavedBlocks)
 	mux.HandleFunc("/api/v1/index/lookup", a.handleBLookup)

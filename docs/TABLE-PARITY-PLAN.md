@@ -1,6 +1,6 @@
 # Gateway Table · field-by-field plan for 0.7.9
 
-**For review only.** The first proposed change is to index and reopen **one field, Block hash**. The calculation already works. The question is whether Table can keep a verifiable result when the block leaves the screen. Stop for review there. Leave all other recipes and installed indexes in place.
+**Experimental branch.** [Review the results and remaining checks](TABLE-RELEASE-CHECKS.md) or [try the Windows walkthrough](TABLE-INDEXING.md). The plan below records the original field order and acceptance criteria.
 
 [First field](#first-field) · [Build order](#build-order) · [Review checklist](#review-checklist) · [All 46 previous recipes](TABLE-RECIPE-INVENTORY.md) · [Legacy stores](080-INDEX-MIGRATION.md)
 
@@ -15,7 +15,7 @@ Use the [0.7.9 release notes](https://github.com/Blockamoto/gateway/blob/v0.7.9/
 | 46 former Alchemy examples | Map all 22 formerly available and 24 retired examples to ordinary fields. Several produce parts of one index. Prioritise only the parts needed by 0.7.9, then revisit the rest. |
 | Gateway outside Table | Keep the explorer, Timeline, connection choices, offline access, settings and data management usable throughout. Record any deliberate differences before signing off. |
 
-**Current starting point.** [Table](TABLE-FORMULAS.md) can evaluate 44 Bitcoin formulas among 68 columns on loaded rows. It supports original positions, relative and fixed references, earlier-sibling sums over numeric source fields, named JavaScript and recipe export/import. Those files contain definitions. Durable calculated columns, general joins between saved columns and reversible state across blocks still need to be proved in this engine. A legacy reader or a passing screen test alone cannot establish that.
+**Starting point before the indexing preview.** [Table](TABLE-FORMULAS.md) can evaluate 44 Bitcoin formulas among 68 columns on loaded rows. It supports original positions, relative and fixed references, earlier-sibling sums over numeric source fields, named JavaScript and recipe export/import. Those files contain definitions. Durable calculated columns, general joins between saved columns and reversible state across blocks still need to be proved in this engine. A legacy reader or a passing screen test alone cannot establish that.
 
 ## First field
 

@@ -1,0 +1,52 @@
+# Table offline smoke tests
+
+Run this from the root of a clean Table checkout on a Linux development machine or a cloud worker with Python 3, Node.js and Go already on PATH. A practical toolchain is Python 3.12, Node.js 22 and Go 1.27. Use a writable temporary directory and Go build cache.
+
+```sh
+python3 scripts/test-table-offline.py
+```
+
+The runner uses standard libraries. It sets `GO111MODULE=off`, `CGO_ENABLED=0` and `GOTOOLCHAIN=local`, disables Go module downloads and ignores inherited Gateway settings. It runs without a browser, an npm install, an explorer process, a user profile, a Bitcoin node or a network connection. Go HTTP tests use in-process handlers and temporary data directories.
+
+A successful run exits with code 0 and prints the tested totals. The state tests use a temporary folder, populated with verified copies of the first 171 public mainnet blocks. This includes the first spend in block 170, the source output in block 9 and the five 0.7.9 reference checkpoints. An unexpected Go skip or an empty Go selection fails the run.
+
+## Build the Windows test ZIP
+
+Use a clean checkout in a neutral directory outside personal home folders and GOPATH. Gateway’s Go imports embed the checkout path in the executable even with `-trimpath`. The packager applies the [release path checks](../BUILDING.md). On a cloud worker use a fresh directory under `/tmp` if the checkout is in a home directory. For a byte comparison, keep the toolchain, source path, line endings and archive name identical. Choose a new output directory on subsequent runs. This command only creates a local artifact.
+
+```sh
+python3 scripts/build-table-windows.py --archive build/Gateway-Table.zip
+```
+
+The script cross-compiles Windows x64, packages the executable with an offline marker, editable examples, guides and 171 blocks, then checks the archive against its inputs. Extract the **whole ZIP** to a new directory on the Windows test machine. Leave the marker and data folder beside the executable. [Try the block 9 spend](TABLE-INDEXING.md).
+
+The public fixture in `testdata/table-0-170.bin` is a 38,530-byte sequence of Bitcoin mainnet records. Each record contains network magic, little-endian body size and the unmodified public block. It was assembled from the hash-named test fixtures in height order. [The sample reader](../scripts/table_sample.py) checks a pinned SHA-256, framing, header links, proof of work, parsed bodies and the pinned terminal block. It contains no Gateway profile. To inspect the records separately, run `python3 scripts/table_sample.py build/inspect-sample` into a new directory.
+
+## Coverage
+
+- Field formulas, original positions, byte offsets, witness data, frozen 0.7.9 block hash references and JSON/CSV export.
+- Match and state recipes, including repeated instructions, public message and parcel examples, range allocation, spent outputs, rollback and scan pages.
+- Header, body and field selection, sparse reads, restart without original block files, revisions, concurrent replacement, damage detection, additive backfill and resumable chunks.
+- Embedded Table assets and the worker security policy. Executing custom JavaScript inside a browser worker needs a separate browser run.
+
+Keep the repository fixtures intact, including `experiment-b/fixtures/{0,1}.raw`, `testdata/table-header-reference-079.json`, `testdata/table-0-170.bin`, `docs/bitmap-evidence`, the example recipes and embedded assets. The runner does not fetch replacements.
+
+## Extended checks
+
+Run these separately from the repository root with `GO111MODULE=off` and `CGO_ENABLED=0` when the listed local files exist. The smoke runner deliberately excludes them even on a machine with those files.
+
+| Go test | Additional read-only inputs |
+| --- | --- |
+| `TestBitcoinTableOriginalPositions` | `experiment-b/fixtures/908657.raw` |
+| `TestBitcoinFieldsMainnetWitness`, `TestTableNativeWitness` | The same raw block and `GATEWAY_TABLE_TEST_HEADERS` through height 908657 |
+| `TestTableSegmentsLongHeaders` | `GATEWAY_TABLE_TEST_HEADERS` through height 1029 |
+| `TestTableBlockHashesCompetingHeader` | `GATEWAY_BENCH_HEADERS` through height 478559 |
+
+Both header variables refer to a file of consecutive 80-byte mainnet headers beginning at Genesis. For example, with the file available locally, run
+
+```sh
+GO111MODULE=off CGO_ENABLED=0 GATEWAY_TABLE_TEST_HEADERS=/path/to/headers.bin \
+  go test -count=1 -v -run '^TestTableSegmentsLongHeaders$' .
+```
+
+Live browser tests need a running preview and Playwright with a compatible browser. Some existing drivers assume a local Codex installation and Microsoft Edge. The Windows portable executable, tray and updater checks need a Windows host. Legacy replay and full-chain comparisons require their own archives or release checkout. This smoke test makes no full-chain parity claim.

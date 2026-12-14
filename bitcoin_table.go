@@ -20,6 +20,7 @@ const tableBlockCacheSize = 4
 type tableBlockCache struct {
 	mu     sync.Mutex
 	bodies [tableBlockCacheSize]workbenchSourceBlock
+	saved  nativeTableCatalogCache
 }
 
 func (c *tableBlockCache) lookup(target blockTarget) workbenchSourceBlock {
@@ -269,7 +270,11 @@ func (a *app) handleTableBlock(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply := map[string]any{"height": q.height, "block_hash": target.HashDisplay, "authority": target.ChainAuthority, "state": "missing_body", "rows": []map[string]any{}, "total": 0}
+	var selected nativeTableHint
 	body, err := a.tableOpenBlock(ctx, target, fetch)
+	if !fetch && errors.Is(err, errTableMissing) {
+		body, err = a.openSavedBitcoinTableBlock(ctx, target, &selected)
+	}
 	if errors.Is(err, errTableMissing) {
 		writeJSON(w, reply)
 		return
@@ -296,6 +301,10 @@ func (a *app) handleTableBlock(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err = a.checkWorkbenchSelectedTarget(ctx, target); err != nil {
+		jsonError(w, 409, err)
+		return
+	}
+	if err = selected.confirm(a); err != nil {
 		jsonError(w, 409, err)
 		return
 	}

@@ -1,0 +1,172 @@
+// This test is compiled only inside an isolated copy of v0.7.9.
+// The selected release owns the parser and all three state machines.
+// No active Gateway data directory, peers or HTTP server are involved.
+package main
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+type tableSampleOutput struct {
+	Position, TxID, Script, Kind, Destination string
+	Value                                     uint64
+}
+type tableSampleRanges struct {
+	State    string
+	Ranges   []satRange
+	Retained bool
+}
+type tableSamplePoint struct {
+	Output string
+	Offset uint64
+	State  string
+}
+type tableSampleAddress struct {
+	Balance, Received uint64
+	Current, History  []string
+}
+type tableSampleCheckpoint struct {
+	Height       int64
+	BlockHash    string
+	Count, Total uint64
+	Live         map[string]utxoCoin
+	Addresses    map[string]tableSampleAddress
+	Ranges       map[string]tableSampleRanges
+	Points       map[uint64]tableSamplePoint
+	Outputs      []tableSampleOutput
+}
+
+func TestTableReleaseSample(t *testing.T) {
+	ctx := context.Background()
+	check := func(e error) {
+		t.Helper()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	root := t.TempDir()
+	// Keep sat and address-history publication isolated from each other.
+	u, err := openUTXOStoreContext(ctx, root)
+	check(err)
+	check((&app{dataDir: root}).writeIndexLivePolicy(indexLivePolicy{Index: "utxo-state", Enabled: true, Retention: "pruned"}))
+	sat, err := openIndexStore(t.TempDir(), "sat-state")
+	check(err)
+	sat.retainSatHistory = true
+	addresses, err := openAddressHistoryStoreContext(ctx, t.TempDir())
+	check(err)
+	var checkpoints []tableSampleCheckpoint
+	var hashes []string
+	data, err := os.ReadFile("selected.json")
+	check(err)
+	check(json.Unmarshal(data, &hashes))
+	if len(hashes) != 171 || hashes[0] != genesisHashDisplay {
+		t.Fatal("invalid 0..170 source list")
+	}
+	var outputs []tableSampleOutput
+	hashAt := func(h int64) (string, error) {
+		if h < 0 || h >= int64(len(hashes)) {
+			return "", fmt.Errorf("unknown height %d", h)
+		}
+		return hashes[h], nil
+	}
+	for i, hash := range hashes {
+		h := int64(i)
+		if len(hash) != 64 {
+			t.Fatal("invalid block name")
+		}
+		_, err = hex.DecodeString(hash)
+		check(err)
+		body, err := os.ReadFile(filepath.Join("fixtures", hash+".block"))
+		check(err)
+		b, err := parseBlockDetailed(h, hash, body[:80], body, "fixture", false)
+		check(err)
+		check(u.ApplyBlock(ctx, b))
+		check(sat.appendBlock(b, 0, "pruned"))
+		check(addresses.CommitBlockContext(ctx, b, hashAt))
+		for _, tx := range b.Transactions {
+			for _, out := range tx.Outputs {
+				script, err := hex.DecodeString(out.ScriptPubKey)
+				check(err)
+				kind, destination := describeDestinationScript(script)
+				outputs = append(outputs, tableSampleOutput{
+					fmt.Sprintf("%d.%d.%d", out.N, tx.Index, h), tx.TxID, out.ScriptPubKey, kind, destination, out.ValueSats,
+				})
+			}
+		}
+		if i != 0 && i != 1 && i != 9 && i != 169 && i != 170 {
+			continue
+		}
+		t.Logf("checkpoint %d", i)
+		head := u.Head()
+		if head == nil || head.Height != h || head.BlockHash != hash {
+			t.Fatal("UTXO anchor mismatch")
+		}
+		current, err := buildAddressStateContext(ctx, root, nil)
+		check(err)
+		if current.Height != h || current.BlockHash != hash || current.UTXOCommitment != head.Commitment {
+			t.Fatal("address snapshot mismatch")
+		}
+		point := tableSampleCheckpoint{
+			Height: h, BlockHash: hash, Count: head.LiveOutputs, Total: head.TotalValueSats, Outputs: outputs,
+			Live: map[string]utxoCoin{}, Addresses: map[string]tableSampleAddress{},
+			Ranges: map[string]tableSampleRanges{}, Points: map[uint64]tableSamplePoint{},
+		}
+		for _, out := range outputs {
+			coin, found, err := u.LookupBPS(ctx, out.Position)
+			check(err)
+			if found {
+				point.Live[out.Position] = coin
+			}
+			result, err := querySatOutputRangesContext(ctx, sat.profileRoot, out.Position, 100, "")
+			check(err)
+			if result.Snapshot == nil || result.Snapshot.Height != h || result.Snapshot.BlockHash != hash || result.HasMore {
+				t.Fatal("invalid range sample")
+			}
+			point.Ranges[out.Position] = tableSampleRanges{result.State, result.Ranges, result.HistoryRetained}
+			for _, span := range result.Ranges {
+				for _, n := range []uint64{span.Start, span.End - 1} {
+					if _, ok := point.Points[n]; ok {
+						continue
+					}
+					location, err := querySatNumberContext(ctx, sat.profileRoot, n)
+					check(err)
+					if !location.Known || location.Snapshot.Height != h || location.Snapshot.BlockHash != hash {
+						t.Fatal("unknown sat in recorded range")
+					}
+					point.Points[n] = tableSamplePoint{location.Output, location.Offset, location.State}
+				}
+			}
+			if out.Destination == "" {
+				continue
+			}
+			if _, done := point.Addresses[out.Destination]; done {
+				continue
+			}
+			live, err := lookupAddressStateContext(ctx, root, out.Script, 100, "")
+			check(err)
+			history, err := addresses.QueryContext(ctx, out.Destination, "", 100, hashAt)
+			check(err)
+			if !live.Complete || live.HasMore || history.HasMore || live.Checkpoint.BlockHash != hash || history.Snapshot.BlockHash != hash {
+				t.Fatal("address sample incomplete")
+			}
+			addr := tableSampleAddress{Balance: live.BalanceSats, Received: history.ReceivedSats}
+			for _, row := range live.Outputs {
+				addr.Current = append(addr.Current, row.Output)
+			}
+			for _, row := range history.Outputs {
+				addr.History = append(addr.History, row.Output)
+			}
+			point.Addresses[out.Destination] = addr
+		}
+		checkpoints = append(checkpoints, point)
+	}
+	data, err = json.Marshal(checkpoints)
+	check(err)
+	check(os.WriteFile("reference.json", data, 0600))
+}

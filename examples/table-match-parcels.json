@@ -1,0 +1,103 @@
+{
+  "format": "gateway.table-match/1",
+  "name": "Standard Parcels",
+  "start": 792435,
+  "stack": {
+    "annex_prefix": "50",
+    "select": "item = item_count - IF(annex, 3, 2)",
+    "exclude_coinbase": true
+  },
+  "match": {
+    "prefix": [
+      {
+        "push": ""
+      },
+      {
+        "opcode": 99
+      },
+      {
+        "push": "6f7264"
+      }
+    ],
+    "end": 104,
+    "numeric_pushes": true,
+    "separator": ""
+  },
+  "tags": [
+    {
+      "key": "01",
+      "name": "content_type",
+      "decode": "utf8",
+      "missing": "application/octet-stream"
+    },
+    {
+      "key": "09",
+      "name": "content_encoding",
+      "decode": "utf8"
+    },
+    {
+      "key": "03",
+      "name": "parents",
+      "decode": "reference",
+      "multiple": "all",
+      "infix": "i"
+    },
+    {
+      "key": "0b",
+      "name": "delegate",
+      "decode": "reference",
+      "infix": "i"
+    },
+    {
+      "key": "05",
+      "name": "metadata_hex",
+      "decode": "hex",
+      "multiple": "join"
+    },
+    {
+      "key": "02",
+      "name": "pointer",
+      "decode": "u64le"
+    }
+  ],
+  "formulas": [
+    "id = CONCAT(txid, \"i\", occurrence)",
+    "blocator = CONCAT(tx_index, \"i\", occurrence, \".\", height)",
+    "content_sha256 = SHA256(data)"
+  ],
+  "keep_payload": true,
+  "registries": [
+    {
+      "name": "districts",
+      "suffix": ".bitmap",
+      "separator": ".",
+      "media": "text/plain",
+      "media_field": "content_type",
+      "keys": [
+        "district"
+      ],
+      "height_key": "district",
+      "start": 792435
+    },
+    {
+      "name": "parcels",
+      "suffix": ".bitmap",
+      "separator": ".",
+      "media": "text/plain",
+      "media_field": "content_type",
+      "keys": [
+        "transaction",
+        "district"
+      ],
+      "height_key": "district",
+      "start": 792435,
+      "transaction_key": "transaction",
+      "parent": {
+        "registry": "districts",
+        "references": "parents",
+        "id": "id",
+        "require": "input_replay"
+      }
+    }
+  ]
+}

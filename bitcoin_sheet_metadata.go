@@ -58,6 +58,7 @@ type sheetLocal struct {
 	shard        int64
 	catalog      []byte
 	segmentSizes map[uint32]int64
+	saved        *nativeTablePage
 }
 
 func (a *app) sheetLocalMetadata(ctx context.Context) *sheetLocal {
@@ -81,6 +82,7 @@ func (a *app) sheetLocalMetadata(ctx context.Context) *sheetLocal {
 	if a.dataDir == "" {
 		return m
 	}
+	m.saved = a.sheetSavedBodies(ctx)
 	if _, err := os.Stat(rawSegmentDir(a.dataDir)); err != nil {
 		return m
 	}
@@ -134,6 +136,11 @@ func (m *sheetLocal) at(h int64, hash [32]byte, header []byte, needHeader bool) 
 			if hdr, body := sheetCachedPrefix(path, hash); body != nil {
 				return hdr, body
 			}
+		}
+	}
+	if m.saved != nil {
+		if body := m.saved.at(h, hash); body != nil {
+			return header, body
 		}
 	}
 	if m.root == "" {

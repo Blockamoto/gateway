@@ -203,7 +203,11 @@ self.onmessage=async({data:request})=>{
   const {id}=request;
   try{
     let result;
-    if(request.action==='validate')result=validate(request.sources);
+    if(request.action?.startsWith('scan:')){
+      if(!self.GatewayTableScan)importScripts('/shell/table-derived.js','/shell/table-state.js','/shell/table-scan.js');
+      if(request.action==='scan:start'&&request.mode==='match'&&!self.GatewayTableMatch)importScripts('/shell/table-match.js');
+      result=await self.GatewayTableScan.request(request,evaluate);
+    }else if(request.action==='validate')result=validate(request.sources);
     else if(request.action==='evaluate')result=await evaluate(request);
     else fail('Unknown Table worker action.');
     self.postMessage({id,result});

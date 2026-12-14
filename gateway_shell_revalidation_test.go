@@ -6,14 +6,19 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
 func TestShellAssetRevalidation(t *testing.T) {
 	a := &app{}
-	for _, name := range []string{"alchemy.js", "theme.css", "gateway-mark.svg", "recipe-help.html"} {
+	for _, name := range []string{"table-formulas.js", "table-scan.js", "examples/table-state-utxo.json", "theme.css", "gateway-mark.svg", "recipe-help.html"} {
 		t.Run(name, func(t *testing.T) {
-			data, err := gatewayShell.ReadFile("ui/shell/" + name)
+			file := "ui/shell/" + name
+			if strings.HasPrefix(name, "examples/") {
+				file = name
+			}
+			data, err := gatewayShell.ReadFile(file)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -40,18 +45,24 @@ func TestShellAssetRevalidation(t *testing.T) {
 				} else if !bytes.Equal(w.Body.Bytes(), data) {
 					t.Fatal("stale representation")
 				}
+				if strings.HasSuffix(name, ".json") && w.Code == http.StatusOK &&
+					(w.Header().Get("Content-Type") != "application/json; charset=utf-8" || w.Header().Get("X-Content-Type-Options") != "nosniff") {
+					t.Fatal("missing JSON response policy")
+				}
 				if name == "recipe-help.html" && w.Header().Get("Content-Security-Policy") == "" {
 					t.Fatal("missing help policy")
 				}
 			}
 		})
 	}
-	r := httptest.NewRequest("GET", "/shell/index.html", nil)
-	r.Header.Set("If-None-Match", "*")
-	w := httptest.NewRecorder()
-	a.handleShellAsset(w, r)
-	if w.Code != 404 || w.Header().Get("ETag") != "" {
-		t.Fatal("dynamic page exposed")
+	for _, name := range []string{"index.html", "alchemy.js", "collections.js", "collection-browser.js", "bottle-table.js", "examples/unlisted.json"} {
+		r := httptest.NewRequest("GET", "/shell/"+name, nil)
+		r.Header.Set("If-None-Match", "*")
+		w := httptest.NewRecorder()
+		a.handleShellAsset(w, r)
+		if w.Code != 404 || w.Header().Get("ETag") != "" {
+			t.Errorf("unexpected asset exposed: %s", name)
+		}
 	}
 }
 
@@ -71,7 +82,7 @@ func BenchmarkShellAssetTransfer(b *testing.B) {
 	a := &app{}
 	for _, mode := range []string{"full", "repeat"} {
 		b.Run(mode, func(b *testing.B) {
-			r := httptest.NewRequest("GET", "/shell/alchemy.js", nil)
+			r := httptest.NewRequest("GET", "/shell/table-formulas.js", nil)
 			first := httptest.NewRecorder()
 			a.handleShellAsset(first, r)
 			if first.Code != 200 {

@@ -14,7 +14,7 @@ import (
 	"./internal/updateapply"
 )
 
-// Only collection packs and the Block/Range DEX pools follow this setting.
+// Saved Table fields, collection packs and the Block/Range DEX pools follow this setting.
 // Recipe definitions, the worker's temporary previews and the node's chain
 // state remain in the owned profile. Separate profiles never share a writer.
 var gatewayIndexFolderMu sync.RWMutex
@@ -97,7 +97,7 @@ func setGatewayIndexFolder(profile, selected string) (string, error) {
 	if selected == gatewayIndexSelection(profile) {
 		return selected, nil
 	}
-	for _, name := range []string{"track-results-v1", "block-dex-v1", "range-dex-v1"} {
+	for _, name := range []string{"track-results-v1", "block-dex-v1", "range-dex-v1", filepath.Join(tableFieldDirectory, tableBlockHashFile), filepath.Join(tableFieldDirectory, bitcoinFieldFile), filepath.Join(tableFieldDirectory, tableRunsDirectory), filepath.Join(tableFieldDirectory, tableSegmentDirectory)} {
 		path := filepath.Join(current, "recipe-workbench", name)
 		if err = updateapply.CheckPath(path); err != nil {
 			return "", err

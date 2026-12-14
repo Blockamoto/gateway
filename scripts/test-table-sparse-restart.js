@@ -1,7 +1,7 @@
 'use strict';
 
-// Exercise the shipped snapshot, projection UI and disk-only reopen together.
-// Usage: node scripts/test-table-sparse-restart.js <portable directory>
+// Exercise a local selected header chain or a bundled snapshot, with one body and no network.
+// Usage: node scripts/test-table-sparse-restart.js <portable directory> [public headers.bin]
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -45,6 +45,30 @@ async function main() {
     const hash = sha(sha(raw.subarray(0,80))).reverse().toString('hex');
     await fs.writeFile(path.join(profile,'settings.json'), JSON.stringify({headers_paused:true,network_disabled:true,
       core_disabled:true,core_mount_disabled:true,onboarded:true,share_cache:false,privacy_mode:true}));
+    // Portable clients do not generally ship hashes. An explicit file supplies
+    // just the public 80-byte headers to this otherwise empty temporary profile.
+    let hashes, earliest=height;
+    if(process.argv[3]){
+      const headers=await fs.readFile(path.resolve(process.argv[3]));
+      assert.equal(headers.length%80,0);
+      const count=headers.length/80;
+      assert(count>height+30,'Use a chain with a full page after the sample block');
+      assert.deepEqual(headers.subarray(height*80,height*80+80),raw.subarray(0,80));
+      await fs.mkdir(path.join(profile,'headers'));
+      await fs.writeFile(path.join(profile,'headers','headers.bin'),headers);
+      // The next header carries the previous block ID in wire order. This
+      // independently checks the app's scope and sort over calculated hashes.
+      hashes=Buffer.alloc(count*32);
+      earliest=0;
+      for(let i=0;i<count;i++){
+        const start=i*80;
+        if(headers.readUInt32LE(start+68)<headers.readUInt32LE(earliest*80+68))earliest=i;
+        if(i+1<count)headers.copy(hashes,i*32,start+84,start+116);
+        else sha(sha(headers.subarray(start))).copy(hashes,i*32);
+      }
+    }else{
+      hashes=await fs.readFile(path.join(folder,'bootstrap','hashes-mainnet.bin'));
+    }
     const source = path.join(profile,'indexes','sources',hash+'.block');
     await fs.mkdir(path.dirname(source),{recursive:true});
     await fs.writeFile(source,raw);
@@ -60,8 +84,8 @@ async function main() {
       assert.equal(r.status(),200,await r.text());return r.json();
     };
     const src=await get('/api/v1/table/block?height='+height+'&view=outputs&tx_index=2');
-    assert.equal(src.authority,'shipped_block_hashes');
-    assert.equal(src.verification.header_chain_match,false);
+    assert.equal(src.authority,process.argv[3]?'bod_headers':'shipped_block_hashes');
+    assert.equal(src.verification.header_chain_match,!!process.argv[3]);
     const expected=src.rows[1];
     assert.equal(expected.output_index,1);
     const timingsMs={};
@@ -94,11 +118,10 @@ async function main() {
       await form.getByLabel(label+' to',{exact:true}).fill(String(to));
       await form.getByRole('button',{name:'Apply '+name,exact:true}).click();
     }
-    const hashes=await fs.readFile(path.join(folder,'bootstrap','hashes-mainnet.bin'));
     const count=hashes.length/32;
     assert(Number.isInteger(count) && count>height);
     const hashAt=i=>Buffer.from(hashes.subarray(i*32,i*32+32)).reverse().toString('hex');
-    // Compare the global sort against the packaged wire-order records, independent of the API.
+    // Compare the global sort against the expected wire-order records, independent of the API.
     let min=0,max=0;
     for(let i=1;i<count;i++) {
       for(let j=31;j>=0;j--) {
@@ -164,7 +187,7 @@ async function main() {
     await first('Blocks',height);
     assert.equal(await blocks.locator(':scope > thead th[data-filtered]').count(),2);
     await footerButton('Blocks','Reset Blocks').click();await first('Blocks',0);
-    await timed('sortByTimestamp',async()=>{await click('Sort Blocks by Timestamp');await first('Blocks',height);});
+    await timed('sortByTimestamp',async()=>{await click('Sort Blocks by Timestamp');await first('Blocks',earliest);});
     await footerButton('Blocks','Reset Blocks').click();await first('Blocks',0);
     await timed('blockRange',async()=>{
       await apply('Blocks','Height','Block height',height-1,height+1);
@@ -202,7 +225,9 @@ async function main() {
       for(const label of ['Previous '+name,'Next '+name])
         assert(await footerButton(name,label).isVisible(),label);
     }
-    assert(await footerButton('Blocks','Build recipe').isVisible());
+    const toolbar=page.locator('#workspace-table-panel .table-source-bar');
+    for(const name of ['Fields','Functions','Recipe','Field index'])assert(await toolbar.getByRole('button',{name,exact:true}).isVisible(),name);
+    assert.equal(await page.locator('.table-source-switch,.sheet-keep,.table-field-draft').count(),0);
     // Follow the open block through its transactions, then into the following blocks.
     const sticky=await panel.evaluate(async scroller=>{
       const frame=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
@@ -281,7 +306,12 @@ async function main() {
       assert.equal(await number.textContent(),'2.'+height);
       await number.hover();
       assert.equal(await number.evaluate(n=>getComputedStyle(n.closest('td')).outlineStyle),'solid');
-      assert.equal(await arrow.evaluate(n=>getComputedStyle(n,'::before').content.includes(String.fromCodePoint(0x25b8))),true);
+      const glyph=()=>arrow.evaluate(n=>{
+        const style=getComputedStyle(n,'::before');
+        return [style.content,style.transform];
+      });
+      const closedGlyph=await glyph();
+      assert.equal(await arrow.getAttribute('aria-expanded'),'false');
       await number.click();
       assert.equal(await arrow.getAttribute('aria-expanded'),'true','One click on the locator expands');
       await row.locator('td').first().click({position:{x:3,y:10}});
@@ -292,7 +322,7 @@ async function main() {
       assert.equal(await arrow.getAttribute('aria-expanded'),'false','Different cell only selects');
       await other.click();
       assert.equal(await arrow.getAttribute('aria-expanded'),'true','Second click expands');
-      assert.equal(await arrow.evaluate(n=>getComputedStyle(n,'::before').content.includes(String.fromCodePoint(0x25be))),true);
+      assert.notDeepEqual(await glyph(),closedGlyph,'The disclosure icon rotates or changes shape');
       await page.getByRole('button',{name:'Output 1 · transaction 2',exact:true}).waitFor();
     });
     const output=page.getByRole('table',{name:'Outputs',exact:true});
@@ -368,110 +398,48 @@ async function main() {
       assert.equal(scroll.hidden,!scroll.wide);
       assert(!scroll.wide||(scroll.aligned&&scroll.synced&&scroll.isolated&&scroll.reverse),name+JSON.stringify(scroll));
     }
-    await footerButton('Blocks','Build recipe').click();
     await click('Output 1 · transaction 2');
     await first('Script tokens',0);
     const tokens=page.getByRole('table',{name:'Script tokens',exact:true});
-    const tokenBytes=await tokens.locator(':scope > tbody > tr[data-position] > td:nth-child(3) .sheet-hex').allTextContents();
+    const tokenBytes=await tokens.locator(':scope > tbody > tr[data-position] > td:nth-child(2) .sheet-hex').allTextContents();
     assert.equal(tokenBytes.join(''),expected.script_pubkey);
-    const firstToken=tokens.getByRole('checkbox',{name:'Keep token_bytes from Output 1 · transaction 2 · token 0',exact:true});
-    await firstToken.check();
-    const tokenDraft=page.locator('.table-field-draft').filter({hasText:'Script token 0'});
-    await tokenDraft.waitFor();
     await click('Sort Script tokens by Token');
     await first('Script tokens',tokenBytes.length-1);
-    assert(await firstToken.isChecked());
-    await firstToken.uncheck();
+    assert.deepEqual(await positions('Script tokens'),tokenBytes.map((_,i)=>i).reverse());
     await click('Output 1 · transaction 2');
-    for(const field of ['value_sats','script_pubkey']) {
-      await output.getByRole('checkbox',{name:'Keep '+field+' from Output 1 · transaction 2',exact:true}).check();
-    }
-    const savedPromise=page.waitForResponse(r=>r.url().endsWith('/api/v1/table/result') && r.request().method()==='POST');
-    await page.getByRole('button',{name:'Save fields for this block',exact:true}).click();
-    const saved=await savedPromise;assert.equal(saved.status(),200,await saved.text());
-    const rowsPath='/api/v1/table/saved?height='+height+'&block_hash='+hash;
-    const snapshot=await get(rowsPath);
-    assert.equal(snapshot.total,1);
-    const row=snapshot.rows[0];
-    assert.deepEqual(row.fields,{value_sats:expected.value_sats,script_pubkey:expected.script_pubkey});
-    assert.equal(row.tx_index,2);assert.equal(row.output_index,1);assert.equal(row.txid,src.txid);
-    assert.equal((await get(rowsPath+'&output_index=0&tx_index=2')).total,0);
-    await click('Back to table');
-    assert.equal(await blocks.getByRole('checkbox').count(),0);
-    await footerButton('Blocks','Build recipe').click();
-    const blockLine=blocks.locator(':scope > tbody > tr[data-position="'+height+'"]');
-    for(const key of ['timestamp','transaction_count']){
-      await blockLine.getByRole('checkbox',{name:'Keep '+key+' from Block '+height,exact:true}).check();
-    }
-    const draft=page.locator('.table-field-draft').filter({hasText:'timestamp, transaction_count'});
-    const savedBlock=page.waitForResponse(r=>r.url().endsWith('/api/v1/table/result'));
-    await draft.getByRole('button',{name:'Save fields for this block',exact:true}).click();
-    const response=await savedBlock;
-    assert.equal(response.status(),200,await response.text());
-    const combined=await get(rowsPath);
-    assert.equal(combined.total,2);
-    assert(combined.rows.some(r=>r.fields.timestamp===raw.readUInt32LE(68)&&r.fields.transaction_count===3113));
-    assert.equal(await panel.locator('#index-browser-producer').count(),0);
-    await draft.getByRole('button',{name:'View saved fields'}).click();
-    const workbench=page.frameLocator('#recipe-workbench');
-    await workbench.locator('#saved-results').waitFor({timeout:7000});
-    await workbench.locator('#saved-results').getByText('3113',{exact:true}).first().waitFor({timeout:6000});
-    assert.equal(await workbench.locator('#index-browser-height').inputValue(),String(height));
-    await workbench.locator('#test-mode').click();
-    await workbench.locator('#recipe').fill('blocks\ntransactions\nselect txid');
-    await workbench.locator('#height').fill(String(height));
-    await workbench.locator('#run').click();
-    const firstResult=workbench.locator('#result-rows tbody tr').first();
-    await firstResult.waitFor({timeout:8000});
-    const testText=await firstResult.innerText();
-    await workbench.locator('#saved-mode').click();
-    await workbench.locator('#index-browser-producer').waitFor();
-    await workbench.locator('#test-mode').click();
-    assert.equal(await firstResult.innerText(),testText);
-    const before=(await get('/api/v1/status'));assert.equal(before.header_count,0);
+    await page.locator('#tf-new').click();
+    await page.locator('#tf-scope').selectOption('outputs');
+    const input=page.locator('#tf-expression');
+    await input.fill('Running sats = SUM_BEFORE(value_sats) + value_sats');
+    await input.press('Enter');
+    const running=outputRow.locator('td[data-formula="Running sats"]');
+    const sum=src.rows[0].value_sats+expected.value_sats;
+    await running.filter({hasText:sum.toLocaleString('en-US')}).waitFor();
+    assert.equal(await running.innerText(),sum.toLocaleString('en-US'));
+    await click('Sort Outputs by Output');
+    await first('Outputs',1);
+    assert.equal(await running.innerText(),sum.toLocaleString('en-US'));
+    // Restart with the body absent. Only the public header identity remains.
     await stop();
-    await fs.unlink(source); // Only the fixture installed into this new profile.
+    await fs.unlink(source);
     await start();
+    const location=runtime.url+'/indexes?embedded=1&height='+height+'#table';
+    await page.goto(location);
+    await page.getByRole('button',{name:'Retry',exact:true}).waitFor();
+    assert.equal(await table('Transactions').count(),0);
     assert.equal((await get('/api/v1/table/block?height='+height)).state,'missing_body');
-    assert.deepEqual((await get(rowsPath)).rows,combined.rows);
-    await page.goto(runtime.url+'/indexes?embedded=1&height='+height+'#table');
-    await page.getByRole('button',{name:'Retry',exact:true}).waitFor();
-    await page.evaluate(({recipeId,height})=>window.dispatchEvent(new CustomEvent('gateway:show-collection',{detail:{recipeId,height,collection:'script_pubkey'}})),{recipeId:row.index,height});
-    const solo=page.locator('.sheet-collection');
-    await solo.getByText(expected.script_pubkey,{exact:true}).first().waitFor();
-    assert.equal(await page.getByText(/Recipe coverage/).count(),0);
-    assert.equal(await page.locator('#index-browser-coverage').count(),0);
-    const savedPosition=solo.locator('tbody tr').first().locator('td').first();
-    assert.equal(await savedPosition.evaluate(td=>td.firstChild.textContent),'1.2.'+height);
-    await page.getByRole('button',{name:'Retry',exact:true}).waitFor();
-    assert.deepEqual(acquisitions,[{height,block_hash:hash}]);
-    assert.equal(await page.getByText('Fetch block bytes').count(),0);
-    await page.getByRole('tab',{name:'Recipes',exact:true}).click();
-    const editor=page.frameLocator('#recipe-workbench');
-    await editor.locator('#saved-mode').click();
-    await editor.locator('#index-browser-producer').selectOption(row.index);
-    await editor.locator('#index-browser-height').fill(String(height));
-    await editor.getByRole('button',{name:'Show block'}).click();
-    const savedTable=editor.locator('#saved-results');
-    for(const name of ['Transaction 2','Outputs','Output 1'])await savedTable.getByRole('button',{name,exact:true}).click({timeout:6000});
-    await savedTable.getByText(String(expected.value_sats),{exact:true}).first().waitFor({timeout:6000});
-    assert.deepEqual(acquisitions,[{height,block_hash:hash}]);
-    await editor.locator('#test-mode').click();
-    await editor.locator('#recipe').fill('blocks\ntransactions\noutputs\nselect value_sats script_pubkey');
-    await editor.locator('#register-index-recipe').click();
-    await editor.locator('#recipe-name').fill('Output amounts and scripts');
-    await editor.locator('#save-and-add-track').click();
-    const feedback=editor.locator('#registration-feedback');
-    await feedback.filter({hasText:/Added to the timeline|failed/i}).waitFor();
-    assert.match(await feedback.innerText(),/Added to the timeline/);
-    await editor.locator('#add-saved-track').click();
-    await feedback.filter({hasText:/Already on the timeline|failed/i}).waitFor();
-    assert.match(await feedback.innerText(),/Already on the timeline/);
-    await page.reload();
-    await page.locator('#index-timeline').getByText('Output amounts and scripts',{exact:true}).first().waitFor({state:'attached'});
+    // Reinstall the same raw fixture, still offline, and verify the recovered output.
+    await fs.writeFile(source,raw);
+    await click('Retry');
+    await first('Transactions',0);
+    await click('Transaction 2');
+    await outputRow.waitFor();
+    const recovered=await get('/api/v1/table/block?height='+height+'&view=outputs&tx_index=2');
+    assert.equal(recovered.block_hash,hash);
+    assert.deepEqual(recovered.rows[1],expected);
     assert.deepEqual(errors,[]);
-    console.log(JSON.stringify({editorTrackReopened:true,height,transaction:row.tx_index,output:row.output_index,amount:row.fields.value_sats,
-      savedRows:combined.total,headerCount:before.header_count,reopenedOffline:true,hashCount:count,timingsMs}));
+    console.log(JSON.stringify({height,transaction:2,output:expected.output_index,amount:expected.value_sats,
+      runningSats:sum,authority:recovered.authority,reopenedOffline:true,hashCount:count,timingsMs}));
   } finally {
     if (browser) await browser.close();
     await stop();

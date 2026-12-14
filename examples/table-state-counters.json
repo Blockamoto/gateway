@@ -1,0 +1,32 @@
+{
+  "format": "gateway.table-state/1",
+  "name": "Counter ranges",
+  "genesis": "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f",
+  "undo": 288,
+  "formulas": [
+    {
+      "scope": "transactions",
+      "source": "initial = height = 0"
+    },
+    {
+      "scope": "transactions",
+      "source": "later = height >= 1"
+    }
+  ],
+  "counters": [
+    {
+      "name": "genesis_only",
+      "scope": "transactions",
+      "when": "initial",
+      "first": "-1",
+      "step": -1
+    },
+    {
+      "name": "after_genesis",
+      "scope": "transactions",
+      "when": "later",
+      "first": "0",
+      "step": 1
+    }
+  ]
+}

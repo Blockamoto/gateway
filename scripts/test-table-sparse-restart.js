@@ -407,7 +407,7 @@ async function main() {
     await first('Script tokens',tokenBytes.length-1);
     assert.deepEqual(await positions('Script tokens'),tokenBytes.map((_,i)=>i).reverse());
     await click('Output 1 · transaction 2');
-    await page.locator('#tf-new').click();
+    await page.locator('#tf-field-menu').click();await page.locator('#tf-new').click();
     await page.locator('#tf-scope').selectOption('outputs');
     const input=page.locator('#tf-expression');
     await input.fill('Running sats = SUM_BEFORE(value_sats) + value_sats');

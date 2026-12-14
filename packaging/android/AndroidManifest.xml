@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.blockamoto.gateway.table.preview" android:versionCode="80005" android:versionName="0.8.0-preview.5">
+    package="com.blockamoto.gateway.table.preview" android:versionCode="80006" android:versionName="0.8.0-preview.6">
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="36"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <application android:label="Gateway Table" android:icon="@drawable/gateway"

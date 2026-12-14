@@ -45,7 +45,7 @@ async function check(browser,origin,initialWidth){
     assert.deepEqual(issues,[],'Toolbar fit at '+width+'px');
   }
   async function add(source,value){
-    await panel.locator('#tf-new').click();
+    await fields.click();await panel.locator('#tf-new').click();
     await panel.locator('#tf-scope').selectOption('blocks');
     await expression.fill(source);
     await expression.press('Enter');
@@ -88,7 +88,7 @@ async function check(browser,origin,initialWidth){
     const pick=panel.locator('#tf-fields');
     const selected=()=>scope.locator('option:checked').textContent();
     const status=panel.locator('#tf-status');
-    await panel.locator('#tf-new').click();
+    await fields.click();await panel.locator('#tf-new').click();
     await scope.selectOption('outputs');
     assert.equal(await selected(),'New · Outputs');
     const running='Running sats = SUM_BEFORE(value_sats) + value_sats';
@@ -108,15 +108,15 @@ async function check(browser,origin,initialWidth){
     const outputs=ws.getByRole('table',{name:'Outputs',exact:true});
     const sats=outputs.locator('td[data-formula="Running sats"]');
     await sats.filter({hasText:'5,000,000,000'}).waitFor();
-    await pick.selectOption({label:'Running sats · Outputs'});
+    await fields.click();await pick.selectOption({label:'Running sats · Outputs'});
     await expression.fill(btc);
     await expression.press('Enter');
     await status.filter({hasText:'Choose ＋ Field'}).waitFor();
     assert.equal(await sats.innerText(),'5,000,000,000');
     assert.equal(await outputs.locator('td[data-formula="Running BTC"]').count(),0);
-    await pick.selectOption({label:'Extra sats · Blocks'});
+    await fields.click();await pick.selectOption({label:'Extra sats · Blocks'});
     assert.equal(await expression.inputValue(),btc,'The picker cannot discard a pending edit');
-    await panel.locator('#tf-new').click();
+    await fields.click();await panel.locator('#tf-new').click();
     assert.equal(await expression.inputValue(),btc,'Carry a pasted dependent formula to the new field');
     assert.equal(await selected(),'New · Outputs');
     await expression.press('Enter');

@@ -10,7 +10,13 @@ This ARM64 development preview requires Android 9 or newer and a current Android
 4. For a bounded test, open **Table → Index → Bitcoin data**, choose **All fields**, set 0–170 and save. Try the [block 9 spend](TABLE-INDEXING.md). Export outputs at 170 in JSON and CSV using the system document picker. This bridge limits each export to 8 MiB.
 5. Close and reopen the app. Check connection settings, the saved range and the three outputs again. Android removes private profile data on uninstall. Save exports first.
 
-## Android Preview 5
+## Android Preview 6
+
+On phones the workspace tabs sit below the timeline. In portrait tap **Explorer** above Table to show the current block or transaction. Close the visualization to reclaim the space. Rotate to landscape for side-by-side views. Use the arrow handle to expand or collapse the timeline and swipe across its controls when space is tight.
+
+On all platforms the Table toolbar now reads **Functions · Fields · Recipes · Index**. Open **Fields** to create a field, edit a calculated field or choose which columns appear. The formula bar stays visible while you work.
+
+## Storage and setup since Preview 5
 
 If setup is already complete, open **Settings → More options → Resume guided setup**. Android uses Gateway directly. The source card explains peer connections. Desktop Core switching and browser companion setup are hidden. Startup remains unavailable.
 
@@ -35,7 +41,7 @@ python3 scripts/build-table-android.py \
   --tools "$ANDROID_HOME/build-tools/36.0.0" \
   --jar "$ANDROID_HOME/platforms/android-36/android.jar" \
   --key-dir "$PRIVATE_PREVIEW_KEYS" \
-  --out build/Gateway-Table-Android-05.apk
+  --out build/Gateway-Table-Android-06.apk
 GO111MODULE=off CGO_ENABLED=0 go test -count=1 -run '^TestTable(Mobile|DesktopProfile)' .
 ```
 

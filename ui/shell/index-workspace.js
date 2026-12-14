@@ -47,7 +47,7 @@ window.GatewayIndexWorkspace = (() => {
         - trackArea.getBoundingClientRect().height + rows;
     }
     function bounds() {
-      const available = Math.max(0, root.clientHeight - divider.offsetHeight);
+      const available = Math.max(0, root.clientHeight - divider.offsetHeight - (root.querySelector(':scope > .workspace-sidebar')?.offsetHeight||0));
       const fit = tracks && addRow && root.dataset.timelineCollapsed !== 'true' ? fittedHeight() : available * .56;
       const minimum = Math.min(220, available * .52, fit);
       return {available, fit, minimum, maximum:Math.max(minimum, available - Math.min(130, available * .3))};

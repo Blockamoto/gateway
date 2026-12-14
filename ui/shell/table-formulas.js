@@ -636,7 +636,19 @@ window.GatewayTableFormulas=(()=>{
       sourceKeys:kind=>Object.keys(catalogue.sources[kind]||{}),
       included:def=>engine.fields.some(f=>f.scope===def.scope&&f.source===def.source),
       mount(toolbar,panel){
-        tools.append(start,fieldList,button('functions','Functions',openFunctions),button('recipe','Recipe',openRecipe));
+        const chooser=root.querySelector('.sheet-field-chooser');
+        const controls=toolbar.querySelector('.sheet-controls');
+        tools.append(button('functions','Functions',openFunctions));
+        if(chooser&&controls){
+          const actions=node('div',null,'sheet-field-actions');
+          actions.append(start,fieldList);
+          chooser.append(actions);
+          const dismiss=()=>{if(chooser.matches(':popover-open'))chooser.hidePopover()};
+          start.addEventListener('click',dismiss,true);
+          fieldList.addEventListener('change',dismiss,true);
+          tools.append(controls);
+        }else tools.append(start,fieldList);
+        tools.append(button('recipe','Recipes',openRecipe));
         fieldIndex=window.GatewayTableIndex?.mount({doc,tools,node,button,id,dialog,expressions,runtime,columns,
           source:catalogue.find('blocks','block_hash'),recipe:()=>({name:book.name,fields:engine.fields,fingerprint:engine.fingerprint}),
           workbook:data=>data?unpack(data,describeWorkbook):describeWorkbook({book,engine,external}),

@@ -18,6 +18,7 @@ window.GatewayTableFields=(()=>{
     const chooser=make('div',undefined,'sheet-field-chooser');
     chooser.popover='auto';chooser.setAttribute('role','dialog');chooser.setAttribute('aria-label','Table fields');
     const fieldsButton=button('Fields',()=>chooser.matches(':popover-open')?chooser.hidePopover():showFields());
+    fieldsButton.id='tf-field-menu';
     fieldsButton.setAttribute('aria-haspopup','dialog');fieldsButton.setAttribute('aria-expanded','false');
     // Keep these controls available when the Bitcoin sheet is mounted alone.
     const controls=make('div',undefined,'sheet-controls');
@@ -36,7 +37,8 @@ window.GatewayTableFields=(()=>{
       const search=make('input');search.type='search';search.placeholder='Find a field';search.setAttribute('aria-label','Find a field');
       const list=make('div',undefined,'sheet-chooser-list');
       const all=button('Show all Bitcoin columns',()=>{hiddenFields.clear();applyFields();list.querySelectorAll('label[data-choice] input').forEach(n=>n.checked=true)});
-      chooser.replaceChildren(heading,search,all,list);
+      const actions=chooser.querySelector('.sheet-field-actions');
+      chooser.replaceChildren(heading,...(actions?[actions]:[]),search,all,list);
       function filter(){
         const needle=search.value.trim().toLowerCase();
         for(const section of list.children){
@@ -76,7 +78,7 @@ window.GatewayTableFields=(()=>{
       }
       positionChooser();
       window.addEventListener('resize',positionChooser,{signal});
-      search.focus({preventScroll:true});
+      (actions?.querySelector('button')||search).focus({preventScroll:true});
     }
     chooser.addEventListener('toggle',e=>{if(e.newState==='closed'){fieldsButton.setAttribute('aria-expanded','false');chooserRequest?.abort()}});
     root.append(chooser);

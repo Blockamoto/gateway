@@ -71,6 +71,21 @@ window.GatewayTimelineExplorer = (() => {
       try{win.localStorage.setItem(preference,compact?'yes':'no');}catch{}
     };
     paintSidebar();
+    // Move the existing tabs, preserving the active pane and desktop preference.
+    const workspace=root.closest('.index-timeline');
+    const small=win.matchMedia('(max-width:700px), (pointer:coarse) and (max-width:1100px)');
+    function dockTabs(){
+      if(!workspace)return;
+      const bottom=small.matches&&!workspace.hasAttribute('data-maximized-panel');
+      tabs.setAttribute('aria-orientation',bottom?'horizontal':'vertical');
+      if(bottom&&paneHeading.parentNode!==workspace)workspace.append(paneHeading);
+      if(!bottom&&paneHeading.parentNode!==root)root.prepend(paneHeading);
+      win.dispatchEvent(new win.Event('gateway:timeline-layout'));
+    }
+    const layoutWatch=new win.MutationObserver(dockTabs);
+    if(workspace)layoutWatch.observe(workspace,{attributes:true,attributeFilter:['data-maximized-panel']});
+    small.addEventListener('change',dockTabs);
+    dockTabs();
     const panes=new Map([['explorer',{panel:explorer,tab:explorerTab,onSelect:onResourceActivate}],['inspector',{panel:inspector,tab:inspectorTab}]]), resourcePanels=new Map(), viewHandlers=new Map();
     let resource='block', viewKind='block';
     const painter=viewport&&window.GatewayBlockViewport?.mount({root:viewport,document:doc,
@@ -98,7 +113,7 @@ window.GatewayTimelineExplorer = (() => {
       for(const [key,panel]of resourcePanels)panel.hidden=active!=='explorer'||resource!==key;
       explorerTab.setAttribute('aria-controls',resourcePanels.get(resource)?.id||explorer.id);
       root.dataset.activePane=active;root.dataset.resource=resource;const workspaceRoot=root.closest('.index-timeline');if(workspaceRoot)workspaceRoot.dataset.activePane=active;
-      const selectedTab=panes.get(active)?.tab;win.requestAnimationFrame(()=>{if(panes.get(active)?.tab!==selectedTab||!selectedTab?.isConnected)return;const bounds=tabs.getBoundingClientRect(),box=selectedTab.getBoundingClientRect();if(box.top<bounds.top)tabs.scrollTop-=bounds.top-box.top;else if(box.bottom>bounds.bottom)tabs.scrollTop+=box.bottom-bounds.bottom;});
+      const selectedTab=panes.get(active)?.tab;win.requestAnimationFrame(()=>{if(panes.get(active)?.tab!==selectedTab||!selectedTab?.isConnected)return;const bounds=tabs.getBoundingClientRect(),box=selectedTab.getBoundingClientRect();if(box.left<bounds.left)tabs.scrollLeft-=bounds.left-box.left;else if(box.right>bounds.right)tabs.scrollLeft+=box.right-bounds.right;if(box.top<bounds.top)tabs.scrollTop-=bounds.top-box.top;else if(box.bottom>bounds.bottom)tabs.scrollTop+=box.bottom-bounds.bottom;});
       win.dispatchEvent(new win.CustomEvent('gateway:workspace-tab',{detail:{active,previous:previousActive}}));
     };
     const selectTab=name=>{setTab(name);doc.dispatchEvent(new win.CustomEvent('gateway:workspace-tab-intent',{detail:{name:active}}));panes.get(active)?.onSelect?.();};
@@ -311,6 +326,8 @@ window.GatewayTimelineExplorer = (() => {
     }
     function teardown() {
       if(dead)return;cancel();dead=true;for(const handler of viewHandlers.values())handler.deactivate?.();painter?.teardown();cleanupFullscreen();
+      layoutWatch.disconnect();small.removeEventListener('change',dockTabs);
+      root.prepend(paneHeading);
       if(panelControl)inspector.prepend(panelControl);
       while(inspector.firstChild)root.insertBefore(inspector.firstChild,paneHeading);
       fullscreenHost?.parentElement?.querySelector('#workspace-explorer-open')?.remove();

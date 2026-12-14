@@ -204,7 +204,7 @@ window.GatewayIndexTimeline = (() => {
     let presentation=null,registrySerial=0,registryReady=false,registryError='';
     const definitionFor=id=>(snapshot.definitions||[]).find(d=>d.id===id)||recipes.get(id);
     function select(id,nextView,activate=true){skipContext=id;const d=definitionFor(id);selectIndex(d?.owner||id,nextView,activate);if(d?.owner){selected=id;skipContext=id;selection={id,kind:'track'};render();}}
-    let trackHeight=Math.max(24,Math.min(220,Number(preferences.trackZoomHeight)||24)),spaceHeld=false,spaceDragged=false,drag=null,suppressClick=false,hovering=false;
+    let trackHeight=Math.max(doc.defaultView.matchMedia('(pointer:coarse)').matches?42:24,Math.min(220,Number(preferences.trackZoomHeight)||24)),spaceHeld=false,spaceDragged=false,drag=null,suppressClick=false,hovering=false;
     const pointers=new Map();let pinch=null;
     let hierarchy=[],hierarchySerial=0,hierarchyRequest=null,hierarchyBusy=false,entityTimer=null,hierarchyError='',focusedResource=null,observedTip='',observedStale='',tipHeight=null,validationRequest=null;const resourceAnchors=new Map();
     const hierarchyCache=new Map();

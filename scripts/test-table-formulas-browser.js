@@ -34,7 +34,7 @@ async function check(browser,origin,width){
     });
   };
   const apply=async(source,scope='blocks')=>{
-    await ws.locator('#tf-new').click();
+    await ws.locator('#tf-field-menu').click();await ws.locator('#tf-new').click();
     await ws.locator('#tf-scope').selectOption(scope);
     await field.fill(source);
     await field.press('Enter');

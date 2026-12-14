@@ -45,7 +45,7 @@ async function check(browser,url,width) {
       'Remaining = [block.170.height] - height',
       'Origin by hash = [block.'+genesis+'.tx.0.output.0.value_sats]'
     ]){
-      await tf('new').click();
+      await tf('field-menu').click();await tf('new').click();
       await tf('scope').selectOption('blocks');
       await tf('expression').fill(formula);
       await tf('expression').press('Enter');

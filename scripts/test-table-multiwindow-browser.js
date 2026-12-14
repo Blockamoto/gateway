@@ -58,7 +58,7 @@ async function check(browser){
     const dependent='Running BTC = FORMAT_DECIMAL([Running sats], 8)';
     await a.el('expression').fill(dependent);await a.el('apply').click();
     assert.match(await a.el('status').innerText(),/editing Running sats/i);
-    await a.el('new').click();assert.equal(await a.el('expression').inputValue(),dependent);
+    await a.el('field-menu').click();await a.el('new').click();assert.equal(await a.el('expression').inputValue(),dependent);
     await a.el('apply').click();await a.f.locator('[data-table-field="outputs:running btc"]').waitFor({state:'attached'});
     await b.el('expression').fill('Other draft = height + 10');await b.el('apply').click();
     assert.match(await b.el('status').innerText(),/another tab/);

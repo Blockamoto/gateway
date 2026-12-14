@@ -134,3 +134,37 @@ func TestDisconnectedIndexFolderKeepsRecipeDefinitions(t *testing.T) {
 		t.Fatal("corrupt definition must still fail")
 	}
 }
+
+func TestTableMobileIndexVolume(t *testing.T) {
+	original := tableMobileBuild
+	defer func() { tableMobileBuild = original }()
+	tableMobileBuild = "1"
+	profile := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "files")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GATEWAY_INDEX_VOLUMES", dir)
+	a := &app{dataDir: profile}
+	for _, tc := range []struct {
+		path string
+		code int
+	}{{t.TempDir(), 400}, {dir + "/../files", 400}, {dir, 200}} {
+		body, _ := json.Marshal(map[string]string{"directory": tc.path})
+		w := httptest.NewRecorder()
+		a.handleIndexFolder(w, setupFolderRequest("POST", string(body)))
+		if w.Code != tc.code {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	if gatewayIndexSelection(profile) != dir {
+		t.Fatal("wrong volume")
+	}
+	root, err := gatewayIndexRoot(profile)
+	if err != nil || filepath.Dir(root) != dir {
+		t.Fatal(root, err)
+	}
+	if _, err = tableAvailableSpace(root); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -305,6 +305,9 @@ func (a *app) applySettingsRequest(w http.ResponseWriter, r *http.Request, paylo
 	}
 	s.AdvertiseAddr = strings.TrimSpace(s.AdvertiseAddr)
 	s.RPCAuthMode = strings.ToLower(strings.TrimSpace(s.RPCAuthMode))
+	if tableMobileBuild != "" {
+		mobileSource(&s)
+	}
 	if s.RPCAuthMode == "" {
 		s.RPCAuthMode = "auto"
 	}

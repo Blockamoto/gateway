@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"./internal/appdir"
 	"./internal/updateapply"
 )
 
@@ -150,6 +151,10 @@ func (a *app) handleIndexFolder(w http.ResponseWriter, r *http.Request) {
 	}
 	if setupRetentionFor(a.indexRunSnapshot()).Locked {
 		jsonError(w, 409, fmt.Errorf("finish the current run before changing the index location"))
+		return
+	}
+	if tableMobileBuild != "" && in.Directory != a.dataDir && !appdir.Volume(in.Directory) {
+		jsonError(w, 400, fmt.Errorf("choose an app storage drive in the Android picker"))
 		return
 	}
 	dir, err := setGatewayIndexFolder(a.dataDir, in.Directory)

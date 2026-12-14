@@ -31,15 +31,41 @@
       load().then(detail=>win.dispatchEvent(new CustomEvent('gateway:source-saved',{detail}))).catch(()=>{});
     }
   });
-  function estimate(snapshot={}){
+  function requirements(snapshot={}){
     // Plan against the full chain even before a peer has reported its tip.
     // Rounded planning baseline, Bitcoin mainnet Dec 2026, Blockchain.com
     // blocks-size series. Never contact a third party during setup.
     const count=Math.max(978745,...[snapshot.headers?.header_count,
       snapshot.headers?.header_target_height+1,snapshot.core?.height+1].filter(Number.isSafeInteger));
-    const mb=width=>'≈ '+(count*width/1e6).toFixed(1)+' MB';
+
     const gb=800+(count-978745)*0.0016;
-    return {hashes:mb(32),headers:mb(80),blocks:'≈ '+Math.round(gb/10)*10+' GB'};
+    return {hashes:count*32,headers:count*80,blocks:gb*1e9};
   }
-  win.GatewayFirstRecipe={read:()=>current,load,save,estimate};
+  function estimate(snapshot){
+    const sizes=requirements(snapshot);
+    const mb=bytes=>'≈ '+(bytes/1e6).toFixed(1)+' MB';
+    return {hashes:mb(sizes.hashes),headers:mb(sizes.headers),blocks:'≈ '+Math.round(sizes.blocks/1e10)*10+' GB'};
+  }
+  function storage(info,full){
+    const bytes=info.index_free_bytes;
+    if(!Number.isFinite(bytes)||bytes<0)return 'Index folder space unavailable. Check the drive before indexing.';
+    const gb=bytes/1e9;
+    const free=gb>=1?gb.toFixed(1)+' GB':Math.floor(bytes/1e6)+' MB';
+    const sizes=requirements(info);
+    const minimum=full?sizes.blocks:sizes.headers;
+    return free+' free in the index folder. '+(bytes<minimum?'Insufficient space for the full range. Choose a shorter run or another drive.':'Allow extra space for indexes.');
+  }
+  function chooseVolume(){
+    return new Promise((resolve,reject)=>{
+      function done(event){
+        const {path,error}=event.detail;
+        if(error)reject(Error(error));else resolve({path});
+      }
+      win.top.addEventListener('gateway-folder',done,{once:true});
+      try{
+        if(!win.GatewayAndroid?.chooseVolume())throw Error('Android folder picker unavailable or already open.');
+      }catch(error){win.top.removeEventListener('gateway-folder',done);reject(error)}
+    });
+  }
+  win.GatewayFirstRecipe={read:()=>current,load,save,estimate,storage,chooseVolume};
 })(window);

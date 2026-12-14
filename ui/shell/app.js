@@ -178,20 +178,29 @@
  <details class="settings-more"><summary>More options</summary><div class="actions"><button type="button" data-gateway-setup>Resume guided setup</button><button type="button" id="settings-legacy">Legacy settings</button></div></details>`;
  window.GatewayTheme.mountSettings();
  const body=$('settings-body'),base=$('base-choice'),apply=$('base-apply'),folder=$('recipe-folder');
+ if(boot.mobile){
+  $('settings-browser').remove();
+  $('core-disabled').closest('details').hidden=true;
+  folder.readOnly=true;
+  folder.closest('.field')?.querySelector('small')?.remove();
+  $('settings-index-location').querySelector('.actions').before(document.createTextNode('Choose a folder on the desired drive. Gateway uses its app folder there. Existing indexes stay in place.'));
+ }
  let reading=false,baseInfo=null;
  function estimate(){
    if(!baseInfo)return;
    const full=base.value==='blocks',cost=window.GatewayFirstRecipe.estimate(baseInfo);
    $('base-estimate').textContent=full?'Full history uses '+cost.blocks+'. Each block includes its header and transactions.':'Headers use '+cost.headers+'. Fetch transactions on demand.';
+   $('base-estimate').textContent+=' '+window.GatewayFirstRecipe.storage(baseInfo,full);
  }
- base.onchange=estimate;
+ base.onchange=()=>{estimate();readBase()};
  async function readBase(){
-  if(reading||baseInfo)return;
+  if(reading)return;
   reading=true;
   try{
    const info=await api('/api/v1/setup');if(!body.isConnected)return;
+   const initial=!baseInfo;
    baseInfo=info;
-   base.value=(info.progress.first_recipe?.blocks??info.retention.enabled)?'blocks':'headers';
+   if(initial)base.value=(info.progress.first_recipe?.blocks??info.retention.enabled)?'blocks':'headers';
    base.disabled=apply.disabled=!!info.retention.locked;
    $('base-result').textContent=info.retention.locked?'Finish the current run to change this recipe.':'';
    estimate();
@@ -215,7 +224,7 @@
  };
  for(const btn of body.querySelectorAll('[data-folder]'))btn.onclick=()=>actionError((async()=>{
   const kind=btn.dataset.folder,target={gateway:folder,core:$('core-dir'),blocks:$('blocks-dir')}[kind];
-  const picked=await api('/api/v1/setup/folder',{kind});
+  const picked=boot.mobile&&kind==='gateway'?await window.GatewayFirstRecipe.chooseVolume():await api('/api/v1/setup/folder',{kind});
   if(picked.path)target.value=picked.path;
  })());
  $('apply-index-folder').onclick=async e=>{
@@ -223,7 +232,7 @@
   try{
    if(!folder.value.trim())throw Error('Choose a folder first.');
    const saved=await api('/api/v1/setup/index-folder',{directory:folder.value.trim()});
-   folder.value=saved.index_directory;result.textContent='Index folder saved.';
+   folder.value=saved.index_directory;result.textContent='Index folder saved.';await readBase();
   }catch(error){result.textContent=error.message}finally{button.disabled=false}
  };
  window.GatewayWorkspace.organizeSettings(root,key=>{if(key==='recipe')readBase()});

@@ -44,6 +44,10 @@ func (a *app) attachMobile(server *http.Server) error {
 	return nil
 }
 
+func mobileSource(s *appSettings) {
+	s.CoreDisabled, s.CoreMountDisabled, s.PrepareMountedFiles = true, true, false
+}
+
 // The host sends a choice only when the owner finishes native onboarding.
 // Later launches retain edits from Settings, including an explicit pause.
 func (a *app) prepareMobile(choice, session string) error {
@@ -53,9 +57,13 @@ func (a *app) prepareMobile(choice, session string) error {
 	a.mobileDNS = &mobileResolver{output: os.Stdout}
 	switch choice {
 	case "":
-		return nil
+		if a.settings.CoreDisabled && a.settings.CoreMountDisabled && !a.settings.PrepareMountedFiles {
+			return nil
+		}
+		return a.updateSettings(mobileSource)
 	case "offline", "peers", "sync":
 		return a.updateSettings(func(s *appSettings) {
+			mobileSource(s)
 			s.Onboarded = true
 			s.NetworkDisabled = choice == "offline"
 			s.NetworkDisabledByCore = false

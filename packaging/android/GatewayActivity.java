@@ -1,6 +1,11 @@
 package com.blockamoto.gateway.table.preview;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.os.storage.StorageManager;
+import android.os.storage.StorageVolume;
+import android.provider.DocumentsContract;
+import org.json.JSONObject;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
@@ -32,7 +37,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class GatewayActivity extends Activity {
-    private static final int SAVE = 17;
+    private static final int SAVE = 17, FOLDER = 18;
+    private final AtomicBoolean choosing = new AtomicBoolean();
+    private volatile File[] volumes = new File[0];
     private final AtomicBoolean saving = new AtomicBoolean();
     private volatile boolean closing;
     private volatile Process engine;
@@ -116,6 +123,14 @@ public final class GatewayActivity extends Activity {
             File binary = new File(getApplicationInfo().nativeLibraryDir, "libgateway.so");
             ProcessBuilder builder = new ProcessBuilder(binary.getPath(), "-no-open", "-no-tray", "-http", address);
             builder.directory(home);
+            volumes = getExternalFilesDirs(null);
+            StringBuilder roots = new StringBuilder();
+            for (File dir : volumes) {
+                if (dir == null || dir.getPath().contains(File.pathSeparator)) continue;
+                if (roots.length() > 0) roots.append(File.pathSeparator);
+                roots.append(dir.getAbsolutePath());
+            }
+            builder.environment().put("GATEWAY_INDEX_VOLUMES", roots.toString());
             builder.environment().put("HOME", home.getAbsolutePath());
             builder.environment().put("TMPDIR", getCacheDir().getAbsolutePath());
             builder.environment().put("GATEWAY_MOBILE_SESSION", token);
@@ -144,7 +159,7 @@ public final class GatewayActivity extends Activity {
                 }
             }
             int code = child.waitFor();
-            String detail = "Preview 4 · " + stage + cause;
+            String detail = "Preview 5 · " + stage + cause;
             if (!closing) runOnUiThread(() -> message("Gateway stopped (" + code + ").\n" + detail +
                 "\n\nPlease share this message. Keep your app data in place."));
         } catch (Exception e) {
@@ -226,6 +241,19 @@ public final class GatewayActivity extends Activity {
 
     // Only offer a user-confirmed document picker. The page cannot supply a path.
     public final class Export {
+        @JavascriptInterface public boolean chooseVolume() {
+            if (closing || !choosing.compareAndSet(false, true)) return false;
+            runOnUiThread(() -> {
+                if (closing) return;
+                try {
+                    startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), FOLDER);
+                } catch (RuntimeException unavailable) {
+                    finishFolder("", "Android folder picker unavailable.");
+                }
+            });
+            return true;
+        }
+
         @JavascriptInterface public boolean save(String name, String content) {
             if (closing || name == null || content == null || content.length() > 8388608 ||
                 !name.matches("gateway-[a-z0-9_-]{1,100}[.](json|csv)") || !saving.compareAndSet(false, true))
@@ -250,8 +278,51 @@ public final class GatewayActivity extends Activity {
 
     private void toast(String text) { Toast.makeText(this, text, Toast.LENGTH_LONG).show(); }
 
+    // Document providers do not supply the filesystem operations required
+    // by the index. Use the tree only to identify a mounted storage volume.
+    private void finishFolder(String path, String error) {
+        choosing.set(false);
+        if (closing || web == null) return;
+        String script = "window.dispatchEvent(new CustomEvent('gateway-folder',{detail:{path:"
+            + JSONObject.quote(path) + ",error:" + JSONObject.quote(error) + "}}))";
+        web.evaluateJavascript(script, null);
+    }
+
+    private void confirmVolume(Uri tree) {
+        if (tree == null) { finishFolder("", ""); return; }
+        try {
+            if ("com.android.externalstorage.documents".equals(tree.getAuthority())
+                    && "content".equals(tree.getScheme()) && DocumentsContract.isTreeUri(tree)) {
+                String id = DocumentsContract.getTreeDocumentId(tree).split(":", 2)[0];
+                StorageManager storage = getSystemService(StorageManager.class);
+                for (File dir : volumes) {
+                    if (dir == null || !dir.isDirectory() || !dir.canWrite()) continue;
+                    StorageVolume drive = storage.getStorageVolume(dir);
+                    if (drive == null || !(drive.isPrimary() ? "primary".equalsIgnoreCase(id)
+                            : id.equalsIgnoreCase(drive.getUuid()))) continue;
+                    File target = drive.isPrimary() ? new File(getFilesDir(), "blocks-on-demand-data") : dir;
+                    String path = target.getAbsolutePath();
+                    new AlertDialog.Builder(this).setTitle("Use " + drive.getDescription(this) + "?")
+                        .setMessage("Gateway will keep indexes in its app folder on this drive. The selected folder stays untouched. Uninstalling removes app data.\n\n"
+                            + path + "\n" + android.text.format.Formatter.formatFileSize(this, target.getUsableSpace()) + " available")
+                        .setPositiveButton("Use drive", (d, w) -> finishFolder(path, ""))
+                        .setNegativeButton("Cancel", (d, w) -> finishFolder("", ""))
+                        .setOnCancelListener(d -> finishFolder("", "")).show();
+                    return;
+                }
+            }
+        } catch (RuntimeException unavailable) {
+            // A removable volume may disappear while the picker is open.
+        }
+        finishFolder("", "Choose a local folder on this phone or a mounted SD card. Reopen Gateway if you just inserted the card.");
+    }
+
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == FOLDER) {
+            confirmVolume(result == RESULT_OK && data != null ? data.getData() : null);
+            return;
+        }
         if (request != SAVE) return;
         byte[] bytes = pending;
         pending = null;

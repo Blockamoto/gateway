@@ -342,6 +342,7 @@ window.GatewayWorkspace = (() => {
    ['recipe','Base recipe','Base recipe'],['startup','Startup','Desktop integration'],
    ['browser','Browser','Browser access'],['appearance','Appearance','Appearance'],['updates','Updates','Updates']
   ];
+  if(!body.querySelector('#settings-browser'))items.splice(items.findIndex(item=>item[0]==='browser'),1);
   const art=window.GatewayInstruments;
   const stage=document.createElement('div');stage.className='settings-stage';
   stage.innerHTML=(art?.sky()||'')+'<div class="settings-heading"><h1>Settings</h1><div class="settings-pager"><button type="button" aria-label="Previous section">‹</button><span aria-live="polite"></span><button type="button" aria-label="Next section">›</button></div></div>';

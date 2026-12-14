@@ -10,6 +10,16 @@ This ARM64 development preview requires Android 9 or newer and a current Android
 4. For a bounded test, open **Table → Index → Bitcoin data**, choose **All fields**, set 0–170 and save. Try the [block 9 spend](TABLE-INDEXING.md). Export outputs at 170 in JSON and CSV using the system document picker. This bridge limits each export to 8 MiB.
 5. Close and reopen the app. Check connection settings, the saved range and the three outputs again. Android removes private profile data on uninstall. Save exports first.
 
+## Android Preview 5
+
+If setup is already complete, open **Settings → More options → Resume guided setup**. Android uses Gateway directly. The source card explains peer connections. Desktop Core switching and browser companion setup are hidden. Startup remains unavailable.
+
+Keep the app folder or tap **Choose index folder**. Android opens its system folder picker. Choose a local folder on the drive you want, including a mounted SD card. Review the actual app directory and available space before confirming **Use drive**. The index needs ordinary filesystem operations, so Gateway uses the drive’s app directory and leaves the picked folder untouched. It takes no persistent document permission. Cloud document providers are unsupported. Restart after inserting a card. Uninstalling can remove app data.
+
+You can also use **Settings → Storage → Recipe index folder** before indexing. Existing indexes are never moved. The location covers Table data and recipe results. Network headers, configuration and the starting sample stay in the private profile. Keep the selected drive mounted.
+
+Both recipe choices compare available index space with the estimated full-chain Bitcoin data size. This is a planning warning. Index overhead, encoding and growth require extra space. A smaller reviewed range may still fit. Saving the recipe does not start a full download.
+
 ## Upgrading from Preview 3
 
 Choose **Update** to retain the existing connection choice, headers and saved fields. The native connection screen and guided setup have separate completion records. If guided setup is unfinished, complete the carousel. Check for **Base recipe** on the timeline. A fresh Headers only track starts armed with Live selected. Table reads verified headers directly as they arrive. Press Play and review the range to store recipe results. Saved field ranges remain unchanged when new headers arrive.
@@ -25,7 +35,7 @@ python3 scripts/build-table-android.py \
   --tools "$ANDROID_HOME/build-tools/36.0.0" \
   --jar "$ANDROID_HOME/platforms/android-36/android.jar" \
   --key-dir "$PRIVATE_PREVIEW_KEYS" \
-  --out build/Gateway-Table-Android-04.apk
+  --out build/Gateway-Table-Android-05.apk
 GO111MODULE=off CGO_ENABLED=0 go test -count=1 -run '^TestTable(Mobile|DesktopProfile)' .
 ```
 

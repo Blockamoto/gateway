@@ -7,7 +7,8 @@
  // within a milestone for this tab without changing the installer schema.
  const flowStages=[0,0,2,1,1,1];
  let core=false,recipe=null;
- const steps=()=>[0,1,2,3,4,5];
+ const mobile=JSON.parse($('gateway-bootstrap')?.textContent||'{}').mobile===true;
+ const steps=()=>mobile?[0,1,2,3,5]:[0,1,2,3,4,5];
  const event=(type,detail)=>window.dispatchEvent(new CustomEvent(type,{detail}));
  const embeddedPanel=document.body.classList.contains('workspace-service-document');
  let readinessTimer;
@@ -136,6 +137,14 @@
   return {network_disabled:rpc,network_disabled_by_core:rpc};
  }
  function coreVisibility(){
+  if(mobile){
+   core=false;
+   $('setup-pedestal').disabled=true;
+   $('source-label').textContent='Gateway';
+   $('source-action').textContent='Direct Bitcoin connection';
+   $('setup-source-note').textContent=snapshot.settings.network_disabled?'Gateway is offline. Enable networking in Connection to reach Bitcoin peers.':'Gateway connects directly to Bitcoin peers. They can see your IP address and block requests.';
+   updateRail();return;
+  }
   $('setup-pedestal').classList.toggle('face-core',core);
   $('source-label').textContent=core?'Bitcoin Core':'Gateway';
   $('source-action').textContent=core?'Switch to Gateway':'Switch to Bitcoin Core';
@@ -234,6 +243,15 @@
   </details></div>`;
  }
  function bindFolder(){
+  if(mobile){
+   $('setup-index-dir').readOnly=true;
+   $('setup-index-options').querySelector('small').textContent='Keep app storage or choose a folder on the drive you want. Gateway uses its own app folder on that drive. Choose before indexing.';
+   $('setup-choose-gateway').onclick=()=>task(async()=>{
+    const chosen=await window.GatewayFirstRecipe.chooseVolume();
+    if(chosen.path)$('setup-index-dir').value=chosen.path;
+   });
+   return;
+  }
   const refresh=()=>{
    const s=snapshot.settings;
    $('setup-peer-source').textContent=$('setup-core-rpc').checked?'Bitcoin Core supplies the peer list.':s.network_disabled&&!s.network_disabled_by_core?'Gateway stays offline. Enable outbound connections in Settings to use Bitcoin peers.':'Gateway connects directly to Bitcoin peers. They can see your IP address and block requests.';
@@ -288,8 +306,12 @@
   <output id="recipe-count" aria-live="polite" aria-atomic="true">
    <strong id="scan-title"></strong><span id="scan-estimate"></span><span id="scan-description"></span>
   </output>
-  <p class="scan-lead">Saving your recipe does not start syncing. Use Resume headers in Gateway status to fetch new headers.</p>
+  <p class="scan-lead">Header sync follows your connection settings. Use Play on the timeline to review indexing.</p>
   ${source.retention.locked?'<p id="storage-note">Finish the current run to change storage.</p>':''}`;
+ }
+ function showSpace(){
+  const full=$('setup-scan-vessel').dataset.preview==='blocks';
+  $('scan-description').textContent=scanLevels[full?'blocks':'headers'].note+' '+window.GatewayFirstRecipe.storage(snapshot,full);
  }
  function bindRecipe(){
   const vessel=$('setup-scan-vessel'),estimate=window.GatewayFirstRecipe.estimate(snapshot);
@@ -298,7 +320,7 @@
    vessel.dataset.preview=level;
    $('scan-title').textContent=scanLevels[level].title;
    $('scan-estimate').textContent=estimate[level]+' of Bitcoin data, plus index storage';
-   $('scan-description').textContent=scanLevels[level].note;
+   showSpace();
   }
   function select(level){
    if(!snapshot.retention.locked)recipe.blocks=recipe.fullHistory=level==='blocks';
@@ -403,6 +425,7 @@
   // Each instrument stays mounted: the same SVG travels from the side to
   // the centre. Its controls and any unsaved inputs survive focus changes.
   titles.forEach((title,i)=>{
+   if(!steps().includes(i))return;
    const panel=document.createElement('div');
    panel.className='passage';panel.id='passage-'+i;
    panel.innerHTML=instrument(i,sys,b,p);body.append(panel);
@@ -417,12 +440,12 @@
    slot.append(art,pick);rail.append(slot);
   });
   coreVisibility();
-  $('setup-pedestal').onclick=()=>{core=!core;coreVisibility()};
+  if(!mobile)$('setup-pedestal').onclick=()=>{core=!core;coreVisibility()};
   bindFolder();bindRecipe();
   switchControl('setup-startup',sys.supported?'On':'Unavailable',sys.supported?'Off':'Unavailable');
   $('setup-enter').onclick=finish;
   readyControls();
-  {
+  if(!mobile){
    const companion=$('setup-companion'),options=$('companion-options');
    function showOptions(expanded){
     options.hidden=!expanded;
@@ -515,13 +538,14 @@
    core=(p.completed||s.onboarded||p.stage>0)?(!s.core_disabled||!s.core_mount_disabled):!!(snapshot.core?.connected||snapshot.core?.p2p_reachable||snapshot.mounted_preparation?.block_files_found);
    recipe={hashes:true,headers:true,blocks,fullHistory:blocks&&(!snapshot.retention.locked||!!p.first_recipe?.fullHistory)};
    stage=target==='browser'?4:resume();
+   if(mobile){core=false;if(stage===4)stage=5}
    pendingFrom=stage;resetPointer();
    routingFailure=false;$('setup-error').hidden=true;
    if(!$('gateway-setup').querySelector('.passage-stars'))$('gateway-setup').insertAdjacentHTML('afterbegin',sky());
    render(target==='browser');if(!$('gateway-setup').open)$('gateway-setup').showModal();
    // Embedded Settings has no status bar. It only needs browser readiness
    // checks while the user is actually in Setup.
-   if(embeddedPanel&&!readinessTimer)readinessTimer=setInterval(()=>{
+   if(!mobile&&embeddedPanel&&!readinessTimer)readinessTimer=setInterval(()=>{
     if(document.body.dataset.panelVisible!=='false')refreshReadiness();
    },2500);
    centreRail();
@@ -582,6 +606,7 @@
    else pendingFrom=Math.min(pendingFrom,next);
    try{snapshot=await api('/api/v1/setup',{action:'save',flow_stage:flowStages[next]})}
    catch(e){pendingFrom=Math.min(pendingFrom,previous);focusInstrument(previous);throw e}
+   if(next===2)showSpace();
    try{sessionStorage.setItem(resumeKey,JSON.stringify({step:next,core,updated:snapshot.progress.updated}))}catch{}
   },true);
  }

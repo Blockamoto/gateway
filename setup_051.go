@@ -215,7 +215,13 @@ func (a *app) setupSnapshot() map[string]any {
 	if progress.FirstRecipe != nil {
 		retention.Enabled = progress.FirstRecipe.Blocks
 	}
-	return map[string]any{"retention": retention, "portable_preview": portablePreviewBuild != "", "browser_routing_note": previewRoutingNote, "progress": progress, "mode": mode, "version": appVersion, "data_directory": a.dataDir, "index_directory": gatewayIndexSelection(a.dataDir), "show_automatically": shouldShowSetup(settings.Onboarded, progress.Completed), "settings": settings.public(), "core": inspectCore(settings), "core_store": a.coreStoreStatusView(), "mounted_preparation": mountedPreparationInfo(settings), "browser": browser, "native_host_registered": a.nativeHostReady(progress.Browser), "system": a.systemStatus(), "headers": a.getStatus(), "network": network, "pending": pending, "note": "Completing setup records your choices. Connectivity, browser approval and data readiness remain separate live states."}
+	var available *uint64
+	if root, err := gatewayIndexRoot(a.dataDir); err == nil {
+		if n, err := tableAvailableSpace(root); err == nil && n != ^uint64(0) {
+			available = &n
+		}
+	}
+	return map[string]any{"index_free_bytes": available, "retention": retention, "portable_preview": portablePreviewBuild != "", "browser_routing_note": previewRoutingNote, "progress": progress, "mode": mode, "version": appVersion, "data_directory": a.dataDir, "index_directory": gatewayIndexSelection(a.dataDir), "show_automatically": shouldShowSetup(settings.Onboarded, progress.Completed), "settings": settings.public(), "core": inspectCore(settings), "core_store": a.coreStoreStatusView(), "mounted_preparation": mountedPreparationInfo(settings), "browser": browser, "native_host_registered": a.nativeHostReady(progress.Browser), "system": a.systemStatus(), "headers": a.getStatus(), "network": network, "pending": pending, "note": "Completing setup records your choices. Connectivity, browser approval and data readiness remain separate live states."}
 }
 
 // Caller holds setupMu until both completion records agree. Keep the exact

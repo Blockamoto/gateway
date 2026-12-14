@@ -7,7 +7,9 @@ window.GatewayTableFormulas=(()=>{
   const fail=message=>{throw new Error(message)};
   const errorText=e=>String(e?.message||e).slice(0,500);
   const empty=()=>({name:'Untitled recipe',functions:[],formulas:[]});
-  const isJS=s=>/^\s*function\b/.test(s);
+  // Keep leading line and doc comments in the source passed to the JS
+  // parser. Only the separate Description field is outside that source.
+  const isJS=s=>/^\s*(?:function\b|\/[*/])/.test(s);
   const jsSources=doc=>doc.functions.filter(isJS);
   const norm=s=>s.trim().toLowerCase();
   const fixed=window.GatewayBitcoinFormulas.fixed;
@@ -20,7 +22,8 @@ window.GatewayTableFormulas=(()=>{
         const stop=message=>{
           clearTimeout(timer);worker.terminate();worker=null;reject(Error(message));
         };
-        const timer=setTimeout(()=>stop('Function execution timed out.'),4500);
+        const budget=window.GatewayExpressions.batchMilliseconds(payload.rows);
+        const timer=setTimeout(()=>stop('Function execution timed out.'),budget+500);
         worker.onmessage=({data})=>{
           if(data.id!==ticket)return;
           clearTimeout(timer);
@@ -38,6 +41,7 @@ window.GatewayTableFormulas=(()=>{
   }
   function create(doc,root,redraw){
     const {compile,builtins,summable}=window.GatewayExpressions;
+    const standards=builtins.map(name=>window.GatewayExpressions.inspectBuiltin(name));
     const {titles,display}=window.GatewayBitcoinSheet;
     const catalogue=window.GatewayBitcoinFormulas;
     const {columns,compare,positionOf}=catalogue.create(window.GatewayBitcoinSheet,window.GatewayExpressions);
@@ -158,6 +162,7 @@ window.GatewayTableFormulas=(()=>{
         return !!fn&&(fn.external||fn.calls.some(needsJS));
       }
       if(defs.some(f=>f.calls.some(needsJS)))return run({action:'evaluate',book:config,scope,rows,cellErrors:true});
+      window.GatewayExpressions.requestPositions(rows);
       return rows.map(({data,position,ordered})=>{
         try{return plan.evaluate(scope,data,{position,ordered,cellErrors:true,resolve:key=>refs[key]})}
         catch(e){return Object.fromEntries(defs.map(f=>[f.name,{error:errorText(e)}]));}
@@ -251,7 +256,12 @@ window.GatewayTableFormulas=(()=>{
       choices.replaceChildren();option(choices,'','Insert…');
       const group=(title,items,fn)=>{
         const g=node('optgroup');g.label=title;
-        for(const k of items){const [value,text]=fn(k);option(g,value,text);}
+        for(const k of items){
+          const [value,text,description,hasArgs]=fn(k);
+          const entry=option(g,value,text);
+          if(description)entry.title=description;
+          if(hasArgs)entry.dataset.parameters='true';
+        }
         if(g.children.length)choices.append(g);
       };
       group('Bitcoin formulas',catalogue.definitions.filter(d=>d.scope===scope.value),d=>['@'+d.key,d.name]);
@@ -263,9 +273,15 @@ window.GatewayTableFormulas=(()=>{
       if(scope.value==='blocks')group('Header',grids.headers.filter(key=>columns.blocks.includes(key)),key=>[key,display(key)]);
       group('Calculated fields',fields(scope.value).filter(f=>f!==editing),f=>['['+f.name+']',f.name]);
       group('Parent fields',namesFor(scope.value).filter(k=>k.includes('.')),k=>[k,k]);
-      group('My functions',engine.functions,f=>[f.name+'()',f.name+'('+f.parameters.join(', ')+')']);
-      group('Sum before this row',summable[scope.value]||[],k=>['SUM_BEFORE('+k+')',display(k)]);
-      group('Functions',builtins.filter(k=>k!=='SUM_BEFORE'),k=>[k+'()',k]);
+      const user=engine.functions.map(f=>({...f,description:book.descriptions?.[book.functions.findIndex(s=>s.trim()===f.source)]}));
+      group('My functions',user.filter(f=>f.mode!=='prefix'),f=>[
+        f.name+'()',f.name+'('+f.parameters.join(', ')+')',f.description,f.parameters.length
+      ]);
+      for(const f of [...user,...standards]){
+        if(f.mode==='prefix')group(f.name+' · Earlier rows',summable[scope.value]||[],
+          k=>[f.name+'('+k+')',display(k),f.description]);
+      }
+      group('Functions',standards.filter(f=>f.mode!=='prefix'),f=>[f.name+'()',f.name,f.description,f.arity]);
       fieldList.replaceChildren();
       option(fieldList,'','Fields · '+engine.fields.length);
       engine.fields.forEach((f,i)=>option(fieldList,String(i),f.name+' · '+titles[f.scope]));
@@ -409,7 +425,7 @@ window.GatewayTableFormulas=(()=>{
       }
       const pos=input.selectionStart;
       input.setRangeText(text,pos,input.selectionEnd,'end');
-      if(text.endsWith('()')&&text!=='POSITION()')input.setSelectionRange(pos+text.length-1,pos+text.length-1);
+      if(choices.selectedOptions[0]?.dataset.parameters)input.setSelectionRange(pos+text.length-1,pos+text.length-1);
       choices.value='';input.focus();
     };
     scope.onchange=()=>{

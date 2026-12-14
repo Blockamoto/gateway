@@ -1,6 +1,7 @@
 'use strict';
 // Table expressions are data. The interpreter only sees scalar fields, named
-// parameters and the resolver supplied by the sheet. There is no JS execution.
+// parameters and the resolver supplied by the sheet. Custom JavaScript is
+// passed to the isolated executor and never compiled in the host.
 (function(host){
 host.GatewayExpressions=(()=>{
   const scopes=new Set(['blocks','transactions','inputs','outputs','witnesses','script']);
@@ -534,7 +535,20 @@ host.GatewayExpressions=(()=>{
     if(!Number.isSafeInteger(n)||n<0)fail('Invalid source position.');
     return BigInt(n);
   }
-  const histories=new WeakMap();
+  const histories=new WeakMap(),requested=new WeakMap();
+  // Cache the positions on this page, not the first N source rows. A high
+  // offset, reversed page then costs one forward pass through its siblings.
+  function requestPositions(rows){
+    const seen=new Set();
+    for(const {ordered,position} of rows){
+      if(!ordered||typeof ordered!=='object'||!Number.isSafeInteger(position))continue;
+      if(!seen.has(ordered)){
+        seen.add(ordered);
+        requested.set(ordered,new Set());
+      }
+      requested.get(ordered).add(position);
+    }
+  }
   function prior(entry,field,context,invoke){
     const pos=positionValue(context.position);
     if(pos===null)return null;
@@ -544,10 +558,17 @@ host.GatewayExpressions=(()=>{
     if(!Array.isArray(values)||values.length<count)return null;
     let cache=histories.get(group);
     if(!cache){cache=new Map();histories.set(group,cache);}
-    const key=(entry.fingerprint||entry.fn.name)+'/'+field;
+    const key=(entry.fn?.name||entry.fingerprint)+'/'+field;
+    const targets=requested.get(group);
     let history=cache.get(key);
-    if(!history){history={at:-1,previous:null,results:new Map()};cache.set(key,history);}
-    if(history.results.has(count))return history.results.get(count);
+    if(!history){history={at:-1,previous:null};cache.set(key,history);}
+    if(history.at===count)return history.previous;
+    if(history.targets!==targets){
+      history.results=new Map();
+      history.targets=targets;
+      history.characters=0;
+    }
+    if(history.results?.has(count))return history.results.get(count);
     // Each step receives the last result and one original field value. Work
     // through the sequence once even if 100 requested positions are reversed.
     if(count<history.at){history.at=-1;history.previous=null;}
@@ -559,7 +580,14 @@ host.GatewayExpressions=(()=>{
       if(index>0&&values[index-1]===undefined)return null;
       history.previous=step(index,index===0?null:values[index-1]);
       history.at=index;
-      if(history.results.size<512)history.results.set(index,history.previous);
+      if(targets?.has(index)&&history.results.size<4096){
+        // Keep scalar totals cheaply. Bound retained text from a custom fold.
+        const size=typeof history.previous==='string'?history.previous.length:0;
+        if(history.characters+size<=MAX_TEXT){
+          history.characters+=size;
+          history.results.set(index,history.previous);
+        }
+      }
     }
     return history.previous;
   }
@@ -644,6 +672,7 @@ host.GatewayExpressions=(()=>{
             if(!options)fail('Use '+name+' in a transaction, input, output, witness item or script field.');
             if(node[2][0]!=='ref'||!options.includes(node[2][1])||byScope.get(entry.scope).has(node[2][1]))
               fail(name+' takes one numeric source field at this level, such as length.');
+            (entry.priorFields??=new Set()).add(node[2][1]);
           }
           if(target)deps.add(link(target));
         }
@@ -666,7 +695,8 @@ host.GatewayExpressions=(()=>{
     }
     for(const entry of all)link(entry);
     const describe=e=>Object.freeze({external:!!e.external,name:e.name,source:e.source,scope:e.scope,fingerprint:e.fingerprint,
-      sourceHash:SHA256_TEXT(e.source),
+      sourceHash:SHA256_TEXT(e.source),mode:e.mode||'value',
+      priorFields:Object.freeze([...(e.priorFields||[])]),
       references:Object.freeze([...e.refs]),calls:Object.freeze([...e.calls]),parameters:Object.freeze([...e.args])});
     const fields=Object.freeze(all.filter(e=>e.scope!==null).map(describe));
     const fnList=Object.freeze([...custom.values()].map(describe));
@@ -778,7 +808,19 @@ host.GatewayExpressions=(()=>{
     if(mode==='fields'&&fields?.some(f=>f.scope==='blocks'))return 'Each block creates a row. The preview holds '+limit+' rows. Narrow the block range.';
     return '';
   }
+  // Large raw byte inputs need more time for a sandboxed byte loop. Keep the
+  // ordinary four-second batch limit for small values and a hard upper bound.
+  function batchMilliseconds(rows=[]){
+    let chars=0;
+    for(const {data,refs} of rows)for(const source of [data,refs]){
+      if(!source)continue;
+      for(const [key,v] of Object.entries(source)){
+        if(typeof v==='string'&&v.length>MAX_TEXT&&nativeHex.test(key))chars+=v.length;
+      }
+    }
+    return 4000+Math.min(22000,Math.ceil(chars/300));
+  }
   const packageDigest=payload=>SHA256_TEXT(ruleText(payload));
-  return Object.freeze({compile,builtins,summable,inspectBuiltin,ruleText,packageDigest,resultLimits,rangeIssue});
+  return Object.freeze({compile,builtins,summable,inspectBuiltin,requestPositions,batchMilliseconds,ruleText,packageDigest,resultLimits,rangeIssue});
 })();
 })(typeof window==='undefined'?globalThis:window);

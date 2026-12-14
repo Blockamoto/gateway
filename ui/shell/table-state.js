@@ -486,7 +486,7 @@
       }
       for (const field of definitions) {
         for (const ref of field.references) requireThat(names.has(ref), 'Missing ' + ref + ' in ' + scope);
-        requireThat(!field.calls.includes('SUM_BEFORE'), 'Sibling sums must be supplied by Table');
+        requireThat(!field.priorFields.length, 'Earlier source rows must be supplied by Table');
       }
       if (scope === 'outputs' && recipe.classify) { originals.add('kind'); originals.add('destination'); }
       literal[scope] = originals;

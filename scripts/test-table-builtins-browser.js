@@ -130,6 +130,20 @@ async function check(browser,origin,width){
     }
     const snapshot=JSON.parse(await workbook());
     assert.equal(snapshot.recipe.functions.length,names.length+1);
+    await ws.locator('#tf-field-menu').click();await ws.locator('#tf-new').click();
+    await ws.locator('#tf-scope').selectOption('outputs');
+    const insert=ws.locator('#tf-insert');
+    const offeredFunction=async name=>insert.locator('option[value="'+name+'"]').getAttribute('title');
+    assert.equal(await offeredFunction('MY_FORMAT_DECIMAL()'),'My format');
+    assert.equal(await offeredFunction('MY_SUM_BEFORE(value_sats)'),await offeredFunction('SUM_BEFORE(value_sats)'));
+    const expression=ws.locator('#tf-expression');
+    await expression.fill('My total = ');
+    await insert.selectOption('MY_SUM_BEFORE(value_sats)');
+    assert.equal(await expression.inputValue(),'My total = MY_SUM_BEFORE(value_sats)');
+    await expression.fill('My original = ');
+    await insert.selectOption('MY_POSITION()');
+    assert(await expression.evaluate(el=>el.selectionStart===el.value.length));
+    await expression.press('Escape');
     await page.reload({waitUntil:'domcontentloaded'});
     await open();
     await picker.locator('option').filter({hasText:'MY_FORMAT_DECIMAL'}).waitFor({state:'attached'});

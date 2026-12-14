@@ -112,7 +112,7 @@ function EARLIER_OUTPUTS(amount) {
 }
 ```
 
-In **Outputs**, compare `Earlier count = EARLIER_OUTPUTS(value_sats)` with `Earlier sats = SUM_BEFORE(value_sats)`. For transaction index 1 at height 170, the second output has one earlier output worth 1,000,000,000 sats. Each transaction starts again at zero. The first call receives null and supplies the initial result. Each subsequent call receives one preceding value, with the last result in `this.previous`. A missing sequence yields unknown. An explicit null stays in its original position, so your function decides how to handle it.
+The **Insert** menu lists eligible source fields for each saved prefix function. In **Outputs**, compare `Earlier count = EARLIER_OUTPUTS(value_sats)` with `Earlier sats = SUM_BEFORE(value_sats)`. For transaction index 1 at height 170, the second output has one earlier output worth 1,000,000,000 sats. Each transaction starts again at zero. The first call receives null and supplies the initial result. Each subsequent call receives one preceding value, with the last result in `this.previous`. A missing sequence yields unknown. An explicit null stays in its original position, so your function decides how to handle it.
 
 Two other optional directives are available to any JavaScript function. `"use lazy"` defers formula arguments until the function calls them, as in `IF` and `COALESCE`. `"use bytes"` admits large hexadecimal source fields within the processing limits, as in `HASH256`. Calls from JavaScript evaluate their argument expressions before the call.
 
@@ -132,7 +132,7 @@ The standard library ships as statically compiled JavaScript. The worker checks 
 
 ## Save and share
 
-Use **Description** for plain-language notes, units or examples. **Function fingerprints** shows the source hash and the fingerprint including dependencies. JavaScript comments are part of the saved source, so changing a comment changes both. Updating a description leaves those values and the calculation fingerprint unchanged. For recipes containing descriptions, Table adds a separate SHA-256 hash over the canonical JSON package, including the descriptions. Import checks that hash before offering to replace your recipe. Older packages without descriptions still work.
+Use **Description** for plain-language notes, units or examples. **Function fingerprints** shows the source hash and the fingerprint including dependencies. JavaScript comments, including documentation above the function declaration, belong to the saved source. Changing a comment changes both. Updating a description leaves those values and the calculation fingerprint unchanged. For recipes containing descriptions, Table adds a separate SHA-256 hash over the canonical JSON package, including the descriptions. Import checks that hash before offering to replace your recipe. Older packages without descriptions still work.
 
 Each valid edit saves the current recipe in the browser for this Gateway origin. **Recipe → Export JSON** includes all definitions, JavaScript source hashes, dependency fingerprints and runtime versions. Export before moving to another browser, port or machine. The importer checks compatibility and dependencies before offering to replace the active recipe. Fingerprints establish consistency. They do not identify a trusted author.
 

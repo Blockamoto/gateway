@@ -238,7 +238,7 @@ function executor(module,deadline){
     const large=args.reduce((size,v)=>typeof v==='string'?Math.max(size,v.length):size,0);
     const extra=Math.min(24*1024*1024,large*3);
     ticks=120+Math.floor(large/32);
-    stop=Math.min(performance.now()+100+Math.min(2500,large/1500),deadline);
+    stop=Math.min(performance.now()+100+Math.min(22000,large/300),deadline);
     try{
       if(extra)rt.setMemoryLimit(8*1024*1024+extra);
       if(!factories.has(code))factories.set(code,vm.unwrapResult(vm.evalCode(code,'table-function.js',{type:'global',strict:true})));
@@ -278,10 +278,15 @@ async function evaluate({book,scope,rows,cellErrors=false}){
   const plan=GatewayExpressions.compile({functions:book.functions,formulas:book.formulas,external});
   const module=external.length?await runtime():null;
   const program=programFor(external);
-  const deadline=performance.now()+4000,pool=[];
-  let calls=0,depth=0;
+  GatewayExpressions.requestPositions(rows);
+  const prefixes=new Set(external.filter(fn=>fn.mode==='prefix').map(fn=>fn.name));
+  const deadline=performance.now()+GatewayExpressions.batchMilliseconds(rows),pool=[];
+  let calls=0,steps=0,depth=0;
   function call(name,args,frame){
-    if(++calls>8192||performance.now()>deadline)fail('JavaScript batch limit exceeded.');
+    // Prefix scans may cross several thousand prior transactions to supply
+    // just one displayed row. Both budgets share the same wall-clock cap.
+    if((prefixes.has(name)?++steps>65536:++calls>8192)||performance.now()>deadline)
+      fail('JavaScript batch limit exceeded.');
     if(depth>=8)fail('Too many nested lazy calls.');
     // A lazy argument can evaluate a second JavaScript function. Avoid
     // re-entering a running VM and keep both calls under the same deadline.

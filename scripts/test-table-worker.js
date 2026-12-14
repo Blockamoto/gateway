@@ -23,7 +23,7 @@ async function main(){
     let id=0;
     async function send(message){
       const reply=await page.evaluate(data=>new Promise((resolve,reject)=>{
-        const timer=setTimeout(()=>reject(Error('Worker timed out')),10000);
+        const timer=setTimeout(()=>reject(Error('Worker timed out')),32000);
         worker.onerror=e=>{clearTimeout(timer);reject(Error(e.message))};
         worker.onmessage=e=>{clearTimeout(timer);resolve(e.data)};
         worker.postMessage(data);
@@ -70,6 +70,39 @@ async function main(){
     const copied=await send({action:'evaluate',scope:'outputs',rows:[row],book:{external:copyBook.result,formulas}});
     assert.ifError(copied.error);
     for(const [name,[,expected]] of Object.entries(cases))assert.equal(copied.result[0]['Check '+name],expected,name);
+    // Rebuild the entire graph with only user names, including dependencies.
+    const renamed=await validate(copies.map(code=>code.replace(/\b([A-Z][A-Z0-9_]*)\(/g,
+      (match,key)=>Object.hasOwn(cases,key)?'MY_'+match:match)));
+    assert.ifError(renamed.error);
+    assert(renamed.result.every(f=>f.calls.every(k=>k.startsWith('MY_'))));
+    const standalone=await send({action:'evaluate',scope:'outputs',rows:[row],book:{external:renamed.result,formulas}});
+    assert.ifError(standalone.error);
+    assert.deepEqual(standalone.result,copied.result);
+    const changed=renamed.result.map(f=>f.name==='MY_BYTE_LEN'?{source:'function MY_BYTE_LEN(data){return 5n;}'}:f);
+    const check=definitions=>GatewayExpressions.compile({external:definitions}).functions.find(f=>f.name==='MY_HASH256');
+    const linked=check(renamed.result),relinked=check((await validate(changed.map(f=>f.source))).result);
+    assert.equal(linked.sourceHash,relinked.sourceHash);
+    assert.notEqual(linked.fingerprint,relinked.fingerprint);
+    assert.match((await validate(renamed.result.filter(f=>f.name!=='MY_BYTE_LEN').map(f=>f.source))).error,/MY_BYTE_LEN/);
+    const decorated=copies.map(s=>s.startsWith('function MY_HASH256(')?s+' // documented':s);
+    assert.notEqual(check(copyBook.result).sourceHash,check((await validate(decorated)).result).sourceHash);
+    // A high reverse/sparse page should require one pass through the ordered
+    // source, not a new pass per requested result.
+    const column={length:Array(20000).fill(2)};
+    const positions=[20000,1090,19015,3,0,2,1,...Array.from({length:100},(_,i)=>19999-i)];
+    const reversed=await send({action:'evaluate',scope:'transactions',
+      rows:positions.map(position=>({position,ordered:column,data:{length:1}})),
+      book:{external:copyBook.result,formulas:[{scope:'transactions',source:'Prior = MY_SUM_BEFORE(length)'}]}});
+    assert.ifError(reversed.error);
+    assert.deepEqual(reversed.result.map(r=>r.Prior),positions.map(n=>BigInt(n*2)));
+    const bytes=Buffer.alloc(process.argv.includes('--large')?4000000:70000,35);
+    const payload=[{data:{header_hex:bytes.toString('hex')}}];
+    const digest=await evaluate(renamed.result,'MY_SHA256(header_hex)',payload);
+    assert.ifError(digest.error);
+    assert.equal(digest.result[0].Test,require('node:crypto').createHash('sha256').update(bytes).digest('hex'));
+    const length=await evaluate(renamed.result,'MY_BYTE_LEN(header_hex)',payload);
+    assert.ifError(length.error);assert.equal(length.result[0].Test,BigInt(bytes.length));
+    console.log('Full custom dependency graph matched, including SHA-256 over '+bytes.length+' bytes and reversed prefixes through position 20000.');
     const extra=[
       'function SQUARES(n) { "use prefix"; if (this.position === 0n) return 0n; return this.previous + n * n; }',
       'function Selected(n) { return IF(n > 1n, FORMAT_DECIMAL(POSITION(), 1n), "x"); }',

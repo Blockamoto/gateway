@@ -50,7 +50,7 @@
 .tf-source-heading{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 .tf-source-heading code{font:600 13px/1.45 ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
 .tf-source-heading span{font-size:11px;color:var(--accent);background:color-mix(in srgb,var(--accent) 9%,var(--panel));padding:4px 8px;border-radius:5px}
-#tf-function-editor[data-inspecting] textarea{min-height:155px;height:clamp(170px,30vh,275px);cursor:text;user-select:text}
+#tf-function-editor #tf-definition{height:clamp(175px,32dvh,320px);cursor:text;user-select:text}
 .tf-source-heading code{flex:1 1 auto;min-width:0}
 #tf-function-editor .tf-purpose{display:grid;gap:5px;font-weight:600;font-size:12px}
 #tf-function-editor #tf-function-description{min-height:48px;max-height:100px;height:52px;padding:7px 10px;font:400 12px/1.4 var(--font-sans,system-ui)}

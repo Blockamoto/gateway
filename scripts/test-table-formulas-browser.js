@@ -52,7 +52,8 @@ async function check(browser,origin,width){
   };
   try{
     await page.goto('/?resolve=table.gateway',{waitUntil:'domcontentloaded'});
-    await define('function DOUBLE(x) { return x * 2n; }');
+    const js='/** Twice the amount. */\n// Input in satoshis.\nfunction DOUBLE(x) { return x * 2n; }';
+    await define(js);
     await define('PLUS_ONE(x) = x + 1');
     await blocks.getByRole('button',{name:'Block 1',exact:true}).waitFor();
     assert.equal(await ws.getByRole('tab',{name:'Alchemy',exact:true}).count(),0);
@@ -102,6 +103,9 @@ async function check(browser,origin,width){
     const packet=JSON.parse(await fs.readFile(await (await downloaded).path(),'utf8'));
     assert.equal(packet.recipe.name,'Example');
     assert.equal(packet.dependencies.length,2);
+    assert.equal(packet.recipe.functions[0],js);
+    assert.equal(packet.dependencies.find(d=>d.name==='DOUBLE').sourceHash,
+      require('node:crypto').createHash('sha256').update(js).digest('hex'));
     assert.deepEqual(packet.recipe.descriptions,['Double an exact integer.','Add one.']);
     assert.match(packet.packageHash,/^[0-9a-f]{64}$/);
     await header('Genesis height').click();
@@ -112,6 +116,7 @@ async function check(browser,origin,width){
       copy=>copy.recipe.descriptions[0]='Changed outside the editor.',
       copy=>delete copy.packageHash,
       copy=>delete copy.recipe.descriptions,
+      copy=>copy.recipe.functions[0]=copy.recipe.functions[0].replace('Twice','Double'),
       copy=>copy.recipe.functions.pop(),
       copy=>copy.recipe.functions[0]=copy.recipe.functions[0].replace('2n','3n')
     ]){

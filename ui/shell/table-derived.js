@@ -13,7 +13,11 @@
   };
   // These are shared by a page of siblings, not repeated in the wire reply.
   function bindPage(scope,page){
-    if(page.ordered)for(const row of page.rows)row.ordered=page.ordered;
+    if(page.ordered){
+      const id=host.GatewayBitcoinSheet.columns[scope][0];
+      for(const row of page.rows)Object.defineProperty(row,'ordered',{value:page.ordered,configurable:true});
+      host.GatewayExpressions.requestPositions(page.rows.map(row=>({position:row[id],ordered:page.ordered})));
+    }
     if(scope==='outputs')for(const row of page.rows)row.inputs_bytes=page.inputs_bytes??null;
     if(scope==='script')for(const row of page.rows)row.script_start=page.script_offset??null;
     if(scope==='witnesses')for(const row of page.rows)row.stack_offset=page.count_offset??null;
@@ -121,7 +125,7 @@
         const expected=typeof raw==='number'&&Number.isSafeInteger(raw)?BigInt(raw):raw;
         const field=plan.fields.find(p=>p.scope===scope&&p.name===f.name);
         const absent=((f.key===sheet.columns[scope][0]||f.key==='header_id')&&position==null)||
-          (field.calls.includes('SUM_BEFORE')&&(!row.ordered?.length||row.ordered.length.length<position))||field.references.some(k=>data[k]==null);
+          field.priorFields.some(key=>!Array.isArray(row.ordered?.[key])||row.ordered[key].length<position)||field.references.some(k=>data[k]==null);
         const check=got?.error?'error':got===null&&absent?'unavailable':got===expected?'match':'mismatch';
         result[f.key]={check,value:got,source:f.source};
       }

@@ -73,8 +73,67 @@
 .sheet-field-actions{display:flex;gap:8px;align-items:center}
 .sheet-field-actions select{flex:1;min-width:0;font-size:13px;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:6px}
 .sheet-field-actions #tf-new{color:var(--accent);border:1px solid var(--line);font-weight:600}
+/* The four menus share one set of targets, heading and focus affordances.
+   Fields stays a light-dismiss popover so the grid can update in place. */
+#workspace-table-panel .tf-tools button[aria-haspopup=dialog]{
+  min-height:30px;padding-inline:8px;font-size:12px;font-weight:600;line-height:1.4
+}
+#workspace-table-panel .tf-tools button[aria-expanded=true]{
+  background:color-mix(in srgb,var(--accent) 12%,var(--panel));color:var(--accent);
+  border-color:color-mix(in srgb,var(--accent) 38%,var(--panel))
+}
+#tf-field-chooser{border-radius:12px;width:min(406px,calc(100vw - 24px));overflow-x:hidden}
+#tf-field-chooser .sheet-chooser-list{min-height:0;scrollbar-width:thin}
+#tf-field-chooser .sheet-chooser-list [data-choice]{border-radius:5px}
+#tf-field-chooser .sheet-chooser-list [data-choice]:focus-within{background:color-mix(in srgb,var(--accent) 10%,var(--panel))}
+#tf-field-chooser .sheet-no-match{color:var(--muted);padding:8px 0;margin:0}
+#tf-field-chooser :is(button,select,input[type=search]){
+  min-height:32px;font-size:12px;font-weight:500;box-sizing:border-box;border-radius:5px
+}
+#tf-field-chooser input[type=search]{background:var(--bg);border:1px solid var(--line);padding:6px 10px}
+#tf-field-chooser :focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+#tf-field-chooser .sheet-chooser-list :focus-visible{outline-offset:-2px}
+:is(.tf-dialog,#tf-field-chooser) .tf-top{
+  display:flex;flex-wrap:nowrap;align-items:center;justify-content:space-between;
+  padding-bottom:8px;border-bottom:1px solid var(--line);background:var(--panel)
+}
+:is(.tf-dialog,#tf-field-chooser) .tf-top .tf-close{
+  flex:none;display:grid;place-items:center;width:32px;height:32px;border-radius:5px;min-height:32px;
+  padding:0;border:1px solid transparent;background:var(--panel2);color:var(--text);font:20px/1 system-ui,sans-serif
+}
+:is(.tf-dialog,#tf-field-chooser) .tf-top .tf-close:hover{border-color:var(--accent);color:var(--accent)}
+dialog.tf-dialog button.tf-primary{background:var(--accent);color:var(--bg);font-weight:650;border-color:var(--accent)}
+dialog.tf-dialog button.tf-primary:hover:enabled{background:color-mix(in srgb,var(--accent) 88%,var(--text))}
+#tf-recipe-editor{grid-template-columns:minmax(0,1fr)}
+#tf-recipe-editor .tf-details .tf-help{min-width:0}
+#tf-recipe-editor .tf-details .tf-info{padding-block:6px;user-select:all}
+#tf-recipe-editor .tf-details summary{color:var(--muted)}
+@container table-workspace (max-width:390px){
+  #workspace-table-panel .tf-tools button[aria-haspopup=dialog]{padding-inline:4px}
+}
+@media(max-width:599px),(max-height:489px){
+  #tf-field-chooser::backdrop{background:rgb(0 0 0 / .36)}
+  #tf-field-chooser .sheet-chooser-list{max-height:65dvh}
+}
+@media(max-height:420px){
+  #tf-field-chooser:popover-open{gap:5px;padding:8px;grid-template-rows:auto auto auto minmax(100px,1fr)}
+  #tf-field-chooser:popover-open:has(.sheet-field-actions){grid-template-rows:auto auto auto auto minmax(100px,1fr)}
+}
+@media(max-width:540px){
+  #tf-recipe-editor>.tf-actions{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+  #tf-recipe-editor>.tf-actions button{white-space:normal}
+  #tf-index-dialog .tf-index-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+  #tf-index-dialog .tf-index-tabs button{white-space:normal;padding-inline:3px;align-self:stretch}
+}
+@media(max-width:375px){
+  #tf-index-dialog .tf-index-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
 @media(pointer:coarse){
-  #workspace-table-panel .tf-tools button,.sheet-field-chooser :is(button,select,input[type=search]){min-height:42px}
+  #workspace-table-panel .tf-tools button[aria-haspopup=dialog],
+  #tf-field-chooser :is(button,select,input[type=search]),
+  :is(.tf-dialog,#tf-field-chooser) .tf-top .tf-close,
+  .tf-dialog .tf-actions button,#tf-index-dialog .tf-index-tabs button{min-height:42px}
+  :is(.tf-dialog,#tf-field-chooser) .tf-top .tf-close{width:42px}
   .sheet-field-chooser :is(summary,label){min-height:38px;align-content:center}
-  .sheet-field-chooser input[type=checkbox]{width:20px;height:20px}
+  #tf-field-chooser input[type=checkbox]{width:20px;height:20px}
 }

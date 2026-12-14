@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -38,20 +39,36 @@ func locatorBatchTestStore(t *testing.T) *indexStore {
 func TestIndexLocatorBatch336ExactCommitmentsAndPhysicalAmortization(t *testing.T) {
 	ctx := context.Background()
 	plain, batched := locatorBatchTestStore(t), locatorBatchTestStore(t)
-	if err := batched.BeginLocatorBatch(ctx); err != nil {
-		t.Fatal(err)
+	writer := releaseFeatureAvailable("tx-locator")
+	var window []blockView
+	if writer {
+		if err := batched.BeginLocatorBatch(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
 	previous := ""
 	for height := int64(0); height < indexLocatorBatchBlocks; height++ {
 		b := locatorBatchTestBlock(height, previous, 1)
-		if err := plain.appendBlock(b, 0, "ephemeral"); err != nil {
+		if err := locatorLegacyBlock064(plain, b); err != nil {
 			t.Fatal(height, err)
 		}
-		if err := batched.appendBlock(b, 0, "ephemeral"); err != nil {
-			t.Fatal(height, err)
-		}
-		if plain.checkpoint.Commitment != batched.checkpoint.Commitment {
-			t.Fatal("physical batching changed a logical commitment", height)
+		if writer {
+			if err := batched.appendBlock(b, 0, "ephemeral"); err != nil {
+				t.Fatal(height, err)
+			}
+			if plain.checkpoint.Commitment != batched.checkpoint.Commitment {
+				t.Fatal("physical batching changed a logical commitment", height)
+			}
+		} else {
+			window = append(window, b)
+			if height == indexLocatorBatchBlocks-1 {
+				if err := archivePackedWindow064(batched, window...); err != nil {
+					t.Fatal(err)
+				}
+				if batched.head.Commitment != plain.head.Commitment {
+					t.Fatal("archived physical layouts have different heads")
+				}
+			}
 		}
 		if height < 335 {
 			if batched.DurableCheckpoint() != nil {
@@ -67,6 +84,7 @@ func TestIndexLocatorBatch336ExactCommitmentsAndPhysicalAmortization(t *testing.
 		}
 		previous = b.Hash
 	}
+	count := 0
 	for commit := plain.head.Commitment; commit != ""; {
 		p, err := os.ReadFile(filepath.Join(plain.dir, "commits", commit+".json"))
 		if err != nil {
@@ -76,11 +94,21 @@ func TestIndexLocatorBatch336ExactCommitmentsAndPhysicalAmortization(t *testing.
 		if err != nil || string(p) != string(b) {
 			t.Fatal("immutable per-block bytes changed", commit, err)
 		}
-		row, _ := plain.readBatch(commit)
+		row, err := plain.readBatch(commit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		count++
 		commit = row.Checkpoint.PreviousCommitment
 	}
+	if count != 336 {
+		t.Fatal("lost immutable records", count)
+	}
 	old, current := plain.LocatorWriteStats(), batched.LocatorWriteStats()
-	if old.HeadWrites != 336 || current.HeadWrites != 1 || old.ShardAppends != 336 || current.ShardAppends != 1 || current.ActiveWrites != 1 || current.CommitWrites != 336 || current.BatchFlushes != 1 || current.RecordsWritten != 336 || current.ReceiptWrites >= old.ReceiptWrites {
+	if writer && (old.HeadWrites != 336 || current.HeadWrites != 1 || current.CommitWrites != 336 || current.BatchFlushes != 1) {
+		t.Fatal("unexpected publisher counts", old, current)
+	}
+	if old.ShardAppends != 336 || current.ShardAppends != 1 || current.ActiveWrites != 1 || current.RecordsWritten != 336 || current.ReceiptWrites >= old.ReceiptWrites {
 		t.Fatal("physical writes were not amortized", old, current)
 	}
 	first := locatorBatchTestBlock(0, "", 1).Transactions[0].TxID
@@ -94,8 +122,11 @@ func TestIndexLocatorBatch336ExactCommitmentsAndPhysicalAmortization(t *testing.
 	if _, err := os.Stat(filepath.Join(batched.dir, batched.locatorKind(), "active-commits.bin")); !os.IsNotExist(err) {
 		t.Fatal("packed rows advanced the old binary's legacy ready marker", err)
 	}
-	if err := batched.appendBlock(locatorBatchTestBlock(336, previous, 3), 0, "ephemeral"); err != nil {
+	if err := batched.BeginLocatorBatch(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if err := batched.appendBlock(locatorBatchTestBlock(336, previous, 3), 0, "ephemeral"); writer && err != nil || !writer && !errors.Is(err, errIndexRunConsumerStopped) {
+		t.Fatal("unexpected append result", err)
 	}
 	batched.AbortLocatorBatch()
 	if batched.checkpoint.Height != 335 {
@@ -111,15 +142,19 @@ func TestIndexLocatorPackedRetryLegacyMergeRollbackAndReadBudget(t *testing.T) {
 	ctx := context.Background()
 	s := locatorBatchTestStore(t)
 	b0 := locatorBatchTestBlock(0, "", 2)
-	if err := s.appendBlock(b0, 0, "ephemeral"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.BeginLocatorBatch(ctx); err != nil {
+	if err := locatorLegacyBlock064(s, b0); err != nil {
 		t.Fatal(err)
 	}
 	b1 := locatorBatchTestBlock(1, b0.Hash, 4)
-	if err := s.appendBlock(b1, 0, "ephemeral"); err != nil {
-		t.Fatal(err)
+	flush := func() error { return archivePackedWindow064(s, b1) }
+	if releaseFeatureAvailable("tx-locator") {
+		if err := s.BeginLocatorBatch(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.appendBlock(b1, 0, "ephemeral"); err != nil {
+			t.Fatal(err)
+		}
+		flush = func() error { return s.FlushLocatorBatch(ctx) }
 	}
 	failure := errors.New("injected packed receipt directory failure")
 	path, _ := s.packedLocatorPath(b1.Transactions[0].TxID)
@@ -138,7 +173,7 @@ func TestIndexLocatorPackedRetryLegacyMergeRollbackAndReadBudget(t *testing.T) {
 		}
 		return nil
 	}
-	if err := s.FlushLocatorBatch(ctx); !errors.Is(err, failure) {
+	if err := flush(); !errors.Is(err, failure) {
 		t.Fatal("flush fault swallowed", err)
 	}
 	durable, err := indexStoreHead(s.profileRoot, "tx-locator")
@@ -149,7 +184,7 @@ func TestIndexLocatorPackedRetryLegacyMergeRollbackAndReadBudget(t *testing.T) {
 	if ackAttempts != 1 {
 		t.Fatal("first receipt acknowledgement fault was not exercised", ackAttempts)
 	}
-	if err := s.FlushLocatorBatch(ctx); err != nil {
+	if err := flush(); err != nil {
 		t.Fatal("idempotent flush retry failed", err)
 	}
 	after, _ := readPackedLocatorReceipt(path)
@@ -190,10 +225,7 @@ func TestIndexLocatorPackedRetryLegacyMergeRollbackAndReadBudget(t *testing.T) {
 	_, _ = f.Write([]byte("interrupted orphan tail"))
 	_ = f.Close()
 	b2 := locatorBatchTestBlock(2, b1.Hash, 2)
-	if err := s.appendBlock(b2, 0, "ephemeral"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.FlushLocatorBatch(ctx); err != nil {
+	if err := locatorWindow064(s, b2); err != nil {
 		t.Fatal("orphan tail blocked a safe next flush", err)
 	}
 	if rows, err := s.bitcoinLocatorRecords(ctx, b2.Transactions[1].TxID); err != nil || len(rows) != 1 || rows[0].TxIndex != 1 {
@@ -220,6 +252,28 @@ func TestIndexLocatorBatchByteRecordCapsAndFinalFence(t *testing.T) {
 				t.Fatal(err)
 			}
 			b0 := locatorBatchTestBlock(0, "", 2)
+			if !releaseFeatureAvailable("tx-locator") {
+				// Crossing either cap must not auto-flush an unavailable consumer.
+				if s.locatorBatch.maxJSONBytes != indexLocatorBatchJSONBytes || s.locatorBatch.maxRecords != indexLocatorBatchRecords {
+					t.Fatal("unexpected physical window limits")
+				}
+				if capKind == "json" {
+					s.locatorBatch.maxJSONBytes = 1
+				} else {
+					s.locatorBatch.maxRecords = 1
+				}
+				if err := s.appendBlock(b0, 0, "ephemeral"); !errors.Is(err, errIndexRunConsumerStopped) {
+					t.Fatal("withdrawn writer accepted data", err)
+				}
+				if pending, bytes, records := s.LocatorBatchStats(); pending != 0 || bytes != 0 || records != 0 || s.DurableCheckpoint() != nil {
+					t.Fatal("withdrawn writer retained progress", pending, bytes, records)
+				}
+				s.AbortLocatorBatch()
+				if _, err := os.Stat(s.dir); !os.IsNotExist(err) || s.checkpoint != nil {
+					t.Fatal("rejected stage modified the profile", err)
+				}
+				return
+			}
 			if err := s.appendBlock(b0, 0, "ephemeral"); err != nil {
 				t.Fatal(err)
 			}
@@ -253,7 +307,24 @@ func TestIndexLocatorBatchByteRecordCapsAndFinalFence(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := locatorBatchTestBlock(0, "", 1)
-	if err := s.appendBlock(b, 0, "ephemeral"); err != nil {
+	if !releaseFeatureAvailable("tx-locator") {
+		// A pending window left by an older producer cannot flush after
+		// withdrawal, even if the caller's own guard still permits it.
+		batch, err := singletonBrowseBatch("tx-locator", b, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.MarshalIndent(batch, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.locatorBatch.commits = []stagedLocatorCommit{{checkpoint: batch.Checkpoint, json: raw, guard: guarded}}
+		s.locatorSyncDirectory = func(string) error { t.Fatal("revoked writer reached directory publication"); return nil }
+		if err := s.FlushLocatorBatch(guarded); !errors.Is(err, errIndexRunConsumerStopped) {
+			t.Fatal("unavailable writer flushed an older pending window", err)
+		}
+		allowed = false
+	} else if err := s.appendBlock(b, 0, "ephemeral"); err != nil {
 		t.Fatal(err)
 	}
 	activeDir := filepath.Join(s.dir, s.locatorKind())
@@ -279,22 +350,30 @@ func TestIndexLocatorBatchLeanGuardsReleaseHeavyPreparedBlocks(t *testing.T) {
 	if err := s.BeginLocatorBatch(base); err != nil {
 		t.Fatal(err)
 	}
+	writer := releaseFeatureAvailable("tx-locator")
 	const blocks = 12
 	released := make(chan struct{}, blocks)
 	previous := ""
 	for h := 0; h < blocks; h++ {
 		func() {
-			prepared := &indexRunPrepared{block: locatorBatchTestBlock(int64(h), previous, 1)}
+			// Declined blocks never advance the logical tip.
+			height := int64(h)
+			if !writer {
+				height = 0
+			}
+			prepared := &indexRunPrepared{block: locatorBatchTestBlock(height, previous, 1)}
 			prepared.block.Transactions[0].Inputs = []inputView{{Witness: []string{strings.Repeat("x", 4<<20)}}}
 			runtime.SetFinalizer(prepared, func(*indexRunPrepared) { released <- struct{}{} })
 			heavy := context.WithValue(base, indexRunPreparedKey{}, prepared)
 			heavy = context.WithValue(heavy, resolvedIngestionKey{}, &resolvedIngestionQueue{blocks: []resolvedQueuedBlock{{block: &prepared.block}}})
 			lean := context.WithValue(base, indexRunPublicationKey{}, func() error { return nil })
 			s.locatorContext = context.WithValue(heavy, indexLocatorBatchGuardKey{}, lean)
-			if err := s.appendBlock(prepared.block, 0, "ephemeral"); err != nil {
-				t.Fatal(err)
+			if err := s.appendBlock(prepared.block, 0, "ephemeral"); writer && err != nil || !writer && !errors.Is(err, errIndexRunConsumerStopped) {
+				t.Fatal("unexpected prepared-block admission", err)
 			}
-			previous = prepared.block.Hash
+			if writer {
+				previous = prepared.block.Hash
+			}
 			s.locatorContext = base
 		}()
 	}
@@ -323,8 +402,9 @@ func TestIndexLocatorBatchLeanGuardsReleaseHeavyPreparedBlocks(t *testing.T) {
 	if count != blocks {
 		t.Fatal("partial physical window retained heavy prepared block lifetimes", count, blocks)
 	}
-	if pending, bytes, records := s.LocatorBatchStats(); pending != blocks || bytes > 1<<20 || records != blocks || s.DurableCheckpoint() != nil {
-		t.Fatal("heavy source payload leaked into the staged representation", pending, bytes, records)
+	pending, byteCount, records := s.LocatorBatchStats()
+	if writer && (pending != blocks || byteCount > 1<<20 || records != blocks) || !writer && (pending != 0 || byteCount != 0 || records != 0) || s.DurableCheckpoint() != nil {
+		t.Fatal("heavy source payload leaked into the staged representation", pending, byteCount, records)
 	}
 	runtime.KeepAlive(s)
 }
@@ -332,15 +412,29 @@ func TestIndexLocatorBatchLeanGuardsReleaseHeavyPreparedBlocks(t *testing.T) {
 func TestIndexLocatorPackedReorgAndPostHeadFlushRetry(t *testing.T) {
 	ctx := context.Background()
 	s := locatorBatchTestStore(t)
-	if err := s.BeginLocatorBatch(ctx); err != nil {
-		t.Fatal(err)
-	}
 	b0 := locatorBatchTestBlock(0, "", 2)
 	b1 := locatorBatchTestBlock(1, b0.Hash, 2)
-	for _, b := range []blockView{b0, b1} {
-		if err := s.appendBlock(b, 0, "ephemeral"); err != nil {
+	writer := releaseFeatureAvailable("tx-locator")
+	if writer {
+		if err := s.BeginLocatorBatch(ctx); err != nil {
 			t.Fatal(err)
 		}
+		for _, b := range []blockView{b0, b1} {
+			if err := s.appendBlock(b, 0, "ephemeral"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	} else {
+		// The old producer finished replacing its head before shutdown.
+		// Only the enclosing directory acknowledgement remains outstanding.
+		if err := archivePackedWindow064(s, b0, b1); err != nil {
+			t.Fatal(err)
+		}
+		first, err := s.readBatch(s.checkpoint.PreviousCommitment)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.locatorBatch = &indexLocatorBatchSession{headWritten: true, commits: []stagedLocatorCommit{{checkpoint: first.Checkpoint, guard: ctx}, {checkpoint: *s.checkpoint, guard: ctx}}}
 	}
 	fault := errors.New("injected final head directory failure")
 	s.locatorSyncDirectory = func(path string) error {
@@ -366,28 +460,30 @@ func TestIndexLocatorPackedReorgAndPostHeadFlushRetry(t *testing.T) {
 		t.Fatal("head acknowledgement retry duplicated data", written, after)
 	}
 	beforeReconcile := s.LocatorWriteStats()
-	if err := s.reconcile(func(h int64) (string, error) {
+	selected := func(h int64) (string, error) {
 		if h == 0 {
 			return b0.Hash, nil
 		}
 		return strings.Repeat("f", 64), nil
-	}); err != nil {
-		t.Fatal(err)
 	}
-	if after := s.LocatorWriteStats(); after.HeadWrites != beforeReconcile.HeadWrites+1 {
-		t.Fatal("reconciliation head write missing from physical counters", beforeReconcile, after)
+	if writer {
+		if err := s.reconcile(selected); err != nil {
+			t.Fatal(err)
+		}
+		if after := s.LocatorWriteStats(); after.HeadWrites != beforeReconcile.HeadWrites+1 {
+			t.Fatal("reconciliation head write missing from physical counters", beforeReconcile, after)
+		}
+	} else {
+		archivedLocatorRewind064(t, s, selected, s.checkpoint.PreviousCommitment)
+		if s.LocatorWriteStats().HeadWrites != beforeReconcile.HeadWrites {
+			t.Fatal("retired producer rewrote an archived head")
+		}
 	}
 	if commit, ready, err := s.activeLocatorCommit(1); err != nil || !ready || commit != "" || s.checkpoint.Height != 0 {
 		t.Fatal("packed membership did not rewind", commit, ready, err)
 	}
-	if err := s.BeginLocatorBatch(ctx); err != nil {
-		t.Fatal(err)
-	}
 	b1.Hash = indexDigest("replacement locator block")
-	if err := s.appendBlock(b1, 0, "ephemeral"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.FlushLocatorBatch(ctx); err != nil {
+	if err := locatorWindow064(s, b1); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := s.bitcoinLocatorRecords(ctx, b1.Transactions[1].TxID)
@@ -403,7 +499,7 @@ func TestIndexLocatorPackedReorgAndPostHeadFlushRetry(t *testing.T) {
 func TestIndexLocatorUnpublishedPackedOrphanPreservesLegacyReads(t *testing.T) {
 	s := locatorBatchTestStore(t)
 	b := locatorBatchTestBlock(0, "", 2)
-	if err := s.appendBlock(b, 0, "ephemeral"); err != nil {
+	if err := locatorLegacyBlock064(s, b); err != nil {
 		t.Fatal(err)
 	}
 	path, _ := s.packedLocatorPath(b.Transactions[0].TxID)
@@ -426,17 +522,9 @@ func TestIndexLocatorPackedDowngradeAppendThenUpgrade(t *testing.T) {
 		t.Run(map[bool]string{false: "legacy_extends", true: "legacy_reorg_same_length"}[replaceBranch], func(t *testing.T) {
 			ctx := context.Background()
 			s := locatorBatchTestStore(t)
-			if err := s.BeginLocatorBatch(ctx); err != nil {
-				t.Fatal(err)
-			}
 			b0 := locatorBatchTestBlock(0, "", 2)
 			b1 := locatorBatchTestBlock(1, b0.Hash, 2)
-			for _, b := range []blockView{b0, b1} {
-				if err := s.appendBlock(b, 0, "ephemeral"); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := s.FlushLocatorBatch(ctx); err != nil {
+			if err := locatorWindow064(s, b0, b1); err != nil {
 				t.Fatal(err)
 			}
 			stalePackedCommit := s.head.Commitment
@@ -449,12 +537,15 @@ func TestIndexLocatorPackedDowngradeAppendThenUpgrade(t *testing.T) {
 			}
 			legacyBlock := locatorBatchTestBlock(2, b1.Hash, 2)
 			if replaceBranch {
-				if err := older.reconcile(func(h int64) (string, error) {
+				selected := func(h int64) (string, error) {
 					if h == 0 {
 						return b0.Hash, nil
 					}
 					return strings.Repeat("f", 64), nil
-				}); err != nil {
+				}
+				if !releaseFeatureAvailable("tx-locator") {
+					archivedLocatorRewind064(t, &older, selected, older.checkpoint.PreviousCommitment)
+				} else if err := older.reconcile(selected); err != nil {
 					t.Fatal(err)
 				}
 				legacyBlock = locatorBatchTestBlock(1, b0.Hash, 2)
@@ -463,7 +554,7 @@ func TestIndexLocatorPackedDowngradeAppendThenUpgrade(t *testing.T) {
 					legacyBlock.Transactions[i].TxID = "ab00" + indexDigest(fmt.Sprintf("legacy-replacement-%d", i))[4:]
 				}
 			}
-			if err := older.appendBlock(legacyBlock, 0, "ephemeral"); err != nil {
+			if err := locatorLegacyBlock064(&older, legacyBlock); err != nil {
 				t.Fatal("legacy append failed", err)
 			}
 			headRaw, err := os.ReadFile(filepath.Join(s.dir, "head.json"))
@@ -474,14 +565,8 @@ func TestIndexLocatorPackedDowngradeAppendThenUpgrade(t *testing.T) {
 			if err != nil || upgraded.checkpoint.Commitment != older.checkpoint.Commitment || upgraded.head.LocatorLayout != "" {
 				t.Fatal("upgrade did not load the authoritative newer legacy prefix", upgraded, err)
 			}
-			if err := upgraded.BeginLocatorBatch(ctx); err != nil {
-				t.Fatal(err)
-			}
 			next := locatorBatchTestBlock(legacyBlock.Height+1, legacyBlock.Hash, 2)
-			if err := upgraded.appendBlock(next, 0, "ephemeral"); err != nil {
-				t.Fatal(err)
-			}
-			if err := upgraded.FlushLocatorBatch(ctx); err != nil {
+			if err := locatorWindow064(upgraded, next); err != nil {
 				t.Fatal("stale packed membership blocked downgrade/append/upgrade", err)
 			}
 			if upgraded.head.LocatorLayout != indexLocatorPackedLayout {

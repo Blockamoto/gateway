@@ -83,6 +83,10 @@
     const panel=dialog('Field index','index-dialog');
     const downloads=host.GatewayTableDownload.mount({doc,dialog,id,node,button,message,markedRange:()=>timeline?.markedRange?.()});
     const openButton=button('index','Index',()=>open(),'Field index');
+    openButton.setAttribute('aria-haspopup','dialog');
+    openButton.setAttribute('aria-controls',panel.id);
+    openButton.setAttribute('aria-expanded','false');
+    panel.addEventListener('toggle',()=>openButton.setAttribute('aria-expanded',String(panel.open)));
     tools.append(openButton);
     const close=panel.querySelector('.tf-close');
     const formula=node('code',field.source,'tf-index-formula');
@@ -476,8 +480,8 @@
         const title=node('div',null,'presentation-heading');
         const lane=node('div',null,'presentation-lane');
         const view=()=>{showTable();open(true,{long:true,id:run.id});};
-        const hasPrefix=run.verified_through>=run.from&&!['stale','damaged'].includes(run.state);
-        const status=({blocked:'Gap',resume:'Recheck',damaged:'Damaged',stale:'Stale'})[run.state]||
+        const hasPrefix=run.verified_through>=run.from&&!['stale','damaged','unavailable'].includes(run.state);
+        const status=({blocked:'Gap',resume:'Recheck',damaged:'Damaged',stale:'Stale',unavailable:'Unavailable'})[run.state]||
           (hasPrefix?count(run.from)+'–'+count(run.verified_through):'Continue');
         const tip=run.name+(hasPrefix?' · Checked through '+count(run.verified_through):' · No verified range');
         title.append(button(null,run.name,view,tip,'tf-track-name'),button(null,status,view,tip,'tf-track-manage'));

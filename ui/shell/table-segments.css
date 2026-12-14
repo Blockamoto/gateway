@@ -15,6 +15,14 @@
 .tf-segment-summary .tf-index-meter{flex-wrap:wrap;gap:6px 10px}
 .tf-segment-summary .tf-index-meter progress{min-width:84px}
 .tf-segments [role=status]{max-height:none}
+.tf-long-find{padding-top:12px;border-top:1px solid var(--line)}
+#tf-segment-find .tf-source-search{flex-wrap:nowrap}
+#tf-segment-find .tf-source-search button{min-height:34px}
+#tf-segment-find input{min-height:34px;font-size:12px}
+#tf-segment-matches:is([data-state=ambiguous],[data-state=unknown]){color:var(--accent)}
+@media(pointer:coarse){
+  #tf-segment-find .tf-source-search :is(button,input){min-height:42px}
+}
 .tf-segments[data-state=blocked] #tf-segment-status{color:var(--text)}
 @media(max-width:470px){
   .tf-segment-switch{flex-wrap:wrap}

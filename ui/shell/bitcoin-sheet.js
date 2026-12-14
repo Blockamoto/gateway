@@ -24,9 +24,9 @@ window.GatewayBitcoinSheet=(()=>{
       derived:['length','script_length','offset','script_offset']
     },
     script:{
-      ids:['token_index'],
+      ids:['token_index','opcode'],
       raw:['token_bytes','data'],
-      derived:['opcode','is_push','length','offset','data_offset','data_length','error']
+      derived:['is_push','length','offset','data_offset','data_length','error']
     },
     witnesses:{
       ids:['item_index'],
@@ -35,6 +35,12 @@ window.GatewayBitcoinSheet=(()=>{
     }
   };
   const columns=Object.fromEntries(Object.entries(layout).map(([scope,{ids,raw,derived}])=>[scope,[...ids,...raw,...derived]]));
+  // One header per block. Keep formula references and row identity at block
+  // scope, even when presenting its six encoded fields in their own grid.
+  const headerKeys=['version','previous_hash','merkle_root','timestamp','bits','nonce','header_length','header_offset'];
+  const grids={...columns,blocks:columns.blocks.filter(k=>!headerKeys.includes(k)),headers:headerKeys};
+  const fieldGroups=['blocks','headers','transactions','inputs','outputs','witnesses','script'];
+  const defaults=()=>new Set(Object.entries(layout).flatMap(([scope,group])=>group.derived.map(k=>scope+'.'+k)));
   const names={
     difficulty_period:'Difficulty period',halving_era:'Halving era',subsidy_sats:'Subsidy (sats)',
     token_index:'Token',token_bytes:'Token bytes',is_push:'Push',error:'Error',height:'Height',transaction_count:'Transactions',previous_hash:'Previous hash',merkle_root:'Merkle root',
@@ -94,7 +100,7 @@ window.GatewayBitcoinSheet=(()=>{
       if(cls)n.className=cls;
       return n;
     }
-    const name=kind==='script'&&coords.item_index!==undefined?'Witness as script':titles[kind],keys=columns[kind],primary=keys[0],blocks=kind==='blocks';
+    const name=kind==='script'&&coords.item_index!==undefined?'Witness as script':titles[kind],keys=grids[kind],primary=keys[0],blocks=kind==='blocks';
     const title=blocks?'Block height':display(primary);
     const sheet=el('section',undefined,'btc-sheet');
     function button(text,label,action){
@@ -220,19 +226,25 @@ window.GatewayBitcoinSheet=(()=>{
     function hasFilter(k){return fieldsFor(k).some(f=>Object.hasOwn(query,f));}
     function reflectControls(){
       reset.hidden=!Object.keys(query).length&&sort===primary&&order==='asc';
-      headers.forEach((th,i)=>{
-        const k=keys[i],active=hasFilter(k);
+      updateHeadings(headers);
+      for(const view of blockViews.values())view.headerGrid?.reflect();
+    }
+    function updateHeadings(cells){
+      for(const th of cells){
+        const k=th.dataset.field,active=hasFilter(k);
         th.toggleAttribute('data-filtered',active);
         const trigger=th.querySelector('.sheet-filter');
         trigger.title=active?'Filter '+display(k)+' (active)':'Filter '+display(k);
         if(active)trigger.setAttribute('aria-description','Filter applied');
         else trigger.removeAttribute('aria-description');
-      });
+        if(k===sort)th.setAttribute('aria-sort',order==='asc'?'ascending':'descending');
+        else th.removeAttribute('aria-sort');
+      }
     }
     function sortColumn(k,direction){
       sort=k;order=direction;load(0);
     }
-    const headers=keys.map(k=>{
+    function heading(k,row){
       const th=el('th');th.scope='col';th.dataset.field=k;
       const def=formulas?.definition?.(kind,k);
       const b=button(def?'':display(k),'Sort '+name+' by '+display(k),()=>{
@@ -254,13 +266,14 @@ window.GatewayBitcoinSheet=(()=>{
         fx.title=def.source;fx.className='sheet-fx';th.append(fx);
         b.title='Sort by '+display(k);
       }
-      th.append(b,filter);header.append(th);return th;
-    });
+      th.append(b,filter);row.append(th);return th;
+    }
+    const headers=keys.map(k=>heading(k,header));
     const sizedHeaders=[...headers];
     const fitColumns=window.GatewaySheetSizing?.(table,sizedHeaders,body,signal);
     // Keep the same insertion slot for headers, cells and widths, including
     // when a field is hidden or an expanded block repaints its values.
-    const formulaSlot=layout[kind].ids.length+layout[kind].raw.length;
+    const formulaSlot=keys.findIndex(k=>layout[kind].derived.includes(k));
     let formulaVersion,formulaHeaders=[];
     async function calculate(rows){
       if(!formulaHeaders.length||!rows.length||signal.aborted)return;
@@ -334,6 +347,78 @@ window.GatewayBitcoinSheet=(()=>{
         for(const {line} of targets.values())line.cells[th.cellIndex].hidden=hide;
       });
       fitColumns?.();
+    }
+    // Render the header from the selected block row, before (and independently
+    // of) the transaction body. Sorting and filtering still operate on blocks.
+    function headerGrid(parent,data){
+      const life=new AbortController(),local=AbortSignal.any([signal,life.signal]);
+      const section=el('section',undefined,'btc-sheet');
+      section.dataset.sheetKind='headers';
+      const scroll=el('div',undefined,'sheet-scroll');
+      const grid=el('table',undefined,'sheet-grid');
+      grid.setAttribute('aria-label','Header');
+      const row=grid.createTHead().insertRow(),items=grid.createTBody(),line=items.insertRow();
+      // A header is a single structural child. Its locator stays outside
+      // the serialized fields and the block formula namespace.
+      const locator=el('th');
+      locator.scope='col';locator.dataset.field='header_id';
+      const sortHeader=button('Header ID','Sort Blocks by Header ID',()=>sortColumn('height',sort==='height'&&order==='asc'?'desc':'asc'));
+      sortHeader.className='sheet-sort';locator.append(sortHeader);row.append(locator);
+      const cells=headerKeys.map(k=>heading(k,row));
+      line.dataset.position=String(data.height);
+      line.dataset.identity=data.block_hash;
+      scroll.append(grid);section.append(scroll);parent.append(section);
+      const fit=window.GatewaySheetSizing?.(grid,[locator,...cells],items,local);
+      function reflect(){
+        if(sort==='height')locator.setAttribute('aria-sort',order==='asc'?'ascending':'descending');
+        else locator.removeAttribute('aria-sort');
+        updateHeadings(cells);
+        for(const th of cells){
+          const def=formulas?.definition?.(kind,th.dataset.bitcoinFormula);
+          if(def)th.toggleAttribute('data-in-recipe',formulas.included(def));
+        }
+      }
+      function apply(){
+        let visible=false;
+        for(const [i,th] of cells.entries()){
+          th.hidden=line.cells[th.cellIndex].hidden=hiddenFields?.has('blocks.'+headerKeys[i])===true;
+          visible||=!th.hidden;
+        }
+        parent.hidden=!visible;
+        reflect();fit?.();
+      }
+      function update(value){
+        const checked=formulas?.compare?.('blocks',value);
+        line.replaceChildren();
+        const labelCell=line.insertCell(),position=el('div',undefined,'sheet-value');
+        labelCell.dataset.field='header_id';
+        position.append(el('span',String(value.height)+'.header'));labelCell.append(position);
+        labelCell.title='Header of block '+value.height;
+        for(const k of headerKeys){
+          const cell=line.insertCell(),proof=checked?.[k];
+          let val=value[k];
+          if(proof){
+            cell.dataset.bitcoinFormula=k;cell.dataset.formulaCheck=proof.check;
+            if(proof.check==='match'&&proof.value!==null)val=proof.value;
+            cell.title=proof.source+(proof.check==='match'?' · Matches the source':' · Showing the stored value if available.');
+          }
+          const label=el('span',val==null?'—':typeof val==='string'?val:number(val));
+          if(typeof val==='string'){label.className='sheet-hex';label.title=val;}
+          const content=el('div',undefined,'sheet-value');content.append(label);cell.append(content);
+          cell.dataset.field=k;
+          if(line.dataset.pickedKey===k)cell.setAttribute('data-picked','');
+          cell.onclick=()=>{
+            if(doc.getSelection()?.toString())return;
+            formulas?.inspect('blocks',k);
+            mark(line);line.dataset.pickedKey=k;
+            cell.setAttribute('data-picked','');
+          };
+        }
+        apply();
+      }
+      update(data);
+      section.gatewaySheet={applyFields:apply};
+      return {update,reflect,dispose:()=>life.abort()};
     }
     function openFilter(k,trigger){
       const primaryRange=k===primary,asText=textFields.has(k),date=k==='timestamp';
@@ -481,9 +566,11 @@ window.GatewayBitcoinSheet=(()=>{
           view.update=dataPatch=>{
             Object.assign(data,dataPatch);
             paintCells();
+            view.headerGrid?.update(data);
             calculate([{line,data}]);
             fitColumns?.();
           };
+          view.headerGrid?.update(data);
         }
         const detail=el('tr',undefined,'sheet-extra'),cell=el('td'),inner=el('div',undefined,'sheet-inside');
         cell.colSpan=keys.length;cell.append(inner);detail.append(cell);
@@ -544,7 +631,10 @@ window.GatewayBitcoinSheet=(()=>{
             const entry={child,controller:view?null:new AbortController()};
             opened.set(identity,entry);inner.append(child);
             toggle.setAttribute('aria-expanded','true');
-            if(view)entry.ready=view.open();
+            if(view){
+              if(view.header&&!view.headerGrid)view.headerGrid=headerGrid(view.header,data);
+              entry.ready=view.open();
+            }
             else expand(child,data,AbortSignal.any([signal,entry.controller.signal]));
           }
           const {child,ready}=opened.get(identity);
@@ -670,7 +760,7 @@ window.GatewayBitcoinSheet=(()=>{
           // Keep expanded transaction grids, input focus and scroll position intact.
           for(const [i,row] of data.rows.entries()){
             const old=displayed[i],patch={};
-            for(const key of [...keys,'body_source',...(formulas?.sourceKeys?.(kind)||[])]){
+            for(const key of [...columns[kind],'body_source',...(formulas?.sourceKeys?.(kind)||[])]){
               if(row[key]===undefined&&opened.has(row.block_hash))continue;
               if(old[key]!==row[key])patch[key]=row[key];
             }
@@ -681,10 +771,7 @@ window.GatewayBitcoinSheet=(()=>{
           offset=start;displayed=data.rows;render(displayed);
         }
         lastTotal=data.total;
-        headers.forEach((th,i)=>{
-          if(keys[i]===sort)th.setAttribute('aria-sort',order==='asc'?'ascending':'descending');
-          else th.removeAttribute('aria-sort');
-        });
+        reflectControls();
         const total=data.total,shown=data.rows.length;
         let summary=shown?number(start+1)+'–'+number(start+shown)+' of '+number(total):'No matches';
         if(!total&&kind==='script'&&!data.unfiltered_total&&!Object.keys(query).length)summary='Empty script';
@@ -750,5 +837,5 @@ window.GatewayBitcoinSheet=(()=>{
     sheet.gatewaySheet={refresh,reveal,revealColumn,applyFields};
     return sheet.gatewaySheet;
   }
-  return {mount,blocator,columns,names,titles,display,layout};
+  return {mount,blocator,columns,names,titles,display,layout,grids,fieldGroups,defaults};
 })();

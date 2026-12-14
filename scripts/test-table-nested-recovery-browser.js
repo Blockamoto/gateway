@@ -116,8 +116,8 @@ async function main(){
     await button('Block 0').click();
     await button('Fields').click();
     const chooser=page.getByRole('dialog',{name:'Table fields'});
-    await chooser.getByRole('searchbox').fill('blocks version');
-    const version=chooser.locator('label[data-choice^="blocks version "] input');
+    await chooser.getByRole('searchbox').fill('header version');
+    const version=chooser.locator('label[data-choice^="header version "] input');
     await version.uncheck();
     await button('Sort Blocks by Version').waitFor({state:'hidden'});
     await page.setViewportSize({width:320,height:640});

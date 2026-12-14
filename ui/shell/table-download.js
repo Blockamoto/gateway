@@ -43,11 +43,11 @@
     const params=segmented?{id:data.id,revision}:{revision};
     const fields=data.fields||[];
     const last=segmented?data.verified_through:to;
-    const usable=segmented?!['stale','damaged'].includes(data.state)&&last>=from:good(data.state);
+    const usable=segmented?['ready','active','resume','blocked'].includes(data.state)&&last>=from:good(data.state);
     const check=async(signal,range)=>{
       const current=await request(key,segmented?{id:data.id}:params,signal);
       assert(current.revision===revision&&(segmented?current.id===data.id&&current.verified_through>=range.to&&
-        !['stale','damaged'].includes(current.state):good(current.state)),stale);
+        ['ready','active','resume','blocked'].includes(current.state):good(current.state)),stale);
     };
     return {from,to:last,scope,revision,check,fields,kind:segmented?'Long run':'Bitcoin data',
       scopes:scopes.map(k=>[k,names[k],!fields.includes(k)]),

@@ -130,22 +130,33 @@ func Test064InitialCardOnPersistsWithoutWorkAndLiveAuthorizesHistory(t *testing.
 
 func Test071TimelineAssetsAndNoIndexDropdowns(t *testing.T) {
 	a := &app{}
-	for _, name := range []string{"index-cards.js", "index-timeline.css", "index-timeline.js", "index-workspace.js", "timeline-explorer.js", "utxo-panel.js"} {
-		r := httptest.NewRecorder()
-		a.handleShellAsset(r, httptest.NewRequest("GET", "/shell/"+name, nil))
-		if r.Code != 200 {
-			t.Fatal(name, r.Code)
-		}
-	}
 	r := indexInterfaceCall(indexInterfaceHandler(a), "GET", "/indexes", "")
 	body := r.Body.String()
+	if r.Code != 200 || !strings.Contains(body, `id="index-timeline"`) {
+		t.Fatal("missing timeline in the index workspace", r.Code)
+	}
+	for _, name := range []string{"index-cards.js", "index-timeline.css", "index-timeline.js", "index-workspace.js", "timeline-explorer.js", "index-presentation.js", "table-index.js"} {
+		w := httptest.NewRecorder()
+		a.handleShellAsset(w, httptest.NewRequest("GET", "/shell/"+name, nil))
+		ref := `src="/shell/` + name + `" nonce="`
+		if strings.HasSuffix(name, ".css") {
+			ref = `href="/shell/` + name + `"`
+		}
+		if w.Code != 200 || w.Body.Len() == 0 || !strings.Contains(body, ref) {
+			t.Fatal("timeline asset missing from the shipped workspace", name, w.Code)
+		}
+	}
+	// UTXO results now come from a Table calculation. The old standalone
+	// panel must stay out of both the page and the shell asset allowlist.
+	retired := httptest.NewRecorder()
+	a.handleShellAsset(retired, httptest.NewRequest("GET", "/shell/utxo-panel.js", nil))
+	if retired.Code != 404 || strings.Contains(body, "/shell/utxo-panel.js") {
+		t.Fatal("retired UTXO panel became reachable", retired.Code)
+	}
 	for _, id := range []string{"index", "query-index", "peer-index"} {
 		if strings.Contains(body, `<select id="`+id+`"`) {
 			t.Fatal("index chooser still uses dropdown", id)
 		}
-	}
-	if !strings.Contains(body, `src="/shell/index-cards.js" nonce="`) || !strings.Contains(body, `src="/shell/index-timeline.js" nonce="`) || !strings.Contains(body, `src="/shell/index-workspace.js" nonce="`) || !strings.Contains(body, `src="/shell/timeline-explorer.js" nonce="`) || !strings.Contains(body, `href="/shell/index-timeline.css"`) || !strings.Contains(body, `id="index-timeline"`) {
-		t.Fatal("timeline and shared models not wired to shipped page")
 	}
 	if strings.Contains(body, `id="index-cards"`) || strings.Contains(body, `id="capability-cards"`) {
 		t.Fatal("index cards remain alongside the timeline")

@@ -101,7 +101,10 @@ func (a *app) guardGateway(next http.Handler) http.Handler {
 				defer a.updateAPIWork.Done()
 			}
 			bodyLimit := int64(1 << 20)
-			if r.URL.Path == tableRunsRoute && r.Method == http.MethodPost {
+			checkpointUpload := r.URL.Path == tableCheckpointRoute && r.Method == http.MethodPost
+			if checkpointUpload {
+				bodyLimit = tableCheckpointLimit
+			} else if r.URL.Path == tableRunsRoute && r.Method == http.MethodPost {
 				bodyLimit = tableRunRequestBytes
 			} else if r.URL.Path == "/api/v1/index/recipes/metadata" {
 				// Hexadecimal mixed-CBOR transport has a separate bounded budget.
@@ -114,7 +117,9 @@ func (a *app) guardGateway(next http.Handler) http.Handler {
 				bodyLimit = bRecipeMaxRequest
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, bodyLimit)
-			if r.Method != "GET" && r.Method != "HEAD" && r.Method != "OPTIONS" && !strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
+			// Only the checkpoint handler accepts binary uploads. It requires
+			// an exact application/octet-stream media type and local origin.
+			if !checkpointUpload && r.Method != "GET" && r.Method != "HEAD" && r.Method != "OPTIONS" && !strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
 				jsonError(w, 415, fmt.Errorf("application/json required"))
 				return
 			}

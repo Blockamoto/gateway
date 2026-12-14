@@ -448,12 +448,21 @@ func validateSparseInscriptionSource(payload *transactionLocatorPayload, source 
 }
 
 func (a *app) committedInscriptionBatch(ctx context.Context, height int64, hash string) (indexBatch, bool, error) {
+	// An archived receipt can still be checked against its committed source
+	// when optional sparse browsing is unavailable in this build. Do not
+	// open that store or treat a missing receipt as a successful lookup.
+	browsed := func() (indexBatch, bool, error) {
+		if !indexBrowseAvailable("inscriptions") {
+			return indexBatch{}, false, ctx.Err()
+		}
+		return a.browsedBatchContext(ctx, "inscriptions", height, hash)
+	}
 	s, err := indexStoreHead(a.dataDir, "inscriptions")
 	if err != nil {
 		return indexBatch{}, false, err
 	}
 	if s.checkpoint == nil || height < s.checkpoint.From || height > s.checkpoint.Height {
-		return a.browsedBatchContext(ctx, "inscriptions", height, hash)
+		return browsed()
 	}
 	var b indexBatch
 	if err = s.ensureIndexLocators(ctx); errors.Is(err, errIndexLocatorsReadOnly) {
@@ -463,7 +472,7 @@ func (a *app) committedInscriptionBatch(ctx context.Context, height int64, hash 
 			return b, false, err
 		}
 		if !available {
-			return a.browsedBatchContext(ctx, "inscriptions", height, hash)
+			return browsed()
 		}
 	} else if err != nil {
 		return indexBatch{}, false, err
@@ -478,9 +487,9 @@ func (a *app) committedInscriptionBatch(ctx context.Context, height int64, hash 
 		}
 	}
 	if b.Checkpoint.BlockHash != hash {
-		return a.browsedBatchContext(ctx, "inscriptions", height, hash)
+		return browsed()
 	}
-	if sparse, have, e := a.browsedBatchContext(ctx, "inscriptions", height, hash); e != nil {
+	if sparse, have, e := browsed(); e != nil {
 		return b, false, e
 	} else if have && inscriptionBatchMode(sparse) == "full" && inscriptionBatchMode(b) != "full" {
 		return sparse, true, nil

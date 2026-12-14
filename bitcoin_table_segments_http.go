@@ -15,14 +15,15 @@ import (
 )
 
 type tableSegmentRequest struct {
-	Action   string   `json:"action"`
-	From     *int64   `json:"from"`
-	To       *int64   `json:"to"`
-	Fields   []string `json:"fields"`
-	FromHash string   `json:"from_hash"`
-	ToHash   string   `json:"to_hash"`
-	ID       string   `json:"id"`
-	Previous string   `json:"previous"`
+	MaxBlocks *int     `json:"max_blocks"`
+	Action    string   `json:"action"`
+	From      *int64   `json:"from"`
+	To        *int64   `json:"to"`
+	Fields    []string `json:"fields"`
+	FromHash  string   `json:"from_hash"`
+	ToHash    string   `json:"to_hash"`
+	ID        string   `json:"id"`
+	Previous  string   `json:"previous"`
 }
 type tableSegmentStatus struct {
 	ID              string   `json:"id"`
@@ -42,6 +43,8 @@ type tableSegmentStatus struct {
 	Message         string   `json:"message"`
 }
 type tableSegmentCheck struct {
+	seal             segmentSeal
+	trace            [32]byte
 	revision         string
 	checked          int
 	through          int64
@@ -51,14 +54,16 @@ type tableSegmentCheck struct {
 	blocked, damaged string
 }
 type tableSegments struct {
-	app    *app
-	slot   chan struct{}
-	checks map[string]tableSegmentCheck
-	budget int
+	watches      segmentSeal
+	app          *app
+	slot         chan struct{}
+	checks       map[string]tableSegmentCheck
+	budget       int
+	verifyBudget int64
 }
 
 func newTableSegments(a *app) *tableSegments {
-	return &tableSegments{app: a, slot: make(chan struct{}, 1), checks: map[string]tableSegmentCheck{}, budget: bitcoinFieldMaxBytes}
+	return &tableSegments{app: a, slot: make(chan struct{}, 1), checks: map[string]tableSegmentCheck{}, budget: bitcoinFieldMaxBytes, verifyBudget: 4 * bitcoinFieldMaxBytes}
 }
 
 func (s *tableSegments) create(ctx context.Context, req tableSegmentRequest) (tableSegmentStatus, int, error) {
@@ -94,7 +99,7 @@ func (s *tableSegments) create(ctx context.Context, req tableSegmentRequest) (ta
 	id := plan.id()
 	existing, err := pin.readHead(id)
 	if err == nil {
-		return s.status(pin, &existing), 200, nil
+		return s.progress(ctx, pin, &existing), 200, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return status, 503, err
@@ -172,6 +177,8 @@ func (s *tableSegments) read(ctx context.Context, query string, req *tableSegmen
 	var id, previous string
 	chunk := -1
 	var q bitcoinFieldQuery
+	var scan segmentScanQuery
+	var find *segmentFindQuery
 	var err error
 	if req != nil {
 		id, previous = req.ID, req.Previous
@@ -182,7 +189,13 @@ func (s *tableSegments) read(ctx context.Context, query string, req *tableSegmen
 		}
 		id = params.Get("id")
 		params.Del("id")
-		if params.Has("chunk") {
+		if params.Get("scope") == "find" {
+			find, err = parseSegmentFind(params)
+			if err != nil {
+				return nil, 400, err
+			}
+			scan.pinned, previous = true, find.revision
+		} else if params.Has("chunk") {
 			value, e := strconv.ParseUint(params.Get("chunk"), 10, 31)
 			if e != nil || len(params["chunk"]) != 1 || !params.Has("revision") {
 				return nil, 400, fmt.Errorf("provide a chunk number and saved revision")
@@ -198,7 +211,11 @@ func (s *tableSegments) read(ctx context.Context, query string, req *tableSegmen
 			}
 			previous = q.revision
 		} else if len(params) != 0 {
-			return nil, 400, fmt.Errorf("specify a chunk and revision for row reads")
+			scan, q, err = parseSegmentScanQuery(params)
+			if err != nil {
+				return nil, 400, err
+			}
+			previous = q.revision
 		}
 	}
 	s.app.headerChainMu.RLock()
@@ -224,7 +241,7 @@ func (s *tableSegments) read(ctx context.Context, query string, req *tableSegmen
 				rows = append(rows, tableSegmentStatus{ID: key, State: "damaged", Fields: []string{}, Through: -1, VerifiedThrough: -1, Message: err.Error()})
 				continue
 			}
-			rows = append(rows, s.status(pin, &h))
+			rows = append(rows, s.progress(ctx, pin, &h))
 		}
 		return map[string]any{"runs": rows}, 200, nil
 	}
@@ -238,9 +255,39 @@ func (s *tableSegments) read(ctx context.Context, query string, req *tableSegmen
 	if previous != "" && h.Checksum != previous {
 		return nil, 409, fmt.Errorf("saved progress changed. Reopen this range")
 	}
+	if req == nil && chunk < 0 && !scan.pinned {
+		return s.progress(ctx, pin, &h), 200, nil
+	}
 	status := s.status(pin, &h)
-	if req == nil && chunk < 0 {
-		return status, 200, nil
+	if scan.pinned {
+		if status.State != "ready" {
+			return nil, 409, fmt.Errorf("check all saved chunks before calculating. %s", status.Message)
+		}
+		if err = s.confirmSegmentLocked(ctx, pin, &h); err != nil {
+			return nil, 409, err
+		}
+		if find != nil {
+			return s.findLocked(ctx, pin, &h, status, *find)
+		}
+		if scan.statusOnly {
+			return status, 200, nil
+		}
+		if scan.hash != "" {
+			q.height, err = s.findSegmentHashLocked(ctx, h.Plan, scan.hash)
+			if err != nil {
+				return nil, 409, err
+			}
+			if q.height < 0 {
+				return nil, 404, fmt.Errorf("block hash outside the saved long run")
+			}
+		}
+		if q.height < h.Plan.From || q.height > h.Plan.To {
+			return nil, 400, fmt.Errorf("height outside the saved long run")
+		}
+		chunk, err = h.findHeight(pin, q.height)
+		if err != nil {
+			return nil, 409, err
+		}
 	}
 	if status.State == "stale" {
 		return nil, 409, errors.New(status.Message)
@@ -249,7 +296,12 @@ func (s *tableSegments) read(ctx context.Context, query string, req *tableSegmen
 	if req != nil {
 		chunk = mark.checked
 		if chunk >= status.Segments {
-			return status, 200, nil
+			return s.progress(ctx, pin, &h), 200, nil
+		}
+		// Arm before reading the first byte. If the generation changes
+		// during a long cold resume, its prefix cannot later be reused.
+		if chunk == 0 {
+			mark.seal = s.segmentWatches(pin)
 		}
 	} else if chunk >= status.Segments {
 		return nil, 400, fmt.Errorf("chunk is outside this range")
@@ -261,6 +313,8 @@ func (s *tableSegments) read(ctx context.Context, query string, req *tableSegmen
 		}
 		if chunk < mark.checked {
 			mark.checked, mark.through, mark.bytes = 0, h.Plan.From-1, 0
+			mark.trace = [32]byte{}
+			mark.seal = segmentSeal{}
 		}
 		mark.damaged = fmt.Sprintf("Cannot verify saved chunk %d. Restore its original file and recheck.", chunk)
 		s.checks[id] = mark
@@ -282,12 +336,16 @@ func (s *tableSegments) read(ctx context.Context, query string, req *tableSegmen
 		if ref.From != mark.through+1 {
 			return nil, 409, errTableSegmentDamage
 		}
+		mark.note(ref, fields)
 		mark.checked++
 		mark.bytes += ref.Bytes
 		mark.through = ref.To
 		mark.damaged = ""
 		s.checks[id] = mark
-		return s.status(pin, &h), 200, nil
+		return s.progress(ctx, pin, &h), 200, nil
+	}
+	if scan.bundle {
+		return scan.blocks(ctx, fields, status, chunk, q.height)
 	}
 	result := emptyBitcoinResult()
 	result.Bytes, result.Revision = int(ref.Bytes), h.Checksum
@@ -334,7 +392,11 @@ func (s *tableSegments) advance(ctx context.Context, req tableSegmentRequest) (a
 	if err != nil {
 		return nil, code, err
 	}
-	fields, reason, err := s.app.collectSegment(ctx, h, s.budget)
+	maxBlocks := bitcoinFieldMaxBlocks
+	if req.MaxBlocks != nil {
+		maxBlocks = *req.MaxBlocks
+	}
+	fields, reason, err := s.app.collectSegment(ctx, h, s.budget, maxBlocks)
 	if errors.Is(err, errBitcoinFieldSize) {
 		return nil, 413, err
 	}
@@ -367,11 +429,17 @@ func (s *tableSegments) advance(ctx context.Context, req tableSegmentRequest) (a
 		if err = h.append(ctx, pin, fields, data); err != nil {
 			return nil, 503, err
 		}
+		ref, err := h.ref(pin, h.segments()-1)
+		if err != nil {
+			return nil, 409, err
+		}
+		mark.seal = segmentSeal{}
+		mark.note(ref, fields)
 		mark.revision, mark.through, mark.bytes, mark.checked = h.Checksum, h.Through, h.Bytes, h.segments()
 	}
 	mark.blocked = reason
 	s.checks[req.ID] = mark
-	return s.status(pin, &h), 200, nil
+	return s.progress(ctx, pin, &h), 200, nil
 }
 func (s *tableSegments) handle(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -410,11 +478,18 @@ func (s *tableSegments) handle(w http.ResponseWriter, r *http.Request) {
 		_ = json.Unmarshal(raw, &keys)
 		switch req.Action {
 		case "create":
-			if keys["id"] != nil || keys["previous"] != nil {
+			if keys["id"] != nil || keys["previous"] != nil || keys["max_blocks"] != nil {
 				jsonError(w, 400, fmt.Errorf("create takes a range and fields"))
 				return
 			}
 		case "advance", "resume":
+			if keys["max_blocks"] != nil {
+				if req.Action != "advance" || req.MaxBlocks == nil || *req.MaxBlocks < 1 || *req.MaxBlocks > bitcoinFieldMaxBlocks {
+					jsonError(w, 400, fmt.Errorf("only advance accepts max_blocks from 1 to %d", bitcoinFieldMaxBlocks))
+					return
+				}
+				delete(keys, "max_blocks")
+			}
 			if len(keys) != 3 || !recipeStoreHashValid(req.Previous) || !recipeStoreHashValid(req.ID) {
 				jsonError(w, 400, fmt.Errorf("supply id and previous revision"))
 				return

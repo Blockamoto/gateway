@@ -14,11 +14,11 @@ window.GatewayTableFields=(()=>{
     let session,sheet,followSerial=0;
     // The chooser only changes presentation. The Index dialog owns raw retention.
     let chooserRequest;
-    const hiddenFields=new Set();
+    const hiddenFields=window.GatewayBitcoinSheet.defaults();
     const chooser=make('div',undefined,'sheet-field-chooser');
-    chooser.popover='auto';chooser.setAttribute('role','dialog');chooser.setAttribute('aria-label','Table fields');
+    chooser.id='tf-field-chooser';chooser.popover='auto';chooser.setAttribute('role','dialog');chooser.setAttribute('aria-label','Table fields');
     const fieldsButton=button('Fields',()=>chooser.matches(':popover-open')?chooser.hidePopover():showFields());
-    fieldsButton.id='tf-field-menu';
+    fieldsButton.id='tf-field-menu';fieldsButton.setAttribute('aria-controls',chooser.id);
     fieldsButton.setAttribute('aria-haspopup','dialog');fieldsButton.setAttribute('aria-expanded','false');
     // Keep these controls available when the Bitcoin sheet is mounted alone.
     const controls=make('div',undefined,'sheet-controls');
@@ -30,51 +30,79 @@ window.GatewayTableFields=(()=>{
       listing.querySelectorAll('.btc-sheet').forEach(n=>n.gatewaySheet?.applyFields());
     }
     function showFields(){
-      const {columns,titles,display}=window.GatewayBitcoinSheet;
-      const heading=make('div',undefined,'sheet-chooser-heading');
+      const {grids,fieldGroups,titles,display,defaults}=window.GatewayBitcoinSheet;
+      const heading=make('div',undefined,'sheet-chooser-heading tf-top');
       const close=()=>{chooser.hidePopover();fieldsButton.focus()};
-      heading.append(make('strong','Table fields'),button('Close',close));
+      const dismiss=button('×',close);
+      dismiss.className='tf-close';dismiss.title='Close';dismiss.setAttribute('aria-label','Close');
+      heading.append(make('h2','Table fields'),dismiss);
       const search=make('input');search.type='search';search.placeholder='Find a field';search.setAttribute('aria-label','Find a field');
       const list=make('div',undefined,'sheet-chooser-list');
-      const all=button('Show all Bitcoin columns',()=>{hiddenFields.clear();applyFields();list.querySelectorAll('label[data-choice] input').forEach(n=>n.checked=true)});
+      const visibility=make('div',undefined,'sheet-field-presets');
+      const noMatch=make('p','No matching fields. Try a field name or a section.','sheet-no-match');
+      noMatch.hidden=true;noMatch.setAttribute('role','status');
+      function setVisibility(hidden){
+        hiddenFields.clear();
+        for(const field of hidden)hiddenFields.add(field);
+        for(const box of list.querySelectorAll('label[data-choice] input'))box.checked=!hiddenFields.has(box.dataset.field);
+        applyFields();
+      }
+      visibility.append(button('Restore defaults',()=>setVisibility(defaults())),
+        button('Show all Bitcoin columns',()=>setVisibility([])));
       const actions=chooser.querySelector('.sheet-field-actions');
-      chooser.replaceChildren(heading,...(actions?[actions]:[]),search,all,list);
+      chooser.replaceChildren(heading,...(actions?[actions]:[]),search,visibility,list);
+      const groups=[],opened=new Set();
+      let filtering=false;
       function filter(){
         const needle=search.value.trim().toLowerCase();
-        for(const section of list.children){
+        if(needle&&!filtering){
+          opened.clear();
+          for(const section of groups)if(section.open)opened.add(section);
+        }
+        for(const section of groups){
           const entries=Array.from(section.querySelectorAll('[data-choice]'));
           for(const item of entries)item.hidden=!!needle&&!item.dataset.choice.includes(needle);
           section.hidden=entries.length>0&&entries.every(item=>item.hidden);
           if(needle&&!section.hidden)section.open=true;
+          if(!needle&&filtering)section.open=opened.has(section);
         }
+        filtering=!!needle;
+        noMatch.hidden=groups.some(section=>!section.hidden);
+        list.scrollTop=0;
       }
       search.oninput=filter;
-      for(const [kind,keys] of Object.entries(columns)){
-        const section=details(titles[kind],list);section.open=kind==='blocks';
+      for(const group of fieldGroups){
+        const keys=grids[group],kind=group==='headers'?'blocks':group,title=group==='headers'?'Header':titles[group];
+        const section=details(title,list);section.open=group==='blocks';
+        groups.push(section);section.dataset.group=group;
         for(const [i,key] of keys.entries()){
           const box=make('input'),id=kind+'.'+key;
-          box.type='checkbox';box.checked=!hiddenFields.has(id);box.disabled=i===0;
+          box.dataset.field=id;
+          box.type='checkbox';box.checked=!hiddenFields.has(id);box.disabled=i===0&&group!=='headers';
           const item=label(display(key),box);item.prepend(box);
-          item.dataset.choice=(titles[kind]+' '+display(key)+' '+key).toLowerCase();
+          item.dataset.choice=(title+' '+display(key)+' '+key).toLowerCase();
           const def=formulas?.definition(kind,key);
           if(def){
             const badge=make('small','ƒx Formula');badge.title=def.source;item.append(badge);
             item.dataset.choice+=' formula derived '+def.source.toLowerCase();
-          }else if(!i||key==='offset'||key==='header_offset')item.append(make('small','Position'));
+          }else if(box.disabled)item.append(make('small','Position'));
           box.onchange=()=>{if(box.checked)hiddenFields.delete(id);else hiddenFields.add(id);applyFields()};
           section.append(item);
         }
       }
+      list.append(noMatch);
       chooserRequest?.abort();chooserRequest=new AbortController();
       const signal=chooserRequest.signal;
       chooser.showPopover({source:fieldsButton});
       fieldsButton.setAttribute('aria-expanded','true');
       function positionChooser(){
         const r=fieldsButton.getBoundingClientRect();
-        const top=Math.max(6,Math.min(r.bottom+4,window.innerHeight-220));
-        chooser.style.left=Math.max(6,Math.min(r.left,window.innerWidth-chooser.offsetWidth-6))+'px';
+        const compact=window.innerWidth<600||window.innerHeight<490;
+        const margin=compact?12:6;
+        const top=compact?margin:Math.max(margin,Math.min(r.bottom+4,window.innerHeight-360));
+        chooser.style.left=(compact?(window.innerWidth-chooser.offsetWidth)/2:Math.max(margin,Math.min(r.left,window.innerWidth-chooser.offsetWidth-margin)))+'px';
         chooser.style.top=top+'px';
-        chooser.style.maxHeight=Math.max(0,window.innerHeight-top-6)+'px';
+        chooser.style.maxHeight=Math.max(0,window.innerHeight-top-margin)+'px';
       }
       positionChooser();
       window.addEventListener('resize',positionChooser,{signal});
@@ -107,7 +135,10 @@ window.GatewayTableFields=(()=>{
         if(!grid||!valid())break;
         const child=await grid.reveal(pos,i<path.length-1,valid,i===0?value.metadata?.block_hash||value.block_hash:undefined);
         if(!child||!valid())break;
-        grid=child.querySelector('.btc-sheet[data-sheet-kind="'+path[i+1][0]+'"]')?.gatewaySheet;
+        const next=child.querySelector('.btc-sheet[data-sheet-kind="'+path[i+1][0]+'"]');
+        const branch=next?.closest('.sheet-branch');
+        if(branch)branch.open=true;
+        grid=next?.gatewaySheet;
       }
     }
     function activate(initialHeight){
@@ -133,9 +164,15 @@ window.GatewayTableFields=(()=>{
 
     function mountBlock(blockRow,sessionSignal){
       const panel=make('div',undefined,'sheet-expanded');
+      const branch=name=>{
+        const section=details(name,panel);
+        section.className='sheet-branch';section.open=true;
+        return section;
+      };
+      const header=branch('Header'),transactions=branch('Transactions');
       const feedback=make('p','','index-browser-status');feedback.setAttribute('role','status');
       const tree=make('div',undefined,'table-source-tree');
-      panel.append(feedback,tree);
+      transactions.append(feedback,tree);
       let controller=null,current=blockRow,loadingBlock=false;
       function position(kind,row){
         if(kind==='blocks'||kind==='headers')return singular[kind]+' '+current.height;
@@ -243,7 +280,7 @@ window.GatewayTableFields=(()=>{
         }
       }
       const view={
-        panel,
+        panel,header,
         async open(){
           if(!controller)return openBlock();
           if(loadingBlock||current.storage==='gateway-raw-segment-v3')return;
@@ -252,7 +289,7 @@ window.GatewayTableFields=(()=>{
         close(){
           if(loadingBlock){controller.abort();controller=null;loadingBlock=false;}
         },
-        dispose(){controller?.abort();}
+        dispose(){controller?.abort();view.headerGrid?.dispose();}
       };
       return view;
     }

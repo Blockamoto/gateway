@@ -106,20 +106,106 @@
     return fields;
   }
 
+  // This is a resumable worker image, distinct from the result-only snapshot
+  // below. The caller stores its SHA-256 separately and checks the source
+  // revision and selected header again before handing it to a fresh worker.
+  const checkpointFormat='gateway.table-state-checkpoint/1';
+  const checkpointLimit=32*1024*1024;
+  const {resultLimits,rangeIssue}=host.GatewayExpressions;
+  const checkpointTooLarge='State checkpoint exceeds the 32 MiB limit. Choose a shorter range.';
+  async function checksum(bytes){
+    assert(host.crypto?.subtle,'This browser cannot verify saved state checkpoints.');
+    const digest=new Uint8Array(await host.crypto.subtle.digest('SHA-256',bytes));
+    return Array.from(digest,b=>b.toString(16).padStart(2,'0')).join('');
+  }
+  async function checkpoint(revision){
+    assert(job?.mode==='state'&&hash(revision)&&job.revision===revision,'Choose a state calculation on the same source revision.');
+    const head=job.engine.head();
+    assert(head&&head.height===job.next-1&&head.block_hash===job.head?.block_hash,'No complete block to checkpoint.');
+    // Stream individual records into bounded chunks. No full duplicate JSON
+    // tree or internal map references are retained in the portable bytes.
+    const encoder=new TextEncoder(),chunks=[];
+    let size=0,buffer='';
+    function flush(){
+      const chunk=encoder.encode(buffer);
+      size+=chunk.length;
+      assert(size<=checkpointLimit,checkpointTooLarge);
+      chunks.push(chunk);
+      buffer='';
+    }
+    function append(record){
+      buffer+=JSON.stringify(record)+'\n';
+      assert(size+buffer.length<=checkpointLimit,checkpointTooLarge);
+      if(buffer.length>=65536)flush();
+    }
+    append({format:checkpointFormat,revision,head});
+    for(const row of job.engine.checkpoint(head))append(row);
+    if(buffer)flush();
+    const bytes=new Uint8Array(size);
+    let at=0;
+    for(const chunk of chunks){bytes.set(chunk,at);at+=chunk.length;}
+    return {bytes,checksum:await checksum(bytes),revision,head};
+  }
+  function *readRecords(bytes){
+    const decoder=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
+    let at=0;
+    while(at<bytes.length){
+      const end=bytes.indexOf(10,at);
+      assert(end>at,'Truncated state checkpoint.');
+      try{yield JSON.parse(decoder.decode(bytes.subarray(at,end)));}
+      catch{throw Error('Unreadable state checkpoint.');}
+      at=end+1;
+    }
+  }
+  async function reopen(saved,revision,previous){
+    assert(saved?.revision===revision,'The checkpoint source revision changed. Rebuild from Genesis.');
+    assert(saved.bytes instanceof Uint8Array&&saved.bytes.length&&hash(saved.checksum),'Missing checkpoint data or checksum.');
+    assert(saved.bytes.length<=checkpointLimit,checkpointTooLarge);
+    const bytes=new Uint8Array(saved.bytes);
+    assert(await checksum(bytes)===saved.checksum,'Damaged state checkpoint. Rebuild from Genesis.');
+    const records=readRecords(bytes),data=records.next().value;
+    assert(data?.format===checkpointFormat&&data.revision===revision,'Incompatible checkpoint format or source revision.');
+    const head=data.head;
+    assert(hash(previous)&&head?.block_hash===previous&&Number.isSafeInteger(head.height)&&head.height>=0&&
+      saved.head&&Object.keys(head).length===Object.keys(saved.head).length&&
+      Object.keys(head).every(k=>saved.head[k]===head[k]),'The checkpoint no longer matches the selected block.');
+    return {head,records};
+  }
+
   let job;
-  function start({mode,recipe,book,columns,expected,from,to,revision,pins={}}){
-    assert(hash(revision)&&Number.isSafeInteger(from)&&from>=0&&Number.isSafeInteger(to)&&to>=from&&to-from<512,'Invalid saved range.');
-    const state={mode,recipe,book,revision,pins,from,to,next:from,tables:{},count:0,size:0,summary:{}};
+  async function start({mode,recipe,book,columns,expected,from,to,revision,pins={},longRun,checkpoint:saved,previous,sourceFrom=from}){
+    job=undefined;
+    assert(hash(revision)&&Number.isSafeInteger(from)&&from>=0&&Number.isSafeInteger(to)&&to>=0&&to<=2147483647&&
+      (to>=from||mode==='state'&&saved&&to+1===from),'Invalid saved range.');
+    const limit=longRun===true?1048576:512;
+    assert(to-(mode==='state'?0:from)<limit,'This calculation exceeds the '+limit+' block limit. Choose a shorter range.');
+    assert(!saved||mode==='state','Only state calculations can resume a checkpoint.');
+    assert(Number.isSafeInteger(sourceFrom)&&sourceFrom>=0&&sourceFrom<=from,'Invalid saved source boundary.');
+    const state={mode,recipe,book,revision,pins,sourceFrom,from,to,next:from,tables:{},count:0,size:0,summary:{}};
     if(mode==='fields'){
       const plan=host.GatewayExpressions.compile({...book,columns});
       assert(expected===plan.fingerprint,'Recipe changed before execution.');
       assert(plan.fields.length>0,'Add a formula to the recipe first.');
+      const problem=rangeIssue(mode,plan.fields,from,to);
+      assert(!problem,problem);
       state.plan=plan;
       state.columns=columns;
       state.hash=host.GatewayExpressions.compile({columns:{},formulas:[{scope:'transactions',source:'digest = REVERSE_BYTES(HASH256(raw_hex))'}]});
     }else if(mode==='state'){
-      assert(from===0,'Complete history from Genesis is required for this state.');
-      state.engine=host.GatewayTableState.create(recipe);
+      const problem=rangeIssue(mode,null,0,to);
+      assert(!problem,problem);
+      const bounds=longRun===true?resultLimits:undefined;
+      if(saved){
+        const restore=await reopen(saved,revision,previous);
+        state.next=restore.head.height+1;
+        assert((from===0||from===state.next)&&to>=restore.head.height,'Resume at the block immediately following the checkpoint.');
+        state.from=0;
+        state.head=restore.head;
+        state.engine=host.GatewayTableState.create(recipe,restore,bounds);
+      }else{
+        assert(from===0,'Complete history from Genesis is required for this state.');
+        state.engine=host.GatewayTableState.create(recipe,undefined,bounds);
+      }
     }else if(mode==='project'){
       state.projection=recipe.mark?'marks':recipe.distribution?'distribution':'payments';
       state.tables[state.projection]=[];
@@ -128,7 +214,7 @@
       state.tables.records=[];
     }else throw Error('Choose an indexing method.');
     job=state;
-    return {revision};
+    return {revision,next:state.next};
   }
   // Keep each calculated field as its own vector. Most rows in a sibling
   // group share the same block and transaction identity. Store an identity
@@ -185,7 +271,7 @@
     const table=job.tables[name]??=[];
     if(!(table instanceof Vectors))job.size+=text(row).length;
     table.push(row);
-    assert(++job.count<=180000&&job.size<=48*1024*1024,'Calculation is too large for this preview. Select fewer fields or a smaller range.');
+    assert(++job.count<=resultLimits.rows&&job.size<=resultLimits.bytes,'Calculation is too large for this preview. Select fewer fields or a smaller range.');
   }
   async function runFormulas(block,parts,execute){
     const {book,columns,plan,hash}=job,fields=fill(block,parts);
@@ -241,7 +327,7 @@
   }
   function pin({header,selected,parts,revision,refs}){
     assert(job?.mode==='fields'&&job.next===job.from&&!job.complete&&revision===job.revision&&
-      header.height>=job.from&&header.height<=job.to&&hash(selected)&&selected===header.block_hash,
+      Number.isSafeInteger(header.height)&&header.height>=job.sourceFrom&&header.height<=job.to&&hash(selected)&&selected===header.block_hash,
       'Fixed value has an invalid block or revision.');
     const block=group(header,parts);
     fill(block,parts);
@@ -362,13 +448,17 @@
     return bytes;
   }
   async function request(data,execute){
+    if((data.action==='scan:finish'||data.action==='scan:snapshot'||data.action==='scan:resultHash')&&data.revision!==undefined)
+      assert(data.revision===job?.revision,'The source revision changed.');
     switch(data.action){
       case 'scan:start':return start(data);
+      case 'scan:checkpoint':return checkpoint(data.revision);
       case 'scan:pins':return pin(data);
       case 'scan:block':return feed(data,execute);
       case 'scan:finish':return finish();
       case 'scan:page':return result(data);
       case 'scan:snapshot':return snapshot();
+      case 'scan:resultHash':return checksum(snapshot());
       default:throw Error('Unknown scan request.');
     }
   }

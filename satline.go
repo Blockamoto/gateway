@@ -545,20 +545,6 @@ func (r *satlineResolver) priorBlockFees(block blockView, beforeTxIndex int) (ui
 	return total, nil
 }
 
-// The two historical BIP30 duplicate coinbase transaction pairs are part of
-// ordinal semantics because a later duplicate destroys any still-unspent sats
-// in the displaced outputs of the first incarnation.
-func bip30ReplacementHeight(originHeight int64) (int64, bool) {
-	switch originHeight {
-	case 91722:
-		return 91880, true
-	case 91812:
-		return 91842, true
-	default:
-		return 0, false
-	}
-}
-
 func (r *satlineResolver) spendBeforeReplacement(point satlinePoint, replacementHeight int64) (*spenderLookupView, error) {
 	for h := point.Height + 1; h < replacementHeight; h++ {
 		b, err := r.block(h)

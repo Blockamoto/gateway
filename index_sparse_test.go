@@ -41,11 +41,7 @@ func positionalInscriptionFixture(t *testing.T, root, mode string, height int64,
 	}
 	// This fixture tests saved positional/ID codecs using deliberately
 	// synthetic decoded transactions, not current raw-source admission.
-	inventory, err := extractInscriptionOccurrences(b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = s.appendPreparedBlock(b, height, "ephemeral", &inventory); err != nil {
+	if err = archiveLocatorBlock064(s, b); err != nil {
 		t.Fatal(err)
 	}
 	batch, err := s.readBatch(s.head.Commitment)
@@ -127,7 +123,12 @@ func TestSparseTransactionNewCompletePayloadAndDenseBlocksStability(t *testing.T
 			t.Fatal(err)
 		}
 		s.head.Mode = "lean"
-		if err = s.appendBlock(block, 0, "ephemeral"); err != nil {
+		if id == "tx-locator" {
+			err = archiveLocatorBlock064(s, block)
+		} else {
+			err = s.appendBlock(block, 0, "ephemeral")
+		}
+		if err != nil {
 			t.Fatal(err)
 		}
 		batch, err := s.readBatch(s.head.Commitment)
@@ -176,7 +177,7 @@ func TestSparseInscriptionInterruptedCheckpointRetryDoesNotDuplicatePointers(t *
 		}
 		return nil
 	}
-	if err = s.appendInscriptionLocators(source, &block, firstMainnetInscriptionHeight, "ephemeral"); !errors.Is(err, failure) || s.checkpoint != nil {
+	if err = archiveRelatedLocator064(s, source, &block); !errors.Is(err, failure) || s.checkpoint != nil {
 		t.Fatal("failed related checkpoint became visible", err, s.checkpoint)
 	}
 	if reopened, err := indexStoreHead(root, "inscriptions"); err != nil || reopened.head.Commitment != sourceStore.head.Commitment {
@@ -187,7 +188,7 @@ func TestSparseInscriptionInterruptedCheckpointRetryDoesNotDuplicatePointers(t *
 		t.Fatal(err)
 	}
 	s.head.Mode = "lean"
-	if err = s.appendInscriptionLocators(source, &block, firstMainnetInscriptionHeight, "ephemeral"); err != nil {
+	if err = archiveRelatedLocator064(s, source, &block); err != nil {
 		t.Fatal(err)
 	}
 	records, err := s.bitcoinLocatorRecords(context.Background(), block.Transactions[12].TxID)
@@ -220,7 +221,7 @@ func TestSparseInscriptionLookupAmbiguityAndSourceBinding(t *testing.T) {
 			t.Fatal(err)
 		}
 		s.head.Mode = "lean"
-		if err = s.appendInscriptionLocators(source, &block, firstMainnetInscriptionHeight, "ephemeral"); err != nil {
+		if err = archiveRelatedLocator064(s, source, &block); err != nil {
 			t.Fatal(err)
 		}
 		previous = hashes[height]
@@ -239,9 +240,7 @@ func TestSparseInscriptionLookupAmbiguityAndSourceBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.reconcile(func(int64) (string, error) { return strings.Repeat("f", 64), nil }); err != nil {
-		t.Fatal(err)
-	}
+	archivedLocatorRewind064(t, s, func(int64) (string, error) { return strings.Repeat("f", 64), nil }, "")
 	if _, found, err = a.indexedInscriptionTransactionContext(context.Background(), txid, hashes[0]); err != nil || found {
 		t.Fatal("orphaned source commitment remained usable", found, err)
 	}
@@ -270,7 +269,7 @@ func TestSparseInscriptionTransactionsAbsolutePositionsDedupAndRepair(t *testing
 		t.Fatal(err)
 	}
 	s.head.Mode = "lean"
-	if err = s.appendInscriptionLocators(source, &block, firstMainnetInscriptionHeight, "ephemeral"); err != nil {
+	if err = archiveRelatedLocator064(s, source, &block); err != nil {
 		t.Fatal(err)
 	}
 	batch, err := s.readBatch(s.head.Commitment)
@@ -285,7 +284,7 @@ func TestSparseInscriptionTransactionsAbsolutePositionsDedupAndRepair(t *testing
 	if !strings.Contains(string(raw), `"tx count":501`) || !strings.Contains(string(raw), `{"500":`) {
 		t.Fatal(string(raw))
 	}
-	for _, entry := range entries {
+	for i, entry := range entries {
 		location, found, err := a.indexedInscriptionTransactionContext(context.Background(), entry.TxID, "")
 		if err != nil || !found || location.TxIndex != int(entry.TxIndex) || location.BlockHash != blockHash {
 			t.Fatal(location, found, err)
@@ -300,8 +299,30 @@ func TestSparseInscriptionTransactionsAbsolutePositionsDedupAndRepair(t *testing
 		if err = os.Remove(path + ".receipt.json"); err != nil {
 			t.Fatal(err)
 		}
-		if _, err = s.bitcoinLocatorRecords(context.Background(), entry.TxID); err != nil {
-			t.Fatal("repair failed", err)
+		if i == 0 {
+			if _, err = s.bitcoinLocatorRecords(context.Background(), entry.TxID); !errors.Is(err, errIndexLocatorsReadOnly) {
+				t.Fatal("repaired without an archived owner choice", err)
+			}
+			if _, err = os.Stat(path + ".receipt.json"); !os.IsNotExist(err) {
+				t.Fatal("unsolicited receipt write", err)
+			}
+			// Simulate a pre-existing, paused profile which explicitly retained
+			// these sidecars. No live job or release capability is enabled.
+			policy := indexLivePolicy{Index: "inscriptions", Paused: true, Retention: "ephemeral", ConventionalIDs: boolPointer(true)}
+			if err = a.writeIndexLivePolicy(policy); err != nil {
+				t.Fatal(err)
+			}
+			if releaseFeatureAvailable(inscriptionLocatorIndex) || indexRunOptionalWorkAllowed(a.dataDir, inscriptionLocatorIndex) {
+				t.Fatal("saved repair preference authorized new indexing")
+			}
+		}
+		records, err := s.bitcoinLocatorRecords(context.Background(), entry.TxID)
+		if err != nil || len(records) != 1 || records[0].Commit != s.head.Commitment || records[0].TxIndex != i {
+			t.Fatal("repair lost or duplicated saved position", records, err)
+		}
+		loc, found, err := a.indexedInscriptionTransactionContext(context.Background(), entry.TxID, "")
+		if err != nil || !found || loc != location {
+			t.Fatal("repair changed absolute transaction position", loc, found, err)
 		}
 	}
 	// Exercise actual raw-cache eviction independently of committed locators.
@@ -474,25 +495,29 @@ func TestSparseInscriptionCheckpointReorgAndTemporaryFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.head.Mode = "lean"
-	if err = s.appendInscriptionLocators(source, &block, firstMainnetInscriptionHeight, "ephemeral"); err != nil {
+	if err = archiveRelatedLocator064(s, source, &block); err != nil {
 		t.Fatal(err)
 	}
 	first := s.head.Commitment
 	_, source, block = positionalInscriptionFixture(t, root, "lean", firstMainnetInscriptionHeight+1, secondHash, firstHash, false)
-	if err = s.appendInscriptionLocators(source, nil, firstMainnetInscriptionHeight, "ephemeral"); err != nil {
+	if err = archiveRelatedLocator064(s, source, nil); err != nil {
 		t.Fatal(err)
 	}
 	last := s.head.Commitment
 	if err = s.reconcile(func(int64) (string, error) { return "", fmt.Errorf("temporarily offline") }); err == nil || s.head.Commitment != last {
 		t.Fatal("unavailable evidence rewound derived knowledge", err)
 	}
-	if err = s.reconcile(func(h int64) (string, error) {
+	archivedLocatorRewind064(t, s, func(h int64) (string, error) {
 		if h == firstMainnetInscriptionHeight {
 			return firstHash, nil
 		}
 		return strings.Repeat("c", 64), nil
-	}); err != nil || s.head.Commitment != first {
-		t.Fatal("real reorg did not rewind to common checkpoint", err)
+	}, first)
+	if active, ready, err := s.activeLocatorCommit(firstMainnetInscriptionHeight); err != nil || !ready || active != first {
+		t.Fatal("rewound source omitted the common checkpoint", active, ready, err)
+	}
+	if active, ready, err := s.activeLocatorCommit(firstMainnetInscriptionHeight + 1); err != nil || !ready || active != "" {
+		t.Fatal("rewound source retained disconnected membership", active, ready, err)
 	}
 	if _, err = os.Stat(filepath.Join(s.dir, "commits", last+".json")); err != nil {
 		t.Fatal("reorg removed audit evidence", err)
@@ -501,7 +526,10 @@ func TestSparseInscriptionCheckpointReorgAndTemporaryFailure(t *testing.T) {
 
 func TestInscriptionStorageInspectionSeparatesContentAndSources(t *testing.T) {
 	a := prepareLiveTestApp063(t)
-	beforeValue, err := a.indexStorage(context.Background(), "inscriptions")
+	if exposed, err := a.indexStorage(context.Background(), "inscriptions"); err == nil || exposed != nil {
+		t.Fatal("retired storage inspector available before fixture", err)
+	}
+	beforeValue, err := a.inspectInscriptionStorage(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -519,7 +547,10 @@ func TestInscriptionStorageInspectionSeparatesContentAndSources(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(a.ordRoot(), "fixture.bin"), []byte("content bytes"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	value, err := a.indexStorage(context.Background(), "inscriptions")
+	if exposed, err := a.indexStorage(context.Background(), "inscriptions"); err == nil || exposed != nil {
+		t.Fatal("retired storage inspector exposed saved data", err)
+	}
+	value, err := a.inspectInscriptionStorage(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -529,7 +560,7 @@ func TestInscriptionStorageInspectionSeparatesContentAndSources(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	value, err = a.indexStorage(ctx, "inscriptions")
+	value, err = a.inspectInscriptionStorage(ctx)
 	if err != nil || value.(indexStorageReport).State != "partial" {
 		t.Fatal(value, err)
 	}

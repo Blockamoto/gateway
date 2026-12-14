@@ -58,6 +58,10 @@ async function check(browser,origin,initialWidth){
     await genesis.waitFor();
     assert.equal(await panel.locator('.sheet-footer :is(.sheet-controls,.sheet-mode-hint)').count(),0);
     for(const width of (initialWidth>600?[768,1024,initialWidth]:[320,360,540,initialWidth]))await fit(width);
+    const disclosure=genesis.getByRole('button',{name:'Block 0',exact:true});
+    await disclosure.click();
+    const heading=ws.getByRole('table',{name:'Header',exact:true}).locator('th[data-field="version"]');
+    await heading.waitFor();
     await fields.click();
     await chooser.waitFor();
     assert.equal(await chooser.getByText('Saved recipes',{exact:true}).count(),0);
@@ -65,16 +69,18 @@ async function check(browser,origin,initialWidth){
       const b=n.getBoundingClientRect();
       return b.left>=0&&b.top>=0&&b.right<=innerWidth&&b.bottom<=innerHeight;
     }),'Chooser fits inside the Table frame');
-    await chooser.getByRole('searchbox').fill('blocks version');
-    const visible=chooser.locator('label[data-choice^="blocks version "] input');
-    const heading=blocks.getByRole('button',{name:'Sort Blocks by Version',exact:true});
-    await heading.waitFor();
+    await chooser.getByRole('searchbox').fill('does not exist');
+    await chooser.getByRole('status').filter({hasText:'No matching fields'}).waitFor();
+    await chooser.getByRole('searchbox').fill('header version');
+    const visible=chooser.locator('label[data-choice^="header version "] input');
     await visible.uncheck();
     await heading.waitFor({state:'hidden'});
     await visible.check();
     await heading.waitFor();
     await chooser.getByRole('button',{name:'Close',exact:true}).click();
     await chooser.waitFor({state:'hidden'});
+    await disclosure.click();
+    await heading.waitFor({state:'hidden'});
 
     assert.equal(await panel.locator('#table-collections,.table-source-switch,.sheet-keep,.table-field-drafts').count(),0);
     assert.equal(await bar.getByRole('button',{name:'Save raw fields'}).count(),0);

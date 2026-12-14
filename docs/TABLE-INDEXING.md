@@ -36,7 +36,17 @@ Export follows the selected result type in original order across pages. A search
 
 In the expanded demo, choose **Index → Long runs → New run → Headers only**, set **0** through **1024**, and choose **One chunk**. Check the last verified height, restart the app, then resume the same entry. After a restart, Gateway checks earlier chunks before adding more. A missing local block stops progress at the last complete chunk. Adding the block and resuming preserves the earlier chunks. **Pause after chunk** finishes the current write.
 
-Long runs keep Bitcoin data in separate chunks. Calculate currently reads the single Bitcoin data range above. A long header run does not grant body coverage or enable a full-chain state calculation.
+Once every saved chunk has been checked, select **Calculate** on the run or select it in **Saved data**. A header-only run supports header formulas. Transaction fields require indexed transaction data. A completed source range says which inputs were saved. Each calculation has a separate result.
+
+- **Find** accepts a transaction ID, an outpoint, or a spending input. Try `170.1.0` with inputs and outputs saved for heights 0–170. The first number is the block height. Transaction and input indexes start at zero. Find checks the entire selected run and reports ambiguity for repeated IDs. [BIP 30](https://bips.dev/30/) describes the historical duplicate coinbases.
+- For a field calculation, try `Next height = height + 1` on Blocks, then set **From block** to 168 and **To block** to 170. The three results are 169, 170 and 171. Explicit references can use earlier blocks in the same verified source.
+- **Unspent outputs** and **Address balances** need history from Genesis. **Pause and save** keeps a restart point for the exact rules and data. After resuming, **Verify from Genesis** compares an independent replay before you can save or export the result.
+- The preview caps calculated results at 180,000 rows or 48 MiB and restart points at 32 MiB. Use shorter ranges for larger results. A complete header test cannot establish full-chain transaction or balance coverage.
+- If Gateway cannot monitor file changes, it can recheck small sources directly. If a large source shows **Verification unavailable**, restore local file notifications and refresh. The saved files remain in place.
+
+## Reading the grid
+
+Expand a block for its Header and Transactions. The first Header cell uses the block height followed by `.header`. For example, `170.header` identifies the header of block 170. Version starts the six serialized fields. **Fields** shows optional calculations such as witness transaction ID and byte offsets. Height, block hash, transaction ID and original indexes remain visible by default. Script rows show Opcode next to Token. Timeline’s **Previous view** restores the earlier zoom, and **Full chain** shows the available range. Both keep your range markers.
 
 ## Fixed references in a calculation
 

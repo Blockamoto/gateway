@@ -4,9 +4,7 @@
 // node scripts/test-table-bitcoin-formulas-browser.js http://127.0.0.1:PORT
 const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
-const os=require('node:os');
-const path=require('node:path');
-const {chromium}=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright'));
+const {chromium}=require('playwright');
 
 const hashes=[
   '000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f',
@@ -18,12 +16,13 @@ const customSource='My hash = REVERSE_BYTES(HASH256(header_hex))';
 // Only the order of groups and the order of identifiers is fixed here.
 // Raw fields can follow the wire format within the second group.
 const layout={
-  blocks:[['height','block_hash'],['transaction_count','version','previous_hash','merkle_root','timestamp','bits','nonce']],
+  blocks:[['height','block_hash'],['transaction_count']],
+  headers:[['header_id'],['version','previous_hash','merkle_root','timestamp','bits','nonce']],
   transactions:[['tx_index','txid'],['version','marker','flag','input_count','output_count','locktime']],
   inputs:[['input_index'],['prev_txid','prev_vout','sequence','script_sig','item_count']],
   outputs:[['output_index'],['value_sats','script_pubkey']],
   witnesses:[['item_index'],['data','item_count']],
-  script:[['token_index'],['token_bytes','data']]
+  script:[['token_index','opcode'],['token_bytes','data']]
 };
 function checkLayout(scope,keys){
   const [ids,raw]=layout[scope];
@@ -64,7 +63,8 @@ async function check(browser,origin,width){
       const keys=Array.from(node.tHead.rows[0].cells,th=>{
         if(th.dataset.formula)return th.dataset.formula;
         const label=th.querySelector('button[aria-label^="Sort "]')?.getAttribute('aria-label');
-        return sheet.columns[scope].find(k=>label==='Sort '+sheet.titles[scope]+' by '+sheet.display(k));
+        if(scope==='headers'&&th.cellIndex===0&&label==='Sort Blocks by Header ID')return th.dataset.field;
+        return sheet.grids[scope].find(k=>label==='Sort '+sheet.titles[scope==='headers'?'blocks':scope]+' by '+sheet.display(k));
       });
       return {scope,keys};
     });
@@ -103,7 +103,7 @@ async function check(browser,origin,width){
       if(name==='Script tokens'&&pos===1&&['data_length','data_offset'].includes(key)&&state==='unavailable')continue;
       assert.equal(state,'match',name+' row '+pos+' / '+key);
     }
-    const offsetCell=row(grid,pos).locator(':scope > td[data-bitcoin-formula="offset"]');
+    const offsetCell=row(grid,pos).locator(':scope > td[data-bitcoin-formula="'+(name==='Header'?'header_offset':'offset')+'"]');
     assert.equal((await offsetCell.innerText()).trim(),String(offset),name+' row '+pos+' absolute offset in block');
     assert.equal(await row(grid,pos).locator(':scope > td[data-formula]').count(),0,name+' duplicated a Bitcoin field');
   };
@@ -111,8 +111,12 @@ async function check(browser,origin,width){
     await page.goto('/?resolve=table.gateway',{waitUntil:'domcontentloaded'});
     await blocks.getByRole('button',{name:'Block 1',exact:true}).waitFor();
     // Include the witness layout even when the two sample blocks predate witness data.
-    const catalogue=await blocks.evaluate(()=>window.GatewayBitcoinSheet.columns);
-    for(const scope of Object.keys(layout))checkLayout(scope,catalogue[scope]);
+    const catalogue=await blocks.evaluate(()=>window.GatewayBitcoinSheet.grids);
+    for(const scope of Object.keys(layout)){
+      // The locator is structural. Only the rendered grid includes it.
+      if(scope==='headers')assert.deepEqual(catalogue.headers,[...layout.headers[1],'header_length','header_offset']);
+      else checkLayout(scope,catalogue[scope]);
+    }
     const height=blocks.locator(':scope > thead > tr > th[data-bitcoin-formula="height"]');
     await height.locator('button.sheet-fx').click();
     assert.equal(await input.inputValue(),'Block height = POSITION()');
@@ -145,7 +149,7 @@ async function check(browser,origin,width){
     const transactionOffset=formulas.find(f=>f.scope==='transactions'&&f.source.startsWith('Transaction offset = '));
     assert.match(transactionOffset?.source,/SUM_BEFORE\(length\)/,'Export the original-order sum with the transaction formula');
     assert.deepEqual(formulas.filter(f=>f.source.endsWith(' = POSITION()')).map(f=>f.scope).sort(),
-      Object.keys(layout).sort(),'Exactly one original position formula per level');
+      Object.keys(layout).filter(k=>k!=='headers').sort(),'One position formula per level. The header shares its block identity.');
     assert.equal(formulas.filter(f=>f.scope==='blocks'&&f.source===hashSource).length,1);
     assert.deepEqual([...new Set(formulas.map(f=>f.scope))].sort(),
       ['blocks','inputs','outputs','script','transactions','witnesses']);
@@ -169,13 +173,18 @@ async function check(browser,origin,width){
     await page.reload({waitUntil:'domcontentloaded'});
     await checkHashes(false);
     assert.deepEqual((await exportRecipe()).recipe,all.recipe);
+    await ws.locator('#tf-field-menu').click();
+    const chooser=ws.locator('.sheet-field-chooser');
+    await chooser.getByRole('button',{name:'Show all Bitcoin columns'}).click();
+    await chooser.getByRole('button',{name:'Close',exact:true}).click();
 
     // Full bodies in the local source directory enter the verified cache only on open.
     for (const pos of [1,0]){
       const open=blocks.getByRole('button',{name:'Block '+pos,exact:true});
       await open.click();
       await row(blocks,pos).locator(':scope > td[data-bitcoin-formula="length"][data-formula-check="match"]').waitFor({state:'attached'});
-      await checkRow('Blocks',pos,11,0);
+      await checkRow('Blocks',pos,9,0);
+      await checkRow('Header',pos,2,0);
       if(pos)await open.click();
     }
     // Genesis has an 80-byte header and a one-byte count. Inspect the
@@ -210,7 +219,7 @@ async function check(browser,origin,width){
 (async()=>{
   const url=new URL(process.argv[2]);
   assert.equal(url.hostname,'127.0.0.1');
-  const browser=await chromium.launch({channel:process.env.GATEWAY_TEST_BROWSER||'msedge',headless:true});
+  const browser=await chromium.launch({executablePath:process.env.GATEWAY_TEST_BROWSER||undefined,headless:true});
   try{for(const width of [1360,390])await check(browser,url.origin,width);}
   finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

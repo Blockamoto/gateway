@@ -16,6 +16,7 @@ import (
 func olderExplorerFixture064(t *testing.T, id string, count int) (*app, *indexStore, string) {
 	t.Helper()
 	a := prepareLiveTestApp063(t)
+	a.settings.NetworkDisabled = true
 	genesis, err := a.fetchAndDecode("0")
 	if err != nil {
 		t.Fatal(err)
@@ -73,17 +74,8 @@ func olderExplorerFixture064(t *testing.T, id string, count int) (*app, *indexSt
 				ids[i] = tx.TxID
 			}
 			err = s.commitPreparedIndexBatch(indexBatch{PreviousBlockHash: b.PreviousBlockHash, Bitcoin: &bitcoinIndexBlock{VerifierVersion: blockVerifierVersion, TxIDs: ids, Transactions: b.Transactions}}, b.Height, b.Hash, 0, "ephemeral")
-		} else if id == "inscriptions" {
-			// Saved-inventory lookup/repair tests deliberately use decoded-only
-			// synthetic blocks. Supply their frozen inventory explicitly rather
-			// than admitting them through the current owned-raw producer.
-			inventory, e := extractInscriptionOccurrences(b)
-			if e != nil {
-				t.Fatal(h, e)
-			}
-			err = s.appendPreparedBlock(b, start, "ephemeral", &inventory)
 		} else {
-			err = s.appendBlock(b, start, "ephemeral")
+			err = archiveLocatorBlock064(s, b)
 		}
 		if err != nil {
 			t.Fatal(h, err)
@@ -207,6 +199,7 @@ func TestIntegrationLegacyOccurrenceBackfillPreservesOldPayloads(t *testing.T) {
 
 func TestIntegrationTransactionPositionIsNotAlwaysZero(t *testing.T) {
 	a := prepareLiveTestApp063(t)
+	a.settings.NetworkDisabled = true
 	raw, err := os.ReadFile(filepath.Join("docs", "bitmap-evidence", "genesis-block.raw"))
 	if err != nil {
 		t.Fatal(err)
@@ -271,11 +264,16 @@ func TestIntegrationTransactionPositionIsNotAlwaysZero(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = locators.appendBlock(b, height, "ephemeral"); err != nil {
+	if err = archiveLocatorBlock064(locators, b); err != nil {
 		t.Fatal(err)
 	}
-	rec, found, err = a.indexedTransaction(tx.TxID)
-	if err != nil || !found || rec.TxIndex != 1 || !rec.TransactionVerified || rec.Transaction.TxID != tx.TxID {
-		t.Fatal("explicit Locator failed to recover transaction from retained Raw body", rec, found, err)
+	assertNoPublicTXLocator064(t, a, tx.TxID, -1)
+	loc, found, err := a.indexedInscriptionTransactionContext(context.Background(), tx.TxID, "")
+	if err != nil || !found || loc.Height != height || loc.BlockHash != blockHash || loc.TxIndex != 1 {
+		t.Fatal("archived locator lost nonzero position", loc, found, err)
+	}
+	rec, err = a.verifyTxLocation(tx.TxID, loc, "archived locator")
+	if err != nil || rec.TxIndex != 1 || !rec.TransactionVerified || rec.Transaction.TxID != tx.TxID {
+		t.Fatal("archived locator failed to recover transaction from retained Raw body", rec, err)
 	}
 }

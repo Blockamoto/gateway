@@ -19,8 +19,16 @@ func TestIndexPlanBoundaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.From != 792435 || len(p.Dependencies) != 3 || p.Dependencies[0].ID != "headers" || p.Dependencies[2].ID != "inscriptions" {
-		t.Fatal(p)
+	// The retained Bitmap definition can still be inspected. Raw Blocks is
+	// an independent source, so planning does not add a Headers track.
+	var deps []string
+	for _, dep := range p.Dependencies {
+		deps = append(deps, dep.ID)
+	}
+	if p.From != 792435 || p.To != end || !p.Sequential || !p.Definition.Locked ||
+		len(deps) != 2 || deps[0] != "blocks" || deps[1] != "inscriptions" {
+		t.Fatalf("unexpected historical Bitmap plan: from %d to %d, sequential %v, locked %v, dependencies %v",
+			p.From, p.To, p.Sequential, p.Definition.Locked, deps)
 	}
 	if _, err = planIndex(indexBuildRequest{Index: "bitmap", Retention: "delete-external"}); err == nil {
 		t.Fatal("invalid retention accepted")

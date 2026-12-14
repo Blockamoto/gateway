@@ -580,10 +580,7 @@
 
   // Fingerprint every rule, including eligibility, address templates and order.
   // JSON member order is irrelevant. Different formula text pins a new version.
-  const fingerprint = value => JSON.stringify(value,(name,v) => {
-    if (!v || typeof v !== 'object' || Array.isArray(v)) return v;
-    return Object.fromEntries(Object.keys(v).sort().map(k => [k,v[k]]));
-  });
+  const fingerprint = value => host.GatewayExpressions.ruleText(value);
   let integrity;
   function digestText(value) {
     if (!integrity) integrity = host.GatewayExpressions.compile({columns:{},formulas:[
@@ -775,7 +772,7 @@
     return 0;
   }
 
-  function create(source) {
+  function create(source, restore, limits) {
     const {recipe, derive, classify, revision} = prepare(source);
     const maps = {anchors:new Map()};
     if (recipe.insert) Object.assign(maps,{live:new Map(),history:new Map(),spends:new Map()});
@@ -791,6 +788,148 @@
     let indexedTip, sortedLocations;
     const holdings = new Map(), count = new Map(), current = new Map(), undo = [];
     let tip = null;
+    // A long scan can span many individually bounded input chunks. Account
+    // for the retained result across chunks. Failed blocks never commit usage.
+    const primary=limits && new Set(Object.values(maps));
+    const utf8=limits && new TextEncoder();
+    let usage={rows:0,bytes:0};
+    function measure(total,row,sign) {
+      if (row===undefined) return;
+      total.rows+=sign;
+      total.bytes+=sign*utf8.encode(JSON.stringify(row)).length;
+      requireThat(total.rows<=limits.rows && total.bytes<=limits.bytes,
+        'State result exceeds the row or byte limit. Choose a shorter range.');
+    }
+    function remeasure() {
+      if (!limits) return;
+      usage={rows:0,bytes:0};
+      for (const table of primary) for (const row of table.values()) measure(usage,row,1);
+    }
+    // Save primary data and the bounded undo journal only. Rebuild secondary
+    // indexes locally on restart, without evaluating any earlier block again.
+    let restoredHeight = -1;
+    function rebuildIndexes() {
+      for (const map of [byOutput,byCoin,sequences,holdings,count,current]) map.clear();
+      const anchor = height=>maps.anchors.get(key([height]));
+      const check = ok=>requireThat(ok,'Inconsistent checkpoint history');
+      for (const [id,row] of maps.history || []) {
+        check(id===key(position(row)) && hash(row.txid));
+        const out=key([row.txid,row.output_index]);
+        const prior=maps.history.get(current.get(out));
+        if (!prior || prior.height<row.height) current.set(out,id);
+        if (recipe.allocation && (recipe.allocation.retain || row.status==='unspent' || row.status==='excluded'))
+          byOutput.set(id,[]);
+        if (row.status==='unspent') check(maps.live.get(key(fields(row,recipe.insert.key)))?.height===row.height);
+      }
+      for (const [k,row] of maps.live || []) {
+        check(k===key(fields(row,recipe.insert.key)) && row.status==='unspent' &&
+          maps.history.get(key(position(row)))?.status==='unspent');
+        count.set(row.txid,(count.get(row.txid)||0)+1);
+        if (!recipe.aggregate || row[recipe.aggregate.group]===null) continue;
+        const bucket=key([row[recipe.aggregate.group]]);
+        if (!holdings.has(bucket)) holdings.set(bucket,new Map());
+        holdings.get(bucket).set(k,row);
+        check(maps.balances.has(bucket));
+      }
+      for (const [bucket,row] of maps.balances || []) {
+        const {group,sum}=recipe.aggregate;
+        const members=holdings.get(bucket);
+        let total=0n;
+        if (members) for (const member of members.values()) total+=amount(member[sum]);
+        check(bucket===key([row[group]]) && row.count===(members?.size||0) && row[sum]===total.toString());
+      }
+      for (const row of maps.counters?.values() || []) {
+        const rule=recipe.counters.find(c=>c.name===row.window);
+        check(rule && exact(row.sequence,true)===(sequences.get(rule.name)??exact(rule.first,true)));
+        sequences.set(rule.name,BigInt(row.sequence)+BigInt(rule.step));
+      }
+      for (const [table,by] of [[maps.ranges,byOutput],[maps.marked,byCoin]]) {
+        if (!table) continue;
+        for (const [k,row] of table) {
+          const id=key(position(row));
+          check(k===key([...position(row),row.range_index]));
+          if (by===byCoin && !by.has(id)) by.set(id,[]);
+          check(by.has(id));
+          by.get(id).push(row);
+        }
+        for (const parts of by.values()) {
+          parts.sort((a,b)=>a.range_index-b.range_index);
+          check(parts.every((row,i)=>i===row.range_index));
+        }
+      }
+      for (const row of maps.spends?.values() || []) {
+        const old=maps.history.get(key([row.funding_height,row.funding_tx_index,row.funding_output_index]));
+        check(anchor(row.funding_height)?.block_hash===row.funding_block_hash &&
+          old?.txid===row.prev_txid && old.output_index===row.prev_vout && old.spent_by?.txid===row.txid &&
+          old.spent_by.input_index===row.input_index);
+      }
+    }
+    function *checkpoint(at) {
+      checked('anchors',at);
+      const names=new Map();
+      for (const [name,table] of Object.entries(maps)) {
+        names.set(table,name);
+        yield [name,table.size];
+        yield* table;
+      }
+      for (const entry of undo) {
+        // A missing prior value means the key was inserted by this block.
+        yield ['undo',entry.log.reduce((n,[table])=>n+Number(names.has(table)),0)];
+        for (const [table,k,prior] of entry.log) {
+          const name=names.get(table);
+          if (name) yield prior===undefined ? [name,k] : [name,k,prior];
+        }
+      }
+    }
+    if (restore) {
+      // Reconstruction is private to this fresh engine until all checks pass.
+      const {head,records}=restore;
+      const check=ok=>requireThat(ok,'Invalid or incomplete state checkpoint');
+      const read=()=>{
+        const item=records.next();
+        check(!item.done && Array.isArray(item.value));
+        return item.value;
+      };
+      const size=name=>{
+        const record=read();
+        check(record.length===2 && record[0]===name && index(record[1]));
+        return record[1];
+      };
+      requireThat(head.recipe_revision===revision,'The checkpoint recipe changed. Rebuild from Genesis.');
+      for (const [name,table] of Object.entries(maps)) {
+        const n=size(name);
+        if (name==='anchors') check(n===head.height+1);
+        for (let i=0;i<n;i++) {
+          const item=read(),[k,row]=item;
+          check(item.length===2 && typeof k==='string' && !table.has(k) && row && typeof row==='object');
+          if (name==='anchors') {
+            check(k===key([i]) && row.height===i && row.recipe_revision===revision && hash(row.block_hash) &&
+              (i ? row.previous_hash===tip.block_hash : row.previous_hash===zero && row.block_hash===recipe.genesis));
+            tip=row;
+          } else if (name!=='balances') {
+            check(index(row.height) && hash(row.block_hash) && maps.anchors.get(key([row.height]))?.block_hash===row.block_hash);
+          }
+          table.set(k,row);
+        }
+      }
+      check(tip && fingerprint(tip)===fingerprint(head));
+      for (let h=Math.max(0,tip.height+1-recipe.undo);h<=tip.height;h++) {
+        const n=size('undo'), log=[];
+        for (let i=0;i<n;i++) {
+          const item=read(),[name,k,prior]=item;
+          check((item.length===2 || item.length===3 && prior && typeof prior==='object') &&
+            Object.hasOwn(maps,name) && typeof k==='string');
+          if (name==='anchors') check(i===n-1 && k===key([h]) && item.length===2);
+          log.push([maps[name],k,prior]);
+        }
+        check(log.at(-1)?.[0]===maps.anchors);
+        undo.push({log,tip:h ? maps.anchors.get(key([h-1])) : null});
+      }
+      check(records.next().done);
+      restoredHeight=tip.height;
+      rebuildIndexes();
+      remeasure();
+    }
     function apply(block, selectedHash) {
       const outputOnly = !recipe.insert && !recipe.counters?.some(c=>c.scope==='inputs') && recipe.distribution?.scope!=='inputs';
       const {parent, list} = ordered(block, selectedHash, derive, classify,outputOnly,requiredScope(recipe));
@@ -798,7 +937,14 @@
       requireThat(tip ? height === tip.height + 1 && previous_hash === tip.block_hash :
         height === 0 && block_hash === recipe.genesis && previous_hash === zero,
         'Missing or disconnected history. Apply complete blocks from Genesis in order');
-      const log = [], put = writer(log);
+      const log = [], write = writer(log), pending={...usage};
+      const put = !limits ? write : (table,k,row)=>{
+        if (primary.has(table)) {
+          measure(pending,table.get(k),-1);
+          measure(pending,row,1);
+        }
+        write(table,k,row);
+      };
       const seed = recipe.mark && seedRow(recipe.mark,list);
       const ranges = recipe.allocation && allocator(recipe.allocation,maps,byOutput,parent,tip,put);
       const carry = recipe.propagate && carried(recipe.mark,recipe.propagate,maps,byCoin,parent,seed,put);
@@ -900,6 +1046,7 @@
         undo.push({log, tip});
         if (undo.length > recipe.undo) undo.shift();
         tip = next;
+        usage=pending;
         return {...next};
       } catch (error) {
         reverse(log);
@@ -915,6 +1062,11 @@
         reverse(entry.log);
         tip = entry.tip;
       }
+      if (tip.height < restoredHeight) {
+        rebuildIndexes();
+        restoredHeight=tip.height;
+      }
+      remeasure();
       return {...tip};
     }
     function checked(name, at) {
@@ -996,7 +1148,7 @@
       return clone(result);
     }
     return Object.freeze({
-      apply,rewind,revision,locate,trace,head:()=>tip && {...tip},tables:()=>Object.keys(maps),
+      apply,rewind,revision,locate,trace,checkpoint,head:()=>tip && {...tip},tables:()=>Object.keys(maps),
       savepoints(at) {
         checked('anchors',at);
         const points = new Map();

@@ -220,7 +220,10 @@
 }
 
 #tf-index-dialog .tf-index-tabs button[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 14%,var(--panel));color:var(--accent);border-color:color-mix(in srgb,var(--accent) 38%,var(--panel))}
-.tf-calc-line{display:grid;align-items:end;gap:8px;grid-template-columns:minmax(150px,1.6fr) minmax(80px,1fr) auto}
+.tf-calc-line{display:grid;align-items:end;gap:8px;grid-template-columns:minmax(150px,1.6fr) repeat(2,minmax(80px,.75fr)) auto}
+.tf-calc-line.tf-calc-state{grid-template-columns:minmax(150px,1.6fr) minmax(92px,1fr) auto}
+.tf-calc-line>label{min-width:0}
+.tf-calc-line>[hidden]{display:none}
 .tf-dialog .tf-calc-line :is(input,select){width:100%}
 .tf-dialog .tf-calc-line :is(button,input,select){height:34px}
 .tf-dialog #tf-calc-definition{width:100%;min-height:200px;white-space:pre;overflow:auto;margin:8px 0}
@@ -228,8 +231,9 @@
 .tf-dialog .tf-index-tabs{gap:4px}
 .tf-source-grid td details summary{cursor:pointer;color:var(--accent)}
 .tf-source-grid td details code{display:block;max-width:250px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:all}
-@media(max-width:500px){
- .tf-calc-line{grid-template-columns:minmax(90px,1fr) auto}
+@media(max-width:620px){
+ .tf-calc-line{grid-template-columns:repeat(2,minmax(0,1fr)) auto}
+ .tf-calc-line.tf-calc-state{grid-template-columns:minmax(90px,1fr) auto}
  .tf-calc-line>label:first-child{grid-column:1/-1}
  #tf-index-dialog .tf-index-tabs button{padding-inline:6px}
 }

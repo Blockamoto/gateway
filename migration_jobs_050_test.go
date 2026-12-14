@@ -174,8 +174,8 @@ func Test050InterruptedJobsRestartPaused(t *testing.T) {
 	if releaseFeatureAvailable("satline") && !strings.Contains(got.Stage, "Resume") {
 		t.Fatal("missing resume action explanation")
 	}
-	if !releaseFeatureAvailable("satline") && !strings.Contains(got.Stage, "deferred") {
-		t.Fatal("deferred job advertised a usable resume action")
+	if !releaseFeatureAvailable("satline") && (got.Stage != releaseLockReason("satline") || strings.Contains(strings.ToLower(got.Stage), "resume")) {
+		t.Fatalf("interrupted job must explain the release lock without offering resume: %q", got.Stage)
 	}
 }
 func Test050JobsRejectMismatchedIdentity(t *testing.T) {

@@ -33,7 +33,7 @@ func TestBlockHeightFollowsSelectedHeadersWithoutBodies(t *testing.T) {
 	h := indexInterfaceHandler(a)
 	check := func(key string, rows int, want string) {
 		t.Helper()
-		w := indexInterfaceCall(h, http.MethodGet, "/api/v1/index/lookup?index=block-height&key="+key, "")
+		w := indexInterfaceCall(h, http.MethodGet, "/api/v1/index/query?index=block-height&height="+key, "")
 		var result blockHeightResult
 		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || len(result.Rows) != rows {
 			t.Fatalf("lookup %s: %d %s", key, w.Code, w.Body)
@@ -45,7 +45,15 @@ func TestBlockHeightFollowsSelectedHeadersWithoutBodies(t *testing.T) {
 	check("0", 1, genesisHashDisplay)
 	check("1", 1, expected)
 	check("2", 0, "")
-	if w := indexInterfaceCall(h, http.MethodGet, "/api/v1/index/lookup?index=block-height&key=-1", ""); w.Code != 400 {
+	// Save the same two hashes through Table, without installing either body.
+	_, _, column := tableHashFixture(t)
+	*column.To = 1
+	column.Rows = column.Rows[:2]
+	saved := checkHashColumn(t, h, &column, "ready")
+	if len(saved.Rows) != 2 || saved.Rows[0].Value != genesisHashDisplay || saved.Rows[1].Value != expected {
+		t.Fatal("header-only Table disagrees with the selected chain", saved)
+	}
+	if w := indexInterfaceCall(h, http.MethodGet, "/api/v1/index/query?index=block-height&height=-1", ""); w.Code != 400 {
 		t.Fatalf("negative lookup: %d %s", w.Code, w.Body)
 	}
 	result, err := a.queryBlockHeights(ctx, nil, 1)
@@ -69,6 +77,7 @@ func TestBlockHeightFollowsSelectedHeadersWithoutBodies(t *testing.T) {
 	// Exercise a disconnected selected suffix, then restore the original branch.
 	write(genesis)
 	check("1", 0, "")
+	checkHashColumn(t, h, nil, "unavailable")
 	// Simulate a selected-header replacement at the same height. Header
 	// consensus validation itself is covered by the chain selection tests.
 	replaced := append([]byte{}, chain...)
@@ -76,8 +85,12 @@ func TestBlockHeightFollowsSelectedHeadersWithoutBodies(t *testing.T) {
 	write(replaced)
 	replacementHash := hash256(replaced[80:])
 	check("1", 1, reverseHex(replacementHash[:]))
+	checkHashColumn(t, h, nil, "stale")
 	write(chain)
 	check("1", 1, expected)
+	if restored := checkHashColumn(t, h, nil, "ready"); restored.Revision != saved.Revision || len(restored.Rows) != 2 || restored.Rows[1].Value != expected {
+		t.Fatal("restoring headers changed saved Table data", restored)
+	}
 	// A pending header replacement must not return data or modify the marker.
 	marker := headerAppendMarkerPath051(a.headersPath)
 	if err = os.WriteFile(marker, []byte("pending"), 0600); err != nil {

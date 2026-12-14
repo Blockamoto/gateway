@@ -25,6 +25,7 @@ const (
 	tableRunDefinitionBytes = 1 << 20
 	tableRunMaxFiles        = 128
 	tableRunMagic           = "GWTCAL01"
+	tableRunSegmentsMagic   = "GWTCAL02"
 )
 
 type tableRunSummary struct {
@@ -34,6 +35,7 @@ type tableRunSummary struct {
 	From           int64           `json:"from"`
 	To             int64           `json:"to"`
 	BlockHash      string          `json:"block_hash"`
+	SourceID       string          `json:"source_id,omitempty"`
 	SourceRevision string          `json:"source_revision"`
 	Revision       string          `json:"revision"`
 	ValuesHash     string          `json:"values_hash"`
@@ -137,7 +139,7 @@ func tableRunString(raw json.RawMessage) (string, error) {
 	}
 	return value, nil
 }
-func checkRunDefinition(raw []byte) error {
+func checkRunDefinition(raw []byte, from int64) error {
 	if len(raw) > tableRunDefinitionBytes {
 		return fmt.Errorf("calculation definition exceeds 1 MiB")
 	}
@@ -153,7 +155,13 @@ func checkRunDefinition(raw []byte) error {
 		return fmt.Errorf("unsupported Table calculation format or runtime")
 	}
 	switch mode {
-	case "fields", "state", "project", "match":
+	case "state":
+		// A state snapshot depends on every preceding spend. This applies to
+		// saved runs opened without their row data as well as new requests.
+		if from != 0 {
+			return fmt.Errorf("a state calculation requires history from Genesis")
+		}
+	case "fields", "project", "match":
 	default:
 		return fmt.Errorf("unknown Table calculation mode")
 	}
@@ -189,9 +197,19 @@ func parseTableRun(raw []byte) (tableRunSummary, string, error) {
 	if err := checkRunJSON(raw); err != nil {
 		return s, "", fmt.Errorf("invalid calculation JSON: %w", err)
 	}
-	obj, err := tableRunObject(raw, "previous", "source_revision", "from", "to", "block_hash", "definition", "values")
+	obj, err := tableRunObject(raw)
 	if err != nil {
 		return s, "", err
+	}
+	if id, ok := obj["source_id"]; ok {
+		s.SourceID, err = tableRunString(id)
+		if err != nil || !recipeStoreHashValid(s.SourceID) {
+			return s, "", fmt.Errorf("invalid saved long run identifier")
+		}
+		delete(obj, "source_id")
+	}
+	if len(obj) != 7 {
+		return s, "", fmt.Errorf("unexpected calculation properties")
 	}
 	previous, err := tableRunString(obj["previous"])
 	if err != nil || previous != "" && !recipeStoreHashValid(previous) {
@@ -203,7 +221,7 @@ func parseTableRun(raw []byte) (tableRunSummary, string, error) {
 		return s, "", fmt.Errorf("invalid Bitcoin data revision or block hash")
 	}
 	var from, to *int64
-	if json.Unmarshal(obj["from"], &from) != nil || json.Unmarshal(obj["to"], &to) != nil || from == nil || to == nil || !bitcoinFieldBounds(*from, *to) {
+	if json.Unmarshal(obj["from"], &from) != nil || json.Unmarshal(obj["to"], &to) != nil || from == nil || to == nil || !tableRunBounds(s.SourceID, *from, *to) {
 		return s, "", fmt.Errorf("choose a complete range inside the saved Bitcoin fields")
 	}
 	s.From, s.To = *from, *to
@@ -211,7 +229,7 @@ func parseTableRun(raw []byte) (tableRunSummary, string, error) {
 	if err != nil {
 		return s, "", err
 	}
-	if err = checkRunDefinition(s.Definition); err != nil {
+	if err = checkRunDefinition(s.Definition, s.From); err != nil {
 		return s, "", err
 	}
 	s.Values, err = compactTableJSON(obj["values"])
@@ -235,6 +253,13 @@ type tableRunHeader struct {
 	ID, Source, Anchor, ValuesHash [32]byte
 }
 
+func tableRunBounds(sourceID string, from, to int64) bool {
+	if sourceID != "" {
+		return tableSegmentRange(from, to)
+	}
+	return bitcoinFieldBounds(from, to)
+}
+
 func (s tableRunSummary) encode() ([]byte, error) {
 	h := tableRunHeader{Magic: [8]byte([]byte(tableRunMagic)), From: s.From, To: s.To, DefinitionBytes: uint32(len(s.Definition)), ValuesBytes: uint32(len(s.Values))}
 	for _, p := range []struct {
@@ -246,11 +271,23 @@ func (s tableRunSummary) encode() ([]byte, error) {
 			return nil, fmt.Errorf("invalid calculation identity")
 		}
 	}
-	size := binary.Size(h) + sha256.Size + len(s.Definition) + len(s.Values)
+	// Preserve the existing format byte-for-byte for single-range clients.
+	// Only a segmented calculation gains a 32-byte source plan identifier,
+	// included under the same header seal as the revision and final hash.
+	var sourceID []byte
+	if s.SourceID != "" {
+		if !recipeStoreHashValid(s.SourceID) {
+			return nil, fmt.Errorf("invalid long run identifier")
+		}
+		sourceID, _ = hex.DecodeString(s.SourceID)
+		h.Magic = [8]byte([]byte(tableRunSegmentsMagic))
+	}
+	size := binary.Size(h) + len(sourceID) + sha256.Size + len(s.Definition) + len(s.Values)
 	b, err := binary.Append(make([]byte, 0, size), binary.LittleEndian, h)
 	if err != nil {
 		return nil, err
 	}
+	b = append(b, sourceID...)
 	digest := sha256.Sum256(b)
 	b = append(b, digest[:]...)
 	b = append(b, s.Definition...)
@@ -293,20 +330,32 @@ func readTableRun(dir, id string, withValues bool) (tableRunSummary, error) {
 	if _, err = io.ReadFull(input, header); err != nil {
 		return damaged()
 	}
-	if _, err = io.ReadFull(input, seal[:]); err != nil || sha256.Sum256(header) != seal {
-		return damaged()
-	}
 	if _, err = binary.Decode(header, binary.LittleEndian, &h); err != nil {
 		return damaged()
 	}
-	if string(h.Magic[:]) != tableRunMagic || hex.EncodeToString(h.Genesis[:]) != genesisHashDisplay || hex.EncodeToString(h.ID[:]) != id ||
-		!bitcoinFieldBounds(h.From, h.To) || h.DefinitionBytes > tableRunDefinitionBytes || h.DefinitionBytes == 0 || h.ValuesBytes == 0 ||
+	switch string(h.Magic[:]) {
+	case tableRunMagic:
+	case tableRunSegmentsMagic:
+		var sourceID [32]byte
+		if _, err = io.ReadFull(input, sourceID[:]); err != nil {
+			return damaged()
+		}
+		header = append(header, sourceID[:]...)
+		s.SourceID = hex.EncodeToString(sourceID[:])
+	default:
+		return damaged()
+	}
+	if _, err = io.ReadFull(input, seal[:]); err != nil || sha256.Sum256(header) != seal {
+		return damaged()
+	}
+	if hex.EncodeToString(h.Genesis[:]) != genesisHashDisplay || hex.EncodeToString(h.ID[:]) != id ||
+		!tableRunBounds(s.SourceID, h.From, h.To) || h.DefinitionBytes > tableRunDefinitionBytes || h.DefinitionBytes == 0 || h.ValuesBytes == 0 ||
 		int64(len(header)+sha256.Size)+int64(h.DefinitionBytes)+int64(h.ValuesBytes) != st.Size() {
 		return damaged()
 	}
 	s.Definition = make(json.RawMessage, h.DefinitionBytes)
 	if _, err = io.ReadFull(input, s.Definition); err != nil || sha256.Sum256(s.Definition) != h.ID ||
-		recipeValidateJSON(s.Definition) != nil || checkRunDefinition(s.Definition) != nil {
+		recipeValidateJSON(s.Definition) != nil || checkRunDefinition(s.Definition, h.From) != nil {
 		return damaged()
 	}
 	s.From, s.To = h.From, h.To

@@ -38,12 +38,11 @@ func nextLocatorBlock064(t *testing.T, a *app, s *indexStore) blockView {
 	return v
 }
 
-// Recovery exercises the explicit Transaction Locator publisher with synthetic
-// already-verified identities. The Raw branch below only constructs old decoded
-// payload fixtures used by separate migration tests; it creates no reverse rows.
+// Exercise physical recovery using a checked archived transaction locator.
+// The Raw branch only constructs decoded fixtures for separate migration tests.
 func appendLegacyLocatorBlock064(s *indexStore, v blockView) error {
 	if s.definition.ID == "tx-locator" {
-		return s.appendBlock(v, 0, "ephemeral")
+		return archiveLocatorBlock064(s, v)
 	}
 	ids := make([]string, len(v.Transactions))
 	for i, tx := range v.Transactions {
@@ -109,10 +108,15 @@ func TestIndexLocatorPartialFirstRecordWithExistingHeadRecovers(t *testing.T) {
 				}
 			}
 			restarted := restartExplorerFixture064(t, a)
-			r, found, err := restarted.indexedTransaction(oldID)
-			if err != nil || !found || r.Height != 0 || r.TransactionVerified || r.ResolutionState != "located_bytes_unavailable" {
-				t.Fatal("older approved coverage was lost", r, found, err)
+			loc, found, err := restarted.indexedInscriptionTransactionContext(context.Background(), oldID, "")
+			if err != nil || !found || loc.Height != 0 || loc.BlockHash != genesisHashDisplay || loc.TxIndex != 0 || loc.TxID != oldID {
+				t.Fatal("older approved coverage was lost", loc, found, err)
 			}
+			// A location survives eviction. It cannot prove bytes on its own.
+			if r, err := restarted.verifyTxLocation(oldID, loc, "archived locator"); err == nil || r.TransactionVerified {
+				t.Fatal("eviction invented verified transaction bytes", r, err)
+			}
+			assertNoPublicTXLocator064(t, restarted, oldID, -1)
 		})
 	}
 }
@@ -141,15 +145,19 @@ func TestIndexLocatorReceiptDirectoryFailureKeepsPriorHead(t *testing.T) {
 	if string(before) != string(after) {
 		t.Fatal("failed receipt publication advanced head")
 	}
-	if r, found, err := a.indexedTransaction(oldID); err != nil || !found || r.Height != 0 {
+	if r, found, err := a.indexedInscriptionTransactionContext(context.Background(), oldID, ""); err != nil || !found || r.Height != 0 || r.TxID != oldID || r.BlockHash != genesisHashDisplay {
 		t.Fatal("old head coverage unavailable after failure", r, found, err)
 	}
-	if _, found, err := a.indexedTransaction(next.Transactions[0].TxID); err != nil || found {
+	if _, found, err := a.indexedInscriptionTransactionContext(context.Background(), next.Transactions[0].TxID, ""); err != nil || found {
 		t.Fatal("unpublished pointer became visible", found, err)
 	}
+	assertNoPublicTXLocator064(t, a, oldID, -1)
 	s.locatorSyncDirectory = nil
 	if err = appendLegacyLocatorBlock064(s, next); err != nil {
 		t.Fatal("receipt failure could not be retried", err)
+	}
+	if loc, found, err := a.indexedInscriptionTransactionContext(context.Background(), next.Transactions[0].TxID, ""); err != nil || !found || loc.Height != next.Height || loc.BlockHash != next.Hash {
+		t.Fatal("retried pointer unavailable from saved head", loc, found, err)
 	}
 }
 
@@ -175,7 +183,7 @@ func TestIndexLocatorParentFlushFailureIsRetried(t *testing.T) {
 		}
 		return nil
 	}
-	if err = s.appendBlock(v, 0, "ephemeral"); !errors.Is(err, failure) {
+	if err = appendLegacyLocatorBlock064(s, v); !errors.Is(err, failure) {
 		t.Fatal("parent flush failure swallowed", err)
 	}
 	if s.checkpoint != nil {
@@ -184,7 +192,7 @@ func TestIndexLocatorParentFlushFailureIsRetried(t *testing.T) {
 	if _, err = os.Stat(filepath.Join(s.dir, "head.json")); !os.IsNotExist(err) {
 		t.Fatal("failed hierarchy published head", err)
 	}
-	if err = s.appendBlock(v, 0, "ephemeral"); err != nil {
+	if err = appendLegacyLocatorBlock064(s, v); err != nil {
 		t.Fatal("retry failed", err)
 	}
 	if attempts != 2 || s.checkpoint == nil {

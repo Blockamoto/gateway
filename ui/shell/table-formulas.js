@@ -38,7 +38,7 @@ window.GatewayTableFormulas=(()=>{
   }
   function create(doc,root,redraw){
     const {compile,builtins,summable}=window.GatewayExpressions;
-    const {titles,display,columns:native}=window.GatewayBitcoinSheet;
+    const {titles,display}=window.GatewayBitcoinSheet;
     const catalogue=window.GatewayBitcoinFormulas;
     const {columns,compare,positionOf}=catalogue.create(window.GatewayBitcoinSheet,window.GatewayExpressions);
     const run=executor();
@@ -197,6 +197,14 @@ window.GatewayTableFormulas=(()=>{
       el.append(top);doc.body.append(el);
       return el;
     }
+    function menuButton(key,label,open,panel){
+      const trigger=button(key,label,open);
+      trigger.setAttribute('aria-haspopup','dialog');
+      trigger.setAttribute('aria-controls',panel.id);
+      trigger.setAttribute('aria-expanded','false');
+      panel.addEventListener('toggle',()=>trigger.setAttribute('aria-expanded',String(panel.open)));
+      return trigger;
+    }
     const tools=node('div',null,'tf-tools'),stage=node('div',null,'tf-stage'),bar=node('div',null,'tf-bar');
     const scope=select('scope','Apply formula to each row in');
     for(const [k,name] of Object.entries(titles))option(scope,k,name);
@@ -236,7 +244,9 @@ window.GatewayTableFormulas=(()=>{
       };
       group('Bitcoin formulas',catalogue.definitions.filter(d=>d.scope===scope.value),d=>['@'+d.key,d.name]);
       group('Source data',Object.entries(catalogue.sources[scope.value]||{}),([key,name])=>[key,name]);
-      group(titles[scope.value],native[scope.value],key=>[key,display(key)]);
+      const {grids}=window.GatewayBitcoinSheet;
+      group(titles[scope.value],grids[scope.value],key=>[key,display(key)]);
+      if(scope.value==='blocks')group('Header',grids.headers,key=>[key,display(key)]);
       group('Calculated fields',fields(scope.value).filter(f=>f!==editing),f=>['['+f.name+']',f.name]);
       group('Parent fields',namesFor(scope.value).filter(k=>k.includes('.')),k=>[k,k]);
       group('My functions',engine.functions,f=>[f.name+'()',f.name+'('+f.parameters.join(', ')+')']);
@@ -315,8 +325,9 @@ window.GatewayTableFormulas=(()=>{
       fieldIndex?.workChanged(persist?engine.fields[i]:null);
     }
     function revealField(field){
-      const grid='[data-sheet-kind="'+field.scope+'"]';
       const def=catalogue.definitions.find(d=>d.scope===field.scope&&d.source===field.source);
+      const header=field.scope==='blocks'&&window.GatewayBitcoinSheet.grids.headers.includes(def?.key);
+      const grid='[data-sheet-kind="'+(header?'headers':field.scope)+'"]';
       const sheets=Array.from(root.querySelectorAll(grid)).filter(el=>el.clientWidth);
       if(!sheets.length){
         const steps={
@@ -326,7 +337,8 @@ window.GatewayTableFormulas=(()=>{
           witnesses:'Expand a transaction and an input with witness items.',
           script:'Expand an input or output that contains a script.'
         };
-        message(field.name+' saved in '+titles[field.scope]+'. '+(steps[field.scope]||'Open the Bitcoin table.'));
+        message(header?field.name+' saved. Expand a block and use Fields → Header to show it.':
+          field.name+' saved in '+titles[field.scope]+'. '+(steps[field.scope]||'Open the Bitcoin table.'));
         return;
       }
       // Prefer a grid already in the viewport. Never move the vertical
@@ -339,7 +351,7 @@ window.GatewayTableFormulas=(()=>{
       if(def)message('Included in this recipe at the original Bitcoin column.');
       const stillCurrent=()=>editing===field&&input.value===initialText&&!root.hidden;
       const result=preferred.gatewaySheet?.revealColumn?.(field.name,def?.key,stillCurrent);
-      if(result==='hidden')message(field.name+' saved. Use Fields to show the original column in '+titles[field.scope]+'.');
+      if(header||result==='hidden')message(field.name+' saved. Use Fields to show the original column in '+(header?'Header':titles[field.scope])+'.');
     }
     function changeField(deleting,confirmRename=false){
       if(deleting&&input.value!==initialText)fail('Apply your changes or press Escape before removing this field.');
@@ -615,7 +627,9 @@ window.GatewayTableFormulas=(()=>{
       for(const field of engine.fields){
         details.append(button(null,titles[field.scope]+'   /   '+field.name,()=>{recipes.close();inspect(field.scope,null,field.name,true);},field.source));
       }
-      details.append(node('div',engine.fingerprint,'tf-info'));
+      const identity=node('details',null,'tf-help');
+      identity.append(node('summary','Recipe fingerprint'),node('div',engine.fingerprint,'tf-info'));
+      details.append(identity);
       message('',false,recipeStatus);
       recipes.showModal();recipeName.select();
     }
@@ -638,7 +652,7 @@ window.GatewayTableFormulas=(()=>{
       mount(toolbar,panel){
         const chooser=root.querySelector('.sheet-field-chooser');
         const controls=toolbar.querySelector('.sheet-controls');
-        tools.append(button('functions','Functions',openFunctions));
+        tools.append(menuButton('functions','Functions',openFunctions,fnDialog));
         if(chooser&&controls){
           const actions=node('div',null,'sheet-field-actions');
           actions.append(start,fieldList);
@@ -648,7 +662,7 @@ window.GatewayTableFormulas=(()=>{
           fieldList.addEventListener('change',dismiss,true);
           tools.append(controls);
         }else tools.append(start,fieldList);
-        tools.append(button('recipe','Recipes',openRecipe));
+        tools.append(menuButton('recipe','Recipes',openRecipe,recipes));
         fieldIndex=window.GatewayTableIndex?.mount({doc,tools,node,button,id,dialog,expressions,runtime,columns,
           source:catalogue.find('blocks','block_hash'),recipe:()=>({name:book.name,fields:engine.fields,fingerprint:engine.fingerprint}),
           workbook:data=>data?unpack(data,describeWorkbook):describeWorkbook({book,engine,external}),

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -12,6 +13,38 @@ import (
 	"strings"
 	"testing"
 )
+
+// The order endpoint projects only the current catalogue. The hierarchy and
+// compatibility endpoints share a file and must retain older placements there.
+func registeredIndexLayoutHandler(a *app) http.Handler {
+	mux := http.NewServeMux()
+	a.registerGatewayRoutes(mux)
+	a.registerIndexRoutes(mux)
+	return a.guardGateway(mux)
+}
+
+func checkLegacyOrderRoundTrip(t *testing.T, root string, old indexLayoutDocument, visible map[string][]string) {
+	t.Helper()
+	payload, err := json.Marshal(map[string]any{"order": visible})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := indexInterfaceCall(registeredIndexLayoutHandler(&app{dataDir: root}), "POST", "/api/v1/index/layout", string(payload))
+	if w.Code != http.StatusOK {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	// Verify the persisted document independently from the filtered response.
+	saved, err := readStoredIndexLayout(context.Background(), root)
+	if err != nil || saved.Revision != old.Revision+1 || !reflect.DeepEqual(saved.Order, old.Order) {
+		t.Fatal("rewriting the known subset lost saved identities or order", saved, err)
+	}
+	w = indexInterfaceCall(registeredIndexLayoutHandler(&app{dataDir: root}), "GET", "/api/v1/index/layout", "")
+	var view indexLayoutDocument
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &view) != nil ||
+		view.Revision != saved.Revision || !reflect.DeepEqual(view.Order, visible) || view.Checksum != "" {
+		t.Fatal("restart changed the public layout", w.Code, w.Body.String())
+	}
+}
 
 func TestIndexLayoutProjectsSavedOrdinalsReadOnly(t *testing.T) {
 	for _, schema := range []int{1, 2} {
@@ -33,8 +66,12 @@ func TestIndexLayoutProjectsSavedOrdinalsReadOnly(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if view.Schema != 2 || view.Revision != 11 || strings.Join(view.Order["root"], ",") != "group:blocks,group:txio,group:addresses,group:ordinals,group:bitmap" || strings.Join(view.Order["group:ordinals"], ",") != "txio-sat-ranges,inscriptions" || strings.Join(view.Order["group:txio"], ",") != "txio-values,txio-links,utxo-state" {
-				t.Fatal("Ordinals projection changed saved identities/order", view)
+			projected := projectSavedOrdinalsLayout(stored.Order)
+			if strings.Join(projected["root"], ",") != "group:blocks,group:txio,group:addresses,group:ordinals,group:bitmap" || strings.Join(projected["group:ordinals"], ",") != "txio-sat-ranges,inscriptions" || strings.Join(projected["group:txio"], ",") != "txio-values,txio-links,utxo-state" {
+				t.Fatal("Ordinals projection changed saved identities/order", projected)
+			}
+			if view.Schema != 2 || view.Revision != 11 || !reflect.DeepEqual(view.Order, map[string][]string{"root": {"group:blocks"}}) {
+				t.Fatal("inactive groups became available on the timeline", view)
 			}
 			after, err := os.ReadFile(indexLayoutPath(root))
 			if err != nil || !bytes.Equal(before, after) {
@@ -44,7 +81,8 @@ func TestIndexLayoutProjectsSavedOrdinalsReadOnly(t *testing.T) {
 			if err != nil || !reflect.DeepEqual(normalized, view.Order) {
 				t.Fatal("projected layout cannot be saved", normalized, err)
 			}
-			for _, wrong := range []map[string][]string{{"root": {"inscriptions"}}, {"group:txio": {"txio-sat-ranges"}}, {"group:ordinals": {"utxo-state"}}} {
+			checkLegacyOrderRoundTrip(t, root, stored, view.Order)
+			for _, wrong := range []map[string][]string{{"root": {"headers"}}, {"root": {"blocks"}}, {"root": {blockHeightIndex}}, {"group:blocks": {"group:blocks"}}} {
 				if _, err := normalizeIndexLayout(ctx, root, wrong); err == nil {
 					t.Fatal("new request accepted obsolete/foreign parent", wrong)
 				}
@@ -65,21 +103,21 @@ func TestIndexLayoutOrdinalsProjectionPreservesExplicitOrder(t *testing.T) {
 		"group:txio":     {"txio-sat-ranges", "txio-links"},
 	}
 	before, _ := json.Marshal(order)
-	view, err := normalizeIndexLayoutVersion(context.Background(), t.TempDir(), order, true)
-	if err != nil || strings.Join(view["root"], ",") != "group:bitmap,group:ordinals,group:txio" || strings.Join(view["group:ordinals"], ",") != "inscriptions,txio-sat-ranges" || strings.Join(view["group:txio"], ",") != "txio-links" {
-		t.Fatal(view, err)
+	view := projectSavedOrdinalsLayout(order)
+	if strings.Join(view["root"], ",") != "group:bitmap,group:ordinals,group:txio" || strings.Join(view["group:ordinals"], ",") != "inscriptions,txio-sat-ranges" || strings.Join(view["group:txio"], ",") != "txio-links" {
+		t.Fatal(view)
 	}
 	after, _ := json.Marshal(order)
 	if !bytes.Equal(before, after) {
 		t.Fatal("projection mutated input map")
 	}
-	satOnly, err := normalizeIndexLayoutVersion(context.Background(), t.TempDir(), map[string][]string{"root": {"group:addresses", "group:bitmap"}, "group:txio": {"txio-sat-ranges"}}, true)
-	if err != nil || strings.Join(satOnly["root"], ",") != "group:addresses,group:ordinals,group:bitmap" || strings.Join(satOnly["group:ordinals"], ",") != "txio-sat-ranges" {
-		t.Fatal(satOnly, err)
+	satOnly := projectSavedOrdinalsLayout(map[string][]string{"root": {"group:addresses", "group:bitmap"}, "group:txio": {"txio-sat-ranges"}})
+	if strings.Join(satOnly["root"], ",") != "group:addresses,group:ordinals,group:bitmap" || strings.Join(satOnly["group:ordinals"], ",") != "txio-sat-ranges" {
+		t.Fatal(satOnly)
 	}
-	defaultRoot, err := normalizeIndexLayoutVersion(context.Background(), t.TempDir(), map[string][]string{"group:txio": {"txio-sat-ranges"}}, true)
-	if err != nil || len(defaultRoot["root"]) != 0 || strings.Join(defaultRoot["group:ordinals"], ",") != "txio-sat-ranges" {
-		t.Fatal("child-only saved order displaced the default root order", defaultRoot, err)
+	defaultRoot := projectSavedOrdinalsLayout(map[string][]string{"group:txio": {"txio-sat-ranges"}})
+	if len(defaultRoot["root"]) != 0 || strings.Join(defaultRoot["group:ordinals"], ",") != "txio-sat-ranges" {
+		t.Fatal("child-only saved order displaced the default root order", defaultRoot)
 	}
 }
 
@@ -92,7 +130,7 @@ func TestIndexLayoutPersistsAcrossPortsWithoutChangingIndexing(t *testing.T) {
 		r.Header.Set("Origin", origin)
 		r.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
-		a.handleIndexLayout(w, r)
+		registeredIndexLayoutHandler(a).ServeHTTP(w, r)
 		return w
 	}
 	a := &app{dataDir: root}
@@ -102,14 +140,15 @@ func TestIndexLayoutPersistsAcrossPortsWithoutChangingIndexing(t *testing.T) {
 	if _, err := os.Stat(indexLayoutPath(root)); !os.IsNotExist(err) {
 		t.Fatal("reading layout wrote a file")
 	}
-	w := request(a, "50101", "POST", `{"order":{"root":["group:ordinals","group:bitmap","group:txio"],"group:ordinals":["txio-sat-ranges","inscriptions"],"group:txio":["txio-links","txio-values","txio-scripts"],"group:bitmap":["bitmap-districts","bitmap-parcels"]}}`)
+	want := map[string][]string{"root": {"group:blocks"}, "group:blocks": {blockHeightIndex, "blocks", "headers"}}
+	w := request(a, "50101", "POST", `{"order":{"root":["group:blocks"],"group:blocks":["block-height","blocks","headers"]}}`)
 	if w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	restarted := &app{dataDir: root}
 	w = request(restarted, "50999", "GET", "")
 	var got indexLayoutDocument
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil || got.Schema != 2 || got.Revision != 1 || got.Order["root"][0] != "group:ordinals" || got.Order["group:ordinals"][0] != "txio-sat-ranges" || got.Order["group:bitmap"][1] != "bitmap-parcels" {
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil || got.Schema != 2 || got.Revision != 1 || !reflect.DeepEqual(got.Order, want) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	if got.Checksum != "" {
@@ -120,22 +159,28 @@ func TestIndexLayoutPersistsAcrossPortsWithoutChangingIndexing(t *testing.T) {
 			t.Fatal("layout changed indexing state:", path)
 		}
 	}
-	w = request(restarted, "50999", "POST", `{"order":{"root":["bitmap-parcels"]}}`)
+	w = request(restarted, "50999", "POST", `{"order":{"root":["headers"]}}`)
 	if w.Code != 400 {
 		t.Fatal("reparent accepted", w.Code, w.Body.String())
 	}
 	w = request(restarted, "50999", "GET", "")
-	json.Unmarshal(w.Body.Bytes(), &got)
-	if got.Revision != 1 || got.Order["root"][0] != "group:ordinals" {
-		t.Fatal("invalid layout overwrote saved order")
+	var afterReject indexLayoutDocument
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &afterReject) != nil || !reflect.DeepEqual(afterReject, got) {
+		t.Fatal("invalid layout overwrote saved order", w.Code, w.Body.String())
 	}
-	w = request(restarted, "50999", "POST", `{"order":{"group:bitmap":["unknown-old-track","bitmap-districts","bitmap-districts"]}}`)
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil || len(got.Order["group:bitmap"]) != 1 {
+	w = request(restarted, "50999", "POST", `{"order":{"root":["group:ordinals","group:bitmap","group:txio","group:blocks"],"group:bitmap":["bitmap-districts"],"group:blocks":["unknown-old-track","headers","headers","blocks"]}}`)
+	var filtered indexLayoutDocument
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &filtered) != nil || filtered.Revision != 2 ||
+		!reflect.DeepEqual(filtered.Order, map[string][]string{"root": {"group:blocks"}, "group:blocks": {"headers", "blocks"}}) {
 		t.Fatal("stale/duplicate identities not filtered", w.Code, w.Body.String())
+	}
+	stored, err := readStoredIndexLayout(context.Background(), root)
+	if err != nil || !reflect.DeepEqual(stored.Order, filtered.Order) {
+		t.Fatal("request-only unknown tracks were persisted", stored, err)
 	}
 }
 
-func TestIndexLayoutMigratesParcelOrderWithoutWritingOrReparenting(t *testing.T) {
+func TestIndexLayoutRetainsSavedParcelOrderWithoutExposingInactiveTracks(t *testing.T) {
 	ctx, root := context.Background(), t.TempDir()
 	district := bitmapTestCreateProfile(t, root, "Custom District", 1, true)
 	instances, err := bitmapProfileInstances(ctx, root)
@@ -173,14 +218,8 @@ func TestIndexLayoutMigratesParcelOrderWithoutWritingOrReparenting(t *testing.T)
 	if err != nil || got.Schema != 2 || got.Revision != 7 {
 		t.Fatal(got, err)
 	}
-	if ids := got.Order["group:bitmap"]; len(ids) != 4 || ids[0] != parcel || ids[1] != "bitmap-parcels" || ids[2] != district.ID || ids[3] != "bitmap-districts" {
-		t.Fatal("saved sibling order changed", ids)
-	}
-	if len(got.Order["district:"+district.ID]) != 0 {
-		t.Fatal("custom Parcel remained nested", got.Order)
-	}
-	if len(got.Order["district:bitmap-districts"]) != 0 {
-		t.Fatal("legacy Parcel remained nested", got.Order)
+	if !reflect.DeepEqual(got.Order, map[string][]string{"root": {}}) {
+		t.Fatal("inactive District or Parcel tracks appeared in the public order", got.Order)
 	}
 	after, err := os.ReadFile(indexLayoutPath(root))
 	if err != nil || string(before) != string(after) {
@@ -189,8 +228,47 @@ func TestIndexLayoutMigratesParcelOrderWithoutWritingOrReparenting(t *testing.T)
 	if _, err = normalizeIndexLayout(ctx, root, map[string][]string{"district:bitmap-districts": {parcel}}); err == nil {
 		t.Fatal("Parcel moved to a different District")
 	}
-	if _, err = normalizeIndexLayout(ctx, root, map[string][]string{"group:bitmap": {parcel}}); err != nil {
-		t.Fatal("new sibling layout was refused", err)
+	if filtered, err := normalizeIndexLayout(ctx, root, map[string][]string{"group:bitmap": {parcel}}); err != nil || len(filtered) != 0 {
+		t.Fatal("new layout exposed an inactive parcel", filtered, err)
+	}
+	checkLegacyOrderRoundTrip(t, root, legacy, got.Order)
+}
+
+func TestIndexLayoutAndHierarchyRejectDamagedSharedFile(t *testing.T) {
+	root := t.TempDir()
+	stored := indexLayoutDocument{
+		Schema: 3, Revision: 8,
+		Order:     map[string][]string{"root": {"group:blocks"}},
+		Hierarchy: []indexPresentationNode{{ID: "track-a", Kind: "track", Name: "Headers", Index: "headers"}},
+	}
+	stored.Checksum = indexLayoutDigest(stored)
+	stored.Hierarchy[0].Name = "Changed after checksum"
+	if err := atomicWriteJSON(indexLayoutPath(root), stored); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(indexLayoutPath(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := registeredIndexLayoutHandler(&app{dataDir: root})
+	for _, tc := range []struct{ path, body string }{
+		{"/api/v1/index/layout", `{"order":{"root":["group:blocks"]}}`},
+		{"/api/v1/index/layout/hierarchy", `{"expected_revision":8,"nodes":[]}`},
+	} {
+		for _, method := range []string{"GET", "POST"} {
+			body := ""
+			if method == "POST" {
+				body = tc.body
+			}
+			w := indexInterfaceCall(handler, method, tc.path, body)
+			if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "damaged") {
+				t.Fatalf("%s %s returned %d %s", method, tc.path, w.Code, w.Body.String())
+			}
+			after, err := os.ReadFile(indexLayoutPath(root))
+			if err != nil || !bytes.Equal(before, after) {
+				t.Fatal("damaged layout was overwritten", method, tc.path, err)
+			}
+		}
 	}
 }
 
@@ -220,7 +298,7 @@ func TestIndexLayoutRejectsForeignOriginAndNonJSON(t *testing.T) {
 	}
 }
 
-func TestIndexLayoutMovesSavedTransactionIndexIntoTransactionsReadOnly(t *testing.T) {
+func TestIndexLayoutKeepsRetiredTransactionIndexesReadOnly(t *testing.T) {
 	ctx, root := context.Background(), t.TempDir()
 	stored := indexLayoutDocument{Schema: 2, Revision: 4, Order: map[string][]string{
 		"root":       {"inscriptions", "tx-locator", "utxo-state", "group:txio", "group:blocks"},
@@ -238,19 +316,17 @@ func TestIndexLayoutMovesSavedTransactionIndexIntoTransactionsReadOnly(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(view.Order["root"], ",") != "group:ordinals,group:txio,group:blocks" || strings.Join(view.Order["group:txio"], ",") != "txio-scripts,txio-links,txio-values,tx-locator,utxo-state" || view.Revision != 4 {
-		t.Fatal("Transaction Index migration changed identities or sibling order", view)
+	if !reflect.DeepEqual(view.Order, map[string][]string{"root": {"group:blocks"}}) || view.Revision != 4 {
+		t.Fatal("retired transaction indexes changed the visible block order", view)
 	}
 	after, err := os.ReadFile(indexLayoutPath(root))
 	if err != nil || string(after) != string(before) {
 		t.Fatal("read migration wrote saved layout", err)
 	}
-	if _, err := normalizeIndexLayout(ctx, root, map[string][]string{"root": {"tx-locator"}}); err == nil {
-		t.Fatal("new layout accepted standalone Transaction Index")
+	if filtered, err := normalizeIndexLayout(ctx, root, map[string][]string{"root": {"tx-locator"}}); err != nil || len(filtered["root"]) != 0 {
+		t.Fatal("new layout exposed a standalone Transaction Index", filtered, err)
 	}
-	if _, err := normalizeIndexLayout(ctx, root, view.Order); err != nil {
-		t.Fatal("projected Transactions layout refused", err)
-	}
+	checkLegacyOrderRoundTrip(t, root, stored, view.Order)
 	for _, path := range []string{"run.json", "live.json", "job.json"} {
 		if _, err := os.Stat(filepath.Join(root, "indexes", path)); !os.IsNotExist(err) {
 			t.Fatal("layout migration touched indexing state", path, err)
@@ -258,7 +334,7 @@ func TestIndexLayoutMovesSavedTransactionIndexIntoTransactionsReadOnly(t *testin
 	}
 }
 
-func TestIndexLayoutProjectsSavedNestedParcelsIntoBitmapSiblings(t *testing.T) {
+func TestIndexLayoutPreservesSavedNestedParcelsWhenBitmapIsUnavailable(t *testing.T) {
 	ctx, root := context.Background(), t.TempDir()
 	stored := indexLayoutDocument{Schema: 2, Revision: 4, Order: map[string][]string{"group:bitmap": {bitmapCanonicalV1DistrictID}, "district:" + bitmapCanonicalV1DistrictID: {bitmapCanonicalV1ParcelID}}}
 	stored.Checksum = indexLayoutDigest(stored)
@@ -273,15 +349,15 @@ func TestIndexLayoutProjectsSavedNestedParcelsIntoBitmapSiblings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ids := view.Order["group:bitmap"]
-	if len(ids) != 2 || ids[0] != bitmapCanonicalV1DistrictID || ids[1] != bitmapCanonicalV1ParcelID || len(view.Order["district:"+bitmapCanonicalV1DistrictID]) != 0 {
+	if len(view.Order) != 0 || view.Revision != 4 {
 		t.Fatal(view)
 	}
 	after, err := os.ReadFile(indexLayoutPath(root))
 	if err != nil || string(after) != string(before) {
 		t.Fatal("read-only layout migration changed saved file", err)
 	}
-	if _, err = normalizeIndexLayout(ctx, root, map[string][]string{"group:bitmap": {bitmapCanonicalDistrictID, bitmapCanonicalParcelID}}); err != nil {
-		t.Fatal("current Bitmap sibling tracks rejected", err)
+	if filtered, err := normalizeIndexLayout(ctx, root, map[string][]string{"group:bitmap": {bitmapCanonicalDistrictID, bitmapCanonicalParcelID}}); err != nil || len(filtered) != 0 {
+		t.Fatal("current Bitmap identities appeared in a source-only layout", filtered, err)
 	}
+	checkLegacyOrderRoundTrip(t, root, stored, view.Order)
 }

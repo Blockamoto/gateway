@@ -597,6 +597,21 @@ host.GatewayExpressions=(()=>{
     }
     return Object.freeze({fields,functions:fnList,fingerprint,evaluate});
   }
-  return Object.freeze({compile,builtins,summable,inspectBuiltin});
+  // Recipe property order is cosmetic. Use identical bytes for restart-point
+  // discovery in the page and integrity checks in its worker.
+  const ruleText=value=>JSON.stringify(value,(_name,v)=>{
+    if(!v||typeof v!=='object'||Array.isArray(v))return v;
+    return Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]]));
+  });
+  // Page and worker must agree on the budget before any range is read.
+  const resultLimits=Object.freeze({rows:180000,bytes:48*1024*1024});
+  function rangeIssue(mode,fields,from,to){
+    if(to-from+1<=resultLimits.rows)return '';
+    const limit=resultLimits.rows.toLocaleString('en-US');
+    if(mode==='state')return 'Full history needs at least one record per block. The preview holds '+limit+' records. Choose an earlier end block.';
+    if(mode==='fields'&&fields?.some(f=>f.scope==='blocks'))return 'Each block creates a row. The preview holds '+limit+' rows. Narrow the block range.';
+    return '';
+  }
+  return Object.freeze({compile,builtins,summable,inspectBuiltin,ruleText,resultLimits,rangeIssue});
 })();
 })(typeof window==='undefined'?globalThis:window);

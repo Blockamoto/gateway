@@ -161,21 +161,32 @@
       lock:saving=>{segmentTab.disabled=tab.disabled=close.disabled=saving;calc.lock(saving);onChange();},
       activate:()=>activate(true)});
     const segments=host.GatewayTableSegments.mount({doc,node,button,id,tabs,panel,message,
-      fields:selected,markedRange,change:onChange,show:()=>activate({long:true}),
+      fields:selected,markedRange,change:()=>{calc.setLongRuns(segments.catalogue());onChange();},show:()=>activate({long:true}),
       lock:flag=>{tab.disabled=close.disabled=flag;calc.lock(flag);onChange();}});
     const segmentTab=tabs.querySelector('#tf-segment-tab');
     const segmentPage=panel.querySelector('#tf-segment-page');
+    const calculateRun=button('segment-calculate','Calculate',()=>{
+      const row=segments.getCurrent();
+      if(row?.state!=='ready'||segments.locked())return;
+      activate(true);calc.choose(row.id);
+    },'Calculate using this verified long run','tf-primary');
     const exportRun=button('segment-export','Export range',()=>{
       const row=segments.getCurrent();
-      if(!row||segments.locked()||row.verified_through<row.from||['stale','damaged'].includes(row.state))return;
+      if(!row||segments.locked()||row.verified_through<row.from||['stale','damaged','unavailable'].includes(row.state))return;
       downloads.open(host.GatewayTableDownload.bitcoinSource(row,'header'));
     });
     function checkSegment(){
       const row=segments.getCurrent();
-      exportRun.hidden=!row||row.verified_through<row.from||['stale','damaged'].includes(row.state);
+      exportRun.hidden=!row||row.verified_through<row.from||['stale','damaged','unavailable'].includes(row.state);
+      calculateRun.hidden=row?.state!=='ready';
+      calculateRun.disabled=segments.locked()||segmentPage.dataset.running==='true';
       exportRun.disabled=segments.locked()||segmentPage.dataset.running==='true';
     }
-    segmentPage.querySelector('.tf-segment-actions').after(exportRun);
+    const actions=node('div',null,'tf-actions');
+    actions.append(calculateRun,exportRun);
+    segmentPage.querySelector('.tf-segment-actions').after(actions);
+    const runFind=host.GatewayTableFind.mount({doc,node,id,button,panel,page:segmentPage,
+      after:actions,selected:segments.getCurrent,render:(values,grid,current)=>render(values,true,grid,current)});
     new win.MutationObserver(checkSegment).observe(segmentPage,{attributes:true,attributeFilter:['data-state','data-running']});
     checkSegment();
     let current=null,reader=null,writer=null,lookup=null,previous=null,needsCheck=false,dirty=false,anchors=null;
@@ -213,8 +224,8 @@
       runStatus();editing();
       const valid=ready();
       recheck.disabled=!!writer||!!reader;
-      close.disabled=!!writer||segments.locked();
-      segmentTab.disabled=!!writer||calc.runs.locked();
+      close.disabled=!!writer||segments.locked()||calc.locked();
+      segmentTab.disabled=!!writer||calc.locked();
       exportData.hidden=locate.hidden=results.hidden=detail.hidden=coverageDetails.hidden=!valid;
       ranges.replaceChildren();
       coverage.textContent=valid?range(current.from,current.to)+(current.state==='partial'?' · Gaps':' · Verified'):
@@ -256,7 +267,7 @@
     }
     async function refresh(reloadRows=true){
       if(writer){needsCheck=true;return;}
-      if(calc.runs.locked()){calc.runs.sync(null);return;}
+      if(calc.locked()){calc.runs.sync(null);return;}
       reader?.abort();stopReading();
       const ctrl=reader=new AbortController();
       sync();notify();
@@ -325,24 +336,24 @@
     const titles={txid:'Transaction ID',prev_txid:'Previous ID',prev_vout:'Previous output',
       height:'Block',tx_index:'Tx',output_index:'Output',input_index:'Input',item_index:'Item',
       token_index:'Instruction',value_sats:'Sats',script_pubkey:'Locking script'};
-    function render(values,lookupResult=false){
+    function render(values,lookupResult=false,destination=grid,canOpen=ready){
       const columns=new Set();
-      const order=['height','tx_index','input_index','output_index','item_index','token_index','txid','value_sats'];
+      const order=['role','height','tx_index','input_index','output_index','item_index','token_index','value_sats','txid'];
       for(const row of values)for(const k of Object.keys(row))columns.add(k);
       const keys=[...new Set([...order.filter(k=>columns.has(k)),...columns])];
-      const header=grid.createTHead().insertRow();
+      const header=destination.createTHead().insertRow();
       header.append(node('th','Inspect'));
       for(const k of keys){
         const title=titles[k]||k.replaceAll('_',' ').replace(/^./,s=>s.toUpperCase());
         header.append(node('th',title));
       }
-      const body=grid.createTBody();
+      const body=destination.createTBody();
       for(const row of values){
         const tr=body.insertRow();
         const links=tr.insertCell();
         if(valid(row.height)&&hash(row.block_hash)){
           links.append(button(null,'Table',()=>{
-            if(!ready()||!grid.contains(tr))return;
+            if(!canOpen()||!destination.contains(tr))return;
             closePanel();reveal({height:row.height,block_hash:row.block_hash});
           },'Show this block in Table'));
         }
@@ -402,17 +413,17 @@
     choose(['header','transactions','inputs','outputs','value_sats','script_pubkey'],true);
     return {
       find(text){
-        if(writer||calc.runs.locked()||segments.locked())return;
+        if(writer||calc.locked()||segments.locked())return;
         query.value=text;
         if(!selectedPage)activate(false);
         else if(!reader)refresh();
       },
       tracks:()=>segments.tracks(),
-      saving:()=>!!writer||calc.runs.locked()||segments.locked(),
+      saving:()=>!!writer||calc.locked()||segments.locked(),
       runs:()=>calc.runs.tracks(),
       lock:flag=>{
-        tab.disabled=flag||calc.runs.locked()||segments.locked();
-        segmentTab.disabled=flag||calc.runs.locked()||!!writer;
+        tab.disabled=flag||calc.locked()||segments.locked();
+        segmentTab.disabled=flag||calc.locked()||!!writer;
         calc.lock(flag||!!writer||segments.locked());
       },
       show(active,calculating){
@@ -422,10 +433,11 @@
         tab.setAttribute('aria-pressed',String(selectedPage));calc.show(!!(active&&calculating&&!long));
         segments.show(long);
         if(long&&calculating.id)segments.select(calculating.id);
+        runFind.update();
         if(active&&!long)refresh();else stopReading();
       },
       refresh(){segments.refresh();refresh();},
-      suspend(){segments.suspend();stopReading();dirty=false;anchors=null;selectedPage=false;pendingRun=null;calc.reset();},
+      suspend(){runFind.clear();segments.suspend();stopReading();dirty=false;anchors=null;selectedPage=false;pendingRun=null;calc.reset();},
       saved(){
         if(!current||current.state==='empty'||(!current.revision&&!known(current)))return null;
         const state=runStatus();

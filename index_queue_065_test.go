@@ -21,7 +21,7 @@ func Test065QueueCancelledIntentSurvivesInterruptedStop(t *testing.T) {
 			if err := a.persistIndexQueueLocked(); err != nil {
 				t.Fatal(err)
 			}
-			if err := atomicWriteJSON(filepath.Join(a.dataDir, "indexes", "job.json"), j); err != nil {
+			if err := atomicWriteJSON(filepath.Join(a.dataDir, "indexes", "baseline-job.json"), j); err != nil {
 				t.Fatal(err)
 			}
 			restarted := &app{dataDir: a.dataDir}
@@ -126,7 +126,7 @@ func Test065QueueActiveCancelPersistsLivePauseBeforeStopping(t *testing.T) {
 		if err != nil || !policy.Policies["blocks"].Paused {
 			t.Errorf("worker stopped before its Live pause was durable: %+v %v", policy, err)
 		}
-		b, err := os.ReadFile(filepath.Join(a.dataDir, "indexes", "queue.json"))
+		b, err := os.ReadFile(filepath.Join(a.dataDir, "indexes", "baseline-queue.json"))
 		var queue indexQueueState
 		if err != nil || json.Unmarshal(b, &queue) != nil || len(queue.Entries) != 1 || queue.Entries[0].StopState != "cancelled" {
 			t.Errorf("worker stopped before cancellation intent was durable: %s %v", b, err)
@@ -183,7 +183,7 @@ func Test065QueueSharedChildPauseFailureDoesNotCancelWorker(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(a.dataDir, "indexes"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(a.dataDir, "indexes", "live.json"), []byte("invalid policy fixture"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(a.dataDir, "indexes", "baseline-live.json"), []byte("invalid policy fixture"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	called := false

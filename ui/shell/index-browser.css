@@ -110,6 +110,12 @@
 .sheet-inside{position:sticky;left:0;width:calc(100cqi - 2px);box-sizing:border-box}
 .sheet-inside:has(>.sheet-expanded),.sheet-inside:has(>.table-field-drafts>.table-field-draft){border-left:3px solid var(--line)}
 .sheet-expanded .sheet-scroll{border:0}
+.sheet-branch>summary{cursor:pointer;font-size:12px;font-weight:600;padding:5px 8px;background:var(--panel);border-bottom:1px solid var(--line)}
+.sheet-branch>summary::marker{color:var(--muted)}
+.sheet-branch>summary:hover{color:var(--accent)}
+.sheet-branch>.btc-sheet>.sheet-scroll{scrollbar-width:thin}
+.sheet-field-presets{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+.sheet-field-presets>button{flex:1 1 auto;font-size:12px}
 .sheet-expanded .sheet-inside{width:100cqi}
 .sheet-inside>.table-field-drafts>.table-field-draft{margin:2px 0 6px}
 .sheet-inside .sheet-expanded{min-width:0;overflow-wrap:anywhere}

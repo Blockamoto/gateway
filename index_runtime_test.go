@@ -133,7 +133,7 @@ func TestIndexJobNoCoreBoundedBuildAndRestart(t *testing.T) {
 func TestIndexInterruptedJobAndPauseRequest(t *testing.T) {
 	a := &app{dataDir: t.TempDir()}
 	j := indexJob{ID: "fixture", Index: "bitmap", State: "running", From: 792435, Height: 792434, To: 792435}
-	if e := atomicWriteJSON(filepath.Join(a.dataDir, "indexes", "job.json"), j); e != nil {
+	if e := atomicWriteJSON(filepath.Join(a.dataDir, "indexes", "baseline-job.json"), j); e != nil {
 		t.Fatal(e)
 	}
 	if got := a.indexJobSnapshot(); got.State != "paused" {

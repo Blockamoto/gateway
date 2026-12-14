@@ -119,9 +119,10 @@ func TestIndexLocatorReceiptBeforeHeadRetryAndReorg(t *testing.T) {
 	if err = atomicWriteJSON(filepath.Join(s.dir, "head.json"), s.head); err != nil {
 		t.Fatal(err)
 	}
-	if _, found, err := a.indexedTransaction(key); err != nil || !found {
-		t.Fatal("successful retry lost earlier transaction", found, err)
+	if loc, found, err := a.indexedInscriptionTransactionContext(context.Background(), key, ""); err != nil || !found || loc.TxID != key || loc.Height != 0 || loc.BlockHash != genesisHashDisplay || loc.TxIndex != 0 {
+		t.Fatal("successful retry lost earlier transaction", loc, found, err)
 	}
+	assertNoPublicTXLocator064(t, a, key, -1)
 	if err = s.reconcile(func(h int64) (string, error) {
 		if h == 0 {
 			return parent.Checkpoint.BlockHash, nil
@@ -244,18 +245,48 @@ func TestIndexLocatorSameHeightOrphanDoesNotBindActiveHead(t *testing.T) {
 	if err = atomicWriteJSON(filepath.Join(s.dir, "commits", b.Checkpoint.Commitment+".json"), b); err != nil {
 		t.Fatal(err)
 	}
+	// Today's Blocks writer does not create a reverse shard. Supply a second
+	// authentic legacy pointer, so this actually exercises both candidates.
+	orphan := indexLocatorRecord{TxID: key, Commit: b.Checkpoint.Commitment, Height: 0, TxIndex: 0}
+	raw, err := encodeIndexLocator(orphan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, err := graphShardPath(s.dir, s.locatorKind(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
 	indexLocatorMu.Lock()
-	err = s.writeIndexLocatorRows(b, false)
+	err = s.appendBitcoinLocatorRecords(path, [][]byte{raw})
 	indexLocatorMu.Unlock()
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, current, err := a.validatedLocatorBatch(context.Background(), s, indexLocatorRecord{TxID: key, Commit: b.Checkpoint.Commitment, Height: 0, TxIndex: 0})
+	_, current, err := a.validatedLocatorBatch(context.Background(), s, orphan)
 	if err != nil || current {
 		t.Fatal("same-height orphan borrowed active membership", current, err)
 	}
-	r, found, err := a.indexedTransaction(key)
-	if err != nil || !found || r.Transaction.OutputSats != 5000000000 || s.head.Commitment != active {
-		t.Fatal("inactive payload replaced active transaction", r, found, err)
+	rows, err := s.bitcoinLocatorRecordsReadOnly(context.Background(), key)
+	if err != nil || len(rows) != 2 {
+		t.Fatal("missing active or orphan pointer", rows, err)
 	}
+	found := 0
+	for _, r := range rows {
+		committed, ok, err := a.validatedLocatorBatch(context.Background(), s, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ok {
+			continue
+		}
+		block, err := a.decodedIndexBlockContext(context.Background(), s, committed)
+		if err != nil || r.Commit != active || len(block.Transactions) != 1 || r.TxIndex != 0 || block.Transactions[0].TxID != key || block.Transactions[0].OutputSats != 5000000000 {
+			t.Fatal("inactive payload replaced active transaction", r, err)
+		}
+		found++
+	}
+	if found != 1 || s.head.Commitment != active {
+		t.Fatal("incorrect visible transaction count or head", found, s.head)
+	}
+	assertNoPublicTXLocator064(t, a, key, -1)
 }

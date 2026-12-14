@@ -52,21 +52,35 @@ func offLocatorFiles(t *testing.T, dir string) map[string]offLocatorFile {
 	return files
 }
 
+// Retired consumers cannot even be selected in a new work plan. An empty
+// prepared plan explicitly declines every owner, including archived ones.
+func prepareNoLocatorWork064(t *testing.T, a *app, id string) {
+	t.Helper()
+	if _, err := normalizeIndexRunRequest(indexRunRequest{Consumers: []indexRunSelection{{Index: id, Armed: true}}}); err == nil || releaseFeatureAvailable(id) {
+		t.Fatal("retired consumer became selectable", id)
+	}
+	if _, err := a.prepareIndexRun(indexRunRequest{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestIndexLocatorOffBlockReadKeepsSavedInventoryWithoutRepair(t *testing.T) {
 	a, store, _ := olderExplorerFixture064(t, "inscriptions", 2)
 	oldest, err := store.readBatch(store.checkpoint.PreviousCommitment)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = a.prepareIndexRun(indexRunRequest{Consumers: []indexRunSelection{{Index: "inscriptions", Armed: false}}}); err != nil {
-		t.Fatal(err)
-	}
+	prepareNoLocatorWork064(t, a, "inscriptions")
 	if err = os.Remove(store.locatorActivePath() + ".receipt.json"); err != nil {
 		t.Fatal(err)
 	}
 	before := offLocatorFiles(t, store.dir)
-	batch, have, err := a.committedInscriptionBatch(context.Background(), oldest.Checkpoint.Height, oldest.Checkpoint.BlockHash)
-	if err != nil || !have || batch.Checkpoint.Commitment != oldest.Checkpoint.Commitment {
+	ctx := context.Background()
+	if err := store.ensureIndexLocators(ctx); !errors.Is(err, errIndexLocatorsReadOnly) {
+		t.Fatal("incomplete acceleration allowed a repair", err)
+	}
+	batch, have, err := a.committedInscriptionBatch(ctx, oldest.Checkpoint.Height, oldest.Checkpoint.BlockHash)
+	if err != nil || !have || batch.Checkpoint.Commitment != oldest.Checkpoint.Commitment || batch.Checkpoint.BlockHash != oldest.Checkpoint.BlockHash || !inscriptionBatchInventoryComplete(batch) {
 		t.Fatal("Off read lost authenticated saved inventory", have, err)
 	}
 	if after := offLocatorFiles(t, store.dir); !reflect.DeepEqual(before, after) {
@@ -74,11 +88,58 @@ func TestIndexLocatorOffBlockReadKeepsSavedInventoryWithoutRepair(t *testing.T) 
 	}
 }
 
-func TestIndexLocatorOffKnownInscriptionReadDoesNotRepairShard(t *testing.T) {
+func TestIndexLocatorUnavailableBrowserPreservesArchiveChecks(t *testing.T) {
 	a, store, id := olderExplorerFixture064(t, "inscriptions", 2)
-	if _, err := a.prepareIndexRun(indexRunRequest{Consumers: []indexRunSelection{{Index: "inscriptions", Armed: false}}}); err != nil {
+	prepareNoLocatorWork064(t, a, "inscriptions")
+	if indexBrowseAvailable("inscriptions") {
+		t.Fatal("former browser is active")
+	}
+	ctx := context.Background()
+	original, err := store.readBatch(store.checkpoint.PreviousCommitment)
+	if err != nil {
 		t.Fatal(err)
 	}
+	height, hash := original.Checkpoint.Height, original.Checkpoint.BlockHash
+	if _, have, err := a.committedInscriptionBatch(ctx, height, indexDigest("different chain")); err != nil || have {
+		t.Fatal("different block used unrelated receipt", have, err)
+	}
+	if _, have, err := a.committedInscriptionBatch(ctx, height-1, hash); err != nil || have {
+		t.Fatal("out-of-range receipt", have, err)
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, have, err := a.committedInscriptionBatch(cancelled, height-1, hash); !errors.Is(err, context.Canceled) || have {
+		t.Fatal("missing receipt lost cancellation", have, err)
+	}
+	// Tamper with the older commit, leaving the newer head and the membership
+	// table intact. Missing optional enrichment must never hide this damage.
+	original.Inscriptions[0].Body = []byte("tampered")
+	path := filepath.Join(store.dir, "commits", original.Checkpoint.Commitment+".json")
+	if err = atomicWriteJSON(path, original); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"receipt", "history"} {
+		if mode == "history" {
+			if err = os.Remove(store.locatorActivePath() + ".receipt.json"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		before := offLocatorFiles(t, store.dir)
+		if _, have, err := a.committedInscriptionBatch(ctx, height, hash); err == nil || have {
+			t.Fatal(mode, "damaged history became available or silently missing", have, err)
+		}
+		if _, have, err := a.indexedInscription(ctx, id); err != nil || have {
+			t.Fatal("public feature exposed private history", have, err)
+		}
+		if after := offLocatorFiles(t, store.dir); !reflect.DeepEqual(before, after) {
+			t.Fatal(mode, "disabled read modified archived files")
+		}
+	}
+}
+
+func TestIndexLocatorOffKnownInscriptionReadDoesNotRepairShard(t *testing.T) {
+	a, store, id := olderExplorerFixture064(t, "inscriptions", 2)
+	prepareNoLocatorWork064(t, a, "inscriptions")
 	digest := sha256.Sum256([]byte(id))
 	shard, err := graphShardPath(store.dir, store.locatorKind(), hex.EncodeToString(digest[:]))
 	if err != nil {
@@ -88,9 +149,20 @@ func TestIndexLocatorOffKnownInscriptionReadDoesNotRepairShard(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := offLocatorFiles(t, store.dir)
-	record, have, err := a.indexedInscription(context.Background(), id)
-	if err != nil || !have || record.ID != id || record.Provider != "local_occurrence_index" {
-		t.Fatal("Off read lost retained known content", record, have, err)
+	ctx := context.Background()
+	if _, err := store.bitcoinLocatorRecords(ctx, hex.EncodeToString(digest[:])); !errors.Is(err, errIndexLocatorsReadOnly) {
+		t.Fatal("missing receipt must not trigger an Off repair", err)
+	}
+	occurrence, have, err := a.indexedInscriptionPositionContext(ctx, store.checkpoint.From, 1, 0)
+	if err != nil || !have || occurrence.ID != id || occurrence.TxIndex != 1 || occurrence.Index != 0 {
+		t.Fatal("Off read lost retained occurrence", occurrence.ID, have, err)
+	}
+	record, err := a.ordRecordFromOccurrence(occurrence, "local_occurrence_index")
+	if err != nil || record.ID != id || record.Provider != "local_occurrence_index" || string(record.Envelope.Body) != "old retained content" {
+		t.Fatal("Off read lost retained known content", record, err)
+	}
+	if _, have, err := a.indexedInscription(ctx, id); err != nil || have {
+		t.Fatal("public resolver exposed a retired inscription", have, err)
 	}
 	if after := offLocatorFiles(t, store.dir); !reflect.DeepEqual(before, after) {
 		t.Fatal("known content read rebuilt an Off index shard")
@@ -99,15 +171,14 @@ func TestIndexLocatorOffKnownInscriptionReadDoesNotRepairShard(t *testing.T) {
 
 func TestIndexLocatorOffTransactionReadDoesNotRepair(t *testing.T) {
 	a, store, txid := olderExplorerFixture064(t, "tx-locator", 2)
-	if _, err := a.prepareIndexRun(indexRunRequest{Consumers: []indexRunSelection{{Index: "tx-locator", Armed: false}}}); err != nil {
-		t.Fatal(err)
-	}
+	prepareNoLocatorWork064(t, a, "tx-locator")
 	if err := os.Remove(store.locatorActivePath() + ".receipt.json"); err != nil {
 		t.Fatal(err)
 	}
 	before := offLocatorFiles(t, store.dir)
-	record, have, err := a.indexedTransactionContext(context.Background(), txid)
-	if err != nil || !have || record.TxID != txid || record.Height != 0 {
+	assertNoPublicTXLocator064(t, a, txid, -1)
+	record, have, err := a.indexedInscriptionTransactionContext(context.Background(), txid, "")
+	if err != nil || !have || record.TxID != txid || record.Height != 0 || record.BlockHash != genesisHashDisplay || record.TxIndex != 0 {
 		t.Fatal("Off lookup lost an authenticated saved transaction", record, have, err)
 	}
 	if after := offLocatorFiles(t, store.dir); !reflect.DeepEqual(before, after) {
@@ -118,8 +189,10 @@ func TestIndexLocatorOffTransactionReadDoesNotRepair(t *testing.T) {
 func TestIndexLocatorRepairRequiresCurrentOwnerConsent(t *testing.T) {
 	for _, mode := range []string{"off", "armed", "read_only"} {
 		t.Run(mode, func(t *testing.T) {
-			a, store, _ := olderExplorerFixture064(t, "inscriptions", 2)
-			if _, err := a.prepareIndexRun(indexRunRequest{Consumers: []indexRunSelection{{Index: "inscriptions", Armed: mode != "off"}}}); err != nil {
+			// Use an active track to exercise explicit owner consent. The
+			// archived tracks above have no arm control in this release.
+			a, store, _ := olderExplorerFixture064(t, "blocks", 2)
+			if _, err := a.prepareIndexRun(indexRunRequest{Consumers: []indexRunSelection{{Index: "blocks", Armed: mode != "off"}}}); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.Remove(store.locatorActivePath() + ".receipt.json"); err != nil {
@@ -162,8 +235,8 @@ func (c *offLocatorStartedContext) Err() error {
 }
 
 func TestIndexLocatorWaitingReadRechecksOffBeforeRepair(t *testing.T) {
-	a, store, _ := olderExplorerFixture064(t, "inscriptions", 2)
-	if _, err := a.prepareIndexRun(indexRunRequest{Consumers: []indexRunSelection{{Index: "inscriptions", Armed: true}}}); err != nil {
+	a, store, _ := olderExplorerFixture064(t, "blocks", 2)
+	if _, err := a.prepareIndexRun(indexRunRequest{Consumers: []indexRunSelection{{Index: "blocks", Armed: true}}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(store.locatorActivePath() + ".receipt.json"); err != nil {
@@ -187,7 +260,7 @@ func TestIndexLocatorWaitingReadRechecksOffBeforeRepair(t *testing.T) {
 	case <-deadline.Done():
 		t.Fatal("lookup did not reach the publication gate")
 	}
-	if _, err := a.prepareIndexRun(indexRunRequest{Consumers: []indexRunSelection{{Index: "inscriptions", Armed: false}}}); err != nil {
+	if _, err := a.prepareIndexRun(indexRunRequest{Consumers: []indexRunSelection{{Index: "blocks", Armed: false}}}); err != nil {
 		t.Fatal(err)
 	}
 	indexLocatorMu.Unlock()
@@ -201,29 +274,10 @@ func TestIndexLocatorWaitingReadRechecksOffBeforeRepair(t *testing.T) {
 }
 
 func TestIndexLocatorOffTruncationCannotBlessEarlierPointMatch(t *testing.T) {
-	a, store, txid := olderExplorerFixture064(t, "tx-locator", 2)
-	if _, err := a.prepareIndexRun(indexRunRequest{Consumers: []indexRunSelection{{Index: "tx-locator", Armed: true}}}); err != nil {
-		t.Fatal(err)
-	}
-	raw := testGenesisBlockPayload(t)
-	block, err := parseBlockDetailed(0, genesisHashDisplay, raw[:80], raw, "bounded lookup fixture", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	point, err := singletonBrowseBatch("tx-locator", block, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = lockIndexBrowse(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	_, err = a.persistBrowseBatch(context.Background(), "tx-locator", point)
-	indexBrowseMu.Unlock()
-	if err != nil {
-		t.Fatal(err)
-	}
+	a, store, point := archivedPointAndHistory064(t)
+	txid := point.TxID
 	var commits []string
-	if err = store.walk(func(b indexBatch) error { commits = append(commits, b.Checkpoint.Commitment); return nil }); err != nil {
+	if err := store.walk(func(b indexBatch) error { commits = append(commits, b.Checkpoint.Commitment); return nil }); err != nil {
 		t.Fatal(err)
 	}
 	// Valid JSON whitespace increases only the read extent, leaving both
@@ -245,22 +299,21 @@ func TestIndexLocatorOffTruncationCannotBlessEarlierPointMatch(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err = a.prepareIndexRun(indexRunRequest{Consumers: []indexRunSelection{{Index: "tx-locator", Armed: false}}}); err != nil {
-		t.Fatal(err)
-	}
-	if err = os.Remove(store.locatorActivePath() + ".receipt.json"); err != nil {
+	prepareNoLocatorWork064(t, a, "tx-locator")
+	if err := os.Remove(store.locatorActivePath() + ".receipt.json"); err != nil {
 		t.Fatal(err)
 	}
 	before := offLocatorFiles(t, filepath.Join(a.dataDir, "indexes"))
 	if _, have, err := a.indexedInscriptionTransactionContext(context.Background(), txid, ""); have || !errors.Is(err, errIndexLookupIncomplete) {
 		t.Fatal("point match concealed incomplete native uniqueness check", have, err)
 	}
-	for _, height := range []int64{-1, 0} {
-		if _, have, err := a.indexedTransactionBeforeContext(context.Background(), txid, height); have || !errors.Is(err, errIndexLookupIncomplete) {
-			t.Fatal("transaction lookup concealed unread native history", height, have, err)
-		}
+	if locations, err := a.readOnlyCommittedTransactionLocations(context.Background(), store, txid, ""); !errors.Is(err, errIndexLookupIncomplete) || len(locations) != 0 {
+		t.Fatal("transaction lookup concealed unread native history", locations, err)
 	}
-	if match, have, err := a.indexedInscriptionTransactionContext(context.Background(), txid, genesisHashDisplay); err != nil || !have || match.Height != 0 || match.BlockHash != genesisHashDisplay {
+	for _, height := range []int64{-1, point.Height} {
+		assertNoPublicTXLocator064(t, a, txid, height)
+	}
+	if match, have, err := a.indexedInscriptionTransactionContext(context.Background(), txid, point.BlockHash); err != nil || !have || match != point {
 		t.Fatal("exact containing-block point lost its authenticated identity", match, have, err)
 	}
 	if after := offLocatorFiles(t, filepath.Join(a.dataDir, "indexes")); !reflect.DeepEqual(before, after) {

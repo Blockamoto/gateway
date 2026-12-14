@@ -217,18 +217,24 @@ func (h *tableSegmentHead) ref(p tableStorePin, chunk int) (tableSegmentRef, err
 	if chunk < 0 || chunk >= h.segments() {
 		return zero, fmt.Errorf("chunk is outside the saved range")
 	}
-	page := chunk / tableSegmentPageSize
+	refs, err := h.refs(p, chunk/tableSegmentPageSize)
+	if err != nil {
+		return zero, err
+	}
+	return refs[chunk%tableSegmentPageSize], nil
+}
+func (h *tableSegmentHead) refs(p tableStorePin, page int) ([]tableSegmentRef, error) {
 	if page == len(h.Pages) {
-		return h.Tail[chunk%tableSegmentPageSize], nil
+		return h.Tail, nil
 	}
 	digest := h.Pages[page]
 	raw, err := recipeStoreReadBounded(p.segmentBlobPath(digest), tableSegmentPageSize*256)
 	var refs []tableSegmentRef
 	if err != nil || recipeStoreHash(raw) != digest || json.Unmarshal(raw, &refs) != nil ||
 		len(refs) != tableSegmentPageSize || !h.validRefs(refs) {
-		return zero, errTableSegmentDamage
+		return nil, errTableSegmentDamage
 	}
-	return refs[chunk%tableSegmentPageSize], nil
+	return refs, nil
 }
 func (h *tableSegmentHead) openChunk(ctx context.Context, p tableStorePin, chunk int) (*bitcoinFieldSet, tableSegmentRef, error) {
 	r, err := h.ref(p, chunk)
@@ -267,9 +273,9 @@ func (h *tableSegmentHead) openChunk(ctx context.Context, p tableStorePin, chunk
 
 // Preserve the exact vectors through the last complete height if a later
 // body is missing or too big. No retry loop and no partial block is committed.
-func (a *app) collectSegment(ctx context.Context, h tableSegmentHead, limit int) (*bitcoinFieldSet, string, error) {
+func (a *app) collectSegment(ctx context.Context, h tableSegmentHead, limit, maxBlocks int) (*bitcoinFieldSet, string, error) {
 	from := h.Through + 1
-	to := min(h.Plan.To, from+bitcoinFieldMaxBlocks-1)
+	to := min(h.Plan.To, from+int64(maxBlocks)-1)
 	headers, err := a.tableHeaderBatch(ctx, from, to)
 	if err != nil {
 		return nil, "", err

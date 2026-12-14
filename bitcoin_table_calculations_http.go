@@ -22,13 +22,22 @@ type tableRunList struct {
 	Runs []tableRunSummary `json:"runs"`
 }
 
-func (a *app) saveTableRun(ctx context.Context, s tableRunSummary, previous string, pin tableStorePin) (tableRunSummary, int, error) {
+func (service *tableSegments) saveTableRun(ctx context.Context, s tableRunSummary, previous string, pin tableStorePin) (tableRunSummary, int, error) {
+	a := service.app
 	data, err := s.encode()
 	if err != nil {
 		return s, 500, err
 	}
 	s.Values = nil
 	s.Revision, s.Bytes = recipeStoreHash(data), int64(len(data))
+	if s.SourceID != "" {
+		select {
+		case service.slot <- struct{}{}:
+			defer func() { <-service.slot }()
+		case <-ctx.Done():
+			return s, 503, ctx.Err()
+		}
+	}
 	a.headerChainMu.RLock()
 	defer a.headerChainMu.RUnlock()
 	gatewayIndexFolderMu.Lock()
@@ -55,7 +64,11 @@ func (a *app) saveTableRun(ctx context.Context, s tableRunSummary, previous stri
 	if old.Revision != previous {
 		return s, 409, fmt.Errorf("this calculation changed. Review the current saved revision before replacing it")
 	}
-	s.bind(a.tableRunSourceLocked(ctx))
+	if s.SourceID != "" {
+		service.bindSegmentRunLocked(&s, service.segmentRunStatusLocked(ctx, s.SourceID, true))
+	} else {
+		s.bind(a.tableRunSourceLocked(ctx))
+	}
 	if s.State != "ready" {
 		return s, 409, fmt.Errorf("cannot save this calculation: %s", s.Message)
 	}
@@ -70,7 +83,8 @@ func (a *app) saveTableRun(ctx context.Context, s tableRunSummary, previous stri
 	return s, 200, nil
 }
 
-func (a *app) readTableRuns(ctx context.Context, query string) (any, int, error) {
+func (service *tableSegments) readTableRuns(ctx context.Context, query string) (any, int, error) {
+	a := service.app
 	id, revision := "", ""
 	if query != "" {
 		params, err := url.ParseQuery(query)
@@ -115,6 +129,20 @@ func (a *app) readTableRuns(ctx context.Context, query string) (any, int, error)
 	if len(ids) == 0 {
 		return list, 200, nil
 	}
+	// Take the segment slot before the chain and folder locks, exactly
+	// like advance/resume. Never hold it while reading a request body.
+	for i := range list.Runs {
+		if list.Runs[i].SourceID == "" {
+			continue
+		}
+		select {
+		case service.slot <- struct{}{}:
+			defer func() { <-service.slot }()
+		case <-ctx.Done():
+			return nil, 503, ctx.Err()
+		}
+		break
+	}
 	a.headerChainMu.RLock()
 	defer a.headerChainMu.RUnlock()
 	gatewayIndexFolderMu.RLock()
@@ -123,9 +151,26 @@ func (a *app) readTableRuns(ctx context.Context, query string) (any, int, error)
 	if err != nil || dir != current {
 		return nil, 503, fmt.Errorf("the index folder changed. Reopen saved calculations")
 	}
-	source := a.tableRunSourceLocked(ctx)
+	var source tableRunSource
+	segments := map[string]tableSegmentStatus{}
 	for i := range list.Runs {
-		list.Runs[i].bind(source)
+		if err = ctx.Err(); err != nil {
+			return nil, 503, err
+		}
+		row := &list.Runs[i]
+		if row.SourceID == "" {
+			if source.state == "" {
+				source = a.tableRunSourceLocked(ctx)
+			}
+			row.bind(source)
+		} else {
+			status, ok := segments[row.SourceID]
+			if !ok {
+				status = service.segmentRunStatusLocked(ctx, row.SourceID, id != "")
+				segments[row.SourceID] = status
+			}
+			service.bindSegmentRunLocked(row, status)
+		}
 	}
 	if id != "" {
 		return list.Runs[0], 200, nil
@@ -133,7 +178,8 @@ func (a *app) readTableRuns(ctx context.Context, query string) (any, int, error)
 	return list, 200, nil
 }
 
-func (a *app) handleTableRuns(w http.ResponseWriter, r *http.Request) {
+func (service *tableSegments) handleRuns(w http.ResponseWriter, r *http.Request) {
+	a := service.app
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if !localTableRequest(r) {
@@ -154,7 +200,7 @@ func (a *app) handleTableRuns(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch r.Method {
 	case http.MethodGet:
-		response, status, err = a.readTableRuns(ctx, r.URL.RawQuery)
+		response, status, err = service.readTableRuns(ctx, r.URL.RawQuery)
 	case http.MethodPost:
 		if r.URL.RawQuery != "" {
 			jsonError(w, 400, fmt.Errorf("a calculation save takes no query parameters"))
@@ -220,7 +266,7 @@ func (a *app) handleTableRuns(w http.ResponseWriter, r *http.Request) {
 			jsonError(w, 408, ctx.Err())
 			return
 		}
-		response, status, err = a.saveTableRun(ctx, run, previous, pin)
+		response, status, err = service.saveTableRun(ctx, run, previous, pin)
 	default:
 		w.Header().Set("Allow", "GET, POST")
 		jsonError(w, 405, fmt.Errorf("GET or POST required"))

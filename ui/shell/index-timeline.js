@@ -209,7 +209,70 @@ window.GatewayIndexTimeline = (() => {
     let hierarchy=[],hierarchySerial=0,hierarchyRequest=null,hierarchyBusy=false,entityTimer=null,hierarchyError='',focusedResource=null,observedTip='',observedStale='',tipHeight=null,validationRequest=null;const resourceAnchors=new Map();
     const hierarchyCache=new Map();
     const frame=()=>hierarchy.at(-1),navView=()=>frame()?.view||view,navExtent=()=>frame()?Math.max(0,(frame().count??1)-1):extent;
-    function setNavView(value){if(hierarchyBusy)cancelHierarchy();if(frame())frame().view=clampView(value,navExtent());else{view=clampView(value,extent);fit=false;}}
+    // Zoom history contains view coordinates only. Resource history, marks
+    // and playhead belong to their own controls. Never reopen old metadata.
+    const previousViews=[];
+    let lastWheel=0;
+    function bookmark(depth=hierarchy.length){
+      const parent=hierarchy[depth-1];
+      return {depth,key:parent&&parentKey(parent),hash:parent?.block_hash,fit:!depth&&fit,...(parent?.view||view)};
+    }
+    function sameRange(a,b){return a.from===b.from&&a.to===b.to;}
+    function rememberView(before,gesture){
+      const now=Date.now(),wheel=gesture==='wheel';
+      const prior=previousViews.at(-1);
+      const sameLevel=prior&&prior.depth===before.depth&&prior.key===before.key&&prior.hash===before.hash;
+      const continued=wheel&&lastWheel&&now-lastWheel<320&&sameLevel;
+      lastWheel=wheel?now:0;
+      if(continued)return;
+      if(gesture&&!wheel){
+        if(gesture.viewRemembered)return;
+        gesture.viewRemembered=true;
+      }
+      if(sameLevel&&sameRange(prior,before))return;
+      previousViews.push(before);
+      if(previousViews.length>32)previousViews.shift();
+    }
+    function previousView(){
+      while(previousViews.length){
+        const entry=previousViews.at(-1),parent=hierarchy[entry.depth-1];
+        if(!entry.depth||parent&&parentKey(parent)===entry.key&&parent.block_hash===entry.hash){
+          if(entry.depth!==hierarchy.length||!sameRange(entry,navView()))return entry;
+          // Keep the origin of an ongoing drag even if the pointer briefly
+          // crosses its starting position.
+          if(drag||pinch)return null;
+        }
+        previousViews.pop();
+      }
+    }
+    function restoreView(){
+      const saved=previousView();
+      if(!saved)return;
+      previousViews.pop();lastWheel=0;
+      cancelHierarchy();hierarchyError='';hoverPoint=null;
+      hierarchy.length=saved.depth;
+      if(frame())frame().view=clampView(saved,navExtent());
+      else{fit=saved.fit;view=clampView(saved,extent);}
+      redraw();
+    }
+    function fullChain(){
+      previousViews.length=0;lastWheel=0;hoverPoint=null;
+      returnParent(-1);
+    }
+    function setNavView(value,gesture=pinch||drag){
+      if(hierarchyBusy)cancelHierarchy();
+      const next=clampView(value,navExtent());
+      if(sameRange(next,navView()))return;
+      rememberView(bookmark(),gesture);
+      if(frame())frame().view=next;
+      else{view=next;fit=false;}
+    }
+    function revealHeight(block){
+      if(fit||block>=view.from&&block<=view.to)return;
+      rememberView(bookmark(0));
+      const span=view.to-view.from+1,from=Math.max(0,block-Math.floor(span/2));
+      view=clampView({from,to:from+span-1},extent);
+    }
     function save(){try{doc.defaultView.localStorage.setItem(storageKey,JSON.stringify({tracks:[],hiddenTracks:[],trackZoomHeight:trackHeight,collapsed:preferences.collapsed}));}catch{}}
     root.style.setProperty('--timeline-track-height',trackHeight+'px');
     root.classList.add('index-timeline');
@@ -262,7 +325,7 @@ window.GatewayIndexTimeline = (() => {
       svg.append(die);return svg;};
     const controlBar=el('div',undefined,'timeline-control-bar'),transportSlot=el('div',undefined,'timeline-transport-slot');transportSlot.id='timeline-transport-slot';
     const navigation=el('div',undefined,'timeline-navigation');
-    const fitButton=button('','timeline-fit','Fit the whole chain',()=>{returnParent(-1);fit=true;redraw();});
+    const fitButton=button('','timeline-fit','Fit the whole chain',fullChain);
     fitButton.append(icon(['M4 12h16','m8 8-4 4 4 4','m16 8 4 4-4 4'],'M2 5v14M22 5v14M9 8l-4 4 4 4m6-8 4 4-4 4M5 12h14M12 3v3m0 12v3'));navigation.append(fitButton);controlBar.append(transportSlot,navigation);
     // The shell address is the only resource address input. Timeline controls
     // live beside the ruler rather than in a separate lower controls panel.
@@ -348,12 +411,20 @@ window.GatewayIndexTimeline = (() => {
       for(const [handle,edge] of [[start,'start'],[end,'end']]){handle.className='timeline-scroll-handle '+edge;handle.dataset.edge=edge;handle.setAttribute('role','slider');handle.setAttribute('aria-orientation',axis);thumb.append(handle);}
       bar.append(thumb);return {bar,thumb,start,end,axis};
     }
-    const horizontal=makeScrollbar('horizontal'),vertical=makeScrollbar('vertical'),scrollbarRow=el('div',undefined,'timeline-scrollbar-row');scrollbarRow.append(el('div',undefined,'timeline-scrollbar-spacer'),horizontal.bar);trackArea.append(trackViewport,vertical.bar,playheadOverlay,hoverOverlay);
+    const horizontal=makeScrollbar('horizontal'),vertical=makeScrollbar('vertical'),scrollbarRow=el('div',undefined,'timeline-scrollbar-row');
+    const rangeTools=el('div',undefined,'timeline-scrollbar-spacer timeline-view-tools');
+    rangeTools.setAttribute('role','group');rangeTools.setAttribute('aria-label','Timeline zoom');
+    const previousButton=button('','timeline-previous-view','Previous view on the timeline',restoreView);
+    const fullButton=button('','timeline-full-chain','Full chain · fit the entire Bitcoin timeline',fullChain);
+    previousButton.append(icon(['M10 5 3 12l7 7','M3 12h12a6 6 0 0 1 6 6v1'],'M10 5 3 12l7 7M3 12h12a6 6 0 0 1 6 6v1'),el('span','Previous view'),el('span','Prev','timeline-view-short'));
+    fullButton.append(icon(['M3 5v14M21 5v14','M9 8l-4 4 4 4m6-8 4 4-4 4M5 12h14'],'M3 5v14M21 5v14M9 8l-4 4 4 4m6-8 4 4-4 4M5 12h14'),el('span','Full chain'),el('span','Full','timeline-view-short'));
+    rangeTools.append(previousButton,fullButton);
+    scrollbarRow.append(rangeTools,horizontal.bar);trackArea.append(trackViewport,vertical.bar,playheadOverlay,hoverOverlay);
     const footer=el('div',undefined,'timeline-footer'),legend=el('div',undefined,'timeline-legend');
     for(const [cls,text] of [['saved','Available locally'],['potential','Potential · not stored'],['partial','Mixed coverage · zoom in'],['requested','Requested work']]){const item=el('span',undefined,'timeline-legend-item'),swatch=el('i',undefined,'timeline-swatch '+cls);swatch.setAttribute('aria-hidden','true');item.append(swatch,el('span',text));legend.append(item);}
     const viewportLabel=el('span','','timeline-viewport-label');viewportLabel.id='timeline-viewport-label';footer.append(legend,viewportLabel);
     const help=el('details',undefined,'timeline-help');help.append(el('summary','Navigation help'));
-    const instructions=el('p','Arm the indexes you want, choose Live on tracks that should follow new blocks, set a shared In and Out, then press Play to review the start boundaries and each track’s requirements before starting. Requirements and run status appear in the top-left panel. Changes while running are staged for a later reviewed Start; the active scope remains unchanged. A marked Out is a hard cap for every track. Click a lane or enter a resource in the address bar to move the playhead; I sets In and O sets Out. Shift + click track labels selects a sibling range of tracks; Delete opens their exact deletion scope. Hold Shift over a track to preview its origin or saved end; Shift + click moves the playhead there. Drag either range handle to move it; right-click clears it. Delete clears a focused handle only when no tracks are selected. Left / Right steps one item, Shift + Left / Right jumps to the previous / next ruler notch at the current zoom, Home / End moves to the current parent bounds, and Up / Down returns to the parent or explores the focused item. Enter also explores; Escape returns to the parent. Navigation never starts indexing. Vertical wheel scrolling moves through tracks; when collapsed, it scrolls the visible details. Ctrl / Command + wheel or trackpad/touch pinch over the time area zooms at the pointer. Horizontal trackpad scrolling or Shift + wheel pans. Alt + wheel over expanded lanes resizes tracks. The label column always scrolls vertically. Hold Space and drag to pan in both directions. + / − zooms; Fit restores the chain view.','timeline-instructions');instructions.id='timeline-instructions';help.append(instructions);
+    const instructions=el('p','Arm the indexes you want, choose Live on tracks that should follow new blocks, set a shared In and Out, then press Play to review the start boundaries and each track’s requirements before starting. Requirements and run status appear in the top-left panel. Changes while running are staged for a later reviewed Start; the active scope remains unchanged. A marked Out is a hard cap for every track. Click a lane or enter a resource in the address bar to move the playhead; I sets In and O sets Out. Shift + click track labels selects a sibling range of tracks; Delete opens their exact deletion scope. Hold Shift over a track to preview its origin or saved end; Shift + click moves the playhead there. Drag either range handle to move it; right-click clears it. Delete clears a focused handle only when no tracks are selected. Left / Right steps one item, Shift + Left / Right jumps to the previous / next ruler notch at the current zoom, Home / End moves to the current parent bounds, and Up / Down returns to the parent or explores the focused item. Enter also explores; Escape returns to the parent. Navigation never starts indexing. Vertical wheel scrolling moves through tracks; when collapsed, it scrolls the visible details. Ctrl / Command + wheel or trackpad/touch pinch over the time area zooms at the pointer. Horizontal trackpad scrolling or Shift + wheel pans. Alt + wheel over expanded lanes resizes tracks. The label column always scrolls vertically. Hold Space and drag to pan in both directions. + / − zooms. Previous view restores the last visible range. Full chain shows every block. Both keep the playhead and marks.','timeline-instructions');instructions.id='timeline-instructions';help.append(instructions);
     const coverageDetails=el('details',undefined,'timeline-exact'),coverageSummary=el('summary','Exact coverage'),coverageList=el('div',undefined,'timeline-exact-list');coverageDetails.append(coverageSummary,coverageList);
     const tooltip=el('div',undefined,'timeline-tooltip');tooltip.hidden=true;tooltip.setAttribute('role','status');
     help.firstChild.textContent='?';help.firstChild.setAttribute('aria-label','Timeline navigation help');help.firstChild.title='Timeline navigation help';controlBar.append(help);inspector.append(coverageDetails);
@@ -398,12 +469,12 @@ window.GatewayIndexTimeline = (() => {
       const p=frame();if(!preserveFocus&&p&&value?.height===p.height){if(p.kind==='block'&&height(value.txIndex))p.focused=value.txIndex;else if(p.kind==='transaction'&&value.txIndex===p.txIndex&&height(value.outputIndex))p.focused=value.outputIndex;else if(p.kind==='output'&&value.txIndex===p.txIndex&&value.outputIndex===p.outputIndex&&height(value.satOffset))p.focused=value.satOffset;}
       if(value?.resolved&&!preserveFocus)transport?.acceptGlobalResource({...value,metadata});draw();
     }
-    function focusHeight(block,immediate=true){if(!height(block))return;dimensions();if(!fit&&(block<view.from||block>view.to)){const span=view.to-view.from+1,from=Math.max(0,block-Math.floor(span/2));view=clampView({from,to:from+span-1},extent);}focusBlock(block,immediate);}
+    function focusHeight(block,immediate=true){if(!height(block))return;dimensions();revealHeight(block);focusBlock(block,immediate);}
     function resetPosition(block){
       if(!height(block))return false;
       cancelPendingNavigation();hierarchy=[];focusedResource=null;hoverPoint=null;
       dimensions();playhead=clamp(block,0,extent);
-      if(!fit&&(playhead<view.from||playhead>view.to)){const span=view.to-view.from+1,from=Math.max(0,playhead-Math.floor(span/2));view=clampView({from,to:from+span-1},extent);}
+      revealHeight(playhead);
       root.dataset.playhead=String(playhead);return true;
     }
     // Setup changes the shared position without resolving or inspecting it.
@@ -417,6 +488,7 @@ window.GatewayIndexTimeline = (() => {
       if(!height(value?.height)||!['block','transaction','output','input','witness','script'].includes(value.kind))return null;
       dimensions();
       if(value.height>extent)return null;
+      const before=bookmark(),chain=bookmark(0);
       resetPosition(value.height);
       rememberAnchor(value);
       const block_hash=resourceAnchors.get(playhead);
@@ -430,6 +502,11 @@ window.GatewayIndexTimeline = (() => {
       if(value.kind!=='block'&&enter({kind:'block',height:playhead},value.transactionCount,value.txIndex)
           &&(value.kind==='output'||value.kind==='script'&&height(value.outputIndex))){
         enter({kind:'transaction',height:playhead,txIndex:value.txIndex},value.outputCount,value.outputIndex);
+      }
+      if(frame()){
+        const sameParent=before.depth===hierarchy.length&&before.key===parentKey(frame())&&before.hash===frame().block_hash;
+        if(sameParent&&!sameRange(before,navView()))rememberView(before);
+        else if(!sameParent)rememberView(chain);
       }
       const point=result.getNavigationPoint();
       focusedResource={...point,fromTable:true};
@@ -486,7 +563,9 @@ window.GatewayIndexTimeline = (() => {
     async function descend(){
       if(hierarchyBusy||frame()?.kind==='output')return;const v=navView();if(v.from!==v.to)return;const parent=childEntity(v.from);if(!['block','transaction','output'].includes(parent.kind))return;
       cancelHierarchy();const ticket=hierarchySerial;hierarchyBusy=true;hierarchyError='';paintHierarchy();const controller=doc.defaultView.AbortController?new doc.defaultView.AbortController():null;hierarchyRequest=controller;
-      try{const metadata=loadHierarchy?await loadHierarchy(parent,{signal:controller?.signal}):hierarchyCache.get(parentKey(parent));if(ticket!==hierarchySerial)return;if(!metadata||metadata.kind!==parent.kind||metadata.height!==parent.height||parent.txIndex!==undefined&&metadata.txIndex!==parent.txIndex||parent.outputIndex!==undefined&&metadata.outputIndex!==parent.outputIndex||!height(metadata.count))throw Error('Child count is unavailable. The timeline stays at its known parent.');if(metadata.count===0)throw Error('This verified parent has no children.');acceptResource(parent,metadata);if(ticket!==hierarchySerial)return;hierarchy.push({...metadata,view:{from:0,to:metadata.count-1},focused:null});playhead=parent.height;hierarchyNote.textContent='';redraw();if(!focusedResource||coordinate(focusedResource)!==coordinate(parent))onEntity?.(parent,{immediate:false});}
+      try{const metadata=loadHierarchy?await loadHierarchy(parent,{signal:controller?.signal}):hierarchyCache.get(parentKey(parent));if(ticket!==hierarchySerial)return;if(!metadata||metadata.kind!==parent.kind||metadata.height!==parent.height||parent.txIndex!==undefined&&metadata.txIndex!==parent.txIndex||parent.outputIndex!==undefined&&metadata.outputIndex!==parent.outputIndex||!height(metadata.count))throw Error('Child count is unavailable. The timeline stays at its known parent.');if(metadata.count===0)throw Error('This verified parent has no children.');acceptResource(parent,metadata);if(ticket!==hierarchySerial)return;// Treat isolating a single item and opening it as one drill-down.
+        if(previousViews.at(-1)?.depth!==hierarchy.length)rememberView(bookmark());
+        hierarchy.push({...metadata,view:{from:0,to:metadata.count-1},focused:null});playhead=parent.height;hierarchyNote.textContent='';redraw();if(!focusedResource||coordinate(focusedResource)!==coordinate(parent))onEntity?.(parent,{immediate:false});}
       catch(error){if(ticket===hierarchySerial&&error.name!=='AbortError'){hierarchyError=error.message;notify?.(error.message,true);}}
       finally{if(ticket===hierarchySerial){hierarchyBusy=false;hierarchyRequest=null;paintHierarchy();}}
     }
@@ -633,7 +712,7 @@ window.GatewayIndexTimeline = (() => {
     function choose(value){if(!value.id)return;chooseSet(value.id,[{from:value.from,to:value.to}],value.from);}
     function showTooltip(e,event){if(frame()){tooltip.hidden=true;return;}const s=projectHit(e,event),m=trackModel(e.d,snapshot),present=count(intersect(m.coverage,s));tooltip.textContent=m.locked?'Locked · '+(e.d.lock_reason||'Available in a later release'):s.kind==='block'?'Block '+format(s.from)+' · '+(present?'available locally':m.complete?'not stored locally':'not established locally'):'Blocks '+labelRange(s)+' · '+format(present)+' available';const rect=editor.getBoundingClientRect();tooltip.style.left=Math.max(8,Math.min(rect.width-280,event.clientX-rect.left+12))+'px';tooltip.style.top=Math.max(8,event.clientY-rect.top-42)+'px';tooltip.hidden=false;}
     const intersect=(ranges,r)=>ranges.filter(x=>x.from<=r.to&&x.to>=r.from).map(x=>({from:Math.max(r.from,x.from),to:Math.min(r.to,x.to)}));
-    function zoom(factor,anchor=.5){dimensions();const v=navView(),span=v.to-v.from+1,total=navExtent()+1;if(span===1&&factor<1){descend();return;}if(frame()&&factor>1&&span===total){returnParent(hierarchy.length-2);redraw();return;}const target=Math.max(1,Math.min(total,Math.round(span*factor))),center=v.from+span*anchor;setNavView({from:Math.max(0,Math.round(center-target*anchor)),to:Math.max(0,Math.round(center-target*anchor))+target-1});redraw();}
+    function zoom(factor,anchor=.5,gesture){dimensions();const v=navView(),span=v.to-v.from+1,total=navExtent()+1;if(span===1&&factor<1){descend();return;}if(frame()&&factor>1&&span===total){returnParent(hierarchy.length-2);redraw();return;}const target=Math.max(1,Math.min(total,Math.round(span*factor))),center=v.from+span*anchor;setNavView({from:Math.max(0,Math.round(center-target*anchor)),to:Math.max(0,Math.round(center-target*anchor))+target-1},gesture);redraw();}
     function getSkipState(direction){
       const d=definitionFor(skipContext),bounds=indexBounds(d,snapshot),block=frame()?.height??playhead??view.from;
       if(!bounds||!height(block))return null;
@@ -653,11 +732,11 @@ window.GatewayIndexTimeline = (() => {
     }
     function skipNotch(direction){
       const boundary=getSkipState(direction);
-      if(boundary){if(boundary.disabled){notify?.(boundary.title,true);return;}cancelHierarchy();hierarchy=[];hierarchyError='';dimensions();const block=boundary.height;if(!fit&&(block<view.from||block>view.to)){const span=view.to-view.from+1,from=Math.max(0,block-Math.floor(span/2));view=clampView({from,to:from+span-1},extent);}playhead=block;root.dataset.playhead=String(block);const value={kind:'block',height:block,address:block+'.bitcoin',block_hash:resourceAnchors.get(block)};transport?.acceptGlobalResource(value);draw();onEntity?.(value,{immediate:true});return;}
+      if(boundary){if(boundary.disabled){notify?.(boundary.title,true);return;}cancelHierarchy();hierarchy=[];hierarchyError='';dimensions();const block=boundary.height;revealHeight(block);playhead=block;root.dataset.playhead=String(block);const value={kind:'block',height:block,address:block+'.bitcoin',block_hash:resourceAnchors.get(block)};transport?.acceptGlobalResource(value);draw();onEntity?.(value,{immediate:true});return;}
       if(!healthy||frame()&&!height(frame().count))return;const v=navView(),focused=frame()?(frame().focused??v.from):(playhead??v.from);focusPosition(rulerNotch(v,ruler.clientWidth||800,focused,direction,navExtent(),!!frame()),true);
     }
     function createHandleRange(){if(!healthy||frame()&&!height(frame().count))return null;const v=navView(),span=v.to-v.from;if(span<1)return null;const first=v.from+Math.floor(span*.2),last=v.from+Math.ceil(span*.8);return {in:{...childEntity(first),block_hash:frame()?.block_hash||resourceAnchors.get(first)},out:{...childEntity(last),block_hash:frame()?.block_hash||resourceAnchors.get(last)}};}
-    function pan(fraction){const v=navView(),span=v.to-v.from+1,from=Math.max(0,v.from+Math.round(span*fraction));setNavView({from,to:from+span-1});redraw();}
+    function pan(fraction,gesture){const v=navView(),span=v.to-v.from+1,from=Math.max(0,v.from+Math.round(span*fraction));setNavView({from,to:from+span-1},gesture);redraw();}
     const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
     function pointerAnchor(x){const rect=ruler.getBoundingClientRect();return clamp((x-rect.left)/Math.max(1,rect.width),0,1);}
     function captureTrackAnchor(fraction){const viewport=trackViewport.getBoundingClientRect(),y=viewport.top+trackViewport.clientHeight*fraction,nodes=[...tableRows.querySelectorAll('.tf-track'),...recipeRows.children],visible=nodes.map(node=>({node,rect:node.getBoundingClientRect()})).filter(item=>item.rect.height>0&&item.rect.width>0);const match=visible.find(item=>y>=item.rect.top&&y<=item.rect.bottom)||visible.reduce((best,item)=>!best||Math.abs(item.rect.top-y)<Math.abs(best.rect.top-y)?item:best,null);return match?{node:match.node,fraction:clamp((y-match.rect.top)/match.rect.height,0,1),viewportFraction:fraction}:null;}
@@ -770,16 +849,18 @@ window.GatewayIndexTimeline = (() => {
       const inTracks=trackArea.contains(target);
       // The entire rendered left column scrolls before modifiers, including
       // ruler/compact buttons, nested headings and gaps between elements.
-      const labels=vertical.bar.contains(target)||rulerLabel.contains(target)||compactLabel.contains(target)||target.closest?.('.timeline-track-heading,.timeline-group-heading')||event.clientX<rulerLabel.getBoundingClientRect().right;
+      // On phones the label and the ruler occupy different rows.
+      const onScale=ruler.contains(target)||compactScrubber===target||horizontal.bar.contains(target);
+      const labels=vertical.bar.contains(target)||rulerLabel.contains(target)||compactLabel.contains(target)||target.closest?.('.timeline-track-heading,.timeline-group-heading')||(!onScale&&event.clientX<rulerLabel.getBoundingClientRect().right);
       const timeArea=inTracks||rulerRow.contains(target)||compact.contains(target)||horizontal.bar.contains(target)||hierarchyBar.contains(target);
       if(labels||!timeArea){scrollWheel(dy);return;}
-      if(event.ctrlKey||event.metaKey){if(dy)zoom(Math.exp(clamp(dy,-300,300)*.006),pointerAnchor(event.clientX));}
+      if(event.ctrlKey||event.metaKey){if(dy)zoom(Math.exp(clamp(dy,-300,300)*.006),pointerAnchor(event.clientX),'wheel');}
       else if(event.altKey&&!trackArea.hidden){const rect=trackViewport.getBoundingClientRect();setTrackHeight(trackHeight*Math.exp(clamp(dy,-300,300)*-.004),clamp((event.clientY-rect.top)/Math.max(1,rect.height),0,1));}
-      else if(event.shiftKey||Math.abs(dx)>Math.abs(dy)){if(dx||dy)pan((event.shiftKey?(dy||dx):dx)/Math.max(1,ruler.clientWidth));}
+      else if(event.shiftKey||Math.abs(dx)>Math.abs(dy)){if(dx||dy)pan((event.shiftKey?(dy||dx):dx)/Math.max(1,ruler.clientWidth),'wheel');}
       else scrollWheel(dy);
     }
     editor.addEventListener('wheel',wheel,{passive:false});
-    function focusSelection(){returnParent(-1);const m=current();if(!m)return;const rs=selectedRanges(),r=rs.length?{from:rs[0].from,to:rs.at(-1).to}:m.coverage.length?{from:m.coverage[0].from,to:m.coverage.at(-1).to}:null;if(!r)return;const padding=r.to===r.from?4:Math.max(1,Math.round((r.to-r.from+1)*.04));view=clampView({from:Math.max(0,r.from-padding),to:Math.min(extent,r.to+padding)},extent);fit=false;redraw();}
+    function focusSelection(){const previous=bookmark(0);returnParent(-1);const m=current();if(!m)return;const rs=selectedRanges(),r=rs.length?{from:rs[0].from,to:rs.at(-1).to}:m.coverage.length?{from:m.coverage[0].from,to:m.coverage.at(-1).to}:null;if(!r)return;rememberView(previous);const padding=r.to===r.from?4:Math.max(1,Math.round((r.to-r.from+1)*.04));view=clampView({from:Math.max(0,r.from-padding),to:Math.min(extent,r.to+padding)},extent);fit=false;redraw();}
     function setMeta(values){
       // A changing observation age must not clear a selection in another statistic.
       const cells=new Map([...meta.children].map(cell=>[cell.firstChild.textContent,cell]));
@@ -905,6 +986,10 @@ window.GatewayIndexTimeline = (() => {
       if(position!==null&&position>=v.from&&position<=v.to){const marker=el('span',undefined,'timeline-playhead-marker');marker.dataset.height=String(position);marker.title='Playhead · '+positionLabel(position);marker.style.left=((position-v.from+.5)/span*100)+'%';marker.setAttribute('aria-hidden','true');ruler.append(marker);}
       const tip=snapshot.timeline?.tip_height;viewportLabel.textContent=format(v.from)+'–'+format(v.to)+' · '+(p?format(span)+' positions':blockCount(span))+(fit&&!p?' · Fit chain':' · Focused view');
       fitButton.setAttribute('aria-pressed',String(fit&&!p));
+      const prior=previousView();
+      previousButton.disabled=!prior;
+      previousButton.title=prior?'Previous view · '+['Blocks','Transactions','Outputs','Sat offsets'][prior.depth]+' '+format(prior.from)+'–'+format(prior.to):'No previous timeline view';
+      fullButton.disabled=fit&&!p;
       root.dataset.from=String(v.from);root.dataset.to=String(v.to);root.dataset.fit=String(fit&&!p);
       presentation?.draw();tableFields?.draw();drawSharedPlayhead();renderInspector();updateScrollbars();transport?.paint();
       if(globalFocus)root.querySelector((globalFocus.ruler?'#timeline-ruler':'.timeline-compact')+' .timeline-global-handle.'+globalFocus.edge)?.focus({preventScroll:true});
@@ -943,9 +1028,10 @@ window.GatewayIndexTimeline = (() => {
         host:tableRows,drawLane:drawParentSummary,redraw,expand:()=>setCollapsed(false,false),
         markedRange:()=>window.GatewayIndexTransport?.project(transport?.getGlobalMarks()),
         viewRange(from,to){
+          const previous=bookmark(0);
           returnParent(-1);
           setCollapsed(false,false);dimensions();
-          setNavView({from,to});redraw();
+          rememberView(previous);view=clampView({from,to},extent);fit=false;redraw();
         },...actions
       });
     };

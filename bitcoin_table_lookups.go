@@ -220,6 +220,10 @@ type bitcoinFieldQuery struct {
 }
 
 func parseBitcoinFieldQuery(query string) (bitcoinFieldQuery, error) {
+	return parseBitcoinFieldPage(query, 500)
+}
+
+func parseBitcoinFieldPage(query string, pageLimit int) (bitcoinFieldQuery, error) {
 	q := bitcoinFieldQuery{height: -1, tx: -1, input: -1, vout: -1, limit: 30}
 	if query == "" {
 		return q, nil
@@ -287,7 +291,7 @@ func parseBitcoinFieldQuery(query string) (bitcoinFieldQuery, error) {
 	}
 	switch {
 	case q.scope != "":
-		if q.lookup || q.vout >= 0 || q.tx >= 0 || q.input >= 0 || q.limit < 1 || q.limit > 500 || q.offset < 0 {
+		if q.lookup || q.vout >= 0 || q.tx >= 0 || q.input >= 0 || q.limit < 1 || q.limit > pageLimit || q.offset < 0 {
 			return q, bad
 		}
 		switch q.scope {
@@ -455,13 +459,33 @@ func (s *bitcoinFieldSet) matchingInputs(id [32]byte, vout uint32) []uint32 {
 	return s.inputOrder[start:end]
 }
 
+// Even a sparse Table has the chain's headers. The funding row and the
+// later input alone cannot identify the spent coinbase when the intervening
+// replacement was omitted. Keep both observations available for inspection.
+func (s *bitcoinFieldSet) displacedCoinbase(fundedAt, spentAt int64, createTx uint32) bool {
+	if createTx != 0 {
+		return false
+	}
+	height, ok := bip30ReplacementHeight(fundedAt)
+	if !ok || height > spentAt {
+		return false
+	}
+	part, slot := s.at(height)
+	hash := hash256(part.headers[slot].Header[:])
+	return bitcoinBIP30Repeat(height, reverseHex(hash[:]))
+}
+
 func (s *bitcoinFieldSet) outpoint(id [32]byte, vout uint32, out *bitcoinFieldResult) {
 	out.AsOf = &s.meta.To
 	out.SpendStatus = "unknown"
 	var fundedAt, spentAt int64
 	var createTx, spendTx uint32
 	var eligible bool
-	for _, hit := range s.hits(id, nil) {
+	// The transaction directory can include an occurrence whose outputs
+	// have not yet been backfilled. Its absence from the displayed rows
+	// cannot prove that another occurrence owns this outpoint.
+	creations := s.hits(id, nil)
+	for _, hit := range creations {
 		p := hit.set
 		t := p.transactions[hit.row]
 		if !p.meta.Fields.has("outputs") || vout >= t.OutputCount {
@@ -478,9 +502,12 @@ func (s *bitcoinFieldSet) outpoint(id [32]byte, vout uint32, out *bitcoinFieldRe
 		out.Spends = append(out.Spends, p.inputRow(hit.row))
 	}
 	switch {
-	case len(out.Rows) > 1 || len(out.Spends) > 1 || len(out.Rows) == 1 && len(out.Spends) == 1 && (spentAt < fundedAt || spentAt == fundedAt && spendTx <= createTx):
+	case len(creations) > 1 || len(out.Spends) > 1 || len(out.Rows) == 1 && len(out.Spends) == 1 && (spentAt < fundedAt || spentAt == fundedAt && spendTx <= createTx):
 		out.SpendStatus = "ambiguous"
 		out.Message = "Multiple or conflicting saved positions. Inspect the individual occurrences."
+	case len(out.Rows) == 1 && len(out.Spends) == 1 && s.displacedCoinbase(fundedAt, spentAt, createTx):
+		out.SpendStatus = "ambiguous"
+		out.Message = "A later coinbase repeated this transaction ID before the spend. The replacement output is missing from this index."
 	case len(out.Spends) == 1:
 		out.SpendStatus = "spent"
 		if len(out.Rows) == 0 {

@@ -362,9 +362,7 @@ func TestInscriptionInventoryOffTransactionFallbackDoesNotRepair(t *testing.T) {
 	for _, missing := range []string{"active_receipt", "shard_receipt"} {
 		t.Run(missing, func(t *testing.T) {
 			a, store, txid := olderExplorerFixture064(t, "tx-locator", 2)
-			if _, err := a.prepareIndexRun(indexRunRequest{Consumers: []indexRunSelection{{Index: "tx-locator", Armed: false}, {Index: "inscriptions", Armed: false}}}); err != nil {
-				t.Fatal(err)
-			}
+			prepareNoLocatorWork064(t, a, "tx-locator")
 			path := store.locatorActivePath()
 			if missing == "shard_receipt" {
 				var err error
@@ -392,17 +390,8 @@ func TestInscriptionInventoryOffTransactionFallbackDoesNotRepair(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		related, err := openIndexStore(a.dataDir, inscriptionLocatorIndex)
-		if err != nil {
-			t.Fatal(err)
-		}
-		related.head.Mode = "lean"
-		if err := related.appendInscriptionLocators(oldest, nil, oldest.Checkpoint.From, "ephemeral"); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := a.prepareIndexRun(indexRunRequest{Consumers: []indexRunSelection{{Index: "inscriptions", Armed: false}, {Index: "tx-locator", Armed: false}}}); err != nil {
-			t.Fatal(err)
-		}
+		related := archiveRevealPoint064(t, a, oldest)
+		prepareNoLocatorWork064(t, a, "inscriptions")
 		for _, store := range []*indexStore{source, related} {
 			if err := os.Remove(store.locatorActivePath() + ".receipt.json"); err != nil {
 				t.Fatal(err)

@@ -3,10 +3,12 @@
 // turn into a subtotal or an apparent unspent set. UI order is irrelevant.
 (function(host){
   const saved='/api/v1/table/bitcoin-fields';
+  const continuous=host.GatewayTableContinuous;
   const option=(parent,value,label)=>{
     const o=parent.ownerDocument.createElement('option');o.value=value;o.textContent=label;parent.append(o);return o;
   };
   const format=n=>n.toLocaleString('en-US');
+  const heightOf=value=>/^(0|[1-9]\d{0,9})$/.test(value.trim())?Number(value):NaN;
   const json=value=>JSON.stringify(value,(_,v)=>typeof v==='bigint'?v.toString():v);
   const assert=(ok,msg)=>{if(!ok)throw Error(msg);};
   const scopes={blocks:'header',transactions:'transactions',inputs:'inputs',outputs:'outputs',script:'operations',witnesses:'witnesses'};
@@ -93,24 +95,26 @@
     }
     return {stop,send};
   }
-  async function checkRevision(revision,signal){
+  async function checkRevision(revision,signal,id){
+    if(id)return continuous.verify({id,revision},signal);
     const source=await load(saved+'?revision='+revision,signal);
     assert(valid(source.state)&&source.revision===revision,'The saved fields changed. Check the range again.');
     return source;
   }
-  async function readRows(source,scope,signal,height,through=source.to){
+  async function readRows(source,scope,signal,height,through=source.to,from=source.from){
     const rows=[];
     let total,chars=0;
     do{
-      const params={revision:source.revision,scope,limit:500,offset:rows.length};
+      const params={revision:source.revision,scope,limit:source.id?8192:500,offset:rows.length};
+      if(source.id)params.id=source.id;
       if(height!=null)params.height=height;
-      else if(through<source.to){params.from=source.from;params.to=through;}
-      const part=await load(saved+'?'+new URLSearchParams(params),signal);
+      else if(from>source.from||through<source.to){params.from=from;params.to=through;}
+      const part=await load((source.id?'/api/v1/table/segments':saved)+'?'+new URLSearchParams(params),signal);
       assert(valid(part.state)&&part.revision===source.revision&&Array.isArray(part.rows)&&
         Number.isSafeInteger(part.total)&&part.total>=0&&(total==null||total===part.total),
         'The saved '+scope+' changed. Start again.');
       total=part.total;
-      assert(total<=180000&&part.rows.length<=total-rows.length&&(part.rows.length||!total),
+      assert(total<=180000&&part.rows.length<=params.limit&&part.rows.length<=total-rows.length&&(part.rows.length||!total),
         'Incomplete or oversized '+scope+' selection.');
       chars+=json(part.rows).length;
       assert(chars<=96*1024*1024,'Source rows exceed this preview’s memory budget.');
@@ -118,15 +122,29 @@
     }while(rows.length<total);
     return rows;
   }
-  async function calculate({mode,recipe,workbook,revision,runner,signal,through,progress}){
-    const source=await checkRevision(revision,signal);
+  async function calculate(options){
+    const {mode,recipe,workbook,revision,runner,signal,through,progress,sourceId}=options;
+    const source=await checkRevision(revision,signal,sourceId);
     const required=requirements(mode,workbook,source.fields,recipe);
     const missing=required.filter(k=>!source.fields.includes(k));
-    assert(!missing.length,'In Bitcoin data, include '+missing.map(k=>labels[k]).join(', ')+'.');
-    const from=source.from,to=through;
-    assert(Number.isSafeInteger(to)&&to>=from&&to<=source.to,'Choose an end height inside the saved range.');
+    assert(!missing.length,(sourceId?'Choose a long run that includes ':'In Bitcoin data, include ')+missing.map(k=>labels[k]).join(', ')+'.');
+    const from=options.from??source.from,to=through;
+    assert(Number.isSafeInteger(from)&&from>=source.from&&from<=source.to,'Choose a starting block inside the saved range.');
+    assert(Number.isSafeInteger(to)&&to>=from&&to<=source.to,'Choose an end height inside the saved range, at or after the starting block.');
     const needed=required.filter(k=>Object.values(scopes).includes(k)||k==='block');
     if(mode==='state')assert(from===0,'This recipe requires history from Genesis. Save the range from block 0.');
+    const problem=host.GatewayExpressions.rangeIssue(mode,workbook?.fields,from,to);
+    assert(!problem,problem);
+    const args={mode,recipe,revision,from,to,sourceFrom:source.from};
+    if(mode==='fields')Object.assign(args,{book:workbook.config,columns:workbook.columns,expected:workbook.data.fingerprint});
+    if(sourceId){
+      const requiredParts=refs=>{
+        const keys=requirements('fields',{fields:refs},source.fields);
+        for(const key of keys)assert(source.fields.includes(key),'Fixed reference requires '+labels[key].toLowerCase()+' in the selected long run.');
+        return keys.filter(k=>k!=='header'&&(Object.values(scopes).includes(k)||k==='block'));
+      };
+      return continuous.calculate({...options,args,source,to,parts:needed.filter(k=>k!=='header'),requiredParts,readRows});
+    }
     // Only data actually consumed by this recipe needs to cover the range.
     for(const key of required){
       const spans=source.field_coverage?.[key]??(key==='header'?[source]:source.coverage);
@@ -137,33 +155,35 @@
       }
       if(next<=to)throw Error(labels[key]+' missing at block '+format(next)+'. Fill the gap or end before it.');
     }
-    const headers=await readRows(source,'header',signal,null,to);
-    assert(headers.length===to-from+1,'Missing saved headers.');
+    // A fixed input can precede the selected output rows. Check that input
+    // against the same saved source without calculating all intervening rows.
+    const hasPins=mode==='fields'&&workbook.fields.some(f=>f.references.some(r=>r.startsWith('block.')));
+    const base=hasPins?source.from:from;
+    const headers=await readRows(source,'header',signal,null,to,base);
+    assert(headers.length===to-base+1,'Missing saved headers.');
     const selected=[];
-    for(let h=from;h<=to;h+=200){
+    for(let h=base;h<=to;h+=200){
       const end=Math.min(to,h+199);
       const blocks=await load('/api/v1/table/blocks?'+new URLSearchParams({from:h,to:end,limit:end-h+1,sort:'height',order:'asc'}),signal);
       assert(blocks.rows?.length===end-h+1,'Selected headers unavailable.');
       for(const row of blocks.rows){
         const i=selected.length;
-        assert(headers[i]?.height===from+i&&row.height===from+i&&row.block_hash===headers[i].block_hash,'The block at height '+format(from+i)+' has changed.');
+        assert(headers[i]?.height===base+i&&row.height===base+i&&row.block_hash===headers[i].block_hash,'The block at height '+format(base+i)+' has changed.');
         selected.push(row.block_hash);
       }
     }
-    const args={mode,recipe,revision,from,to};
-    if(mode==='fields')Object.assign(args,{book:workbook.config,columns:workbook.columns,expected:workbook.data.fingerprint});
     await runner.send('start',args);
     const parts=headers.map(()=>({}));
     for(const scope of needed){
       if(scope==='header')continue;
       progress('Reading '+labels[scope].toLowerCase()+'…');
       for(const p of parts)p[scope]=[];
-      const readHeight=to===from&&source.to>to?from:undefined;
-      const rows=await readRows(source,scope,signal,readHeight,to);
+      const readHeight=to===from?from:undefined;
+      const rows=await readRows(source,scope,signal,readHeight,to,from);
       for(const row of rows){
         if(row.height>to)continue;
-        const i=row.height-from;
-        assert(headers[i]&&row.block_hash===selected[i],'A saved row has an invalid parent.');
+        const i=row.height-base;
+        assert(row.height>=from&&headers[i]&&row.block_hash===selected[i],'A saved row has an invalid parent.');
         parts[i][scope].push(row);
       }
     }
@@ -174,7 +194,7 @@
         const m=host.GatewayBitcoinFormulas.fixed.exec(ref);
         assert(m,'Invalid fixed reference '+ref+'.');
         const [,at,tx,kind,,key]=m;
-        const i=at.length===64?selected.indexOf(at):Number(at)-from;
+        const i=at.length===64?selected.indexOf(at):Number(at)-base;
         assert(i>=0&&i<headers.length,'Fixed reference '+ref+' is outside the verified calculation range.');
         const scope=kind?kind+'s':tx!=null?'transactions':'blocks';
         const refs=targets.get(i)||[];
@@ -182,21 +202,21 @@
         targets.set(i,refs);
       }
       for(const [i,refs] of targets){
-        const h=from+i,subset={};
+        const h=base+i,subset={};
         const required=requirements('fields',{fields:refs},source.fields);
         for(const key of required){
           const spans=source.field_coverage?.[key]??(key==='header'?[source]:source.coverage);
           assert(source.fields.includes(key)&&spans.some(r=>r.from<=h&&r.to>=h),
             'Fixed reference needs '+labels[key].toLowerCase()+' at block '+format(h)+'. Fill in the field first.');
           if(key!=='header'&&(Object.values(scopes).includes(key)||key==='block'))
-            subset[key]=parts[i][key]??await readRows(source,key,signal,h);
+            subset[key]=h<from?await readRows(source,key,signal,h):parts[i][key]??await readRows(source,key,signal,h);
         }
         await runner.send('pins',{header:headers[i],selected:selected[i],parts:subset,revision,refs:refs.map(r=>r.ref)});
       }
     }
-    for(let i=0;i<headers.length;i++){
+    for(let i=from-base;i<headers.length;i++){
       signal.throwIfAborted();
-      if(i%20===0||i===headers.length-1)progress('Calculating block '+format(from+i)+' of '+format(to)+'…');
+      if(i%20===0||i===headers.length-1)progress('Calculating block '+format(base+i)+' of '+format(to)+'…');
       await runner.send('block',{header:headers[i],selected:selected[i],parts:parts[i],revision});
       parts[i]=null;
     }
@@ -211,6 +231,7 @@
     tabs.append(tab);panel.append(page);page.hidden=true;
     const desc=text=>node('p',text,'tf-description');
     const line=node('div',null,'tf-calc-line');
+    const sourceList=id(node('select'),'calc-source','Saved data source');
     const recipe=id(node('select'),'calc-recipe','Recipe');
     const groups=new Map();
     for(const [key,title] of presets){
@@ -222,16 +243,27 @@
     }
     const stored=option(recipe,'archived','Saved recipe');
     stored.hidden=stored.disabled=true;
+    const begin=id(node('input'),'calc-from','From block');
     const end=id(node('input'),'calc-end','As of block');
-    end.type='text';end.inputMode='numeric';end.maxLength=10;
+    for(const field of [begin,end]){field.type='text';field.inputMode='numeric';field.maxLength=10;}
     const control=(title,el)=>{const label=node('label',null,'tf-index-bound');label.append(node('span',title),el);return label;};
     const build=button('calc-run','Calculate',()=>run(),null,'tf-primary');
-    const cancel=button('calc-cancel','Cancel',()=>reset('Run cancelled.'));
-    line.append(control('Recipe',recipe),control('As of block',end),build,cancel);
+    const cancel=button('calc-cancel','Cancel',()=>{reset('Run cancelled.');lookForPoint();});
+    const startLabel=control('From block',begin);
+    const endLabel=control('As of block',end);
+    line.append(control('Recipe',recipe),startLabel,endLabel,build,cancel);
+    const dataset=control('Saved data',sourceList);
+    dataset.hidden=true;
     const sourceText=desc('');
+    const pointBar=node('div',null,'tf-run-help tf-resume');
+    const pointText=id(node('span'),'checkpoint-status');
+    const resume=button('checkpoint-resume','Resume',()=>run(true));
+    const pause=button('checkpoint-pause','Pause and save',()=>{pauseRequested=true;controls();});
+    const savePoint=button('checkpoint-save','Save restart point',()=>writePoint());
+    pointBar.append(pointText,pause,resume,savePoint);
     const sourceHelp=id(node('div',null,'tf-run-help'),'calc-requirements');
     const guidance=node('span');
-    const configure=button('calc-configure','Review Bitcoin data',()=>tabs.querySelector('#tf-source-tab').click());
+    const configure=button('calc-configure','Review Bitcoin data',()=>tabs.querySelector(target?'#tf-segment-tab':'#tf-source-tab').click());
     sourceHelp.append(guidance,configure);
     function explain(){
       const kind=archived?.definition?.mode||mode();
@@ -239,12 +271,18 @@
       if(page.hidden||!editor.value||archived)return;
       try{
         const available=revision?source.fields:[];
-        const needs=requirements(kind,kind==='fields'?workbook():null,available,kind==='fields'?null:JSON.parse(editor.value));
+        const book=kind==='fields'?workbook():null;
+        const needs=requirements(kind,book,available,kind==='fields'?null:JSON.parse(editor.value));
+        const from=kind==='state'?source?.from:heightOf(begin.value),to=heightOf(end.value);
+        const bounds=revision&&(!Number.isSafeInteger(from)||from<source.from||from>source.to||
+          !Number.isSafeInteger(to)||to<from||to>source.to);
+        const preflight=bounds?'Choose blocks within '+format(source.from)+'–'+format(source.to)+' in ascending order.':
+          revision?host.GatewayExpressions.rangeIssue(kind,book?.fields,from,to):'';
         const missing=needs.filter(key=>!available.includes(key));
         const gaps=[];
-        if(revision)for(const key of needs){
+        if(revision&&!source.id)for(const key of needs){
           if(missing.includes(key))continue;
-          let expected=source.from;
+          let expected=from;
           for(const span of source.field_coverage?.[key]??(key==='header'?[source]:source.coverage)){
             if(span.from>expected)break;
             expected=Math.max(expected,span.to+1);
@@ -252,9 +290,10 @@
           if(expected<=Math.min(Number(end.value),source.to))gaps.push(labels[key]+' at '+format(expected));
         }
         const warning=kind==='state'&&revision&&source.from>0?'Start at block 0 for a complete history. ':'';
-        const issue=warning+(missing.length?'Required fields missing · '+missing.map(k=>labels[k]).join(', ')+'. ':'')+
+        const issue=preflight||warning+(missing.length?'Required fields missing · '+missing.map(k=>labels[k]).join(', ')+'. ':'')+
           (gaps.length?'First gaps · '+gaps.join(', ')+'.':'');
-        configure.hidden=!issue;
+        configure.hidden=!issue||!!preflight;
+        configure.textContent=target?'Review long runs':'Review Bitcoin data';
         guidance.textContent=issue||(kind==='state'?'Complete history from block 0 required. ':'')+'Uses '+needs.map(k=>labels[k]).join(', ')+'.';
         sourceHelp.hidden=false;
         sourceHelp.dataset.check=issue?'missing':'ready';
@@ -292,7 +331,7 @@
     const footer=node('div',null,'tf-index-pages');
     const count=node('span'),prev=button('calc-prev','Previous',()=>read(start-10)),next=button('calc-next','Next',()=>read(start+10));
     const exportRows=button('calc-export-rows','Export range',()=>{
-      if(!out||!active||reading||busy||saving||out.partial)return;
+      if(!out||!active||reading||busy||saving||out.partial||out.restored)return;
       const run=active,token=seq,{head}=out,target=table.value,runWorker=runner;
       const name=table.selectedOptions[0].textContent.split(' · ')[0];
       const snapshot=run.definition.mode==='state'&&['live','balances','locations','marked'].includes(target);
@@ -302,12 +341,13 @@
       downloads.open({
         kind:run.definition.name+' · '+name,scope:target,scopes:[[target,name]],snapshot,from,to,revision:run.revision,
         metadata:{as_of:head.height,block_hash:head.block_hash,calculation:run.definition.name,mode:run.definition.mode,
+          ...(run.sourceId?{source_id:run.sourceId}:{}),
           recipe_fingerprint:run.definition.recipe.fingerprint||head.recipe_revision||null,run_revision:pinned?.revision||null,
           snapshot,history_from:run.from},
         gaps:(_,a,b)=>host.GatewayTableExport.coverage({from:a,to:b,spans:[{from,to}]}).map(r=>format(r.from)+'–'+format(r.to)),
         async check(signal){
           fresh();
-          await checkRevision(run.revision,signal);
+          await checkRevision(run.revision,signal,run.sourceId);
           if(pinned){
             const report=await load('/api/v1/table/calculations',signal);
             assert(report.runs?.some(r=>r.id===pinned.id&&r.revision===pinned.revision&&r.state==='ready'),'Saved calculation changed. Replay it again.');
@@ -330,49 +370,77 @@
     });
     footer.append(count,exportRows,prev,next);
     output.append(report,helper,form,viewport,footer);
-    let archived=null,active=null,saving=false;
+    let archived=null,active=null,saving=false,pointWriting=false;
+    let target='',single=null,longRuns=[],checking=false,point=null,probe=null,pauseRequested=false;
     const runs=host.GatewayTableRuns.mount({doc,node,button,id,message,change,refresh,
       review:()=>!reading&&active&&out?{...active,out,runner,signal:ctrl.signal}:null,
       lock:flag=>{saving=flag;lock(flag);controls();},finish:refresh,
       onSelect:item=>{
         reset();++loadSeq;archived=item;
         if(!item){select();return;}
-        dirty=true;end.value=String(item.to);editor.readOnly=true;
+        target=item.source_id||'';
+        useSource();
+        dirty=true;begin.value=String(item.from);end.value=String(item.to);editor.readOnly=true;
         tools.hidden=false;upload.hidden=true;
         sourceHelp.hidden=true;
         stored.textContent=item.definition?.name||'Saved recipe';recipe.value='archived';
         editor.value=JSON.stringify(item.definition?.recipe||{},null,2);
         controls();
-        if(item.state!=='ready'||item.source_revision!==revision||item.definition?.runtime!=='table-scan/1'){
+        if(!matches(item)){
           notify('This run uses a different source, version or damaged data. Its values are unavailable.',true);
           return;
         }
         notify('Review the saved rules. Replay recalculates from the saved source and compares every result.');
       }});
     output.prepend(runs.line,runs.reviewBox);
-    page.append(runs.picker,line,sourceText,sourceHelp,rules,status,output,
-      desc('Only Save result writes calculated fields to this profile. Reopen a saved calculation to verify it against its source.'));
+    page.append(runs.picker,dataset,line,sourceText,sourceHelp,pointBar,rules,status,output,
+      desc('Save result stores the calculated fields. A restart point only preserves work in progress. Replay checks the entire saved result from its source.'));
     let revision,source,runner,ctrl,out,start=0,seq=0,reading=false,loadSeq=0,dirty=false,busy=false;
     const definitions=new Map();
     const mode=()=>recipe.value.split('-')[0];
+    const matches=item=>item?.state==='ready'&&item.source_revision===revision&&(item.source_id||'')===target&&item.definition?.runtime==='table-scan/1';
+    const pointAllowed=()=>!page.hidden&&!!target&&!!revision&&!archived&&mode()==='state'&&source.from===0&&!!editor.value;
     function controls(){
-      const disabled=saving||busy||reading;
-      build.disabled=disabled||!revision||!editor.value||!!archived&&
-        (archived.state!=='ready'||archived.source_revision!==revision||archived.definition?.runtime!=='table-scan/1');
-      build.textContent=archived?'Replay':'Calculate';
-      cancel.hidden=!busy;build.hidden=busy;
+      const disabled=saving||busy||reading||pointWriting;
+      build.disabled=disabled||!revision||!editor.value||!!archived&&!matches(archived);
+      build.textContent=archived?'Replay':out?.restored?'Verify from Genesis':'Calculate';
+      cancel.hidden=!busy;cancel.disabled=pointWriting;build.hidden=busy;
+      sourceList.disabled=disabled;
       recipe.disabled=editor.disabled=upload.disabled=runs.picker.disabled=disabled;
+      const state=(archived?.definition?.mode||mode())==='state';
+      startLabel.hidden=state;line.classList.toggle('tf-calc-state',state);
+      const until=state?'As of block':'To block';
+      endLabel.firstElementChild.textContent=until;end.setAttribute('aria-label',until);
+      begin.disabled=disabled||!!archived||state;
       end.disabled=disabled||!!archived;
       find.disabled=table.disabled=by.disabled=exportRows.disabled=disabled;
       runs.saveButton.disabled=disabled;
       configure.disabled=disabled;
+      const last=point?.info.head?.height??-1;
+      const damaged=point?.info.state==='damaged';
+      pointBar.hidden=!pointAllowed();
+      resume.hidden=busy||last<0||!!out;
+      resume.disabled=disabled||Number(end.value)<last;
+      resume.textContent=Number(end.value)===last?'Reopen at '+format(last):'Resume after '+format(last);
+      savePoint.hidden=!out||!point||last>=out.head.height||!!out.partial;
+      savePoint.disabled=disabled;
+      savePoint.textContent=damaged?'Replace damaged restart point':'Save restart point';
+      pause.hidden=!busy||!point||damaged||last>=Number(end.value);
+      pause.textContent=pauseRequested?'Pausing…':'Pause and save';
+      pause.disabled=pauseRequested||pointWriting;
+      if(point&&!pointBar.hidden){
+        pointText.textContent=pointWriting?'Saving restart point…':damaged?'Damaged restart data. Recalculate from Genesis to replace it.':
+          last>=0?'Restart point at block '+format(last)+'.'+(Number(end.value)<last?' Choose a later end height to resume.':''):
+          'Pause at a complete block or save a restart point after calculating.';
+      }
     }
     function reset(msg='',bad=false){
       ++seq;
-      ctrl?.abort();runner?.stop();runner=ctrl=out=null;busy=reading=false;
+      ctrl?.abort();runner?.stop();runner=ctrl=out=null;busy=reading=pauseRequested=false;
       active=null;runs.reset();output.hidden=true;grid.replaceChildren();table.replaceChildren();notify(msg,bad);controls();
     }
     async function select(){
+      if(archived&&revision){begin.value=String(source.from);end.value=String(source.to);dirty=false;}
       archived=null;runs.picker.value='';upload.hidden=false;
       if(!recipe.value||recipe.value==='archived')recipe.value='fields';
       reset();
@@ -395,10 +463,10 @@
           if(ticket===loadSeq)editor.value=definitions.get(key);
         }
       }catch(e){if(ticket===loadSeq)notify('This definition is unavailable. Open a local rules file.',true);}
-      controls();explain();
+      controls();explain();lookForPoint();
     }
     recipe.onchange=select;
-    editor.oninput=()=>{definitions.set(recipe.value,editor.value);reset();explain();};
+    editor.oninput=()=>{definitions.set(recipe.value,editor.value);reset();explain();lookForPoint();};
     file.onchange=async()=>{
       const item=file.files[0];file.value='';
       const which=recipe.value,ticket=++loadSeq;
@@ -410,32 +478,121 @@
         editor.value=JSON.stringify(data,null,2);editor.oninput();
       }catch{notify('This file is not valid JSON.',true);}
     };
-    end.oninput=()=>{dirty=true;reset();explain();};
-    let lastSource='';
-    function sync(data,checking){
-      if(revision!==data?.revision||!valid(data?.state))reset();
-      if(valid(data?.state)&&lastSource!==data.revision){
-        dirty=false;lastSource=data.revision;
-      }
-      source=data;
-      revision=valid(source?.state)?source.revision:null;
-      const pick=archived;
-      runs.sync(data).then(()=>{
-        if(pick&&pick===archived&&data&&revision===data.revision){
-          if(runs.tracks().some(track=>track.id===pick.id))runs.select(pick.id);
-          else{archived=null;editor.value='';controls();notify('This saved calculation is unavailable. Select another recipe.',true);}
-        }
+    begin.oninput=end.oninput=()=>{dirty=true;reset();explain();};
+    let lastSource='',catalogueTicket=0,pointTask;
+    function lookForPoint(){
+      probe?.abort();probe=point=pointTask=null;pointText.textContent='';
+      controls();
+      if(!pointAllowed())return;
+      let config;
+      try{config=JSON.parse(editor.value);}
+      catch{return;}
+      const request=probe=new AbortController();
+      pointText.textContent='Checking for a restart point…';
+      pointTask=continuous.locate(source,config,request.signal).then(saved=>{
+        if(request===probe){point=saved;controls();}
+      }).catch(e=>{
+        if(request===probe){pointText.textContent='Restart point unavailable. '+e.message;controls();}
       });
-      sourceText.textContent=revision?'Bitcoin data · '+format(source.from)+'–'+format(source.to)+(source.state==='partial'?' · Gaps in block data':' · Verified source'):
-        'Save a range under Bitcoin data before calculating.';
-      if(!checking&&!dirty)end.value=revision?String(source.to):'';
-      if(checking){sourceText.textContent='Checking Bitcoin data…';sourceHelp.hidden=true;}
+    }
+    function publishing(flag){
+      pointWriting=flag;
+      lock(flag);controls();
+    }
+    async function writePoint(){
+      if(!pointAllowed()||!out||!point||savePoint.disabled||savePoint.hidden)return;
+      const ticket=seq;
+      publishing(true);
+      try{
+        const saved=await continuous.save(source,runner,point,ctrl.signal);
+        if(ticket!==seq)return;
+        point=saved;
+        notify('Restart point saved at block '+format(point.info.head.height)+'.');
+      }catch(e){
+        if(ticket===seq){notify(e.message,true);lookForPoint();}
+      }finally{publishing(false);}
+    }
+    function useSource(){
+      const next=target?longRuns.find(row=>row.id===target):single;
+      const revised=valid(next?.state)?next.revision:null;
+      const changed=revision!==revised||target!==(source?.id||'');
+      if(changed)reset();
+      source=next;revision=revised;
+      if(revision&&lastSource!==revision){
+        dirty=false;lastSource=revision;
+      }
+      sourceList.replaceChildren();
+      option(sourceList,'','Bitcoin data · '+(single?format(single.from)+'–'+format(single.to):checking?'Checking…':'No saved range'));
+      for(const row of longRuns){
+        const label=row.revision?format(row.from)+'–'+format(row.to)+' · '+
+          (row.fields.length===1?'Headers':row.fields.length+' field groups'):'Damaged';
+        const field=option(sourceList,row.id,'Long run · '+label+(row.state==='ready'?'':row.state==='unavailable'?' · Unavailable':' · Recheck needed')+' · '+row.id.slice(0,6));
+        field.disabled=row.state!=='ready';
+      }
+      if(target&&!next)option(sourceList,target,'Long run unavailable').disabled=true;
+      dataset.hidden=!longRuns.length&&!target;
+      sourceList.value=target;
+      sourceText.textContent=revision?(target?'Long run · '+source.segments+' chunks':'Bitcoin data')+' · '+
+        format(source.from)+'–'+format(source.to)+(source.state==='partial'?' · Gaps in block data':' · Verified source'):
+        target&&source?.state==='unavailable'?source.message||'Verification unavailable. Open Long runs for details.':
+        target?'Open Long runs and recheck this range before calculating.':
+        longRuns.length?'Choose a completed long run or save a Bitcoin data range.':'Save a range under Bitcoin data before calculating.';
+      if(!dirty&&!archived&&(target||!checking)){
+        begin.value=revision?String(source.from):'';
+        end.value=revision?String(source.to):'';
+      }
+      if(!target&&checking){sourceText.textContent='Checking Bitcoin data…';sourceHelp.hidden=true;}
       else explain();
       controls();
+      if(changed&&!busy)lookForPoint();
+    }
+    function choose(id){
+      if(busy||pointWriting||saving)return;
+      const linked=archived;
+      archived=null;dirty=false;target=id||'';
+      reset();useSource();
+      if(linked)select();
+    }
+    sourceList.onchange=()=>choose(sourceList.value);
+    function sync(data,readingSingle){
+      single=data;checking=readingSingle;
+      useSource();
+      const ticket=++catalogueTicket;
+      if(checking)return;
+      runs.sync(data,longRuns).then(()=>{
+        // Selection can happen while a cold catalogue is being verified.
+        // Refresh the selected definition, even if it was picked after the
+        // request started, and preserve any valid replay already in flight.
+        const pick=archived;
+        if(ticket!==catalogueTicket||!pick||saving||pointWriting)return;
+        const known=runs.tracks().find(track=>track.id===pick.id);
+        if(known){
+          if(!known.covered||known.revision!==pick.revision||!matches(pick))runs.select(pick.id);
+        }else{
+          reset('This saved calculation is unavailable. Select another recipe.',true);
+          archived=null;editor.value='';controls();
+        }
+      });
+    }
+    function setLongRuns(rows){
+      const changed=longRuns.length!==rows.length||rows.some((r,i)=>{
+        const old=longRuns[i];
+        return r.id!==old.id||r.state!==old.state||r.revision!==old.revision&&r.state==='ready';
+      });
+      longRuns=rows;
+      if(changed)sync(single,checking);
     }
     function error(e){reset(String(e?.message||e).slice(0,300),true);}
-    async function run(){
+    async function run(continueRun=false){
       if(build.disabled||busy)return;
+      let expectedHash;
+      if(out?.restored&&!continueRun){
+        const compareTicket=seq;
+        busy=true;controls();notify('Checking the resumed result…');
+        try{expectedHash=await runner.send('resultHash',{revision});}
+        catch(e){if(compareTicket===seq)error(e);return;}
+        if(compareTicket!==seq)return;
+      }
       reset();
       const ticket=seq;
       busy=true;controls();
@@ -447,21 +604,36 @@
         const name=method==='fields'?current.data.recipe.name:config.name;
         const definition=archived?.definition||{format:'gateway.table-run/1',runtime:'table-scan/1',mode:method,name,
           recipe:method==='fields'?current.data:config};
-        active={definition,from:source.from,revision};
-        const through=/^(0|[1-9]\d{0,9})$/.test(end.value.trim())?Number(end.value):NaN;
+        const from=method==='state'?source.from:heightOf(begin.value),through=heightOf(end.value);
+        active={definition,from,revision,sourceId:target};
         ctrl=new AbortController();runner=createRunner();
         notify('Checking the saved range…');
-        const outcome=await calculate({mode:method,workbook:current,revision,recipe:config,runner,
+        if(pointAllowed())await pointTask;
+        if(ticket!==seq)return;
+        const outcome=await calculate({mode:method,workbook:current,revision,recipe:config,runner,sourceId:target,from,
+          point:pointAllowed()?point:null,resume:continueRun,shouldPause:()=>pauseRequested,pausing:height=>{
+            if(ticket===seq){publishing(true);notify('Saving progress at block '+format(height)+'…');}
+          },
           signal:ctrl.signal,through,progress:msg=>{if(ticket===seq)notify(msg);}});
         if(ticket!==seq)return;
+        if(outcome.paused){
+          point=outcome.paused;
+          reset('Paused at block '+format(point.info.head.height)+'. Resume to finish the calculation.');
+          return;
+        }
         out=outcome;
+        if(expectedHash){
+          const checkedHash=await runner.send('resultHash',{revision});
+          if(ticket!==seq)return;
+          assert(checkedHash===expectedHash,'The restart point gave different results. Nothing was saved. Calculate from Genesis without resuming.');
+        }
         if(archived){
           notify('Comparing stored field values…');
           await runs.verify(archived,{...active,out,runner,signal:ctrl.signal});
           if(ticket!==seq)return;
         }
-        runs.saveButton.hidden=!!archived||!!out.partial;
-        exportRows.hidden=!!out.partial;
+        runs.saveButton.hidden=!!archived||!!out.partial||!!out.restored;
+        exportRows.hidden=!!out.partial||!!out.restored;
         busy=false;controls();
         table.replaceChildren();search.value='';by.value='rows';
         for(const [key,n] of Object.entries(out.tables))option(table,key,key.replace(/^./,s=>s.toUpperCase())+' · '+format(n));
@@ -473,12 +645,18 @@
         if(first&&Object.hasOwn(out.tables,first))table.value=first;
         by.hidden=!Object.hasOwn(out.tables,'locations');
         forward.hidden=back.hidden=!Object.hasOwn(out.tables,'movements');
-        report.textContent=(out.partial?'Partial results':'Calculated')+' through block '+format(out.head.height);
+        report.textContent=(out.partial?'Partial results':out.restored?'Resumed preview':expectedHash?'Verified from Genesis':'Calculated')+' through block '+format(out.head.height);
         const missing=Object.values(out.summary).reduce((n,v)=>n+v.unknown,0);
-        helper.textContent=[out.note,missing?format(missing)+' unavailable values are shown as —.':'',
+        helper.textContent=[out.restored?'Verify from Genesis to compare every result before saving or exporting. You can save progress separately.':'',
+          method!=='state'&&from>source.from?'Selected blocks '+format(from)+'–'+format(through)+'.':'',
+          out.note,missing?format(missing)+' unavailable values are shown as —.':'',
           out.partial?doc.getElementById('table-partial-warning').content.textContent:''].filter(Boolean).join(' ');
         output.hidden=false;notify();await read(0);
-      }catch(e){if(ticket===seq)error(e);}
+      }catch(e){
+        if(ticket===seq){error(e);lookForPoint();}
+      }finally{
+        if(pointWriting)publishing(false);
+      }
     }
     function display(rows){
       grid.replaceChildren();viewport.scrollLeft=0;
@@ -511,7 +689,7 @@
       reading=true;prev.disabled=next.disabled=true;controls();
       grid.replaceChildren();count.textContent='Checking…';notify();
       try{
-        await checkRevision(revision,ctrl.signal);
+        await checkRevision(revision,ctrl.signal,active.sourceId);
         const result=await runner.send('page',opts);
         if(ticket!==seq)return;
         start=offset;
@@ -538,9 +716,9 @@
     search.oninput=()=>{prev.disabled=next.disabled=true;};
     search.onsearch=()=>{if(!search.value&&by.value==='rows')read(0);};
     reset();
-    return {sync,reset,runs,lock:flag=>{tab.disabled=flag||saving;},show(active){
+    return {sync,reset,runs,choose,setLongRuns,locked:()=>pointWriting||runs.locked(),lock:flag=>{tab.disabled=flag||saving||pointWriting;},show(active){
       page.hidden=!active;tab.setAttribute('aria-pressed',String(!!active));
-      if(active)select();else reset();
+      if(active)select();else{probe?.abort();probe=point=pointTask=null;reset();}
     }};
   }
   host.GatewayTableCalculations={mount,requirements,calculate,createRunner};

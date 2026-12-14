@@ -14,7 +14,7 @@
   const format=n=>n.toLocaleString('en-US');
   const range=(a,b)=>a>b?'None':a===b?format(a):format(a)+'–'+format(b);
   const name=row=>row.fields.length===1?'Headers':row.fields.length===Object.keys(groups).length?'All fields':row.fields.length+' field groups';
-  const labels={ready:'Complete',active:'In progress',resume:'Needs recheck',blocked:'Missing block',stale:'Chain changed',damaged:'Damaged'};
+  const labels={ready:'Complete',active:'In progress',resume:'Needs recheck',blocked:'Missing block',stale:'Chain changed',unavailable:'Verification unavailable',damaged:'Damaged'};
   const check=(ok,msg)=>{if(!ok)throw Error(msg);};
   const readable=r=>hash(r?.revision);
   function validate(row){
@@ -29,6 +29,7 @@
       Number.isSafeInteger(bytes)&&bytes>=0&&Array.isArray(fields)&&fields.includes('header')&&
       fields.every(k=>Object.hasOwn(groups,k)&&(!parents[k]||fields.includes(parents[k])))&&
       (!fields.includes('operations')||scripts.some(k=>fields.includes(k)))&&
+      (row.state!=='unavailable'||verified_through===from-1&&checked_segments===0)&&
       (row.state!=='ready'||verified_through===to&&segments===checked_segments),bad);
     return row;
   }
@@ -156,7 +157,7 @@
           stats.textContent=format(row.segments)+(row.segments===1?' chunk':' chunks')+' · '+format(row.bytes)+' bytes';
         }
       }
-      const stop=!readable(row)&&saved||row?.state==='ready'||row?.state==='stale';
+      const stop=!readable(row)&&saved||['ready','stale','unavailable'].includes(row?.state);
       once.hidden=start.hidden=busy||stop;
       once.disabled=start.disabled=locked||!!reader||!!issue||(!saved&&!good);
       pause.hidden=!busy;pause.disabled=paused;pause.textContent=paused?'Pausing…':'Pause after chunk';
@@ -170,7 +171,7 @@
     }
     function describe(){
       const row=current();
-      notify(issue||row?.message||'',!!issue||['damaged','stale','blocked'].includes(row?.state));
+      notify(issue||row?.message||'',!!issue||['damaged','stale','blocked','unavailable'].includes(row?.state));
     }
     function select(key){
       if(busy||writing)return;
@@ -231,7 +232,7 @@
           apply(row);
           if(row.segments||row.state!=='active')return;
         }
-        while(!paused&&active&&panel.open&&!doc.hidden&&readable(row)&&!['ready','stale'].includes(row.state)){
+        while(!paused&&active&&panel.open&&!doc.hidden&&readable(row)&&!['ready','stale','unavailable'].includes(row.state)){
           const action=['resume','damaged'].includes(row.state)?'resume':'advance';
           const next=await post({action,id:row.id,previous:row.revision});
           check(next.id===row.id&&next.from===row.from&&next.to===row.to,'The selected range changed.');
@@ -265,7 +266,7 @@
         if(!initialized){initialized=true;choose(fields?.()||['header']);}
         refresh();
       },
-      refresh,suspend,select,getCurrent:()=>current(),locked:()=>writing,
+      refresh,suspend,select,getCurrent:()=>current(),catalogue:()=>[...rows.values()],locked:()=>writing,
       tracks:()=>[...rows.values()].filter(readable).map(r=>({id:r.id,name:name(r)+' · '+range(r.from,r.to),
         from:r.from,to:r.to,verified_through:r.verified_through,state:r.state}))
     };

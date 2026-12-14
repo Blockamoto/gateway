@@ -37,7 +37,7 @@ func recipeBitcoinBIP30Exception(network string, height int64, blockHash string,
 	if height < 0 || !validHash(blockHash) || blockHash != strings.ToLower(blockHash) {
 		return false, fmt.Errorf("invalid Bitcoin block identity")
 	}
-	return coinbase && (height == 91842 && blockHash == "00000000000a4d0a398161ffc163c503763b1f4360639393e0e4c8e300e0caec" || height == 91880 && blockHash == "00000000000743f190a18c5577a3c2d2a1f610ae9601ac046a38084ccb7cd721"), nil
+	return coinbase && bitcoinBIP30Repeat(height, blockHash), nil
 }
 
 // The check includes the existing total, preventing unsigned wraparound even

@@ -58,6 +58,20 @@ async function check(browser,url,width) {
     assert.equal(await tf('run-save').isVisible(),false);
     await calculate(170);
     await checkOrigin();
+    const checkWindow=async()=>{
+      await rows.nth(2).waitFor();
+      assert.equal(await rows.count(),3);
+      for(const i of [0,1,2]){
+        const values=await rows.nth(i).locator('td').allTextContents();
+        assert.equal(values[0],String(168+i));
+        assert.deepEqual(values.slice(-3),['5,000,000,000',String(2-i),'5,000,000,000']);
+      }
+    };
+    await tf('calc-from').fill('171');await calculate();
+    await tf('calc-message').filter({hasText:'starting block'}).waitFor();
+    assert.equal(await tf('run-save').isVisible(),false);
+    await tf('calc-from').fill('168');await calculate();
+    await checkWindow();
     await tf('run-save').click();
     await tf('run-status').filter({hasText:'Saved ·'}).waitFor();
     const id=await tf('runs').locator('option').filter({hasText:/ · checked$/}).getAttribute('value');
@@ -67,8 +81,11 @@ async function check(browser,url,width) {
     await tf('runs').selectOption(id);
     await calculate();
     await tf('run-status').filter({hasText:'matched'}).waitFor();
-    await checkOrigin();
+    assert.equal(await tf('calc-from').inputValue(),'168');
+    assert(await tf('calc-from').isDisabled());
+    await checkWindow();
     await tf('calc-recipe').selectOption('state-movements');
+    assert(await tf('calc-from').isHidden());
     await calculate(170);
     await rows.first().waitFor();
     const defaultRow=await rows.first().textContent();

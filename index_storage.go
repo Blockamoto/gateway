@@ -79,6 +79,12 @@ func (a *app) indexStorage(ctx context.Context, id string) (any, error) {
 	if id != "inscriptions" {
 		return nil, fmt.Errorf("storage inspection currently describes Inscriptions")
 	}
+	return a.inspectInscriptionStorage(ctx)
+}
+
+// inspectInscriptionStorage reads an existing on-disk layout. Public requests
+// must enter through indexStorage, which enforces the release feature policy.
+func (a *app) inspectInscriptionStorage(ctx context.Context) (any, error) {
 	report := indexStorageReport{State: "complete", Bytes: map[string]int64{}, Limit: indexStorageFileLimit, EntryLimit: indexStorageEntryLimit}
 	for _, category := range []string{"coordinates", "full_reveal_records", "inscription_checkpoint_overhead", "inscription_reverse_shards", "unclassified_inscription_commits", "related_transaction_records", "related_transaction_reverse_shards", "source_block_cache", "resolved_content_cache"} {
 		report.Bytes[category] = 0

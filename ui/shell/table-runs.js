@@ -15,13 +15,14 @@
     if(!res.ok)throw Error(data?.error||'Unable to read saved calculations.');
     return data;
   }
-  const usable=(entry,revision)=>entry?.state==='ready'&&entry.source_revision===revision&&
+  const usable=(entry,revision,id)=>entry?.state==='ready'&&entry.source_revision===revision&&(entry.source_id||'')===(id||'')&&
     entry.definition?.runtime===runtime&&entry.definition?.format==='gateway.table-run/1';
   function mount({doc,node,button,id,message,refresh,change,onSelect,review,lock,finish}){
     const items=new Map(),verified=new Set();
     const channel=host.BroadcastChannel?new host.BroadcastChannel('gateway.table.runs.v1'):null;
     if(channel)channel.onmessage=()=>refresh();
-    let revision='',ticket=0,read=null,write=false,invalid=false,expected=null;
+    let sources=new Map(),ticket=0,read=null,write=false,invalid=false,expected=null;
+    const available=entry=>usable(entry,sources.get(entry.source_id||''),entry.source_id);
     const reviewBox=node('div',null,'tf-index-confirm'),question=node('span');
     const proceed=button('run-confirm','Replace result',()=>save(true));
     reviewBox.append(question,button(null,'Cancel',()=>{reviewBox.hidden=true;expected=null;saveButton.focus();}),proceed);
@@ -40,7 +41,7 @@
       const append=(key,title)=>{const option=node('option',title);option.value=key;picker.append(option);};
       append('','Saved calculations · '+items.size);
       for(const item of items.values()){
-        const state=usable(item,revision)?verified.has(item.revision)?'checked':'saved':item.state==='damaged'?'damaged':'out of date';
+        const state=available(item)?verified.has(item.revision)?'checked':'saved':item.state==='damaged'?'damaged':'out of date';
         append(item.id,(item.definition?.name||'Unknown calculation')+' · '+label(item)+' · '+state);
       }
       if(items.has(selected))picker.value=selected;
@@ -51,11 +52,13 @@
       expected=null;reviewBox.hidden=true;notify();saveButton.hidden=false;
       saveButton.disabled=false;picker.disabled=false;
     }
-    async function sync(source){
+    async function sync(source,longRuns=[]){
       if(write){invalid=true;return;}
       const version=++ticket;
-      read?.abort();revision=source?.revision||'';
-      if(!source){items.clear();options();return;}
+      read?.abort();
+      sources=new Map(longRuns.filter(r=>r.state==='ready').map(r=>[r.id,r.revision]));
+      if(source)sources.set('',source.revision);
+      if(!source&&!longRuns.length){items.clear();options();return;}
       read=new AbortController();
       try{
         const report=await api({signal:read.signal});
@@ -75,11 +78,11 @@
       return {bytes,values_hash:await sha(bytes),id:await sha(encoded(run.definition))};
     }
     async function verify(item,run){
-      check(usable(item,run.revision)&&item.from===run.from&&run.out.head.height===item.to&&run.out.head.block_hash===item.block_hash,'Source or definition changed. Rebuild this run.');
+      check(usable(item,run.revision,run.sourceId)&&item.from===run.from&&run.out.head.height===item.to&&run.out.head.block_hash===item.block_hash,'Source or definition changed. Rebuild this run.');
       const {id,values_hash}=await digest(run);
       check(id===item.id&&values_hash===item.values_hash,'Replay differs from the saved result. No saved values have been changed.');
       const list=await api({signal:run.signal});
-      check(list.runs.some(r=>r.revision===item.revision&&r.id===id&&r.values_hash===values_hash&&usable(r,run.revision)),
+      check(list.runs.some(r=>r.revision===item.revision&&r.id===id&&r.values_hash===values_hash&&usable(r,run.revision,run.sourceId)),
         'Saved data changed during verification.');
       run.signal.throwIfAborted();
       verified.add(item.revision);options();
@@ -87,14 +90,14 @@
     }
     async function save(confirmed){
       const run=review();
-      if(write||!run||run.signal.aborted||run.out.partial)return;
+      if(write||!run||run.signal.aborted||run.out.partial||run.out.restored)return;
       try{
         write=true;lock(true);picker.disabled=saveButton.disabled=true;reviewBox.hidden=true;
         read?.abort();++ticket;
         notify('Checking the source and calculated fields…');
         const {bytes,id,values_hash}=await digest(run);
         const old=items.get(id);
-        const unchanged=old&&usable(old,run.revision)&&old.values_hash===values_hash&&old.from===run.from&&old.to===run.out.head.height;
+        const unchanged=old&&usable(old,run.revision,run.sourceId)&&old.values_hash===values_hash&&old.from===run.from&&old.to===run.out.head.height;
         if(old&&!unchanged&&(!confirmed||expected!==old.revision)){
           expected=old.revision;
           question.textContent='Replace '+label(old)+' for this recipe with the current result? Other recipes stay unchanged.';
@@ -103,11 +106,11 @@
         }
         const head=run.out.head;
         const header={previous:old?.revision||'',source_revision:run.revision,from:run.from,to:head.height,
-          block_hash:head.block_hash,definition:run.definition};
+          block_hash:head.block_hash,definition:run.definition,...(run.sourceId?{source_id:run.sourceId}:{})};
         run.signal.throwIfAborted();
         const payload=new Blob([JSON.stringify(header).slice(0,-1),',"values":',bytes,'}'],{type:'application/json'});
         const data=await api({method:'POST',body:payload,signal:AbortSignal.timeout(90000)});
-        check(data.id===id&&data.values_hash===values_hash&&usable(data,run.revision)&&data.block_hash===head.block_hash&&
+        check(data.id===id&&data.values_hash===values_hash&&usable(data,run.revision,run.sourceId)&&data.block_hash===head.block_hash&&
           data.from===run.from&&data.to===head.height&&valid(data.revision),'The saved calculation does not match this result. Check again.');
         items.set(id,data);verified.add(data.revision);options();
         channel?.postMessage('changed');
@@ -122,9 +125,9 @@
     return {line,picker,reviewBox,saveButton,reset,sync,verify,locked:()=>write,
       select(id){if(id&&items.has(id)){picker.value=id;picker.onchange();}},
       tracks(){
-        return Array.from(items.values(),r=>({id:r.id,name:r.definition?.name||'Saved result',from:r.from,to:r.to,
-          covered:usable(r,revision),verified:verified.has(r.revision)&&usable(r,revision),
-          title:usable(r,revision)?label(r):r.state==='damaged'?'Damaged':'Stale',mode:r.definition?.mode,book:r.definition?.recipe?.fingerprint}));
+        return Array.from(items.values(),r=>({id:r.id,revision:r.revision,name:r.definition?.name||'Saved result',from:r.from,to:r.to,
+          covered:available(r),verified:verified.has(r.revision)&&available(r),
+          title:available(r)?label(r):r.state==='damaged'?'Damaged':'Stale',mode:r.definition?.mode,book:r.definition?.recipe?.fingerprint}));
       }};
   }
   host.GatewayTableRuns={mount,sha};

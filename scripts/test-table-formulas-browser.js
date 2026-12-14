@@ -67,7 +67,7 @@ async function check(browser,origin,width){
     await doubleCell.click();
     assert.match(await field.inputValue(),/DOUBLE\(height\)/);
     assert.equal(await doubleCell.evaluate(td=>td.cellIndex),await header('Double height').evaluate(th=>th.cellIndex));
-    assert(await header('Double height').evaluate(th=>th.cellIndex>=9),'Custom fields follow identifiers and all seven raw block fields');
+    assert.equal(await header('Double height').evaluate(th=>th.cellIndex),3,'Custom block fields follow height, hash and transaction count');
 
     // Editing the dependency should update both columns without adding another.
     await header('Double height').click();

@@ -458,5 +458,9 @@
       }
     };
   }
-  host.GatewayTableSources={validate,mount};
+  // Retention is a source selection. It has no formula or synthetic grid cell.
+  const tracks=Object.freeze(kinds.filter(([key])=>key==='block').map(([key,name])=>
+    Object.freeze({id:'source.'+key,group:'sources',scope:'blocks',sourceKey:key,name,
+      fields:Object.freeze(['header',key])})));
+  host.GatewayTableSources={validate,mount,tracks};
 })(typeof window==='undefined'?globalThis:window);

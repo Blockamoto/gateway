@@ -5,6 +5,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict');
 const origin=new URL(process.argv[2]),stage=process.argv[3],width=Number(process.argv[4]);
 const expected=Number(process.env.GATEWAY_TRACK_TEST_PID);
 assert(origin.protocol==='http:'&&origin.hostname==='127.0.0.1'&&origin.port&&expected>0);
+const moving=process.argv[7]==='window';
 const target=Number(process.argv[5]),followMinutes=Number(process.argv[6]||0);
 assert(Number.isSafeInteger(followMinutes)&&followMinutes>=0&&followMinutes<=60);
 assert(['save','reopen'].includes(stage)&&[1360,390,360,320].includes(width));
@@ -29,10 +30,10 @@ async function check(browser){
   }
   const existing=(await endpoint('table/segments')).runs||[];
   const existingLive=(await endpoint('table/live')).sources||[];
-  assert.equal(existingLive.length,stage==='save'?0:1);
+  assert.equal(existingLive.length,stage==='save'?0:moving?3:1);
   const downloaded=async()=>((await endpoint('network')).block_download?.responses||0)-
     (net.block_download?.responses||0);
-  assert.equal(existing.length,stage==='save'?0:1);
+  assert.equal(existing.length,stage==='save'||moving?0:1);
   const touch=width<640;
   const context=await browser.newContext({baseURL:origin.origin,viewport:{width,height:860},
     hasTouch:touch,isMobile:touch,serviceWorkers:'block',reducedMotion:'reduce'});
@@ -45,7 +46,7 @@ async function check(browser){
     if(!['GET','HEAD'].includes(req.method())&&!['/api/v1/navigate','/api/v1/flow'].includes(url.pathname)){
       const body=req.postDataJSON();
       writes.push({path:url.pathname,action:body.action,peers:body.allow_peers,from:body.from,to:body.to});
-      if(!['/api/v1/table/segments','/api/v1/table/live'].includes(url.pathname))
+      if(!(moving&&url.pathname==='/api/v1/table/live/calculations')&&!['/api/v1/table/segments','/api/v1/table/live'].includes(url.pathname))
         return route.abort();
     }
     return route.continue();
@@ -65,7 +66,18 @@ async function check(browser){
     const toggle=draft.locator('[data-track-group="'+id+'"] .tf-branch-toggle');
     if(await toggle.getAttribute('aria-expanded')!=='true')await hit(toggle);
   }
-  const action=(row,name)=>hit(row.locator('.tf-'+name));
+  const action=async(row,name,keep='')=>{
+    const button=row.locator('.tf-'+name);
+    const active=name==='live'&&await button.getAttribute('aria-pressed')==='true';
+    await hit(button);
+    if(name==='live'){
+      const modal=el('tf-live-dialog');
+      await modal.waitFor();
+      if(!active)await el('tf-live-keep').fill(keep);
+      await hit(el(active?'tf-live-off':'tf-live-apply'));
+      await modal.waitFor({state:'hidden'});
+    }
+  };
   const status=()=>draft.evaluate(()=>timeline.tableControls().stats());
   const coverage=row=>row.locator('canvas').evaluate(c=>JSON.parse(c.dataset.coverage));
   const wait=async states=>{
@@ -124,6 +136,89 @@ async function check(browser){
       await smallReview();
     }
   }
+  async function windows(){
+    const raw=track('source.block'),computed=track('custom:blocks:next height');
+    assert.equal(await raw.locator('.tf-track-name').innerText(),'Raw blocks');
+    assert.equal(await raw.locator('.tf-arm').getAttribute('aria-pressed'),'false');
+    // Test a real formula and its independent receipts with a different
+    // window from both of the selected sources. No formula-specific API.
+    await hit(el('tf-field-menu'));await hit(el('tf-new'));
+    await el('tf-scope').selectOption('blocks');
+    await el('tf-expression').fill('Next height = POSITION() + 1');
+    await el('tf-expression').press('Enter');await computed.waitFor();
+    // All three anchored sources deliberately follow past an old Global Out.
+    await setRange(globalRange,0,target-4);
+    for(const [row,n] of [[raw,1],[value,2],[computed,3]]){
+      await action(row,'arm');await action(row,'live',String(n));
+      assert.equal(await row.locator('.tf-live').getAttribute('data-keep'),String(n));
+    }
+    await smallReview();
+    assert(await panel.locator('.tf-raw-warning').isVisible());
+    assert.match(await panel.innerText(),/Raw blocks.*complete block bytes/);
+    assert.match(await panel.innerText(),/Latest 3 blocks/);
+    assert.equal(await panel.locator('.tf-review-fields li').filter({hasText:'Live continues past Global Out'}).count(),3);
+    await cancel();assert.deepEqual(writes,[]);
+    await smallReview();
+    const result=await approved('following');
+    assert(result.following);
+    const first=(await endpoint('table/live')).sources;
+    const initialTip=Math.max(...first.map(s=>s.to));
+    if(stage==='save'&&followMinutes){
+      const until=Date.now()+60000*followMinutes;
+      console.log('Following real tip from',initialTip);
+      // Mixed windows have different starts, so the toolbar intentionally
+      // omits a single Through. Wait for all three verified lanes to move.
+      let advanced=false;
+      while(Date.now()<until){
+        const state=await status();
+        assert(!['error','blocked','stopped'].includes(state.state),state.message);
+        if(state.following&&!state.busy){
+          const bands=await Promise.all([raw,value,computed].map(coverage));
+          const last=bands[0].at(-1)?.to;
+          advanced=last>initialTip&&bands.every((a,i)=>a.length===1&&a[0].from===last-i&&a[0].to===last);
+          if(advanced)break;
+        }
+        await page.waitForTimeout(1000);
+      }
+      assert(advanced,'The three verified windows did not move together before the deadline.');
+    }
+    await hit(stop);await wait(['stopped']);
+    const {sources,runs}=await endpoint('table/live');
+    assert.equal(sources.length,3);assert.equal(runs.length,3);
+    const tip=sources[0].to;
+    assert(tip>=target);
+    assert.equal(new Set(sources.map(s=>s.owner)).size,3);
+    for(const [row,n] of [[raw,1],[value,2],[computed,3]]){
+      const s=sources.find(r=>r.keep===n);
+      assert.match(s.owner,/^[a-f0-9]{64}$/);
+      assert.equal(s.state,'ready');assert.equal(s.to,tip);assert.equal(s.from,tip-n+1);
+      assert.equal(s.segments,n);
+      assert.deepEqual(await coverage(row),[{from:s.from,to:tip}]);
+      if(n===1){
+        assert.deepEqual(s.fields.slice().sort(),['block','header']);
+        const params=new URLSearchParams({id:s.id,revision:s.revision,height:tip,scope:'block',offset:0,limit:1});
+        const payload=(await endpoint('table/segments?'+params)).rows[0];
+        const bytes=Buffer.from(payload.block_hex,'hex');assert(bytes.length>80);
+        const sha=b=>require('node:crypto').createHash('sha256').update(b).digest();
+        assert.equal(sha(sha(bytes.subarray(0,80))).reverse().toString('hex'),s.to_hash);
+      }else if(n===2){
+        assert(!s.fields.includes('block'));
+        assert.equal((await firstOutput(s,tip)).block_hash,s.to_hash);
+      }else{
+        assert.deepEqual(s.fields,['header']);
+        assert.deepEqual(runs.map(r=>r.from).sort((a,b)=>a-b),[tip-2,tip-1,tip]);
+        assert(runs.every(r=>r.source_id===s.id&&r.from===r.to&&r.state==='ready'));
+      }
+    }
+    assert(!writes.some(w=>w.action==='append'&&w.to<target-2));
+    assert.deepEqual((await endpoint('table/segments')).runs||[],[]);
+    if(stage==='reopen'&&existingLive.every(s=>s.to===tip)){
+      assert.equal(await downloaded(),0);
+      assert(!writes.some(w=>w.action==='append'||w.path.includes('calculations')));
+    }
+    assert.deepEqual(errors,[]);
+    console.log('PASS',stage,width,'raw 1, amount 2, computed 3, verified at',tip,'downloads',await downloaded());
+  }
   try{
     await page.goto('/?resolve=table.gateway',{waitUntil:'domcontentloaded'});
     await ws.locator('.sheet-grid').first().waitFor({state:'attached'});
@@ -131,6 +226,7 @@ async function check(browser){
     for(const name of ['blocks','transactions','outputs'])await branch(name);
     await value.waitFor();
     assert.equal((await status()).armed,0);
+    if(moving)return await windows();
     // Headers need no block downloads. Large selections must opt in.
     const header=track('blocks.block_hash');
     await action(header,'arm');await review();

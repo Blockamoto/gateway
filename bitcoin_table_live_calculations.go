@@ -94,6 +94,16 @@ func tableLiveDefinition(row tableRunSummary) bool {
 	return row.SourceID != "" && json.Unmarshal(row.Definition, &d) == nil && d.Mode == "fields"
 }
 
+// A rolling result explicitly binds the field's owner to one height.
+// Referencing a window as an input alone does not grant release authority.
+func (w *tableLiveWindow) owns(row tableRunSummary) bool {
+	var d struct {
+		Name string `json:"name"`
+	}
+	return row.From == row.To && json.Unmarshal(row.Definition, &d) == nil &&
+		d.Name == fmt.Sprintf("%s@%d", w.Owner, row.From)
+}
+
 // Reject an occupied definition even when a second writer offers identical
 // bytes. The caller can explicitly reopen and verify that receipt instead.
 func (p tableStorePin) admitLiveRun(ctx context.Context, row tableRunSummary) (int, error) {
@@ -156,6 +166,9 @@ func (s *tableSegments) saveLiveRun(ctx context.Context, row tableRunSummary, pr
 	if err != nil {
 		return nil, 409, fmt.Errorf("the Live source is missing or damaged")
 	}
+	if h.Window != nil && !h.Window.owns(row) {
+		return nil, 400, fmt.Errorf("a rolling field requires one calculation per block named owner@height")
+	}
 	if code, err := pin.admitLiveRun(ctx, row); err != nil {
 		return nil, code, err
 	}
@@ -173,7 +186,7 @@ func (s *tableSegments) saveLiveRun(ctx context.Context, row tableRunSummary, pr
 // The same series ID, ordering, bytes and height boundaries must produce the
 // acknowledged revision and end at the fully checked present-day head.
 func (h *tableSegmentHead) livePrefixes(ctx context.Context, pin tableStorePin, wanted map[string]int64) error {
-	digest := h.id()
+	digest := h.liveSeed()
 	next := h.Plan.From
 	for page := 0; page <= len(h.Pages); page++ {
 		if err := ctx.Err(); err != nil {

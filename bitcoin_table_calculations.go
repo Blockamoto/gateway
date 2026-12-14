@@ -309,6 +309,13 @@ func readTableRun(dir, id string, withValues bool) (tableRunSummary, error) {
 		return s, err
 	}
 	defer f.Close()
+	return readOpenTableRun(f, id, withValues)
+}
+
+// The caller has checked the path and owns the open handle. Keep the same
+// size, identity, header and content checks for single and catalogue reads.
+func readOpenTableRun(f *os.File, id string, withValues bool) (tableRunSummary, error) {
+	var s tableRunSummary
 	st, err := f.Stat()
 	if err != nil {
 		return s, err

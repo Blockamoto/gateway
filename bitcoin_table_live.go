@@ -15,7 +15,7 @@ const (
 	tableLiveRunsRoute = tableLiveRoute + "/calculations"
 )
 
-// Only a Live series has a fixed origin and an open upper bound. Domain
+// An unlimited Live series has a fixed origin and an open upper bound. Domain
 // separation leaves every pre-existing finite plan and file unchanged.
 func (p tableSegmentPlan) liveID() string {
 	p.To, p.ToHash = p.From, p.FromHash
@@ -23,6 +23,9 @@ func (p tableSegmentPlan) liveID() string {
 }
 
 func (h *tableSegmentHead) id() string {
+	if h.Window != nil {
+		return h.Plan.windowID(h.Window.Owner, h.Window.Keep)
+	}
 	if h.Live != "" {
 		return h.Plan.liveID()
 	}
@@ -47,12 +50,15 @@ func tableLiveNext(previous string, ref tableSegmentRef) string {
 
 // Called before collecting data and again at publication. The saved head
 // always ends on the last complete height, even after an interrupted fetch.
-func (s *tableSegments) liveHeadLocked(ctx context.Context, pin tableStorePin, plan tableSegmentPlan, previous string) (tableSegmentHead, int, error) {
+func (s *tableSegments) liveHeadLocked(ctx context.Context, pin tableStorePin, plan tableSegmentPlan, req tableSegmentRequest) (tableSegmentHead, int, error) {
 	id := plan.liveID()
+	if req.Keep > 0 {
+		id = plan.windowID(req.Owner, req.Keep)
+	}
 	h, err := pin.readHead(id)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		if previous != "" {
+		if req.Previous != "" {
 			return h, 409, fmt.Errorf("the Live source is missing. Reopen Live data")
 		}
 		ids, e := pin.listHeads()
@@ -63,12 +69,22 @@ func (s *tableSegments) liveHeadLocked(ctx context.Context, pin tableStorePin, p
 			return h, 409, fmt.Errorf("this profile has reached its %d Live source limit", tableSegmentMaxHeads)
 		}
 		h = tableSegmentHead{Plan: plan, Through: plan.From - 1, Live: id}
+		if req.Keep > 0 {
+			h.Window = &tableLiveWindow{Owner: req.Owner, Keep: req.Keep, Seed: id}
+		}
 		// Failed first appends must leave neither a saved head nor a cursor.
 		defer delete(s.checks, id)
 	case err != nil:
 		return h, 503, err
-	case previous != h.Live || plan.To <= h.Through:
+	case req.Previous != h.Live || plan.To <= h.Through:
 		return h, 409, fmt.Errorf("saved Live progress changed. Reopen this source")
+	}
+	if req.Keep > 0 && (h.Window == nil || h.Window.Owner != req.Owner || h.Window.Keep != req.Keep ||
+		plan.From != h.Plan.From || plan.FromHash != h.Plan.FromHash || plan.To != h.Through+1) {
+		return h, 409, fmt.Errorf("continue the same rolling window at its next selected height")
+	}
+	if h.Window != nil && h.Window.Pending != nil {
+		return h, 409, fmt.Errorf("resume the rolling window to finish checking its previous release")
 	}
 	status := s.progress(ctx, pin, &h)
 	if status.State != "ready" && !(h.segments() == 0 && status.State == "active") {
@@ -83,6 +99,9 @@ func (s *tableSegments) liveHeadLocked(ctx context.Context, pin tableStorePin, p
 }
 
 func (s *tableSegments) appendLive(ctx context.Context, req tableSegmentRequest) (any, int, error) {
+	if !req.validWindow() {
+		return nil, 400, fmt.Errorf("invalid Live window or owner")
+	}
 	fields, err := parseBitcoinFields(req.Fields)
 	if err != nil {
 		return nil, 400, err
@@ -105,7 +124,7 @@ func (s *tableSegments) appendLive(ctx context.Context, req tableSegmentRequest)
 	var h tableSegmentHead
 	code := 503
 	if err == nil {
-		h, code, err = s.liveHeadLocked(ctx, pin, plan, req.Previous)
+		h, code, err = s.liveHeadLocked(ctx, pin, plan, req)
 	}
 	gatewayIndexFolderMu.RUnlock()
 	s.app.headerChainMu.RUnlock()
@@ -136,7 +155,7 @@ func (s *tableSegments) appendLive(ctx context.Context, req tableSegmentRequest)
 	if err = pin.check(); err != nil {
 		return nil, 503, err
 	}
-	h, code, err = s.liveHeadLocked(ctx, pin, plan, req.Previous)
+	h, code, err = s.liveHeadLocked(ctx, pin, plan, req)
 	if err != nil {
 		return nil, code, err
 	}
@@ -146,38 +165,60 @@ func (s *tableSegments) appendLive(ctx context.Context, req tableSegmentRequest)
 	if _, err = part.verifyLocked(ctx, s.app); err != nil {
 		return nil, 409, err
 	}
-	if err = h.append(ctx, pin, part, data); err != nil {
+	id := h.id()
+	mark := s.checks[id]
+	if h.Window != nil {
+		if err = s.appendWindow(ctx, pin, &h, &mark, part, data); err != nil {
+			return nil, 503, err
+		}
+	} else if err = h.append(ctx, pin, part, data); err != nil {
 		return nil, 503, err
 	}
 	ref, err := h.ref(pin, h.segments()-1)
 	if err != nil {
 		return nil, 409, err
 	}
-	id := h.id()
 	if req.Previous == "" {
 		s.status(pin, &h)
+		mark = s.checks[id]
 	}
-	mark := s.checks[id]
 	// Force a fresh check of the written bucket even on a delayed event
 	// or an already present object left by an interrupted publication.
-	bucket := tableLiveBucket(ref.Hash)
+	s.invalidateLiveBucket(&mark, ref.Hash, len(h.Tail) == 0)
+	mark.note(ref, part)
+	mark.revision, mark.through, mark.bytes, mark.checked = h.Checksum, h.Through, h.Bytes, h.segments()
+	mark.blocked = blocked
+	s.checks[id] = mark
+	status := s.progress(ctx, pin, &h)
+	if h.Window != nil && h.Window.Pending != nil {
+		if status.State == "ready" {
+			status, err = s.finishWindow(ctx, pin, &h)
+			if err != nil {
+				return nil, 503, err
+			}
+		} else {
+			// A cancellation or unavailable watch just after publication must
+			// leave an explicit resume step, even in the same process.
+			delete(s.checks, id)
+			status.Checked, status.VerifiedThrough = 0, status.From-1
+		}
+	}
+	peers.published(ctx, pin, status)
+	return status, 200, nil
+}
+
+func (s *tableSegments) invalidateLiveBucket(mark *tableSegmentCheck, hash string, sealedPage bool) {
+	bucket := tableLiveBucket(hash)
 	if prior := s.liveWatches.live[bucket]; prior != nil {
 		prior.close()
 	}
-	if s.liveWatches.data != nil && (s.liveWatches.live[bucket] == nil || len(h.Tail) == 0) {
+	if s.liveWatches.data != nil && (s.liveWatches.live[bucket] == nil || sealedPage) {
 		// An unseen bucket needs its own guard before a warm read can
 		// trust the new chunk. Do not wait for a parent directory event.
 		s.liveWatches.data.close()
 	}
 	mark.seal.data = nil
 	mark.seal.live[bucket] = nil
-	mark.note(ref, part)
-	mark.revision, mark.through, mark.bytes, mark.checked = h.Checksum, h.Through, h.Bytes, h.segments()
-	mark.blocked = blocked
-	s.checks[id] = mark
-	status := s.progress(ctx, pin, &h)
-	peers.published(ctx, pin, status)
-	return status, 200, nil
 }
 
 const tableLiveDigits = "0123456789abcdef"

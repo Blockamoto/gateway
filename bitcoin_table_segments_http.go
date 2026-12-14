@@ -16,6 +16,8 @@ import (
 
 type tableSegmentRequest struct {
 	AllowPeers bool     `json:"allow_peers"`
+	Keep       int      `json:"keep,omitempty"`
+	Owner      string   `json:"owner,omitempty"`
 	MaxBlocks  *int     `json:"max_blocks"`
 	Action     string   `json:"action"`
 	From       *int64   `json:"from"`
@@ -44,6 +46,8 @@ type tableSegmentStatus struct {
 	Message         string   `json:"message"`
 	Live            bool     `json:"live,omitempty"`
 	Blocked         bool     `json:"blocked,omitempty"`
+	Keep            int      `json:"keep,omitempty"`
+	Owner           string   `json:"owner,omitempty"`
 }
 type tableSegmentCheck struct {
 	seal             segmentSeal
@@ -130,6 +134,9 @@ func (s *tableSegments) status(pin tableStorePin, h *tableSegmentHead) tableSegm
 	p := h.Plan
 	id := h.id()
 	out := tableSegmentStatus{ID: id, Revision: h.revision(), Live: pin.live, From: p.From, To: p.To, FromHash: p.FromHash, ToHash: p.ToHash, Fields: p.Fields.names(), Next: h.Through + 1, Through: h.Through, VerifiedThrough: p.From - 1, Segments: h.segments(), Bytes: h.Bytes, State: "stale"}
+	if h.Window != nil {
+		out.Keep, out.Owner = h.Window.Keep, h.Window.Owner
+	}
 	v, err := s.app.openBlockHashesLocked()
 	if err != nil {
 		out.Message = err.Error()
@@ -160,7 +167,7 @@ func (s *tableSegments) status(pin tableStorePin, h *tableSegmentHead) tableSegm
 		stat.Size() < mark.headers.Size() || stat.Size() == mark.headers.Size() && !stat.ModTime().Equal(mark.headers.ModTime()) {
 		mark = tableSegmentCheck{revision: h.Checksum, through: p.From - 1, headers: stat, folder: pin.info}
 		if pin.live {
-			mark.live = id
+			mark.live = h.liveSeed()
 		}
 		s.checks[id] = mark
 	}
@@ -350,7 +357,7 @@ func (s *tableSegments) readSegment(ctx context.Context, query string, req *tabl
 			mark.trace = [32]byte{}
 			mark.seal = segmentSeal{}
 			if pin.live {
-				mark.live = id
+				mark.live = h.liveSeed()
 			}
 		}
 		mark.damaged = fmt.Sprintf("Cannot verify saved chunk %d. Restore its original file and recheck.", chunk)
@@ -525,6 +532,15 @@ func (s *tableSegments) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		var keys map[string]json.RawMessage
 		_ = json.Unmarshal(raw, &keys)
+		if keys["keep"] != nil || keys["owner"] != nil {
+			if !live || req.Action != "append" || string(keys["keep"]) == "null" ||
+				!req.validWindow() || req.Keep == 0 && keys["owner"] != nil {
+				jsonError(w, 400, fmt.Errorf("Live append requires keep from 1 to %d with a 64-character lowercase hexadecimal owner, or 0 without an owner", tableWindowMax))
+				return
+			}
+			delete(keys, "keep")
+			delete(keys, "owner")
+		}
 		if flag, ok := keys["allow_peers"]; ok {
 			if req.Action != "advance" && req.Action != "append" || string(flag) != "true" && string(flag) != "false" {
 				jsonError(w, 400, fmt.Errorf("allow_peers must be a boolean on advance or Live append"))
@@ -589,6 +605,9 @@ func (s *tableSegments) handle(w http.ResponseWriter, r *http.Request) {
 		output, code, err = s.advance(ctx, req)
 	case "resume":
 		output, code, err = s.readSegment(ctx, "", &req, live)
+		if status, ok := output.(tableSegmentStatus); err == nil && ok && status.Keep > 0 && status.State == "ready" {
+			output, code, err = s.resumeWindow(ctx, status)
+		}
 	default:
 		if live {
 			if r.URL.RawQuery != "" {

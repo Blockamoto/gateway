@@ -72,6 +72,8 @@ def main(args):
                 else:
                     cmd = ["node", str(HERE / "test-table-track-connected-browser.js"), runtime["url"],
                            phase, str(args.width), str(target), str(args.follow_minutes)]
+                    if args.window:
+                        cmd.append("window")
                 subprocess.run(cmd, check=True, timeout=360 + 60 * args.follow_minutes, env=env)
                 assert not list((profile / "indexes" / "sources").glob("*.block")), "Raw source retained"
 
@@ -81,10 +83,11 @@ if __name__ == "__main__":
     parser.add_argument("--client", type=Path, required=True)
     parser.add_argument("--headers", type=Path, required=True, help="Recent public header chain")
     parser.add_argument("--width", type=int, choices=(1360, 390, 360, 320), default=1360)
+    parser.add_argument("--window", action="store_true", help="Verify three independent rolling fields and raw block bytes")
     parser.add_argument("--layout", action="store_true", help="Only test layout and range review")
     parser.add_argument("--follow-minutes", type=int, choices=range(61), default=0, metavar="0..60",
                         help="Wait up to this long for a new peer header and its Live field data")
     args = parser.parse_args()
-    if args.layout and args.follow_minutes:
+    if args.layout and (args.window or args.follow_minutes):
         parser.error("Choose either --layout or --follow-minutes")
     main(args)

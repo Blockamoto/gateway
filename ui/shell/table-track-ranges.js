@@ -44,19 +44,24 @@
       }else band(context,bin.x,y,Math.max(1,bin.width),h);
     }
   }
+  // Keep the configured start intact. Only the preview and the permission
+  // estimate use the moving window, which includes its final block.
+  function effective({from,to,keep}){
+    return {from:keep&&Number.isSafeInteger(to)?Math.max(from,to-keep+1):from,to};
+  }
   function requestWindow(marks,d,tip){
     if(!d.armed&&!d.local)return null;
     if(d.running&&Number.isSafeInteger(d.running.from)&&Number.isSafeInteger(d.running.to))
-      return {from:d.running.from,to:d.running.to};
+      return effective(d.running);
     if(d.running)return null;
-    if(d.mixed)return null;
+    if(d.mixed||d.mixedKeep||!d.local&&d.mixedLive&&marks?.out!=null)return null;
     if(d.local){
       const {from,to}=d.local,end=to??tip;
-      return Number.isSafeInteger(end)&&from<=end?{from,to:end}:null;
+      return Number.isSafeInteger(end)&&from<=end?effective({from,to:end,keep:d.keep}):null;
     }
-    if(!marks?.valid||marks.in==null&&marks.out==null)return null;
-    const from=marks.in??0,to=marks.out??tip;
-    return Number.isSafeInteger(to)&&from<=to?{from,to}:null;
+    if(marks?.valid===false||!d.keep&&(!marks?.valid||marks.in==null&&marks.out==null))return null;
+    const from=marks?.in??0,to=d.live?tip:marks?.out??tip;
+    return Number.isSafeInteger(to)&&from<=to?effective({from,to,keep:d.keep}):null;
   }
   function draw(canvas,d,{view,block,marks,healthy,tip}){
     const {width:w,height:h}=canvas.getBoundingClientRect();
@@ -123,7 +128,7 @@
       description.push((d.running?'Indexing ':d.local?'Local range ':'Global range ')+range(requested));
       canvas.dataset.requested=JSON.stringify(requested);
     }else delete canvas.dataset.requested;
-    if(d.mixed)description.push('Different ranges · expand to see each field');
+    if(d.mixed||d.mixedKeep)description.push('Different ranges · expand to see each field');
     if(d.status)description.push(d.status);
     if(!sub&&(spans.length||d.partial?.length))description.push('Shift-click to jump to a saved boundary');
     canvas.title=description.join(' · ');canvas.setAttribute('aria-label',canvas.title);
@@ -161,10 +166,14 @@
       return {from:marks?.in??0,to:marks?.out??null};
     };
     const text=p=>fmt(p.from)+' – '+(p.to===null?'tip':fmt(p.to));
-    function proposal(id,end,endHash){
+    function proposal(id,end,endHash,live=false){
       const own=local(id),marks=layout.markedRange()||{};
-      const {from,to:limit}=own||global(),to=limit??end;
-      return {id,from,to,cap:limit!==null,
+      // An explicit local Through remains a hard stop. Live follows beyond a
+      // global Out. Keep the selected historical boundary for verification.
+      const {from,to:limit}=own||global(),pastOut=!own&&live&&limit!==null;
+      const to=pastOut?end:limit??end;
+      return {id,from,to,cap:limit!==null&&!pastOut,
+        ...(pastOut?{backfill:limit,backfill_hash:marks.out_hash||undefined}:{}),
         from_hash:!own&&from===marks.in&&marks.in_hash|| (from===end?endHash:undefined),
         to_hash:!own&&to===marks.out&&marks.out_hash|| (to===end?endHash:undefined)};
     }
@@ -228,7 +237,8 @@
       hint.dataset.error=String(!!error);apply.disabled=!!error;
       explain.textContent=p.to===null?
         'A blank end uses the current tip. Only fields with Live on will follow new blocks.':
-        'An end block stops indexing there, even with Live on. Clear the end to follow new blocks.';
+        editing?'A local Through stops this field there, even with Live on. Clear it to follow the tip.':
+        'Live fields continue past Global Out to the tip. Fields with a local range keep their own end.';
       return !error;
     }
     function show(keys,label){
@@ -279,7 +289,7 @@
       validate();
     }
     doc.addEventListener('gateway:timeline-range-changed',()=>{update();paint();});
-    return {sync,local,common,proposal,make,updateButton,update,sharedControl};
+    return {sync,token:id=>ids.get(id),local,common,proposal,make,updateButton,update,sharedControl};
   }
-  win.GatewayTableTrackRanges={draw,compact,editor};
+  win.GatewayTableTrackRanges={draw,compact,editor,effective};
 })(window);

@@ -102,7 +102,8 @@ function fixture(){
   function append(body){
     const {from,from_hash,to,to_hash,fields,previous}=body;
     assert.equal(body.action,'append');assert.equal(from_hash,at(from));assert.equal(to_hash,at(to));
-    const id=sha(JSON.stringify(['live',from,from_hash,fields]));
+    const {owner,keep}=body;
+    const id=sha(JSON.stringify(keep?['window',owner,keep,fields]:['live',from,from_hash,fields]));
     const old=f.long.find(s=>s.id===id);
     assert.equal(previous,old?.revision||'','A Live append must compare the latest exact revision');
     if(f.conflict)return ok({error:'Saved progress changed'},409);
@@ -118,6 +119,12 @@ function fixture(){
     const s={live:true,id,from,from_hash,to:end,to_hash:at(end),fields,revision:sha(previous+id),state:'ready',
       through:end,verified_through:end,next:end+1,segments,checked_segments:segments,bytes:80*(end-from+1),blocked,
       message:blocked?'Missing local block '+f.gap+'.':''};
+    if(keep){
+      assert.match(owner,/^[0-9a-f]{64}$/);assert.equal(to,next);
+      const first=Math.max(from,to-keep+1),n=to-first+1;
+      Object.assign(s,{owner,keep,from:first,from_hash:at(first),segments:n,checked_segments:n,bytes:n*80});
+      f.runs=f.runs.filter(row=>row.source_id!==id||row.to>=first);
+    }
     if(old)Object.assign(old,s);else f.long.push(s);
     if(f.lostAppend)throw Error('Lost Live response');
     return ok(s);
@@ -424,6 +431,22 @@ async function main(){
   }
   {
     const f=fixture(),j=f.jobs;
+    j.arm(amount.id,true);j.live(amount.id,true,2);
+    await j.tip(4,at(4));
+    const selection={...span(0,4),cap:false,backfill:1,backfill_hash:at(1)};
+    for(const bad of [{backfill:5},{backfill_hash:at(2)},{cap:true}]){
+      await j.start({...selection,...bad});
+      assert.equal(j.status().state,'error');assert.equal(f.posts.length,0,'Never write through a stale Global Out');
+    }
+    await j.start(selection);
+    assert.equal(j.status().state,'following',j.status().message);
+    assert.deepEqual(j.state(amount.id).coverage,[span(3,4)]);
+    await j.tip(5,at(5));
+    assert.deepEqual(j.state(amount.id).coverage,[span(4,5)],'Global Out only caps fields with Live off');
+    j.destroy();
+  }
+  {
+    const f=fixture(),j=f.jobs;
     f.short={network:'mainnet',state:'partial',revision:sha('short'),from:0,to:3,
       fields:['header','transactions','inputs','outputs','value_sats'],
       coverage:[span(1,1),span(3,3)],gaps:[span(0,0),span(2,2)],
@@ -435,7 +458,7 @@ async function main(){
     assert.deepEqual(j.state(amount.id).gaps,[span(0,0),span(2,2)]);
     assert.deepEqual(j.state(hash.id).coverage,[],'A saved header is not a calculated hash');
     j.arm(hash.id,true);j.live(hash.id,true);
-    await j.tip(4,at(4));await j.start({...span(0,3),cap:true});
+    await j.tip(4,at(4));await j.start({...span(0,3),cap:true}); // Exact local end, even with Live enabled.
     assert.equal(j.status().state,'ready',j.status().message);
     assert.equal(j.status().following,false);
     assert.deepEqual(f.posts.map(x=>x.path),['calculations']);
@@ -700,6 +723,71 @@ async function main(){
     assert.deepEqual(j.state(id).coverage,[span(0,limit-1)]);
     assert.equal(f.posts.length,writes,'No writes or automatic retries at capacity');
     j.destroy();
+  }
+  {
+    const f=fixture(),j=f.jobs,raw=GatewayTableSources.tracks[0];
+    const total=custom(f.book),id=total.id;
+    j.sync([time,raw,amount,total]);
+    assert.deepEqual(j.state(raw.id).fields,['header','block']);
+    assert(!j.state(amount.id).fields.includes('block'));
+    await j.tip(10,at(10));j.arm(time.id,true);
+    await j.start({ranges:[requestRange(time.id,8,10)]});
+    const fixed=structuredClone(f.long);
+    j.arm(time.id,false);
+    for(const [track,keep] of [[raw,2],[total,3],[amount,1]]){
+      j.arm(track.id,true);
+      assert.throws(()=>j.live(track.id,true,-1));
+      assert.throws(()=>j.live(track.id,true,4097));
+      j.live(track.id,true,keep);
+      assert.equal(j.state(track.id).keep,keep);
+    }
+    const ranges=[raw,total,amount].map(t=>requestRange(t.id,0,10,false));
+    await j.start({ranges:ranges.map(r=>({...r,keep:99}))});
+    assert.equal(j.status().state,'error');assert.deepEqual(f.long,fixed,'Stale review is harmless');
+    await j.start({ranges,allow_peers:true});
+    assert.equal(j.status().state,'following',j.status().message);
+    assert.deepEqual(j.state(raw.id).coverage,[span(9,10)]);
+    assert.deepEqual(j.state(amount.id).coverage,[span(10,10)]);
+    assert.deepEqual(j.state(id).coverage,[span(8,10)]);
+    assert.equal(f.runs.length,3);
+    assert.equal(new Set(f.long.filter(s=>s.keep).map(s=>s.owner)).size,3);
+    await j.tip(12,at(12));
+    assert.equal(j.status().state,'following',j.status().message);
+    assert.deepEqual(j.state(raw.id).coverage,[span(11,12)]);
+    assert.deepEqual(j.state(amount.id).coverage,[span(12,12)]);
+    assert.deepEqual(j.state(id).coverage,[span(10,12)]);
+    assert.deepEqual(f.runs.map(r=>r.from),[10,11,12]);
+    assert.deepEqual(f.long.filter(s=>!s.live),fixed);
+    assert(f.posts.filter(p=>p.action==='append').every(p=>p.from>=8&&p.to<=12));
+    j.stop();
+    const writes=f.posts.length,reopen=f.open();
+    reopen.sync([raw,total,amount,time]);
+    await reopen.tip(12,at(12));await reopen.refresh();
+    assert.equal(reopen.status().armed,0);assert.equal(reopen.state(id).coverage.length,0);
+    assert.deepEqual(reopen.state(raw.id).coverage,[span(11,12)]);
+    assert.deepEqual(reopen.state(time.id).coverage,[span(8,10)],'A rolling receipt must not expand fixed coverage');
+    reopen.arm(id,true);reopen.live(id,true,3);
+    await reopen.start({ranges:[requestRange(id,0,12,false)]});
+    assert.equal(reopen.status().state,'following',reopen.status().message);
+    assert.deepEqual(reopen.state(id).coverage,[span(10,12)]);
+    assert.equal(f.posts.length,writes,'Recheck retained receipts without appending');
+    reopen.stop();reopen.arm(id,false);
+    reopen.arm(amount.id,true);reopen.live(amount.id,true,1);
+    f.gap=13;
+    await reopen.start({ranges:[requestRange(amount.id,0,12,false)]});
+    await reopen.tip(13,at(13));
+    assert.equal(reopen.status().state,'blocked',reopen.status().message);
+    assert.deepEqual(reopen.state(amount.id).coverage,[span(12,12)],'A gap preserves the last complete window');
+    reopen.destroy();
+  }
+  {
+    const f=fixture(),j=f.jobs;
+    f.book=makeBook('Total = [block.0.height] + height');
+    const field=custom(f.book);j.sync([field]);j.arm(field.id,true);j.live(field.id,true,2);
+    assert.equal(j.state(field.id).fixedInputs,true);
+    await j.start({ranges:[requestRange(field.id,0,3,false)]});
+    assert.match(j.status().message,/fixed block references/i);
+    assert.equal(f.posts.length,0);j.destroy();
   }
   assert.equal(workers,0,'Workers must be released on all exit paths');
   console.log('Table track jobs passed · independent drafts, local slices, verified results, gaps, interruptions and Live boundaries');

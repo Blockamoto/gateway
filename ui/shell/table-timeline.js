@@ -1,6 +1,6 @@
 'use strict';
-// A track is a Table column. The layout may change, but the scope used by
-// formulas, coverage and indexing always comes from the column definition.
+// Columns keep their original scope when moved. Data sources can also have
+// independent retention tracks without adding multi-megabyte cells to Table.
 (function(win){
   const fieldKey=f=>f.scope+':'+f.name.toLowerCase();
   const count=n=>n.toLocaleString('en-US');
@@ -13,7 +13,7 @@
   };
   function catalogue(book){
     const sheet=win.GatewayBitcoinSheet,formulas=win.GatewayBitcoinFormulas;
-    const hidden=new Set(book.hidden),all=[];
+    const hidden=new Set(book.hidden),all=[...(win.GatewayTableSources?.tracks||[])];
     for(const group of sheet.fieldGroups){
       const scope=group==='headers'?'blocks':group;
       const native=[];
@@ -36,7 +36,7 @@
   }
   function mount(layout,{doc,node,button,open,inspect,workbook,refresh}){
     const {host,drawLane,redraw,expand,reveal,showTable,markedRange,viewRange}=layout;
-    const titles={...win.GatewayBitcoinSheet.titles,headers:'Header',saved:'Saved data'};
+    const titles={...win.GatewayBitcoinSheet.titles,headers:'Header',sources:'Bitcoin data',saved:'Saved data'};
     const preference='gateway.table.track-disclosure.v1';
     const branches=new Map(),tracks=new Map(),fields=new Map();
     let model,structure='',lanes=[],columns=[],expanded=new Set(['blocks']),lastSource='';
@@ -150,12 +150,14 @@
     function addField(parent,f,depth,relocated=false){
       const track=makeRow(parent,depth),{row,title}=track;
       row.dataset.trackId=f.id;row.dataset.scope=f.scope;
+      if(f.sourceKey)row.dataset.sourceField=f.sourceKey;
       if(f.formula)row.dataset.formula='true';
       if(f.member){row.dataset.tableField=fieldKey(f.member);fields.set(fieldKey(f.member),row);}
       const description=titles[f.group]+' · '+f.name;
       const label=button(null,f.key?.endsWith('_count')&&f.key!=='transaction_count'?f.name+' · count':f.name,()=>{
-        showTable();inspect(f);
-      },'Inspect '+description+(f.formula?' formula':''),'tf-track-name');
+        showTable();
+        if(f.sourceKey)open(true,{long:true});else inspect(f);
+      },f.sourceKey?'View saved ranges for '+f.name:'Inspect '+description+(f.formula?' formula':''),'tf-track-name');
       const badge=node('span',f.formula?'ƒx':'','tf-track-type');
       badge.setAttribute('aria-hidden','true');
       title.append(positions.grip(f.id,f.name),badge,label);
@@ -246,6 +248,8 @@
       fields.clear();tracks.clear();branches.clear();lanes=[];
       positions.arrange(columns,categories);
       controls.ranges.sync(columns);
+      // Keep file retention independent of Arm all on the Blocks group.
+      for(const source of positions.rows('sources'))addField(content,source,0);
       addGroup(content,'blocks',0);
       for(const cat of categories)if(!cat.parent)addCategory(content,cat,0);
       for(const [id,branch] of branches){

@@ -47,7 +47,8 @@ type tableSegmentHead struct {
 	Pages          []string
 	Tail           []tableSegmentRef
 	Checksum       string
-	Live           string `json:",omitempty"`
+	Live           string           `json:",omitempty"`
+	Window         *tableLiveWindow `json:",omitempty"`
 }
 
 func (plan tableSegmentPlan) id() string {
@@ -71,9 +72,12 @@ func (h *tableSegmentHead) valid(id string) bool {
 		p.Verifier != blockVerifierVersion || h.id() != id || !tableSegmentRange(p.From, p.To) ||
 		h.Live != "" && (!recipeStoreHashValid(h.Live) || h.Through != p.To) ||
 		!recipeStoreHashValid(p.FromHash) || !recipeStoreHashValid(p.ToHash) ||
-		h.Checksum != h.digest() || len(h.Pages) > tableSegmentMaxPages || len(h.Tail) >= tableSegmentPageSize ||
+		h.Checksum != h.digest() || len(h.Pages) > tableSegmentMaxPages || h.Window == nil && len(h.Tail) >= tableSegmentPageSize ||
 		h.Through < p.From-1 || h.Through > p.To || h.Bytes < 0 || int64(h.segments()) > h.Through-p.From+1 {
 		return false
+	}
+	if h.Window != nil {
+		return h.validWindow()
 	}
 	for _, v := range h.Pages {
 		if !recipeStoreHashValid(v) {
@@ -198,7 +202,7 @@ func (p tableStorePin) writeSegmentObject(ctx context.Context, data []byte) (str
 	return key, p.save(ctx, path, data)
 }
 func (h *tableSegmentHead) append(ctx context.Context, p tableStorePin, fields *bitcoinFieldSet, data []byte) error {
-	if fields.meta.From != h.Through+1 || fields.meta.Fields != h.Plan.Fields || fields.meta.To > h.Plan.To {
+	if h.Window != nil || fields.meta.From != h.Through+1 || fields.meta.Fields != h.Plan.Fields || fields.meta.To > h.Plan.To {
 		return errTableSegmentDamage
 	}
 	key, err := p.writeSegmentObject(ctx, data)
@@ -229,6 +233,9 @@ func (h *tableSegmentHead) ref(p tableStorePin, chunk int) (tableSegmentRef, err
 	var zero tableSegmentRef
 	if chunk < 0 || chunk >= h.segments() {
 		return zero, fmt.Errorf("chunk is outside the saved range")
+	}
+	if h.Window != nil {
+		return h.Tail[chunk], nil
 	}
 	refs, err := h.refs(p, chunk/tableSegmentPageSize)
 	if err != nil {

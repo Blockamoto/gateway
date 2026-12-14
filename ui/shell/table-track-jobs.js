@@ -61,6 +61,12 @@
   }
 
   function plan(field,book){
+    if(field.sourceKey){
+      const selected=host.GatewayTableSources.tracks.find(row=>row.id===field.id&&row.sourceKey===field.sourceKey);
+      check(selected,'Unknown Bitcoin data track.');
+      const fields=[...selected.fields];
+      return {book:null,fields,pins:[],needs:()=>fields};
+    }
     const isolated=isolate(field,book);
     const refs=isolated?.fields||[{scope:field.scope,references:[field.key]}];
     const pins=[];
@@ -84,6 +90,10 @@
   // A short snapshot can contain different holes in each field group.
   // A long run exposes its checked prefix, but calculations need a complete run.
   function supports(row,source){
+    // Expiring coverage must never substitute for data requested permanently.
+    // At rest, show this track's own retained windows alongside fixed history.
+    if(row.owner!==undefined&&(source.owner||null)!==row.owner)return false;
+    if(source.owner&&(!row.windowTag||!source.owner.startsWith(row.windowTag)))return false;
     return row.needs(source.fields).every(k=>source.fields.includes(k));
   }
   function spans(row,source){
@@ -125,8 +135,11 @@
         const prior=rows.get(id);
         if(prior?.signature===signature)continue;
         if(prior)remove(prior);
-        const row={...field,signature,armed:false,live:false,state:'idle',message:'',fields:[]};
-        try{Object.assign(row,plan(field,book??={...workbook()}));}
+        const row={...field,signature,armed:false,live:false,keep:0,state:'idle',message:'',fields:[]};
+        try{
+          Object.assign(row,plan(field,book??={...workbook()}));
+          row.windowTag=tail?.ownerTag(row);
+        }
         catch(e){row.state='unavailable';row.message=reason(e);}
         rows.set(id,row);
       }
@@ -148,20 +161,25 @@
       const r=rows.get(id);
       if(!r||!r.needs||r.armed===!!on)return;
       r.armed=!!on;
-      if(!on){r.live=false;cancel(r);}
+      if(!on){r.live=false;r.keep=0;cancel(r);r.owner=undefined;r.cache=null;}
       r.state=on?'armed':'idle';r.message='';
       if(!watching().length&&report.state==='following')say('stopped','Following stopped. Saved fields are unchanged.');
       else notify();
     }
-    function live(id,on){
+    function live(id,on,keep=0){
       const r=rows.get(id);
-      if(!r?.armed||r.live===!!on)return;
-      r.live=!!on;
+      if(!r?.armed||r.live===!!on&&(!on||r.keep===keep))return;
+      if(on){
+        check(!active(r)&&!r.watch,'Stop this track before changing how much it keeps.');
+        check(keep===0||tail?.keepValid(keep),'Keep all or choose 1 to 4,096 recent blocks.');
+      }
+      r.live=!!on;r.keep=on?keep:0;
       if(!on){
         r.watch=null;
-        if(job?.following&&active(r))cancel(r);
+        if((job?.following||r.owner)&&active(r))cancel(r);
         else if(active(r))job.selected.get(r).follow=false;
         if(r.state==='following'||job?.following&&r.state==='indexing')r.state='ready';
+        if(r.owner&&r.state==='indexing')r.state='stopped';
         r.message='';
       }
       if(!watching().length&&report.state==='following')say('stopped','Following stopped. Saved fields are unchanged.');
@@ -201,7 +219,7 @@
       const missing=height(from)&&height(to)?gaps(checked,from,to):[];
       const through=missing.length?missing[0].from-1:to;
       const total=r.from==null?0:r.to-r.from+1;
-      return {id,armed:r.armed,live:r.live,following:caughtUp(r)&&!active(r),busy:active(r),available:!!r.needs,
+      return {id,armed:r.armed,live:r.live,keep:r.keep,fixedInputs:!!r.pins?.length,following:caughtUp(r)&&!active(r),busy:active(r),available:!!r.needs,
         from:r.from??null,to:r.to??null,cap:!!r.cap,allowPeers:!!r.allowPeers,total,
         completed:total?total-missing.reduce((n,s)=>n+s.to-s.from+1,0):0,
         state:r.state,message:r.message,fields:r.fields.slice(),coverage:checked,saved,gaps:missing,
@@ -334,6 +352,7 @@
         const body={action:'resume',id:s.id,previous:s.revision};
         const next=host.GatewayTableSegments.validate(await request(s.live?'live':'segments',signal,body));
         check(next.id===s.id&&!!next.live===!!s.live&&next.revision===s.revision&&
+          next.keep===s.keep&&next.owner===s.owner&&
           next.from===s.from&&next.to===s.to&&next.from_hash===s.from_hash&&next.to_hash===s.to_hash&&
           next.fields.join()===s.fields.join()&&next.segments===s.segments&&next.through===s.through&&
           next.checked_segments===s.checked_segments+1&&next.verified_through>s.verified_through&&
@@ -413,6 +432,8 @@
     }
 
     function resultName(r,from,to){
+      // Isolate per-height receipts even if two policies use identical code.
+      if(r.owner)return r.owner+'@'+from;
       const suffix=' · '+range(from,to);
       return Array.from(r.name).slice(0,80-suffix.length).join('')+suffix;
     }
@@ -457,6 +478,68 @@
         signal.removeEventListener('abort',stop);
         if(!signal.aborted)stop();
       }
+    }
+
+    async function indexWindow(r,target,signal){
+      const {keep,owner,to}=target;
+      check(keep===r.keep&&owner===r.owner&&tail.keepValid(keep),'Live settings changed. Review this window again.');
+      const start=Math.max(r.origin,to-keep+1);
+      const matches=sources.filter(s=>s.live&&s.owner===owner);
+      check(matches.length<=1,'Duplicate Live window. Verify the index before continuing.');
+      let source=matches[0];
+      if(source?.state==='resume')source=await recheckSource(r,source,signal);
+      if(source){
+        check(source.keep===keep&&supports(r,source)&&source.to<=to&&source.from<=start,
+          'The saved Live window changed. Reopen the range.');
+        check(source.to+1>=target.from,'This window is behind the selected range. Set From to the first required block to start a new window.');
+      }else if(liveData.ids.size>=tail.limit){
+        throw blocked('This profile already has 64 Live series. Continue an existing series.');
+      }
+      // Each receipt belongs to one block. A failed evaluation leaves that
+      // source available for a retry. Do not append again until it succeeds.
+      const evaluateAt=async n=>{
+        const result=await resultTarget(r,n,n,true);
+        if(result.existing){
+          check(result.existing.state==='ready'&&bound(result.existing,source)&&
+            result.existing.from===n&&result.existing.to===n,'The saved Live field no longer matches its block.');
+          if(verified.get(identity(result.existing))===result.existing.revision)return;
+        }
+        await calculate(r,source,n,n,result,signal);
+      };
+      if(!job.following&&source&&r.book){
+        for(let n=start;n<=source.to;n++){
+          signal.throwIfAborted();
+          await evaluateAt(n);
+        }
+      }
+      for(let at=source?source.to+1:start;at<=to;at++){
+        signal.throwIfAborted();
+        const prior=source;
+        if(r.book&&runs.length-ordinaryCount>=tail.receipts&&
+          !runs.some(run=>run.live&&run.source_id===prior?.id&&run.to<=at-keep)){
+          throw blocked('The Live calculation catalogue is full. No existing data was replaced.');
+        }
+        const expected=at===to?target.last:at===target.from?target.first:null;
+        source=await tail.advanceWindow({request,signal,anchor,source,fields:r.fields,at,expected,owner,keep});
+        if(source.state==='resume')source=await recheckSource(r,source,signal);
+        liveData.ids.add(source.id);
+        sources=sources.filter(s=>s.id!==source.id);sources.push(source);
+        if(prior){
+          // Carry only the verified intersection into the next revision.
+          runs=runs.filter(run=>{
+            if(!run.live||run.source_id!==prior.id)return true;
+            if(run.to>=source.from)return true;
+            verified.delete(identity(run));return false;
+          }).map(run=>bound(run,prior)?{...run,current_source_revision:source.revision}:run);
+        }
+        r.from=Math.max(r.from,source.from);
+        progress(r,'Saved inputs through '+fmt(at)+'.');
+        if(r.book)await evaluateAt(at);
+      }
+      check(source&&source.from===start&&source.to===to&&source.to_hash===target.last,
+        'The Live window does not contain the selected end block.');
+      r.from=start;r.first=source.from_hash;
+      await anchor(to,target.last,signal);
     }
 
     async function index(r,{from,to,pins},signal){
@@ -536,13 +619,22 @@
       for(const item of list){
         const r=rows.get(item?.id);
         check(r?.armed&&!selected.has(r),'Review one range for each armed field.');
-        const {from,to,from_hash,to_hash,cap}=item;
+        const {from,to,from_hash,to_hash,cap,backfill,backfill_hash}=item;
+        const keep=r.live?r.keep:0;
+        check(item.keep===undefined||item.keep===keep,'The Live window changed. Review it again.');
+        check(!keep||tail.keepValid(keep)&&!r.pins.length,
+          r.name+' · Fixed block references require Keep all.');
         check(height(from)&&height(to)&&from<=to&&to-from<1048576&&typeof cap==='boolean',
           r.name+' · Choose an ordered range of up to 1,048,576 local blocks.');
         check(!tipNow||to<=tipNow.height,r.name+' · Choose an end on the selected chain.');
         check((from_hash==null||hash(from_hash))&&(to_hash==null||hash(to_hash)),
           r.name+' · Check the saved block hashes.');
-        selected.set(r,{from,to,from_hash,to_hash,cap,follow:!cap&&r.live,allowPeers:options.allow_peers===true});
+        check(backfill==null||r.live&&!cap&&height(backfill)&&backfill>=from&&backfill<=to&&
+          (backfill_hash==null||hash(backfill_hash)),r.name+' · Check Global Out before following.');
+        const first=keep?Math.max(from,to-keep+1):from;
+        const owner=keep?tail.ownerFor(r.windowTag,keep,from,cap?to:null):null;
+        selected.set(r,{from:first,to,from_hash:first===from?from_hash:null,to_hash,cap,keep,owner,
+          origin:from,originHash:from_hash,backfill,backfill_hash,follow:!cap&&r.live,allowPeers:options.allow_peers===true});
       }
       return selected;
     }
@@ -564,6 +656,8 @@
             r.name+' · Saved coverage changed. Recheck the range before following.');
           await boundary(r.to,r.last);
         }
+        if(target.originHash&&target.from!==target.origin)await boundary(target.origin,target.originHash);
+        if(target.backfill!=null&&target.backfill_hash)await boundary(target.backfill,target.backfill_hash);
         target.first=await boundary(target.from,target.from_hash);
         target.last=await boundary(target.to,target.to_hash);
         target.pins=await fixedInputs(r,target.to,signal,byHash);
@@ -574,8 +668,9 @@
       const ctrl=new AbortController(),signal=ctrl.signal;
       const live=new Set();
       for(const [r,target] of selected){
-        if(target.follow)live.add(r);
-        if(!following)Object.assign(r,{from:target.from,to:target.to,cap:target.cap,allowPeers:target.allowPeers});
+        if(target.follow||target.keep)live.add(r);
+        if(!following)Object.assign(r,{from:target.from,to:target.to,cap:target.cap,allowPeers:target.allowPeers,
+          owner:target.owner,cache:null,origin:target.origin});
         r.state='indexing';r.message='Checking the selected range…';
       }
       const batch=job={ctrl,selected,following,live,blocked:new Map(),failed:new Map(),prefixes:new Map()};
@@ -597,7 +692,8 @@
             r.to=target.to;r.last=target.last;
             if(batch.live.has(r)&&(!liveData||liveData.issue))
               throw blocked(liveData?.issue||'Live data is unavailable. Check Gateway or set Out to save a fixed range.');
-            await index(r,target,local);
+            if(r.owner)await indexWindow(r,target,local);
+            else await index(r,target,local);
             local.throwIfAborted();
             success.push(r);
           }catch(e){
@@ -644,7 +740,7 @@
       while(!dead&&!job&&!doc.hidden&&watching().length&&height(tipNow?.height)){
         const pending=new Map();
         for(const r of watching())if(!caughtUp(r))
-          pending.set(r,{from:r.to+1,to:tipNow.height,to_hash:tipNow.hash,cap:false,follow:true});
+          pending.set(r,{from:r.to+1,to:tipNow.height,to_hash:tipNow.hash,cap:false,follow:true,keep:r.keep,owner:r.owner});
         if(!pending.size)break;
         await run(pending,true);
       }

@@ -14,10 +14,21 @@ The Timeline mirrors the fields visible in **Table → Fields**. A track shows t
 
 - **Global** uses the Timeline’s In and Out marks. With both clear, the range starts at Genesis and runs to the selected tip. Endpoints are inclusive.
 - The bracket on a field or group sets a local range. **Visible range** copies the current view. **Full chain** starts at 0 with an open end. **Use global** removes the override. Moving a field keeps the range attached to the field.
-- **Arm** selects the fields to run. A partly filled group has a mix of selected and unselected fields. **Live** follows new blocks after catch-up for armed fields with an open end. An explicit **Through block** caps that field even with Live on.
+- **Arm** selects the fields to run. A partly filled group has a mix of selected and unselected fields. With Live off, **Global Out** is the end of the selected range. Turning **Live** on continues past Global Out to the current tip, then follows new blocks. A **local Through** is a hard stop for that field. Clear it or choose **Use global** to follow the tip.
 - **Play** opens a review. Only **Start** authorizes indexing. If the tip changes while reviewing an open end, reopen the review. If a block is missing, verified chunks remain. Check the first gap and start again.
 - Keep the tab visible for Live. **Stop**, hiding the tab and closing the page stop further work. A write already committed can remain. Reopen the same range and start again to check earlier chunks and continue. A second window can pick up saved coverage without inheriting the first window’s Arm or Live choices.
 - A shaded request is a selection. A saved range can still need a recheck. A verified band establishes which fields are available. Collapsed groups distinguish complete and partial coverage. Verifying a single block cannot establish its unspent balances.
+
+## Choose what to retain
+
+**Raw blocks** is a separate storage track above Blocks. It keeps the original serialized blocks for a range even when you have no other fields selected. **Bytes** measures a length. Arming only ordinary output amounts or locking scripts lets Gateway parse a fetched block without adding its full body to the saved field data. Some formulas use transaction bytes, including the witness ID. The review names those dependencies before Start. Turning the Raw blocks track off leaves existing saved data in place.
+
+1. Arm a field or group, open **Live**, and leave **Most recent blocks** blank to keep everything from the chosen start. Enter a whole number from 1 to 4,096 to keep that many heights, including the current tip. Changing the setting does not start a job.
+2. With **Global** set to 100–150 and the tip at 170, a field with Live off stops at 150. A field with Live and no limit saves 100–170 and follows. A field with Live set to 5 saves 166–170. If that last field has a **local** range of 140–150, it saves 146–150 and stops. A limit never takes the start earlier than your chosen From.
+3. In **Play**, check the range on each row and review download permission. A tip change can invalidate the review. Press **Start** to approve. Gateway verifies existing coverage, checks the chain and updates each rolling field in original block order. The oldest block in that window can expire only as a replacement is saved.
+4. Stop the run to change a limit. A reload remembers the limit but leaves Arm and Live off. Choosing a different start, local end, formula or limit creates an independent window. Earlier windows, separately saved history, existing raw archives and other fields keep their own data. Reducing the number does not delete a previous selection. If a window has fallen behind by more than its length, review the new start before continuing.
+
+A window limits entries **by block height**. It cannot prove that an older output has been spent. Current UTXOs need a verified state and undo history. Formulas with fixed block references require **Keep all** until their historical inputs can be pinned separately. The [retention review](TABLE-RETENTION-DESIGN.md) explains the distinction.
 
 ## Arrange the tracks
 
@@ -52,7 +63,8 @@ Use a development binary, a recent public Bitcoin header chain and Playwright fo
 ```sh
 python -B scripts/test-table-track-connected.py --client PATH_TO_CLIENT --headers PATH_TO_HEADERS_BIN --width 1360
 python -B scripts/test-table-track-connected.py --client PATH_TO_CLIENT --headers PATH_TO_HEADERS_BIN --width 320 --layout
+python -B scripts/test-table-track-connected.py --client PATH_TO_CLIENT --headers PATH_TO_HEADERS_BIN --window --width 320
 python -B scripts/test-table-track-connected.py --client PATH_TO_CLIENT --headers PATH_TO_HEADERS_BIN --width 390 --follow-minutes 45
 ```
 
-Set `GATEWAY_TEST_BROWSER` to a browser executable if Playwright’s Chromium is unavailable. The last command waits up to 45 minutes for a real block after initial catch-up. A quiet mining interval can leave that check inconclusive. The default connected test still checks a missing body, explicit approval, verified amounts, Live scripts and restart. Run the [deterministic checks](TABLE-OFFLINE-TESTS.md) for outages, interrupted writes and competing headers as well.
+Set `GATEWAY_TEST_BROWSER` to a browser executable if Playwright’s Chromium is unavailable. The window check saves separate limits for raw bytes, amounts and a custom formula and reopens them after shutdown. Add `--follow-minutes 45` to check all three on the next peer block. The last command waits up to 45 minutes for a real block after initial catch-up. A quiet mining interval can leave that check inconclusive. The default connected test still checks a missing body, explicit approval, verified amounts, Live scripts and restart. Run the [deterministic checks](TABLE-OFFLINE-TESTS.md) for outages, interrupted writes and competing headers as well.

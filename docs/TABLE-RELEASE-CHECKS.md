@@ -2,6 +2,15 @@
 
 Use the [portable walkthrough](TABLE-INDEXING.md), [clean checkout checks](TABLE-OFFLINE-TESTS.md), [field plan](TABLE-PARITY-PLAN.md) and [46-example inventory](TABLE-RECIPE-INVENTORY.md). This is a development checkpoint. Full Bitcoin body replay and release approval remain open.
 
+## Rolling Live windows and Raw blocks
+
+[Choose retention on the Timeline](TABLE-TIMELINE.md#choose-what-to-retain). The [retention review](TABLE-RETENTION-DESIGN.md) distinguishes keeping the latest heights from preserving references to current outputs. The [validation review](TABLE-NODE-VALIDATION-AUDIT.md) explains why Bitcoin peer serving stays off.
+
+- A connected 320-pixel browser on Windows followed a real peer announcement from 980191 to 980192. The original blocks, output amounts and a custom next-height formula kept 1, 2 and 3 heights respectively. All three moved past Global Out. The folded tracks were checked separately because mixed ranges need separate progress. After shutdown, all three reopened with zero new downloads. In another run the tip advanced between launches and the second launch fetched only the new block.
+- The desktop version saved those windows at 980193 with two downloads. Raw bytes matched the selected header. Amounts and the custom formula used separate sources. The restart fetched no new block.
+- Focused tests checked wrong-owner receipts, repeated arrivals, shared chunks, missed file notices and interrupted releases. A full 4,096-receipt fixture at the storage limit replaced the expiring receipt and preserved the other 4,095. Checking this many receipts took about 16 seconds on the final isolated Windows run. An earlier sequential implementation timed out under load. Treat a full catalogue as a stress case. The test does not establish sustained throughput over the whole chain.
+- A phone width here means a touch-enabled desktop browser. This is a private preview. Long-duration replay, physical mobile testing and production readiness are separate checks.
+
 ## Connected Timeline checkpoint
 
 The [field controls](TABLE-TIMELINE.md) were tested in separate Windows profiles with Bitcoin peers and header sync enabled. The desktop and 320-pixel phone layouts indexed amounts and locking scripts from the same recent block with one peer download. A restart read those fields without another download. In the follow test, scripts advanced from height 980186 to 980187 while a fixed amount track stayed at 980186. A tip in this report identifies the test data, not the current network height.

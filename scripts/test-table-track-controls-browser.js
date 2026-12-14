@@ -63,7 +63,18 @@ async function check(browser){
     const toggle=draft.locator('[data-track-group="'+id+'"] .tf-branch-toggle');
     if(await toggle.getAttribute('aria-expanded')!=='true')await hit(toggle);
   }
-  const action=(row,name)=>hit(row.locator('.tf-'+name));
+  const action=async(row,name,keep='')=>{
+    const button=row.locator('.tf-'+name);
+    const active=name==='live'&&await button.getAttribute('aria-pressed')==='true';
+    await hit(button);
+    if(name==='live'){
+      const modal=el('tf-live-dialog');
+      await modal.waitFor();
+      if(!active)await el('tf-live-keep').fill(keep);
+      await hit(el(active?'tf-live-off':'tf-live-apply'));
+      await modal.waitFor({state:'hidden'});
+    }
+  };
   const status=()=>draft.evaluate(()=>timeline.tableControls().stats());
   const coverage=row=>row.locator('canvas').evaluate(c=>JSON.parse(c.dataset.coverage));
   const wait=async states=>{

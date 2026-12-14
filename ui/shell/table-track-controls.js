@@ -6,9 +6,113 @@
   const height=n=>Number.isSafeInteger(n)&&n>=0&&n<=2147483647;
   const running=s=>s.busy||s.following;
   const active=(state,key)=>key==='arm'?state.armed:state.live;
+  const keepText=n=>n?'Latest '+number(n)+(n===1?' block':' blocks'):'Keep all';
+  function liveSettings({doc,node,button,layout,jobs,ranges,tip,apply}){
+    // Only remember a block count. Arming, enabling Live and starting work
+    // are separate actions that must be requested again in a new tab.
+    const key='gateway.table.track-live-keep.v1';
+    const keepLimit=win.GatewayTableTrackLive?.maxKeep??4096;
+    const saved=new Map();
+    try{
+      const values=JSON.parse(win.localStorage.getItem(key));
+      if(Array.isArray(values))for(const item of values){
+        if(Array.isArray(item)&&typeof item[0]==='string'&&Number.isInteger(item[1])&&item[1]>0&&item[1]<=keepLimit)
+          saved.set(item[0],item[1]);
+      }
+    }catch{}
+    const choice=s=>s.live?s.keep||0:saved.get(ranges.token(s.id))||0;
+    const common=states=>{
+      const first=choice(states[0]);
+      return states.every(s=>choice(s)===first)?first:null;
+    };
+    const popup=node('dialog',null,'tf-live-editor'),form=node('form');
+    const heading=node('h2'),context=node('p'),label=node('label','Most recent blocks');
+    const field=node('input'),help=node('p'),hint=node('p'),actions=node('div',null,'tf-move-actions');
+    popup.id='tf-live-dialog';heading.id='tf-live-title';popup.setAttribute('aria-labelledby',heading.id);
+    field.id='tf-live-keep';field.type='number';field.min='1';field.max=String(keepLimit);
+    field.step='1';field.inputMode='numeric';field.autocomplete='off';
+    help.id='tf-live-help';hint.id='tf-live-hint';hint.setAttribute('role','status');
+    field.setAttribute('aria-describedby',help.id+' '+hint.id);
+    help.textContent='Leave blank to keep the full range. Enter 1–'+number(keepLimit)+' to count back from the tip or a local end, including that block.';
+    label.append(field);
+    const off=button('live-off','Turn off Live',()=>commit(false));
+    const cancel=button('live-cancel','Cancel',()=>popup.close());
+    const save=button('live-apply','Turn on Live',null);
+    save.type='submit';form.noValidate=true;
+    actions.append(off,cancel,save);
+    form.append(heading,context,label,help,hint,actions);
+    popup.append(form);doc.body.append(popup);
+    let editing=[];
+    const value=()=>field.value===''?0:field.valueAsNumber;
+    function validate(){
+      if(!popup.open)return false;
+      const states=editing.map(({id})=>jobs.state(id));
+      const changed=editing.some(({id,token},i)=>ranges.token(id)!==token||!states[i].available||!states[i].armed);
+      const busy=states.some(running),n=value();
+      const invalid=field.validity.badInput||field.value!==''&&(!/^\d+$/.test(field.value)||!Number.isInteger(n)||n<1||n>keepLimit);
+      const fixed=states.some(s=>s.fixedInputs);
+      const error=changed?'A field changed. Reopen Live settings.':
+        busy?'Stop indexing before changing the limit.':
+        invalid?'Enter a whole number from 1 to '+number(keepLimit)+', or leave blank to keep all.':
+        n&&fixed?'A formula uses a fixed block. Leave the limit blank for that field.':'';
+      const views=editing.map(({id})=>ranges.proposal(id,tip(),undefined,true));
+      const caps=views.filter(p=>p.cap).length;
+      const follow=!caps?(n?'After Start, older blocks leave this window as new ones arrive.':'After Start, Live follows new blocks.'):
+        caps===views.length?'Live stops at the local Through block.':'Only fields without a local Through block follow new blocks.';
+      let preview='';
+      if(!error&&views.length===1&&height(views[0].to)&&views[0].from<=views[0].to){
+        const {from,to}=win.GatewayTableTrackRanges.effective({...views[0],keep:n});
+        preview='Blocks '+number(from)+'–'+number(to)+'. ';
+      }
+      const pastOut=views.some(p=>p.backfill!=null)?'Live continues past Global Out. ':'';
+      const message=error||preview+pastOut+follow;
+      if(hint.textContent!==message)hint.textContent=message;
+      hint.dataset.error=String(!!error);field.setAttribute('aria-invalid',String(!!invalid||!!n&&fixed));
+      field.disabled=changed||busy;off.disabled=changed;save.disabled=!!error;
+      return !error;
+    }
+    function show(track){
+      if(popup.open)return;
+      const states=track.controlIds.map(id=>jobs.state(id)).filter(s=>s.armed&&s.available);
+      if(!states.length)return;
+      editing=states.map(({id})=>({id,token:ranges.token(id)}));
+      const n=common(states),any=states.some(s=>s.live);
+      heading.textContent='Live · '+track.label;
+      context.textContent=(track.group?'Applies to '+number(states.length)+(states.length===1?' armed field. ':' armed fields. '):'')+
+        (n==null?'These fields have different limits. Saving applies one setting to all of them.':'');
+      context.hidden=!context.textContent;
+      field.placeholder='Keep all';field.value=n?String(n):'';
+      off.hidden=!any;save.textContent=any?'Save Live':'Turn on Live';
+      popup.showModal();validate();
+      if(field.disabled)cancel.focus();else{field.focus();field.select();}
+    }
+    function commit(on){
+      if(!popup.open)return;
+      const valid=validate();
+      if(on?!valid:off.disabled||off.hidden)return;
+      const n=on?value():0;
+      if(on){
+        for(const {token} of editing)if(n)saved.set(token,n);else saved.delete(token);
+        try{win.localStorage.setItem(key,JSON.stringify([...saved]));}
+        catch{layout.notice('Live limits will last only until this tab closes.');}
+      }
+      popup.close();apply(editing.map(s=>s.id),on,n);
+    }
+    field.oninput=validate;
+    form.onsubmit=event=>{event.preventDefault();commit(true);};
+    return {show,validate,common};
+  }
   function create({doc,button,node,jobs,layout,titles,columns,paint}){
     let tip,tipHash,redrawing=false,revision,reviewTip,reviewHash,inspect=false;
     const ranges=win.GatewayTableTrackRanges.editor({doc,node,button,layout,paint,tip:()=>tip});
+    const effective=win.GatewayTableTrackRanges.effective;
+    const live=liveSettings({doc,node,button,layout,jobs,ranges,tip:()=>tip,
+      apply:(ids,on,n)=>batch(ids,id=>jobs.live(id,on,n))});
+    function batch(ids,change){
+      redrawing=true;
+      try{for(const id of ids)change(id);}
+      finally{redrawing=false;paint();}
+    }
     const box=node('dialog',null,'tf-track-confirm');
     const heading=node('h2','Index fields');
     heading.id='tf-track-title';box.setAttribute('aria-labelledby',heading.id);
@@ -33,14 +137,16 @@
         return {enabled:data.enabled===true,count:Number.isSafeInteger(data.connected)?data.connected:0};
       }catch{return null;}
     }
-    function peerOptions(info,requiresBody,needsRaw){
+    function peerOptions(info,requiresBody,raw,dependent){
       network.hidden=inspect||!requiresBody;
-      storage.hidden=inspect||!needsRaw;
-      storage.textContent=needsRaw?'These fields require saving complete block bytes on this device.':'';
+      storage.hidden=inspect||!raw&&!dependent.length;
+      const needs=dependent.length===1?' requires ':' require ';
+      storage.textContent=(raw?'The Raw blocks track saves complete block bytes on this device. ':'')+
+        (dependent.length?dependent.join(', ')+needs+(raw?'those bytes too.':'saving complete block bytes on this device.'):'');
       usePeers.checked=false;
       if(network.hidden)return;
       const following=enabled().some(f=>jobs.state(f.id).live&&!rows.get(f.id).proposal.cap);
-      const sizes=[...rows.values()].filter(r=>r.body).map(r=>r.proposal);
+      const sizes=[...rows.values()].filter(r=>r.body).map(r=>effective(r.proposal));
       const total=win.GatewayIndexTimeline.normalizeRanges(sizes).reduce((n,p)=>n+p.to-p.from+1,0);
       usePeers.disabled=!info?.enabled;
       if(usePeers.disabled){
@@ -69,14 +175,18 @@
     form.append(heading,description,list,network,storage,detailed,hint,actions);
     box.append(form);doc.body.append(box);
     const enabled=()=>columns().filter(f=>jobs.state(f.id).armed);
-    const selected=()=>enabled().map(f=>ranges.proposal(f.id,reviewTip,reviewHash));
+    const proposal=(id,end,digest)=>{
+      const state=jobs.state(id);
+      return {...ranges.proposal(id,end,digest,state.live),keep:state.live?state.keep||0:0};
+    };
+    const selected=()=>enabled().map(f=>proposal(f.id,reviewTip,reviewHash));
     const signature=()=>JSON.stringify(enabled().map(f=>[f.id,f.fingerprint,jobs.state(f.id).live,
-      ranges.local(f.id),ranges.proposal(f.id,reviewTip,reviewHash)]));
+      ranges.local(f.id),proposal(f.id,reviewTip,reviewHash)]));
     function stats(){
       const s=jobs.status();
       const previous=s.state==='ready'&&(!s.armed||!s.total||s.completed!==s.total||enabled().some(f=>{
-        const previous=jobs.state(f.id),next=ranges.proposal(f.id,tip,tipHash);
-        return previous.state!=='ready'||next.from!==previous.from||next.to!==previous.to||next.cap!==previous.cap;
+        const previous=jobs.state(f.id),next=proposal(f.id,tip,tipHash);
+        return previous.state!=='ready'||effective(next).from!==previous.from||next.to!==previous.to||next.cap!==previous.cap;
       }));
       const text=!previous&&(running(s)||['blocked','error','stopped','ready'].includes(s.state))?s.message:'';
       const choices=s.armed?number(s.armed)+' armed'+(s.live?' · '+number(s.live)+' Live':''):'';
@@ -95,13 +205,13 @@
       for(const [id,entry] of rows){
         const state=jobs.state(id);
         const p=inspect&&height(state.from)?state:entry.proposal;
-        const {from,to}=p;
+        const {from,to}=effective(p);
         const n=to-from+1;
         const source=ranges.local(id)?'Local':'Global';
-        const label=(inspect?'':source+' · ')+displayRange(p);
+        const label=(inspect?'':source+' · ')+displayRange({...p,from});
         if(entry.range.textContent!==label)entry.range.textContent=label;
-        if(entry.badge.textContent!==(!state.live?'':p.cap?'Live capped':'Live'))
-          entry.badge.textContent=!state.live?'':p.cap?'Live capped':'Live';
+        const badge=state.live?(p.cap?'Live capped':'Live')+' · '+keepText(p.keep):'';
+        if(entry.badge.textContent!==badge)entry.badge.textContent=badge;
         let note=inspect?state.message:'';
         const issue=['blocked','error'].includes(state.state)&&state.message&&
           state.from===from&&state.to<=to&&state.to>=from;
@@ -112,6 +222,7 @@
             number(count)+' verified · '+number(n-count)+' left to check':
             state.saved.some(r=>r.to>=from&&r.from<=to)?'Saved · needs a recheck':'';
           if(issue&&count<n)note=[note,state.message].filter(Boolean).join(' · ');
+          if(p.backfill!=null)note=['Live continues past Global Out ('+number(p.backfill)+')',note].filter(Boolean).join(' · ');
           if(count===n)entry.detail.dataset.issue='false';
         }
         entry.detail.hidden=!note;
@@ -122,7 +233,8 @@
       if(!box.open||inspect)return false;
       const s=stats(),marks=layout.markedRange(),requests=selected();
       const typed=requests.some(p=>!ranges.local(p.id));
-      const bad=requests.find(p=>!height(p.from)||!height(p.to)||p.from>p.to||p.to-p.from>=1048576||p.to>tip);
+      const bad=requests.find(p=>!height(p.from)||!height(p.to)||p.from>p.to||p.to-p.from>=1048576||p.to>tip||
+        p.backfill!=null&&(!height(p.backfill)||p.backfill<p.from||p.backfill>p.to));
       const stale=tip===reviewTip&&reviewHash&&tipHash!==reviewHash;
       const latest=tip!==reviewTip&&requests.some(p=>!p.cap);
       const error=!s.armed?'Arm at least one field.':revision!==signature()?'The selection changed. Reopen the review.':
@@ -130,7 +242,7 @@
         !height(reviewTip)||!height(tip)?'Waiting for the selected chain. Reopen when it is ready.':
         bad?'Check the range for '+rows.get(bad.id).name+' on the Timeline.':
         stale||latest?'The chain changed. Reopen to check the latest block.':'';
-      const distinct=new Set(requests.map(p=>[p.from,p.to,p.cap].join('/')));
+      const distinct=new Set(requests.map(p=>[effective(p).from,p.to,p.cap].join('/')));
       hint.textContent=error||s.choices+(distinct.size>1?' · '+number(distinct.size)+' ranges':'');
       hint.dataset.error=String(!!error);
       confirm.disabled=running(s)||!!error;
@@ -147,21 +259,24 @@
       inspect=running(s);reviewTip=tip;reviewHash=tipHash;revision=signature();
       heading.textContent=inspect?'Indexing status':'Index fields';
       description.textContent=inspect?s.summary:chosen.length?
-        'Gateway verifies existing data first. Each field stops at its end block or a gap.':
+        'Gateway checks saved data first. Live follows the tip unless a field has a local end. A gap pauses that field.':
         'Use the circle beside a field to arm it. Global sets the default range. Each field can use its own range.';
       rows.clear();list.replaceChildren();
-      const sources=new Set();
+      const sources=new Set(),dependent=[];
+      let raw=false;
       for(const f of chosen){
         const row=node('li'),state=jobs.state(f.id);
         const name=titles[f.group]+' / '+f.name;
         const badge=node('strong'),range=node('small',null,'tf-review-range'),detail=node('small');
         rows.set(f.id,{name,range,badge,detail,body:state.fields.some(k=>k!=='header'),
-          proposal:ranges.proposal(f.id,reviewTip,reviewHash)});
+          proposal:proposal(f.id,reviewTip,reviewHash)});
+        if(f.sourceKey==='block')raw=true;
+        else if(state.fields.includes('block'))dependent.push(name);
         row.append(node('span',name),badge,range,detail);
         list.append(row);
         for(const source of state.fields)sources.add(source);
       }
-      peerOptions(info,needsBody(),sources.has('block'));
+      peerOptions(info,needsBody(),raw,dependent);
       list.hidden=!chosen.length;
       requirements.textContent=[...sources].map(key=>key.replaceAll('_',' ')).join(', ')+
         '. Shared inputs may also fill related tracks. Only selected calculations run. '+
@@ -189,14 +304,12 @@
         const action=key==='arm'?'Arm':'Live';
         const control=layout.switchButton(key,action+' '+label);
         control.classList.add('tf-'+key);
-        control.onchange=()=>{
-          // Programmatic changes only update aria-pressed. Dispatch one paint
-          // after a category change instead of repainting for each child.
-          redrawing=true;
-          try{
-            for(const id of ids)jobs[key](id,control.checked);
-          }finally{redrawing=false;paint();}
-        };
+        if(key==='arm')control.onchange=()=>batch(ids,id=>jobs.arm(id,control.checked));
+        else{
+          // The switch reflects the committed draft while the dialog is open.
+          control.setAttribute('aria-haspopup','dialog');control.setAttribute('aria-controls','tf-live-dialog');
+          control.onclick=()=>live.show(track);
+        }
         track[key]=control;
         actions.append(control);
       }
@@ -206,20 +319,34 @@
     function sync(track,states){
       if(!track.controlIds)return;
       const members=track.controlIds.map(id=>states.get(id));
+      const available=members.filter(s=>s.available);
       ranges.updateButton(track);
       for(const key of ['arm','live']){
         const control=track[key],arm=key==='arm';
-        const valid=members.filter(s=>s.available&&(arm||s.armed));
+        const valid=arm?available:available.filter(s=>s.armed);
         const selected=valid.filter(s=>active(s,key)).length;
         const all=selected>0&&selected===valid.length;
         control.checked=all;
         control.indeterminate=selected>0&&!all;
         control.disabled=!valid.length;
-        const verb=arm?all?'Disarm':'Arm':all?'Turn off Live for':'Follow new blocks for';
-        control.title=!members.some(s=>s.available)?members[0]?.message||'No fields in this group':
-          !valid.length?'Arm a field before enabling Live':verb+' '+track.label+
-            (arm?' · Start is separate':' · Live follows after catch-up unless this field has an end block');
+        const verb=arm?all?'Disarm':'Arm':selected?'Edit Live for':'Set Live for';
+        const n=!arm&&available.length?live.common(valid.length?valid:available):0;
+        const limit=n==null?'Different limits':keepText(n);
+        control.title=!available.length?members[0]?.message||'No fields in this group':
+          !valid.length?'Arm a field before enabling Live · '+limit:verb+' '+track.label+
+            (arm?' · Start is separate':' · '+limit+' · Only a local Through stops Live');
         control.setAttribute('aria-label',(arm?'Arm ':'Live ')+track.label);
+        if(!arm){
+          control.dataset.keep=n==null?'mixed':String(n);
+          control.setAttribute('aria-description',control.title);
+          const limits=new Set(valid.map(s=>s.live?s.keep||0:0));
+          if(track.definition){
+            track.definition.keep=limits.size===1?[...limits][0]:0;
+            track.definition.mixedKeep=limits.size>1;
+            track.definition.live=all;
+            track.definition.mixedLive=selected>0&&!all;
+          }
+        }
       }
       track.row.dataset.armed=String(members.some(s=>s.armed));
       const status=members.find(s=>s.state==='error'||s.state==='blocked')||members.find(s=>s.busy)||
@@ -228,7 +355,7 @@
       else delete track.row.dataset.job;
     }
     function update(){
-      ranges.update();
+      ranges.update();live.validate();
       if(!box.open)return;
       const s=stats();
       describeRows();

@@ -83,7 +83,7 @@ async function check(browser,width){
     if(await collapse.getAttribute('aria-expanded')!=='true')await click(collapse);
     for(const name of groups)await expand(name);
   }
-  const ids=()=>tracks.locator('[data-track-id]:visible').evaluateAll(nodes=>nodes.map(n=>n.dataset.trackId));
+  const ids=()=>tracks.locator('[data-track-id]:not([data-source-field]):visible').evaluateAll(nodes=>nodes.map(n=>n.dataset.trackId));
   async function mirror(){
     const expected=[];
     for(const group of groups){
@@ -97,7 +97,11 @@ async function check(browser,width){
         expected.push([group,id]);
       }
     }
-    const actual=await tracks.locator('[data-track-id]:visible').evaluateAll(nodes=>
+    const source=tracks.locator('[data-track-id="source.block"][data-source-field="block"]');
+    assert.equal(await source.count(),1);
+    assert.equal(await source.locator('.tf-track-name').textContent(),'Raw blocks');
+    assert.equal(await source.locator('canvas:visible').count(),1);
+    const actual=await tracks.locator('[data-track-id]:not([data-source-field]):visible').evaluateAll(nodes=>
       nodes.map(n=>[n.closest('[data-track-children]')?.dataset.trackChildren,n.dataset.trackId]));
     assert.deepEqual(actual,expected,'Default tracks must mirror the section and order of every visible Table column');
     const repeated=await tracks.locator('[data-track-id]').evaluateAll(nodes=>{
@@ -105,7 +109,7 @@ async function check(browser,width){
       return ids.filter((id,i)=>ids.indexOf(id)!==i);
     });
     assert.deepEqual(repeated,[],'Collapsed branches must not contain duplicate tracks');
-    assert.equal(await tracks.locator('[data-track-id]:visible canvas:visible').count(),expected.length);
+    assert.equal(await tracks.locator('[data-track-id]:not([data-source-field]):visible canvas:visible').count(),expected.length);
   }
   async function fields(changes){
     await click(field('field-menu'));
@@ -398,10 +402,26 @@ async function check(browser,width){
     assert(await live.isDisabled());
     await hitTrack(arm);assert.equal(await pressed(arm),'true');
     assert.equal(await pressed(selectAll),'mixed');
-    await hitTrack(live);assert.equal(await pressed(live),'true');
+    const edit=field('live-dialog'),keep=field('live-keep'),apply=field('live-apply');
+    async function choose(button,amount=''){
+      await hitTrack(button);await edit.waitFor();
+      await keep.fill(amount);
+      await click(apply);await edit.waitFor({state:'hidden'});
+    }
+    await hitTrack(live);await edit.waitFor();
+    assert.equal(await keep.inputValue(),'');
+    for(const invalid of ['0','-1','1.5','4097']){
+      await keep.fill(invalid);
+      assert(await apply.isDisabled(),invalid);
+    }
+    await click(field('live-cancel'));assert.equal(await pressed(live),'false');
+    await choose(live,'12');assert.equal(await pressed(live),'true');
+    await hitTrack(live);assert.equal(await keep.inputValue(),'12');
+    await click(field('live-off'));assert.equal(await pressed(live),'false');
+    await choose(live);assert.equal(await pressed(live),'true');
     await hitTrack(arm);assert.equal(await pressed(arm),'false');
     assert.equal(await pressed(live),'false','Disarming also stops following this field');
-    await hitTrack(selectAll);await hitTrack(followAll);
+    await hitTrack(selectAll);await choose(followAll,'2');
     assert.equal(await pressed(selectAll),'true');
     assert.equal(await pressed(followAll),'true');
     assert.equal(await pressed(live),'true');
@@ -409,7 +429,7 @@ async function check(browser,width){
     await hitTrack(selectAll);
     assert.equal(await pressed(arm),'false');assert.equal(await pressed(live),'false');
     await hitTrack(track(custom).locator('.tf-arm'));
-    await hitTrack(category.locator('.tf-live'));
+    await choose(category.locator('.tf-live'));
     assert.equal(await pressed(track(custom).locator('.tf-live')),'true');
     assert.equal(await pressed(category.locator('.tf-arm')),'true');
     await click(ws.locator('.tf-track-start'));
@@ -417,7 +437,7 @@ async function check(browser,width){
     await dialog.waitFor();
     assert.deepEqual(await dialog.locator('.tf-review-fields li').evaluateAll(nodes=>
       nodes.map(n=>[n.querySelector('span').textContent,n.querySelector('strong').textContent])),
-      [['Outputs / Running sats','Live capped']],'An explicit Through block must cap Live on the selected field');
+      [['Outputs / Running sats','Live capped · Keep all']],'An explicit Through block must cap Live on the selected field');
     assert.equal(await dialog.locator('#tf-track-from, #tf-track-to').count(),0,'Play should only review existing ranges');
     assert.equal(await dialog.locator('small.tf-review-range').innerText(),'Local · 9 – 11');
     assert(await dialog.locator('.tf-confirm-start').isEnabled());
@@ -439,14 +459,14 @@ async function check(browser,width){
       ['Locking script',/^Global · 12 – 23$/]]){
       const item=rows.filter({hasText:'Outputs / '+label});
       assert.match(await item.locator('small.tf-review-range').innerText(),range,label);
-      assert.equal(await item.locator('strong').textContent(),label==='Running sats'?'Live':'');
+      assert.equal(await item.locator('strong').textContent(),label==='Running sats'?'Live · Keep all':'');
     }
     assert(await dialog.locator('.tf-confirm-start').isEnabled());
     await click(dialog.getByRole('button',{name:'Cancel',exact:true}));
     await dialog.waitFor({state:'hidden'});
     await hitTrack(category.locator('.tf-arm'));
     assert.equal(await pressed(track(custom).locator('.tf-live')),'false');
-    await hitTrack(live);
+    await choose(live,'3');
     assert.equal(await pressed(live),'true','Leave a Live field selected to exercise reload');
   }
   async function controls(){

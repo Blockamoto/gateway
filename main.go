@@ -194,6 +194,7 @@ func main() {
 		return
 	}
 
+	mobileStage("profile")
 	dataDir, err := chooseDataDir(*dataFlag)
 	var migrationRecovery *datadir.RecoveryRequired
 	if errors.As(err, &migrationRecovery) {
@@ -211,7 +212,7 @@ func main() {
 	fatalIf(os.MkdirAll(dataDir, 0755))
 	// Direct desktop launches use the same authenticated interruption recovery
 	// as the launcher. The helper's own child must reach its startup handshake.
-	if os.Getenv("GATEWAY_UPDATE_ACK_PATH") == "" {
+	if tableMobileBuild == "" && os.Getenv("GATEWAY_UPDATE_ACK_PATH") == "" {
 		exe, exeErr := os.Executable()
 		fatalIf(exeErr)
 		recovery, recoveryErr := updateapply.PendingRecovery(filepath.Dir(exe), dataDir)
@@ -238,13 +239,14 @@ func main() {
 			return
 		}
 	}
-	if !cliOnly {
+	if !cliOnly && tableMobileBuild == "" {
 		target := strings.TrimSpace(*handleURI)
 		openExisting := !*background && target == ""
 		if forwardToRunningInstance(dataDir, target, openExisting) {
 			return
 		}
 	}
+	mobileStage("lock")
 	profileLock, lockErr := cleanup.Acquire(dataDir)
 	fatalIf(lockErr)
 	defer profileLock.Close()
@@ -259,6 +261,7 @@ func main() {
 			}
 		}
 	}
+	mobileStage("storage")
 	fatalIf(migrateV02Data(dataDir))
 	fatalIf(writeCompatibilityMeta(dataDir))
 
@@ -273,21 +276,27 @@ func main() {
 		preferred:   preferred,
 		status:      appStatus{Message: "Preparing Bitcoin header cache…"},
 	}
-	exePath, err := os.Executable()
-	fatalIf(err)
-	hashes, snapshot, err := readShippedHashes(filepath.Dir(exePath))
-	if err != nil {
-		a.status.HashSnapshotError = err.Error()
+	// Android ships the verified sample in assets, with no adjacent desktop
+	// bootstrap files or executable-based update recovery.
+	if tableMobileBuild == "" {
+		exePath, err := os.Executable()
+		fatalIf(err)
+		hashes, snapshot, err := readShippedHashes(filepath.Dir(exePath))
+		if err != nil {
+			a.status.HashSnapshotError = err.Error()
+		}
+		a.shippedHashes = hashes
+		a.status.HashSnapshotCount = int64(len(hashes) / 32)
+		if len(hashes) > 0 {
+			a.status.HashSnapshotTipHash = snapshot.TipHash
+		}
 	}
-	a.shippedHashes = hashes
-	a.status.HashSnapshotCount = int64(len(hashes) / 32)
 	a.status.HashSnapshotHeight = a.shippedHashHeight()
-	if len(hashes) > 0 {
-		a.status.HashSnapshotTipHash = snapshot.TipHash
-	}
+	mobileStage("settings")
 	a.settings, err = a.loadSettings()
 	fatalIf(err)
 	if tableMobileBuild != "" {
+		mobileStage("setup")
 		fatalIf(a.prepareMobile(os.Getenv("GATEWAY_MOBILE_SETUP"), os.Getenv("GATEWAY_MOBILE_SESSION")))
 	}
 	a.initCoreBlockStore()
@@ -339,6 +348,7 @@ func main() {
 		a.superviseLiveIndexes(a.network.ctx)
 	})
 
+	mobileStage("listener")
 	ln, err := net.Listen("tcp", *httpAddr)
 	fatalIf(err)
 	url := "http://" + ln.Addr().String()
@@ -398,6 +408,7 @@ func main() {
 	a.registerUpdateRoutes(mux)
 
 	a.runtimeURL = url
+	mobileStage("runtime")
 	fatalIf(writeRuntimeInfo(dataDir, url))
 	if *domainBridgeFlag || (runtime.GOOS == "windows" && nrptRulePresent()) {
 		a.startDomainBridge()
@@ -437,6 +448,7 @@ func main() {
 
 	server := &http.Server{Handler: a.guardGateway(a.guardSatlineAPI(mux)), ReadHeaderTimeout: 5 * time.Second}
 	if tableMobileBuild != "" {
+		mobileStage("session")
 		fatalIf(a.attachMobile(server))
 	}
 	go a.acknowledgeUpdateStartup()
@@ -514,6 +526,12 @@ func openBrowser(url string) error {
 	}
 }
 func chooseDataDir(s string) (string, error) {
+	if tableMobileBuild != "" {
+		if s != "" || tableSeedSHA256 == "" {
+			return "", fmt.Errorf("invalid app profile configuration")
+		}
+		return tableDesktopProfile("")
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return "", err

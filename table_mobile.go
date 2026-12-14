@@ -114,3 +114,11 @@ func (m *mobileResolver) read(input io.Reader) {
 		}
 	}
 }
+
+// Only static stage names reach the diagnostic screen. Never send raw paths,
+// settings, peer addresses or session tokens to the UI.
+func mobileStage(stage string) {
+	if tableMobileBuild != "" {
+		fmt.Println("GatewayStage", stage)
+	}
+}

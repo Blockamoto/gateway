@@ -19,7 +19,7 @@ python3 scripts/build-table-android.py \
   --tools "$ANDROID_HOME/build-tools/36.0.0" \
   --jar "$ANDROID_HOME/platforms/android-36/android.jar" \
   --key-dir "$PRIVATE_PREVIEW_KEYS" \
-  --out build/Gateway-Table-Android-02.apk
+  --out build/Gateway-Table-Android-03.apk
 GO111MODULE=off CGO_ENABLED=0 go test -count=1 -run '^TestTable(Mobile|DesktopProfile)' .
 ```
 

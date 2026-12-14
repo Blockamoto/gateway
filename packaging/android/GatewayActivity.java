@@ -125,23 +125,46 @@ public final class GatewayActivity extends Activity {
             Process child = builder.start();
             engine = child;
             if (closing) { stopEngine(child); return; }
+            String stage = "engine launch";
+            String cause = "";
             try (BufferedReader output = new BufferedReader(new InputStreamReader(child.getInputStream()))) {
                 String line;
                 while ((line = output.readLine()) != null) {
                     if (line.equals("UI: " + origin)) {
+                        stage = "opening Table";
                         prefs.edit().putBoolean("entered", true).apply();
                         runOnUiThread(() -> open(origin, token));
+                    } else if (line.matches("GatewayStage [a-z]+")) {
+                        stage = line.substring("GatewayStage ".length());
+                    } else if (line.startsWith("ERROR:") || line.startsWith("CANNOT LINK EXECUTABLE")) {
+                        cause = describe(line);
                     } else if (line.startsWith("GatewayDNS ")) {
                         resolve(child, line.substring("GatewayDNS ".length()));
                     }
                 }
             }
             int code = child.waitFor();
-            if (!closing) runOnUiThread(() -> message("Gateway stopped (" + code + ").\nClose and reopen the app."));
+            String detail = "Preview 3 · " + stage + cause;
+            if (!closing) runOnUiThread(() -> message("Gateway stopped (" + code + ").\n" + detail +
+                "\n\nPlease share this message. Keep your app data in place."));
         } catch (Exception e) {
             if (!closing) runOnUiThread(() -> message("Gateway could not start.\n" +
                 e.getClass().getSimpleName() + " · Close and reopen the app."));
         }
+    }
+
+    private static String describe(String error) {
+        if (error.startsWith("CANNOT LINK")) return " · Android loader";
+        if (error.contains("permission denied")) return " · permission denied";
+        if (error.contains("no such file")) return " · missing file";
+        if (error.contains("address already in use")) return " · port busy";
+        if (error.contains("profile is in use")) return " · profile busy";
+        if (error.contains("incomplete Table")) return " · incomplete profile";
+        if (error.contains("checksum")) return " · sample mismatch";
+        if (error.contains("no space")) return " · storage full";
+        if (error.contains("invalid app")) return " · profile location";
+        if (error.contains("read-only")) return " · read-only storage";
+        return " · startup error";
     }
 
     // Go only requests Bitcoin seed lookups when peer discovery is enabled.

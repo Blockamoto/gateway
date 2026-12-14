@@ -91,6 +91,23 @@ type workbenchSourceBlock struct {
 	storage, peer string
 }
 
+// Request only this hash through Gateway's bounded downloader. The caller
+// owns the selected-chain recheck and any decision to retain source data.
+func (a *app) acquireWorkbenchPeerBlock(ctx context.Context, target blockTarget) (blockView, string, error) {
+	if a.network == nil || !a.network.enabled() {
+		return blockView{}, "", fmt.Errorf("Bitcoin peer networking is unavailable")
+	}
+	raw, peer, err := a.network.fetchTargetBlockContext(ctx, target)
+	if err != nil {
+		return blockView{}, peer, err
+	}
+	view, err := parseBlockAtTarget(target, raw, peer, false)
+	if err != nil {
+		a.network.rejectBlockPayload(target, peer, err)
+	}
+	return view, peer, err
+}
+
 // Acquire the exact selected body. Retention, when requested by the caller,
 // happens separately after verification.
 func (a *app) acquireWorkbenchSourceBlock(ctx context.Context, target blockTarget) (workbenchSourceBlock, error) {
@@ -112,18 +129,7 @@ func (a *app) acquireWorkbenchSourceBlock(ctx context.Context, target blockTarge
 		if err := ctx.Err(); err != nil {
 			return workbenchSourceBlock{}, err
 		}
-		if a.network == nil || !a.network.enabled() {
-			err = fmt.Errorf("Bitcoin peer networking is unavailable")
-		} else {
-			var raw []byte
-			raw, peer, err = a.network.fetchTargetBlockContext(ctx, target)
-			if err == nil {
-				view, err = parseBlockAtTarget(target, raw, peer, false)
-				if err != nil {
-					a.network.rejectBlockPayload(target, peer, err)
-				}
-			}
-		}
+		view, peer, err = a.acquireWorkbenchPeerBlock(ctx, target)
 		if err != nil {
 			if localErr != nil {
 				return workbenchSourceBlock{}, fmt.Errorf("retained block failed verification (%v); peer acquisition failed: %w", localErr, err)

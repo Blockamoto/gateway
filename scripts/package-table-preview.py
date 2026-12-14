@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package a trusted Windows Table development build with explicit offline samples.
+"""Package a trusted Windows Table development build with explicit public block data.
 
 This local-only utility is independent of the release builder. Supply a client
 compiled with -X main.portablePreviewBuild=0.8.0. It never launches the client.
@@ -74,7 +74,7 @@ def verified_headers(path):
     return data
 
 
-def package_files(client, headers, sources, heights):
+def package_files(client, headers, sources, heights, *, connected=False):
     binary = read_file(client, 128 * 1024 * 1024)
     if (not binary.startswith(b"MZ") or b"GatewayTableFormulas" not in binary
             or b"local portable development preview" not in binary):
@@ -82,7 +82,18 @@ def package_files(client, headers, sources, heights):
 
     files, data, available = sample_files(headers, sources, heights)
     files = {"GatewayClient.exe": binary, "portable.marker": b"", **files}
-    files["READ-ME.txt"] = f"""Gateway Table - offline development preview for Windows
+    # Network permission applies to this new profile only. Rebuild settings
+    # from the allowlist and preserve every other privacy and serving default.
+    mode = "offline"
+    notice = "Peer connections, serving and Bitcoin Core start disabled. Header sync is paused."
+    if connected:
+        mode = "peer-connected"
+        settings = dict(OFFLINE, network_disabled=False, headers_paused=False)
+        files[f"{DATA}/settings.json"] = (json.dumps(settings, indent=2) + "\n").encode()
+        notice = ("Gateway connects to Bitcoin peers and syncs headers on launch.\n"
+                  "Serving, LAN discovery, raw block caching and Bitcoin Core stay off.\n"
+                  "See TABLE-TIMELINE.md to review a range before requesting missing blocks.")
+    files["READ-ME.txt"] = f"""Gateway Table - {mode} development preview for Windows
 
 Extract the entire ZIP to a short, new path before starting GatewayClient.exe.
 Keep portable.marker and {DATA} next to the executable. Launching the
@@ -90,7 +101,7 @@ executable alone in another folder starts a different profile at Genesis.
 
 Open Table. There are headers from 0 through {len(data) // 80 - 1}.
 Full blocks available offline: {available}.
-Peer connections, serving and Bitcoin Core start disabled. Header sync is paused.
+{notice}
 To switch to a different Table address, export your recipe first and import it
 in the new window.
 
@@ -142,7 +153,7 @@ def sample_files(headers, sources, heights):
     for name in ("TABLE-FORMULAS.md", "examples/bitcoin-fields.table.json",
                  "examples/block-rewards.table.json"):
         files[name] = read_file(ROOT / "docs" / name, DOC_LIMIT)
-    for doc in ("TABLE-INDEXING.md", "TABLE-MATCH-REVIEW.md"):
+    for doc in ("TABLE-INDEXING.md", "TABLE-MATCH-REVIEW.md", "TABLE-TIMELINE.md"):
         if (ROOT / "docs" / doc).is_file():
             files[doc] = read_file(ROOT / "docs" / doc, DOC_LIMIT)
     files[GUIDE] = read_file(ROOT / GUIDE, DOC_LIMIT)
@@ -190,7 +201,7 @@ def verify_members(archive, expected):
     return checksum.hexdigest()
 
 
-def package(client, headers, sources, heights, archive, verify=False):
+def package(client, headers, sources, heights, archive, verify=False, *, connected=False):
     if archive.suffix.lower() != ".zip" or not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*", archive.stem):
         raise ValueError("Use a .zip filename with letters, digits, periods, underscores or dashes")
     if archive.stem.endswith(".") or archive.stem.split(".")[0].upper() in {
@@ -198,7 +209,7 @@ def package(client, headers, sources, heights, archive, verify=False):
         raise ValueError("Choose a safe Windows folder name")
     if not verify and (archive.exists() or archive.is_symlink()):
         raise FileExistsError(f"Refusing to overwrite {archive}")
-    files = package_files(client, headers, sources, heights)
+    files = package_files(client, headers, sources, heights, connected=connected)
     members = {f"{archive.stem}/{name}": value for name, value in files.items()}
     if not verify:
         archive.parent.mkdir(parents=True, exist_ok=True)
@@ -220,6 +231,7 @@ def main():
     parser.add_argument("--sources", required=True, type=Path, help="directory of <block hash>.block files")
     parser.add_argument("--heights", required=True, nargs="+", type=int)
     parser.add_argument("--archive", required=True, type=Path, help="new ZIP path, e.g. build/review/Table.zip")
+    parser.add_argument("--connected", action="store_true", help="Enable Bitcoin peers and header sync on first launch")
     parser.add_argument("--verify", action="store_true", help="check an existing ZIP against these inputs")
     try:
         result = package(**vars(parser.parse_args()))

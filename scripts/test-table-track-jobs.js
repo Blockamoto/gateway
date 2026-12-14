@@ -1,0 +1,707 @@
+'use strict';
+// node scripts/test-table-track-jobs.js
+// Exercise the actual scanner and source clients against a disposable in-memory
+// Table API. No browser, network, running Gateway or saved profile is involved.
+const assert=require('node:assert/strict');
+const {createHash}=require('node:crypto');
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+global.window=global;
+if(!globalThis.crypto)globalThis.crypto=require('node:crypto').webcrypto;
+for(const file of ['bitcoin-sheet','table-expressions','table-derived','table-scan','table-export','table-runs',
+  'table-segments','table-sources','table-continuous','table-calculations','table-track-live','table-track-jobs'])
+  require('../ui/shell/'+file+'.js');
+
+const digest=x=>createHash('sha256').update(x).digest();
+const sha=x=>digest(x).toString('hex');
+const blocks=[];
+for(let height=0;height<150;height++){
+  const previous_hash=blocks.at(-1)?.block_hash||'0'.repeat(64);
+  const header=Buffer.alloc(80);
+  Buffer.from(previous_hash,'hex').reverse().copy(header,4);
+  header.writeUInt32LE(height+100,68);
+  const block_hash=digest(digest(header)).reverse().toString('hex');
+  blocks.push({height,block_hash,header_hex:header.toString('hex'),previous_hash,timestamp:height+100,transaction_count:1});
+}
+const at=i=>blocks[i].block_hash;
+const span=(from,to)=>({from,to});
+const requestRange=(id,from,to,cap=true)=>({id,from,to,cap,from_hash:at(from),to_hash:at(to)});
+const bitcoin=(scope,key)=>({scope,key,id:scope+'.'+key,name:GatewayBitcoinSheet.display(key)});
+const time=bitcoin('blocks','timestamp'),amount=bitcoin('outputs','value_sats'),hash=bitcoin('blocks','block_hash');
+const input=bitcoin('inputs','sequence'),op=bitcoin('script','opcode');
+const {columns}=GatewayBitcoinFormulas.create(GatewayBitcoinSheet,GatewayExpressions);
+function makeBook(source='Total = SCALE(Base)',external=[]){
+  const config={external,functions:['SCALE(x) = x * 2','NEVER(x) = 1 / x'],formulas:[
+    {scope:'blocks',source:'Base = height + 1'},{scope:'blocks',source},
+    {scope:'outputs',source:'Ignored = NEVER(0)'},{scope:'blocks',source:'Block hash = 9'}]};
+  const engine=GatewayExpressions.compile({columns,...config});
+  const data={format:'gateway.table/1',runtime:'quickjs-wasm-0.32.0/table-js-1',expressions:'table-expression-v1',
+    fingerprint:engine.fingerprint};
+  return {config,columns,fields:engine.fields,data};
+}
+const custom=(book,index=1)=>({...book.fields[index],id:'custom:blocks:'+book.fields[index].name.toLowerCase()});
+let workers=0;
+// The actual worker, including QuickJS and the formula validator, runs in
+// a fresh global object. Only the worker message port is emulated.
+const scripts=new Map();
+global.Worker=class {
+  constructor(route){
+    assert.equal(route,'/shell/table-worker.js');
+    const context=this.context=vm.createContext({TextEncoder,TextDecoder,performance,atob,btoa,setTimeout,clearTimeout,URL,crypto});
+    context.self=context;
+    context.importScripts=(...urls)=>urls.forEach(url=>{
+      assert.match(url,/^\/shell\/table-[a-z]+\.js$/);
+      if(!scripts.has(url))scripts.set(url,new vm.Script(fs.readFileSync(path.join(__dirname,'../ui',url),'utf8'),{filename:url}));
+      scripts.get(url).runInContext(context);
+    });
+    context.postMessage=data=>{if(this.context)this.onmessage({data:structuredClone(data)});};
+    context.importScripts(route);workers++;
+  }
+  postMessage(data){this.context.onmessage({data:structuredClone(data)});}
+  terminate(){this.context=null;workers--;}
+};
+
+function fixture(){
+  const doc=new EventTarget(),win=doc.defaultView=new EventTarget();
+  const f={doc,book:makeBook(),short:{state:'empty'},long:[],runs:[],posts:[],reads:[],values:[],updates:0,chunk:2};
+  const ok=(body,status=200)=>({ok:status===200,status,json:async()=>structuredClone(body)});
+  function segment(body){
+    const {action,from,to,from_hash,to_hash,fields}=body;
+    if(action==='create'){
+      assert.equal(from_hash,at(from));assert.equal(to_hash,at(to));
+      const id=sha(JSON.stringify([from,to,fields]));
+      let s=f.long.find(a=>a.id===id);
+      if(!s){
+        s={id,from,to,fields,from_hash,to_hash,state:'active',revision:sha(id),through:from-1,
+          verified_through:from-1,next:from,segments:0,checked_segments:0,bytes:0};
+        f.long.push(s);
+      }
+      return ok(s);
+    }
+    const s=f.long.find(a=>a.id===body.id);
+    assert.equal(s.revision,body.previous);
+    if(action==='resume'){
+      assert.equal(s.state,'resume');
+      s.checked_segments++;
+      s.verified_through=Math.min(s.through,s.verified_through+2);
+      s.state=s.checked_segments<s.segments?'resume':s.through===s.to?'ready':'active';
+    }else{
+      assert.equal(action,'advance');
+      if(f.conflict)return ok({error:'Saved progress changed'},409);
+      let end=Math.min(s.through+2,s.to);
+      const blocked=s.fields.length>1&&s.next<=f.gap&&end>=f.gap;
+      if(blocked)end=f.gap-1;
+      if(end>s.through){
+        s.bytes+=160;s.through=end;s.next=end+1;s.verified_through=end;
+        s.segments++;s.checked_segments++;s.revision=sha(s.revision);
+      }
+      s.state=blocked?'blocked':s.through===s.to?'ready':'active';
+      if(blocked)s.message='Missing local block '+s.next+'.';
+    }
+    return ok(s);
+  }
+  function append(body){
+    const {from,from_hash,to,to_hash,fields,previous}=body;
+    assert.equal(body.action,'append');assert.equal(from_hash,at(from));assert.equal(to_hash,at(to));
+    const id=sha(JSON.stringify(['live',from,from_hash,fields]));
+    const old=f.long.find(s=>s.id===id);
+    assert.equal(previous,old?.revision||'','A Live append must compare the latest exact revision');
+    if(f.conflict)return ok({error:'Saved progress changed'},409);
+    const next=old?.next??from;
+    assert(to>=next&&to-next<512);
+    let end=Math.min(next+f.chunk-1,to);
+    const blocked=fields.length>1&&next<=f.gap&&end>=f.gap;
+    if(blocked){
+      if(next===f.gap)return ok({error:'Missing local block '+next+'.'},409);
+      end=f.gap-1;
+    }
+    const segments=(old?.segments||0)+1;
+    const s={live:true,id,from,from_hash,to:end,to_hash:at(end),fields,revision:sha(previous+id),state:'ready',
+      through:end,verified_through:end,next:end+1,segments,checked_segments:segments,bytes:80*(end-from+1),blocked,
+      message:blocked?'Missing local block '+f.gap+'.':''};
+    if(old)Object.assign(old,s);else f.long.push(s);
+    if(f.lostAppend)throw Error('Lost Live response');
+    return ok(s);
+  }
+  win.fetch=global.fetch=async (url,options)=>{
+    options.signal.throwIfAborted();
+    assert.equal(options.credentials,'same-origin');assert.equal(options.cache,'no-store');
+    assert(url.startsWith('/api/v1/table/'));
+    const [path,query]=url.slice('/api/v1/table/'.length).split('?');
+    const q=new URLSearchParams(query);
+    if(options.method==='POST'){
+      const body=JSON.parse(typeof options.body==='string'?options.body:await options.body.text());
+      f.posts.push({path,...body});
+      await f.beforePost?.(body);
+      if(path==='segments')return segment(body);
+      if(path==='live')return body.action==='resume'?segment(body):append(body);
+      assert(['calculations','live/calculations'].includes(path));
+      assert.equal(body.previous,'','Must never replace a calculation');
+      const {values,previous,...header}=body;
+      const id=sha(JSON.stringify(body.definition));
+      if(f.runs.some(r=>r.id===id)||f.race)return ok({error:'Calculation changed'},409);
+      const item={...header,id,state:'ready',values_hash:sha(JSON.stringify(values)),revision:sha(JSON.stringify(body))};
+      if(path==='live/calculations'){
+        const source=f.long.find(s=>s.live&&s.id===item.source_id);
+        assert.equal(item.source_revision,source.revision);
+        Object.assign(item,{live:true,current_source_revision:source.revision});
+      }
+      f.runs.push(item);f.values.push(values);
+      if(f.lostResponse)throw Error('Lost response after publication');
+      return ok(item);
+    }
+    f.reads.push(url);
+    if(path==='bitcoin-fields'){
+      if(!q.has('scope'))return ok(f.short);
+      assert.equal(q.get('scope'),'header');
+      const from=Number(q.get('from')??f.short.from),to=Number(q.get('to')??f.short.to);
+      return ok({...f.short,total:to-from+1,rows:blocks.slice(from,to+1)});
+    }
+    if(path==='calculations'){
+      const runs=f.runs.filter(r=>!r.live).map(r=>r.source_id&&
+        f.long.find(s=>s.id===r.source_id)?.state!=='ready'?{...r,state:'stale'}:r);
+      return ok({runs});
+    }
+    if(path==='live'){
+      if(f.unavailable)return {ok:false,status:404,json:async()=>{throw SyntaxError('Unexpected token <');}};
+      const sources=f.long.filter(s=>s.live);
+      const runs=f.runs.filter(r=>r.live).map(r=>{
+        const source=sources.find(s=>s.id===r.source_id);
+        const verified=source?.state==='ready';
+        return {...r,state:verified?'ready':'stale',current_source_revision:verified?source.revision:null};
+      });
+      return ok({sources,runs});
+    }
+    if(path==='blocks'){
+      const rows=q.has('eq.block_hash')?blocks.filter(b=>b.block_hash===q.get('eq.block_hash')):
+        blocks.slice(Number(q.get('from')),Number(q.get('to'))+1);
+      if(f.fork===rows[0].height)rows[0]={...rows[0],block_hash:sha('fork')};
+      return ok({rows});
+    }
+    assert.equal(path,'segments');
+    if(!q.has('id'))return ok({runs:f.long.filter(r=>!r.live)});
+    const s=f.long.find(a=>a.id===q.get('id'));
+    assert.equal(s.revision,q.get('revision'));
+    if(!q.has('scope'))return ok(s);
+    assert.equal(q.get('scope'),'scan');
+    const start=q.has('hash')?blocks.findIndex(b=>b.block_hash===q.get('hash')):Number(q.get('height'));
+    const end=start+Number(q.get('limit'));
+    const batch=blocks.slice(start,end).map(header=>({...s,header,height:header.height,selected:header.block_hash,parts:{}}));
+    if(f.stale)batch[0].revision=sha('changed');
+    return ok({...s,blocks:batch});
+  };
+  f.open=()=>{
+    f.jobs?.destroy();
+    const jobs=f.jobs=GatewayTableTrackJobs.create({doc,workbook:()=>f.book,refresh:()=>f.updates++});
+    jobs.sync([time,amount,hash,input,op,custom(f.book),custom(f.book,3)]);
+    return jobs;
+  };
+  f.open();
+  return f;
+}
+
+async function main(){
+  {
+    const needs=(scope,ref,available)=>GatewayTableCalculations.requirements('fields',
+      {fields:[{scope,references:[ref]}]},available);
+    for(const ref of ['transaction_count','body_end','count_length','count_offset','length']){
+      assert.deepEqual(needs('blocks',ref,['header','block']),['header','block']);
+      assert.deepEqual(needs('blocks',ref,['header','transactions']),['header','transactions']);
+    }
+    for(const ref of ['first_prev_txid','first_prev_vout']){
+      assert(needs('transactions',ref,['header','transactions','block']).includes('block'));
+      assert(needs('outputs','parent_tx.'+ref,['header','transactions','inputs']).includes('inputs'));
+    }
+    for(const ref of ['raw_hex','stripped_hex','wtxid'])
+      assert(needs('outputs','parent_tx.'+ref,['header','transactions','outputs']).includes('block'));
+    const f=fixture(),j=f.jobs,transactions=bitcoin('blocks','transaction_count');
+    j.sync([transactions,time]);
+    f.short={network:'mainnet',state:'partial',revision:sha('body gap'),from:0,to:2,fields:['header','block'],
+      coverage:[span(1,1)],gaps:[span(0,0),span(2,2)],field_coverage:{header:[span(0,2)],block:[span(1,1)]}};
+    await j.refresh();
+    assert.deepEqual(j.state(time.id).coverage,[span(0,2)]);
+    assert.deepEqual(j.state(transactions.id).coverage,[span(1,1)]);
+    assert.deepEqual(j.state(transactions.id).gaps,[span(0,0),span(2,2)]);
+    j.destroy();
+  }
+  {
+    const f=fixture(),j=f.jobs;
+    const fields=GatewayBitcoinSheet.fieldGroups.flatMap(group=>GatewayBitcoinSheet.grids[group]
+      .map(key=>bitcoin(group==='headers'?'blocks':group,key)));
+    j.sync(fields);
+    for(const item of fields)assert(j.state(item.id).available,item.id+' · '+j.state(item.id).message);
+    assert.deepEqual(new Set(j.state(op.id).fields),new Set(['header','transactions','inputs','outputs',
+      'script_sig','script_pubkey','witnesses','operations']));
+    j.arm(time.id,true);j.live(time.id,true);j.sync(fields);
+    await j.tip(2,at(2));
+    assert.equal(j.status().armed,1);assert.equal(j.status().live,1);
+    assert.deepEqual(f.reads,[]);assert.deepEqual(f.posts,[]);
+    j.arm(time.id,false);assert.equal(j.state(time.id).live,false);
+    await j.start(span(0,1));assert.equal(f.posts.length,0);
+    j.destroy();
+  }
+  {
+    // All syntactic checks and every distinct chain anchor must pass before
+    // even the first armed field can publish a source.
+    const f=fixture(),j=f.jobs;
+    j.arm(time.id,true);j.arm(amount.id,true);await j.tip(10,at(10));
+    const a=requestRange(time.id,0,2),b=requestRange(amount.id,2,5);
+    for(const ranges of [null,[],[a],[a,a],[a,b,b],[a,null],[a,{...b,id:'other'}],
+        [a,{...b,cap:undefined}],[a,{...b,cap:'false'}],[a,{...b,to:1}],
+        [a,{...b,from:-1}],[a,{...b,to:3.5}],[a,{...b,to:11}],[a,{...b,to:1048578}],
+        [a,{...b,from_hash:12}],[a,{...b,to_hash:'bad'}],[a,{...b,to_hash:''}]]){
+      await j.start({ranges});
+      assert.equal(j.status().state,'error',JSON.stringify(ranges));
+      assert.equal(f.reads.length,0);assert.equal(f.posts.length,0);
+    }
+    for(const bad of [{from_hash:at(1)},{to_hash:at(4)}]){
+      await j.start({ranges:[a,{...b,...bad}]});
+      assert.match(j.status().message,/chain changed/);
+      assert.equal(f.posts.length,0,'A later stale marker must prevent all writes');
+    }
+    assert.equal(j.status().armed,2);
+    await j.start({ranges:[a,b]});
+    assert.equal(j.status().state,'ready',j.status().message);
+    assert.equal(j.status().through,null);
+    assert.equal(j.status().completed,7);assert.equal(j.status().total,7);
+    assert.equal(j.state(time.id).through,2);
+    assert.equal(j.state(amount.id).through,5);
+    j.destroy();
+  }
+  {
+    // Only the reviewed data requests may obtain a block from a peer. A
+    // later Live block retains the choice, a new Start does not inherit it.
+    for(const choice of [true,false,undefined,1,'yes']){
+      const f=fixture(),j=f.jobs;
+      j.arm(time.id,true);j.arm(amount.id,true);
+      await j.tip(3,at(3));
+      await j.start({allow_peers:choice,ranges:[requestRange(time.id,0,1),requestRange(amount.id,2,3)]});
+      assert.equal(j.status().state,'ready',j.status().message);
+      const advances=f.posts.filter(p=>p.action==='advance');
+      assert.equal(advances.length,2);
+      assert.equal(advances[0].allow_peers,undefined,'Header-only requests must stay local');
+      assert.equal(advances[1].allow_peers,choice===true?true:undefined);
+      assert(f.posts.filter(p=>p.action==='create').every(p=>!('allow_peers' in p)));
+      j.arm(time.id,false);j.live(amount.id,true);
+      await j.tip(4,at(4));
+      await j.start({allow_peers:choice,ranges:[requestRange(amount.id,4,4,false)]});
+      assert.equal(j.status().state,'following',j.status().message);
+      await j.tip(5,at(5));
+      assert.equal(j.state(amount.id).through,5);
+      const appends=f.posts.filter(p=>p.action==='append');
+      assert.equal(appends.length,2);
+      assert(appends.every(p=>p.allow_peers===(choice===true?true:undefined)));
+      j.stop();await j.tip(6,at(6));
+      await j.start({ranges:[requestRange(amount.id,6,6,true)]});
+      assert.equal(j.status().state,'ready',j.status().message);
+      assert.equal(f.posts.at(-1).action,'advance');
+      assert(!('allow_peers' in f.posts.at(-1)));
+      j.destroy();
+    }
+  }
+  {
+    // Resolve fixed formula coordinates for all tracks before starting an
+    // earlier raw field. A wider neighbouring request never extends consent.
+    const f=fixture();
+    f.book=makeBook('Total = [block.'+at(4)+'.height] + height');
+    const j=f.open(),id=custom(f.book).id;
+    j.arm(time.id,true);j.arm(id,true);
+    await j.start({ranges:[requestRange(time.id,0,5),requestRange(id,2,3)]});
+    assert.equal(j.status().state,'error');assert.equal(f.posts.length,0);
+    j.destroy();
+  }
+  {
+    // Distinct initial ends must each catch up from the right cursor. A
+    // capped Live field and an uncapped non-Live field both stay finite.
+    const f=fixture(),j=f.jobs,id=custom(f.book).id;
+    f.chunk=512;
+    for(const key of [time.id,amount.id,id,input.id]){
+      j.arm(key,true);if(key!==input.id)j.live(key,true);
+    }
+    const ranges=[requestRange(time.id,2,4,false),requestRange(amount.id,1,3),
+      requestRange(id,3,6,false),requestRange(input.id,6,8,false)];
+    f.beforePost=()=>{ranges[1].to=7;ranges[2].cap=true;};
+    await j.tip(8,at(8));await j.start({ranges});
+    assert.equal(j.status().state,'following',j.status().message);
+    const verify=(key,start,end,cap,following)=>{
+      const s=j.state(key);
+      assert.deepEqual([s.from,s.to,s.cap,s.through,s.total,s.completed,s.following],
+        [start,end,cap,end,end-start+1,end-start+1,following],s.message);
+      assert.deepEqual(s.gaps,[]);
+    };
+    verify(time.id,2,8,false,true);verify(id,3,8,false,true);
+    verify(amount.id,1,3,true,false);verify(input.id,6,8,false,false);
+    assert.equal(j.status().through,null);
+    assert.equal(j.status().total,19);assert.equal(j.status().completed,19);
+    assert.deepEqual([j.status().from,j.status().to],[1,8]);
+    const n=f.posts.length;
+    await j.tip(10,at(10));
+    verify(time.id,2,10,false,true);verify(id,3,10,false,true);
+    verify(amount.id,1,3,true,false);verify(input.id,6,8,false,false);
+    assert(f.posts.slice(n).every(p=>p.path==='live'||p.path==='live/calculations'));
+    assert.deepEqual(f.runs.flatMap(s=>Array.from({length:s.to-s.from+1},(_,i)=>s.from+i)),[3,4,5,6,7,8,9,10]);
+    assert.equal(f.runs[0].source_id,f.long[0].id,'Overlapping tracks may reuse a checked slice');
+    j.stop();const count=f.posts.length;
+    await j.tip(11,at(11));assert.equal(f.posts.length,count);
+    j.destroy();
+  }
+  {
+    const f=fixture(),j=f.jobs,id=custom(f.book).id;
+    for(const key of [time.id,amount.id,id])j.arm(key,true);
+    j.live(id,true);f.gap=6;
+    const ranges=[requestRange(time.id,0,1),requestRange(amount.id,5,8),requestRange(id,10,11,false)];
+    await j.tip(11,at(11));await j.start({ranges});
+    assert.equal(j.status().state,'blocked');assert.equal(j.status().following,true);
+    assert.deepEqual(f.long.map(s=>span(s.from,s.to)),[span(0,1),span(5,8),span(10,11)]);
+    assert.deepEqual(j.state(amount.id).gaps,[span(6,8)]);
+    assert.equal(j.state(amount.id).completed,1);assert.equal(j.state(amount.id).total,4);
+    assert.equal(j.status().completed,5);assert.equal(j.status().total,8);
+    const n=f.posts.length;
+    await j.tip(12,at(12));
+    assert.equal(j.state(id).through,12);assert.equal(j.state(amount.id).through,5);
+    assert(f.posts.slice(n).every(p=>p.path!=='segments'),'Gaps must not retry on the next tip');
+    assert.equal(j.status().state,'blocked');
+    j.stop();delete f.gap;
+    const start=f.posts.length;
+    await j.start({ranges});
+    assert.equal(j.status().state,'following',j.status().message);
+    assert.equal(j.state(amount.id).through,8);assert.equal(j.state(time.id).through,1);
+    assert.equal(j.state(id).through,12);
+    assert.deepEqual(f.posts.slice(start).map(p=>p.action),['advance','advance']);
+    j.destroy();
+  }
+  {
+    // A fork at the second prior end invalidates the entire pending batch
+    // before the first field appends anything on the newly selected branch.
+    const f=fixture(),j=f.jobs;
+    for(const key of [time.id,amount.id]){j.arm(key,true);j.live(key,true);}
+    await j.start({ranges:[requestRange(time.id,0,1,false),requestRange(amount.id,3,4,false)]});
+    assert.equal(j.status().following,true,j.status().message);
+    const n=f.posts.length;
+    f.fork=4;await j.tip(5,at(5));
+    assert.match(j.status().message,/chain changed/);assert.equal(j.status().following,false);
+    await j.tip(6,at(6));assert.equal(f.posts.length,n);
+    j.destroy();
+  }
+  {
+    const f=fixture(),j=f.jobs;
+    j.arm(time.id,true);j.arm(amount.id,true);
+    const ranges=[requestRange(time.id,2,6),requestRange(amount.id,8,9)];
+    f.beforePost=b=>{if(b.action==='advance')j.stop('Paused');};
+    await j.start({ranges});
+    assert.equal(j.status().state,'stopped');assert.equal(j.status().completed,2);
+    assert.equal(j.state(time.id).through,3);assert.equal(j.state(amount.id).through,null);
+    assert.equal(j.state(amount.id).state,'stopped');assert.equal(f.long.length,1);
+    f.beforePost=null;
+    await j.start({ranges});
+    assert.equal(j.status().state,'ready',j.status().message);
+    assert.equal(j.status().completed,7);
+    assert.deepEqual(f.posts.filter(p=>p.action==='create').map(p=>p.from),[2,8]);
+    j.destroy();
+  }
+  {
+    // A lost append verdict cannot be retried by a second track that
+    // specified a different end for the same series and previous revision.
+    const f=fixture(),j=f.jobs;
+    for(const key of [time.id,hash.id]){j.arm(key,true);j.live(key,true);}
+    f.lostAppend=true;
+    await j.start({ranges:[requestRange(time.id,0,1,false),requestRange(hash.id,0,5,false)]});
+    assert.equal(j.status().state,'error');assert.equal(f.posts.length,1);
+    assert.deepEqual(j.state(time.id).coverage,[span(0,1)]);
+    await j.tip(6,at(6));assert.equal(f.posts.length,1);
+    j.destroy();
+  }
+  {
+    const f=fixture(),j=f.jobs;
+    j.arm(time.id,true);j.live(time.id,true);
+    await j.tip(2,at(2));await j.start({ranges:[requestRange(time.id,1,2,false)]});
+    assert.equal(j.status().following,true);
+    f.unavailable=true;
+    await j.tip(3,at(3));
+    assert.equal(j.status().state,'blocked');assert.equal(j.status().following,false);
+    assert.match(j.status().message,/set Out/);assert.equal(j.state(time.id).to,3);
+    assert.equal(f.posts.length,1);
+    j.destroy();
+  }
+  {
+    const f=fixture(),j=f.jobs;
+    f.short={network:'mainnet',state:'partial',revision:sha('short'),from:0,to:3,
+      fields:['header','transactions','inputs','outputs','value_sats'],
+      coverage:[span(1,1),span(3,3)],gaps:[span(0,0),span(2,2)],
+      field_coverage:{header:[span(0,3)],transactions:[span(0,3)],inputs:[span(0,3)],outputs:[span(1,3)],
+        value_sats:[span(1,1),span(3,3)]}};
+    await j.refresh();
+    assert.deepEqual(j.state(input.id).coverage,[span(0,3)]);
+    assert.deepEqual(j.state(amount.id).coverage,[span(1,1),span(3,3)]);
+    assert.deepEqual(j.state(amount.id).gaps,[span(0,0),span(2,2)]);
+    assert.deepEqual(j.state(hash.id).coverage,[],'A saved header is not a calculated hash');
+    j.arm(hash.id,true);j.live(hash.id,true);
+    await j.tip(4,at(4));await j.start({...span(0,3),cap:true});
+    assert.equal(j.status().state,'ready',j.status().message);
+    assert.equal(j.status().following,false);
+    assert.deepEqual(f.posts.map(x=>x.path),['calculations']);
+    assert.equal(f.values[0].tables.blocks.length,4);
+    assert.deepEqual(j.state(hash.id).coverage,[span(0,3)]);
+    assert.deepEqual(j.state(custom(f.book,3).id).coverage,[],'A lookalike must never inherit coverage');
+    await j.tip(5,at(5));assert.equal(f.posts.length,1);
+    f.short.revision=sha('different');await j.refresh();
+    assert.deepEqual(j.state(hash.id).coverage,[]);assert.equal(j.state(hash.id).state,'blocked');
+    j.destroy();
+  }
+  {
+    const f=fixture(),j=f.jobs,id=custom(f.book).id;
+    j.arm(id,true);j.live(id,true);j.arm(amount.id,true);
+    await j.tip(4,at(4));await j.start({...span(0,2),from_hash:at(0),to_hash:at(2)});
+    assert.equal(j.status().state,'following',j.status().message);
+    assert.deepEqual(j.state(id).coverage,[span(0,4)]);
+    assert.deepEqual(j.state(amount.id).coverage,[span(0,2)]);
+    assert.equal(j.state(amount.id).following,false);
+    const recipe=f.runs[0].definition.recipe.recipe;
+    assert.deepEqual(recipe.functions,['SCALE(x) = x * 2']);
+    assert.deepEqual(recipe.formulas,f.book.config.formulas.slice(0,2));
+    assert.deepEqual(f.values[0].tables.blocks.fields.Total,[{$integer:'2'},{$integer:'4'},{$integer:'6'}]);
+    const n=f.posts.length;
+    await j.tip(4,at(4));assert.equal(f.posts.length,n);
+    await j.tip(6,at(6));assert.deepEqual(j.state(id).coverage,[span(0,6)]);
+    assert.equal(j.state(amount.id).through,2);
+    j.live(id,false);assert.equal(j.status().following,false);
+    const stopped=f.posts.length;
+    await j.tip(7,at(7));assert.equal(f.posts.length,stopped);
+    const reopened=f.open();await reopened.refresh();
+    assert.equal(reopened.status().armed,0);assert.equal(f.posts.length,stopped);
+    assert.deepEqual(reopened.state(id).coverage,[],'Stored output requires replay');
+    assert.deepEqual(reopened.state(id).saved,[span(0,6)]);
+    reopened.arm(id,true);await reopened.start(span(0,2));
+    assert.equal(reopened.status().state,'ready',reopened.status().message);
+    assert.equal(f.posts.length,stopped,'Replaying an identical slice must not overwrite it');
+    f.book=makeBook('Total = 9');reopened.sync([custom(f.book)]);
+    assert.equal(reopened.state(id).armed,false);assert.deepEqual(reopened.state(id).coverage,[]);
+    reopened.destroy();
+  }
+  {
+    const f=fixture(),j=f.jobs;
+    f.gap=1;
+    j.arm(amount.id,true);j.live(amount.id,true);
+    await j.start(span(0,4));
+    assert.equal(j.state(amount.id).state,'blocked',j.status().message);
+    assert.deepEqual(j.state(amount.id).coverage,[span(0,0)]);
+    assert.deepEqual(j.state(amount.id).gaps,[span(1,4)]);
+    const count=f.posts.length;
+    await j.tip(5,at(5));assert.equal(f.posts.length,count,'A missing input must not auto-retry');
+    f.gap=null;
+    await j.start(span(0,4));
+    assert.equal(j.status().state,'following',j.status().message);
+    assert.equal(f.long.length,1,'Resuming must keep the saved prefix in its original run');
+    j.destroy();
+  }
+  for(const rawFirst of [false,true]){
+    // On a cold restart the first /calculations response is stale until
+    // /segments finishes rechecking. The original bodies can be gone.
+    const f=fixture(),j=f.jobs;
+    j.arm(hash.id,true);
+    await j.start({...span(0,4),cap:true});
+    assert.equal(f.runs.length,1);
+    const s=f.long[0];
+    Object.assign(s,{state:'resume',checked_segments:0,verified_through:-1});
+    const cold=f.open(),before=f.posts.length;
+    if(rawFirst)cold.arm(time.id,true);
+    cold.arm(hash.id,true);
+    if(!rawFirst)cold.live(hash.id,true);
+    await cold.start({...span(0,4),cap:rawFirst});
+    assert.equal(cold.status().state,rawFirst?'ready':'following',cold.status().message);
+    assert.deepEqual(cold.state(hash.id).coverage,[span(0,4)]);
+    assert.deepEqual(f.posts.slice(before).map(p=>p.action),['resume','resume','resume']);
+    assert.equal(f.runs.length,1);
+    cold.destroy();
+  }
+  {
+    const f=fixture(),j=f.jobs;
+    f.unavailable=true;j.arm(time.id,true);j.live(time.id,true);
+    await j.start(span(0,1));
+    assert.equal(j.status().state,'blocked');assert.equal(f.posts.length,0);
+    assert.match(j.status().message,/set Out/);assert.doesNotMatch(j.status().message,/token|Syntax|</);
+    await j.start({...span(0,1),cap:true});
+    assert.equal(j.status().state,'ready',j.status().message);
+    assert(f.posts.every(p=>p.path==='segments'));
+    j.destroy();
+  }
+  {
+    // Fixed coordinates can occupy a later chunk of an approved range.
+    // Both the worker and the retained source must pin the same block.
+    const f=fixture();
+    f.book=makeBook('Total = [block.'+at(3)+'.height] + [block.1.height] + height');
+    const j=f.open(),id=custom(f.book).id;
+    j.arm(id,true);j.live(id,true);
+    await j.start(span(0,2));
+    assert.equal(j.status().state,'error');assert.equal(f.posts.length,0);
+    await j.start(span(0,3));
+    assert.equal(j.status().state,'following',j.status().message);
+    assert.deepEqual(f.values[0].tables.blocks.fields.Total.map(r=>r.$integer),['4','5','6','7']);
+    await j.tip(4,at(4));
+    assert.equal(j.state(id).through,4,j.status().message);
+    assert.equal(f.values.at(-1).tables.blocks.fields.Total[0].$integer,'8');
+    j.destroy();
+  }
+  {
+    const f=fixture();
+    f.book=makeBook('Total = SCALE(INC(Base))',[
+      {name:'Inc',source:'function Inc(x) { return Add(x); }',params:['x'],calls:['Add']},
+      {name:'Add',source:'function Add(x) { return x + 1n; }',params:['x'],calls:[]},
+      {name:'Skip',source:'function Skip(x) { return 1n / x; }',params:['x'],calls:[]}]);
+    const j=f.open(),id=custom(f.book).id;
+    j.arm(id,true);await j.start(span(0,1));
+    assert.equal(j.status().state,'ready',j.status().message);
+    assert.deepEqual(f.values[0].tables.blocks.fields.Total,[{$integer:'4'},{$integer:'6'}]);
+    const recipe=f.runs[0].definition.recipe;
+    assert.deepEqual(recipe.dependencies.map(k=>k.name),['Inc','Add','SCALE']);
+    assert.equal(recipe.recipe.functions.length,3);
+    j.destroy();
+  }
+  {
+    const f=fixture(),j=f.jobs;
+    j.arm(time.id,true);j.live(time.id,true);
+    f.beforePost=b=>{if(b.action==='advance')j.stop('Paused');};
+    await j.start({...span(0,5),cap:true});
+    assert.equal(j.status().state,'stopped');assert.equal(j.status().message,'Paused');
+    assert.equal(f.posts.length,2);assert.deepEqual(j.state(time.id).coverage,[span(0,1)]);
+    f.beforePost=null;
+    Object.assign(f.long[0],{state:'resume',verified_through:-1,checked_segments:0});
+    await j.start({...span(0,5),cap:true});
+    await j.start(span(0,5));assert.equal(j.status().state,'following',j.status().message);
+    assert(f.posts.some(x=>x.action==='resume'));assert.equal(f.long.length,1);
+    f.doc.hidden=true;f.doc.dispatchEvent(new Event('visibilitychange'));
+    const writes=f.posts.length;
+    f.doc.hidden=false;await j.tip(6,at(6));
+    assert.equal(f.posts.length,writes,'Returning to the tab must not resume a stopped run');
+    j.destroy();
+  }
+  for(const fault of ['conflict','stale','race','lostResponse']){
+    const f=fixture(),j=f.jobs;
+    f[fault]=true;j.arm(hash.id,true);j.live(hash.id,true);
+    await j.start(span(0,2));
+    assert.equal(j.status().state,'error',fault+' · '+j.status().message);
+    assert.equal(j.status().following,false);
+    assert.deepEqual(j.state(hash.id).coverage,[]);
+    const count=f.posts.length;
+    await j.tip(4,at(4));assert.equal(f.posts.length,count);
+    if(fault==='lostResponse'){
+      f.lostResponse=false;await j.start({...span(0,1),cap:true});
+      assert.equal(f.posts.length,count);assert.deepEqual(j.state(hash.id).coverage,[span(0,1)]);
+    }
+    j.destroy();
+  }
+  {
+    const f=fixture(),j=f.jobs;
+    j.arm(time.id,true);j.live(time.id,true);
+    await j.tip(1,at(1));
+    await j.start({...span(0,1),from_hash:sha('bad marker')});
+    assert.equal(j.status().state,'error');assert.equal(f.posts.length,0);
+    await j.start(span(0,1));assert.equal(j.status().following,true);
+    const count=f.posts.length;
+    f.fork=1;await j.tip(2,at(2));
+    assert.equal(j.status().following,false);assert.equal(f.posts.length,count);
+    assert.match(j.status().message,/chain changed/);
+    f.fork=null;await j.start(span(0,2));
+    await j.tip(2,sha('same height fork'));
+    assert.equal(j.status().following,false);assert.equal(j.state(time.id).through,null);
+    j.destroy();
+  }
+  {
+    // Many tips can arrive while the first approved save is in flight.
+    // Catch up to the latest in one contiguous slice, with no duplicate work.
+    const f=fixture(),j=f.jobs;
+    j.arm(time.id,true);j.live(time.id,true);
+    await j.tip(0,at(0));
+    f.chunk=512;
+    f.beforePost=async body=>{
+      if(body.action!=='append')return;
+      f.beforePost=null;
+      for(let i=1;i<=130;i++)await j.tip(i,at(i));
+    };
+    await j.start(span(0,0));
+    assert.equal(j.status().following,true,j.status().message);
+    assert.equal(j.state(time.id).through,130);
+    assert.deepEqual(f.long.map(({from,to})=>span(from,to)),[span(0,130)]);
+    assert.deepEqual(f.posts.map(p=>p.to),[0,130]);
+    j.destroy();
+  }
+  {
+    const f=fixture(),j=f.jobs,id=custom(f.book).id;
+    for(const key of [id,time.id]){j.arm(key,true);j.live(key,true);}
+    await j.tip(0,at(0));await j.start(span(0,0));
+    for(let i=1;i<=130;i++)await j.tip(i,at(i));
+    assert.equal(j.status().following,true,j.status().message);
+    assert.equal(j.status().remainingSources,64);
+    assert.equal(j.status().remainingResults,128);
+    assert.equal(j.status().remainingLiveSources,63);
+    assert.equal(j.status().remainingLiveResults,4096-131);
+    assert.deepEqual(j.state(id).coverage,[span(0,130)]);
+    assert.deepEqual(j.state(time.id).coverage,[span(0,130)]);
+    assert.equal(f.long.length,1,'Extending the same Live tail must not consume another range');
+    assert.equal(f.runs.length,131);
+    assert(f.posts.every(p=>p.path==='live'||p.path==='live/calculations'));
+    assert(f.runs.every(r=>r.live&&r.source_id===f.long[0].id));
+    assert.notEqual(f.runs[0].source_revision,f.long[0].revision,'The original proof remains immutable');
+    j.destroy();
+  }
+  {
+    const f=fixture(),j=f.jobs;
+    j.arm(hash.id,true);j.live(hash.id,true);
+    await j.tip(4,at(4));await j.start(span(0,4));
+    assert.equal(j.status().state,'following',j.status().message);
+    assert.equal(f.runs.length,3);
+    const s=f.long[0];
+    Object.assign(s,{state:'resume',checked_segments:0,verified_through:-1});
+    const cold=f.open(),before=f.posts.length;
+    await cold.refresh();await cold.tip(4,at(4));
+    assert.equal(f.posts.length,before);
+    assert.deepEqual(cold.state(hash.id).coverage,[]);
+    cold.arm(hash.id,true);cold.live(hash.id,true);
+    await cold.start({...span(0,4),cap:true});
+    assert.equal(cold.status().state,'ready',cold.status().message);
+    await cold.start(span(0,4));
+    assert.equal(cold.status().state,'following',cold.status().message);
+    assert.deepEqual(f.posts.slice(before).map(p=>p.action),['resume','resume','resume']);
+    assert.deepEqual(cold.state(hash.id).coverage,[span(0,4)]);
+    const original=s.id;
+    await cold.tip(5,at(5));
+    assert.equal(f.long.length,1);assert.equal(f.long[0].id,original);
+    assert.deepEqual(cold.state(hash.id).coverage,[span(0,5)]);
+    cold.destroy();
+  }
+  {
+    const f=fixture(),j=f.jobs;
+    j.arm(time.id,true);j.live(time.id,true);f.lostAppend=true;
+    j.arm(hash.id,true);j.live(hash.id,true);
+    await j.tip(2,at(2));await j.start(span(0,2));
+    assert.equal(j.status().state,'error');assert.equal(f.posts.length,1);
+    assert.deepEqual(j.state(time.id).coverage,[span(0,1)]);
+    j.arm(hash.id,false);
+    f.lostAppend=false;await j.tip(3,at(3));assert.equal(f.posts.length,1);
+    await j.start(span(0,3));assert.equal(j.status().following,true,j.status().message);
+    assert.equal(f.posts.length,2);assert.equal(f.long.length,1);
+    j.destroy();
+  }
+  for(const formula of [false,true]){
+    // The finite stores retain their independent limits. For the calculation
+    // ceiling, reuse a pre-existing broad source so the source cap cannot mask it.
+    const f=fixture(),j=f.jobs,id=formula?custom(f.book).id:time.id,limit=formula?128:64;
+    if(formula)f.short={network:'mainnet',state:'ready',revision:sha('pinned'),from:0,to:149,
+      fields:['header'],coverage:[span(0,149)],gaps:[],field_coverage:{header:[span(0,149)]}};
+    j.arm(id,true);
+    for(let i=0;i<limit;i++)await j.start(span(i,i));
+    assert.equal(j.state(id).through,limit-1,j.status().message);
+    assert.equal(j.status().following,false);
+    assert.equal(formula?f.runs.length:f.long.length,limit);
+    const writes=f.posts.length;
+    await j.start(span(limit,limit));await j.tip(limit+1,at(limit+1));
+    assert.equal(j.status().state,'blocked',j.status().message);
+    assert.match(j.status().message,new RegExp(String(limit)));
+    assert.equal(j.status().following,false);
+    assert.deepEqual(j.state(id).coverage,[span(0,limit-1)]);
+    assert.equal(f.posts.length,writes,'No writes or automatic retries at capacity');
+    j.destroy();
+  }
+  assert.equal(workers,0,'Workers must be released on all exit paths');
+  console.log('Table track jobs passed · independent drafts, local slices, verified results, gaps, interruptions and Live boundaries');
+}
+main().catch(e=>{console.error(e);process.exitCode=1;});

@@ -2,7 +2,16 @@
 
 Use the [portable walkthrough](TABLE-INDEXING.md), [clean checkout checks](TABLE-OFFLINE-TESTS.md), [field plan](TABLE-PARITY-PLAN.md) and [46-example inventory](TABLE-RECIPE-INVENTORY.md). This is a development checkpoint. Full Bitcoin body replay and release approval remain open.
 
-## Local test status
+## Connected Timeline checkpoint
+
+The [field controls](TABLE-TIMELINE.md) were tested in separate Windows profiles with Bitcoin peers and header sync enabled. The desktop and 320-pixel phone layouts indexed amounts and locking scripts from the same recent block with one peer download. A restart read those fields without another download. In the follow test, scripts advanced from height 980186 to 980187 while a fixed amount track stayed at 980186. A tip in this report identifies the test data, not the current network height.
+
+- The focused recovery suite passed 15 JavaScript scripts and 101 Go tests. Separate historical checks passed for six cases covering competing headers, long header ranges, original positions, witness data and backfill. The two sets overlap.
+- Tests with delayed change notifications now reject a changed small source or changed preceding Find chunk, including Live data. Direct reads cover the current page and its preceding boundary on larger runs. A silent change further away in a large archive can still require a complete recheck. See [the indexing guide](TABLE-INDEXING.md).
+- Nine package checks passed. Connected packaging is opt-in with `--connected`. It leaves serving, discovery on the local network and automatic raw block caching off. The profile used for a connected test must be disposable.
+- These checks exercise data availability, recovery and consistency with selected headers. Full transaction and script validation, full-chain body replay, the complete Go suite and independent release review remain open.
+
+## Earlier local test status
 
 The isolated checkout passed eleven JavaScript scripts and 56 Go tests. An expanded local run with archival inputs passed 74 focused Go tests and skipped three disabled features. These selections overlap. The Windows portable executable passed the strict asset and cold restart checks. The compact ZIP rebuilt byte for byte with the same neutral source path, toolchain and archive name. See [the build instructions](TABLE-OFFLINE-TESTS.md) to avoid embedding personal folder names in executables.
 

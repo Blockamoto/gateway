@@ -180,6 +180,7 @@ func (service *tableSegments) readTableRuns(ctx context.Context, query string) (
 
 func (service *tableSegments) handleRuns(w http.ResponseWriter, r *http.Request) {
 	a := service.app
+	live := r.URL.Path == tableLiveRunsRoute
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if !localTableRequest(r) {
@@ -200,7 +201,11 @@ func (service *tableSegments) handleRuns(w http.ResponseWriter, r *http.Request)
 	var err error
 	switch r.Method {
 	case http.MethodGet:
-		response, status, err = service.readTableRuns(ctx, r.URL.RawQuery)
+		if live {
+			response, status, err = service.readLiveRun(ctx, r.URL.RawQuery)
+		} else {
+			response, status, err = service.readTableRuns(ctx, r.URL.RawQuery)
+		}
 	case http.MethodPost:
 		if r.URL.RawQuery != "" {
 			jsonError(w, 400, fmt.Errorf("a calculation save takes no query parameters"))
@@ -266,7 +271,11 @@ func (service *tableSegments) handleRuns(w http.ResponseWriter, r *http.Request)
 			jsonError(w, 408, ctx.Err())
 			return
 		}
-		response, status, err = service.saveTableRun(ctx, run, previous, pin)
+		if live {
+			response, status, err = service.saveLiveRun(ctx, run, previous, pin)
+		} else {
+			response, status, err = service.saveTableRun(ctx, run, previous, pin)
+		}
 	default:
 		w.Header().Set("Allow", "GET, POST")
 		jsonError(w, 405, fmt.Errorf("GET or POST required"))
@@ -276,6 +285,10 @@ func (service *tableSegments) handleRuns(w http.ResponseWriter, r *http.Request)
 		jsonError(w, status, err)
 		return
 	}
+	writeTableRunJSON(w, response)
+}
+
+func writeTableRunJSON(w http.ResponseWriter, response any) {
 	w.Header().Set("Content-Type", "application/json")
 	// Preserve literal <, > and & in the browser's compact JSON fingerprint.
 	encoder := json.NewEncoder(w)

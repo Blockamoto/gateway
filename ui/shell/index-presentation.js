@@ -53,7 +53,37 @@
     function availabilityKey(){return JSON.stringify(nodes.filter(n=>n.kind==='track').map(n=>{const d=definitionFor(n.index);return [n.index,!!d,!!d?.locked,d?.validated,d?.runnable,d?.revision];}));}
     function openNode(node){sourceMode=!!getSources?.().some(d=>d.id===node.index);editing=selected=node.id;formRevision++;name.value=node.name;kind.value=node.kind;kind.disabled=true;setKind();recipeOptions();if(getRecipes&&node.index&&![...index.children].some(option=>option.value===node.index)){const option=el('option',node.index+' (existing reference)');option.value=node.index;index.append(option);}index.value=node.index||'';parent.value=node.parent||'';summary.textContent='Timeline row settings';add.textContent='Save row';details.open=true;for(const row of container.children){row.dataset.selected=String(row.dataset.presentationId===selected);row.querySelector?.('.presentation-select')?.setAttribute('aria-pressed',row.dataset.selected);}select?.(node.index,node);}
     async function move(id,target,after){if(busy||id===target)return false;const source=nodes.find(n=>n.id===id),destination=nodes.find(n=>n.id===target);if(!source||!destination||(source.parent||'')!==(destination.parent||''))return false;const requested=nodes.filter(n=>n.id!==id),at=requested.findIndex(n=>n.id===target);requested.splice(at+(after?1:0),0,source);return commit(requested,'Row order saved.');}
+    // Table fields belong to the local workbook. Only profile categories are
+    // shared with its track view. Don't materialise legacy jobs behind it.
+    let tableSink;
+    function setTable(sink){tableSink=sink;render();}
+    function editCategory(id){
+      const item=nodes.find(n=>n.kind==='category'&&n.id===id);
+      if(item)openNode(item);
+    }
+    async function moveCategory(id,parentID,target,after){
+      if(busy||revision===null)throw Error('Wait for the current layout to finish loading.');
+      const item=nodes.find(n=>n.kind==='category'&&n.id===id);
+      const parentNode=nodes.find(n=>n.kind==='category'&&n.id===parentID);
+      if(!item||parentID&&!parentNode||target===id)throw Error('This category has changed. Reload the layout.');
+      const updated=nodes.filter(n=>n.id!==id);
+      const destination=target?updated.findIndex(n=>n.kind==='category'&&n.id===target&&(n.parent||'')===parentID):updated.length;
+      if(destination<0)throw Error('The destination changed. Reload the layout.');
+      updated.splice(destination+(after?1:0),0,{...item,parent:parentID||undefined});
+      if(!await commit(updated,'Category moved.')){
+        const failure=status.textContent;
+        await load();
+        throw Error(failure);
+      }
+    }
     function render(){availability=availabilityKey();lanes=[];const rows=flatten(nodes,expanded),items=[];
+      if(tableSink){
+        container.replaceChildren();container.hidden=true;parentOptions();
+        const categories=nodes.filter(n=>n.kind==='category');
+        const ids=new Set(categories.map(n=>n.id));
+        tableSink(categories.map(n=>({...n,parent:ids.has(n.parent)?n.parent:''})));
+        return;
+      }
       for(const {node,depth,hasChildren} of rows){
         const d=node.kind==='track'?definitionFor(node.index):null;
         // Source controls are rendered separately. Preserve their existing layout entries.
@@ -129,7 +159,7 @@
       finally{if(ticket===epoch){busy=false;add.disabled=revision===null;reload.disabled=false;afterLayout?.();}}
     }
     function begin(mode){sourceMode=mode==='source';if(sourceMode)mode='track';editing=null;formRevision++;kind.disabled=true;kind.value=mode;name.value='';index.value='';parent.value='';summary.textContent=mode==='category'?'Add category':sourceMode?'Add source track':'Add profile recipe track';add.textContent='Add to timeline';setKind();recipeOptions();details.open=true;}
-    load();return {reload:load,begin,addRecipe,recipeIds,hasTrack:id=>nodes.some(n=>n.kind==='track'&&n.index===id),clearSelection:()=>{selected=null;for(const row of container.children){row.dataset.selected='false';row.querySelector?.('.presentation-select')?.setAttribute('aria-pressed','false');}},prepareTrack:recipe=>{begin('track');index.value=recipe.id;name.value=recipe.name;},draw:paint,refresh:()=>{recipeOptions();if(availability!==availabilityKey())render();else paint();}};
+    load();return {reload:load,begin,setTable,editCategory,moveCategory,addRecipe,recipeIds,hasTrack:id=>nodes.some(n=>n.kind==='track'&&n.index===id),clearSelection:()=>{selected=null;for(const row of container.children){row.dataset.selected='false';row.querySelector?.('.presentation-select')?.setAttribute('aria-pressed','false');}},prepareTrack:recipe=>{begin('track');index.value=recipe.id;name.value=recipe.name;},draw:paint,refresh:()=>{recipeOptions();if(availability!==availabilityKey())render();else paint();}};
   }
   global.GatewayIndexPresentation={flatten,mount};
 })(typeof window==='undefined'?globalThis:window);

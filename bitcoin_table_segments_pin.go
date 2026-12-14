@@ -20,6 +20,9 @@ func segmentTrace(prev [32]byte, ref tableSegmentRef, headers []byte) [32]byte {
 }
 
 func (mark *tableSegmentCheck) note(ref tableSegmentRef, fields *bitcoinFieldSet) {
+	if mark.live != "" {
+		mark.live = tableLiveNext(mark.live, ref)
+	}
 	headers := make([]byte, 0, len(fields.headers)*80)
 	for i := range fields.headers {
 		headers = append(headers, fields.headers[i].Header[:]...)
@@ -47,9 +50,17 @@ func (s *tableSegments) confirmSegmentLocked(ctx context.Context, pin tableStore
 }
 
 func (s *tableSegments) confirmWithProbe(ctx context.Context, pin tableStorePin, h *tableSegmentHead, probe segmentProbe) error {
-	id := h.Plan.id()
+	// Small sources can be checked by content on every use, including catalogue
+	// polling. The cap applies per source. Do not turn a list of 64 ranges into
+	// a multi-gigabyte scan when a file event is delayed or absent.
+	direct := h.segments() <= 8 && h.Bytes <= min(s.verifyBudget, 1<<20)
+	return s.confirmContent(ctx, pin, h, probe, direct)
+}
+
+func (s *tableSegments) confirmContent(ctx context.Context, pin tableStorePin, h *tableSegmentHead, probe segmentProbe, direct bool) error {
+	id := h.id()
 	mark, ok := s.checks[id]
-	if !ok || mark.revision != h.Checksum || mark.checked != h.segments() || mark.through != h.Plan.To || mark.bytes != h.Bytes || mark.damaged != "" {
+	if !ok || mark.revision != h.Checksum || mark.live != h.Live || mark.checked != h.segments() || mark.through != h.Plan.To || mark.bytes != h.Bytes || mark.damaged != "" {
 		return fmt.Errorf("resume the saved long run before calculating")
 	}
 	if err := ctx.Err(); err != nil {
@@ -59,21 +70,39 @@ func (s *tableSegments) confirmWithProbe(ctx context.Context, pin tableStorePin,
 	if (watch.data == nil || watch.headers == nil) && s.requiresSegmentWatch(h) {
 		return errTableSegmentNotifications
 	}
-	needBytes := watch.data == nil || mark.seal.data != watch.data
+	needBytes := direct || watch.data == nil || mark.seal.data != watch.data || mark.seal.live != watch.live
 	if !needBytes && watch.headers != nil && mark.seal.headers == watch.headers {
 		return nil
 	}
 	var err error
+	var trusted [16]bool
+	if pin.live && !direct && needBytes && watch.data != nil {
+		for i, bucket := range watch.live {
+			trusted[i] = bucket != nil && bucket == mark.seal.live[i]
+		}
+	}
 	// Large archives are checked incrementally on resume, while this
 	// generation is armed. Do not read terabytes inside one HTTP call.
-	if needBytes && (h.Bytes > s.verifyBudget || h.segments() > 4096) {
+	if needBytes && trusted == [16]bool{} && (h.Bytes > s.verifyBudget || h.segments() > 4096) {
 		err = fmt.Errorf("source needs a bounded chunk-by-chunk verification")
 	} else {
-		err = s.validateSegmentTraceLocked(ctx, pin, h, mark.trace, needBytes)
+		err = s.validateSegmentTraceLocked(ctx, pin, h, mark.trace, needBytes, trusted)
 	}
 	if err == nil {
 		after := probe(pin)
-		if after != watch {
+		// An event for our just-published Live chunk can arrive after the
+		// first probe. A small source can afford one complete byte and
+		// header pass under the new guards within the original budgets.
+		// Never retry a mismatch or publish another chunk here.
+		if pin.live && after != watch && after.data != nil && after.headers != nil &&
+			h.Bytes <= min(s.verifyBudget/2, 8<<20) && h.segments() <= 512 {
+			watch = after
+			err = s.validateSegmentTraceLocked(ctx, pin, h, mark.trace, true, [16]bool{})
+			if err == nil {
+				after = probe(pin)
+			}
+		}
+		if err == nil && after != watch {
 			if (after.data == nil || after.headers == nil) && s.requiresSegmentWatch(h) {
 				return errTableSegmentNotifications
 			}
@@ -92,7 +121,7 @@ func (s *tableSegments) confirmWithProbe(ctx context.Context, pin tableStorePin,
 	return nil
 }
 
-func (s *tableSegments) validateSegmentTraceLocked(ctx context.Context, pin tableStorePin, h *tableSegmentHead, expected [32]byte, needBytes bool) error {
+func (s *tableSegments) validateSegmentTraceLocked(ctx context.Context, pin tableStorePin, h *tableSegmentHead, expected [32]byte, needBytes bool, trusted [16]bool) error {
 	v, err := s.app.openBlockHashesLocked()
 	if err != nil {
 		return err
@@ -102,6 +131,8 @@ func (s *tableSegments) validateSegmentTraceLocked(ctx context.Context, pin tabl
 		return fmt.Errorf("missing selected headers")
 	}
 	var trace [32]byte
+	var checked int
+	var checkedBytes int64
 	buf := make([]byte, bitcoinFieldMaxBlocks*80)
 	next := h.Plan.From
 	for i := 0; i <= len(h.Pages); i++ {
@@ -116,7 +147,12 @@ func (s *tableSegments) validateSegmentTraceLocked(ctx context.Context, pin tabl
 			if ref.From != next {
 				return errTableSegmentDamage
 			}
-			if needBytes {
+			if needBytes && !(pin.live && trusted[tableLiveBucket(ref.Hash)]) {
+				checked++
+				checkedBytes += ref.Bytes
+				if checked > 4096 || checkedBytes > s.verifyBudget {
+					return fmt.Errorf("source needs a bounded chunk-by-chunk verification")
+				}
 				path := pin.segmentBlobPath(ref.Hash)
 				if err = updateapply.CheckPath(path); err != nil {
 					return err
@@ -167,7 +203,7 @@ func (s *tableSegments) progressWithProbe(ctx context.Context, pin tableStorePin
 		if (watch.data == nil || watch.headers == nil) && s.requiresSegmentWatch(h) {
 			return unavailable(errTableSegmentNotifications)
 		}
-		if mark.seal.data != nil && mark.seal.data != watch.data {
+		if mark.seal.data != nil && (mark.seal.data != watch.data || mark.seal.live != watch.live) {
 			delete(s.checks, status.ID)
 			return s.status(pin, h)
 		}

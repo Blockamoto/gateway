@@ -104,7 +104,7 @@ func (a *app) guardGateway(next http.Handler) http.Handler {
 			checkpointUpload := r.URL.Path == tableCheckpointRoute && r.Method == http.MethodPost
 			if checkpointUpload {
 				bodyLimit = tableCheckpointLimit
-			} else if r.URL.Path == tableRunsRoute && r.Method == http.MethodPost {
+			} else if (r.URL.Path == tableRunsRoute || r.URL.Path == tableLiveRunsRoute) && r.Method == http.MethodPost {
 				bodyLimit = tableRunRequestBytes
 			} else if r.URL.Path == "/api/v1/index/recipes/metadata" {
 				// Hexadecimal mixed-CBOR transport has a separate bounded budget.

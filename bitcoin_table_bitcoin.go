@@ -358,7 +358,7 @@ func (a *app) tableHeaderBatch(ctx context.Context, from, to int64) ([]byte, err
 // appendBitcoinHeight stages one height. The ordinary Table view can retain
 // sparse header-only rows. A segmented run instead stops before the first
 // gap or over-budget row, without retrying an entire chunk.
-func (a *app) appendBitcoinHeight(ctx context.Context, s *bitcoinFieldSet, h int64, headers []byte, saved *bitcoinFieldSet) error {
+func (a *app) appendBitcoinHeight(ctx context.Context, s *bitcoinFieldSet, h int64, headers []byte, saved *bitcoinFieldSet, peers *tablePeerBudget) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -379,6 +379,9 @@ func (a *app) appendBitcoinHeight(ctx context.Context, s *bitcoinFieldSet, h int
 					err = a.checkWorkbenchSelectedTarget(ctx, target)
 				}
 			}
+		}
+		if errors.Is(err, errTableMissing) && peers != nil {
+			body, err = peers.open(ctx, a, target)
 		}
 		if errors.Is(err, errTableMissing) {
 			return errTableMissing
@@ -408,7 +411,7 @@ func (a *app) collectBitcoinFields(ctx context.Context, m bitcoinFieldMeta, save
 	}
 	s := &bitcoinFieldSet{meta: m}
 	for h := m.From; h <= m.To; h++ {
-		if err := a.appendBitcoinHeight(ctx, s, h, headers, saved); err != nil && !errors.Is(err, errTableMissing) {
+		if err := a.appendBitcoinHeight(ctx, s, h, headers, saved, nil); err != nil && !errors.Is(err, errTableMissing) {
 			return nil, err
 		}
 	}

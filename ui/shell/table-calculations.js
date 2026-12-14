@@ -36,6 +36,9 @@
     const need=new Set(['header']);
     if(mode==='fields'){
       assert(book.fields.length,'Add a field or a Bitcoin formula to the recipe first.');
+      // A raw block can supply body metadata or the first input, but it can
+      // have its own gaps. Require the actual source even in that case.
+      const bodySource=key=>fields.includes(key)||!fields.includes('block')?key:'block';
       for(const field of book.fields){
         need.add(scopes[field.scope]);
         if(field.scope!=='blocks')need.add('transactions');
@@ -43,10 +46,10 @@
           // Fixed dependencies only need coverage at the referenced block.
           if(ref.startsWith('block.'))continue;
           if(['value_sats','script_pubkey','script_sig'].includes(ref))need.add(ref);
-          if(['raw_hex','stripped_hex','wtxid','parent_tx.wtxid'].includes(ref))need.add('block');
-          if(['first_prev_txid','first_prev_vout'].includes(ref)&&!fields.includes('block'))need.add('inputs');
+          if(/^(parent_tx\.)?(raw_hex|stripped_hex|wtxid)$/.test(ref))need.add('block');
+          if(/^(parent_tx\.)?first_prev_(txid|vout)$/.test(ref))need.add(bodySource('inputs'));
           if(/^(parent_block\.)?(transaction_count|body_end|count_offset|count_length|length)$/.test(ref)&&
-             (ref.startsWith('parent_block.')||field.scope==='blocks')&&!fields.includes('block'))need.add('transactions');
+             (ref.startsWith('parent_block.')||field.scope==='blocks'))need.add(bodySource('transactions'));
         }
       }
       if(need.has('witnesses'))need.add('inputs');

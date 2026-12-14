@@ -179,6 +179,14 @@ func (s *tableSegments) findLocked(ctx context.Context, pin tableStorePin, h *ta
 		if err != nil {
 			return failed()
 		}
+		// A directory event may arrive late, or be absent for a mapped
+		// write. For a large archive independently check the chunk at the
+		// previous page boundary, without rereading the growing prefix.
+		if s.requiresSegmentWatch(h) {
+			if _, err := open(q.cursor - 1); err != nil {
+				return failed()
+			}
+		}
 		p.PageFrom = last.To + 1
 	}
 	p.Through = p.PageFrom - 1

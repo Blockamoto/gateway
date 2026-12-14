@@ -33,6 +33,7 @@ main{max-width:1440px;margin:auto;padding:32px;min-width:0}.embedded main{paddin
 <link rel="stylesheet" href="/shell/table-formulas.css">
 <link rel="stylesheet" href="/shell/table-controls.css">
 <link rel="stylesheet" href="/shell/table-segments.css">
+<link rel="stylesheet" href="/shell/table-timeline.css">
 <script nonce="__INDEX_NONCE__" src="/shell/theme.js"></script></head>
 <body class="indexes-workspace">
 <main>
@@ -65,6 +66,12 @@ main{max-width:1440px;margin:auto;padding:32px;min-width:0}.embedded main{paddin
 <script src="/shell/table-download.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/table-find.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/table-sources.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/table-track-ranges.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/table-track-controls.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/table-track-live.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/table-track-layout.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/table-track-jobs.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/table-timeline.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/table-index.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/table-formulas.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/bitcoin-sheet.js" nonce="__INDEX_NONCE__"></script>
@@ -316,7 +323,8 @@ tablePanel.id='workspace-table-panel';
 browserPanel.className='table-source-view';
 window.GatewayTableFields.mountToolbar({panel:tablePanel,bitcoin:browserPanel});
 timeline.attachTableFields(browserPanel.tableFormulas?.fieldIndex, {
-  showTable,
+  // Inspecting a track must preserve the current Timeline point and marks.
+  showTable(){explorer.setTab('index');},
   reveal(row){
     showTable();
     indexBrowser.follow(row);

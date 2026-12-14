@@ -1,0 +1,693 @@
+'use strict';
+// Arm and Live are drafts in this tab. Only Start grants a run permission to
+// retain local inputs, evaluate the selected definitions or follow later tips.
+(function(host){
+  const hash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
+  const height=n=>Number.isSafeInteger(n)&&n>=0&&n<=2147483647;
+  const fmt=n=>n.toLocaleString('en-US');
+  const check=(ok,msg)=>{if(!ok)throw Error(msg);};
+  const blocked=message=>Object.assign(Error(message),{gap:true});
+  // Mirror tableSegmentMaxHeads and tableRunMaxFiles. Check before creating a
+  // new source for a result that cannot be published. Server CAS still wins.
+  const limits={sources:64,results:128};
+  const reason=e=>String(e?.message||e).slice(0,400);
+  const range=(a,b)=>a===b?fmt(a):fmt(a)+'–'+fmt(b);
+  const intersection=(spans,other)=>spans.flatMap(a=>other.filter(b=>a.from<=b.to&&b.from<=a.to)
+    .map(b=>({from:Math.max(a.from,b.from),to:Math.min(a.to,b.to)})));
+  function merge(spans){
+    const result=[];
+    for(const {from,to} of spans.sort((a,b)=>a.from-b.from)){
+      const last=result.at(-1);
+      if(last&&from<=last.to+1)last.to=Math.max(to,last.to);
+      else result.push({from,to});
+    }
+    return result;
+  }
+  const gaps=(spans,from,to)=>host.GatewayTableExport.coverage({spans,from,to});
+
+  // Compile only the selected formula and its transitive dependencies. Never
+  // execute a recipe read from a profile, or an unrelated field in this book.
+  function isolate(field,book){
+    const {columns,config,data}=book;
+    const native=field.key&&host.GatewayBitcoinFormulas.find(field.scope,field.key);
+    if(field.key&&!native){
+      check(columns[field.scope]?.includes(field.key),'Unknown Bitcoin field.');
+      return null;
+    }
+    const compile=host.GatewayExpressions.compile;
+    const original=native?compile({columns,formulas:[native]}):(book.graph??=compile({columns,...config}));
+    const target=original.fields.find(f=>f.scope===field.scope&&f.source===(native||field).source);
+    check(target&&(native||target.fingerprint===field.fingerprint),'The selected field changed. Arm it again.');
+    const used=new Set();
+    function visit(f){
+      if(!f||used.has(f))return;
+      used.add(f);
+      if(f.scope)for(const ref of f.references)
+        visit(original.fields.find(k=>k.scope===f.scope&&k.name.toLowerCase()===ref));
+      for(const call of f.calls)visit(original.functions.find(k=>k.name.toUpperCase()===call));
+    }
+    visit(target);
+    const formulas=original.fields.filter(f=>used.has(f)).map(({scope,source})=>({scope,source}));
+    const helpers=original.functions.filter(f=>used.has(f));
+    const external=config.external.filter(x=>helpers.some(f=>f.external&&f.source===x.source));
+    const functions=helpers.filter(f=>!f.external).map(f=>f.source);
+    const subset={external,functions,formulas},plan=native?original:compile({columns,...subset});
+    check(plan.fields.some(f=>f.fingerprint===target.fingerprint),'Missing field dependency.');
+    const recipe={name:target.name,functions:helpers.map(f=>f.source),formulas};
+    const {format,runtime,expressions}=data;
+    const dependencies=plan.functions.map(({name,sourceHash,fingerprint})=>({name,sourceHash,fingerprint}));
+    return {columns,config:subset,fields:plan.fields,
+      data:{format,runtime,expressions,recipe,fingerprint:plan.fingerprint,dependencies}};
+  }
+
+  function plan(field,book){
+    const isolated=isolate(field,book);
+    const refs=isolated?.fields||[{scope:field.scope,references:[field.key]}];
+    const pins=[];
+    for(const f of refs)for(const ref of f.references){
+      if(!ref.startsWith('block.'))continue;
+      const match=host.GatewayBitcoinFormulas.fixed.exec(ref);
+      check(match,'Invalid fixed reference.');
+      const [,at,tx,kind,,key]=match;
+      pins.push({at,scope:kind?kind+'s':tx!=null?'transactions':'blocks',references:[key]});
+    }
+    // Script is one logical track across all three origins. A source with
+    // only input operations cannot claim the output or witness instructions.
+    const scripts=field.scope==='script'?['inputs','outputs','script_sig','script_pubkey','witnesses']:[];
+    const needs=(fields,defs)=>host.GatewayTableCalculations.requirements('fields',{fields:defs},fields);
+    const fields=[...new Set([...needs(scripts,[...refs,...pins]),...scripts])];
+    for(const pin of pins)pin.needs=available=>needs(available,[pin]);
+    return {book:isolated,packageText:isolated&&JSON.stringify(isolated.data),fields,pins,
+      needs:available=>[...needs(available,refs),...scripts]};
+  }
+
+  // A short snapshot can contain different holes in each field group.
+  // A long run exposes its checked prefix, but calculations need a complete run.
+  function supports(row,source){
+    return row.needs(source.fields).every(k=>source.fields.includes(k));
+  }
+  function spans(row,source){
+    if(source.id){
+      if(row.book&&source.state!=='ready'||source.verified_through<source.from||
+          !supports(row,source))return [];
+      return [{from:source.from,to:source.verified_through}];
+    }
+    let covered=[{from:source.from,to:source.to}];
+    for(const key of row.needs(source.fields)){
+      if(!source.fields.includes(key))return [];
+      const data=source.field_coverage?.[key]??(key==='header'?[source]:source.coverage);
+      covered=intersection(covered,data);
+    }
+    return covered;
+  }
+
+  function create({doc,workbook,change=()=>{},refresh:published=()=>{}}){
+    const win=doc.defaultView,rows=new Map(),verified=new Map();
+    const tail=host.GatewayTableTrackLive;
+    let liveData,ordinaryCount=0;
+    let sources=[],runs=[],heads=new Set(),reader,job,tipNow,dead=false;
+    let report={state:'idle',message:'',from:null,to:null};
+    const all=()=>[...rows.values()];
+    const watching=()=>all().filter(r=>r.watch);
+    const caughtUp=r=>!!r.watch&&(!tipNow||r.to>=tipNow.height);
+    const enabled=()=>all().filter(r=>r.armed);
+    const notify=()=>{if(!dead)change();};
+    const say=(state,message)=>{report={...report,state,message};notify();};
+    const active=r=>job?.selected.has(r)===true;
+    function sync(fields){
+      const ids=new Set();
+      let book;
+      for(const field of fields){
+        const {id,scope,key,source,fingerprint}=field;
+        if(ids.has(id))continue;
+        ids.add(id);
+        const signature=JSON.stringify([scope,key,source,fingerprint]);
+        const prior=rows.get(id);
+        if(prior?.signature===signature)continue;
+        if(prior)remove(prior);
+        const row={...field,signature,armed:false,live:false,state:'idle',message:'',fields:[]};
+        try{Object.assign(row,plan(field,book??={...workbook()}));}
+        catch(e){row.state='unavailable';row.message=reason(e);}
+        rows.set(id,row);
+      }
+      for(const r of rows.values())if(!ids.has(r.id))remove(r);
+    }
+    function remove(r){
+      cancel(r);
+      rows.delete(r.id);
+      if(report.state==='following'&&!watching().length)report={...report,state:'stopped',message:'Field changed. Arm it again.'};
+    }
+    function cancel(r){
+      r.watch=null;
+      if(!active(r))return;
+      job.selected.delete(r);
+      if(job.current===r)job.task?.abort();
+      if(!job.selected.size)job.ctrl.abort();
+    }
+    function arm(id,on){
+      const r=rows.get(id);
+      if(!r||!r.needs||r.armed===!!on)return;
+      r.armed=!!on;
+      if(!on){r.live=false;cancel(r);}
+      r.state=on?'armed':'idle';r.message='';
+      if(!watching().length&&report.state==='following')say('stopped','Following stopped. Saved fields are unchanged.');
+      else notify();
+    }
+    function live(id,on){
+      const r=rows.get(id);
+      if(!r?.armed||r.live===!!on)return;
+      r.live=!!on;
+      if(!on){
+        r.watch=null;
+        if(job?.following&&active(r))cancel(r);
+        else if(active(r))job.selected.get(r).follow=false;
+        if(r.state==='following'||job?.following&&r.state==='indexing')r.state='ready';
+        r.message='';
+      }
+      if(!watching().length&&report.state==='following')say('stopped','Following stopped. Saved fields are unchanged.');
+      else notify();
+    }
+
+    const bound=(item,source)=>source.live?tail.matches(item,source,job?.prefixes):
+      !item.live&&source.id===item.source_id&&source.revision===item.source_revision;
+    const identity=item=>(item.live?'live/':'saved/')+item.id;
+    function savedRuns(r){
+      return runs.filter(item=>item?.state==='ready'&&item.definition?.mode==='fields'&&
+        item.definition.format==='gateway.table-run/1'&&item.definition.runtime==='table-scan/1'&&
+        item.definition.recipe?.fingerprint===r.book.data.fingerprint&&
+        JSON.stringify(item.definition.recipe)===r.packageText&&
+        height(item.from)&&height(item.to)&&item.to>=item.from&&hash(item.id)&&hash(item.revision)&&
+        hash(item.values_hash)&&hash(item.block_hash)&&sources.some(s=>bound(item,s)&&
+          spans(r,s).some(p=>p.from<=item.from&&p.to>=item.to)));
+    }
+    // Most updates are progress messages. A repaint does not require a fresh
+    // pass over every declaration and coverage interval in the catalogue.
+    function inventory(r){
+      if(r.cache?.sources===sources&&r.cache.runs===runs)return r.cache;
+      const matched=!r.needs?[]:r.book?savedRuns(r):sources.filter(s=>supports(r,s));
+      const saved=merge(r.book?matched:matched.flatMap(s=>spans(r,s)));
+      const checked=r.book?merge(matched.filter(item=>verified.get(identity(item))===item.revision)):saved;
+      const extent=merge(matched);
+      return r.cache={sources,runs,saved,checked,from:extent[0]?.from,to:extent.at(-1)?.to};
+    }
+    const coverage=r=>inventory(r).checked;
+    function state(id){
+      const r=rows.get(id);
+      if(!r)return {id,armed:false,live:false,following:false,busy:false,available:false,state:'unavailable',
+        from:null,to:null,cap:false,completed:0,total:0,
+        message:'This field is no longer available.',through:null,fields:[],coverage:[],gaps:[],saved:[]};
+      const info=inventory(r),{checked,saved}=info;
+      const from=r.from??info.from,to=r.to??info.to;
+      const missing=height(from)&&height(to)?gaps(checked,from,to):[];
+      const through=missing.length?missing[0].from-1:to;
+      const total=r.from==null?0:r.to-r.from+1;
+      return {id,armed:r.armed,live:r.live,following:caughtUp(r)&&!active(r),busy:active(r),available:!!r.needs,
+        from:r.from??null,to:r.to??null,cap:!!r.cap,allowPeers:!!r.allowPeers,total,
+        completed:total?total-missing.reduce((n,s)=>n+s.to-s.from+1,0):0,
+        state:r.state,message:r.message,fields:r.fields.slice(),coverage:checked,saved,gaps:missing,
+        through:height(through)&&through>=from?through:null};
+    }
+    function status(){
+      const armed=enabled(),progress=armed.filter(r=>r.from!=null).map(r=>state(r.id));
+      const shared=progress.length&&progress.every(s=>s.from===progress[0].from&&s.to===progress[0].to&&s.through!=null);
+      const pending=watching().some(r=>!caughtUp(r));
+      return {...report,busy:!!job||pending,following:!job&&watching().some(caughtUp),armed:armed.length,
+        remainingSources:limits.sources-heads.size,remainingResults:limits.results-ordinaryCount,
+        liveIssue:liveData?.issue,remainingLiveSources:liveData&&!liveData.issue?tail.limit-liveData.ids.size:null,
+        remainingLiveResults:liveData&&!liveData.issue?tail.receipts-(runs.length-ordinaryCount):null,
+        completed:progress.reduce((n,s)=>n+s.completed,0),total:progress.reduce((n,s)=>n+s.total,0),
+        live:armed.filter(r=>r.live).length,through:shared?Math.min(...progress.map(s=>s.through)):null};
+    }
+
+    async function request(path,signal,body){
+      // Independent fields can share the same inputs. A rejected or lost
+      // append must not be retried by another field in this Start.
+      if(!body||body instanceof Blob)return send(path,signal,body);
+      // Permission is scoped to this reviewed run. Creation, lookups and
+      // cold checks remain local even when a later append can use peers.
+      const acquisition=path==='segments'&&body.action==='advance'||path==='live'&&body.action==='append';
+      if(acquisition&&job.current?.allowPeers&&job.current.fields.some(k=>k!=='header'))
+        body={...body,allow_peers:true};
+      const signature={...body,fields:body.fields?.slice().sort()};
+      // Two arms may request the same Live series with different ends. An
+      // ambiguous commit blocks that previous revision at every end height.
+      if(path==='live'&&body.action==='append'){delete signature.to;delete signature.to_hash;}
+      const key=path+JSON.stringify(signature);
+      const failed=job.failed;
+      if(failed.has(key))throw failed.get(key);
+      try{return await send(path,signal,body);}
+      catch(e){failed.set(key,e);throw e;}
+    }
+    async function send(path,signal,body){
+      signal.throwIfAborted();
+      const options={cache:'no-store',credentials:'same-origin',signal:AbortSignal.any([signal,AbortSignal.timeout(95000)])};
+      if(body){
+        // A commit may already be durable when Stop is pressed. Let this
+        // response settle, then re-read the catalogue. Stop may also cancel
+        // a peer download in flight. Neither case retries an uncertain POST.
+        job.dirty=true;
+        Object.assign(options,{method:'POST',headers:{'Content-Type':'application/json'},
+          body:body instanceof Blob?body:JSON.stringify(body),signal:body.allow_peers?options.signal:AbortSignal.timeout(95000)});
+      }
+      const response=await win.fetch('/api/v1/table/'+path,options);
+      let data;
+      try{data=await response.json();}
+      catch{
+        signal.throwIfAborted();
+        throw Error('Gateway could not verify the response. Check the saved range before starting again.');
+      }
+      if(!response.ok&&path==='live'&&/^Missing local block /.test(data?.error))throw blocked(data.error);
+      check(response.ok,data?.error||'Unable to verify local Table data.');
+      signal.throwIfAborted();
+      return data;
+    }
+    async function catalogue(signal){
+      const [short,long,results,live]=await Promise.all([request('bitcoin-fields',signal),request('segments',signal),
+        request('calculations',signal),tail?.catalogue(request,signal)]);
+      signal.throwIfAborted();
+      const single=host.GatewayTableSources.validate(short);
+      check(Array.isArray(long.runs)&&Array.isArray(results.runs),'Invalid Table catalogue.');
+      const list=long.runs.map(host.GatewayTableSegments.validate).filter(r=>['ready','active','resume','blocked'].includes(r.state));
+      if(['ready','partial'].includes(single.state)){
+        for(const field of single.fields){
+          const spans=single.field_coverage?.[field];
+          check(spans===undefined||Array.isArray(spans)&&spans.every(s=>height(s?.from)&&height(s.to)&&
+            s.from>=single.from&&s.to<=single.to&&s.from<=s.to),'Invalid Bitcoin field coverage.');
+        }
+        list.unshift(single);
+      }
+      heads=new Set(long.runs.map(s=>s.id));
+      liveData=live;ordinaryCount=results.runs.length;job?.prefixes.clear();
+      sources=list.concat(live?.sources||[]);runs=results.runs.concat(live?.runs||[]);
+    }
+    function recheck(){
+      for(const r of rows.values()){
+        if(!r.watch&&r.state!=='ready')continue;
+        const issue=r.watch&&liveData?.issue;
+        if(!issue&&!gaps(coverage(r),r.from,r.to).length)continue;
+        r.watch=null;r.state='blocked';r.message=issue||'Saved data changed. Recheck this range before continuing.';
+        report={...report,state:'blocked',message:r.message};
+      }
+    }
+    async function refresh(){
+      if(dead)return;
+      if(job){job.reload=true;return;}
+      reader?.abort();
+      const ctl=reader=new AbortController();
+      try{await catalogue(ctl.signal);recheck();}
+      catch(e){
+        if(ctl.signal.aborted)return;
+        sources=[];runs=[];recheck();report={...report,state:'error',message:reason(e)};
+      }finally{if(reader===ctl){reader=null;notify();}}
+    }
+    async function anchor(n,expected,signal){
+      const q=new URLSearchParams({from:n,to:n,sort:'height',order:'asc',limit:1});
+      const data=await request('blocks?'+q,signal);
+      const row=data.rows?.[0];
+      check(data.rows?.length===1&&row.height===n&&hash(row.block_hash),'Selected block '+fmt(n)+' is unavailable.');
+      check(!expected||row.block_hash===expected,'The selected chain changed at block '+fmt(n)+'. Check the range again.');
+      return row.block_hash;
+    }
+    function progress(r,message){
+      if(!active(r))return;
+      r.message=message;say('indexing',r.name+' · '+message);
+    }
+    async function fixedInputs(r,to,signal,byHash){
+      const pins=[];
+      for(const pin of r.pins){
+        if(hash(pin.at)&&!byHash.has(pin.at)){
+          const data=await request('blocks?eq.block_hash='+pin.at+'&limit=1',signal);
+          check(data.rows?.length===1&&data.rows[0].block_hash===pin.at,'The fixed block is no longer on the selected chain.');
+          byHash.set(pin.at,data.rows[0].height);
+        }
+        const at=hash(pin.at)?byHash.get(pin.at):Number(pin.at);
+        check(height(at)&&at<=to,'The fixed block is outside the requested range. Check the end block.');
+        pins.push({...pin,at});
+      }
+      return pins;
+    }
+    async function recheckSource(r,source,signal){
+      // A cold source can serve either kind of run. Recheck only its existing
+      // immutable chunks. Never advance an unrelated range or recollect bodies.
+      let s=source;
+      while(s.state==='resume'){
+        const body={action:'resume',id:s.id,previous:s.revision};
+        const next=host.GatewayTableSegments.validate(await request(s.live?'live':'segments',signal,body));
+        check(next.id===s.id&&!!next.live===!!s.live&&next.revision===s.revision&&
+          next.from===s.from&&next.to===s.to&&next.from_hash===s.from_hash&&next.to_hash===s.to_hash&&
+          next.fields.join()===s.fields.join()&&next.segments===s.segments&&next.through===s.through&&
+          next.checked_segments===s.checked_segments+1&&next.verified_through>s.verified_through&&
+          ['resume','ready','active','blocked'].includes(next.state),
+          next.message||'Unable to recheck the saved source. Reopen the saved range.');
+        s=next;sources=sources.filter(v=>v.id!==s.id);sources.push(s);
+        progress(r,'Rechecked through '+fmt(s.verified_through)+'.');
+      }
+      // Calculation eligibility changes on the last check, even when its
+      // source revision is unchanged. Reload before replaying any output.
+      await catalogue(signal);
+      const current=sources.find(v=>v.id===s.id&&v.revision===s.revision);
+      check(current&&current.state===s.state&&current.verified_through===s.through,
+        'The saved source changed during verification. Check this range again.');
+      return current;
+    }
+    async function retain(r,from,to,signal,prior){
+      if(prior&&job.blocked.has(prior.id))throw job.blocked.get(prior.id);
+      if(!prior&&heads.size>=limits.sources)
+        throw blocked('This profile already has 64 saved long ranges. Use an existing range. Saved data is unchanged.');
+      const fields=r.fields,first=await anchor(from,from===r.from?r.first:null,signal);
+      const last=await anchor(to,to===r.to?r.last:null,signal);
+      const post=async body=>{
+        const s=host.GatewayTableSegments.validate(await request('segments',signal,body));
+        check(s.from===from&&s.to===to&&s.from_hash===first&&s.to_hash===last&&
+          s.fields.length===fields.length&&fields.every(k=>s.fields.includes(k))&&(!body.id||body.id===s.id),
+          'The selected fields or chain changed.');
+        check(['active','resume','ready','blocked'].includes(s.state),s.message||'Check the saved chunks again.');
+        heads.add(s.id);
+        sources=sources.filter(a=>a.id!==s.id);sources.push(s);
+        progress(r,s.verified_through<from?'Checking saved data…':'Checked inputs through '+fmt(s.verified_through)+'.');
+        return s;
+      };
+      if(prior)check(prior.from_hash===first&&prior.to_hash===last,'The selected chain changed. Check this range again.');
+      let s=prior||await post({action:'create',from,to,fields,from_hash:first,to_hash:last});
+      if(s.state==='resume')s=await recheckSource(r,s,signal);
+      while(s.state!=='ready'){
+        check(s.state==='active'||s.state==='blocked','Recheck the saved range before continuing.');
+        const next=await post({action:'advance',id:s.id,previous:s.revision});
+        if(next.state==='blocked'){
+          const error=blocked(next.message||'Missing local block '+fmt(next.next)+'.');
+          job.blocked.set(next.id,error);throw error;
+        }
+        check(next.revision!==s.revision&&next.segments===s.segments+1&&next.through>s.through,
+          'No verified progress. Recheck the saved range before continuing.');
+        s=next;
+      }
+      return s;
+    }
+
+    async function retainLive(r,from,to,signal,prior){
+      if(prior&&job.blocked.has(prior.id))throw job.blocked.get(prior.id);
+      if(!prior&&liveData.ids.size>=tail.limit)
+        throw blocked('This profile already has 64 Live series. Set Out for a finite run or continue an existing series.');
+      const update=s=>{
+        sources=sources.filter(a=>a.id!==s.id);sources.push(s);
+        progress(r,'Checked inputs through '+fmt(s.verified_through)+'.');
+      };
+      if(prior?.state==='resume'){
+        prior=await recheckSource(r,prior,signal);
+        if(prior.to>=from)return prior;
+      }
+      if(r.book&&runs.length-ordinaryCount>=tail.receipts)
+        throw blocked('This profile already has 4,096 Live results. Set Out for a finite run.');
+      const s=await tail.append({request,signal,anchor,source:prior,fields:r.fields,from,to,
+        first:from===r.from?r.first:null,last:to===r.to?r.last:null});
+      liveData.ids.add(s.id);
+      if(prior){
+        // During this batch, only confirmed, contiguous appends can carry an
+        // earlier proof forward. The final catalogue check discards this cache.
+        if(!job.prefixes.has(s.id))job.prefixes.set(s.id,new Set());
+        job.prefixes.get(s.id).add(prior.revision);
+      }
+      update(s);
+      if(s.blocked)job.blocked.set(s.id,blocked(s.message||'Missing local block '+fmt(s.next)+'.'));
+      return s;
+    }
+
+    function resultName(r,from,to){
+      const suffix=' · '+range(from,to);
+      return Array.from(r.name).slice(0,80-suffix.length).join('')+suffix;
+    }
+    async function resultTarget(r,from,to,live){
+      const name=resultName(r,from,to);
+      const definition={format:'gateway.table-run/1',runtime:'table-scan/1',mode:'fields',name,recipe:r.book.data};
+      const id=await host.GatewayTableRuns.sha(new TextEncoder().encode(JSON.stringify(definition)));
+      const existing=runs.find(v=>v?.id===id&&!!v.live===!!live);
+      if(!existing&&live&&runs.length-ordinaryCount>=tail.receipts)
+        throw blocked('This profile already has 4,096 Live results. Set Out for a finite run.');
+      if(!existing&&!live&&ordinaryCount>=limits.results)
+        throw blocked('This profile already has 128 saved calculations. Review the saved results in Index.');
+      return {id,definition,existing};
+    }
+    async function calculate(r,source,from,to,target,signal){
+      const {revision,id:sourceId}=source,{id,definition,existing}=target;
+      signal.throwIfAborted();
+      const runner=host.GatewayTableCalculations.createRunner();
+      const stop=()=>runner.stop();
+      signal.addEventListener('abort',stop,{once:true});
+      try{
+        const out=await host.GatewayTableCalculations.calculate({mode:'fields',workbook:r.book,recipe:null,
+          from,through:to,revision,sourceId,runner,signal,progress:msg=>progress(r,msg)});
+        check(!out.partial&&!out.restored&&out.revision===revision&&out.head?.height===to&&hash(out.head.block_hash),
+          'The calculation is incomplete. Check the saved range again.');
+        const bytes=await runner.send('snapshot',{revision}),digest=await host.GatewayTableRuns.sha(bytes);
+        await anchor(to,out.head.block_hash,signal);
+        let item=existing;
+        if(!item){
+          const header={previous:'',source_revision:revision,from,to,block_hash:out.head.block_hash,definition,
+            ...(sourceId?{source_id:sourceId}:{})};
+          const payload=new Blob([JSON.stringify(header).slice(0,-1),',"values":',bytes,'}'],{type:'application/json'});
+          item=await request(source.live?'live/calculations':'calculations',signal,payload);
+          if(!source.live)ordinaryCount++;
+          runs=[...runs,item];
+        }
+        check(item.id===id&&item.state==='ready'&&hash(item.revision)&&item.values_hash===digest&&
+          bound(item,source)&&(existing||item.source_revision===revision)&&item.from===from&&item.to===to&&
+          item.block_hash===out.head.block_hash,'The saved calculation differs. Review it in Index before continuing.');
+        verified.set(identity(item),item.revision);r.cache=null;
+      }finally{
+        signal.removeEventListener('abort',stop);
+        if(!signal.aborted)stop();
+      }
+    }
+
+    async function index(r,{from,to,pins},signal){
+      // Reuse complete slices including short snapshots. Fill the first
+      // missing interval only, never replace either single-range slot.
+      while(true){
+        signal.throwIfAborted();
+        const missing=gaps(coverage(r),from,to)[0];
+        if(!missing)break;
+        const a=missing.from;
+        let b=missing.to,source,prior;
+        if(r.book){
+          const available=sources.filter(s=>pins.every(p=>spans(p,s).some(v=>v.from<=p.at&&p.at<=v.to)))
+            .flatMap(s=>spans(r,s).map(span=>({...span,source:s})));
+          const match=available.filter(p=>p.from<=a&&p.to>=a).sort((x,y)=>y.to-x.to)[0];
+          if(match){source=match.source;b=Math.min(b,match.to);}
+          else for(const span of available)if(span.from>a)b=Math.min(b,span.from-1);
+        }
+        if(!source){
+          const cold=sources.find(s=>s.state==='resume'&&s.from<=a&&s.through>=a&&s.through<=to&&
+            (!r.book||s.through===s.to)&&supports(r,s)&&
+            pins.every(p=>supports(p,s)&&s.from<=p.at&&p.at<=s.through));
+          if(cold){await recheckSource(r,cold,signal);continue;}
+          if(job.live.has(r))prior=tail.prior(sources,r.fields,r.from,a);
+          for(const pin of pins)check(pin.at>=(prior?.from??a)&&pin.at<=b,
+            'First save a source that also contains fixed block '+pin.at+'.');
+        }
+        if(!source&&job.live.has(r)){
+          source=await retainLive(r,a,b,signal,prior);
+          // A fixed input can be in a later chunk of this approved range.
+          while(pins.some(pin=>pin.at>source.to)){
+            if(job.blocked.has(source.id))throw job.blocked.get(source.id);
+            source=await retainLive(r,source.to+1,b,signal,source);
+          }
+          b=Math.min(b,source.to);
+        }else if(!source){
+          // An interrupted raw range can already cover the first part. Keep
+          // its original head and revision, and resume only this selection.
+          prior=sources.find(s=>s.id&&!s.live&&s.state!=='ready'&&s.from>=from&&s.from<=a&&s.to>=a&&s.to<=b&&
+            (s.from===a||s.verified_through===a-1)&&s.fields.length===r.fields.length&&r.fields.every(k=>s.fields.includes(k)));
+          if(prior)b=prior.to;
+        }
+        // A growing source may now cover several previously published slices.
+        // Replay each original slice, without creating a second aggregate.
+        if(r.book&&source){
+          const priorRun=savedRuns(r).find(v=>v.from===a&&v.to<=b&&v.definition.name===resultName(r,a,v.to));
+          if(priorRun){
+            source=sources.find(s=>bound(priorRun,s));b=priorRun.to;
+          }
+        }
+        const end=r.book?Math.min(b,a+host.GatewayExpressions.resultLimits.rows-1):b;
+        const target=r.book&&await resultTarget(r,a,end,source?.live);
+        if(target?.existing){
+          const item=target.existing;
+          source=sources.find(s=>bound(item,s));
+          check(item.state==='ready'&&source&&spans(r,source).some(p=>p.from<=a&&p.to>=end),
+            'The saved calculation changed. Review it in Index before continuing.');
+        }
+        if(!source)source=await retain(r,prior?.from??a,b,signal,prior);
+        if(r.book){
+          await calculate(r,source,a,end,target,signal);
+        }
+        check(!gaps(coverage(r),a,end).length,'The saved result is no longer available. Recheck before continuing.');
+        if(job.blocked.has(source.id))throw job.blocked.get(source.id);
+      }
+      await anchor(to,r.last,signal);
+    }
+
+    // Snapshot every armed request before the first asynchronous read. Empty
+    // or missing entries must never inherit permission from another track.
+    function selection(options){
+      check(options&&typeof options==='object','Review one range for each armed field.');
+      const armed=enabled(),selected=new Map();
+      const cap=options.cap===undefined?false:options.cap;
+      const list=options.ranges===undefined?armed.map(r=>({...options,id:r.id,cap})):options.ranges;
+      check(Array.isArray(list)&&list.length===armed.length,'Review one range for each armed field.');
+      for(const item of list){
+        const r=rows.get(item?.id);
+        check(r?.armed&&!selected.has(r),'Review one range for each armed field.');
+        const {from,to,from_hash,to_hash,cap}=item;
+        check(height(from)&&height(to)&&from<=to&&to-from<1048576&&typeof cap==='boolean',
+          r.name+' · Choose an ordered range of up to 1,048,576 local blocks.');
+        check(!tipNow||to<=tipNow.height,r.name+' · Choose an end on the selected chain.');
+        check((from_hash==null||hash(from_hash))&&(to_hash==null||hash(to_hash)),
+          r.name+' · Check the saved block hashes.');
+        selected.set(r,{from,to,from_hash,to_hash,cap,follow:!cap&&r.live,allowPeers:options.allow_peers===true});
+      }
+      return selected;
+    }
+    // Verify all distinct boundaries before any write, including the prior
+    // checked ends when several Live fields catch up from different heights.
+    async function preflight(selected,following,signal){
+      const anchors=new Map(),byHash=new Map();
+      async function boundary(n,expected){
+        if(!anchors.has(n))anchors.set(n,await anchor(n,expected,signal));
+        const actual=anchors.get(n);
+        check((!expected||actual===expected)&&(n!==tipNow?.height||!tipNow.hash||actual===tipNow.hash),
+          'The selected chain changed at block '+fmt(n)+'. Check the range again.');
+        return actual;
+      }
+      for(const [r,target] of selected){
+        signal.throwIfAborted();
+        if(following){
+          check(r.watch&&r.to+1===target.from&&(liveData?.issue||!gaps(coverage(r),r.from,r.to).length),
+            r.name+' · Saved coverage changed. Recheck the range before following.');
+          await boundary(r.to,r.last);
+        }
+        target.first=await boundary(target.from,target.from_hash);
+        target.last=await boundary(target.to,target.to_hash);
+        target.pins=await fixedInputs(r,target.to,signal,byHash);
+      }
+    }
+    async function run(selected,following){
+      reader?.abort();reader=null;
+      const ctrl=new AbortController(),signal=ctrl.signal;
+      const live=new Set();
+      for(const [r,target] of selected){
+        if(target.follow)live.add(r);
+        if(!following)Object.assign(r,{from:target.from,to:target.to,cap:target.cap,allowPeers:target.allowPeers});
+        r.state='indexing';r.message='Checking the selected range…';
+      }
+      const batch=job={ctrl,selected,following,live,blocked:new Map(),failed:new Map(),prefixes:new Map()};
+      const from=following?report.from:Math.min(...[...selected.values()].map(s=>s.from));
+      const to=Math.max(...[...selected.values()].map(s=>s.to));
+      report={from,to:following?Math.max(report.to,to):to,state:'indexing',message:'Checking the selected range…'};
+      notify();
+      let issue,success=[];
+      try{
+        await catalogue(signal);
+        await preflight(selected,following,signal);
+        for(const [r,target] of selected){
+          signal.throwIfAborted();
+          batch.current=r;batch.task=new AbortController();
+          const local=AbortSignal.any([signal,batch.task.signal]);
+          try{
+            progress(r,r.allowPeers&&r.fields.some(k=>k!=='header')?'Checking saved data and Bitcoin peers…':'Checking local data…');
+            if(!following)r.first=target.first;
+            r.to=target.to;r.last=target.last;
+            if(batch.live.has(r)&&(!liveData||liveData.issue))
+              throw blocked(liveData?.issue||'Live data is unavailable. Check Gateway or set Out to save a fixed range.');
+            await index(r,target,local);
+            local.throwIfAborted();
+            success.push(r);
+          }catch(e){
+            if(local.aborted)continue;
+            r.watch=null;r.state=e.gap?'blocked':'error';r.message=reason(e);issue??=r;
+          }
+        }
+        await catalogue(signal);
+        const ends=new Map();
+        for(const target of selected.values())ends.set(target.to,target.last);
+        for(const [height,digest] of ends)await anchor(height,digest,signal);
+        for(const r of success){
+          if(!selected.has(r))continue;
+          const missing=gaps(coverage(r),r.from,r.to);
+          const {follow}=selected.get(r),unavailable=follow&&liveData?.issue;
+          r.watch=!unavailable&&!missing.length&&follow&&r.live;
+          r.state=missing.length||unavailable?'blocked':caughtUp(r)?'following':r.watch?'indexing':'ready';
+          r.message=unavailable||missing.length?unavailable||'Saved coverage changed. Check this range again.':
+            (caughtUp(r)?'Following after block ':'Verified through block ')+fmt(r.to)+'.';
+          if(missing.length||unavailable)issue??=r;
+        }
+        recheck();
+        issue??=enabled().find(r=>r.state==='blocked'||r.state==='error');
+        const watched=watching(),n=watched.length,waiting=watched.some(r=>!caughtUp(r));
+        const end=n?Math.min(...watched.map(r=>r.to)):to;
+        const message=!n&&ends.size>1?'Verified all selected ranges.':
+          (waiting?'Catching up after block ':n?'Following new blocks after ':'Verified through block ')+fmt(end)+'.';
+        report={...report,state:issue?.state||(waiting?'indexing':n?'following':'ready'),
+          message:issue?issue.name+' · '+issue.message:message};
+      }catch(e){
+        if(!signal.aborted){
+          sources=[];runs=[];
+          for(const r of selected.keys()){r.watch=null;r.state='error';r.message=reason(e);}
+          report={...report,state:'error',message:reason(e)};
+        }else if(report.state==='indexing')report={...report,state:'stopped',message:'Indexing stopped.'};
+      }finally{
+        job=null;
+        if(batch.dirty&&!dead)published();
+        if(!dead&&(batch.reload||signal.aborted||report.state==='error'))await refresh();
+        notify();
+      }
+    }
+    async function followTip(){
+      while(!dead&&!job&&!doc.hidden&&watching().length&&height(tipNow?.height)){
+        const pending=new Map();
+        for(const r of watching())if(!caughtUp(r))
+          pending.set(r,{from:r.to+1,to:tipNow.height,to_hash:tipNow.hash,cap:false,follow:true});
+        if(!pending.size)break;
+        await run(pending,true);
+      }
+    }
+    async function start(options={}){
+      if(dead||job||watching().length)return;
+      if(doc.hidden)return say('stopped','Open this tab before starting a run.');
+      if(!enabled().length)return say('error','Arm a field first.');
+      let selected;
+      try{selected=selection(options);}
+      catch(e){return say('error',reason(e));}
+      await run(selected,false);
+      await followTip();
+    }
+    function stop(message='Indexing stopped. Completed chunks are kept.'){
+      if(!job&&!watching().length)return;
+      for(const r of rows.values())if(active(r)||r.watch){r.watch=null;r.state='stopped';r.message=message;}
+      job?.ctrl.abort();say('stopped',message);
+    }
+    function tip(n,value){
+      if(dead)return;
+      const lost=!height(n)||value&&!hash(value)||tipNow&&(n<tipNow.height||
+        n===tipNow.height&&value&&tipNow.hash&&value!==tipNow.hash)||
+        watching().some(r=>n<r.to||n===r.to&&value&&r.last!==value);
+      tipNow=height(n)&&(!value||hash(value))?{height:n,hash:value}:null;
+      if(lost){
+        reader?.abort();reader=null;
+        sources=[];runs=[];verified.clear();
+        stop('The selected chain changed. Check the range before starting again.');
+        recheck();notify();return;
+      }
+      return followTip();
+    }
+    const leave=()=>stop('Indexing paused. Press Start to verify and continue.');
+    const hide=()=>{if(doc.hidden)leave();};
+    doc.addEventListener('visibilitychange',hide);
+    win.addEventListener('pagehide',leave);
+    function destroy(){
+      dead=true;stop();reader?.abort();
+      doc.removeEventListener('visibilitychange',hide);
+      win.removeEventListener('pagehide',leave);
+    }
+    return {sync,arm,live,start,stop,state,status,tip,refresh,destroy};
+  }
+  host.GatewayTableTrackJobs={create};
+})(typeof window==='undefined'?globalThis:window);

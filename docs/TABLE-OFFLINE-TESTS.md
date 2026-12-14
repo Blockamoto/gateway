@@ -6,7 +6,9 @@ Run this from the root of a clean Table checkout on a Linux development machine 
 python3 scripts/test-table-offline.py
 ```
 
-The runner uses standard libraries. It sets `GO111MODULE=off`, `CGO_ENABLED=0` and `GOTOOLCHAIN=local`, disables Go module downloads and ignores inherited Gateway settings. It runs without a browser, an npm install, an explorer process, a user profile, a Bitcoin node or a network connection. Go HTTP tests use in-process handlers and temporary data directories.
+Run the [connected Timeline checks](TABLE-TIMELINE.md#run-the-connected-checks) with real Bitcoin peers for release testing. The tests here cover deterministic recovery and errors, including a simulated Bitcoin peer on loopback. They exclude the public network test.
+
+The runner uses standard libraries. It sets `GO111MODULE=off`, `CGO_ENABLED=0` and `GOTOOLCHAIN=local`, disables Go module downloads and ignores inherited Gateway settings. It runs without a browser, an npm install, an explorer process, a user profile, a Bitcoin node or an external network connection. Go HTTP tests use in-process handlers and temporary data directories.
 
 A successful run exits with code 0 and prints the tested totals. The state tests use a temporary folder, populated with verified copies of the first 171 public mainnet blocks. This includes the first spend in block 170, the source output in block 9 and the five 0.7.9 reference checkpoints. An unexpected Go skip or an empty Go selection fails the run.
 
@@ -17,10 +19,12 @@ For Linux installers and portable archives, the universal Mac app and Mac instal
 Use a clean checkout in a neutral directory outside personal home folders and GOPATH. Gateway’s Go imports embed the checkout path in the executable even with `-trimpath`. The packager applies the [release path checks](../BUILDING.md). On a cloud worker use a fresh directory under `/tmp` if the checkout is in a home directory. For a byte comparison, keep the toolchain, source path, line endings and archive name identical. Choose a new output directory on subsequent runs. This command only creates a local artifact.
 
 ```sh
-python3 scripts/build-table-windows.py --archive build/Gateway-Table.zip
+python3 scripts/build-table-windows.py --connected --archive build/Gateway-Table-Connected.zip
 ```
 
-The script cross-compiles Windows x64, packages the executable with an offline marker, editable examples, guides and 171 blocks, then checks the archive against its inputs. Extract the **whole ZIP** to a new directory on the Windows test machine. Leave the marker and data folder beside the executable. [Try the block 9 spend](TABLE-INDEXING.md).
+The script cross-compiles Windows x64, packages the executable with a portable marker, editable examples, guides and 171 blocks, then checks the archive against its inputs. Extract the **whole ZIP** to a new directory on the Windows test machine. Leave the marker and data folder beside the executable. [Try the block 9 spend](TABLE-INDEXING.md).
+
+The connected package starts Bitcoin peers and header sync on launch. Serving, LAN discovery, automatic block caching and Bitcoin Core remain off. Omit `--connected` only for an isolated recovery package. The network mode is part of verification. Pass the same flag to `package-table-preview.py --verify` that you used to create the archive.
 
 The public fixture in `testdata/table-0-170.bin` is a 38,530-byte sequence of Bitcoin mainnet records. Each record contains network magic, little-endian body size and the unmodified public block. It was assembled from the hash-named test fixtures in height order. [The sample reader](../scripts/table_sample.py) checks a pinned SHA-256, framing, header links, proof of work, parsed bodies and the pinned terminal block. It contains no Gateway profile. To inspect the records separately, run `python3 scripts/table_sample.py build/inspect-sample` into a new directory.
 

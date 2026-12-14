@@ -352,11 +352,14 @@
     const channel=win.BroadcastChannel?new win.BroadcastChannel('gateway.table.saved-fields.v1'):null;
     let invalidated=false;
     function invalidate(){
-      other?.refresh();
+      timeline?.refresh();other?.refresh();
       if(run){invalidated=true;return;}
       refresh();
     }
-    if(channel)channel.onmessage=invalidate;
+    function tracksChanged(){
+      timeline?.refresh();other?.refresh();
+    }
+    if(channel)channel.onmessage=event=>event.data==='tracks'?tracksChanged():invalidate();
     doc.addEventListener('visibilitychange',()=>{
       if(!doc.hidden)invalidate();
     });
@@ -368,7 +371,10 @@
         other?.find(text);
       },
       connect(layout){
-        timeline=timelineTracks(layout,{doc,node,button,open,inspect});
+        timeline=win.GatewayTableTimeline?.mount(layout,{doc,node,button,open,inspect,workbook,refresh(){
+          other?.refresh();
+          channel?.postMessage('tracks');
+        }});
         drawTrack();
         other?.refresh();refresh();
       },
@@ -378,160 +384,11 @@
         sync();drawTrack();
         if(focus)timeline?.show(focus);
       },
+      visibilityChanged:drawTrack,
       draw(){timeline?.draw();},
       chainChanged:invalidate
     };
   }
 
-  // Mirror the open workbook without registering it as a legacy job. A local
-  // browser formula can render a page but cannot assert coverage on the chain.
-  function timelineTracks({host,drawLane,redraw,expand,reveal,showTable,markedRange,viewRange},{doc,node,button,open,inspect}){
-    const titles=host.ownerDocument.defaultView.GatewayBitcoinSheet.titles;
-    const key=f=>f.scope+':'+f.name.toLowerCase();
-    let expanded=true,previousSize=0,hashLane,sourceLane,group,fields,savedLanes=[];
-    function draw(){
-      if(host.closest('[hidden]'))return;
-      for(const track of [hashLane,sourceLane,...savedLanes])if(track)drawLane(track.canvas,track.definition);
-    }
-    function show(field){
-      if(!fields)return;
-      const target=fields.get(key(field));
-      if(!target)return;
-      if(group&&!expanded)group.click();
-      expand();
-      target.scrollIntoView({block:'nearest',inline:'nearest'});
-    }
-    function update({book,field,current,selected,savedSources,runs,segments}){
-      const saved=!!current.revision;
-      const rows=book.fields.map(f=>({f,standard:same(f,field)}));
-      const detached=saved&&!rows.some(r=>r.standard);
-      const focused=doc.activeElement;
-      const restore=host.contains(focused)?focused.closest('[data-table-field]')?.dataset.tableField:null;
-      host.replaceChildren();
-      fields=new Map();hashLane=sourceLane=group=null;
-      savedLanes=[];
-      host.hidden=!rows.length&&!detached&&!savedSources&&!runs.length&&!segments.length;
-      if(host.hidden){previousSize=0;redraw();return;}
-      const addRow=({f,standard},parent,isDetached=false)=>{
-        const tr=node('div',null,'presentation-row tf-track');
-        tr.dataset.tableField=isDetached?'saved:'+key(f):key(f);
-        const title=node('div',null,'presentation-heading');
-        const label=button(null,f.name,()=>{
-          showTable();
-          if(isDetached)open();
-          else inspect(f);
-        },(isDetached?'Inspect saved ':'Inspect formula for ')+titles[f.scope]+' · '+f.name,'tf-track-name');
-        const scope=node('small',isDetached?'Profile':titles[f.scope]);
-        const lane=node('div',null,'presentation-lane');
-        title.append(label,scope);
-        tr.append(title,lane);
-        parent.append(tr);
-        if(!isDetached){
-          fields.set(key(f),tr);
-          if(selected&&key(f)===key(selected))tr.dataset.selected='true';
-        }
-        if(standard){
-          const {state,from,to}=current;
-          tr.dataset.state=state;
-          const ready=state==='ready';
-          const status=ready?count(from)+'–'+count(to):
-            ({empty:'Index…',loading:'Checking…',damaged:'Damaged',stale:'Stale',unavailable:'Unavailable'})[state];
-          const manage=button(null,status,open,ready?'Verified saved '+range(from,to).toLowerCase()+'. Open field index':'Open Block hash index','tf-track-manage');
-          title.append(manage);
-          if(ready){
-            const canvas=node('canvas');
-            canvas.setAttribute('role','img');lane.append(canvas);
-            hashLane={canvas,definition:{id:'table.block_hash',name:f.name,savedRecipe:true,
-              coverage:[{start_height:from,end_height:to}]}};
-            return;
-          }
-        }
-        const match=!isDetached&&runs.find(r=>r.covered&&r.mode==='fields'&&r.book===book.fingerprint);
-        if(match&&!standard){
-          const view=()=>{showTable();open(true,match.id);};
-          title.append(button(null,match.title,view,'Inspect saved calculation','tf-track-manage'));
-          const canvas=node('canvas');canvas.setAttribute('role','img');lane.append(canvas);
-          savedLanes.push({canvas,definition:{id:'table.workbook.'+key(f),name:f.name,savedRecipe:true,
-            coverage:[{start_height:match.from,end_height:match.to}]}});
-          return;
-        }
-        const hint=node('span',standard?'No verified range':'Loaded rows only');
-        hint.title=standard?'Index a range to verify this field.':'Use Index, then Calculate to save this recipe over a range.';
-        lane.append(hint);
-      };
-      if(savedSources){
-        const tr=node('div',null,'presentation-row tf-track');
-        tr.dataset.tableSourceTrack='bitcoin';tr.dataset.state=savedSources.state;
-        const title=node('div',null,'presentation-heading');
-        const view=()=>{showTable();open(true);};
-        const label=button(null,'Bitcoin fields',view,'Inspect saved Bitcoin data','tf-track-name');
-        title.append(label,button(null,savedSources.title,view,savedSources.tip,'tf-track-manage'));
-        const lane=node('div',null,'presentation-lane');
-        tr.append(title,lane);host.append(tr);
-        if(savedSources.ranges.length){
-          const canvas=node('canvas');canvas.setAttribute('role','img');lane.append(canvas);
-          sourceLane={canvas,definition:{id:'table.sources',name:'Bitcoin fields',savedRecipe:true,
-            coverage:savedSources.ranges.map(r=>({start_height:r.from,end_height:r.to}))}};
-        }else lane.append(node('span','No verified range'));
-      }
-      for(const run of segments){
-        const tr=node('div',null,'presentation-row tf-track');
-        tr.dataset.tableSegment=run.id;tr.dataset.state=run.state;
-        const title=node('div',null,'presentation-heading');
-        const lane=node('div',null,'presentation-lane');
-        const view=()=>{showTable();open(true,{long:true,id:run.id});};
-        const hasPrefix=run.verified_through>=run.from&&!['stale','damaged','unavailable'].includes(run.state);
-        const status=({blocked:'Gap',resume:'Recheck',damaged:'Damaged',stale:'Stale',unavailable:'Unavailable'})[run.state]||
-          (hasPrefix?count(run.from)+'–'+count(run.verified_through):'Continue');
-        const tip=run.name+(hasPrefix?' · Checked through '+count(run.verified_through):' · No verified range');
-        title.append(button(null,run.name,view,tip,'tf-track-name'),button(null,status,view,tip,'tf-track-manage'));
-        if(hasPrefix){
-          const canvas=node('canvas');canvas.setAttribute('role','img');lane.append(canvas);
-          savedLanes.push({canvas,definition:{id:'table.run.'+run.id,name:run.name,savedRecipe:true,
-            coverage:[{start_height:run.from,end_height:run.verified_through}]}});
-        }else lane.append(node('span','No verified range'));
-        tr.append(title,lane);host.append(tr);
-      }
-      for(const r of runs){
-        const tr=node('div',null,'presentation-row tf-track');
-        tr.dataset.tableRun=r.id;tr.dataset.state=r.covered?'ready':'stale';
-        const title=node('div',null,'presentation-heading');
-        const view=()=>{showTable();open(true,r.id);};
-        const description=(r.verified?'Verified':r.covered?'Saved · replay to verify':'Unavailable')+' · '+r.name;
-        title.append(button(null,r.name,view,description,'tf-track-name'),button(null,r.title,view,description,'tf-track-manage'));
-        const lane=node('div',null,'presentation-lane');
-        tr.append(title,lane);host.append(tr);
-        if(r.covered){
-          const canvas=node('canvas');canvas.setAttribute('role','img');lane.append(canvas);
-          savedLanes.push({canvas,definition:{id:'table.run.'+r.id,name:r.name,savedRecipe:true,
-            coverage:[{start_height:r.from,end_height:r.to}]}});
-        }else lane.append(node('span','Source or rules changed'));
-      }
-      if(detached)addRow({f:field,standard:true},host,true);
-      const items=node('div');
-      if(rows.length>1){
-        if(previousSize<2||previousSize<=5&&rows.length>5)expanded=rows.length<=5;
-        const summary=node('div',null,'presentation-row tf-track-group');
-        const title=node('div',null,'presentation-heading');
-        group=button(null,book.name==='Untitled recipe'?'Table fields':book.name,()=>{
-          expanded=!expanded;
-          items.hidden=!expanded;
-          group.setAttribute('aria-expanded',String(expanded));
-          redraw();
-        },'Show or hide fields in '+book.name);
-        group.setAttribute('aria-expanded',String(expanded));items.hidden=!expanded;
-        title.append(group,node('small',rows.length+' fields'));
-        const caption=node('div',null,'presentation-lane');
-        caption.append(node('span',rows.some(r=>r.standard)&&current.state==='ready'?'1 field indexed':'Current recipe'));
-        summary.append(title,caption);host.append(summary);
-      }
-      previousSize=rows.length;
-      host.append(items);
-      for(const row of rows)addRow(row,items);
-      if(restore)fields.get(restore)?.querySelector('button')?.focus({preventScroll:true});
-      redraw();
-    }
-    return {draw,show,update,reveal,markedRange,viewRange};
-  }
   host.GatewayTableIndex={createClient,mount};
 })(typeof window==='undefined'?globalThis:window);

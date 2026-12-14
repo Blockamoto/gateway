@@ -17,6 +17,7 @@ import (
 const (
 	tableSegmentsRoute       = "/api/v1/table/segments"
 	tableSegmentDirectory    = "segments"
+	tableLiveDirectory       = "live"
 	tableSegmentPageSize     = 256
 	tableSegmentMaxPages     = 4096
 	tableSegmentMaxHeads     = 64
@@ -46,6 +47,7 @@ type tableSegmentHead struct {
 	Pages          []string
 	Tail           []tableSegmentRef
 	Checksum       string
+	Live           string `json:",omitempty"`
 }
 
 func (plan tableSegmentPlan) id() string {
@@ -66,7 +68,8 @@ func (h *tableSegmentHead) valid(id string) bool {
 	p := h.Plan
 	fields, err := parseBitcoinFields(p.Fields.names())
 	if err != nil || fields != p.Fields || p.Schema != bitcoinFieldSchema || p.Genesis != genesisHashDisplay ||
-		p.Verifier != blockVerifierVersion || p.id() != id || !tableSegmentRange(p.From, p.To) ||
+		p.Verifier != blockVerifierVersion || h.id() != id || !tableSegmentRange(p.From, p.To) ||
+		h.Live != "" && (!recipeStoreHashValid(h.Live) || h.Through != p.To) ||
 		!recipeStoreHashValid(p.FromHash) || !recipeStoreHashValid(p.ToHash) ||
 		h.Checksum != h.digest() || len(h.Pages) > tableSegmentMaxPages || len(h.Tail) >= tableSegmentPageSize ||
 		h.Through < p.From-1 || h.Through > p.To || h.Bytes < 0 || int64(h.segments()) > h.Through-p.From+1 {
@@ -99,12 +102,18 @@ func (h *tableSegmentHead) validRefs(refs []tableSegmentRef) bool {
 	return true
 }
 func (p tableStorePin) segmentsDir() string {
+	if p.live {
+		return filepath.Join(p.path, "recipe-workbench", tableFieldDirectory, tableLiveDirectory)
+	}
 	return filepath.Join(p.path, "recipe-workbench", tableFieldDirectory, tableSegmentDirectory)
 }
 func (p tableStorePin) segmentHeadPath(id string) string {
 	return filepath.Join(p.segmentsDir(), id+".head")
 }
 func (p tableStorePin) segmentBlobPath(digest string) string {
+	if p.live {
+		return filepath.Join(p.segmentsDir(), "data", digest[:1], digest+".bin")
+	}
 	return filepath.Join(p.segmentsDir(), "data", digest[:2], digest+".bin")
 }
 
@@ -119,7 +128,7 @@ func (p tableStorePin) readHead(id string) (tableSegmentHead, error) {
 	if err != nil {
 		return h, err
 	}
-	if json.Unmarshal(data, &h) != nil || !h.valid(id) {
+	if json.Unmarshal(data, &h) != nil || p.live != (h.Live != "") || !h.valid(id) {
 		return h, errTableSegmentDamage
 	}
 	canonical, _ := json.Marshal(h)
@@ -155,8 +164,8 @@ func (p tableStorePin) listHeads() ([]string, error) {
 }
 func (p tableStorePin) writeHead(ctx context.Context, h *tableSegmentHead) error {
 	h.Checksum = h.digest()
-	id := h.Plan.id()
-	if !h.valid(id) {
+	id := h.id()
+	if p.live != (h.Live != "") || !h.valid(id) {
 		return errTableSegmentDamage
 	}
 	data, err := json.Marshal(h)
@@ -200,6 +209,10 @@ func (h *tableSegmentHead) append(ctx context.Context, p tableStorePin, fields *
 	h.Through, h.Tip = fields.meta.To, reverseHex(last[:])
 	h.Bytes += int64(len(data))
 	h.Tail = append(h.Tail, tableSegmentRef{fields.meta.From, fields.meta.To, key, int64(len(data))})
+	if p.live {
+		h.Live = tableLiveNext(h.Live, h.Tail[len(h.Tail)-1])
+		h.Plan.To, h.Plan.ToHash = h.Through, h.Tip
+	}
 	if len(h.Tail) == tableSegmentPageSize {
 		raw, _ := json.Marshal(h.Tail)
 		hash, err := p.writeSegmentObject(ctx, raw)
@@ -273,7 +286,7 @@ func (h *tableSegmentHead) openChunk(ctx context.Context, p tableStorePin, chunk
 
 // Preserve the exact vectors through the last complete height if a later
 // body is missing or too big. No retry loop and no partial block is committed.
-func (a *app) collectSegment(ctx context.Context, h tableSegmentHead, limit, maxBlocks int) (*bitcoinFieldSet, string, error) {
+func (a *app) collectSegment(ctx context.Context, h tableSegmentHead, limit, maxBlocks int, peers *tablePeerBudget) (*bitcoinFieldSet, string, error) {
 	from := h.Through + 1
 	to := min(h.Plan.To, from+int64(maxBlocks)-1)
 	headers, err := a.tableHeaderBatch(ctx, from, to)
@@ -284,15 +297,24 @@ func (a *app) collectSegment(ctx context.Context, h tableSegmentHead, limit, max
 	blocked := ""
 	for height := from; height <= to; height++ {
 		prior := *s
-		err := a.appendBitcoinHeight(ctx, s, height, headers, nil)
+		err := a.appendBitcoinHeight(ctx, s, height, headers, nil, peers)
+		if ctx.Err() != nil {
+			return nil, "", ctx.Err()
+		}
 		if errors.Is(err, errTableMissing) {
 			blocked = fmt.Sprintf("Missing local block %d. Supply it and continue.", height)
+			if peers != nil && peers.issue != "" {
+				blocked = fmt.Sprintf("Missing local block %d. %s", height, peers.issue)
+			}
 		} else if errors.Is(err, errBitcoinFieldSize) || err == nil && s.size() > limit {
 			if height == from {
 				return nil, "", errBitcoinFieldSize
 			}
 		} else if err != nil {
 			return nil, "", err
+		} else if peers.full() {
+			s.meta.To = height
+			break
 		} else {
 			continue
 		}

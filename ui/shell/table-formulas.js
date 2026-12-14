@@ -39,7 +39,7 @@ window.GatewayTableFormulas=(()=>{
       return next;
     };
   }
-  function create(doc,root,redraw){
+  function create(doc,root,redraw,hiddenFields=window.GatewayBitcoinSheet.defaults()){
     const {compile,builtins,summable}=window.GatewayExpressions;
     const standards=builtins.map(name=>window.GatewayExpressions.inspectBuiltin(name));
     const {titles,display}=window.GatewayBitcoinSheet;
@@ -728,9 +728,9 @@ window.GatewayTableFormulas=(()=>{
         }else tools.append(start,fieldList);
         tools.append(menuButton('recipe','Recipes',openRecipe,recipes));
         fieldIndex=window.GatewayTableIndex?.mount({doc,tools,node,button,id,dialog,expressions,runtime,columns,
-          source:catalogue.find('blocks','block_hash'),recipe:()=>({name:book.name,fields:engine.fields,fingerprint:engine.fingerprint}),
+          source:catalogue.find('blocks','block_hash'),recipe:()=>({name:book.name,fields:engine.fields,fingerprint:engine.fingerprint,hidden:[...hiddenFields]}),
           workbook:data=>data?unpack(data,describeWorkbook):describeWorkbook({book,engine,external}),
-          add:addIndexField,inspect:f=>inspect(f.scope,null,f.name,true),message});
+          add:addIndexField,inspect:f=>inspect(f.scope,f.key,f.key?null:f.name,true),message});
         tools.append(stamp);
         toolbar.append(tools);
         bar.append(scope,label,input,choices,remove,apply);

@@ -67,9 +67,13 @@ func (w *segmentWatch) refresh(path string, tree bool) *segmentWatch {
 
 type segmentSeal struct {
 	data, headers *segmentWatch
+	live          [16]*segmentWatch
 }
 
 func (s *tableSegments) segmentWatches(pin tableStorePin) segmentSeal {
+	if pin.live {
+		return s.liveSegmentWatches(pin)
+	}
 	s.watches.data = s.watches.data.refresh(filepath.Join(pin.segmentsDir(), "data"), true)
 	s.watches.headers = s.watches.headers.refresh(filepath.Dir(s.app.headersPath), false)
 	return s.watches

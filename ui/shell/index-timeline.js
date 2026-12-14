@@ -141,6 +141,10 @@ window.GatewayIndexTimeline = (() => {
   // ranges never establish a local index boundary.
   function indexBounds(definition,snapshot) {
     if(!definition||definition.locked)return null;
+    if(definition.tableTrack){
+      const ranges=normalizeRanges((definition.coverage||[]).map(r=>({from:r.start_height,to:r.end_height})));
+      return {from:ranges[0]?.from??null,to:ranges.at(-1)?.to??null,source:'saved field',ranges};
+    }
     const raw=definition.id==='blocks'?snapshot.timeline?.tracks?.find(t=>t.id==='blocks')?.retained_coverage:null;
     if(raw){const exact=raw.state==='complete'&&raw.complete===true;return {from:exact&&height(raw.from)?raw.from:null,to:exact&&height(raw.to)?raw.to:null,source:exact?'saved Raw bodies':'saved-body coverage incomplete',ranges:exact?normalizeRanges(raw.ranges):[]};}
     const owned=(snapshot.instances||[]).filter(i=>i.definition===(definition.owner||definition.id)),trusted=i=>i.queryable!==false&&!/stale_reorg|anchor_unavailable|unavailable/.test(i.verification||''),instances=owned.filter(trusted);
@@ -155,6 +159,11 @@ window.GatewayIndexTimeline = (() => {
   // block even when earlier ranges contain gaps; it does not imply continuity.
   function previewBoundary(definition,snapshot,position) {
     if(!definition||!height(position))return position;
+    if(definition.tableTrack){
+      const ranges=indexBounds(definition,snapshot)?.ranges||[];
+      const points=ranges.flatMap(r=>[r.from,r.to]);
+      return points.reduce((best,n)=>Math.abs(n-position)<Math.abs(best-position)?n:best,points[0]??position);
+    }
     const baked=window.GatewayIndexCards.model(definition,{}).initialFrom;
     const origin=height(baked)?baked:height(definition.start_height)?definition.start_height:null;
     if(origin!==null&&position<origin)return origin;
@@ -335,7 +344,7 @@ window.GatewayIndexTimeline = (() => {
     const trackArea=el('div',undefined,'timeline-track-area'),trackViewport=el('div',undefined,'timeline-track-viewport');trackViewport.id='timeline-track-viewport';const playheadOverlay=el('div',undefined,'timeline-playhead-overlay'),playheadLine=el('div',undefined,'timeline-playhead-line'),hoverOverlay=el('div',undefined,'timeline-playhead-overlay'),hoverLine=el('div',undefined,'timeline-hover-line');playheadOverlay.setAttribute('aria-hidden','true');playheadOverlay.hidden=true;playheadOverlay.append(playheadLine);hoverOverlay.setAttribute('aria-hidden','true');hoverOverlay.hidden=true;hoverOverlay.append(hoverLine);let hoverPoint=null,shiftHeld=false;
     const recipeRows=el('div',undefined,'presentation-rows');recipeRows.hidden=true;
     const tableRows=el('div',undefined,'tf-tracks');tableRows.hidden=true;
-    let tableFields=null;
+    let tableFields=null,tableControls=null;
     const addRow=el('div',undefined,'timeline-add-track-row');
     const addButton=button('+','timeline-add-index','Add to timeline',()=>openAddDialog());
     addButton.className='timeline-add-circle';addButton.setAttribute('aria-haspopup','dialog');
@@ -353,7 +362,7 @@ window.GatewayIndexTimeline = (() => {
     function openAddDialog(editing=false){
       dialogTitle.textContent=editing?'Timeline row settings':'Add to timeline';formHost.hidden=!editing;choices.hidden=editing;
       if(!dialog.open)dialog.showModal();
-      if(!editing){refreshRecipes();pickRecipe.focus();}
+      if(!editing){if(tableControls)category.focus();else{refreshRecipes();pickRecipe.focus();}}
     }
     async function refreshRecipes(){
       const serial=++registrySerial;
@@ -572,6 +581,7 @@ window.GatewayIndexTimeline = (() => {
     function zoomIntoFocus(){const v=navView(),n=frame()?(frame().focused??Math.floor((v.from+v.to)/2)):(height(playhead)?playhead:Math.floor((v.from+v.to)/2));if(n<v.from||n>v.to)return;if(v.from===n&&v.to===n){descend();return;}setNavView({from:n,to:n});redraw();}
     let combinedCache;
     function getCombinedCoverage(ids){
+      if(tableControls&&(!ids||[...ids].every(id=>id.startsWith('table.'))))return tableControls.combined(ids?[...ids]:null);
       const keys=ids?[...new Set(ids)]:presentation?.recipeIds?.()||[];
       if(!registryReady)return {ids:keys,full:[],partial:[],complete:false};
       if(combinedCache&&keys.length===combinedCache.ids.length&&keys.every((id,i)=>id===combinedCache.ids[i]))return combinedCache;
@@ -649,6 +659,11 @@ window.GatewayIndexTimeline = (() => {
     }
     function drawCompactProgress(ctx,w,h,dark){
       compactScrubber.removeAttribute('aria-description');
+      if(tableControls){
+        const coverage=getCombinedCoverage();
+        window.GatewayTableTrackRanges.compact(compactScrubber,ctx,w,h,dark,navView(),coverage);
+        if(!snapshot.run?.run){scanBubbles(compactScrubber);return;}
+      }
       if(!snapshot.run?.run){scanBubbles(compactScrubber);return}
       const active=(snapshot.run.run.consumers||[])
         .filter(c=>!['complete','failed','cancelled'].includes(c.state))
@@ -714,7 +729,7 @@ window.GatewayIndexTimeline = (() => {
     const intersect=(ranges,r)=>ranges.filter(x=>x.from<=r.to&&x.to>=r.from).map(x=>({from:Math.max(r.from,x.from),to:Math.min(r.to,x.to)}));
     function zoom(factor,anchor=.5,gesture){dimensions();const v=navView(),span=v.to-v.from+1,total=navExtent()+1;if(span===1&&factor<1){descend();return;}if(frame()&&factor>1&&span===total){returnParent(hierarchy.length-2);redraw();return;}const target=Math.max(1,Math.min(total,Math.round(span*factor))),center=v.from+span*anchor;setNavView({from:Math.max(0,Math.round(center-target*anchor)),to:Math.max(0,Math.round(center-target*anchor))+target-1},gesture);redraw();}
     function getSkipState(direction){
-      const d=definitionFor(skipContext),bounds=indexBounds(d,snapshot),block=frame()?.height??playhead??view.from;
+      const d=tableControls?.lookup(skipContext)||definitionFor(skipContext),bounds=indexBounds(d,snapshot),block=frame()?.height??playhead??view.from;
       if(!bounds||!height(block))return null;
       let edge=direction>0&&height(bounds.from)&&bounds.from>0&&block<bounds.from?'start':direction<0&&height(bounds.to)&&block>bounds.to?'end':null;
       let target=edge==='start'?bounds.from:edge==='end'?bounds.to:null;
@@ -739,7 +754,7 @@ window.GatewayIndexTimeline = (() => {
     function pan(fraction,gesture){const v=navView(),span=v.to-v.from+1,from=Math.max(0,v.from+Math.round(span*fraction));setNavView({from,to:from+span-1},gesture);redraw();}
     const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
     function pointerAnchor(x){const rect=ruler.getBoundingClientRect();return clamp((x-rect.left)/Math.max(1,rect.width),0,1);}
-    function captureTrackAnchor(fraction){const viewport=trackViewport.getBoundingClientRect(),y=viewport.top+trackViewport.clientHeight*fraction,nodes=[...tableRows.querySelectorAll('.tf-track'),...recipeRows.children],visible=nodes.map(node=>({node,rect:node.getBoundingClientRect()})).filter(item=>item.rect.height>0&&item.rect.width>0);const match=visible.find(item=>y>=item.rect.top&&y<=item.rect.bottom)||visible.reduce((best,item)=>!best||Math.abs(item.rect.top-y)<Math.abs(best.rect.top-y)?item:best,null);return match?{node:match.node,fraction:clamp((y-match.rect.top)/match.rect.height,0,1),viewportFraction:fraction}:null;}
+    function captureTrackAnchor(fraction){const viewport=trackViewport.getBoundingClientRect(),y=viewport.top+trackViewport.clientHeight*fraction,nodes=[...tableRows.querySelectorAll('.presentation-row'),...recipeRows.children],visible=nodes.map(node=>({node,rect:node.getBoundingClientRect()})).filter(item=>item.rect.height>0&&item.rect.width>0);const match=visible.find(item=>y>=item.rect.top&&y<=item.rect.bottom)||visible.reduce((best,item)=>!best||Math.abs(item.rect.top-y)<Math.abs(best.rect.top-y)?item:best,null);return match?{node:match.node,fraction:clamp((y-match.rect.top)/match.rect.height,0,1),viewportFraction:fraction}:null;}
     function setTrackHeight(value,anchor=.5,reference){const saved=reference||captureTrackAnchor(anchor);trackHeight=clamp(value,24,220);root.style.setProperty('--timeline-track-height',trackHeight+'px');if(saved?.node.isConnected){const rect=saved.node.getBoundingClientRect(),viewport=trackViewport.getBoundingClientRect();trackViewport.scrollTop+=rect.top+rect.height*saved.fraction-(viewport.top+trackViewport.clientHeight*saved.viewportFraction);}save();redraw();}
     function updateScrollbars(){
       const v=navView(),max=navExtent(),span=v.to-v.from+1,total=max+1,length=horizontal.bar.clientWidth||1,geometry=window.GatewayIndexScrollbarGeometry?.geometry(v,max,length),minThumb=Math.min(36,length),size=geometry?.size??Math.max(minThumb,span/total*length),travel=Math.max(0,length-size);
@@ -786,7 +801,7 @@ window.GatewayIndexTimeline = (() => {
     }
     const nativeControl=target=>target?.closest?.('input,textarea,select,button,a,summary,[contenteditable="true"],[role="slider"],[role="scrollbar"]');
     editor.addEventListener('pointerenter',()=>{hovering=true;});editor.addEventListener('pointerleave',()=>{hovering=false;});
-    function hoverDefinition(target){return recipes.get(target.closest?.('.presentation-row')?.dataset.index)||null;
+    function hoverDefinition(target){return tableControls?.definition(target)||recipes.get(target.closest?.('.presentation-row')?.dataset.index)||null;
     }
     trackArea.addEventListener('pointermove',event=>{
       if(event.pointerType==='touch'||drag||pinch||spaceHeld||nativeControl(event.target)||!event.target.closest?.('.presentation-lane')){hoverPoint=null;drawHoverPlayhead();return;}
@@ -1004,7 +1019,9 @@ window.GatewayIndexTimeline = (() => {
       const lostTip=!!observedTip&&!tip||height(tipHeight)&&(!height(nextHeight)||nextHeight<tipHeight);
       if(stale!=='[]'&&stale!==observedStale||lostTip){const currentHeight=frame()?.height;if(height(currentHeight))invalidateAnchor(currentHeight);hierarchyCache.clear();resourceAnchors.clear();}else if(changed)validateFocusedAnchor();observedStale=stale;observedTip=tip||'';tipHeight=height(nextHeight)?nextHeight:null;
       if(changed||lostTip||verificationChanged)tableFields?.chainChanged();
-      snapshot=value;refreshRunCoverage();dimensions();root.dataset.healthy=String(healthy);draw();transport?.update(snapshot);
+      snapshot=value;
+      tableControls?.tip(nextHeight,tip);
+      refreshRunCoverage();dimensions();root.dataset.healthy=String(healthy);draw();transport?.update(snapshot);
     }
     async function change(control,checked) {
       const m=current();if(!m||!healthy||busy||m.locked||!m.definition.buildable){renderInspector();return;}
@@ -1025,7 +1042,43 @@ window.GatewayIndexTimeline = (() => {
     result.attachTableFields=(fields,actions)=>{
       tableFields=fields;
       fields?.connect({
-        host:tableRows,drawLane:drawParentSummary,redraw,expand:()=>setCollapsed(false,false),
+        notice:message=>notify?.(message,true),
+        rulerLabel,icon,
+        newCategory(){openAddDialog();category.click();},
+        visibleBlocks:()=>frame()?{from:frame().height,to:frame().height}:{...navView()},
+        setGlobal:(from,to)=>transport?.setGlobalRange(from,to),
+        switchButton:(type,label)=>transport.trackSwitch(type,label).input,
+        seek(event,definition){
+          if(suppressClick||spaceHeld)return;
+          skipContext=definition.id;
+          const block=heightAt(event.clientX);
+          const target=!frame()&&event.shiftKey?previewBoundary(definition,snapshot,block):block;
+          focusPosition(Math.min(navExtent(),target),true);
+        },
+        commitCategory:(...args)=>presentation.moveCategory(...args),
+        editCategory:id=>presentation.editCategory(id),
+        categories:sink=>presentation?.setTable(sink),
+        connectControls:controls=>{
+          tableControls=controls;
+          instructions.textContent='Set the global range on the ruler or use the range button beside a field to override it. '+
+            'Arm a field with the circle and use Play to review your selection. A blank end lets Live follow new blocks after catch-up while the tab stays visible. '+
+            'Drag a grip to move a field or tap it for placement options. Shift-click a lane to jump to a saved boundary. '+
+            'I and O set the global boundaries at the playhead. Drag a boundary to move it or right-click to clear it. '+
+            'Use + or − to zoom, Previous view to return, and Full chain to see every block. Move up or down a level with the arrow keys.';
+          controls.tip(snapshot.timeline?.tip_height,snapshot.timeline?.tip_hash);
+          pickRecipe.hidden=registryStatus.hidden=true;
+          createRecipe.textContent='Open Table';
+          for(const [cls,text] of [['saved','Verified'],['potential','Saved · recheck'],['partial','Some fields or blocks'],['requested','Requested']]){
+            const swatch=legend.querySelector('.timeline-swatch.'+cls);
+            if(swatch?.nextElementSibling)swatch.nextElementSibling.textContent=text;
+          }
+          transport?.update(snapshot);
+        },
+        host:tableRows,redraw,expand:()=>setCollapsed(false,false),
+        drawLane:(canvas,d)=>window.GatewayTableTrackRanges.draw(canvas,d,{
+          view:navView(),block:frame(),tip:tipHeight,healthy,
+          marks:window.GatewayIndexTransport.project(transport?.getGlobalMarks())
+        }),
         markedRange:()=>window.GatewayIndexTransport?.project(transport?.getGlobalMarks()),
         viewRange(from,to){
           const previous=bookmark(0);
@@ -1035,6 +1088,7 @@ window.GatewayIndexTimeline = (() => {
         },...actions
       });
     };
+    result.tableControls=()=>tableControls;
     result.getRecipes=getRecipes;result.refreshRecipes=refreshRecipes;
     result.addSavedRecipe=async(id,revision)=>{
       await refreshRecipes();

@@ -43,11 +43,11 @@ window.GatewayBitcoinSheet=(()=>{
   const defaults=()=>new Set(Object.entries(layout).flatMap(([scope,group])=>group.derived.map(k=>scope+'.'+k)));
   const names={
     difficulty_period:'Difficulty period',halving_era:'Halving era',subsidy_sats:'Subsidy (sats)',
-    token_index:'Token',token_bytes:'Token bytes',is_push:'Push',error:'Error',height:'Height',transaction_count:'Transactions',previous_hash:'Previous hash',merkle_root:'Merkle root',
+    token_index:'Token',token_bytes:'Token bytes',is_push:'Push',error:'Error',height:'Height',transaction_count:'TX count',previous_hash:'Previous hash',merkle_root:'Merkle root',
     header_id:'Header ID',header_offset:'Header offset',header_length:'Header bytes',count_offset:'Count offset',count_length:'Count bytes',
-    block_hash:'Block hash',tx_index:'Transaction',txid:'Transaction ID',wtxid:'Witness txid',
+    block_hash:'Block hash',tx_index:'TX index',txid:'TX ID',wtxid:'Witness TX ID',
     input_index:'Input',output_index:'Output',item_index:'Witness item',input_count:'Inputs',output_count:'Outputs',
-    length:'Bytes',has_witness:'Witness',prev_txid:'Previous txid',prev_vout:'Previous output',item_count:'Witness items',
+    length:'Bytes',has_witness:'Witness',prev_txid:'Previous TX ID',prev_vout:'Previous output',item_count:'Witness items',
     value_sats:'Value (sats)',script_pubkey:'Locking script',script_sig:'Input script',script_length:'Script bytes',
     data_length:'Data bytes',data:'Witness data',locktime:'Lock time',stripped_size:'Stripped bytes',script_candidate:'Script candidate'
   };

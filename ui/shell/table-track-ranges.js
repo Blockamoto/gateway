@@ -1,0 +1,285 @@
+'use strict';
+// All pixel rounding is for display only. Navigation and verification use the
+// original intervals, including any holes inside a single screen pixel.
+(function(win){
+  const cache=new WeakMap();
+  const fmt=n=>n.toLocaleString('en-US');
+  const range=r=>r.from===r.to?fmt(r.from):fmt(r.from)+'–'+fmt(r.to);
+  const describe=rs=>rs.slice(0,4).map(range).join(', ')+(rs.length>4?' and '+(rs.length-4)+' other ranges':'');
+  const savedColor=dark=>dark?'#83cbbb':'#347b6a';
+  const mixedColor=dark=>dark?'#dcb97c':'#896024';
+  // Shade verified intervals lightly so the selection and playhead remain
+  // readable. Narrow intervals still get a solid edge at full-chain zoom.
+  function band(ctx,x,y,width,h){
+    if(h<6||width<3){ctx.fillRect(x,y,width,h);return;}
+    const base=ctx.globalAlpha;
+    ctx.globalAlpha=base*.36;ctx.fillRect(x,y,width,h);
+    ctx.globalAlpha=base*.86;
+    ctx.fillRect(x,y,width,Math.min(h,2));ctx.globalAlpha=base;
+  }
+  function paint(context,width,y,h,v,rs,full,mixed){
+    const span=v.to-v.from+1;
+    if(!rs.length||width<=0||span<1)return;
+    const filtered=rs.filter(r=>r.to>=v.from&&r.from<=v.to);
+    if(!filtered.length)return;
+    // Intervals wider than a pixel have a solid inner run and two fractional
+    // edges. Keep isolated blocks legible at full-chain scale.
+    if(span<=width){
+      context.fillStyle=full;
+      for(const r of filtered){
+        const left=(Math.max(v.from,r.from)-v.from)/span*width;
+        const right=(Math.min(v.to,r.to)-v.from+1)/span*width;
+        band(context,left,y,right-left,h);
+      }
+      return;
+    }
+    const bins=win.GatewayIndexTimeline.coverageBins(filtered,v,width);
+    for(const bin of bins){
+      const partial=bin.count!==bin.total;
+      context.fillStyle=partial?mixed:full;
+      if(partial&&h>=5){
+        const extent=Math.max(2,bin.width);
+        context.fillRect(Math.min(width-extent,bin.x),y,extent,h*.4);
+        context.fillRect(Math.min(width-extent,bin.x),y+h*.6,extent,h*.4);
+      }else band(context,bin.x,y,Math.max(1,bin.width),h);
+    }
+  }
+  function requestWindow(marks,d,tip){
+    if(!d.armed&&!d.local)return null;
+    if(d.running&&Number.isSafeInteger(d.running.from)&&Number.isSafeInteger(d.running.to))
+      return {from:d.running.from,to:d.running.to};
+    if(d.running)return null;
+    if(d.mixed)return null;
+    if(d.local){
+      const {from,to}=d.local,end=to??tip;
+      return Number.isSafeInteger(end)&&from<=end?{from,to:end}:null;
+    }
+    if(!marks?.valid||marks.in==null&&marks.out==null)return null;
+    const from=marks.in??0,to=marks.out??tip;
+    return Number.isSafeInteger(to)&&from<=to?{from,to}:null;
+  }
+  function draw(canvas,d,{view,block,marks,healthy,tip}){
+    const {width:w,height:h}=canvas.getBoundingClientRect();
+    if(!w||!h)return;
+    const dpr=Math.min(2,win.devicePixelRatio||1);
+    const dark=['dark','observatory'].includes(canvas.ownerDocument.documentElement.dataset.theme);
+    const requested=requestWindow(marks,d,tip),sub=block!=null;
+    const key=[view.from,view.to,block?.kind,block?.height,healthy,dark,dpr,w,h,requested?.from,requested?.to,d.epoch].join('/');
+    if(cache.get(canvas)===key)return;
+    cache.set(canvas,key);
+    const {normalizeRanges,subtractRanges}=win.GatewayIndexTimeline;
+    const spans=normalizeRanges(d.coverage.map(r=>({from:r.start_height,to:r.end_height})));
+    const unverified=subtractRanges(d.pending||[],spans);
+    const axis=sub?'containing-block':'blocks';
+    canvas.width=Math.max(1,Math.round(w*dpr));canvas.height=Math.max(1,Math.round(h*dpr));
+    const ctx=canvas.getContext('2d');
+    if(!ctx)return;
+    ctx.scale(dpr,dpr);ctx.globalAlpha=healthy?1:.45;
+    canvas.dataset.kind=axis;
+    canvas.dataset.axis=({block:'transactions',transaction:'outputs',output:'sats'})[block?.kind]||'blocks';
+    canvas.dataset.parentKind=block?.kind||'chain';
+    canvas.dataset.from=String(view.from);canvas.dataset.to=String(view.to);
+    canvas.dataset.potential='[]';
+    canvas.dataset.coverage=JSON.stringify(sub?[]:spans);
+    canvas.dataset.saved=JSON.stringify(sub?[]:unverified);
+    const description=[d.name];
+    if(sub){
+      const contains=r=>r.from<=block.height&&block.height<=r.to;
+      const local=spans.some(contains);
+      const partial=d.partial?.some(contains);
+      canvas.dataset.containingHeight=String(block.height);
+      canvas.dataset.local=String(local);
+      description.push('Containing block '+fmt(block.height),local?'verified':partial?'some fields only':
+        unverified.some(contains)?'saved, needs recheck':'no verified range');
+      if(local||partial||unverified.some(contains)){
+        ctx.fillStyle=local?savedColor(dark):partial?mixedColor(dark):dark?'#40615b':'#b7cbc6';
+        band(ctx,0,0,w,h);
+      }
+    }else{
+      delete canvas.dataset.containingHeight;delete canvas.dataset.local;
+      const y=d.group?Math.floor(h*.28):0,size=h-y*2;
+      if(unverified.length){
+        const color=dark?'#4a626b':'#b8c9cd';
+        paint(ctx,w,y,size,view,unverified,color,color);
+        description.push('Saved, replay to verify '+describe(unverified));
+      }
+      if(d.partial?.length){
+        paint(ctx,w,y,size,view,d.partial,mixedColor(dark),mixedColor(dark));
+        description.push('Some fields '+describe(d.partial));
+      }
+      if(spans.length){
+        paint(ctx,w,y,size,view,spans,savedColor(dark),mixedColor(dark));
+        description.push('Verified '+describe(spans));
+      }else if(!unverified.length&&!d.partial?.length)description.push('No verified range');
+    }
+    const shown=sub?{from:block.height,to:block.height}:view;
+    if(requested&&requested.to>=shown.from&&requested.from<=shown.to){
+      const len=shown.to-shown.from+1;
+      const x=(Math.max(requested.from,shown.from)-shown.from)/len*w;
+      const end=(Math.min(requested.to,shown.to)-shown.from+1)/len*w;
+      if(d.armed){ctx.fillStyle=dark?'#e8bb603b':'#b6751428';ctx.fillRect(x,0,Math.max(2,end-x),h);}
+      ctx.strokeStyle=dark?'#f0c67f':'#86560e';ctx.setLineDash([4,2]);ctx.lineWidth=1;
+      ctx.strokeRect(Math.min(w-2,x)+.5,.5,Math.max(1,end-x-1),Math.max(1,h-1));
+      description.push((d.running?'Indexing ':d.local?'Local range ':'Global range ')+range(requested));
+      canvas.dataset.requested=JSON.stringify(requested);
+    }else delete canvas.dataset.requested;
+    if(d.mixed)description.push('Different ranges · expand to see each field');
+    if(d.status)description.push(d.status);
+    if(!sub&&(spans.length||d.partial?.length))description.push('Shift-click to jump to a saved boundary');
+    canvas.title=description.join(' · ');canvas.setAttribute('aria-label',canvas.title);
+  }
+  function compact(canvas,ctx,w,h,dark,view,combined){
+    const line=Math.max(2,Math.floor(h/8));
+    paint(ctx,w,h-line,line,view,combined.partial,mixedColor(dark),mixedColor(dark));
+    paint(ctx,w,h-line,line,view,combined.full,savedColor(dark),mixedColor(dark));
+    canvas.setAttribute('aria-description','Timeline · '+combined.ids.length+' fields · '+
+      (combined.full.length?'All fields '+describe(combined.full):'No range shared by all fields')+
+      (combined.partial.length?' · Some fields '+describe(combined.partial):''));
+  }
+  // Overrides belong to the definition a user saw, never its current row
+  // or category. Only bounds are remembered. No saved entry can arm a field.
+  function editor({doc,node,button,layout,paint,tip}){
+    const key='gateway.table.track-ranges.v1';
+    const valid=n=>Number.isSafeInteger(n)&&n>=0&&n<=2147483647;
+    const identity=f=>f.key?f.id:f.id+'@'+f.fingerprint;
+    const validChoice=p=>p&&valid(p.from)&&(p.to===null||valid(p.to)&&p.from<=p.to);
+    const overrides=new Map();
+    try{
+      const saved=JSON.parse(win.localStorage.getItem(key));
+      if(Array.isArray(saved))for(const entry of saved){
+        if(!Array.isArray(entry)||typeof entry[0]!=='string'||!validChoice(entry[1]))continue;
+        const {from,to}=entry[1];overrides.set(entry[0],{from,to});
+      }
+    }catch{}
+    const ids=new Map();
+    const sync=fields=>{
+      ids.clear();for(const f of fields)ids.set(f.id,identity(f));
+    };
+    const local=id=>overrides.get(ids.get(id));
+    const global=()=>{
+      const marks=layout.markedRange();
+      return {from:marks?.in??0,to:marks?.out??null};
+    };
+    const text=p=>fmt(p.from)+' – '+(p.to===null?'tip':fmt(p.to));
+    function proposal(id,end,endHash){
+      const own=local(id),marks=layout.markedRange()||{};
+      const {from,to:limit}=own||global(),to=limit??end;
+      return {id,from,to,cap:limit!==null,
+        from_hash:!own&&from===marks.in&&marks.in_hash|| (from===end?endHash:undefined),
+        to_hash:!own&&to===marks.out&&marks.out_hash|| (to===end?endHash:undefined)};
+    }
+    function common(keys){
+      const first=local(keys[0]);
+      for(const id of keys.slice(1)){
+        const item=local(id);
+        if(first?.from!==item?.from||first?.to!==item?.to)return 'mixed';
+      }
+      return first;
+    }
+    function updateButton(track){
+      const own=common(track.controlIds);
+      const kind=own==='mixed'?'mixed':String(!!own);
+      const description=own==='mixed'?'Different field ranges':own?'Local range '+text(own):'Global range '+text(global());
+      const title='Range for '+track.label+' · '+description;
+      const ctl=track.range;
+      if(ctl.dataset.local!==kind)ctl.dataset.local=kind;
+      if(ctl.title!==title){ctl.title=title;ctl.setAttribute('aria-label',title);}
+    }
+    const popup=node('dialog',null,'tf-range-editor');
+    const form=node('form'),heading=node('h2'),section=node('p');
+    heading.id='tf-range-title';popup.setAttribute('aria-labelledby',heading.id);
+    const bounds=node('div',null,'tf-track-bounds'),inputs={};
+    const hint=node('p'),explain=node('p');
+    hint.setAttribute('role','status');
+    for(const [k,name] of [['from','From block'],['to','Through block']]){
+      const label=node('label',name),input=inputs[k]=node('input');
+      input.id='tf-track-'+k;input.type='number';input.step='1';input.min='0';input.inputMode='numeric';
+      input.autocomplete='off';input.required=k==='from';input.addEventListener('input',validate);
+      label.append(input);bounds.append(label);
+    }
+    const presets=node('div',null,'tf-range-presets');
+    const all=button(null,'Full chain',()=>populate({from:0,to:null}));
+    const visible=button(null,'Visible range',()=>populate(layout.visibleBlocks()));
+    const reset=button(null,'Use global',()=>commit(null),null,'tf-range-reset');
+    presets.append(all,visible,reset);
+    const actions=node('div',null,'tf-move-actions');
+    const cancel=button(null,'Cancel',()=>popup.close());
+    const apply=button(null,'Apply range',null,null,'tf-range-apply');
+    apply.type='submit';
+    actions.append(cancel,apply);
+    form.append(heading,section,bounds,presets,hint,explain,actions);
+    popup.append(form);doc.body.append(popup);
+    let editing=null;
+    function populate(range){
+      inputs.from.value=String(range.from);inputs.to.value=range.to??'';validate();
+    }
+    function value(){
+      return {from:inputs.from.valueAsNumber,to:inputs.to.value===''?null:inputs.to.valueAsNumber};
+    }
+    function validate(){
+      if(!popup.open)return false;
+      const p=value(),last=tip(),end=p.to??last;
+      const error=!valid(last)?'Waiting for the current chain tip.':
+        !validChoice(p)||inputs.to.validity.badInput?'Choose whole block heights with From at or before Through.':
+        end>last||p.from>last?'The latest available block is '+fmt(last)+'.':
+        end-p.from>=1048576?'Choose up to 1,048,576 consecutive blocks.':'';
+      const n=end-p.from+1;
+      hint.textContent=error||fmt(n)+' block'+(n===1?'':'s')+' · '+text(p);
+      hint.dataset.error=String(!!error);apply.disabled=!!error;
+      explain.textContent=p.to===null?
+        'A blank end uses the current tip. Only fields with Live on will follow new blocks.':
+        'An end block stops indexing there, even with Live on. Clear the end to follow new blocks.';
+      return !error;
+    }
+    function show(keys,label){
+      if(popup.open)return;
+      editing=keys?keys.map(id=>[id,ids.get(id)]):null;
+      const selection=keys&&common(keys),shared=global();
+      heading.textContent=keys?'Range · '+label:'Global range';
+      section.textContent=!keys?'Applies to fields that use the global range. Local ranges stay in place.':
+        (keys.length>1?'Applies to '+fmt(keys.length)+' visible fields. ':'')+
+        (selection==='mixed'?'These fields have different settings. ':selection?'This range overrides the global setting. ':'')+
+        'Global range · '+text(shared);
+      reset.textContent=keys?'Use global':'Clear marks';
+      inputs.to.placeholder=valid(tip())?'Tip · '+fmt(tip()):'Tip';
+      popup.showModal();
+      populate(selection&&selection!=='mixed'?selection:shared);
+      inputs.from.focus();inputs.from.select();
+    }
+    function commit(choice){
+      if(editing){
+        if(editing.some(([id,token])=>!token||token!==ids.get(id))){
+          hint.textContent='A field changed. Reopen this range.';hint.dataset.error='true';return;
+        }
+        for(const [,token] of editing)if(choice)overrides.set(token,choice);else overrides.delete(token);
+        try{win.localStorage.setItem(key,JSON.stringify([...overrides]));}
+        catch{layout.notice('Local ranges will last only until this tab closes.');}
+      }else if(!layout.setGlobal(choice?.from??null,choice?.to??null)){
+        hint.textContent='The shared marks could not be updated.';hint.dataset.error='true';return;
+      }
+      popup.close();paint();
+    }
+    form.onsubmit=event=>{event.preventDefault();if(validate())commit(value());};
+    const glyph='M6 4H3v16h3m12 0h3V4h-3M7 12h10';
+    function make(track){
+      const control=button(null,null,()=>show(track.controlIds,track.label),'Range','tf-range');
+      control.setAttribute('aria-haspopup','dialog');
+      control.append(layout.icon([glyph],glyph));track.range=control;
+      return control;
+    }
+    const sharedControl=button('global-range','Global',()=>show(null),'Set global range','tf-global-range');
+    sharedControl.setAttribute('aria-haspopup','dialog');
+    sharedControl.prepend(layout.icon([glyph],glyph));
+    function update(){
+      const marks=layout.markedRange();
+      const marked=marks?.in!=null||marks?.out!=null;
+      sharedControl.dataset.marked=String(marked);
+      sharedControl.title='Global range · '+text(global());
+      sharedControl.setAttribute('aria-label','Set global range · '+text(global()));
+      validate();
+    }
+    doc.addEventListener('gateway:timeline-range-changed',()=>{update();paint();});
+    return {sync,local,common,proposal,make,updateButton,update,sharedControl};
+  }
+  win.GatewayTableTrackRanges={draw,compact,editor};
+})(window);

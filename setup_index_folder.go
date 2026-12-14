@@ -98,7 +98,14 @@ func setGatewayIndexFolder(profile, selected string) (string, error) {
 	if selected == gatewayIndexSelection(profile) {
 		return selected, nil
 	}
-	for _, name := range []string{"track-results-v1", "block-dex-v1", "range-dex-v1", filepath.Join(tableFieldDirectory, tableBlockHashFile), filepath.Join(tableFieldDirectory, bitcoinFieldFile), filepath.Join(tableFieldDirectory, tableRunsDirectory), filepath.Join(tableFieldDirectory, tableSegmentDirectory)} {
+	for _, name := range []string{
+		"track-results-v1", "block-dex-v1", "range-dex-v1",
+		filepath.Join(tableFieldDirectory, tableBlockHashFile),
+		filepath.Join(tableFieldDirectory, bitcoinFieldFile),
+		filepath.Join(tableFieldDirectory, tableRunsDirectory),
+		filepath.Join(tableFieldDirectory, tableSegmentDirectory),
+		filepath.Join(tableFieldDirectory, tableLiveDirectory),
+	} {
 		path := filepath.Join(current, "recipe-workbench", name)
 		if err = updateapply.CheckPath(path); err != nil {
 			return "", err

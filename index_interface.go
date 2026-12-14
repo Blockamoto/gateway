@@ -27,6 +27,8 @@ func (a *app) registerIndexRoutes(mux *http.ServeMux) {
 	service := newTableSegments(a)
 	mux.HandleFunc(tableRunsRoute, service.handleRuns)
 	mux.HandleFunc(tableSegmentsRoute, service.handle)
+	mux.HandleFunc(tableLiveRoute, service.handle)
+	mux.HandleFunc(tableLiveRunsRoute, service.handleRuns)
 	mux.HandleFunc(tableCheckpointRoute, service.handleCheckpoint)
 	mux.HandleFunc("/api/v1/table/saved", a.handleTableSaved)
 	mux.HandleFunc("/api/v1/table/saved-blocks", a.handleTableSavedBlocks)

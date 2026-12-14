@@ -1,6 +1,8 @@
 # Indexing Bitcoin fields in Table
 
-This experimental Windows preview works offline. Extract the whole ZIP into a short, new folder and open GatewayClient.exe there. Deeply nested Windows paths can prevent extraction of hash-named block files. Keep the marker and data folder beside it. The executable alone does not contain the sample Bitcoin data. Keep existing profiles separate.
+For a connected run, keep Bitcoin peers and header sync on. The [Table Timeline guide](TABLE-TIMELINE.md) covers choosing a field, setting its range, fetching missing blocks and following new blocks.
+
+For the recovery walkthrough below, use the Windows ZIP with its bundled blocks. Extract the whole ZIP into a short, new folder and open GatewayClient.exe there. Deeply nested Windows paths can prevent extraction of hash-named block files. Keep the marker and data folder beside it. The executable alone does not contain the sample Bitcoin data. Keep existing profiles separate.
 
 ## Explore a block
 

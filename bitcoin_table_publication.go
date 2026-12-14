@@ -70,6 +70,7 @@ type tableStorePin struct {
 	app  *app
 	path string
 	info os.FileInfo
+	live bool
 }
 
 func (a *app) pinTableStoreLocked() (tableStorePin, error) {
@@ -87,7 +88,7 @@ func (a *app) pinTableStoreLocked() (tableStorePin, error) {
 	if err != nil {
 		return pin, err
 	}
-	return tableStorePin{a, root, info}, nil
+	return tableStorePin{app: a, path: root, info: info}, nil
 }
 
 func (p tableStorePin) check() error {

@@ -267,9 +267,9 @@
         refresh();
       },
       refresh,suspend,select,getCurrent:()=>current(),catalogue:()=>[...rows.values()],locked:()=>writing,
-      tracks:()=>[...rows.values()].filter(readable).map(r=>({id:r.id,name:name(r)+' · '+range(r.from,r.to),
+      tracks:()=>[...rows.values()].filter(readable).map(r=>({id:r.id,name:name(r),fields:r.fields,
         from:r.from,to:r.to,verified_through:r.verified_through,state:r.state}))
     };
   }
-  host.GatewayTableSegments={mount};
+  host.GatewayTableSegments={mount,validate};
 })(typeof window==='undefined'?globalThis:window);

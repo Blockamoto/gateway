@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"reflect"
 	"strings"
@@ -190,6 +191,45 @@ func TestTableSegmentsFindChangedEarlierData(t *testing.T) {
 			rewriteSegmentSameTime(t, path, 30)
 			segmentFindRequest(t, h, run, findForward+"&cursor=1", 409)
 		})
+	}
+}
+
+// Simulate a large source whose change notification has not arrived. The
+// actual search must verify the previous boundary even with a warm guard.
+func TestTableSegmentsFindBoundaryContent(t *testing.T) {
+	a, _ := tableBodyFixture(t, 2)
+	service, handler := tablePeerRoutes(a)
+	row := createSegment(t, handler, 0, 1, []string{"header", "transactions", "inputs", "outputs"})
+	for range 2 {
+		row = segmentCall(t, handler, segmentLimit(row, 1), 200)
+	}
+	pin, err := a.pinTableStoreLocked()
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, err := pin.readHead(row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.verifyBudget = 1 // exercise the large-source path with two small chunks
+	params := url.Values{"scope": {"find"}, "revision": {row.Revision},
+		"txid": {findFunding}, "vout": {"0"}, "cursor": {"1"}}
+	query, err := parseSegmentFind(params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	find := func(want int) {
+		t.Helper()
+		_, code, err := service.findLocked(context.Background(), pin, &head, row, *query)
+		if code != want || (err != nil) != (want == 409) {
+			t.Fatal("unexpected cursor result", code, err)
+		}
+	}
+	find(200)
+	rewriteSegmentSameTime(t, earlierSegmentBlob(t, a, row), 30)
+	find(409)
+	if _, ok := service.checks[row.ID]; ok {
+		t.Fatal("kept a damaged verification")
 	}
 }
 

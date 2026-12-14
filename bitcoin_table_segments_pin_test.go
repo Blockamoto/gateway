@@ -204,6 +204,67 @@ func TestTableSegmentsSealReuseAndRecovery(t *testing.T) {
 	scanRequest(t, h, src, "&scope=scan&height=1", 200)
 }
 
+// Model a completed file mutation with the exact old timestamp and a delayed
+// OS notification. A repeat probe still returns the original generation.
+// A verified prefix must fail even when the changed file is on a prior page.
+func TestTableSegmentsDelayedNotification(t *testing.T) {
+	for _, mode := range []string{"source", "source-headers", "live", "live-headers"} {
+		t.Run(mode, func(t *testing.T) {
+			a, headers := tableBodyFixture(t, 2)
+			service, handler := tablePeerRoutes(a)
+			var row tableSegmentStatus
+			live := strings.HasPrefix(mode, "live")
+			if live {
+				row = liveCall(t, handler, liveAppendBody(headers, 0, 0, []string{"header"}, ""), 200)
+				row = liveCall(t, handler, liveAppendBody(headers, 0, 1, []string{"header"}, row.Revision), 200)
+			} else {
+				row = createSegment(t, handler, 0, 1, []string{"header"})
+				for range 2 {
+					row = segmentCall(t, handler, segmentLimit(row, 1), 200)
+				}
+			}
+			pin, err := a.pinTableStoreLocked()
+			if err != nil {
+				t.Fatal(err)
+			}
+			pin.live = live
+			head, err := pin.readHead(row.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if row.State != "ready" || len(head.Tail) != 2 || service.requiresSegmentWatch(&head) {
+				t.Fatal("expected a small verified source", row)
+			}
+			mark := service.checks[row.ID]
+			// Use a synthetic seal so this works on systems without native events too.
+			held := segmentSeal{data: &segmentWatch{}, headers: &segmentWatch{}}
+			if live {
+				for i := range held.live {
+					held.live[i] = &segmentWatch{}
+				}
+			}
+			mark.seal = held
+			service.checks[row.ID] = mark
+			probe := func(tableStorePin) segmentSeal { return held }
+			ctx := context.Background()
+			if err := service.confirmWithProbe(ctx, pin, &head, probe); err != nil {
+				t.Fatal("unchanged source failed verification", err)
+			}
+			path := pin.segmentBlobPath(head.Tail[0].Hash)
+			if strings.HasSuffix(mode, "-headers") {
+				path = a.headersPath
+			}
+			rewriteSegmentSameTime(t, path, 30)
+			if err := service.confirmWithProbe(ctx, pin, &head, probe); err == nil {
+				t.Fatal("accepted modified data before the directory change arrived")
+			}
+			if _, retained := service.checks[row.ID]; retained {
+				t.Fatal("kept the earlier verification after a content mismatch")
+			}
+		})
+	}
+}
+
 func TestTableSegmentsWatchBudgetEdges(t *testing.T) {
 	s := newTableSegments(nil)
 	for _, tc := range []struct {

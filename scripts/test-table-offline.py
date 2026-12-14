@@ -15,10 +15,10 @@ from table_sample import materialize
 ROOT = Path(__file__).resolve().parents[1]
 NODE_TESTS = ("expressions", "bitcoin-formulas", "header-reference", "export",
               "match", "match-messages", "match-parcel", "state", "state-flows", "state-scan", "state-reference",
-              "state-checkpoint", "continuous-audit", "find")
+              "state-checkpoint", "continuous-audit", "find", "track-jobs")
 GO_TESTS = (r"^Test(ShellAssetRevalidation|SheetBlocks|BitcoinTable|BitcoinFields|Table(BlockHashes|Formula|Native|"
-            r"Nested|Runs|Segments|Checkpoint|Store|Workspace))")
-NEEDS_ARCHIVE = (r"^Test(BitcoinTableOriginalPositions|BitcoinFieldsMainnetWitness|"
+            r"Nested|Runs|Segments|Live|Peers|Checkpoint|Store|Workspace))")
+NEEDS_ARCHIVE_OR_PEERS = (r"^Test(TablePeersProductionOptIn|BitcoinTableOriginalPositions|BitcoinFieldsMainnetWitness|"
                  r"Table(NativeWitness|BlockHashesCompetingHeader|SegmentsLongHeaders))$")
 
 
@@ -62,7 +62,7 @@ def main():
 
 def check_go(env):
     # Go returns success for an empty pattern match or skipped tests.
-    cmd = ["go", "test", "-count=1", "-v", "-run", GO_TESTS, "-skip", NEEDS_ARCHIVE, "."]
+    cmd = ["go", "test", "-count=1", "-v", "-run", GO_TESTS, "-skip", NEEDS_ARCHIVE_OR_PEERS, "."]
     print("+", *cmd, flush=True)
     result = subprocess.run(cmd, cwd=ROOT, env=env, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")

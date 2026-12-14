@@ -333,8 +333,8 @@
       }
       readRows({txid:m[1].toLowerCase(),...(m[2]!=null?{vout:+m[2]}:{})});
     }
-    const titles={txid:'Transaction ID',prev_txid:'Previous ID',prev_vout:'Previous output',
-      height:'Block',tx_index:'Tx',output_index:'Output',input_index:'Input',item_index:'Item',
+    const titles={txid:'TX ID',prev_txid:'Previous TX ID',prev_vout:'Previous output',
+      height:'Block',tx_index:'TX index',output_index:'Output',input_index:'Input',item_index:'Item',
       token_index:'Instruction',value_sats:'Sats',script_pubkey:'Locking script'};
     function render(values,lookupResult=false,destination=grid,canOpen=ready){
       const columns=new Set();
@@ -453,7 +453,8 @@
         const state=runStatus();
         const title=ready()?range(current.from,current.to)+(state==='partial'?' · Gaps':''):
           ({saving:'Saving…',checking:'Checking…',stale:'Stale',unavailable:'Unavailable',damaged:'Damaged'})[state];
-        return {state,title,tip:ready()?'View saved data · '+title:'Check Bitcoin fields',ranges:ready()?current.coverage:[]};
+        return {state,title,tip:ready()?'View saved data · '+title:'Check Bitcoin fields',ranges:ready()?current.coverage:[],
+          data:ready()?{fields:current.fields,field_coverage:current.field_coverage,from:current.from,to:current.to}:null};
       }
     };
   }

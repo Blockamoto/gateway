@@ -15,15 +15,16 @@ import (
 )
 
 type tableSegmentRequest struct {
-	MaxBlocks *int     `json:"max_blocks"`
-	Action    string   `json:"action"`
-	From      *int64   `json:"from"`
-	To        *int64   `json:"to"`
-	Fields    []string `json:"fields"`
-	FromHash  string   `json:"from_hash"`
-	ToHash    string   `json:"to_hash"`
-	ID        string   `json:"id"`
-	Previous  string   `json:"previous"`
+	AllowPeers bool     `json:"allow_peers"`
+	MaxBlocks  *int     `json:"max_blocks"`
+	Action     string   `json:"action"`
+	From       *int64   `json:"from"`
+	To         *int64   `json:"to"`
+	Fields     []string `json:"fields"`
+	FromHash   string   `json:"from_hash"`
+	ToHash     string   `json:"to_hash"`
+	ID         string   `json:"id"`
+	Previous   string   `json:"previous"`
 }
 type tableSegmentStatus struct {
 	ID              string   `json:"id"`
@@ -41,11 +42,14 @@ type tableSegmentStatus struct {
 	Bytes           int64    `json:"bytes"`
 	State           string   `json:"state"`
 	Message         string   `json:"message"`
+	Live            bool     `json:"live,omitempty"`
+	Blocked         bool     `json:"blocked,omitempty"`
 }
 type tableSegmentCheck struct {
 	seal             segmentSeal
 	trace            [32]byte
 	revision         string
+	live             string
 	checked          int
 	through          int64
 	bytes            int64
@@ -55,6 +59,8 @@ type tableSegmentCheck struct {
 }
 type tableSegments struct {
 	watches      segmentSeal
+	liveWatches  segmentSeal
+	peerBodies   *tablePeerHandoff
 	app          *app
 	slot         chan struct{}
 	checks       map[string]tableSegmentCheck
@@ -122,8 +128,8 @@ func (s *tableSegments) create(ctx context.Context, req tableSegmentRequest) (ta
 // selection, and every requested page still rechecks its own source bytes.
 func (s *tableSegments) status(pin tableStorePin, h *tableSegmentHead) tableSegmentStatus {
 	p := h.Plan
-	id := p.id()
-	out := tableSegmentStatus{ID: id, Revision: h.Checksum, From: p.From, To: p.To, FromHash: p.FromHash, ToHash: p.ToHash, Fields: p.Fields.names(), Next: h.Through + 1, Through: h.Through, VerifiedThrough: p.From - 1, Segments: h.segments(), Bytes: h.Bytes, State: "stale"}
+	id := h.id()
+	out := tableSegmentStatus{ID: id, Revision: h.revision(), Live: pin.live, From: p.From, To: p.To, FromHash: p.FromHash, ToHash: p.ToHash, Fields: p.Fields.names(), Next: h.Through + 1, Through: h.Through, VerifiedThrough: p.From - 1, Segments: h.segments(), Bytes: h.Bytes, State: "stale"}
 	v, err := s.app.openBlockHashesLocked()
 	if err != nil {
 		out.Message = err.Error()
@@ -153,6 +159,9 @@ func (s *tableSegments) status(pin tableStorePin, h *tableSegmentHead) tableSegm
 	if !ok || mark.revision != h.Checksum || !os.SameFile(mark.folder, pin.info) || !os.SameFile(stat, mark.headers) ||
 		stat.Size() < mark.headers.Size() || stat.Size() == mark.headers.Size() && !stat.ModTime().Equal(mark.headers.ModTime()) {
 		mark = tableSegmentCheck{revision: h.Checksum, through: p.From - 1, headers: stat, folder: pin.info}
+		if pin.live {
+			mark.live = id
+		}
 		s.checks[id] = mark
 	}
 	out.Checked, out.VerifiedThrough = mark.checked, mark.through
@@ -161,10 +170,13 @@ func (s *tableSegments) status(pin tableStorePin, h *tableSegmentHead) tableSegm
 		out.State, out.Message = "damaged", mark.damaged
 	case mark.checked < h.segments():
 		out.State, out.Message = "resume", "Recheck saved chunks to continue."
-	case mark.through != h.Through || mark.bytes != h.Bytes:
+	case mark.through != h.Through || mark.bytes != h.Bytes || mark.live != h.Live:
 		out.State, out.Message = "damaged", "Saved chunk totals do not match."
 	case h.Through == p.To:
 		out.State, out.Message = "ready", "All saved chunks checked in this session."
+		if pin.live && mark.blocked != "" {
+			out.Blocked, out.Message = true, mark.blocked
+		}
 	case mark.blocked != "":
 		out.State, out.Message = "blocked", mark.blocked
 	default:
@@ -174,6 +186,10 @@ func (s *tableSegments) status(pin tableStorePin, h *tableSegmentHead) tableSegm
 }
 
 func (s *tableSegments) read(ctx context.Context, query string, req *tableSegmentRequest) (any, int, error) {
+	return s.readSegment(ctx, query, req, false)
+}
+
+func (s *tableSegments) readSegment(ctx context.Context, query string, req *tableSegmentRequest, live bool) (any, int, error) {
 	var id, previous string
 	chunk := -1
 	var q bitcoinFieldQuery
@@ -245,29 +261,47 @@ func (s *tableSegments) read(ctx context.Context, query string, req *tableSegmen
 		}
 		return map[string]any{"runs": rows}, 200, nil
 	}
+	pin.live = live
 	h, err := pin.readHead(id)
+	if errors.Is(err, os.ErrNotExist) && req == nil {
+		pin.live = true
+		h, err = pin.readHead(id)
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, 404, fmt.Errorf("saved range is missing")
 	}
 	if err != nil {
 		return nil, 503, err
 	}
-	if previous != "" && h.Checksum != previous {
+	if previous != "" && h.revision() != previous {
 		return nil, 409, fmt.Errorf("saved progress changed. Reopen this range")
 	}
 	if req == nil && chunk < 0 && !scan.pinned {
 		return s.progress(ctx, pin, &h), 200, nil
 	}
 	status := s.status(pin, &h)
-	if scan.pinned {
+	if pin.live && chunk >= 0 {
 		if status.State != "ready" {
-			return nil, 409, fmt.Errorf("check all saved chunks before calculating. %s", status.Message)
+			return nil, 409, errors.New(status.Message)
 		}
 		if err = s.confirmSegmentLocked(ctx, pin, &h); err != nil {
 			return nil, 409, err
 		}
+	}
+	if scan.pinned {
+		if status.State != "ready" {
+			return nil, 409, fmt.Errorf("check all saved chunks before calculating. %s", status.Message)
+		}
 		if find != nil {
+			// A page may be empty because a match was in an earlier chunk.
+			// Recheck bounded sources in full before using a search cursor.
+			if err = s.confirmContent(ctx, pin, &h, s.segmentWatches, !s.requiresSegmentWatch(&h)); err != nil {
+				return nil, 409, err
+			}
 			return s.findLocked(ctx, pin, &h, status, *find)
+		}
+		if err = s.confirmSegmentLocked(ctx, pin, &h); err != nil {
+			return nil, 409, err
 		}
 		if scan.statusOnly {
 			return status, 200, nil
@@ -315,6 +349,9 @@ func (s *tableSegments) read(ctx context.Context, query string, req *tableSegmen
 			mark.checked, mark.through, mark.bytes = 0, h.Plan.From-1, 0
 			mark.trace = [32]byte{}
 			mark.seal = segmentSeal{}
+			if pin.live {
+				mark.live = id
+			}
 		}
 		mark.damaged = fmt.Sprintf("Cannot verify saved chunk %d. Restore its original file and recheck.", chunk)
 		s.checks[id] = mark
@@ -348,7 +385,7 @@ func (s *tableSegments) read(ctx context.Context, query string, req *tableSegmen
 		return scan.blocks(ctx, fields, status, chunk, q.height)
 	}
 	result := emptyBitcoinResult()
-	result.Bytes, result.Revision = int(ref.Bytes), h.Checksum
+	result.Bytes, result.Revision = int(ref.Bytes), h.revision()
 	fields.summary(&result)
 	if err = fields.query(q, &result); err != nil {
 		return nil, 400, err
@@ -396,7 +433,8 @@ func (s *tableSegments) advance(ctx context.Context, req tableSegmentRequest) (a
 	if req.MaxBlocks != nil {
 		maxBlocks = *req.MaxBlocks
 	}
-	fields, reason, err := s.app.collectSegment(ctx, h, s.budget, maxBlocks)
+	peers := s.peerBudget(pin, h, maxBlocks, req.AllowPeers)
+	fields, reason, err := s.app.collectSegment(ctx, h, s.budget, maxBlocks, peers)
 	if errors.Is(err, errBitcoinFieldSize) {
 		return nil, 413, err
 	}
@@ -423,6 +461,9 @@ func (s *tableSegments) advance(ctx context.Context, req tableSegmentRequest) (a
 	}
 	mark := s.checks[req.ID]
 	if fields != nil {
+		if err = peers.check(ctx, pin); err != nil {
+			return nil, 409, err
+		}
 		if _, err = fields.verifyLocked(ctx, s.app); err != nil {
 			return nil, 409, err
 		}
@@ -439,16 +480,20 @@ func (s *tableSegments) advance(ctx context.Context, req tableSegmentRequest) (a
 	}
 	mark.blocked = reason
 	s.checks[req.ID] = mark
-	return s.progress(ctx, pin, &h), 200, nil
+	status := s.progress(ctx, pin, &h)
+	peers.published(ctx, pin, status)
+	return status, 200, nil
 }
 func (s *tableSegments) handle(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if !localTableRequest(r) {
 		jsonError(w, 403, fmt.Errorf("local management required"))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
+	live := r.URL.Path == tableLiveRoute
 	var req tableSegmentRequest
 	if r.Method == http.MethodPost {
 		if r.URL.RawQuery != "" {
@@ -457,6 +502,10 @@ func (s *tableSegments) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		if media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || media != "application/json" {
 			jsonError(w, 415, fmt.Errorf("application/json required"))
+			return
+		}
+		if live && r.ContentLength > 4096 {
+			jsonError(w, 413, fmt.Errorf("Live requests must fit in 4096 bytes"))
 			return
 		}
 		var raw json.RawMessage
@@ -476,7 +525,25 @@ func (s *tableSegments) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		var keys map[string]json.RawMessage
 		_ = json.Unmarshal(raw, &keys)
+		if flag, ok := keys["allow_peers"]; ok {
+			if req.Action != "advance" && req.Action != "append" || string(flag) != "true" && string(flag) != "false" {
+				jsonError(w, 400, fmt.Errorf("allow_peers must be a boolean on advance or Live append"))
+				return
+			}
+			delete(keys, "allow_peers")
+		}
+		if live && req.Action != "append" && req.Action != "resume" {
+			jsonError(w, 400, fmt.Errorf("choose append or resume"))
+			return
+		}
 		switch req.Action {
+		case "append":
+			previous, err := tableRunString(keys["previous"])
+			if !live || len(keys) != 7 || keys["id"] != nil || keys["max_blocks"] != nil || err != nil ||
+				previous != "" && !recipeStoreHashValid(previous) {
+				jsonError(w, 400, fmt.Errorf("supply Live heights, hashes, fields and the previous revision"))
+				return
+			}
 		case "create":
 			if keys["id"] != nil || keys["previous"] != nil || keys["max_blocks"] != nil {
 				jsonError(w, 400, fmt.Errorf("create takes a range and fields"))
@@ -514,18 +581,32 @@ func (s *tableSegments) handle(w http.ResponseWriter, r *http.Request) {
 	var code int
 	var err error
 	switch req.Action {
+	case "append":
+		output, code, err = s.appendLive(ctx, req)
 	case "create":
 		output, code, err = s.create(ctx, req)
 	case "advance":
 		output, code, err = s.advance(ctx, req)
 	case "resume":
-		output, code, err = s.read(ctx, "", &req)
+		output, code, err = s.readSegment(ctx, "", &req, live)
 	default:
-		output, code, err = s.read(ctx, r.URL.RawQuery, nil)
+		if live {
+			if r.URL.RawQuery != "" {
+				jsonError(w, 400, fmt.Errorf("open the Live catalogue without a query"))
+				return
+			}
+			output, code, err = s.readLive(ctx, "", "")
+		} else {
+			output, code, err = s.read(ctx, r.URL.RawQuery, nil)
+		}
 	}
 	if err != nil {
 		jsonError(w, code, err)
 		return
 	}
-	writeJSON(w, output)
+	if live {
+		writeTableRunJSON(w, output)
+	} else {
+		writeJSON(w, output)
+	}
 }

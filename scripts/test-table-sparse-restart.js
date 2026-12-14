@@ -159,11 +159,11 @@ async function main() {
     assert((await width())>=startWidth+60,'Drag widens Height');
     await grip.dblclick();
     await page.waitForFunction(expected=>Math.abs(document.querySelector('.sheet-resize').parentElement.offsetWidth-expected)<2,startWidth);
-    for(const column of ['Height','Block hash','Transactions','Bytes','Offset','Version','Previous hash','Merkle root','Timestamp','Bits','Nonce']){
+    for(const column of ['Height','Block hash','TX count','Bytes','Offset','Version','Previous hash','Merkle root','Timestamp','Bits','Nonce']){
       for(const action of ['Sort','Filter'])
         assert.equal(await blocks.getByRole('button',{name:action+' Blocks by '+column,exact:true}).count(),1,column);
     }
-    const blockFilter=await openFilter('Blocks','Transactions');
+    const blockFilter=await openFilter('Blocks','TX count');
     await blockFilter.getByLabel('Blocks minimum',{exact:true}).fill('3113');
     await blockFilter.getByLabel('Blocks maximum',{exact:true}).fill('3113');
     await timed('filterByTransactions',async()=>{await click('Apply Blocks');await first('Blocks',height);});
@@ -277,12 +277,12 @@ async function main() {
     assert.equal(await page.locator('.table-saved-block:visible').count(),0);
     assert.equal(await page.getByText('Fetch block bytes').count(),0);
     await timed('transactionRange',async()=>{
-      await apply('Transactions','Transaction','Transaction',1,3);
+      await apply('Transactions','TX index','TX index',1,3);
       await first('Transactions',1);
     });
     assert.deepEqual(await positions('Transactions'),[1,2,3]);
     await timed('transactionDescending',async()=>{
-      await click('Sort Transactions by Transaction');
+      await click('Sort Transactions by TX index');
       await first('Transactions',3);
     });
     assert.deepEqual(await positions('Transactions'),[3,2,1]);

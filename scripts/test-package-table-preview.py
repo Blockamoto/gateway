@@ -57,6 +57,18 @@ class PortableTableTest(unittest.TestCase):
                                                        "lan_discovery", "ord_enabled")))
             self.assertFalse(any(b"private demo" in z.read(n) for n in z.namelist()))
 
+    def test_connected_profile_only_changes_network_and_sync(self):
+        result = self.build(connected=True)
+        self.assertEqual(result, self.build(connected=True, verify=True))
+        with self.assertRaises(ValueError):
+            self.build(verify=True)
+        with zipfile.ZipFile(self.archive) as z:
+            raw = z.read("Table/blocks-on-demand-data/settings.json")
+            self.assertEqual(json.loads(raw), dict(module["OFFLINE"], network_disabled=False, headers_paused=False))
+            self.assertIn(b"connects to Bitcoin peers", z.read("Table/READ-ME.txt"))
+            self.assertIn("Table/TABLE-TIMELINE.md", z.namelist())
+        self.assertTrue(module["OFFLINE"]["network_disabled"] and module["OFFLINE"]["headers_paused"])
+
     def test_only_reviewed_rules_and_optional_index_guide(self):
         root = self.headers.parent / "example-checkout"
         names = [f"examples/table-{kind}-{name}.json" for kind, names in (

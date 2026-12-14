@@ -45,7 +45,7 @@ def request(port, path, data=None, status=200):
 
 
 @contextmanager
-def running(client, profile):
+def running(client, profile, *, connected=False):
     # Deliberately omit -data. A standalone launch must pick up this profile.
     runtime = profile / "runtime.json"
     assert not runtime.exists()
@@ -70,7 +70,10 @@ def running(client, profile):
             raise TimeoutError("Waiting for the isolated portable profile")
         try:
             settings = request(port, "/api/v1/settings")["settings"]
-            for key, expected in OFFLINE.items():
+            expected_settings = dict(OFFLINE)
+            if connected:
+                expected_settings.update(network_disabled=False, headers_paused=False)
+            for key, expected in expected_settings.items():
                 assert settings[key] is expected, f"Unexpected test setting {key}"
             yield lambda *args: request(port, ROUTE, *args)
         finally:

@@ -21,11 +21,21 @@ async function check(browser){
     return response.json();
   };
   const press=async key=>width<500?el(key).tap():el(key).click();
-  let hold=false,release,arrived;
+  let hold=false,release,arrived,replayPage;
   const cursors=[];
+  const grid=el('calc-grid').locator('tbody tr');
+  const matched=el('run-status').filter({hasText:'Replayed and matched'});
   await context.route('**/*',async route=>{
     const req=route.request(),url=new URL(req.url());
     if(url.origin!==base.origin)return route.abort();
+    // Observe the real first-page revision check before allowing it through.
+    // The saved values have already matched, but the grid is still pending.
+    if(replayPage&&req.method()==='GET'&&url.pathname==='/api/v1/table/segments'&&
+        !url.searchParams.has('scope')&&url.searchParams.get('id')===replayPage.id&&
+        url.searchParams.get('revision')===replayPage.revision&&await matched.isVisible()){
+      replayPage.pending={visible:await el('calc-run').isVisible(),disabled:await el('calc-run').isDisabled(),
+        rows:await grid.count(),requirementsHidden:await el('calc-requirements').isHidden()};
+    }
     if(req.method()==='POST'){
       if(!/^\/api\/v1\/table\/(checkpoints|calculations|segments)$/.test(url.pathname))return route.abort();
       writes.push(url.pathname.split('/').at(-1));
@@ -42,11 +52,12 @@ async function check(browser){
     await route.continue().catch(()=>{});
   });
   const fit=()=>el('index-dialog').evaluate(d=>d.scrollWidth<=d.clientWidth+1&&d.getBoundingClientRect().right<=innerWidth+1);
-  const grid=el('calc-grid').locator('tbody tr');
   const checkpoint=text=>el('checkpoint-status').filter({hasText:text}).waitFor();
   const run=async (action='calc-run')=>{
     await press(action);
-    await el('calc-run').waitFor({state:'visible',timeout:80000});
+    // Visibility means the worker finished. The first page can still be
+    // checking its source revision, during which the controls stay disabled.
+    await ws.locator('#tf-calc-run:enabled').waitFor({state:'visible',timeout:80000});
   };
   const tableCount=async (table,count)=>{
     await el('calc-table').waitFor();
@@ -114,9 +125,9 @@ async function check(browser){
         await search('170.1.0','spent');
       }
     }
-    await search(found[0]['Transaction ID']+':0','spent');
+    await search(found[0]['TX ID']+':0','spent');
     assert.equal(await savedRow.count(),2);
-    await search(found[0]['Transaction ID'],'found');
+    await search(found[0]['TX ID'],'found');
     assert.equal(await savedRow.count(),1);
     await search('0'.repeat(64),'empty');
     assert.equal(await savedRow.count(),0);
@@ -218,7 +229,7 @@ async function check(browser){
       assert.equal(await el('calc-source').inputValue(),source.id);
       scans.length=0;
       await run();
-      await el('run-status').filter({hasText:'Replayed and matched'}).waitFor();
+      await matched.waitFor();
       assert.deepEqual(scans.map(q=>q.get('height')),['0','64','128']);
       assert.deepEqual(writes,['segments','segments','segments','calculations']);
 
@@ -258,8 +269,10 @@ async function check(browser){
       await page.reload({waitUntil:'domcontentloaded'});
       await press('index');await press('calc-tab');
       await el('runs').selectOption(copyRun.id);
+      replayPage={id:source.id,revision:source.revision};
       await run();
-      await el('run-status').filter({hasText:'Replayed and matched'}).waitFor();
+      await matched.waitFor();
+      assert.deepEqual(replayPage.pending,{visible:true,disabled:true,rows:0,requirementsHidden:true});
       assert.deepEqual(await prior(),[['0','0'],['0','0'],['1,000,000,000','1']]);
     }
     assert.deepEqual(errors,[]);
@@ -267,7 +280,7 @@ async function check(browser){
   }catch(e){
     console.error({phase,width,errors,writes,scans:scans.map(q=>q.get('height'))});
     for(const id of ['calc-message','checkpoint-status','run-status','calc-requirements','segment-status','segment-matches']){
-      console.error(id,await el(id).textContent({timeout:400}).catch(()=>null));
+      if(await el(id).isVisible().catch(()=>false))console.error(id,await el(id).textContent({timeout:400}).catch(()=>null));
     }
     throw e;
   }finally{if(release)release();await context.close();}

@@ -25,9 +25,10 @@ window.GatewayTableFields=(()=>{
     controls.setAttribute('role','group');controls.setAttribute('aria-label','Bitcoin fields');
     controls.append(fieldsButton);
     root.prepend(controls);
-    const formulas=window.GatewayTableFormulas?.create(doc,root,()=>applyFields());
+    const formulas=window.GatewayTableFormulas?.create(doc,root,()=>applyFields(),hiddenFields);
     function applyFields(){
       listing.querySelectorAll('.btc-sheet').forEach(n=>n.gatewaySheet?.applyFields());
+      formulas?.fieldIndex?.visibilityChanged?.();
     }
     function showFields(){
       const {grids,fieldGroups,titles,display,defaults}=window.GatewayBitcoinSheet;

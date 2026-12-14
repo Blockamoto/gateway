@@ -74,7 +74,8 @@ window.fixtureNavigate=(height,delay)=>{
          fields:['header','transactions'],counts:{header:1,transactions:6},coverage:[span],gaps:[],rows:[],bytes:1024},
        '/api/v1/table/block-hashes':{state:'empty',revision:''},
        '/api/v1/table/calculations':{runs:[]},
-       '/api/v1/table/segments':{runs:[]}
+       '/api/v1/table/segments':{runs:[]},
+       '/api/v1/table/live':{sources:[],runs:[]}
      }[req.url];
      if(reply){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify(reply));}
    }
@@ -115,18 +116,23 @@ window.fixtureNavigate=(height,delay)=>{
   assert.equal(expression,'Block hash = REVERSE_BYTES(HASH256(header_hex))');
   await page.locator('#tf-apply').click();
   await formula.waitFor({state:'visible'});
+  await page.locator('[data-track-group=saved] .tf-branch-toggle').click();
   await coverage.waitFor({state:'visible'});
   assert.equal(await stage.getAttribute('data-timeline-collapsed'),'false');
   assert.equal(await coverage.getAttribute('data-kind'),'blocks');
   assert.deepEqual(JSON.parse(await coverage.getAttribute('data-coverage')),[{from:42,to:42}]);
-  assert.equal(await formula.locator('canvas').count(),0);
-  assert.equal(await formula.locator('.presentation-lane').textContent(),'No verified range');
+  const formulaLane=formula.locator('canvas');
+  assert.equal(await formulaLane.count(),1);
+  assert.deepEqual(JSON.parse(await formulaLane.getAttribute('data-coverage')),[],'Source bytes alone do not verify Block hash');
+  assert.equal(await page.locator('[data-track-id="blocks.block_hash"]').count(),1);
   await formula.locator('.tf-track-name').click();
   assert.equal(await page.evaluate(()=>tableVisits),1);
   assert.equal(await page.locator('#tf-expression').inputValue(),expression);
   const initialCanvases=await page.locator('canvas').count(),trackCount=await page.locator('.tf-track').count();
-  assert.equal(trackCount,2);
-  assert.ok(initialCanvases<=trackCount+1,'At most one canvas per track plus the compact scrubber');
+  const branchCount=await page.locator('[data-track-group]').count();
+  assert.equal(trackCount,35,'34 default fields plus the saved source, with no duplicate Block hash');
+  assert.equal(branchCount,8,'The seven field sections and saved data');
+  assert.ok(initialCanvases<=trackCount+branchCount+1,'One canvas per field or section plus the compact scrubber');
   await markRange();
   const picks=await page.evaluate(()=>timeline.getSelection());
   await page.locator('#tf-index').click();
@@ -147,7 +153,8 @@ window.fixtureNavigate=(height,delay)=>{
     assert.equal(await coverage.getAttribute('data-containing-height'),'42');
     assert.equal(await coverage.getAttribute('data-local'),'true');
     assert.deepEqual(JSON.parse(await coverage.getAttribute('data-coverage')),[],'No block interval is projected onto child positions');
-    assert.equal(await formula.locator('canvas').count(),0,'A formula never inherits the saved source coverage');
+    assert.equal(await formulaLane.getAttribute('data-local'),'false','A formula never inherits the saved source coverage');
+    assert.deepEqual(JSON.parse(await formulaLane.getAttribute('data-coverage')),[]);
   }
   await assertContainingBlock();
   await collapse();await tracker.focus();await page.keyboard.press('Escape');
@@ -219,7 +226,7 @@ window.fixtureNavigate=(height,delay)=>{
   assert.deepEqual(await page.evaluate(()=>({entities:entities.length,focuses:focuses.length,calls:calls.length})),beforeSetup,'Setup playhead reset cancels pending hierarchy work and never invokes navigation callbacks');assert.deepEqual(network,[],'Setup playhead reset makes no browser requests');
   await page.evaluate(()=>timeline.waitForChoices());
   assert.deepEqual(await page.evaluate(()=>timeline.getSelection()),picks,'Reset preserves indexing intent');
-  assert.equal(await page.evaluate(()=>prepared.length>0&&prepared.every(p=>p.consumers.length===0)),true);
+  assert.deepEqual(await page.evaluate(()=>prepared),[],'Table marks must never prepare hidden profile consumers');
   assert.deepEqual(await page.evaluate(()=>unexpected),[],'No indexing requests');
   assert.deepEqual(unexpected,[],'No HTTP writes or unhandled reads. Unexpected requests '+JSON.stringify(unexpected));
   if(out){

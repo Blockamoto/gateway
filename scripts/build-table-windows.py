@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a verified offline Gateway Table preview for Windows x64.
+"""Build a verified Gateway Table preview for Windows x64.
 
 From a neutral Windows or Linux checkout outside your home and GOPATH, with Python 3 and Go on PATH, run
     python scripts/build-table-windows.py --archive build/Gateway-Table.zip
@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
 
 
-def build(archive):
+def build(archive, *, connected=False):
     if archive.suffix.lower() != ".zip":
         raise ValueError("Choose a new .zip destination")
     if archive.exists() or archive.is_symlink():
@@ -50,8 +50,8 @@ def build(archive):
         # package() creates the ZIP exclusively and checks every member against
         # the inputs before returning its SHA-256. Reopen it in verify-only mode.
         inputs = client, headers, sources, list(range(171)), archive
-        result = package(*inputs)
-        if result["headers"] != 171 or result != package(*inputs, verify=True):
+        result = package(*inputs, connected=connected)
+        if result["headers"] != 171 or result != package(*inputs, verify=True, connected=connected):
             raise ValueError("The portable preview did not verify")
         return result
 
@@ -59,9 +59,11 @@ def build(archive):
 def main():
     cli = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     cli.add_argument("--archive", type=Path, required=True, help="New ZIP file to create")
-    archive = cli.parse_args().archive.absolute()
+    cli.add_argument("--connected", action="store_true", help="Enable Bitcoin peers and header sync on first launch")
+    args = cli.parse_args()
+    archive = args.archive.absolute()
     try:
-        result = build(archive)
+        result = build(archive, connected=args.connected)
     except (OSError, ValueError, BadZipFile, subprocess.CalledProcessError) as error:
         cli.error(str(error))
     print(f"Verified 171 blocks  SHA-256 {result['sha256']}  {archive}")

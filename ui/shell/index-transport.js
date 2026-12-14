@@ -151,10 +151,11 @@ window.GatewayIndexTransport = (() => {
     function iconButton(symbol,label,title,action){const b=button('',label,action);b.className='timeline-transport-icon';b.title=title;b.innerHTML=svg(symbol);return b;}
     function trackSwitch(type,name){const input=button('',name,()=>{input.indeterminate=false;input.checked=!input.checked;input.dispatchEvent(new win.Event('change',{bubbles:true}));});input.className='timeline-track-switch';input.dataset.switch=type;input.setAttribute('aria-pressed','false');input.innerHTML=svg(type==='arm'?'record':'live');let checked=false,mixed=false;const paint=()=>{input.setAttribute('aria-pressed',mixed?'mixed':String(checked));input.dataset.active=String(checked);};Object.defineProperty(input,'checked',{get:()=>checked,set:value=>{checked=!!value;paint();}});Object.defineProperty(input,'indeterminate',{get:()=>mixed,set:value=>{mixed=!!value;paint();}});return {label:input,input};}
     let consumers=new Map(),marks={in:null,out:null},lastPoint=null,hasResource=false,snapshot={},runState=null,initialized=false,dirty=false,busy=false,review=null,feedback='',handles=true,saveVersion=0,savedVersion=0,saveTail=Promise.resolve(),dead=false,lastPlan=null,lastMarksSignature='',startPrompt=null;const admissionTargets=new Map(),admissionFeedback=new Map();
-    const start=iconButton('play','Start indexing','Review start boundaries and requirements for the selected tracks. A marked Out remains a hard limit.',()=>act('play')),
+    const fieldControls=()=>timeline.tableControls?.();
+    const start=iconButton('play','Start indexing','Review start boundaries and requirements for the selected tracks. A marked Out remains a hard limit.',()=>fieldControls()?fieldControls().review():act('play')),
       pause=iconButton('pause','Pause indexing','Pause the active indexing run after its current safe transition.',()=>act('pause')),
       resume=iconButton('play','Resume indexing','Resume the saved indexing run with its admitted range and Live choices unchanged.',()=>act('resume')),
-      stop=iconButton('stop','Stop indexing','Cancel the run while retaining committed data.',()=>act('cancel'));
+      stop=iconButton('stop','Stop indexing','Cancel the run while retaining committed data.',()=>{const controls=fieldControls();const s=controls?.stats();if(s?.busy||s?.following)controls.stop();else act('cancel');});
     start.id='timeline-run-start';pause.id='timeline-run-pause';resume.id='timeline-run-resume';stop.id='timeline-run-stop';actions.append(start,pause,resume,stop);
     for(const [type,amount,symbol,title]of [['skip',-1,'skipPrevious','Previous ruler notch'],['step',-1,'previous','Previous item'],['step',1,'next','Next item'],['skip',1,'skipNext','Next ruler notch']]){const b=iconButton(symbol,title,title,()=>type==='skip'?timeline.skipNotch?.(amount):timeline.step(amount));b.dataset[type]=String(amount);navigation.append(b);}
     const parentButton=iconButton('up','Return to parent','Zoom out to the parent level or full chain (Up / Escape).',()=>timeline.ascend()),exploreButton=iconButton('down','Explore focused item','Zoom in on the focused item (Down / Enter).',()=>timeline.zoomIntoFocus());navigation.append(parentButton,exploreButton);
@@ -208,13 +209,17 @@ window.GatewayIndexTransport = (() => {
     let runStatusPending=false;
     function flushRunStatus(){if(runStatusPending&&!runPanel.hidden)renderRunStatus();}
     win.addEventListener('gateway:workspace-tab',flushRunStatus);
-    function showStatus(){doc.dispatchEvent(new win.CustomEvent('gateway:timeline-run-status'));runPanel.hidden=false;flushRunStatus();}
+    function showStatus(){if(fieldControls()&&!['running','waiting','pausing','queued','paused'].includes(runState?.state))return fieldControls().review();doc.dispatchEvent(new win.CustomEvent('gateway:timeline-run-status'));runPanel.hidden=false;flushRunStatus();}
     function applyDocument(value){if(integer(value?.revision)&&integer(snapshot.run?.revision)&&value.revision<snapshot.run.revision)return;if(value&&Object.hasOwn(value,'prepared')){snapshot={...snapshot,run:value};runState=value.run||null;}}
     function queueSave(joinIDs=[]){const version=++saveVersion,active=()=>runState?.id&&['running','waiting','pausing','paused','queued'].includes(runState.state);for(const id of joinIDs){admissionTargets.delete(owner(id));if(active())admissionFeedback.set(owner(id),{state:'staged',reason:'This change is staged for a later reviewed Start. The current run keeps its admitted scope.'});else admissionFeedback.delete(owner(id));}saveTail=saveTail.catch(()=>{}).then(async()=>{if(dead||version!==saveVersion)return;if(active()){if(!dead)update(snapshot);return;}let body;try{body=request();}catch{return;}try{
       const prepared=await api('run/prepare',body);applyDocument(prepared);admissionTargets.clear();admissionFeedback.clear();savedVersion=version;if(version===saveVersion)dirty=false;
     }catch(error){if(!dead&&version===saveVersion){feedback='Could not save the selected controls: '+error.message;}}finally{if(!dead)update(snapshot);}});return saveTail;}
-    function changed(joinIDs=[]){const signature=JSON.stringify(marks);if(signature!==lastMarksSignature){lastMarksSignature=signature;doc.dispatchEvent(new win.CustomEvent('gateway:timeline-range-changed'));}dirty=true;review=null;feedback='';lastPlan=null;persistMarks();queueSave(joinIDs);timeline.redraw();update(snapshot);}
+    function changed(joinIDs=[]){const signature=JSON.stringify(marks);if(signature!==lastMarksSignature){lastMarksSignature=signature;doc.dispatchEvent(new win.CustomEvent('gateway:timeline-range-changed'));}review=null;feedback='';lastPlan=null;persistMarks();
+      // A Table range is local. Never prepare a legacy run on a mark edit.
+      if(!fieldControls()){dirty=true;queueSave(joinIDs);}
+      timeline.redraw();update(snapshot);}
     function setConsumerOptions(id,patch={}){
+      if(fieldControls())return;
       const recipe=timeline.getRecipe?.(id);
       if(!recipe||!timeline.registryReady()||!initialized||(patch.armed||patch.live)&&recipe.runnable!==true)return;
       const c=draftConsumer(id);
@@ -228,7 +233,16 @@ window.GatewayIndexTransport = (() => {
     function currentPoint(){return hasResource?lastPoint:point(timeline.getNavigationPoint());}
     function setMark(edge,value=currentPoint()){const p=point(value);if(!p){notify?.('This resource has no established timeline position. Select a known block or output location first.',true);return false;}const candidate={...marks,[edge]:p},range=project(candidate);if(!range.valid){notify?.(range.reason,true);return false;}marks=candidate;changed();return true;}
     function acceptGlobalResource(value){hasResource=true;lastPoint=point(value);paint();return lastPoint;}
-    function setGlobalRange(from,to){if(!integer(from)||!integer(to)||to<from)return;marks={in:point({height:from,kind:'block'}),out:point({height:to,kind:'block'})};changed();}
+    function setGlobalRange(from,to){
+      if((from!==null&&!integer(from))||(to!==null&&!integer(to))||
+        (from!==null&&to!==null&&to<from))return false;
+      // Bounds edited as block numbers can be open at either end. Keep any
+      // existing chain anchor whenever its boundary has not moved.
+      const edge=(n,old)=>n===null?null:point({height:n,kind:'block',
+        block_hash:old?.height===n?old.block_hash:null});
+      marks={in:edge(from,marks.in),out:edge(to,marks.out)};
+      handles=true;changed();return true;
+    }
     function closeStartReview(){const prompt=startPrompt;if(!prompt)return;startPrompt=null;win.removeEventListener('keydown',prompt.escape,true);prompt.dialog.close();prompt.dialog.remove();if(!dead&&prompt.trigger?.isConnected)prompt.trigger.focus({preventScroll:true});}
     function genesisRequired(body,plan){return body.in===0&&plan?.requires_genesis===true;}
     function startScopeMatches(body,version,revision){
@@ -309,7 +323,7 @@ window.GatewayIndexTransport = (() => {
       if(playback.includes(focused))pendingFocus=focused;
       else if(focused!==doc.body)pendingFocus=null;
       const previous=snapshot.run;snapshot=value||{};if(integer(previous?.revision)&&integer(snapshot.run?.revision)&&previous.revision>snapshot.run.revision)snapshot={...snapshot,run:previous};const transport=snapshot.run;runState=transport?.run||null;
-      if(!initialized&&transport?.prepared){for(const c of transport.prepared.consumers||[])if(c.recipe)consumers.set(c.index,{...c});if(!marks.in&&integer(transport.prepared.in))marks.in=point({height:transport.prepared.in,kind:'block'});if(!marks.out&&integer(transport.prepared.out))marks.out=point({height:transport.prepared.out,kind:'block'});initialized=true;}
+      if(!fieldControls()&&!initialized&&transport?.prepared){for(const c of transport.prepared.consumers||[])if(c.recipe)consumers.set(c.index,{...c});if(!marks.in&&integer(transport.prepared.in))marks.in=point({height:transport.prepared.in,kind:'block'});if(!marks.out&&integer(transport.prepared.out))marks.out=point({height:transport.prepared.out,kind:'block'});initialized=true;}
 
       const running=['running','waiting','pausing','queued'].includes(runState?.state),paused=runState?.state==='paused';
       const unavailable=transport?.error?' Unavailable: '+transport.error:'';
@@ -317,7 +331,8 @@ window.GatewayIndexTransport = (() => {
       pause.hidden=!running;resume.hidden=!paused;stop.hidden=!running&&!paused;for(const [b,title]of [[pause,'Pause the active indexing run after its current safe transition.'],[resume,'Resume the saved indexing run with its admitted range and Live choices unchanged.'],[stop,'Cancel the run while retaining committed data.']]){const blockedResume=b===resume&&runState?.hidden_processing_unavailable;b.disabled=busy||!!transport?.error||blockedResume;b.title=title+unavailable+(blockedResume?' This run contains tracks that are unavailable.':'');}
       if(!busy)setText(state,transport?.error||feedback||(runState?String(runState.state||'').replaceAll('_',' ')+(runState.reason?' · '+safeReason(runState.reason):'')+(dirty?' · Unsaved changes':saveVersion>savedVersion?' · Saving choices':''):'Arm tracks, set the global range, then review the start.'));
       toolbar.dataset.runState=transport?.error?'error':runState?.state||'idle';signal.dataset.error=String(!!transport?.error||['failed','error','complete_with_errors'].includes(runState?.state));signal.hidden=!(transport?.error||feedback||runState);signal.title=state.textContent;signal.setAttribute('aria-label','Show indexing status: '+state.textContent);
-      decorate();renderRunStatus();paint();
+      if(!fieldControls())decorate();
+      renderRunStatus();paint();
       if(!busy&&pendingFocus){
         const previousControl=pendingFocus;
         pendingFocus=null;
@@ -338,9 +353,42 @@ window.GatewayIndexTransport = (() => {
       for(const c of (lastPlan?.consumers||[]).filter(c=>knownTrack(c.index))){if(!c.reason&&!c.dependencies?.length)continue;const row=el('section',undefined,'timeline-run-requirements');row.append(el('strong',name(c.index)),el('p',safeReason(c.reason)||c.state||'Requirements','small'));const policy=rangePolicy((snapshot.definitions||[]).find(d=>d.id===c.index),c);if(policy)row.append(el('p',policy.text,'small timeline-range-requirement'));for(const dep of (c.dependencies||[]).filter(dep=>knownTrack(dep.index))){const line=el('p',name(dep.index)+' · '+(dep.state||'unknown')+' · '+(safeReason(dep.reason)||''),'small');if(dep.index)line.append(button('Inspect','Inspect '+name(dep.index),()=>inspect?.(dep.index)));row.append(line);}reviewBox.append(row);}if(!ids.size&&!lastPlan)reviewBox.append(el('p','Arming while idle selects work. Changes made during an active run are staged for a later reviewed Start; the admitted run is unchanged. Nothing backfills automatically.','small muted'));if(!host.isEqualNode(reviewBox)){host.replaceChildren(...reviewBox.childNodes);if(scroller)scroller.scrollTop=oldScroll;if(focused)host.querySelector('[data-inspect-index="'+focused+'"]')?.focus({preventScroll:true});}}
     async function act(action){if(busy||startPrompt)return;busy=true;feedback='';lastPlan=null;let attemptedBody=null,reviewedPlan=null;if(action==='cancel'){admissionTargets.clear();admissionFeedback.clear();}showStatus();update(snapshot);try{if(action==='play'){await saveTail;const body=request();attemptedBody=body;if(!body.consumers.some(c=>c.armed))throw Error('Select at least one index before starting.');{const version=saveVersion,revision=snapshot.run?.revision,guard=()=>startScopeMatches(body,version,revision);feedback='Checking requirements for review…';renderRunStatus();reviewedPlan=await api('run/plan',body);if(!guard()){reviewedPlan=null;throw Error('Selection or navigation changed. Press Play to review again.');}lastPlan=reviewedPlan;feedback='';if(genesisRequired(body,reviewedPlan)){const genesisPlan=reviewedPlan;reviewedPlan=null;await executeReviewed(body,genesisPlan,guard);}}}else{if(!runState?.id)throw Error('There is no saved coordinated run to control.');if(action==='resume'&&runState.hidden_processing_unavailable)throw Error('This run contains tracks that are unavailable.');const value=await api('run/control',{action,id:runState.id});applyDocument(value);await refresh?.();}}catch(error){feedback=safeReason(error.message);lastPlan=error.details?.plan||error.details;if(action==='play'){const affected=lastPlan?.consumers?.filter(c=>c.state!=='ready')||attemptedBody?.consumers.filter(c=>c.armed)||[];for(const c of affected)admissionFeedback.set(c.index,{state:error.status>=500?'failed':'blocked',reason:c.reason||error.message});}}finally{busy=false;update(snapshot);if(reviewedPlan&&attemptedBody)openStartReview(attemptedBody,reviewedPlan);}}
     function positionOf(p,nav,edge){if(!p)return null;const parent=nav.parent;if(!parent)return p.height;if(p.height!==parent.height)return null;if(parent.kind==='block')return p.txIndex??(edge==='out'?nav.maximum:0);if(p.txIndex!==parent.txIndex)return null;if(parent.kind==='transaction')return p.outputIndex??(edge==='out'?nav.maximum:0);if(p.outputIndex!==parent.outputIndex)return null;return p.satOffset??(edge==='out'?nav.maximum:0);}
+    const fieldLabel=el('span','','tf-run-label');
+    function paintFields(){
+      const controller=fieldControls();
+      if(!controller)return;
+      const external=['running','waiting','pausing','queued','paused'].includes(runState?.state);
+      const s=controller.stats(),working=s.busy||s.following;
+      start.classList.add('tf-track-start');stop.classList.add('tf-track-stop');
+      if(external&&!working){
+        fieldLabel.remove();signal.classList.remove('tf-run-status');
+        if(signal.parentElement===actions)toolbar.insertBefore(signal,observationAge);
+        return; // A pre-existing run keeps its Stop control.
+      }
+      start.disabled=working||root.dataset.healthy==='false'||external;
+      start.title=working?'Stop this run before starting another.':
+        s.armed?'Review '+s.choices+' before indexing':'Arm a field to index. Show how to start.';
+      start.setAttribute('aria-label','Review field indexing');
+      pause.hidden=resume.hidden=true;
+      stop.hidden=!working;stop.disabled=!working;
+      stop.title='Stop indexing and Live. Keep saved fields.';
+      const issue=s.state==='error'||s.state==='blocked';
+      toolbar.dataset.runState=s.state;
+      signal.dataset.error=String(issue);
+      if(!signal.contains(fieldLabel)){
+        signal.classList.add('tf-run-status');
+        signal.append(fieldLabel);
+        actions.append(signal);
+      }
+      setText(fieldLabel,s.label||'');
+      signal.hidden=!issue&&!s.armed&&!s.text;
+      signal.title=s.summary;signal.setAttribute('aria-label','Field status · '+s.summary);
+      setText(state,s.summary);
+    }
     function paint(){
       placeCompactControls();
-      const observation=snapshot.observation,age=observation?.details_age_milliseconds;observationAge.hidden=observation?.mode!=='progress';
+      paintFields();
+      const observation=snapshot.observation,age=observation?.details_age_milliseconds;observationAge.hidden=!!fieldControls()||observation?.mode!=='progress';
       setText(observationAge,integer(age)?'Coverage '+Math.floor(age/1000)+'s old':'Coverage age unknown');
       observationAge.title='Coverage details are a saved observation'+(observation?.details_refreshing?' and are refreshing':'')+'. Run progress is refreshed separately.';
       const projection=project(marks);
@@ -416,6 +464,7 @@ window.GatewayIndexTransport = (() => {
     doc.addEventListener('gateway:timeline-options',event=>{if(event.detail?.index)setConsumerOptions(event.detail.index,event.detail.options||{});});
     // Setup can change the prepared run while the workspace remains mounted.
     async function sourceSaved(event){
+      if(fieldControls())return;
       try{
         await saveTail;
         const response=await win.fetch('/api/v1/index/run');
@@ -466,7 +515,7 @@ window.GatewayIndexTransport = (() => {
       }).finally(visitsReady);
       await visitsPending;
     }
-    const result={update,paint,sparseState,setSparse,waitForChoices:()=>Promise.all([saveTail,visitsPending.catch(()=>{})]),getRunDraft:()=>copy(request()),showRunStatus:showStatus,setConsumerOptions,acceptGlobalResource,setGlobalRange,setMark,getGlobalMarks:()=>copy(marks),getGlobalRanges:()=>{const r=project(marks);return r.valid&&integer(r.in)&&integer(r.out)?[{from:r.in,to:r.out}]:[];},inspectIndex:(id,options)=>inspect?.(id,options),teardown(){dead=true;drag?.abort();win.removeEventListener('gateway:source-saved',sourceSaved);win.removeEventListener('gateway:workspace-tab',flushRunStatus);closeStartReview();historyHost.removeEventListener('gateway:resource-history',paintHistory);for(const control of [start,pause,resume,stop])control.remove();navigation.remove();historyControls.remove();doc.removeEventListener('keydown',shortcut,true);toolbar.remove();for(const layer of layers.values())layer.remove();}};
+    const result={update,paint,trackSwitch,sparseState,setSparse,waitForChoices:()=>Promise.all([saveTail,visitsPending.catch(()=>{})]),getRunDraft:()=>copy(request()),showRunStatus:showStatus,setConsumerOptions,acceptGlobalResource,setGlobalRange,setMark,getGlobalMarks:()=>copy(marks),getGlobalRanges:()=>{const r=project(marks);return r.valid&&integer(r.in)&&integer(r.out)?[{from:r.in,to:r.out}]:[];},inspectIndex:(id,options)=>inspect?.(id,options),teardown(){dead=true;drag?.abort();win.removeEventListener('gateway:source-saved',sourceSaved);win.removeEventListener('gateway:workspace-tab',flushRunStatus);closeStartReview();historyHost.removeEventListener('gateway:resource-history',paintHistory);for(const control of [start,pause,resume,stop])control.remove();navigation.remove();historyControls.remove();doc.removeEventListener('keydown',shortcut,true);toolbar.remove();for(const layer of layers.values())layer.remove();}};
     update(getSnapshot?.()||{});return result;
   }
   return {point,compare,project,owner,processingAvailable,visibleSnapshot,includeConsumer,executionRequest,rangePolicy,startReviewChoices,startReviewOutcome,stagedProgressText,headerControlState,mount};

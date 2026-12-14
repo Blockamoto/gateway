@@ -114,17 +114,21 @@ func (a *app) handleRuntimeQuit(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "quitting": true})
 	go func() {
 		time.Sleep(150 * time.Millisecond)
-		if a.network != nil {
-			a.network.stop()
-		}
-		if a.closeRecipeWorkbench != nil {
-			a.closeRecipeWorkbench()
-		}
-		_ = a.saveCacheIndex()
-		_ = os.Remove(runtimePath(a.dataDir))
-		stopWindowsTray()
-		os.Exit(0)
+		a.quitRuntime()
 	}()
+}
+
+func (a *app) quitRuntime() {
+	if a.network != nil {
+		a.network.stop()
+	}
+	if a.closeRecipeWorkbench != nil {
+		a.closeRecipeWorkbench()
+	}
+	_ = a.saveCacheIndex()
+	_ = os.Remove(runtimePath(a.dataDir))
+	stopWindowsTray()
+	os.Exit(0)
 }
 
 func (a *app) handleRuntimeToggleServing(w http.ResponseWriter, r *http.Request) {

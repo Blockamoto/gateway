@@ -1,0 +1,29 @@
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:fillViewport="true" android:background="#122921">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" android:padding="24dp" android:gravity="center_vertical">
+        <ImageView android:layout_width="68dp" android:layout_height="68dp"
+            android:src="@drawable/gateway" android:importantForAccessibility="no"/>
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="Gateway Table" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="31sp"/>
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="8dp" android:layout_marginBottom="24dp" android:textSize="17sp"
+            android:textColor="#CDE2D9" android:text="Choose how to connect. Your phone already has Bitcoin blocks 0–170."/>
+        <CheckBox android:id="@+id/peers" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:minHeight="48dp" android:checked="true" android:buttonTint="#98EFC7" android:textSize="17sp"
+            android:textColor="#FFFFFF" android:text="Connect to Bitcoin peers"/>
+        <CheckBox android:id="@+id/headers" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:minHeight="48dp" android:checked="true" android:buttonTint="#98EFC7" android:textSize="17sp"
+            android:textColor="#FFFFFF" android:text="Sync Bitcoin headers"/>
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="16dp" android:textColor="#CDE2D9" android:textSize="15sp"
+            android:text="Sync starts when you enter Gateway. Peers can see your IP address. Header sync uses mobile data unless you’re on Wi-Fi. Full blocks are fetched on demand."/>
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="14dp" android:textColor="#CDE2D9" android:textSize="15sp"
+            android:text="Turn off peer connections to stay offline. You can change these choices later in Settings."/>
+        <Button android:id="@+id/enter" android:layout_width="match_parent" android:layout_height="56dp"
+            android:layout_marginTop="24dp" android:text="Enter Gateway" android:textAllCaps="false"
+            android:textSize="18sp" android:textStyle="bold" android:textColor="#122921" android:backgroundTint="#98EFC7"/>
+    </LinearLayout>
+</ScrollView>

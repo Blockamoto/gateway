@@ -1,0 +1,6 @@
+<resources>
+    <style name="GatewayTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#122921</item>
+        <item name="android:colorAccent">#147859</item>
+    </style>
+</resources>

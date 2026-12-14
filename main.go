@@ -21,6 +21,7 @@ import (
 )
 
 type app struct {
+	mobileDNS              *mobileResolver
 	shippedHashes          []byte // immutable before workers start
 	tableBlockCache        tableBlockCache
 	sheetBlocks            sheetBlocksCache
@@ -286,6 +287,9 @@ func main() {
 	}
 	a.settings, err = a.loadSettings()
 	fatalIf(err)
+	if tableMobileBuild != "" {
+		fatalIf(a.prepareMobile(os.Getenv("GATEWAY_MOBILE_SETUP"), os.Getenv("GATEWAY_MOBILE_SESSION")))
+	}
 	a.initCoreBlockStore()
 	a.cacheIndex = newCacheIndex()
 	a.loadCacheIndex()
@@ -432,6 +436,9 @@ func main() {
 	}()
 
 	server := &http.Server{Handler: a.guardGateway(a.guardSatlineAPI(mux)), ReadHeaderTimeout: 5 * time.Second}
+	if tableMobileBuild != "" {
+		fatalIf(a.attachMobile(server))
+	}
 	go a.acknowledgeUpdateStartup()
 	if a.updater != nil {
 		go a.updater.supervise(a.network.ctx)

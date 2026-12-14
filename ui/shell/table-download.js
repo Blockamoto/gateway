@@ -203,6 +203,14 @@
         busy(true);notify('Checking for changes…');
         await source.check(c.signal,range);
         c.signal.throwIfAborted();
+        if(typeof host.GatewayAndroid?.save==='function'){
+          assert(blob.size<=8388608,'Choose a smaller range for Android export (8 MiB maximum).');
+          const content=await blob.text();
+          c.signal.throwIfAborted();
+          assert(host.GatewayAndroid.save(filename,content),'Finish the current Android download first.');
+          notify('Choose a location to save '+filename);
+          return;
+        }
         const link=node('a');link.href=URL.createObjectURL(blob);link.download=filename;
         doc.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
         notify('Download requested · '+filename);

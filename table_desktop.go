@@ -11,7 +11,7 @@ import (
 	"runtime"
 )
 
-// Set only for the Linux and macOS Table previews. Never initialise a working
+// Set only for the packaged Table previews. Never initialise a working
 // profile inside a signed app or a system-managed installation.
 var tableSeedSHA256 string
 
@@ -22,6 +22,9 @@ func tableDesktopProfile(bin string) (string, error) {
 	}
 	resources := bin
 	var parent string
+	if tableMobileBuild != "" {
+		return initialiseTableProfile(home, filepath.Join(home, "sample.zip"), tableSeedSHA256)
+	}
 	switch runtime.GOOS {
 	case "darwin":
 		resources = filepath.Join(bin, "..", "Resources")

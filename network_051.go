@@ -189,7 +189,11 @@ func (n *bitcoinNetwork) bootstrap() {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			ips, e := net.DefaultResolver.LookupIPAddr(ctx, seed)
+			lookup := net.DefaultResolver.LookupIPAddr
+			if n.app.mobileDNS != nil {
+				lookup = n.app.mobileDNS.lookup
+			}
+			ips, e := lookup(ctx, seed)
 			if e != nil {
 				return
 			}

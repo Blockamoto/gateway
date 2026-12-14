@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Gateway Table Preview
+Comment=Explore the first 171 Bitcoin blocks offline
+Exec=/usr/lib/gateway-table-preview/gateway-client
+Icon=gateway-table-preview
+Terminal=false
+Categories=Science;

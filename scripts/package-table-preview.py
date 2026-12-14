@@ -75,18 +75,45 @@ def verified_headers(path):
 
 
 def package_files(client, headers, sources, heights):
-    if not 1 <= len(heights) <= 512 or len(set(heights)) != len(heights):
-        raise ValueError("Choose 1 to 512 distinct sample heights")
     binary = read_file(client, 128 * 1024 * 1024)
     if (not binary.startswith(b"MZ") or b"GatewayTableFormulas" not in binary
             or b"local portable development preview" not in binary):
         raise ValueError("Expected a Windows Gateway Table preview client")
 
+    files, data, available = sample_files(headers, sources, heights)
+    files = {"GatewayClient.exe": binary, "portable.marker": b"", **files}
+    files["READ-ME.txt"] = f"""Gateway Table - offline development preview for Windows
+
+Extract the entire ZIP to a short, new path before starting GatewayClient.exe.
+Keep portable.marker and {DATA} next to the executable. Launching the
+executable alone in another folder starts a different profile at Genesis.
+
+Open Table. There are headers from 0 through {len(data) // 80 - 1}.
+Full blocks available offline: {available}.
+Peer connections, serving and Bitcoin Core start disabled. Header sync is paused.
+To switch to a different Table address, export your recipe first and import it
+in the new window.
+
+In examples, .table.json files are formula workbooks. The table-state and
+table-match JSON files are editable calculation rules. Read table-state-guide.md
+for the block 9 to 170 demonstration. It requires complete saved Bitcoin fields
+for blocks 0 through 170. Available full blocks are listed above. A gap does
+not establish a zero balance or an unspent output.
+
+This is a local development build. Its example data is separate from the
+normal release process. Links to source and test scripts in the guides refer
+to the source checkout. No personal settings or existing results are bundled.
+""".encode()
+    return files
+
+
+def sample_files(headers, sources, heights):
+    """Collect the reviewed offline data, examples and notices for any desktop."""
+    if not 1 <= len(heights) <= 512 or len(set(heights)) != len(heights):
+        raise ValueError("Choose 1 to 512 distinct sample heights")
     # Do not copy a user profile, its settings, peer history, locks or caches.
     data = verified_headers(headers)
     files = {
-        "GatewayClient.exe": binary,
-        "portable.marker": b"",
         f"{DATA}/settings.json": (json.dumps(OFFLINE, indent=2) + "\n").encode(),
         f"{DATA}/headers/headers.bin": data,
     }
@@ -128,29 +155,7 @@ def package_files(client, headers, sources, heights):
                 raise ValueError(f"Wrong example format: {name}")
             files[name] = raw
     available = ", ".join(str(a) if a == b else f"{a} through {b}" for a, b in ranges)
-    files["READ-ME.txt"] = f"""Gateway Table - offline development preview for Windows
-
-Extract the entire ZIP to a short, new path before starting GatewayClient.exe.
-Keep portable.marker and {DATA} next to the executable. Launching the
-executable alone in another folder starts a different profile at Genesis.
-
-Open Table. There are headers from 0 through {len(data) // 80 - 1}.
-Full blocks available offline: {available}.
-Peer connections, serving and Bitcoin Core start disabled. Header sync is paused.
-To switch to a different Table address, export your recipe first and import it
-in the new window.
-
-In examples, .table.json files are formula workbooks. The table-state and
-table-match JSON files are editable calculation rules. Read table-state-guide.md
-for the block 9 to 170 demonstration. It requires complete saved Bitcoin fields
-for blocks 0 through 170. Available full blocks are listed above. A gap does
-not establish a zero balance or an unspent output.
-
-This is a local development build. Its example data is separate from the
-normal release process. Links to source and test scripts in the guides refer
-to the source checkout. No personal settings or existing results are bundled.
-""".encode()
-    return files
+    return files, data, available
 
 
 def verify_members(archive, expected):

@@ -10,6 +10,8 @@ The runner uses standard libraries. It sets `GO111MODULE=off`, `CGO_ENABLED=0` a
 
 A successful run exits with code 0 and prints the tested totals. The state tests use a temporary folder, populated with verified copies of the first 171 public mainnet blocks. This includes the first spend in block 170, the source output in block 9 and the five 0.7.9 reference checkpoints. An unexpected Go skip or an empty Go selection fails the run.
 
+For Linux installers and portable archives, the universal Mac app and Mac installers, see [Table desktop previews](TABLE-DESKTOP.md).
+
 ## Build the Windows test ZIP
 
 Use a clean checkout in a neutral directory outside personal home folders and GOPATH. Gateway’s Go imports embed the checkout path in the executable even with `-trimpath`. The packager applies the [release path checks](../BUILDING.md). On a cloud worker use a fresh directory under `/tmp` if the checkout is in a home directory. For a byte comparison, keep the toolchain, source path, line endings and archive name identical. Choose a new output directory on subsequent runs. This command only creates a local artifact.

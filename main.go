@@ -511,6 +511,9 @@ func chooseDataDir(s string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if tableSeedSHA256 != "" && s == "" {
+		return tableDesktopProfile(filepath.Dir(exe))
+	}
 	return datadir.ResolveSelected(filepath.Dir(exe), os.Getenv("LOCALAPPDATA"), runtime.GOOS, s, os.Getenv("GATEWAY_UPDATE_ACK_PATH") != "")
 }
 func fatalIf(err error) {

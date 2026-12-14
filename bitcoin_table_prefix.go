@@ -1,11 +1,10 @@
 package main
 
 import (
-	"cmp"
 	"context"
+	"encoding/json"
 	"math"
-	"math/big"
-	"slices"
+	"strconv"
 )
 
 // Scripts in a parsed block have canonical CompactSize lengths. The byte
@@ -26,88 +25,79 @@ func tableInputBytes(in *inputView) int {
 	return 36 + tableScriptBytes(in.ScriptSig) + 4 // outpoint, script, sequence
 }
 
-type tablePrefixTarget struct {
-	index int
-	row   map[string]any
+// Each page carries the original numeric columns once, up to (and excluding)
+// the furthest requested position. The client chooses what to compute. No
+// prefix operation, function name, or accumulated value is encoded here.
+type tablePriorColumn struct {
+	name string
+	read func(*tableSheet, int) any
+	data []byte
 }
 
-type tablePrefix struct {
-	values []tablePrefixValue
-	term   big.Int // reuse the numeric scratch buffer across all siblings
+type tablePrior struct {
+	columns []tablePriorColumn
+	count   int
 }
 
-type tablePrefixValue struct {
-	name    string
-	read    func(*tableSheet, int) any
-	total   big.Int
-	missing bool
-}
-
-func newTablePrefix(view string) *tablePrefix {
-	cols := tableSheetColumns[view]
-	sums := make([]tablePrefixValue, len(cols))
-	n := 0
-	for name, col := range cols {
-		if col.numeric {
-			sums[n].name, sums[n].read = name, col.read
-			n++
+func newTablePrior(view string) *tablePrior {
+	p := &tablePrior{}
+	for name, column := range tableSheetColumns[view] {
+		if column.numeric {
+			p.columns = append(p.columns, tablePriorColumn{name, column.read, []byte{'['}})
 		}
 	}
-	return &tablePrefix{values: sums[:n]}
+	return p
 }
 
-func (sums *tablePrefix) add(s *tableSheet, index int) {
-	for j := range sums.values {
-		sum := &sums.values[j]
-		if sum.missing {
-			continue
+// Write compact arrays directly instead of boxing every preceding item, which
+// can include a large witness stack. Integers outside JavaScript's safe range
+// are encoded as decimal text. A missing cell never removes an occurrence.
+func (p *tablePrior) add(s *tableSheet, index int) {
+	for j := range p.columns {
+		c := &p.columns[j]
+		b := c.data
+		if p.count != 0 {
+			b = append(b, ',')
 		}
-		switch v := sum.read(s, index).(type) {
+		switch v := c.read(s, index).(type) {
 		case int:
-			sums.term.SetInt64(int64(v))
+			b = strconv.AppendInt(b, int64(v), 10)
 		case int32:
-			sums.term.SetInt64(int64(v))
+			b = strconv.AppendInt(b, int64(v), 10)
 		case uint32:
-			sums.term.SetUint64(uint64(v))
+			b = strconv.AppendUint(b, uint64(v), 10)
 		case uint64:
-			sums.term.SetUint64(v)
+			if v > 1<<53-1 {
+				b = strconv.AppendUint(append(b, '"'), v, 10)
+				b = append(b, '"')
+			} else {
+				b = strconv.AppendUint(b, v, 10)
+			}
 		default:
-			// Once an earlier value is unknown, later totals of that
-			// column remain unknown. Other columns are independent.
-			sum.missing = true
-			continue
+			b = append(b, "null"...)
 		}
-		sum.total.Add(&sum.total, &sums.term)
+		c.data = b
 	}
+	p.count++
 }
 
-// Only the page's selected destinations are sorted here. Walk the original
-// sibling sequence once, taking snapshots immediately BEFORE each requested
-// position. Filters, sort direction and page boundaries cannot change a sum.
-func (s *tableSheet) formulaPrefixes(ctx context.Context, view string, targets []tablePrefixTarget) error {
-	sums := s.witnessPrefix
-	if sums == nil {
-		sums = newTablePrefix(view)
+func (s *tableSheet) orderedFields(ctx context.Context, view string, end int) (map[string]json.RawMessage, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	slices.SortFunc(targets, func(a, b tablePrefixTarget) int { return cmp.Compare(a.index, b.index) })
-	next := s.witnessBase // zero except where bytesView already accumulated the prefix
-	for _, target := range targets {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		for ; next < target.index; next++ {
-			if next%4096 == 0 && ctx.Err() != nil {
-				return ctx.Err()
-			}
-			sums.add(s, next)
-		}
-		snapshot := make(map[string]string, len(sums.values))
-		for i := range sums.values {
-			if !sums.values[i].missing {
-				snapshot[sums.values[i].name] = sums.values[i].total.String()
-			}
-		}
-		target.row["sum_before"] = snapshot
+	prior := s.witnessPrior
+	if prior == nil {
+		prior = newTablePrior(view)
 	}
-	return nil
+	for i := prior.count; i < end; i++ {
+		if i%4096 == 0 && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		prior.add(s, i)
+	}
+	result := make(map[string]json.RawMessage, len(prior.columns))
+	for _, c := range prior.columns {
+		result[c.name] = append(c.data, ']')
+	}
+	return result, nil
 }

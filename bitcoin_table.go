@@ -379,10 +379,10 @@ func (q tableBlockQuery) bytesView(ctx context.Context, b *blockView, t *transac
 			sheet.candidate = tableWitnessScriptCandidate(in.Witness)
 			sheet.witnessBase, end, _ = q.scanWindow(len(in.Witness))
 			sheet.witness = make([]tableWitnessPosition, 0, end-sheet.witnessBase)
-			// Sum skipped items as they are decoded. Keep just one scratch
-			// position instead of retaining every item before this window.
+			// Project skipped items in source order while decoding the stack.
+			// Keep only one scratch witness position before this window.
 			if q.formulaData && sheet.witnessBase > 0 && end > sheet.witnessBase {
-				sheet.witnessPrefix = newTablePrefix(q.view)
+				sheet.witnessPrior = newTablePrior(q.view)
 				prior = tableSheet{in: in, inputIndex: q.input, witness: make([]tableWitnessPosition, 1)}
 			}
 		}
@@ -399,10 +399,10 @@ func (q tableBlockQuery) bytesView(ctx context.Context, b *blockView, t *transac
 			p.off += size
 			if q.view == "witnesses" && i >= sheet.witnessBase {
 				sheet.witness = append(sheet.witness, tableWitnessPosition{off, start})
-			} else if sheet.witnessPrefix != nil {
+			} else if sheet.witnessPrior != nil {
 				prior.witnessBase = i
 				prior.witness[0] = tableWitnessPosition{off, start}
-				sheet.witnessPrefix.add(&prior, i)
+				sheet.witnessPrior.add(&prior, i)
 			}
 		}
 		if q.view == "witnesses" {

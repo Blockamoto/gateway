@@ -57,7 +57,42 @@ async function main(){
       const response=await evaluate(external,'FN(height)');
       assert.ifError(response.error);assert.deepEqual(response.result,[{Test:expected}]);
     }
+    require('../ui/shell/table-expressions.js');
+    const cases=require('./table-function-cases.js');
+    const copies=GatewayExpressions.builtins.map(name=>{
+      const item=GatewayExpressions.inspectBuiltin(name);
+      return item.source.replace('function '+name+'(','function MY_'+name+'(');
+    });
+    const copyBook=await validate(copies);
+    assert.ifError(copyBook.error);
+    const formulas=Object.entries(cases).map(([name,[source]])=>({scope:'outputs',source:'Check '+name+' = MY_'+source}));
+    const row={position:7,ordered:{length:[1,2,3,4,5,6,79]},data:{length:8}};
+    const copied=await send({action:'evaluate',scope:'outputs',rows:[row],book:{external:copyBook.result,formulas}});
+    assert.ifError(copied.error);
+    for(const [name,[,expected]] of Object.entries(cases))assert.equal(copied.result[0]['Check '+name],expected,name);
+    const extra=[
+      'function SQUARES(n) { "use prefix"; if (this.position === 0n) return 0n; return this.previous + n * n; }',
+      'function Selected(n) { return IF(n > 1n, FORMAT_DECIMAL(POSITION(), 1n), "x"); }',
+      'function Neg(x) { return !x; }',
+      'function Inner(x) { return MY_POSITION() + x; }'
+    ];
+    const withExtra=await validate([...copies,...extra]);
+    assert.ifError(withExtra.error);
+    const ordered={length:[1,2,3,4]};
+    const modified=await send({action:'evaluate',scope:'outputs',rows:[4,2,0,1].map(position=>({position,ordered,data:{length:5}})),
+      book:{external:withExtra.result,formulas:['Squares sum = SQUARES(length)','Actual total = MY_SUM_BEFORE(length)',
+        'Picked = MY_IF(Neg(false),Selected(length), 1/0)','Nested = Inner(3)'].map(source=>({scope:'outputs',source}))}});
+    assert.ifError(modified.error);
+    assert.deepEqual(modified.result.map(r=>Object.values(r)),[
+      [30n,10n,'0.4',7n],[5n,3n,'0.2',5n],[0n,0n,'0.0',3n],[1n,1n,'0.1',4n]
+    ]);
+    assert.match((await evaluate(copyBook.result,'MY_IF(true, 1/0, 1)')).error,/zero/);
+    assert.deepEqual((await evaluate(copyBook.result,'MY_BYTE_LEN("001122")')).result,[{Test:3n}]);
     for(const invalid of [
+      'function Bad(){return this;}','function Bad(){return this.fetch;}','function Bad(){this.previous=1;return 1;}',
+      'function Bad(n){ "use prefix"; return this["previous"]; }','function Bad(){ "use prefix"; return 1; }',
+      'function Bad(x){ "use lazy"; return x(1); }','function Bad(x){return SUM_BEFORE(x);}',
+      'function Bad(a=fetch(1)){return a;}','function Bad(){throw Error(String(1));return 1;}',
       'function Bad(){return Date.now();}','function Bad(){return Math.random();}',
       'function Bad(){return fetch("https://example.invalid");}','function Bad(){return self;}',
       'function Bad(){return eval("1");}','function Bad(){return globalThis;}',
@@ -78,7 +113,7 @@ async function main(){
     assert.match((await evaluate([{source:'function Run(n){return 1 / 2;}'}],'RUN(height)')).error,/exact integer/);
     assert.match((await evaluate([{source:'function Run(n){return n / 0n;}'}],'RUN(height)')).error,/zero/i);
     assert.deepEqual((await evaluate(checked.result,'TIMES2(height)')).result,[{Test:10n}]);
-    console.log('QuickJS worker passed custom helpers, exact values, bounds, rejection and recovery in a browser.');
+    console.log('QuickJS worker passed all 30 renamed library functions, custom prefixes, lazy calls, custom helpers, exact values, bounds, rejection and recovery in a browser.');
   }finally{
     if(browser)await browser.close();
     server.close();

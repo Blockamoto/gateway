@@ -221,6 +221,46 @@ async function check(browser){
       await el('run-status').filter({hasText:'Replayed and matched'}).waitFor();
       assert.deepEqual(scans.map(q=>q.get('height')),['0','64','128']);
       assert.deepEqual(writes,['segments','segments','segments','calculations']);
+
+      // Only the verified segment files remain. Use an actual editor copy and
+      // a user-written prefix over the same source rows. Then replay both.
+      await el('index-dialog').locator('.tf-close').click();
+      await press('functions');
+      await el('function-list').selectOption('builtin:SUM_BEFORE');
+      await press('copy-function');
+      await el('function-description').fill('Satoshis in preceding outputs.');
+      await press('save-function');
+      await el('function-editor').waitFor({state:'hidden'});
+      await press('functions');
+      await el('definition').fill('function EARLIER(n) { "use prefix"; return this.position === 0n ? 0n : this.previous + 1n; }');
+      await press('save-function');
+      await el('function-editor').waitFor({state:'hidden'});
+      for(const formula of ['Earlier sats = MY_SUM_BEFORE(value_sats)','Earlier count = EARLIER(value_sats)']){
+        await press('field-menu');await press('new');
+        await el('scope').selectOption('outputs');
+        await el('expression').fill(formula);
+        await el('expression').press('Enter');
+        await el('status').filter({hasText:/Outputs/}).waitFor({state:'attached'});
+      }
+      await press('index');await press('segment-tab');
+      await el('segment-picker').selectOption(source.id);
+      await press('segment-calculate');
+      await el('calc-recipe').selectOption('fields');
+      await el('calc-from').fill('170');
+      await run();
+      await tableCount('outputs',3);
+      const prior=()=>grid.evaluateAll(rows=>rows.map(r=>[...r.cells].slice(-2).map(c=>c.textContent)));
+      assert.deepEqual(await prior(),[['0','0'],['0','0'],['1,000,000,000','1']]);
+      await press('run-save');
+      await el('run-status').filter({hasText:'Saved ·'}).waitFor();
+      const copyRun=(await get('calculations')).runs.find(r=>r.id!==saved[0].id);
+      assert(copyRun);
+      await page.reload({waitUntil:'domcontentloaded'});
+      await press('index');await press('calc-tab');
+      await el('runs').selectOption(copyRun.id);
+      await run();
+      await el('run-status').filter({hasText:'Replayed and matched'}).waitFor();
+      assert.deepEqual(await prior(),[['0','0'],['0','0'],['1,000,000,000','1']]);
     }
     assert.deepEqual(errors,[]);
     console.log('PASS',width,phase,'3 real chunks, sources, state, saved progress and verified block positions');

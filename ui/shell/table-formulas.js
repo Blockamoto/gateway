@@ -73,6 +73,13 @@ window.GatewayTableFormulas=(()=>{
         next.functions.some(s=>typeof s!=='string'||s.length>16384)||
         next.formulas.some(f=>typeof f?.source!=='string'||!Object.hasOwn(columns,f.scope)))fail('Invalid Table recipe.');
       const clean={name:next.name.trim(),functions:[...next.functions],formulas:next.formulas.map(({scope,source})=>({scope,source}))};
+      // Descriptions are versioned with the package. Keep the executable
+      // definition free of editorial changes and accept older plain recipes.
+      if(Object.hasOwn(next,'descriptions')){
+        if(!Array.isArray(next.descriptions)||next.descriptions.length!==clean.functions.length||
+           next.descriptions.some(s=>typeof s!=='string'||s.length>1024))fail('Each function description must fit in 1,024 characters.');
+        if(next.descriptions.some(Boolean))clean.descriptions=[...next.descriptions];
+      }
       if(clean.formulas.some(f=>/[\r\n]/.test(f.source)))fail('Use one line per formula.');
       const finish=js=>{
         const plan=compile({...execution(clean,js),columns});
@@ -86,8 +93,10 @@ window.GatewayTableFormulas=(()=>{
     }
     function pack(data){
       const {book:b,engine:e}=data;
-      return {format,runtime,expressions,recipe:b,fingerprint:e.fingerprint,
+      const payload={format,runtime,expressions,recipe:b,fingerprint:e.fingerprint,
         dependencies:e.functions.map(f=>({name:f.name,sourceHash:f.sourceHash,fingerprint:f.fingerprint}))};
+      if(b.descriptions)payload.packageHash=window.GatewayExpressions.packageDigest(payload);
+      return payload;
     }
     function unpack(data,accept){
       if(data?.format!==format||data.runtime!==runtime||data.expressions!==expressions)fail('Incompatible Table package or function runtime.');
@@ -97,6 +106,9 @@ window.GatewayTableFormulas=(()=>{
           data.dependencies.length!==expected.dependencies.length||
           expected.dependencies.some(({name,sourceHash,fingerprint})=>!data.dependencies.some(d=>d?.name===name&&d.sourceHash===sourceHash&&d.fingerprint===fingerprint)))
           fail('A formula or function is missing or its fingerprint has changed.');
+        if(expected.packageHash!==data.packageHash||
+          (Object.hasOwn(data.recipe,'descriptions')&&!expected.packageHash))
+          fail('The recipe package has changed. Check the function descriptions and export it again.');
         return accept(result);
       });
     }
@@ -134,7 +146,7 @@ window.GatewayTableFormulas=(()=>{
         else if(fixed.test(name))lookups.push(fixedValue(name,requests).then(value=>{refs[name]=value;}));
       }
       if(lookups.length)await Promise.all(lookups);
-      const rows=raw.map(r=>({position:positionOf(scope,r),sumBefore:r.sum_before,data:Object.fromEntries(columns[scope].filter(k=>keys.has(k)).map(k=>[k,r[k]??null])),refs}));
+      const rows=raw.map(r=>({position:positionOf(scope,r),ordered:r.ordered,data:Object.fromEntries(columns[scope].filter(k=>keys.has(k)).map(k=>[k,r[k]??null])),refs}));
       // Keep ordinary formulas on the fast path even when the recipe also
       // contains JavaScript functions used by unrelated row levels.
       const functions=new Map(plan.functions.map(f=>[f.name.toUpperCase(),f]));
@@ -146,8 +158,8 @@ window.GatewayTableFormulas=(()=>{
         return !!fn&&(fn.external||fn.calls.some(needsJS));
       }
       if(defs.some(f=>f.calls.some(needsJS)))return run({action:'evaluate',book:config,scope,rows,cellErrors:true});
-      return rows.map(({data,position,sumBefore})=>{
-        try{return plan.evaluate(scope,data,{position,sumBefore,cellErrors:true,resolve:key=>refs[key]})}
+      return rows.map(({data,position,ordered})=>{
+        try{return plan.evaluate(scope,data,{position,ordered,cellErrors:true,resolve:key=>refs[key]})}
         catch(e){return Object.fromEntries(defs.map(f=>[f.name,{error:errorText(e)}]));}
       });
     }
@@ -453,68 +465,95 @@ window.GatewayTableFormulas=(()=>{
     const saveFn=button('save-function','Save function',()=>saveFunction(false),null,'tf-primary');
     const addExample=button('example','Use example',()=>{definition.value=example;definition.focus();});
     fnActions.append(deleteFn,addExample,saveFn);
-    const customHelp='Write a named JavaScript function. Bitcoin integers arrive as BigInt. Return an integer, text, true, false or null.';
+    const customHelp='Bitcoin integers arrive as BigInt. Return an integer, text, true, false or null.';
+    const purpose=id(node('textarea'),'function-description','Function description');
+    purpose.rows=2;purpose.maxLength=1024;
+    purpose.placeholder='What does this function do? Include units or an example.';
+    const purposeLabel=node('label','Description · optional','tf-purpose');
+    purposeLabel.htmlFor=purpose.id;
+    purposeLabel.append(purpose);
     const description=node('p',customHelp,'tf-description');
     const help=node('details',null,'tf-help');
     const signature=node('code'),badge=node('span','Built-in · Read only');
     const heading=node('div',null,'tf-source-heading');
-    heading.append(signature,badge);
-    const helpers=node('details',null,'tf-help tf-source-helpers');
-    const helperSource=node('pre');
-    helpers.append(node('summary','JavaScript helpers'),helperSource);
+    const makeCopy=button('copy-function','Make a copy',copyFunction,'Edit a copy under a new name','tf-primary');
+    heading.append(signature,badge,makeCopy);
+    const uses=node('div',null,'tf-calls tf-builtins');
+    const identity=node('details',null,'tf-help');
+    identity.append(node('summary','Function fingerprints'),fnInfo,
+      node('p','The source hash includes comments. The second fingerprint also covers called functions. Descriptions travel with the recipe and have no effect on either value.'));
     const builtInList=node('div',null,'tf-builtins');
     const sorted=[...builtins].sort();
-    for(const name of sorted){
-      const link=button(null,name,()=>{
-        picker.value='builtin:'+name;
-        chooseFn();
-        picker.focus();
-        fnDialog.scrollTop=0;
-      });
-      builtInList.append(link);
+    function selectFunction(key){
+      picker.value=key;chooseFn();picker.focus();fnDialog.scrollTop=0;
     }
+    for(const name of sorted)builtInList.append(button(null,name,()=>selectFunction('builtin:'+name)));
     help.append(node('summary','Syntax and built-in functions'),
-      node('p','Use 2n for exact integers. Call a saved JavaScript helper by its exact name. The editor supports loops, conditions and string operations. External access, time and randomness are unavailable.'),
+      node('p','Use 2n for exact integers. Call another JavaScript function by its exact name. Use this.position for the original zero-based index. External access, time and randomness are unavailable.'),
+      node('p','Start the body with "use prefix" to process a numeric field in its original order. Return the starting value at position zero. At each following position, the argument is the preceding value and this.previous holds your last result.'),
+      node('p','With "use lazy", read an argument by calling it. Only the arguments you call are calculated. With "use bytes", you can process large hexadecimal source fields.'),
       node('p','For a short expression you can also write DOUBLE(x) = x * 2. In the formula bar try Double height = DOUBLE(height).'),
-      node('p','Select a built-in to read its JavaScript. Built-ins run in the formula engine. Your own JavaScript functions run in a separate sandbox.'),
       builtInList);
-    fnDialog.append(picker,heading,description,definition,fnInfo,helpers,help,fnStatus,fnActions);
+    fnDialog.append(picker,heading,description,purposeLabel,definition,uses,identity,help,fnStatus,fnActions);
     const drafts=new Map();
     let selectedKey=null;
     const isBuiltin=key=>key.startsWith('builtin:');
+    const isNew=key=>key===''||key.startsWith('copy:');
+    function copyFunction(){
+      if(!isBuiltin(selectedKey))return;
+      const info=window.GatewayExpressions.inspectBuiltin(selectedKey.slice(8));
+      const key='copy:'+info.name;
+      if(!drafts.has(key)){
+        const existing=new Set(engine.functions.map(f=>f.name.toUpperCase()));
+        let name='MY_'+info.name;
+        for(let i=2;existing.has(name);i++)name='MY_'+info.name+'_'+i;
+        const source=info.source.replace('function '+info.name+'(','function '+name+'(');
+        drafts.set(key,{source,description:info.description});
+        const entry=option(picker,key,'Draft · '+name);
+        picker.insertBefore(entry,picker.children[1]);
+      }
+      picker.value=key;chooseFn();definition.focus();
+      const match=/^function\s+(\w+)/.exec(definition.value);
+      if(match)definition.setSelectionRange(match[0].length-match[1].length,match[0].length);
+    }
     function chooseFn(){
-      if(selectedKey!==null&&!isBuiltin(selectedKey))drafts.set(selectedKey,definition.value);
+      if(selectedKey!==null&&!isBuiltin(selectedKey))
+        drafts.set(selectedKey,{source:definition.value,description:purpose.value});
       selectedKey=picker.value;
       const locked=isBuiltin(selectedKey);
-      definition.readOnly=locked;
+      definition.readOnly=purpose.readOnly=locked;
       fnDialog.toggleAttribute('data-inspecting',locked);
       heading.hidden=!locked;
-      fnActions.hidden=locked;
-      fnInfo.hidden=locked;
-      help.open=false;
-      helpers.hidden=true;
-      helpers.open=false;
-      helperSource.textContent='';
+      fnActions.hidden=purposeLabel.hidden=locked;
+      identity.open=help.open=false;
+      uses.replaceChildren();
       for(const control of [saveFn,deleteFn,addExample])control.disabled=control.hidden=locked;
       message('',false,fnStatus);
+      const index=locked||isNew(selectedKey)?-1:Number(selectedKey);
+      const fn=locked?window.GatewayExpressions.inspectBuiltin(selectedKey.slice(8)):
+        index<0?null:engine.functions.find(f=>f.source===book.functions[index].trim());
+      const draft=drafts.get(selectedKey);
       if(locked){
-        const info=window.GatewayExpressions.inspectBuiltin(selectedKey.slice(8));
-        signature.textContent=info.signature;
-        description.textContent=info.description;
-        definition.value=info.source;
-        fnInfo.textContent='';
-        if(info.helpers.length){
-          helperSource.textContent=info.helpers.join('\n\n');
-          helpers.hidden=false;
-        }
+        signature.textContent=fn.signature;
+        description.textContent=fn.description;
+        definition.value=fn.source;
+        purpose.value='';
       }else{
-        const selected=book.functions[Number(selectedKey)];
-        const fn=selectedKey===''?null:engine.functions.find(f=>f.source===selected.trim());
-        definition.value=drafts.get(selectedKey)??fn?.source??'';
+        definition.value=draft?.source??fn?.source??'';
+        purpose.value=draft?.description??book.descriptions?.[index]??'';
         description.textContent=customHelp;
-        fnInfo.textContent=fn?'Source SHA-256 · '+fn.sourceHash+'\nWith dependencies · '+fn.fingerprint:'';
-        deleteFn.hidden=!fn;addExample.hidden=!!fn;
+        deleteFn.hidden=!fn;addExample.hidden=!!fn||selectedKey!=='';
       }
+      identity.hidden=!fn;
+      fnInfo.textContent=fn?'Source SHA-256 · '+fn.sourceHash+'\nWith dependencies · '+fn.fingerprint:'';
+      const calls=fn?.calls??(selectedKey.startsWith('copy:')?window.GatewayExpressions.inspectBuiltin(selectedKey.slice(5)).calls:[]);
+      for(const name of calls){
+        const target=engine.functions.find(f=>f.name.toUpperCase()===name);
+        const id=target?book.functions.findIndex(s=>s.trim()===target.source):-1;
+        if(id<0&&!builtins.includes(name))continue;
+        uses.append(button(null,target?.name||name,()=>selectFunction(id<0?'builtin:'+name:String(id))));
+      }
+      if(uses.children.length)uses.prepend(node('span',locked?'Calls':fn?'Saved calls':'Original calls'));
       definition.setSelectionRange(0,0);
       definition.scrollTop=definition.scrollLeft=0;
     }
@@ -525,7 +564,8 @@ window.GatewayTableFormulas=(()=>{
       const mine=node('optgroup');mine.label='Your functions';
       book.functions.forEach((source,i)=>{
         const f=engine.functions.find(f=>f.source===source.trim());
-        option(mine,String(i),f.name+'('+f.parameters.join(', ')+')');
+        const opt=option(mine,String(i),f.name+'('+f.parameters.join(', ')+')');
+        opt.title=book.descriptions?.[i]||'';
       });
       if(mine.children.length)picker.append(mine);
       const standard=node('optgroup');standard.label='Built-in functions · Read only';
@@ -547,11 +587,12 @@ window.GatewayTableFormulas=(()=>{
       if(definition.readOnly||isBuiltin(picker.value))return;
       action(()=>{
         const functions=[...book.functions];
-        const i=picker.value===''?functions.length:Number(picker.value);
-        if(deleting)functions.splice(i,1);
-        else functions[i]=definition.value.trim();
+        const descriptions=functions.map((_,i)=>book.descriptions?.[i]||'');
+        const i=isNew(picker.value)?functions.length:Number(picker.value);
+        if(deleting){functions.splice(i,1);descriptions.splice(i,1);}
+        else {functions[i]=definition.value.trim();descriptions[i]=purpose.value.trim();}
         const draft=input.value,level=scope.value;
-        return prepare({...book,functions},data=>{
+        return prepare({...book,functions,descriptions},data=>{
           install(data,engine.fields.indexOf(editing));
           scope.value=level;input.value=draft;syncOptions();
           fnDialog.close();
@@ -587,7 +628,8 @@ window.GatewayTableFormulas=(()=>{
         const raw=JSON.parse(await item.text());
         await unpack(raw,data=>{
           incoming=data;review.hidden=false;actions.hidden=true;recipeName.disabled=true;
-          source.textContent=[data.book.name,data.engine.fingerprint,...data.book.functions,
+          source.textContent=[data.book.name,data.engine.fingerprint,...data.book.functions.map((fn,i)=>
+            [data.book.descriptions?.[i],fn].filter(Boolean).join('\n')),
             ...data.book.formulas.map(f=>titles[f.scope]+'  /  '+f.source)].join('\n\n');
         });
       },recipeStatus);
@@ -631,6 +673,10 @@ window.GatewayTableFormulas=(()=>{
       }
       const identity=node('details',null,'tf-help');
       identity.append(node('summary','Recipe fingerprint'),node('div',engine.fingerprint,'tf-info'));
+      if(book.descriptions){
+        const {packageHash}=pack({book,engine});
+        identity.append(node('p','Package SHA-256 including descriptions'),node('div',packageHash,'tf-info'));
+      }
       details.append(identity);
       message('',false,recipeStatus);
       recipes.showModal();recipeName.select();

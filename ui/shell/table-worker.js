@@ -1,14 +1,15 @@
 'use strict';
 // User source is parsed as data in this worker and runs only in QuickJS/WASM.
-// The host exposes no callbacks, system objects, or mutable cross-row state.
+// Only selected, read-only data and deferred formula arguments cross the boundary.
 importScripts('/shell/table-expressions.js','/shell/table-runtime.js');
 
 const fail=message=>{throw Error(message)};
 const conversions=new Set(['BigInt','String','Boolean','Number','parseInt']);
 const math=new Set(['abs','min','max','ceil','floor','round','trunc','sign']);
 const methods=new Set(['toString','toLowerCase','toUpperCase','slice','substring','includes','indexOf',
-  'startsWith','endsWith','padStart','padEnd','trim','repeat','replace','replaceAll','charAt','charCodeAt']);
-const forbidden=new Set(['eval','arguments','constructor','__proto__','prototype','globalThis','Date','Math',
+  'startsWith','endsWith','padStart','padEnd','trim','repeat','replace','replaceAll','charAt','charCodeAt',
+  'at','push','join','codePointAt']);
+const forbidden=new Set(['Error','eval','arguments','constructor','__proto__','prototype','globalThis','Date','Math',
   'Function','fetch','XMLHttpRequest','window','self','document','process','require','importScripts','performance',
   'crypto','WebAssembly','Promise','Proxy','Symbol','Object','Reflect','setTimeout','setInterval','postMessage']);
 const binary=new Set(['+','-','*','/','%','**','&','|','^','<<','>>','>>>','===','!==','==','!=','>','<','>=','<=']);
@@ -20,9 +21,28 @@ function declaration(source){
   const nodes=program.body.slice(1).filter(n=>n.type!=='EmptyStatement'),fn=nodes[0];
   if(nodes.length!==1||fn.type!=='FunctionDeclaration'||fn.async||fn.generator||!validName(fn.id.name))
     fail('Write one named JavaScript function, for example function DOUBLE(x) { return x * 2n; }');
-  const params=fn.params.map(p=>p.type==='Identifier'?p.name:null);
-  if(params.length>32||!params.every(validName))fail('Use simple names for up to 32 parameters.');
-  return {name:fn.id.name,params,source,body:fn.body};
+  const directives=fn.body.body.filter(n=>n.directive?.startsWith('use ')&&n.directive!=='use strict');
+  const mode=directives[0]?.directive.slice(4)||'value';
+  if(directives.length>1||!['value','bytes','lazy','prefix'].includes(mode))fail('Use one of "use lazy", "use bytes" or "use prefix".');
+  let rest='',required=0,optional=false;
+  const params=fn.params.map(p=>{
+    if(p.type==='RestElement')return rest=p.argument.name;
+    if(p.type==='AssignmentPattern'){
+      const v=p.right;
+      if(v.type!=='Literal'||!(typeof v.value==='bigint'||Number.isSafeInteger(v.value)||v.value===null))
+        fail('Use an integer or null as the parameter default.');
+      optional=true;
+      return p.left.name;
+    }
+    if(optional)fail('Place required arguments first.');
+    required++;
+    return p.name;
+  });
+  if(params.length>32||!params.every(validName)||new Set(params).size!==params.length)fail('Use distinct names for up to 32 parameters.');
+  if(mode==='prefix'&&(required!==1||params.length!==1))fail('A prefix function takes exactly one source field.');
+  if(mode==='lazy'&&optional)fail('Lazy arguments cannot have default values.');
+  const arity=required===params.length?required:[required,rest?32:params.length];
+  return {name:fn.id.name,params,source,body:fn.body,mode,rest,arity};
 }
 
 // Validate the entire syntax tree, including dead branches. An identifier can
@@ -47,7 +67,7 @@ function inspect(fn,library){
     case 'ExpressionStatement':visit(n.expression);break;
     case 'VariableDeclaration':
       for(const d of n.declarations){
-        if(d.id.type!=='Identifier'||!validName(d.id.name)||library.has(d.id.name))error('Choose a different local variable name.');
+        if(d.id.type!=='Identifier'||!validName(d.id.name))error('Choose a different local variable name.');
         visit(d.init);locals.add(d.id.name);
       }
       break;
@@ -55,6 +75,14 @@ function inspect(fn,library){
     case 'Literal':
       if(n.regex||(typeof n.value==='number'&&!Number.isSafeInteger(n.value)))error('Use exact integers, strings, booleans or null. Write large integers with an n suffix.');
       break;
+    case 'ArrayExpression':n.elements.forEach(visit);break;
+    case 'ThrowStatement':{
+      const e=n.argument;
+      if(e.type!=='CallExpression'||e.callee.type!=='Identifier'||e.callee.name!=='Error'||e.optional||
+        e.arguments.length!==1||e.arguments[0].type!=='Literal'||typeof e.arguments[0].value!=='string')
+        error('Throw an Error with a fixed message.');
+      break;
+    }
     case 'TemplateLiteral':n.expressions.forEach(visit);break;
     case 'UnaryExpression':
       if(!['+','-','~','!','typeof'].includes(n.operator))error('Unsupported unary operator.');
@@ -68,18 +96,22 @@ function inspect(fn,library){
     case 'ForStatement':visit(n.init);visit(n.test);visit(n.update);visit(n.body);break;
     case 'WhileStatement':case 'DoWhileStatement':visit(n.test);visit(n.body);break;
     case 'MemberExpression':
-      if(n.computed||n.optional||n.property.name!=='length')error('Only direct length access is allowed.');
+      if(!n.computed&&!n.optional&&n.object.type==='ThisExpression'&&['position','previous'].includes(n.property.name))break;
+      if(n.computed||n.optional||n.property.name!=='length')error('Use length, this.position or this.previous.');
       visit(n.object);break;
     case 'CallExpression':{
       const callee=n.callee;
       if(n.optional||n.arguments.length>32)error('Use direct calls with up to 32 arguments.');
       if(callee.type==='Identifier'){
         const name=callee.name;
+        if(fn.mode==='lazy'&&fn.params.includes(name)&&name!==fn.rest&&!n.arguments.length)break;
         if(locals.has(name))error('Dynamic calls are unavailable.');
         if(!conversions.has(name)){
           const helper=library.get(name);
           if(!helper)error('Unknown JavaScript function '+name+'. Helper names are case sensitive.');
-          if(helper.params.length!==n.arguments.length)error(name+' expects '+helper.params.length+' arguments.');
+          const [lo,hi]=Array.isArray(helper.arity)?helper.arity:[helper.arity,helper.arity];
+          if(n.arguments.length<lo||n.arguments.length>hi)error(name+' expects '+(lo===hi?lo:lo+'–'+hi)+' arguments.');
+          if(helper.mode==='prefix'&&fn.mode!=='prefix')error('Call '+name+' with a source field in a formula, or within a prefix function.');
           calls.add(name);
         }
       }else if(callee.type==='MemberExpression'&&!callee.computed&&!callee.optional){
@@ -90,6 +122,10 @@ function inspect(fn,library){
           if(!methods.has(method))error('Unavailable method '+method+'.');
           visit(callee.object);
         }
+      }else if(fn.mode==='lazy'&&fn.rest&&!n.arguments.length&&callee.type==='CallExpression'&&
+        callee.callee.type==='MemberExpression'&&callee.callee.object.type==='Identifier'&&
+        callee.callee.object.name===fn.rest&&callee.callee.property.name==='at'){
+        visit(callee);
       }else error('Dynamic calls are unavailable.');
       n.arguments.forEach(visit);break;
     }
@@ -98,14 +134,39 @@ function inspect(fn,library){
   }
   walk(fn.body);
   if(!returns)error('A function must return a value.');
-  return {name:fn.name,params:fn.params,source:fn.source,calls:[...calls]};
+  const result={name:fn.name,params:fn.params,source:fn.source,calls:[...calls]};
+  if(fn.mode!=='value')result.mode=fn.mode;
+  if(Array.isArray(fn.arity))result.arity=fn.arity;
+  return result;
+}
+
+// A library declaration must pass exactly the same checks as a pasted copy.
+// The native Table evaluator may use the statically compiled declaration.
+// Calls from the editor use that declaration's source inside the same VM.
+let standard;
+function standards(){
+  if(standard)return standard;
+  const entries=GatewayExpressions.builtins.map(name=>GatewayExpressions.inspectBuiltin(name));
+  const declarations=new Map(entries.map(item=>[item.name,declaration(item.source)]));
+  const checked=entries.map(item=>{
+    const fn=declarations.get(item.name),copy=inspect(fn,declarations);
+    if(fn.mode!==item.mode||JSON.stringify(fn.arity)!==JSON.stringify(item.arity)||
+      JSON.stringify(copy.calls.slice().sort())!==JSON.stringify(item.calls.slice().sort()))
+      fail('Invalid library declaration for '+item.name+'.');
+    return copy;
+  });
+  return standard={declarations,checked};
 }
 
 function validate(sources){
-  if(!Array.isArray(sources)||sources.length>128||sources.reduce((n,s)=>n+(s?.length||0),0)>262144)
+  if(!Array.isArray(sources)||sources.length>128||sources.some(s=>typeof s!=='string')||sources.reduce((n,s)=>n+s.length,0)>262144)
     fail('Use up to 128 JavaScript functions and 256 KiB of source.');
   const declarations=sources.map(declaration);
-  const library=new Map(declarations.map(fn=>[fn.name,fn]));
+  const library=new Map(standards().declarations);
+  for(const fn of declarations){
+    if(library.has(fn.name))fail('Duplicate function '+fn.name+'.');
+    library.set(fn.name,fn);
+  }
   const external=declarations.map(fn=>inspect(fn,library));
   GatewayExpressions.compile({external}); // collisions and cycles
   return external;
@@ -118,7 +179,7 @@ async function runtime(){
 }
 
 function programFor(external){
-  const byName=new Map(external.map(fn=>[fn.name,fn])),programs=new Map();
+  const byName=new Map([...standards().checked,...external].map(fn=>[fn.name,fn])),programs=new Map();
   return name=>{
     if(programs.has(name))return programs.get(name);
     const included=new Set();
@@ -130,23 +191,34 @@ function programFor(external){
       fn.calls.forEach(add);
     }
     add(name);
-    const code='"use strict";\n'+[...included].map(fn=>fn.source).join('\n;\n')+'\n;\n'+name;
+    // Declarations can call any other checked declaration by name. Bind
+    // their row context here. A call made by JS already has concrete values.
+    const source=[...included].map(fn=>fn.source).join('\n;\n');
+    const bindings=[];
+    for(const fn of included){
+      if(fn.name===name)continue;
+      const bind=fn.name+'.bind(this)';
+      const rhs=fn.mode==='lazy'?'(f=>(...xs)=>f(...xs.map(x=>()=>x)))('+bind+')':bind;
+      bindings.push(fn.name+'='+rhs+';');
+    }
+    const code='"use strict";\n(function(){\n'+source+'\n;\n'+bindings.join('\n')+'\nreturn '+name+';\n})';
     programs.set(name,code);
     return code;
   };
 }
 
-function invoke(module,code,args,deadline){
-  const rt=module.newRuntime();
-  try{
-    rt.setMemoryLimit(8*1024*1024);
-    rt.setMaxStackSize(256*1024);
-    let ticks=120;
-    const stop=Math.min(performance.now()+100,deadline);
-    rt.setInterruptHandler(()=>--ticks<=0||performance.now()>stop);
-    // QuickJS needs its Eval intrinsic to compile source. No user syntax
-    // may reference eval or constructors. Date and async jobs are omitted.
-    const vm=rt.newContext({intrinsics:{BaseObjects:true,Eval:true,BigInt:true}});
+// Reuse compiled factories within one batch. Each call creates fresh local
+// bindings and a fresh frame. Neither is shared with the next row.
+function executor(module,deadline){
+  const rt=module.newRuntime(),factories=new Map();
+  rt.setMemoryLimit(8*1024*1024);
+  rt.setMaxStackSize(256*1024);
+  let ticks=120,stop=deadline;
+  rt.setInterruptHandler(()=>--ticks<=0||performance.now()>stop);
+  // Eval is required for compilation inside QuickJS. The validated source
+  // has no access to it, the worker, clocks or the browser.
+  const vm=rt.newContext({intrinsics:{BaseObjects:true,Eval:true,BigInt:true}});
+  function invoke(code,args,frame){
     const owned=[];
     function keep(handle){owned.push(handle);return handle}
     function input(value){
@@ -154,11 +226,27 @@ function invoke(module,code,args,deadline){
       if(typeof value==='boolean')return value?vm.true:vm.false;
       if(typeof value==='string')return keep(vm.newString(value));
       if(typeof value==='bigint')return keep(vm.newBigInt(value));
+      if(typeof value==='function'){
+        let memo;
+        return keep(vm.newFunction('read',()=>{
+          if(!memo)memo=input(value());
+          return memo.dup();
+        }));
+      }
       fail('Expected a scalar argument.');
     }
+    const large=args.reduce((size,v)=>typeof v==='string'?Math.max(size,v.length):size,0);
+    const extra=Math.min(24*1024*1024,large*3);
+    ticks=120+Math.floor(large/32);
+    stop=Math.min(performance.now()+100+Math.min(2500,large/1500),deadline);
     try{
-      const fn=keep(vm.unwrapResult(vm.evalCode(code,'table-function.js',{type:'global',strict:true})));
-      const result=keep(vm.unwrapResult(vm.callFunction(fn,vm.undefined,args.map(input))));
+      if(extra)rt.setMemoryLimit(8*1024*1024+extra);
+      if(!factories.has(code))factories.set(code,vm.unwrapResult(vm.evalCode(code,'table-function.js',{type:'global',strict:true})));
+      const scope=keep(vm.newObject());
+      vm.setProp(scope,'position',input(frame.position));
+      vm.setProp(scope,'previous',input(frame.previous));
+      const fn=keep(vm.unwrapResult(vm.callFunction(factories.get(code),scope,[])));
+      const result=keep(vm.unwrapResult(vm.callFunction(fn,scope,args.map(input))));
       if(vm.eq(result,vm.null))return null;
       switch(vm.typeof(result)){
       case 'boolean':return vm.eq(result,vm.true);
@@ -173,9 +261,14 @@ function invoke(module,code,args,deadline){
       }
     }finally{
       for(const handle of owned)handle.dispose();
-      vm.dispose();
+      if(extra)rt.setMemoryLimit(8*1024*1024);
     }
-  }finally{rt.dispose()}
+  }
+  function dispose(){
+    for(const handle of factories.values())handle.dispose();
+    vm.dispose();rt.dispose();
+  }
+  return {invoke,dispose};
 }
 
 async function evaluate({book,scope,rows,cellErrors=false}){
@@ -185,19 +278,27 @@ async function evaluate({book,scope,rows,cellErrors=false}){
   const plan=GatewayExpressions.compile({functions:book.functions,formulas:book.formulas,external});
   const module=external.length?await runtime():null;
   const program=programFor(external);
-  const deadline=performance.now()+4000;
-  let calls=0;
-  function call(name,args){
+  const deadline=performance.now()+4000,pool=[];
+  let calls=0,depth=0;
+  function call(name,args,frame){
     if(++calls>8192||performance.now()>deadline)fail('JavaScript batch limit exceeded.');
-    try{return invoke(module,program(name),args,deadline)}
-    catch(e){
+    if(depth>=8)fail('Too many nested lazy calls.');
+    // A lazy argument can evaluate a second JavaScript function. Avoid
+    // re-entering a running VM and keep both calls under the same deadline.
+    const index=depth++;
+    try{
+      const runner=pool[index]??=executor(module,deadline);
+      return runner.invoke(program(name),args,frame);
+    }catch(e){
       const message=e.message||'Function failed.';
       fail(name+' · '+(/interrupted/i.test(message)?'JavaScript time limit exceeded.':message));
-    }
+    }finally{depth--;}
   }
-  return rows.map(({data,refs,position,sumBefore})=>plan.evaluate(scope,data,{
-    position,sumBefore,cellErrors,resolve:path=>refs&&Object.hasOwn(refs,path)?refs[path]:undefined,call
-  }));
+  try{
+    return rows.map(({data,refs,position,ordered})=>plan.evaluate(scope,data,{
+      position,ordered,cellErrors,resolve:path=>refs&&Object.hasOwn(refs,path)?refs[path]:undefined,call
+    }));
+  }finally{for(const runner of pool)runner?.dispose();}
 }
 self.onmessage=async({data:request})=>{
   const {id}=request;

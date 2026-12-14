@@ -50,31 +50,31 @@ for(const [height,era,subsidy] of [[209999,0,5000000000],[210000,1,2500000000],[
   verify('blocks',{...block,height,halving_era:era,difficulty_period:Math.floor(height/2016),subsidy_sats:subsidy});
 }
 const tx=genesis.subarray(81);
-verify('transactions',{tx_index:0,offset:81,sum_before:{length:'0'},raw_hex:tx.toString('hex'),stripped_hex:tx.toString('hex'),length:tx.length,
+verify('transactions',{tx_index:0,offset:81,ordered:{length:[]},raw_hex:tx.toString('hex'),stripped_hex:tx.toString('hex'),length:tx.length,
   stripped_size:tx.length,weight:4*tx.length,txid:hash(tx),wtxid:hash(tx),input_count:1,first_prev_txid:'0'.repeat(64),
   first_prev_vout:4294967295,coinbase:true,has_witness:false},{block});
-const later={tx_index:1,offset:461,sum_before:{length:'378'}},context={block:{header:{header_hex},transaction_count:3113}};
+const later={tx_index:1,offset:461,ordered:{length:[378]}},context={block:{header:{header_hex},transaction_count:3113}};
 assert.equal(compare('transactions',later,undefined,context).offset.check,'match');
 assert.equal(compare('transactions',{...later,offset:460},undefined,context).offset.check,'mismatch');
-assert.equal(compare('transactions',{...later,sum_before:{}},undefined,context).offset.check,'unavailable');
+assert.equal(compare('transactions',{...later,ordered:{}},undefined,context).offset.check,'unavailable');
 assert.equal(compare('transactions',later).offset.check,'unavailable');
-assert.equal(compare('transactions',{...later,sum_before:{length:'388'}},undefined,context).offset.value,471n);
+assert.equal(compare('transactions',{...later,ordered:{length:[388]}},undefined,context).offset.value,471n);
 const witnessTx={tx:{offset:100,input_count:253,output_count:300,has_witness:true}};
-assert.equal(compare('inputs',{input_index:1,offset:150,sum_before:{length:'41'}},undefined,witnessTx).offset.check,'match');
-assert.equal(compare('outputs',{output_index:2,offset:10503,inputs_bytes:10373,sum_before:{length:'18'}},undefined,witnessTx).offset.check,'match');
+assert.equal(compare('inputs',{input_index:1,offset:150,ordered:{length:[41]}},undefined,witnessTx).offset.check,'match');
+assert.equal(compare('outputs',{output_index:2,offset:10503,inputs_bytes:10373,ordered:{length:[9,9]}},undefined,witnessTx).offset.check,'match');
 for(const [n,w] of [[0,1],[252,1],[253,3],[65535,3],[65536,5]]){
   const script='00'.repeat(n),offset=513,tx={offset:81,input_count:5,output_count:12,has_witness:false};
-  verify('outputs',{output_index:11,inputs_bytes:205,sum_before:{length:'221'},offset,length:n+8+w,script_offset:offset+8+w,script_length:n,script_pubkey:script},{tx});
-  verify('inputs',{input_index:4,sum_before:{length:'427'},offset,length:n+40+w,script_offset:offset+36+w,script_length:n,script_sig:script},{tx});
+  verify('outputs',{output_index:11,inputs_bytes:205,ordered:{length:[21,...Array(10).fill(20)]},offset,length:n+8+w,script_offset:offset+8+w,script_length:n,script_pubkey:script},{tx});
+  verify('inputs',{input_index:4,ordered:{length:[100,100,100,127]},offset,length:n+40+w,script_offset:offset+36+w,script_length:n,script_sig:script},{tx});
   for(const [last,prior,idx,count,hit] of [['c0','',0,2,true],['50','c1',0,3,true],['50','c1',1,3,false],['c2','',0,2,false],['c0','',0,1,false]]){
-    verify('witnesses',{stack_offset:offset-1-idx,sum_before:{length:String(idx)},offset,length:n+w,data_offset:offset+w,data:script,data_length:n,item_index:idx,item_count:count,
+    verify('witnesses',{stack_offset:offset-1-idx,ordered:{length:Array(idx).fill(1)},offset,length:n+w,data_offset:offset+w,data:script,data_length:n,item_index:idx,item_count:count,
       last_item_prefix:last,penultimate_item_prefix:prior,last_item_length:33,penultimate_item_length:65,script_candidate:hit});
   }
 }
 for(const [bytes,valid,headerLen] of [['00',true,1],['01ff',true,1],['4c01ff',true,2],['4d0100ff',true,3],
   ['4e01000000ff',true,5],['4c',false],['4d01',false],['4e010000',false],['4effffffff',false],['02ff',false],['ac',true]]){
   const opcode=parseInt(bytes.slice(0,2),16),push=opcode<=78;
-  const row={token_index:8,script_start:105,sum_before:{length:'18'},offset:123,opcode,is_push:push,token_bytes:bytes,length:bytes.length/2,error:valid?null:'incomplete data push',
+  const row={token_index:8,script_start:105,ordered:{length:[4,...Array(7).fill(2)]},offset:123,opcode,is_push:push,token_bytes:bytes,length:bytes.length/2,error:valid?null:'incomplete data push',
     data:valid?(push?bytes.slice(headerLen*2):null):bytes,data_length:push&&valid?bytes.length/2-headerLen:null,data_offset:push&&valid?123+headerLen:null};
   for(const [key,proof] of Object.entries(compare('script',row))){
     assert(!['error','mismatch'].includes(proof.check),key+' for '+bytes+' '+proof.value);
@@ -95,8 +95,9 @@ async function replay(url){
     assert.equal(response.status,200);
     const p=await response.json();
     assert.equal(p.state,'ready');assert.equal(p.height,height);
+    library.bindPage('transactions',p);
     for(const row of p.rows){
-      assert.equal(row.sum_before.length,String(bytes));
+      assert.equal(row.ordered.length.slice(0,row.tx_index).reduce((a,b)=>a+b,0),bytes);
       verify('transactions',row,{block:p});
       bytes+=row.length;
       if(row.has_witness){
@@ -111,6 +112,7 @@ async function replay(url){
   assert(witness>0);
   const subset=await (await fetch(new URL('/api/v1/table/block?height='+height+'&view=transactions&formula_data=1&from=31&to=2500&sort=tx_index&order=desc&offset=83&limit=7',origin))).json();
   assert.equal(subset.rows.length,7);
+  library.bindPage('transactions',subset);
   subset.rows.forEach((row,i)=>{
     assert.equal(row.tx_index,2417-i);
     verify('transactions',row,{block:subset});
@@ -136,10 +138,10 @@ async function replay(url){
       while(true){
         const page=await read(scope,{tx_index,offset:n});
         for(const row of page.rows){
-          assert.equal(row.sum_before.length,String(prior));
+          assert.equal(row.ordered.length.slice(0,n).reduce((a,b)=>a+b,0),prior);
           verify(scope,row,{tx});
           if(scope==='outputs'){
-            const sum=amounts.evaluate(scope,{},{sumBefore:row.sum_before})['Prior sats'];
+            const sum=amounts.evaluate(scope,{},{position:n,ordered:row.ordered})['Prior sats'];
             assert.equal(sum,total);
             total+=BigInt(row.value_sats);
           }

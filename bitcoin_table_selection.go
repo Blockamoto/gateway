@@ -14,7 +14,7 @@ import (
 )
 
 // The column definitions are shared by query validation, selection and JSON
-// rendering. Formula pages can also project numeric prefixes off-page.
+// rendering. Formula pages can also project earlier values off-page.
 type tableSheet struct {
 	script                []byte
 	scriptStart           int
@@ -25,7 +25,7 @@ type tableSheet struct {
 	inputIndex, candidate int
 	witness               []tableWitnessPosition
 	witnessBase           int
-	witnessPrefix         *tablePrefix
+	witnessPrior          *tablePrior
 	cachedToken           recipeStreamScriptToken
 	cachedTokenNumber     int // one-based, zero means no token cached
 }
@@ -358,7 +358,7 @@ func (q tableBlockQuery) page(ctx context.Context, reply map[string]any, count i
 	// Materialize wire bytes only after filtering, sorting and paging. Keep
 	// them out of the searchable column definitions and the decoded cache.
 	budget := coreBlockMessageBytes
-	var targets []tablePrefixTarget
+	lastPosition := -1
 	emit := func(i int) error {
 		row := make(map[string]any, len(cols))
 		for name, column := range cols {
@@ -367,7 +367,7 @@ func (q tableBlockQuery) page(ctx context.Context, reply map[string]any, count i
 			}
 		}
 		if q.formulaData {
-			targets = append(targets, tablePrefixTarget{i, row})
+			lastPosition = max(lastPosition, i)
 			switch q.view {
 			case "transactions":
 				tx := &s.block.Transactions[i]
@@ -439,10 +439,12 @@ rowsLoop:
 			}
 		}
 	}
-	if len(targets) > 0 {
-		if err := s.formulaPrefixes(ctx, q.view, targets); err != nil {
+	if lastPosition >= 0 {
+		ordered, err := s.orderedFields(ctx, q.view, lastPosition)
+		if err != nil {
 			return err
 		}
+		reply["ordered"] = ordered
 	}
 	reply["rows"], reply["total"], reply["unfiltered_total"] = rows, total, count
 	if q.offset+len(rows) < total {

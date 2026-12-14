@@ -18,6 +18,7 @@ async function check(browser,origin,width){
   const ws=page.frameLocator('#indexes-module');
   const dialog=ws.locator('#tf-function-editor');
   const picker=dialog.locator('#tf-function-list'),source=dialog.locator('#tf-definition');
+  const purpose=dialog.locator('#tf-function-description'),copy=dialog.locator('#tf-copy-function');
   const open=async()=>{
     await ws.locator('#tf-functions').click();
     await dialog.waitFor();
@@ -58,8 +59,14 @@ async function check(browser,origin,width){
 
     const draft='function PLUS_TWO(x) { return x + 2n; }';
     await source.fill(draft);
+    await purpose.fill('Add two to a value.');
     for(const name of names)await inspect(name);
+    assert.equal(await dialog.getByText('JavaScript helpers',{exact:true}).count(),0);
     const original=await inspect('FORMAT_DECIMAL');
+    assert(!await purpose.isVisible());
+    await dialog.locator('.tf-calls').getByRole('button',{name:'VALUE',exact:true}).click();
+    assert.equal(await picker.inputValue(),'builtin:VALUE');
+    await inspect('FORMAT_DECIMAL');
     await source.press('Control+a');
     await page.keyboard.press('Backspace');
     await source.press('Control+a');
@@ -74,6 +81,7 @@ async function check(browser,origin,width){
     await picker.selectOption('');
     assert(await source.isEditable());
     assert.equal(await source.inputValue(),draft,'Inspecting a built-in lost the new function draft');
+    assert.equal(await purpose.inputValue(),'Add two to a value.');
     await save();
     const saved=await workbook();
     assert.deepEqual(JSON.parse(saved).recipe.functions,[draft]);
@@ -82,18 +90,61 @@ async function check(browser,origin,width){
     const custom=await picker.locator('option').filter({hasText:'PLUS_TWO'}).getAttribute('value');
     await picker.selectOption(custom);
     assert.equal(await source.inputValue(),draft);
+    await purpose.fill('Adds two satoshis.');
+    await save();
+    const documented=JSON.parse(await workbook()),first=JSON.parse(saved);
+    assert.deepEqual(documented.dependencies,first.dependencies);
+    assert.equal(documented.fingerprint,first.fingerprint);
+    assert.notEqual(documented.packageHash,first.packageHash);
+    assert.deepEqual(documented.recipe.descriptions,['Adds two satoshis.']);
+    await open();await picker.selectOption(custom);
     const edit='function PLUS_TWO(x) { return 2n + x; }';
     await source.fill(edit);
     await inspect('SUM_BEFORE');
-    assert.equal(await workbook(),saved,'Inspection changed a saved workbook');
+    assert.deepEqual(JSON.parse(await workbook()),documented,'Inspection changed a saved workbook');
     await picker.selectOption(custom);
     assert.equal(await source.inputValue(),edit,'Inspecting a built-in lost a pending custom edit');
     assert(await source.isEditable());
     assert(await dialog.locator('#tf-delete-function').isEnabled());
     await save();
     assert.deepEqual(JSON.parse(await workbook()).recipe.functions,[edit]);
+    for(const name of names){
+      await open();
+      const standard=await inspect(name);
+      const description=await dialog.locator('.tf-description').first().textContent();
+      await copy.click();
+      assert(await source.isEditable());
+      const renamed=standard.replace('function '+name+'(', 'function MY_'+name+'(');
+      assert.equal(await source.inputValue(),renamed);
+      assert.equal(await purpose.inputValue(),description);
+      assert(!await dialog.locator('#tf-delete-function').isVisible());
+      if(name==='FORMAT_DECIMAL'){
+        await purpose.fill('My format');
+        await dialog.locator('.tf-calls button').first().click();
+        assert.equal(await picker.inputValue(),'builtin:VALUE');
+        await picker.selectOption('copy:'+name);
+        assert.equal(await purpose.inputValue(),'My format');
+        assert.equal(await source.inputValue(),renamed);
+      }
+      await save();
+    }
+    const snapshot=JSON.parse(await workbook());
+    assert.equal(snapshot.recipe.functions.length,names.length+1);
+    await page.reload({waitUntil:'domcontentloaded'});
+    await open();
+    await picker.locator('option').filter({hasText:'MY_FORMAT_DECIMAL'}).waitFor({state:'attached'});
+    await inspect('FORMAT_DECIMAL');
+    await copy.click();
+    assert.match(await source.inputValue(),/^function MY_FORMAT_DECIMAL_2\(/);
+    await picker.selectOption(String(1+names.indexOf('FORMAT_DECIMAL')));
+    assert.equal(await purpose.inputValue(),'My format');
+    await dialog.locator('#tf-delete-function').click();
+    await dialog.waitFor({state:'hidden'});
+    const after=JSON.parse(await workbook());
+    assert.equal(after.recipe.descriptions.length,names.length);
+    assert.equal(after.recipe.descriptions.includes('My format'),false);
     assert.deepEqual(errors,[]);
-    console.log('PASS built-ins at '+width+'px: '+names.length+' definitions, read-only shortcuts, draft preservation and custom edits');
+    console.log('PASS built-ins at '+width+'px: '+names.length+' complete saved copies, locked originals, navigable calls, draft restoration, descriptions and identities');
   }catch(error){
     console.error({width,errors,alerts:await dialog.locator('[role=alert]').allTextContents()});
     throw error;

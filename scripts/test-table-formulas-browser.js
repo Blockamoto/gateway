@@ -25,6 +25,7 @@ async function check(browser,origin,width){
   const define=async source=>{
     await ws.locator('#tf-functions').click();
     await ws.locator('#tf-definition').fill(source);
+    await ws.locator('#tf-function-description').fill(source.includes('DOUBLE')?'Double an exact integer.':'Add one.');
     await ws.locator('#tf-save-function').click();
     await fn.waitFor({state:'hidden'});
   };
@@ -101,11 +102,16 @@ async function check(browser,origin,width){
     const packet=JSON.parse(await fs.readFile(await (await downloaded).path(),'utf8'));
     assert.equal(packet.recipe.name,'Example');
     assert.equal(packet.dependencies.length,2);
+    assert.deepEqual(packet.recipe.descriptions,['Double an exact integer.','Add one.']);
+    assert.match(packet.packageHash,/^[0-9a-f]{64}$/);
     await header('Genesis height').click();
     await ws.locator('#tf-remove').click();
     await header('Genesis height').waitFor({state:'detached'});
     await ws.locator('#tf-recipe').click();
     for(const damage of [
+      copy=>copy.recipe.descriptions[0]='Changed outside the editor.',
+      copy=>delete copy.packageHash,
+      copy=>delete copy.recipe.descriptions,
       copy=>copy.recipe.functions.pop(),
       copy=>copy.recipe.functions[0]=copy.recipe.functions[0].replace('2n','3n')
     ]){
@@ -118,6 +124,7 @@ async function check(browser,origin,width){
     }
     await load(packet);
     await ws.locator('#tf-confirm-import').waitFor();
+    assert.match(await recipe.locator('.tf-review pre').innerText(),/Double an exact integer/);
     assert.equal(await header('Genesis height').count(),0,'Review must leave workbook intact');
     await ws.locator('#tf-confirm-import').click();
     await column('Genesis height',[0,0]);

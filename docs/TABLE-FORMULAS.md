@@ -92,13 +92,29 @@ Choose **+ Field**, pick a row level and enter the name and calculation together
 
 A bare name is relative to the current row. Use brackets for calculated names with spaces or fixed paths such as `[block.0.tx.0.output.0.value_sats]`. A full block hash can replace the height. Indexes start at zero. The prototype supports same-level formulas, native ancestors and fixed block, transaction, input and output fields. Missing values show **Unknown**. Open a block to load more of its data. Hover an error cell to see why the calculation failed.
 
-## Inspect a built-in function
+## Read, copy and change a function
 
-Open **Functions** and choose a name under **Built-in functions · Read only**. You can also click a name in **Syntax and built-in functions**. Try `FORMAT_DECIMAL` to see why eight places give you text with trailing zeros. Expand **JavaScript helpers** where available to see the routines the function calls.
+1. In **Functions**, select `FORMAT_DECIMAL` under **Built-in functions · Read only**. The source shows how it pads the fractional digits. Select **VALUE** under **Calls** to inspect the named function that checks the integer.
+2. Select `FORMAT_DECIMAL` again and choose **Make a copy**. The first copy is named `MY_FORMAT_DECIMAL`. Change its name or code and enter an optional description. Selecting another function preserves your open draft while the dialog stays open.
+3. Choose **Save function**. In **Outputs**, add `My BTC = MY_FORMAT_DECIMAL(value_sats, 8)`. The Genesis output gives `50.00000000`. The shipped function remains read-only.
 
-The editor shows the JavaScript used by the formula engine. Some functions use information supplied by the interpreter. For example, `POSITION()` receives the original coordinate and `SUM_BEFORE(field)` reads totals computed in source order by Gateway. Those inputs are separate from the arguments you type in the formula bar.
+Every library definition uses the JavaScript syntax available in the editor. A call to another function uses its public name. The **Calls** buttons open the corresponding definitions. Saved calls describe the last saved version. A renamed copy can call the same functions or your own replacements.
 
-You can select and copy the source. Save, Delete and the save shortcut are unavailable for built-ins. Switching back to your own function restores your draft while this dialog is open. Built-ins remain part of the runtime. The recipe exports your own definitions, and your JavaScript runs in a separate sandbox without direct access to interpreter internals.
+### Work with the current row and its siblings
+
+`this.position` holds the original zero-based position as a BigInt, or null when unavailable. A prefix function receives a numeric source field in its original order, even when the view is sorted or filtered. Choose **Make a copy** on `SUM_BEFORE` to inspect the addition itself. For example, replace its body and name to count earlier outputs instead.
+
+```js
+function EARLIER_OUTPUTS(amount) {
+  "use prefix";
+  if (this.position === 0n) return 0n;
+  return this.previous + 1n;
+}
+```
+
+In **Outputs**, compare `Earlier count = EARLIER_OUTPUTS(value_sats)` with `Earlier sats = SUM_BEFORE(value_sats)`. For transaction index 1 at height 170, the second output has one earlier output worth 1,000,000,000 sats. Each transaction starts again at zero. The first call receives null and supplies the initial result. Each subsequent call receives one preceding value, with the last result in `this.previous`. A missing sequence yields unknown. An explicit null stays in its original position, so your function decides how to handle it.
+
+Two other optional directives are available to any JavaScript function. `"use lazy"` defers formula arguments until the function calls them, as in `IF` and `COALESCE`. `"use bytes"` admits large hexadecimal source fields within the processing limits, as in `HASH256`. Calls from JavaScript evaluate their argument expressions before the call.
 
 ## Write a reusable function
 
@@ -112,9 +128,11 @@ function DOUBLE(amount) {
 
 On Outputs, enter `Double amount = DOUBLE(value_sats)`. Integer fields enter JavaScript as BigInt. Functions can call other saved JavaScript functions by their exact names. Short expression functions such as `DOUBLE(x) = x * 2` are an alternative. Formula names are case-insensitive. Use `FORMAT_DECIMAL` to display units and `QUOTIENT` for integer division.
 
-JavaScript runs in a separate worker with a fresh QuickJS context per call. The supported subset includes scalar arguments, local variables, conditions, bounded execution of loops and selected string and math operations. Functions return an integer, text, a Boolean or null. There is no host interface for changing the page, writing files or making requests. Imported code should still be reviewed.
+The standard library ships as statically compiled JavaScript. The worker checks those same declarations under the editor rules. Your code, including any library functions it calls, runs in QuickJS inside a worker. Each call has fresh local variables and a read-only row context. The supported subset includes scalar arguments, local arrays, conditions, loops within time limits, selected string and math operations, optional parameters and rest parameters. Functions return an integer, text, a Boolean or null. There is no host interface for changing the page, writing files or making requests. Imported code should still be reviewed.
 
 ## Save and share
+
+Use **Description** for plain-language notes, units or examples. **Function fingerprints** shows the source hash and the fingerprint including dependencies. JavaScript comments are part of the saved source, so changing a comment changes both. Updating a description leaves those values and the calculation fingerprint unchanged. For recipes containing descriptions, Table adds a separate SHA-256 hash over the canonical JSON package, including the descriptions. Import checks that hash before offering to replace your recipe. Older packages without descriptions still work.
 
 Each valid edit saves the current recipe in the browser for this Gateway origin. **Recipe → Export JSON** includes all definitions, JavaScript source hashes, dependency fingerprints and runtime versions. Export before moving to another browser, port or machine. The importer checks compatibility and dependencies before offering to replace the active recipe. Fingerprints establish consistency. They do not identify a trusted author.
 

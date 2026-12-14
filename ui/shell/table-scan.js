@@ -10,17 +10,18 @@
   const positionKeys=['height','block_hash','tx_index','txid','input_index','output_index','item_index','token_index'];
   const identity=row=>Object.fromEntries(positionKeys.filter(key=>Object.hasOwn(row,key)).map(key=>[key,row[key]]));
   const text=value=>JSON.stringify(value,(_,v)=>typeof v==='bigint'?v.toString():v);
-  const prefix=(rows,scope)=>{
-    const totals=Object.fromEntries((host.GatewayExpressions.summable[scope]||[]).map(k=>[k,0n]));
+  function orderedFields(rows,scope){
+    if(!rows.length)return;
+    const ordered={};
+    for(const key of host.GatewayExpressions.summable[scope]||[]){
+      ordered[key]=rows.slice(0,-1).map(row=>row[key]??null);
+    }
     for(const [i,row] of rows.entries()){
       assert(row[positions[scope]]===i,'Incomplete or reordered '+scope+' at row '+i+'.');
-      row.sum_before={...totals};
-      for(const k of Object.keys(totals)){
-        const n=row[k];
-        totals[k]=totals[k]!=null&&Number.isSafeInteger(n)?totals[k]+BigInt(n):null;
-      }
+      // One immutable source sequence per family. Keep it out of stored rows.
+      Object.defineProperty(row,'ordered',{value:ordered,configurable:true});
     }
-  };
+  }
   function group(block,parts){
     const {transactions=[],inputs=[],outputs=[],witnesses=[],operations=[]}=parts;
     const {height,block_hash}=block;
@@ -70,7 +71,7 @@
           tx.first_prev_txid=reverse(prev.slice(0,64)); tx.first_prev_vout=parseInt(reverse(prev.slice(64)),16);
         }
       }
-      prefix(tx.inputs,'inputs');prefix(tx.outputs,'outputs');
+      orderedFields(tx.inputs,'inputs');orderedFields(tx.outputs,'outputs');
       const total=tx.inputs.length?tx.inputs.reduce((sum,r)=>sum+r.length,0):
         tx.outputs[0]?.offset-offset-4-(tx.has_witness?2:0)-width(tx.input_count)-width(tx.output_count);
       for(const output of tx.outputs)output.inputs_bytes=total;
@@ -82,7 +83,7 @@
           if(!count)continue;
           const stack=tx.witnesses.slice(next,next+count);
           assert(stack.length===count&&stack.every(r=>r.input_index===input.input_index&&r.item_count===count),'Incomplete witness stack.');
-          next+=count;prefix(stack,'witnesses');
+          next+=count;orderedFields(stack,'witnesses');
           for(const item of stack){
             item.stack_offset=stack[0].offset-width(count);
             for(const [key,idx] of [['last',-1],['penultimate',-2]]){
@@ -100,9 +101,9 @@
         const rows=scripts.get(key);
         r.script_start=rows[0]?.offset??r.offset;rows.push(r);
       }
-      for(const rows of scripts.values())prefix(rows,'script');
+      for(const rows of scripts.values())orderedFields(rows,'script');
     }
-    prefix(txs,'transactions');
+    orderedFields(txs,'transactions');
     return fields;
   }
 
@@ -294,11 +295,11 @@
             if(parent!==undefined)refs[key]=parent;
             else if(Object.hasOwn(job.pins,key))refs[key]=job.pins[key];
           }
-          return {position:row[positions[scope]],sumBefore:row.sum_before,refs,
+          return {position:row[positions[scope]],ordered:row.ordered,refs,
             data:Object.fromEntries(sources.map(k=>[k,row[k]??null]))};
         });
         const computed=book.external.length?await execute({book,scope,rows,cellErrors:false}):
-          rows.map(({data,position,sumBefore,refs})=>plan.evaluate(scope,data,{position,sumBefore,resolve:k=>refs[k]}));
+          rows.map(({data,position,ordered,refs})=>plan.evaluate(scope,data,{position,ordered,resolve:k=>refs[k]}));
         for(const [j,values] of computed.entries()){
           const row=elements[j],result=identity(row);
           for(const def of defs){

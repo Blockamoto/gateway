@@ -13,6 +13,7 @@
   };
   // These are shared by a page of siblings, not repeated in the wire reply.
   function bindPage(scope,page){
+    if(page.ordered)for(const row of page.rows)row.ordered=page.ordered;
     if(scope==='outputs')for(const row of page.rows)row.inputs_bytes=page.inputs_bytes??null;
     if(scope==='script')for(const row of page.rows)row.script_start=page.script_offset??null;
     if(scope==='witnesses')for(const row of page.rows)row.stack_offset=page.count_offset??null;
@@ -113,14 +114,14 @@
     function compare(scope,row,position=positionOf(scope,row),ancestors={}){
       const {fields,inputs}=groups[scope];
       const data=Object.fromEntries(inputs.map(k=>[k,parentValue(k,ancestors)??row[k]??null]));
-      const values=plan.evaluate(scope,data,{position,sumBefore:row.sum_before,cellErrors:true});
+      const values=plan.evaluate(scope,data,{position,ordered:row.ordered,cellErrors:true});
       const result={};
       for(const f of fields){
         const got=values[f.name],raw=f.key==='header_id'&&row.height!=null?String(row.height)+'.header':row[f.key]??null;
         const expected=typeof raw==='number'&&Number.isSafeInteger(raw)?BigInt(raw):raw;
         const field=plan.fields.find(p=>p.scope===scope&&p.name===f.name);
         const absent=((f.key===sheet.columns[scope][0]||f.key==='header_id')&&position==null)||
-          (field.calls.includes('SUM_BEFORE')&&row.sum_before?.length==null)||field.references.some(k=>data[k]==null);
+          (field.calls.includes('SUM_BEFORE')&&(!row.ordered?.length||row.ordered.length.length<position))||field.references.some(k=>data[k]==null);
         const check=got?.error?'error':got===null&&absent?'unavailable':got===expected?'match':'mismatch';
         result[f.key]={check,value:got,source:f.source};
       }

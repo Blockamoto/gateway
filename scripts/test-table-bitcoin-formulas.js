@@ -13,7 +13,10 @@ const packet=JSON.parse(fs.readFileSync(path.join(__dirname,'../docs/examples/bi
 const plan=GatewayExpressions.compile({...packet.recipe,columns});
 assert.equal(plan.fingerprint,packet.fingerprint);
 assert.deepEqual(packet.recipe.formulas,library.definitions.map(({scope,source})=>({scope,source})));
-assert.equal(new Set(library.definitions.map(d=>d.scope+'.'+d.key)).size,44);
+assert.equal(new Set(library.definitions.map(d=>d.scope+'.'+d.key)).size,45);
+assert.equal(compare('blocks',{height:170}).header_id.value,'170.header');
+assert.equal(compare('blocks',{height:170},167).header_id.check,'mismatch');
+assert.equal(compare('blocks',{}).header_id.check,'unavailable');
 for(const d of library.definitions){
   const single=GatewayExpressions.compile({columns,formulas:[d]});
   assert(!single.fields[0].references.includes(d.key),'circular source for '+d.name);

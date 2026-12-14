@@ -59,7 +59,9 @@ async function check(browser,origin,initialWidth){
     assert.equal(await panel.locator('.sheet-footer :is(.sheet-controls,.sheet-mode-hint)').count(),0);
     for(const width of (initialWidth>600?[768,1024,initialWidth]:[320,360,540,initialWidth]))await fit(width);
     const disclosure=genesis.getByRole('button',{name:'Block 0',exact:true});
+    const openBranch=kind=>ws.locator('details.sheet-branch[data-branch="'+kind+'"] > summary:visible').last().click();
     await disclosure.click();
+    await openBranch('headers');
     const heading=ws.getByRole('table',{name:'Header',exact:true}).locator('th[data-field="version"]');
     await heading.waitFor();
     await fields.click();
@@ -101,10 +103,13 @@ async function check(browser,origin,initialWidth){
     const btc='Running BTC = FORMAT_DECIMAL([Running sats], 8)';
     await expression.fill(running);
     await expression.press('Enter');
-    await status.filter({hasText:'Expand a block, then a transaction'}).waitFor();
+    await status.filter({hasText:'Open Transactions, expand a transaction and open Outputs.'}).waitFor();
     assert.equal(await selected(),'Edit · Outputs');
     await genesis.getByRole('button',{name:'Block 0',exact:true}).click();
+    await openBranch('transactions');
     await blocks.getByRole('button',{name:'Transaction 0',exact:true}).click();
+    await openBranch('inputs');
+    await openBranch('outputs');
     for(const kind of ['Transactions','Inputs','Outputs']){
       const footer=ws.locator('[data-sheet-kind="'+kind.toLowerCase()+'"] > .sheet-footer');
       await footer.getByRole('button',{name:'Previous '+kind,exact:true}).waitFor();

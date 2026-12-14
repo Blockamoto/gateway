@@ -37,14 +37,14 @@ window.GatewayBitcoinSheet=(()=>{
   const columns=Object.fromEntries(Object.entries(layout).map(([scope,{ids,raw,derived}])=>[scope,[...ids,...raw,...derived]]));
   // One header per block. Keep formula references and row identity at block
   // scope, even when presenting its six encoded fields in their own grid.
-  const headerKeys=['version','previous_hash','merkle_root','timestamp','bits','nonce','header_length','header_offset'];
+  const headerKeys=['header_id','version','previous_hash','merkle_root','timestamp','bits','nonce','header_length','header_offset'];
   const grids={...columns,blocks:columns.blocks.filter(k=>!headerKeys.includes(k)),headers:headerKeys};
   const fieldGroups=['blocks','headers','transactions','inputs','outputs','witnesses','script'];
   const defaults=()=>new Set(Object.entries(layout).flatMap(([scope,group])=>group.derived.map(k=>scope+'.'+k)));
   const names={
     difficulty_period:'Difficulty period',halving_era:'Halving era',subsidy_sats:'Subsidy (sats)',
     token_index:'Token',token_bytes:'Token bytes',is_push:'Push',error:'Error',height:'Height',transaction_count:'Transactions',previous_hash:'Previous hash',merkle_root:'Merkle root',
-    header_offset:'Header offset',header_length:'Header bytes',count_offset:'Count offset',count_length:'Count bytes',
+    header_id:'Header ID',header_offset:'Header offset',header_length:'Header bytes',count_offset:'Count offset',count_length:'Count bytes',
     block_hash:'Block hash',tx_index:'Transaction',txid:'Transaction ID',wtxid:'Witness txid',
     input_index:'Input',output_index:'Output',item_index:'Witness item',input_count:'Inputs',output_count:'Outputs',
     length:'Bytes',has_witness:'Witness',prev_txid:'Previous txid',prev_vout:'Previous output',item_count:'Witness items',
@@ -231,7 +231,7 @@ window.GatewayBitcoinSheet=(()=>{
     }
     function updateHeadings(cells){
       for(const th of cells){
-        const k=th.dataset.field,active=hasFilter(k);
+        const k=th.dataset.field==='header_id'?'height':th.dataset.field,active=hasFilter(k);
         th.toggleAttribute('data-filtered',active);
         const trigger=th.querySelector('.sheet-filter');
         trigger.title=active?'Filter '+display(k)+' (active)':'Filter '+display(k);
@@ -247,13 +247,14 @@ window.GatewayBitcoinSheet=(()=>{
     function heading(k,row){
       const th=el('th');th.scope='col';th.dataset.field=k;
       const def=formulas?.definition?.(kind,k);
+      const sortKey=k==='header_id'?'height':k;
       const b=button(def?'':display(k),'Sort '+name+' by '+display(k),()=>{
-        sortColumn(k,sort===k&&order==='asc'?'desc':'asc');
+        sortColumn(sortKey,sort===sortKey&&order==='asc'?'desc':'asc');
       });
       b.className='sheet-sort';
       let dismissing=false;
       const filter=button('','Filter '+name+' by '+display(k),()=>{
-        if(!dismissing)openFilter(k,filter);
+        if(!dismissing)openFilter(sortKey,filter);
         dismissing=false;
       });
       // The browser light-dismisses a popover on pointer-up, before click.
@@ -358,20 +359,12 @@ window.GatewayBitcoinSheet=(()=>{
       const grid=el('table',undefined,'sheet-grid');
       grid.setAttribute('aria-label','Header');
       const row=grid.createTHead().insertRow(),items=grid.createTBody(),line=items.insertRow();
-      // A header is a single structural child. Its locator stays outside
-      // the serialized fields and the block formula namespace.
-      const locator=el('th');
-      locator.scope='col';locator.dataset.field='header_id';
-      const sortHeader=button('Header ID','Sort Blocks by Header ID',()=>sortColumn('height',sort==='height'&&order==='asc'?'desc':'asc'));
-      sortHeader.className='sheet-sort';locator.append(sortHeader);row.append(locator);
       const cells=headerKeys.map(k=>heading(k,row));
       line.dataset.position=String(data.height);
       line.dataset.identity=data.block_hash;
       scroll.append(grid);section.append(scroll);parent.append(section);
-      const fit=window.GatewaySheetSizing?.(grid,[locator,...cells],items,local);
+      const fit=window.GatewaySheetSizing?.(grid,cells,items,local);
       function reflect(){
-        if(sort==='height')locator.setAttribute('aria-sort',order==='asc'?'ascending':'descending');
-        else locator.removeAttribute('aria-sort');
         updateHeadings(cells);
         for(const th of cells){
           const def=formulas?.definition?.(kind,th.dataset.bitcoinFormula);
@@ -390,13 +383,9 @@ window.GatewayBitcoinSheet=(()=>{
       function update(value){
         const checked=formulas?.compare?.('blocks',value);
         line.replaceChildren();
-        const labelCell=line.insertCell(),position=el('div',undefined,'sheet-value');
-        labelCell.dataset.field='header_id';
-        position.append(el('span',String(value.height)+'.header'));labelCell.append(position);
-        labelCell.title='Header of block '+value.height;
         for(const k of headerKeys){
           const cell=line.insertCell(),proof=checked?.[k];
-          let val=value[k];
+          let val=k==='header_id'?String(value.height)+'.header':value[k];
           if(proof){
             cell.dataset.bitcoinFormula=k;cell.dataset.formulaCheck=proof.check;
             if(proof.check==='match'&&proof.value!==null)val=proof.value;
@@ -418,7 +407,7 @@ window.GatewayBitcoinSheet=(()=>{
       }
       update(data);
       section.gatewaySheet={applyFields:apply};
-      return {update,reflect,dispose:()=>life.abort()};
+      return {update,reflect,applyFields:apply,dispose:()=>life.abort()};
     }
     function openFilter(k,trigger){
       const primaryRange=k===primary,asText=textFields.has(k),date=k==='timestamp';
@@ -690,7 +679,7 @@ window.GatewayBitcoinSheet=(()=>{
               const label=el('span',opcode?opcode+' · '+val:typeof val==='number'?number(val):String(val??'—'));
               if(opcode)label.title=window.GatewayScriptOpcodes.describe(val);
               if(val==null&&blocks){
-                label.title='Unavailable locally. Expand this block to fetch its bytes.';
+                label.title='Unavailable locally. Expand this block and open Transactions to fetch its bytes.';
                 label.setAttribute('aria-label','Unavailable locally');
                 label.className='sheet-unavailable';
               }

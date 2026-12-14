@@ -144,8 +144,6 @@
   --glyph-restore:48%;
   --glyph-close:52%;
   --glyph-next:56%;
-  --glyph-filter:60%;
-  --glyph-filtered:64%;
   --glyph-scroll:68%;
   --glyph-scope:72%;
   --glyph-play:76%;
@@ -157,7 +155,7 @@
   --glyph-lock:100%;
 }
 :root[data-theme=observatory] :is(.workspace-sidebar svg,.address-symbol,.observatory-lock,.index-delete-button svg),
-:root[data-theme=observatory] :is(#back,#copy-address,#runtime-status,.workspace-panel-control,.index-browser-disclosure,.sheet-pager button[aria-label^="Previous "],.sheet-pager button[aria-label^="Next "],.sheet-filter,#timeline-add-index,#workspace-explorer-open>span:first-child)::before{
+:root[data-theme=observatory] :is(#back,#copy-address,#runtime-status,.workspace-panel-control,.index-browser-disclosure,.sheet-pager button[aria-label^="Previous "],.sheet-pager button[aria-label^="Next "],#timeline-add-index,#workspace-explorer-open>span:first-child)::before{
  content:"";display:inline-block;flex:none;vertical-align:middle;width:var(--glyph-size,18px);height:var(--glyph-size,18px);
  background:currentColor;mask:url(/shell/observatory-icons.svg) center var(--glyph-y) / 100% 2600% no-repeat
 }
@@ -187,8 +185,6 @@
 :root[data-theme=observatory] :is(.index-browser-disclosure,.sheet-pager button[aria-label^="Previous "],.sheet-pager button[aria-label^="Next "],#workspace-explorer-open>span:first-child){--glyph-y:var(--glyph-next);--glyph-size:13px}
 :root[data-theme=observatory] :is(.sheet-pager button[aria-label^="Previous "],#workspace-explorer-open>span:first-child)::before{transform:rotate(180deg)}
 :root[data-theme=observatory] .index-browser-disclosure[aria-expanded=true]::before{transform:rotate(90deg)}
-:root[data-theme=observatory] .sheet-grid>thead>tr>th .sheet-filter::before{--glyph-y:var(--glyph-filter);--glyph-size:14px;border:0;clip-path:none;transform:none}
-:root[data-theme=observatory] .sheet-grid>thead>tr>th[data-filtered] .sheet-filter::before{--glyph-y:var(--glyph-filtered)}
 @media(max-width:650px){:root[data-theme=observatory] .topbar #address-form .address-symbol{display:none}}
 
 :root[data-theme=observatory] #timeline-add-index{--glyph-size:16px;font-size:0;color:var(--accent)}
@@ -197,7 +193,7 @@
 :root[data-theme=observatory] #workspace-sidebar-toggle svg{--glyph-size:18px}
 @media(forced-colors:active){
  :root[data-theme=observatory] :is(.workspace-sidebar svg,.address-symbol,.observatory-lock,.index-delete-button svg),
- :root[data-theme=observatory] :is(#back,#copy-address,#runtime-status,.workspace-panel-control,.index-browser-disclosure,.sheet-pager button[aria-label^="Previous "],.sheet-pager button[aria-label^="Next "],.sheet-filter,#timeline-add-index,#workspace-explorer-open>span:first-child)::before{forced-color-adjust:none;color:ButtonText}
+ :root[data-theme=observatory] :is(#back,#copy-address,#runtime-status,.workspace-panel-control,.index-browser-disclosure,.sheet-pager button[aria-label^="Previous "],.sheet-pager button[aria-label^="Next "],#timeline-add-index,#workspace-explorer-open>span:first-child)::before{forced-color-adjust:none;color:ButtonText}
 }
 
 /* Details has its own landing view and an evidence sheet for the selected block. */
@@ -293,7 +289,7 @@
 /* Keep hit targets fixed while their artwork responds. */
 @media (prefers-reduced-motion:no-preference){
  :where(button,a[href],[role=button],summary):is(:hover,:focus-visible):not(:disabled) :where(svg,.brand-mark,.timeline-transport-icon):not(.workspace-sidebar *),
- :root[data-theme=observatory] :is(#back,#copy-address,#runtime-status,.workspace-panel-control,.index-browser-disclosure,.sheet-pager button,.sheet-filter,#timeline-add-index):enabled:is(:hover,:focus-visible)::before,
+ :root[data-theme=observatory] :is(#back,#copy-address,#runtime-status,.workspace-panel-control,.index-browser-disclosure,.sheet-pager button,#timeline-add-index):enabled:is(:hover,:focus-visible)::before,
  :root[data-theme=observatory] #workspace-explorer-open:is(:hover,:focus-visible)>span:first-child::before{
   animation:gateway-icon-lift 390ms ease-out;
  }

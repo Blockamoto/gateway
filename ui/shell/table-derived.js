@@ -38,6 +38,7 @@
     'Zero-based position '+within+'. Sorting and filtering preserve it.');
   position('blocks','height','Block height','in the active chain, starting at Genesis');
   add('blocks','block_hash','Block hash',hash('header_hex'),'Hash the 80 header bytes twice, then reverse the digest for display.');
+  add('blocks','header_id','Header ID','CONCAT(POSITION(), ".header")','The header shares its block position. This label is not serialized.');
   add('blocks','offset','Block offset','0','Byte positions start at the first byte of this block.');
   add('blocks','header_offset','Header offset','0','The header starts at the first byte of the block.');
   add('blocks','header_length','Header bytes','BYTE_LEN(header_hex)');
@@ -115,10 +116,10 @@
       const values=plan.evaluate(scope,data,{position,sumBefore:row.sum_before,cellErrors:true});
       const result={};
       for(const f of fields){
-        const got=values[f.name],raw=row[f.key]??null;
+        const got=values[f.name],raw=f.key==='header_id'&&row.height!=null?String(row.height)+'.header':row[f.key]??null;
         const expected=typeof raw==='number'&&Number.isSafeInteger(raw)?BigInt(raw):raw;
         const field=plan.fields.find(p=>p.scope===scope&&p.name===f.name);
-        const absent=(f.key===sheet.columns[scope][0]&&position==null)||
+        const absent=((f.key===sheet.columns[scope][0]||f.key==='header_id')&&position==null)||
           (field.calls.includes('SUM_BEFORE')&&row.sum_before?.length==null)||field.references.some(k=>data[k]==null);
         const check=got?.error?'error':got===null&&absent?'unavailable':got===expected?'match':'mismatch';
         result[f.key]={check,value:got,source:f.source};

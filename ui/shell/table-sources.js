@@ -352,10 +352,20 @@
         const tr=body.insertRow();
         const links=tr.insertCell();
         if(valid(row.height)&&hash(row.block_hash)){
+          const position={height:row.height,block_hash:row.block_hash};
+          if(valid(row.tx_index)){
+            position.txIndex=row.tx_index;
+            if(valid(row.input_index)){
+              position.inputIndex=row.input_index;
+              if(valid(row.item_index))position.itemIndex=row.item_index;
+            }else if(valid(row.output_index))position.outputIndex=row.output_index;
+            if((position.inputIndex!=null||position.outputIndex!=null)&&valid(row.token_index))
+              position.tokenIndex=row.token_index;
+          }
           links.append(button(null,'Table',()=>{
             if(!canOpen()||!destination.contains(tr))return;
-            closePanel();reveal({height:row.height,block_hash:row.block_hash});
-          },'Show this block in Table'));
+            closePanel();reveal(position);
+          },'Show this position in Table'));
         }
         if(!lookupResult&&row.output_index!=null&&hash(row.txid)&&current.fields.includes('inputs')){
           links.append(button(null,'Spends',()=>{query.value=row.txid+':'+row.output_index;searchFor(query.value);}));

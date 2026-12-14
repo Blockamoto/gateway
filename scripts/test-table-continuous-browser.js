@@ -94,6 +94,26 @@ async function check(browser){
       row=>Object.fromEntries([...t.tHead.rows[0].cells].map(c=>[c.textContent,row.cells[c.cellIndex].textContent]))));
     assert.deepEqual(found.map(r=>[r.Role,r.Block]),[['Output','9'],['Spend','170']]);
     assert.equal(found[0].Sats,'5,000,000,000');
+    if(!restoring){
+      // Selecting a search result opens just its ancestors, including index 0.
+      for(const [i,height,tx,side] of [[0,9,0,'Outputs'],[1,170,1,'Inputs']]){
+        const link=savedRow.nth(i).getByRole('button',{name:'Show this position in Table',exact:true});
+        if(width<500)await link.tap();else await link.click();
+        const detail=(root,name,pos)=>root.getByRole('table',{name,exact:true})
+          .locator(':scope > tbody > tr[data-position="'+pos+'"] + tr.sheet-extra');
+        const block=detail(ws,'Blocks',height);
+        const transaction=detail(block,'Transactions',tx);
+        await transaction.getByRole('table',{name:side,exact:true})
+          .locator(':scope > tbody > tr[data-position="0"][aria-current="true"]').waitFor();
+        assert.equal(await block.locator('details[data-branch="headers"][open]').count(),0);
+        assert.deepEqual(await transaction.locator('details.sheet-branch[open]').evaluateAll(nodes=>nodes.map(n=>n.dataset.branch)),[side.toLowerCase()]);
+        await press('index');
+        await press('segment-tab');
+        await ws.locator('#tf-segment-refresh:enabled').waitFor();
+        await el('segment-picker').selectOption(source.id);
+        await search('170.1.0','spent');
+      }
+    }
     await search(found[0]['Transaction ID']+':0','spent');
     assert.equal(await savedRow.count(),2);
     await search(found[0]['Transaction ID'],'found');

@@ -62,11 +62,29 @@
   .sheet-bottom-scroll:not([hidden])+.sheet-pager{padding-left:5px;gap:3px}
 }
 .sheet-grid>thead>tr>th>button{cursor:pointer;vertical-align:middle}
-#indexed-fields-panel .sheet-grid>thead>tr>th>.sheet-filter{width:20px;height:22px;padding:0;margin-left:3px;border-radius:3px;display:inline-grid;place-items:center}
-.sheet-filter::before{content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg)}
-#indexed-fields-panel .sheet-grid>thead>tr>th>.sheet-filter:is(:hover,[aria-expanded=true]){background:color-mix(in srgb,var(--accent) 15%,var(--panel))}
+.sheet-grid{--filter-size:24px}
+@media(pointer:coarse){.sheet-grid{--filter-size:28px}}
+#indexed-fields-panel .sheet-grid>thead>tr>th>.sheet-filter{
+  width:var(--filter-size);height:var(--filter-size);padding:0;margin-left:3px;
+  border-radius:4px;display:inline-grid;place-items:center;color:var(--muted)
+}
+/* Three centred strokes distinguish the filter menu from the sort arrow. */
+.sheet-filter::before{
+  content:"";width:14px;height:10px;display:block;
+  background:linear-gradient(currentColor,currentColor) center top / 14px 2px no-repeat,
+             linear-gradient(currentColor,currentColor) center / 10px 2px no-repeat,
+             linear-gradient(currentColor,currentColor) center bottom / 4px 2px no-repeat
+}
+#indexed-fields-panel .sheet-grid>thead>tr>th>.sheet-filter:is(:hover,[aria-expanded=true]){
+  color:var(--accent);background:color-mix(in srgb,var(--accent) 15%,var(--panel))
+}
+#indexed-fields-panel .sheet-grid>thead>tr>th>.sheet-filter:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 #indexed-fields-panel .sheet-grid>thead>tr>th[data-filtered]{background:color-mix(in srgb,var(--accent) 24%,var(--panel));box-shadow:inset 0 -2px var(--accent)}
-.sheet-grid>thead>tr>th[data-filtered]>.sheet-filter::before{background:var(--accent);width:12px;height:12px;border:0;clip-path:polygon(0 0,100% 0,62% 48%,62% 100%,38% 80%,38% 48%);transform:none}
+#indexed-fields-panel .sheet-grid>thead>tr>th[data-filtered]>.sheet-filter{background:var(--accent);color:var(--panel)}
+@media(forced-colors:active){
+  .sheet-filter::before{forced-color-adjust:none;color:ButtonText}
+  .sheet-grid th[data-filtered]>.sheet-filter{outline:2px solid Highlight}
+}
 .sheet-filter-menu{position:fixed;inset:auto;margin:0;padding:12px;width:min(260px,calc(100vw - 12px));max-height:calc(100vh - 12px);box-sizing:border-box;overflow:auto;border:1px solid var(--line);border-radius:7px;box-shadow:0 5px 20px #0002;background:var(--panel);color:var(--text);font-size:13px}
 .sheet-filter-menu:popover-open{display:grid;gap:10px}
 .sheet-menu-heading,.sheet-menu-sort,.sheet-menu-actions{display:flex;align-items:center;justify-content:space-between;gap:6px}
@@ -95,7 +113,7 @@
 .sheet-hex{font:12px ui-monospace,monospace;overflow:hidden;text-overflow:ellipsis}
 .sheet-sized{table-layout:fixed;border-collapse:separate}
 .sheet-sized>thead>tr>th{position:relative}
-.sheet-sized>thead>tr>th>.sheet-sort{max-width:calc(100% - 24px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sheet-sized>thead>tr>th>.sheet-sort{max-width:calc(100% - var(--filter-size) - 4px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sheet-sized .sheet-value>span,.sheet-sized .sheet-value>.index-browser-disclosure{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* Selected values can wrap inside a narrow column without a separate button. */
 .sheet-sized:not(.sheet-measuring)>tbody>tr[aria-current=true]>td[data-picked]>.sheet-value>.sheet-hex{
@@ -110,7 +128,10 @@
 .sheet-inside{position:sticky;left:0;width:calc(100cqi - 2px);box-sizing:border-box}
 .sheet-inside:has(>.sheet-expanded),.sheet-inside:has(>.table-field-drafts>.table-field-draft){border-left:3px solid var(--line)}
 .sheet-expanded .sheet-scroll{border:0}
-.sheet-branch>summary{cursor:pointer;font-size:12px;font-weight:600;padding:5px 8px;background:var(--panel);border-bottom:1px solid var(--line)}
+.sheet-expanded>details.sheet-branch{border:0;margin:0;padding:0;min-width:0}
+.sheet-expanded>details.sheet-branch>summary{box-sizing:border-box;cursor:pointer;font-size:11px;font-weight:600;line-height:18px;padding:1px 7px;background:var(--panel);border-bottom:1px solid var(--line);user-select:none}
+.sheet-expanded>details.sheet-branch>summary:focus-visible{outline:1px solid var(--accent);outline-offset:-2px}
+@media(pointer:coarse){.sheet-expanded>details.sheet-branch>summary{min-height:26px;line-height:23px}}
 .sheet-branch>summary::marker{color:var(--muted)}
 .sheet-branch>summary:hover{color:var(--accent)}
 .sheet-branch>.btc-sheet>.sheet-scroll{scrollbar-width:thin}

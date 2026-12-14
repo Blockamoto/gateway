@@ -22,7 +22,9 @@ async function main(){
       window.posts=[];
       window.pending=[];
       window.delayChildren=true;
-      let release;
+      // Start both independent requests before simulating a shared eviction.
+      let release,outputStarted;
+      const paired=new Promise(resolve=>{outputStarted=resolve;});
       const recovered=new Promise(resolve=>{release=resolve;});
       window.fetch=async(url,options)=>{
         const {pathname,searchParams}=new URL(url,'https://example.invalid');
@@ -62,7 +64,8 @@ async function main(){
         }
         if(++counts[view]===1){
           // Outputs return after the inputs have already completed their recovery.
-          if(view==='outputs')await recovered;
+          if(view==='inputs')await paired;
+          if(view==='outputs'){outputStarted();await recovered;}
           return Response.json({...block,state:'missing_body'});
         }
         if(window.changed)return Response.json({...block,block_hash:'2'.repeat(64),state:'missing_body'});
@@ -113,7 +116,11 @@ async function main(){
     await refresh();
     await button('Block 0').waitFor();
     await button('Sort Blocks by Height').click();
+    const openBranch=kind=>page.locator('details.sheet-branch[data-branch="'+kind+'"]:visible:not([open]) > summary').last().click();
+    const openChildren=async()=>{await openBranch('inputs');await openBranch('outputs');};
     await button('Block 0').click();
+    await openBranch('headers');
+    await openBranch('transactions');
     await button('Fields').click();
     const chooser=page.getByRole('dialog',{name:'Table fields'});
     await chooser.getByRole('searchbox').fill('header version');
@@ -128,6 +135,7 @@ async function main(){
     await page.setViewportSize({width:1280,height:720});
     const tx=button('Transaction 0');
     await tx.tap();
+    await openChildren();
     await page.waitForFunction(()=>pending.length===2);
     await tx.focus();await page.keyboard.press('Enter');
     assert.equal(await tx.getAttribute('aria-expanded'),'false');
@@ -140,6 +148,7 @@ async function main(){
     assert(await page.evaluate(()=>pending.every(item=>item.signal.aborted)));
     await page.evaluate(()=>{window.delayChildren=true;window.pending=[];});
     await tx.click();
+    await openChildren();
     await page.waitForFunction(()=>pending.length===2);
     await page.evaluate(()=>{window.pagingAttempts=[]});
     await button('Next Transactions').focus();await page.keyboard.press('Enter');
@@ -168,6 +177,7 @@ async function main(){
     await button('Previous Transactions').tap();
     await tx.waitFor();
     await tx.click();
+    await openChildren();
     await page.waitForFunction(()=>pending.length===2);
     await button('Block 0').click();
     await page.evaluate(async()=>{
@@ -180,6 +190,7 @@ async function main(){
     await page.getByText('Block bytes unavailable. Select Retry to check again.',{exact:true}).first().waitFor();
     await tx.click();
     await tx.click();
+    await openChildren();
     await button('Input 0 · transaction 0').waitFor();
     await button('Output 0 · transaction 0').waitFor();
     assert.deepEqual(await page.evaluate(()=>posts),[block]);
@@ -195,7 +206,9 @@ async function main(){
     assert.deepEqual(await page.evaluate(()=>posts),[block,block]);
     await page.evaluate(()=>{window.evicted=false;window.delayChildren=true;window.pending=[];});
     await button('Transaction 1').click();
+    await openChildren();
     await button('Transaction 2').click();
+    await openChildren();
     await page.waitForFunction(()=>pending.length===4);
     await button('Transaction 1').click();
     assert.deepEqual(await page.evaluate(()=>pending.map(item=>item.signal.aborted)),[true,true,false,false]);

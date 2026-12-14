@@ -2,11 +2,17 @@
 
 This experimental Windows preview works offline. Extract the whole ZIP into a short, new folder and open GatewayClient.exe there. Deeply nested Windows paths can prevent extraction of hash-named block files. Keep the marker and data folder beside it. The executable alone does not contain the sample Bitcoin data. Keep existing profiles separate.
 
+## Explore a block
+
+Expand a block to see **Header** and **Transactions**. Both start closed. Open **Header** to inspect the identifier and the six fields in byte order without loading the block body. A header such as `170.header` uses the block height. Select its first cell to inspect the formula.
+
+Open **Transactions** and expand a transaction to choose **Inputs** or **Outputs**. An input offers **Witness items** and **Script tokens**. An output offers **Script tokens**. Open each section independently. A direct jump to a position opens the sections that lead to it.
+
 ## First walkthrough
 
 1. Open **Table**. Both ZIPs include blocks 0–170. The expanded local demo also has headers through 979,012 and eleven later full blocks. The compact offline build ends at 170. Check the included READ-ME.txt for the exact selection.
 2. Choose **Index → Bitcoin data**. Choose **All fields**, set the inclusive range 0–170, then **Save range**. If the demo already shows verified data at those heights, continue without replacing it. Adding a formula alone never starts an index.
-3. Enter the following outpoint in **Find**. It was created in block 9 and spent at input 0 of transaction index 1 in block 170. Use the Table link on either row to inspect that block.
+3. Enter the following outpoint in **Find**. It was created in block 9 and spent at input 0 of transaction index 1 in block 170. Use the Table link on either row to jump to its output or input when the block body is available.
 
 ```text
 0437cd7f8525ceed2324359c2d0ba26006d92d856a9c20fa0241106ee5a597c9:0
@@ -46,7 +52,11 @@ Once every saved chunk has been checked, select **Calculate** on the run or sele
 
 ## Reading the grid
 
-Expand a block for its Header and Transactions. The first Header cell uses the block height followed by `.header`. For example, `170.header` identifies the header of block 170. Version starts the six serialized fields. **Fields** shows optional calculations such as witness transaction ID and byte offsets. Height, block hash, transaction ID and original indexes remain visible by default. Script rows show Opcode next to Token. Timeline’s **Previous view** restores the earlier zoom, and **Full chain** shows the available range. Both keep your range markers.
+**Fields** shows optional calculations such as witness transaction ID and byte offsets. Height, block hash, transaction ID and original indexes remain visible by default. Script rows show Opcode next to Token.
+
+Use the three horizontal lines in a column heading to open its filter. An applied filter highlights the button and underlines the heading. Open it again and choose **Clear filter** to remove just that condition. The adjacent arrow controls sorting.
+
+Timeline’s **Previous view** restores the earlier zoom, and **Full chain** shows the available range. Both keep your range markers.
 
 ## Fixed references in a calculation
 

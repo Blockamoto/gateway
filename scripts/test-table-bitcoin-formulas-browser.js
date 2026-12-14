@@ -113,9 +113,7 @@ async function check(browser,origin,width){
     // Include the witness layout even when the two sample blocks predate witness data.
     const catalogue=await blocks.evaluate(()=>window.GatewayBitcoinSheet.grids);
     for(const scope of Object.keys(layout)){
-      // The locator is structural. Only the rendered grid includes it.
-      if(scope==='headers')assert.deepEqual(catalogue.headers,[...layout.headers[1],'header_length','header_offset']);
-      else checkLayout(scope,catalogue[scope]);
+      checkLayout(scope,catalogue[scope]);
     }
     const height=blocks.locator(':scope > thead > tr > th[data-bitcoin-formula="height"]');
     await height.locator('button.sheet-fx').click();
@@ -145,7 +143,7 @@ async function check(browser,origin,width){
     await checkHashes(false);
     const all=await exportRecipe();
     const formulas=all.recipe.formulas;
-    assert.equal(formulas.length,44,'All Bitcoin formulas must be included exactly once');
+    assert.equal(formulas.length,45,'All Bitcoin formulas must be included exactly once');
     const transactionOffset=formulas.find(f=>f.scope==='transactions'&&f.source.startsWith('Transaction offset = '));
     assert.match(transactionOffset?.source,/SUM_BEFORE\(length\)/,'Export the original-order sum with the transaction formula');
     assert.deepEqual(formulas.filter(f=>f.source.endsWith(' = POSITION()')).map(f=>f.scope).sort(),
@@ -179,12 +177,15 @@ async function check(browser,origin,width){
     await chooser.getByRole('button',{name:'Close',exact:true}).click();
 
     // Full bodies in the local source directory enter the verified cache only on open.
+    const openBranch=kind=>ws.locator('details.sheet-branch[data-branch="'+kind+'"] > summary:visible').last().click();
     for (const pos of [1,0]){
       const open=blocks.getByRole('button',{name:'Block '+pos,exact:true});
       await open.click();
+      await openBranch('headers');
+      await openBranch('transactions');
       await row(blocks,pos).locator(':scope > td[data-bitcoin-formula="length"][data-formula-check="match"]').waitFor({state:'attached'});
       await checkRow('Blocks',pos,9,0);
-      await checkRow('Header',pos,2,0);
+      await checkRow('Header',pos,3,0);
       if(pos)await open.click();
     }
     // Genesis has an 80-byte header and a one-byte count. Inspect the
@@ -194,9 +195,12 @@ async function check(browser,origin,width){
     assert.equal(await input.inputValue(),transactionOffset.source);
     assert.equal(await ws.locator('#tf-scope').inputValue(),'transactions');
     await ws.getByRole('button',{name:'Transaction 0',exact:true}).click();
+    await openBranch('inputs');
+    await openBranch('outputs');
     await checkRow('Inputs',0,5,86);
     await checkRow('Outputs',0,5,205);
     await row(table('Outputs'),0).locator('.index-browser-disclosure').click();
+    await openBranch('script');
     await checkRow('Script tokens',0,8,214);
     await checkRow('Script tokens',1,8,280);
     const tokens=table('Script tokens');

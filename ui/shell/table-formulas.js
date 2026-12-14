@@ -246,7 +246,9 @@ window.GatewayTableFormulas=(()=>{
       group('Source data',Object.entries(catalogue.sources[scope.value]||{}),([key,name])=>[key,name]);
       const {grids}=window.GatewayBitcoinSheet;
       group(titles[scope.value],grids[scope.value],key=>[key,display(key)]);
-      if(scope.value==='blocks')group('Header',grids.headers,key=>[key,display(key)]);
+      // Formula-only labels have no raw key. They are available in Bitcoin
+      // formulas and, once saved, as references in Calculated fields.
+      if(scope.value==='blocks')group('Header',grids.headers.filter(key=>columns.blocks.includes(key)),key=>[key,display(key)]);
       group('Calculated fields',fields(scope.value).filter(f=>f!==editing),f=>['['+f.name+']',f.name]);
       group('Parent fields',namesFor(scope.value).filter(k=>k.includes('.')),k=>[k,k]);
       group('My functions',engine.functions,f=>[f.name+'()',f.name+'('+f.parameters.join(', ')+')']);
@@ -331,13 +333,13 @@ window.GatewayTableFormulas=(()=>{
       const sheets=Array.from(root.querySelectorAll(grid)).filter(el=>el.clientWidth);
       if(!sheets.length){
         const steps={
-          transactions:'Expand a block.',
-          inputs:'Expand a block, then a transaction.',
-          outputs:'Expand a block, then a transaction.',
-          witnesses:'Expand a transaction and an input with witness items.',
-          script:'Expand an input or output that contains a script.'
+          transactions:'Expand a block and open Transactions.',
+          inputs:'Open Transactions, expand a transaction and open Inputs.',
+          outputs:'Open Transactions, expand a transaction and open Outputs.',
+          witnesses:'Expand an input and open Witness items.',
+          script:'Expand an input or output and open Script tokens.'
         };
-        message(header?field.name+' saved. Expand a block and use Fields → Header to show it.':
+        message(header?field.name+' saved. Expand a block and open Header.':
           field.name+' saved in '+titles[field.scope]+'. '+(steps[field.scope]||'Open the Bitcoin table.'));
         return;
       }

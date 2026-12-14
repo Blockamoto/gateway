@@ -16,6 +16,10 @@
       },
       {
         "scope": "blocks",
+        "source": "Header ID = CONCAT(POSITION(), \".header\")"
+      },
+      {
+        "scope": "blocks",
         "source": "Block offset = 0"
       },
       {
@@ -184,6 +188,6 @@
       }
     ]
   },
-  "fingerprint": "63682ada5023e4083b9ead6a69d6a9448527fd84d4fd9bbe4a878eac97b2b6f0",
+  "fingerprint": "c2dd14b73f7f4ff1d3f53c46012e3b639e4dacfca36d43bf6e9d35c0b4f5b20c",
   "dependencies": []
 }

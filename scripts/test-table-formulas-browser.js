@@ -124,7 +124,10 @@ async function check(browser,origin,width){
     await column('Double source order',[0,2]);
     await column('Next',[11,13]);
     await blocks.getByRole('button',{name:'Block 0',exact:true}).click();
+    const openBranch=kind=>ws.locator('details.sheet-branch[data-branch="'+kind+'"] > summary:visible').last().click();
+    await openBranch('transactions');
     await ws.getByRole('button',{name:'Transaction 0',exact:true}).click();
+    await openBranch('outputs');
     const outputs=ws.getByRole('table',{name:'Outputs',exact:true});
     await outputs.waitFor();
     await apply('Value BTC = FORMAT_DECIMAL(value_sats, 8)','outputs');
@@ -143,6 +146,7 @@ async function check(browser,origin,width){
     const expandOutput=outputs.locator('tbody .index-browser-disclosure').first();
     await expandOutput.evaluate(n=>n.scrollIntoView({block:'center',inline:'nearest'}));
     await expandOutput.click();
+    await openBranch('script');
     await apply('Push size = IF(is_push, data_length, 0)','script');
     const pushes=ws.locator('td[data-formula="Push size"]');
     await pushes.filter({hasText:'65'}).first().waitFor();

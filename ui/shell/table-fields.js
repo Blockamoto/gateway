@@ -78,7 +78,7 @@ window.GatewayTableFields=(()=>{
         for(const [i,key] of keys.entries()){
           const box=make('input'),id=kind+'.'+key;
           box.dataset.field=id;
-          box.type='checkbox';box.checked=!hiddenFields.has(id);box.disabled=i===0&&group!=='headers';
+          box.type='checkbox';box.checked=!hiddenFields.has(id);box.disabled=i===0;
           const item=label(display(key),box);item.prepend(box);
           item.dataset.choice=(title+' '+display(key)+' '+key).toLowerCase();
           const def=formulas?.definition(kind,key);
@@ -135,9 +135,12 @@ window.GatewayTableFields=(()=>{
         if(!grid||!valid())break;
         const child=await grid.reveal(pos,i<path.length-1,valid,i===0?value.metadata?.block_hash||value.block_hash:undefined);
         if(!child||!valid())break;
-        const next=child.querySelector('.btc-sheet[data-sheet-kind="'+path[i+1][0]+'"]');
-        const branch=next?.closest('.sheet-branch');
-        if(branch)branch.open=true;
+        const target=path[i+1]?.[0];
+        if(!target)break;
+        const branch=child.querySelector(':scope > .sheet-branch[data-branch="'+target+'"]');
+        if(branch)await branch.gatewayOpen();
+        if(!valid())break;
+        const next=(branch||child).querySelector('.btc-sheet[data-sheet-kind="'+target+'"]');
         grid=next?.gatewaySheet;
       }
     }
@@ -164,12 +167,23 @@ window.GatewayTableFields=(()=>{
 
     function mountBlock(blockRow,sessionSignal){
       const panel=make('div',undefined,'sheet-expanded');
-      const branch=name=>{
-        const section=details(name,panel);
-        section.className='sheet-branch';section.open=true;
+      // Render only the branch being opened. A locator jump uses this
+      // same path so the requested row is visible without opening siblings.
+      function branch(parent,kind,name,load){
+        const section=details(name,parent);
+        section.className='sheet-branch';section.dataset.branch=kind;
+        let pending;
+        function ensure(){
+          if(!section.open||!section.isConnected)return;
+          if(!pending)pending=Promise.resolve(load?.()).finally(()=>{pending=null;});
+          return pending;
+        }
+        section.addEventListener('toggle',ensure);
+        section.gatewayOpen=()=>{section.open=true;return ensure();};
         return section;
-      };
-      const header=branch('Header'),transactions=branch('Transactions');
+      }
+      const header=branch(panel,'headers','Header',()=>view.headerGrid?.applyFields());
+      const transactions=branch(panel,'transactions','Transactions',()=>view.open());
       const feedback=make('p','','index-browser-status');feedback.setAttribute('role','status');
       const tree=make('div',undefined,'table-source-tree');
       transactions.append(feedback,tree);
@@ -220,13 +234,23 @@ window.GatewayTableFields=(()=>{
           expand:(section,data,childSignal)=>{
             const row=rowFor(data);
             const tx={tx_index:row.tx_index,txid:row.txid,output_count:row.output_count,_tx:kind==='transactions'?row:base._tx};
+            function child(key,name,address,context){
+              let mounted=false;
+              const part=branch(section,key,name,()=>{
+                if(childSignal.aborted)return;
+                if(!mounted){
+                  mounted=true;
+                  nested(part,key,address,context,childSignal);
+                }else part.querySelector('.btc-sheet')?.gatewaySheet?.applyFields();
+              });
+            }
             if(kind==='transactions'){
-              nested(section,'inputs',{tx_index:row.tx_index},tx,childSignal);
-              nested(section,'outputs',{tx_index:row.tx_index},tx,childSignal);
+              child('inputs','Inputs',{tx_index:row.tx_index},tx);
+              child('outputs','Outputs',{tx_index:row.tx_index},tx);
             }else{
               const selector={...coords,[ordinal[kind]]:row[ordinal[kind]]};
-              if(kind==='inputs')nested(section,'witnesses',selector,{...tx,input_index:row.input_index},childSignal);
-              nested(section,'script',selector,{owner:kind,row,tx:base._tx},childSignal);
+              if(kind==='inputs')child('witnesses','Witness items',selector,{...tx,input_index:row.input_index});
+              child('script','Script tokens',selector,{owner:kind,row,tx:base._tx});
             }
           }
         });
@@ -282,6 +306,7 @@ window.GatewayTableFields=(()=>{
       const view={
         panel,header,
         async open(){
+          if(!transactions.open)return;
           if(!controller)return openBlock();
           if(loadingBlock||current.storage==='gateway-raw-segment-v3')return;
           if(await sparsePolicy?.()&&panel.isConnected&&!loadingBlock)return openBlock();

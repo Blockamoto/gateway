@@ -158,9 +158,23 @@
         showTable();
         if(f.sourceKey)open(true,{long:true});else inspect(f);
       },f.sourceKey?'View saved ranges for '+f.name:'Inspect '+description+(f.formula?' formula':''),'tf-track-name');
-      const badge=node('span',f.formula?'ƒx':'','tf-track-type');
-      badge.setAttribute('aria-hidden','true');
-      title.append(positions.grip(f.id,f.name),badge,label);
+      const access=win.GatewayExpressions.access(f.member||f);
+      const historyFrom=jobs.state(f.id).historyFrom;
+      const hint=access.label+' · '+access.detail;
+      const badge=node('span',null,'tf-track-access');
+      const glyph=historyFrom==null?'M14 2 4 14h7l-1 8 10-12h-7z':
+        'M3 4v6h6M3 10a9 9 0 1 1 2 8M12 7v5l4 2';
+      row.dataset.access=historyFrom==null?'on-demand':'history';
+      if(historyFrom!=null)row.dataset.historyFrom=String(historyFrom);
+      badge.title=hint;badge.setAttribute('role','img');badge.setAttribute('aria-label',hint);
+      badge.append(layout.icon([glyph],glyph));
+      label.setAttribute('aria-description',hint);
+      title.append(positions.grip(f.id,f.name),badge);
+      if(f.formula){
+        const formula=node('span','ƒx','tf-track-type');
+        formula.setAttribute('aria-hidden','true');title.append(formula);
+      }
+      title.append(label);
       if(relocated){
         const path=node('small',titles[f.group],'tf-origin');
         path.title=description;title.append(path);
@@ -171,6 +185,8 @@
       }
       controls.make(track,description,[f.id]);
       attachLane(track,f.id,description);
+      track.definition.access=hint;
+      track.definition.historyFrom=historyFrom;
       tracks.set(f.id,track);
     }
     function addGroup(parent,group,depth){
@@ -299,8 +315,12 @@
         definition.status=state.message;
         let ranges=state?.coverage||[];
         if(f.member&&matching.length){
-          ranges=[...ranges,...matching.filter(r=>r.verified)];
-          definition.pending.push(...matching.filter(r=>!r.verified));
+          // A whole-book run can include rows before a formula's starting
+          // block. Those rows have no value for this particular field.
+          const start=state.historyFrom;
+          const eligible=start==null?matching:matching.filter(r=>r.from<=start&&r.to>=start).map(r=>({...r,from:start}));
+          ranges=[...ranges,...eligible.filter(r=>r.verified)];
+          definition.pending.push(...eligible.filter(r=>!r.verified));
         }
         if(manage){
           const ready=current.state==='ready';
@@ -322,9 +342,12 @@
         d.epoch=epoch;
         d.coverage=summary.full.map(span);d.partial=summary.partial;
         d.armed=branch.row.dataset.armed==='true';
-        const mark=controls.ranges.common(branch.controlIds);
+        const armed=branch.controlIds.filter(id=>states.get(id).armed);
+        const ids=armed.length?armed:branch.controlIds;
+        const mark=controls.ranges.common(ids),origin=controls.ranges.origin(ids);
+        d.historyFrom=Number.isSafeInteger(origin)?origin:null;
         d.local=mark==='mixed'?null:mark;
-        d.mixed=mark==='mixed';
+        d.mixed=mark==='mixed'||origin==='mixed';
         const active=branch.controlIds.map(id=>states.get(id)).filter(s=>s.busy||s.following);
         const first=active[0];
         d.running=first&&active.every(s=>s.from===first.from&&s.to===first.to)?first:null;
@@ -334,11 +357,12 @@
       redraw();
     }
     function update(next){
+      const changedFields=model?.book.fields!==next.book.fields;
       model=next;
       const {book,savedSources,runs,segments}=model;
       const source=JSON.stringify([savedSources,runs,segments]);
-      const signature=JSON.stringify([book.fingerprint,book.hidden,source]);
-      if(structure!==signature){
+      const signature=JSON.stringify([book.fingerprint,book.hidden,source,workbook.secondary?.()?.definitions]);
+      if(structure!==signature||changedFields){
         structure=signature;
         columns=catalogue(book);
         jobs?.sync(columns);
@@ -361,7 +385,7 @@
       lookup:id=>lanes.find(l=>l.definition.id===id)?.definition,
       tip:controls.tip,stats:controls.stats,review:controls.review,stop:controls.stop
     });
-    return {draw,show,update,reveal,markedRange,viewRange,refresh:()=>jobs?.refresh()};
+    return {draw,show,update,reveal,markedRange,viewRange,refresh:()=>jobs?.refresh(),replayed:revision=>jobs?.replayed(revision)};
   }
   win.GatewayTableTimeline={mount,catalogue};
 })(typeof window==='undefined'?globalThis:window);

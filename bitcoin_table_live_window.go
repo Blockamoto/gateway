@@ -139,7 +139,11 @@ func (s *tableSegments) appendWindow(ctx context.Context, pin tableStorePin, h *
 	if w.Pending != nil {
 		// Fail before publication on damaged, ambiguous or unsafe ownership.
 		// Repeat the inventory after publication for recovery and new claims.
-		if _, err := pin.windowReleases(ctx, h, false); err != nil {
+		remove, err := pin.windowReleases(ctx, h, false)
+		if err != nil {
+			return err
+		}
+		if err := pin.releaseWindowSecondaries(ctx, h, remove, false); err != nil {
 			return err
 		}
 	}
@@ -168,14 +172,16 @@ func (s *tableSegments) resumeWindow(ctx context.Context, status tableSegmentSta
 		delete(s.checks, status.ID)
 		return nil, 409, fmt.Errorf("the rolling window changed. Reopen the source")
 	}
-	if h.Window.Pending == nil {
-		return status, 200, nil
+	if h.Window.Pending != nil {
+		status, err = s.finishWindow(ctx, pin, &h)
+		if err != nil {
+			return nil, 503, err
+		}
 	}
-	out, err := s.finishWindow(ctx, pin, &h)
-	if err != nil {
-		return nil, 503, err
+	if status.State == "ready" {
+		s.refreshLiveSecondaries(ctx, pin, &h)
 	}
-	return out, 200, nil
+	return status, 200, nil
 }
 
 func (s *tableSegments) finishWindow(ctx context.Context, pin tableStorePin, h *tableSegmentHead) (out tableSegmentStatus, err error) {
@@ -195,6 +201,9 @@ func (s *tableSegments) finishWindow(ctx context.Context, pin tableStorePin, h *
 	}
 	remove, err := pin.windowReleases(ctx, &saved, true)
 	if err != nil {
+		return out, err
+	}
+	if err = pin.releaseWindowSecondaries(ctx, &saved, remove, true); err != nil {
 		return out, err
 	}
 	// A full catalogue can take time. Require current coverage at the

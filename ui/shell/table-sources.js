@@ -149,7 +149,7 @@
     coverageDetails.append(node('summary','Coverage by field'),ranges);
     page.append(heading,controls,change,bounds,options,confirmation,status,summary,detail,coverageDetails,results);
 
-    let pendingRun=null;
+    let pendingRun=null,secondary=null;
     const calc=host.GatewayTableCalculations.mount({doc,node,button,id,tabs,panel,message,workbook,downloads,
       refresh:()=>refresh(),
       change:()=>{
@@ -158,11 +158,11 @@
         }
         onChange();
       },
-      lock:saving=>{segmentTab.disabled=tab.disabled=close.disabled=saving;calc.lock(saving);onChange();},
+      lock:saving=>{segmentTab.disabled=tab.disabled=close.disabled=saving;calc.lock(saving);secondary?.lock(saving);onChange();},
       activate:()=>activate(true)});
-    const segments=host.GatewayTableSegments.mount({doc,node,button,id,tabs,panel,message,
+    const segments=host.GatewayTableSegments.mount({doc,node,button,id,tabs,panel,message,indexTabs:workbook.indexTabs,
       fields:selected,markedRange,change:()=>{calc.setLongRuns(segments.catalogue());onChange();},show:()=>activate({long:true}),
-      lock:flag=>{tab.disabled=close.disabled=flag;calc.lock(flag);onChange();}});
+      lock:flag=>{tab.disabled=close.disabled=flag;calc.lock(flag);secondary?.lock(flag);onChange();}});
     const segmentTab=tabs.querySelector('#tf-segment-tab');
     const segmentPage=panel.querySelector('#tf-segment-page');
     const calculateRun=button('segment-calculate','Calculate',()=>{
@@ -187,6 +187,10 @@
     segmentPage.querySelector('.tf-segment-actions').after(actions);
     const runFind=host.GatewayTableFind.mount({doc,node,id,button,panel,page:segmentPage,
       after:actions,selected:segments.getCurrent,render:(values,grid,current)=>render(values,true,grid,current)});
+    secondary=host.GatewayTableSecondary?.mount({doc,node,id,button,tabs,panel,message,indexTabs:workbook.indexTabs,
+      activate:()=>activate({secondary:true}),
+      checked:()=>calc.runs.tracks().filter(row=>row.verified).map(row=>row.revision),
+      render:(values,grid,canOpen)=>{grid.replaceChildren();render(values,true,grid,canOpen);}});
     new win.MutationObserver(checkSegment).observe(segmentPage,{attributes:true,attributeFilter:['data-state','data-running']});
     checkSegment();
     let current=null,reader=null,writer=null,lookup=null,previous=null,needsCheck=false,dirty=false,anchors=null;
@@ -254,6 +258,7 @@
         }
       }
       calc.lock(!!writer||segments.locked());
+      secondary?.lock(!!writer||segments.locked()||calc.locked());
       calc.sync(valid?current:null,!!reader);
       onChange();
     }
@@ -296,7 +301,8 @@
         confirmation.hidden=false;confirmation.querySelector('button').focus();return;
       }
       stopReading();writer=new AbortController();sync();notify('Checking Bitcoin data on this device…');
-      let result,failed;
+      const afterSave=workbook.indexTabs?.onSave();
+      let result,failed,indexIssue;
       try{
         if(anchors?.in_hash)data.from_hash=anchors.in_hash;
         if(anchors?.out_hash)data.to_hash=anchors.out_hash;
@@ -313,6 +319,7 @@
             !adding&&result.fields.length!==data.fields.length||data.fields.some(f=>!result.fields.includes(f))||
             adding&&current.fields.some(f=>!result.fields.includes(f)))
           throw Error('The saved fields differ from this selection.');
+        indexIssue=await afterSave?.('bitcoin',result,writer.signal,notify);
       }catch(e){failed=error(e);}
       writer=null;
       if(result&&known(result))channel?.postMessage('updated');
@@ -322,7 +329,7 @@
         return;
       }
       current=result;dirty=false;anchors=null;query.value='';sync();
-      notify(current.state==='ready'?'Saved and verified on this device.':'Only available blocks were indexed. Review the gaps below.');
+      notify(indexIssue||(current.state==='ready'?'Saved and verified on this device.':'Only available blocks were indexed. Review the gaps below.'),!!indexIssue);
       readRows({scope:scope.value});
     }
     function searchFor(s){
@@ -338,7 +345,7 @@
       token_index:'Instruction',value_sats:'Sats',script_pubkey:'Locking script'};
     function render(values,lookupResult=false,destination=grid,canOpen=ready){
       const columns=new Set();
-      const order=['role','height','tx_index','input_index','output_index','item_index','token_index','value_sats','txid'];
+      const order=['role','value','type','height','tx_index','input_index','output_index','item_index','token_index','value_sats','txid'];
       for(const row of values)for(const k of Object.keys(row))columns.add(k);
       const keys=[...new Set([...order.filter(k=>columns.has(k)),...columns])];
       const header=destination.createTHead().insertRow();
@@ -432,6 +439,7 @@
       saving:()=>!!writer||calc.locked()||segments.locked(),
       runs:()=>calc.runs.tracks(),
       lock:flag=>{
+        secondary?.lock(flag||!!writer||calc.locked()||segments.locked());
         tab.disabled=flag||calc.locked()||segments.locked();
         segmentTab.disabled=flag||calc.locked()||!!writer;
         calc.lock(flag||!!writer||segments.locked());
@@ -440,14 +448,16 @@
         pendingRun=typeof calculating==='string'?calculating:null;
         selectedPage=active&&!calculating;page.hidden=!selectedPage;
         const long=!!(active&&calculating?.long);
-        tab.setAttribute('aria-pressed',String(selectedPage));calc.show(!!(active&&calculating&&!long));
+        const lookup=!!(active&&calculating?.secondary);
+        tab.setAttribute('aria-pressed',String(selectedPage));calc.show(!!(active&&calculating&&!long&&!lookup));
+        secondary?.show(lookup);
         segments.show(long);
         if(long&&calculating.id)segments.select(calculating.id);
         runFind.update();
-        if(active&&!long)refresh();else stopReading();
+        if(active&&!long&&!lookup)refresh();else stopReading();
       },
       refresh(){segments.refresh();refresh();},
-      suspend(){runFind.clear();segments.suspend();stopReading();dirty=false;anchors=null;selectedPage=false;pendingRun=null;calc.reset();},
+      suspend(){secondary?.suspend();runFind.clear();segments.suspend();stopReading();dirty=false;anchors=null;selectedPage=false;pendingRun=null;calc.reset();},
       saved(){
         if(!current||current.state==='empty'||(!current.revision&&!known(current)))return null;
         const state=runStatus();

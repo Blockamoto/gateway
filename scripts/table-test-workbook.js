@@ -42,6 +42,7 @@ async function prepare(recipe) {
   const engine = GatewayExpressions.compile({ ...config, columns });
   for (const field of engine.fields) {
     for (const ref of field.references) {
+      if (field.children.some(c=>c.ref===ref)) continue;
       const scope = ref.startsWith('parent_block.') ? 'blocks' :
         ref.startsWith('parent_tx.') ? 'transactions' : field.scope;
       assert(columns[scope].includes(ref.split('.').at(-1)) ||

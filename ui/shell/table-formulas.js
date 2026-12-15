@@ -15,38 +15,81 @@ window.GatewayTableFormulas=(()=>{
   const fixed=window.GatewayBitcoinFormulas.fixed;
   function executor(){
     let worker,queue=Promise.resolve(),id=0;
-    function send(payload){
+    function send(payload,signal){
       return new Promise((resolve,reject)=>{
+        signal?.throwIfAborted();
         if(!worker)worker=new Worker('/shell/table-worker.js');
         const ticket=++id;
+        const cancel=()=>stop('Calculation cancelled.');
+        const finish=()=>{
+          clearTimeout(timer);signal?.removeEventListener('abort',cancel);
+          worker.onmessage=worker.onerror=null;
+        };
         const stop=message=>{
-          clearTimeout(timer);worker.terminate();worker=null;reject(Error(message));
+          finish();worker.terminate();worker=null;reject(Error(message));
         };
         const budget=window.GatewayExpressions.batchMilliseconds(payload.rows);
         const timer=setTimeout(()=>stop('Function execution timed out.'),budget+500);
+        signal?.addEventListener('abort',cancel,{once:true});
         worker.onmessage=({data})=>{
           if(data.id!==ticket)return;
-          clearTimeout(timer);
+          finish();
           if(data.error)reject(Error(data.error));else resolve(data.result);
         };
         worker.onerror=()=>stop('Could not start the JavaScript engine.');
         try{worker.postMessage({...payload,id:ticket});}catch(e){stop(errorText(e));}
       });
     }
-    return payload=>{
-      const next=queue.then(()=>send(payload));
+    return (payload,signal)=>{
+      const next=queue.then(()=>send(payload,signal));
       queue=next.catch(()=>{});
       return next;
     };
+  }
+  // A row repaint can overlap a page read. Keep at most two blocks in
+  // flight across both, and discard each page of wire bytes after use.
+  function blockQueue(){
+    const waiting=[];
+    let active=0;
+    function next(){
+      if(!waiting.length||active>=2)return;
+      ++active;
+      waiting.shift()().finally(()=>{--active;next();});
+    }
+    return task=>new Promise((resolve,reject)=>{
+      waiting.push(()=>task().then(resolve,reject));next();
+    });
+  }
+  // Only the transaction definitions reachable from a block aggregate
+  // belong in its worker. A recipe may also contain expensive or unrelated
+  // JavaScript, fixed references and other transaction-level calculations.
+  function transactionPlan(plan,config,children){
+    const fields=new Map(plan.fields.filter(f=>f.scope==='transactions').map(f=>[norm(f.name),f]));
+    const functions=new Map(plan.functions.map(f=>[f.name.toUpperCase(),f]));
+    const used=new Set();
+    function visit(f){
+      if(!f||used.has(f))return;
+      used.add(f);
+      if(f.scope)for(const ref of f.references)visit(fields.get(ref));
+      for(const call of f.calls)visit(functions.get(call));
+    }
+    for(const child of children)if(child.field)visit(fields.get(child.key));
+    const defs=[...fields.values()].filter(f=>used.has(f));
+    const book={formulas:defs.map(({scope,source})=>({scope,source})),
+      functions:plan.functions.filter(f=>used.has(f)&&!f.external).map(f=>f.source),
+      external:config.external.filter(fn=>used.has(functions.get(fn.name.toUpperCase())))};
+    return {children,book,keys:new Set(defs.flatMap(f=>f.references)),
+      prior:[...new Set(defs.flatMap(f=>f.priorFields))]};
   }
   function create(doc,root,redraw,hiddenFields=window.GatewayBitcoinSheet.defaults()){
     const {compile,builtins,summable}=window.GatewayExpressions;
     const standards=builtins.map(name=>window.GatewayExpressions.inspectBuiltin(name));
     const {titles,display}=window.GatewayBitcoinSheet;
-    const catalogue=window.GatewayBitcoinFormulas;
+    const catalogue=window.GatewayBitcoinFormulas,definitions=window.GatewayTableIndexDefinitions;
     const {columns,compare,positionOf}=catalogue.create(window.GatewayBitcoinSheet,window.GatewayExpressions);
-    const run=executor();
+    const run=executor(),readBlock=blockQueue();
     let book=empty(),engine=compile(),external=[],version=0,editing=null,busy=false;
+    const historyDisplay=window.GatewayTableCalculations?.historyDisplay?.(()=>{version++;redraw();});
     const fields=scope=>engine.fields.filter(f=>f.scope===scope);
     const namesFor=scope=>{
       const keys=[...columns[scope]];
@@ -59,7 +102,7 @@ window.GatewayTableFormulas=(()=>{
         const valid=new Set([...namesFor(field.scope),...plan.fields.filter(f=>f.scope===field.scope).map(f=>norm(f.name))]);
         const pins=new Set();
         for(const ref of field.references){
-          if(valid.has(ref))continue;
+          if(valid.has(ref)||field.children.some(c=>c.ref===ref))continue;
           const match=fixed.exec(ref);
           if(!match||!columns[match[3]?match[3]+'s':match[2]?'transactions':'blocks'].includes(match[5]))
             fail('Unknown field '+ref+' in '+titles[field.scope]+'.');
@@ -84,6 +127,11 @@ window.GatewayTableFormulas=(()=>{
            next.descriptions.some(s=>typeof s!=='string'||s.length>1024))fail('Each function description must fit in 1,024 characters.');
         if(next.descriptions.some(Boolean))clean.descriptions=[...next.descriptions];
       }
+      if(Object.hasOwn(next,'indexes')){
+        if(!definitions)fail('This recipe uses index tabs. Refresh Gateway before opening it.');
+        clean.indexes=definitions.clean(next.indexes);
+        if(!clean.indexes.length)fail('An empty index list is invalid. Export the recipe again.');
+      }
       if(clean.formulas.some(f=>/[\r\n]/.test(f.source)))fail('Use one line per formula.');
       return clean;
     }
@@ -92,6 +140,7 @@ window.GatewayTableFormulas=(()=>{
       const finish=js=>{
         const plan=compile({...execution(clean,js),columns});
         checkReferences(plan);
+        definitions?.validate(clean.indexes,plan.fields);
         return accept({book:clean,engine:plan,external:js});
       };
       const sources=jsSources(clean);
@@ -103,7 +152,7 @@ window.GatewayTableFormulas=(()=>{
       const {book:b,engine:e}=data;
       const payload={format,runtime,expressions,recipe:b,fingerprint:e.fingerprint,
         dependencies:e.functions.map(f=>({name:f.name,sourceHash:f.sourceHash,fingerprint:f.fingerprint}))};
-      if(b.descriptions)payload.packageHash=window.GatewayExpressions.packageDigest(payload);
+      if(b.descriptions||b.indexes)payload.packageHash=window.GatewayExpressions.packageDigest(payload);
       return payload;
     }
     function sameIdentity(data,expected){
@@ -155,7 +204,8 @@ window.GatewayTableFormulas=(()=>{
         if(!sameIdentity(data,expected))fail('A formula or function is missing or its fingerprint has changed.');
         if(expected.packageHash!==data.packageHash||
           (Object.hasOwn(data.recipe,'descriptions')&&!expected.packageHash))
-          fail('The recipe package has changed. Check the function descriptions and export it again.');
+          fail(data.recipe.indexes?'The recipe package has changed. Check the index tabs and export it again.':
+            'The recipe package has changed. Check the function descriptions and export it again.');
       };
       const bundled=Array.isArray(data.dependencies)&&data.dependencies.some(d=>typeof d?.name==='string'&&api.formerlyBundled(d.name.toUpperCase()));
       if(bundled){
@@ -180,14 +230,17 @@ window.GatewayTableFormulas=(()=>{
     }
     // Fixed references are read from local Table APIs only. Never fetch a
     // missing block from peers or perform a write during recalculation.
-    async function fixedValue(ref,requests){
+    async function fixedValue(ref,requests,signal){
       const [,block,tx,kind,index,key]=fixed.exec(ref);
       const load=async(path,params)=>{
         const url='/api/v1/table/'+path+'?'+new URLSearchParams({...params,formula_data:1,limit:1,offset:0});
-        if(!requests.has(url))requests.set(url,fetch(url,{signal:AbortSignal.timeout(5000)}).then(async response=>{
-          if(!response.ok)fail('Fixed reference unavailable at '+ref+'.');
-          return response.json();
-        }));
+        if(!requests.has(url)){
+          const timeout=AbortSignal.timeout(5000);
+          requests.set(url,fetch(url,{signal:signal?AbortSignal.any([signal,timeout]):timeout}).then(async response=>{
+            if(!response.ok)fail('Fixed reference unavailable at '+ref+'.');
+            return response.json();
+          }));
+        }
         return requests.get(url);
       };
       const hash=block.length===64;
@@ -203,15 +256,83 @@ window.GatewayTableFormulas=(()=>{
       const item=child.rows?.[0];
       return item?.[(kind||'tx')+'_index']===Number(pos)?item[key]??null:null;
     }
-    async function evaluate(scope,raw,ancestors={}){
+    async function transactionValues(group,block,pins,signal){
+      const {children,book,keys,prior}=group;
+      const {height,block_hash}=block;
+      let count=block.transaction_count;
+      // The list can lack metadata for a locally retained body. In that case
+      // take the verified count from the first read. Match the parser bound.
+      const valid=n=>Number.isSafeInteger(n)&&n>=1&&n<=100000;
+      if(!Number.isSafeInteger(height)||height<0||height>2147483647||typeof block_hash!=='string'||!/^[a-f0-9]{64}$/.test(block_hash)||
+         count!=null&&!valid(count))return {};
+      const sources=columns.transactions.filter(k=>keys.has(k));
+      const rows=[],computed=[],limit=200;
+      for(let offset=0;count==null||offset<count;offset+=limit){
+        signal?.throwIfAborted();
+        const query=new URLSearchParams({view:'transactions',height,block_hash,formula_data:1,offset,limit,sort:'tx_index',order:'asc'});
+        const timeout=AbortSignal.timeout(15000);
+        const response=await fetch('/api/v1/table/block?'+query,{
+          credentials:'same-origin',signal:signal?AbortSignal.any([signal,timeout]):timeout
+        });
+        if(!response.ok)return {};
+        const page=await response.json();
+        signal?.throwIfAborted();
+        count??=page.transaction_count;
+        if(page.state!=='ready'||page.height!==height||page.block_hash!==block_hash||!valid(count)||
+           page.header?.block_hash!=null&&page.header.block_hash!==block_hash||
+           page.transaction_count!==count||page.total!==count||page.unfiltered_total!==count||
+           !Array.isArray(page.rows)||page.rows.length!==Math.min(limit,count-offset)||
+           page.rows.some((r,i)=>r?.tx_index!==offset+i||r.height!=null&&r.height!==height||
+             r.block_hash!=null&&r.block_hash!==block_hash))return {};
+        let values;
+        if(book.formulas.length){
+          const refs={},ordered=Object.fromEntries(prior.map(k=>[k,page.ordered?.[k]]));
+          const parentBlock={...block,header:page.header,transaction_count:count,
+            length:page.length??block.length,body_end:page.body_end??block.body_end,
+            count_offset:page.count_offset??block.count_offset,count_length:page.count_length??block.count_length};
+          for(const key of keys){
+            const parent=catalogue.parentValue(key,{block:parentBlock});
+            if(parent!==undefined)refs[key]=parent;
+            else if(Object.hasOwn(pins,key))refs[key]=pins[key];
+          }
+          // The worker also keeps long built-in byte loops off the UI thread.
+          const batch=page.rows.map(r=>({position:r.tx_index,ordered,refs,
+            data:Object.fromEntries(sources.map(k=>[k,r[k]??null]))}));
+          values=await run({action:'evaluate',book,scope:'transactions',rows:batch,cellErrors:true},signal);
+        }
+        for(const [i,row] of page.rows.entries()){
+          const raw={tx_index:row.tx_index},result={};
+          for(const {key,field} of children){
+            if(!field)raw[key]=row[key];
+            else{
+              // Keep only candidate numbers. The expression engine accepts
+              // integer text up to 1,234 characters, never whole byte buffers.
+              const value=values[i]?.[field];
+              result[field]=typeof value==='object'||typeof value==='string'&&value.length>1234?null:value;
+            }
+          }
+          rows.push(raw);computed.push(result);
+        }
+      }
+      return window.GatewayExpressions.transactionValues(children,rows,computed,count);
+    }
+    async function evaluate(scope,raw,ancestors={},{signal,onRow}={}){
       const plan=engine,config=execution(book,external),defs=fields(scope);
-      const refs={},keys=new Set(defs.flatMap(f=>f.references)),requests=new Map(),lookups=[];
+      // A checked total can fill an unknown cell in the grid only. Neither
+      // formula inputs nor the returned calculation can consume that value.
+      const display=scope==='blocks'&&onRow&&await historyDisplay?.forRows(defs,raw,signal);
+      const paint=(i,value)=>onRow?.(i,display?display(raw[i],value):value);
+      const available=defs.filter(f=>f.historyFrom==null||raw.some(r=>r.height===f.historyFrom));
+      const refs={},keys=new Set(available.flatMap(f=>[...f.references,...f.fixedReferences])),requests=new Map(),lookups=[];
       for(const name of keys){
         const parent=catalogue.parentValue(name,ancestors);
         if(parent!==undefined)refs[name]=parent;
-        else if(fixed.test(name))lookups.push(fixedValue(name,requests).then(value=>{refs[name]=value;}));
+        else if(fixed.test(name))lookups.push(fixedValue(name,requests,signal).then(value=>{refs[name]=value;},()=>{
+          signal?.throwIfAborted();refs[name]=null;
+        }));
       }
       if(lookups.length)await Promise.all(lookups);
+      signal?.throwIfAborted();
       const rows=raw.map(r=>({position:positionOf(scope,r),ordered:r.ordered,data:Object.fromEntries(columns[scope].filter(k=>keys.has(k)).map(k=>[k,r[k]??null])),refs}));
       // Keep ordinary formulas on the fast path even when the recipe also
       // contains JavaScript functions used by unrelated row levels.
@@ -223,17 +344,65 @@ window.GatewayTableFormulas=(()=>{
         const fn=functions.get(name);
         return !!fn&&(fn.external||fn.calls.some(needsJS));
       }
-      if(defs.some(f=>f.calls.some(needsJS)))return run({action:'evaluate',book:config,scope,rows,cellErrors:true});
-      window.GatewayExpressions.requestPositions(rows);
-      return rows.map(({data,position,ordered})=>{
-        try{return plan.evaluate(scope,data,{position,ordered,cellErrors:true,resolve:key=>refs[key]})}
-        catch(e){return Object.fromEntries(defs.map(f=>[f.name,{error:errorText(e)}]));}
-      });
+      const javascript=available.some(f=>f.calls.some(needsJS));
+      const errors=e=>Object.fromEntries(defs.map(f=>[f.name,{error:errorText(e)}]));
+      function compute(rows){
+        if(javascript)return run({action:'evaluate',book:config,scope,rows,cellErrors:true},signal);
+        window.GatewayExpressions.requestPositions(rows);
+        return rows.map(({data,position,ordered,refs})=>{
+          try{return plan.evaluate(scope,data,{position,ordered,cellErrors:true,resolve:key=>refs[key]})}
+          catch(e){return errors(e);}
+        });
+      }
+      const owners=available.filter(f=>f.children.length);
+      if(!owners.length){
+        const values=await compute(rows);
+        if(display)values.forEach((value,i)=>paint(i,value));
+        return values;
+      }
+      // Each displayed block stands alone. Never seed a running calculation
+      // from the first visible row, its neighbour, a filter or a page offset.
+      const groups=new Map();
+      return Promise.all(rows.map((row,i)=>readBlock(async()=>{
+        signal?.throwIfAborted();
+        const active=owners.filter(f=>f.historyFrom==null||f.historyFrom===row.position);
+        if(active.length){
+          const key=active.map(f=>f.name).join('/');
+          if(!groups.has(key)){
+            const children=new Map(active.flatMap(f=>f.children.map(c=>[c.ref,c])));
+            groups.set(key,transactionPlan(plan,config,[...children.values()]));
+          }
+          try{
+            const values=await transactionValues(groups.get(key),raw[i],refs,signal);
+            row={...row,refs:{...refs,...values}};
+          }catch{signal?.throwIfAborted();} // Missing local data leaves the aggregate unknown.
+        }
+        signal?.throwIfAborted();
+        let value;
+        try{[value]=await compute([row]);}
+        catch(e){signal?.throwIfAborted();value=errors(e);}
+        paint(i,value);
+        return value;
+      })));
     }
     function node(tag,text,cls){
       const el=doc.createElement(tag);
       if(text!==null&&text!==undefined)el.textContent=text;
       if(cls)el.className=cls;
+      return el;
+    }
+    function access(field){
+      const {label,detail}=window.GatewayExpressions.access(field);
+      const from=field?.historyFrom;
+      if(from==null)return {label,detail};
+      const hint='Use Index → Calculate with a saved range from block '+from.toLocaleString('en-US')+'.';
+      return {label:label+' · '+window.GatewayExpressions.originText(from),detail:detail+' '+hint,hint};
+    }
+    function badge(field){
+      const {label,detail}=access(field);
+      const el=node('small',label,'tf-field-access');
+      el.title=detail;
+      if(field?.historyFrom!=null)el.dataset.historyFrom=String(field.historyFrom);
       return el;
     }
     const id=(el,name,label)=>{
@@ -299,12 +468,40 @@ window.GatewayTableFormulas=(()=>{
       const draft=input.value!==initialText?input.value:'';
       edit(null,false);
       input.value=draft;input.focus();
+      if(draft)previewAccess(draft);
     },'New calculated field');
     const apply=button('apply','✓',()=>action(()=>changeField(false)),'Apply formula','tf-primary');
     const label=button('expand','ƒx',expandFormula,'Open formula editor','tf-fx');
     const stamp=node('span',null,'tf-stamp');
     const choices=select('insert','Insert a field or function');
+    const note=id(node('div',null,'tf-access-note'),'access');
+    const expandedNote=id(node('div',null,'tf-access-note'),'expanded-access');
+    input.setAttribute('aria-describedby',note.id);
+    function showAccess(target,field){
+      target.replaceChildren();
+      if(!field)return;
+      const {hint,detail}=access(field);
+      target.append(badge(field),node('span',target===note&&hint?hint:detail));
+    }
+    // Use the same linker for draft hints and saved definitions. In
+    // particular, a formula may inherit history through an ordinary reference.
+    let previewTimer;
+    function previewAccess(source,target=note){
+      clearTimeout(previewTimer);
+      showAccess(target,null);
+      if(!source.includes('='))return;
+      previewTimer=setTimeout(()=>{
+        const formulas=[...book.formulas],i=editing?engine.fields.indexOf(editing):formulas.length;
+        formulas[i]={scope:scope.value,source:source.replace(/[\r\n]+/g,' ')};
+        try{
+          const draft=compile({...execution(book,external),formulas,columns});
+          checkReferences(draft);showAccess(target,draft.fields[i]);
+        }catch{} // Incomplete expressions are explained on Apply.
+      },180);
+    }
     function syncOptions(){
+      clearTimeout(previewTimer);
+      showAccess(note,editing);
       scope.dataset.intent=editing?'edit':'new';
       for(const option of scope.options){
         const intent=editing?.scope===option.value?'Edit':'New';
@@ -326,15 +523,31 @@ window.GatewayTableFormulas=(()=>{
         }
         if(g.children.length)choices.append(g);
       };
-      group('Bitcoin formulas',catalogue.definitions.filter(d=>d.scope===scope.value),d=>['@'+d.key,d.name]);
-      group('Source data',Object.entries(catalogue.sources[scope.value]||{}),([key,name])=>[key,name]);
+      group('Bitcoin formulas · On demand',catalogue.definitions.filter(d=>d.scope===scope.value),d=>['@'+d.key,d.name]);
+      group('Source data · On demand',Object.entries(catalogue.sources[scope.value]||{}),([key,name])=>[key,name]);
       const {grids}=window.GatewayBitcoinSheet;
-      group(titles[scope.value],grids[scope.value],key=>[key,display(key)]);
+      group(titles[scope.value]+' · On demand',grids[scope.value],key=>[key,display(key)]);
       // Formula-only labels have no raw key. They are available in Bitcoin
       // formulas and, once saved, as references in Calculated fields.
-      if(scope.value==='blocks')group('Header',grids.headers.filter(key=>columns.blocks.includes(key)),key=>[key,display(key)]);
-      group('Calculated fields',fields(scope.value).filter(f=>f!==editing),f=>['['+f.name+']',f.name]);
-      group('Parent fields',namesFor(scope.value).filter(k=>k.includes('.')),k=>[k,k]);
+      if(scope.value==='blocks')group('Header · On demand',grids.headers.filter(key=>columns.blocks.includes(key)),key=>[key,display(key)]);
+      group('Calculated fields',fields(scope.value).filter(f=>f!==editing),f=>[
+        '['+f.name+']',f.name+' · '+access(f).label,access(f).detail
+      ]);
+      if(scope.value==='blocks'){
+        const totals=new Set(['Output sats',...fields('transactions').map(f=>f.name),...summable.transactions]);
+        const previous=new Set(['Block output sats',...fields('blocks').filter(f=>f!==editing).map(f=>f.name),...window.GatewayExpressions.blockNumbers]);
+        group('All transactions in this block · On demand',totals,k=>{
+          const text='SUM([transactions.'+k+'])';
+          return [text,text,'Add any calculated transaction field to your recipe first.'];
+        });
+        group('Earlier blocks · Needs history from Genesis',previous,k=>{
+          const text='SUM_BEFORE(['+k+'])';
+          return [text,text,'Adds every earlier block from Genesis up to this block.'];
+        });
+        const example='SUM_BEFORE([My block field],169)';
+        group('Choose a start · Needs history',[example],text=>[text,text,'Replace My block field with a numeric field and 169 with the first required block.']);
+      }
+      group('Parent fields · On demand',namesFor(scope.value).filter(k=>k.includes('.')),k=>[k,k]);
       const user=engine.functions.map(f=>({...f,description:book.descriptions?.[book.functions.findIndex(s=>s.trim()===f.source)]}));
       group('Your functions',user.filter(f=>f.mode!=='prefix'),f=>[
         f.name+'()',f.name+'('+f.parameters.join(', ')+')',f.description,f.parameters.length
@@ -346,7 +559,14 @@ window.GatewayTableFormulas=(()=>{
       group('Functions',standards.filter(f=>f.mode!=='prefix').sort((a,b)=>a.name.localeCompare(b.name)),f=>[f.name+'()',f.name,f.description,f.arity]);
       fieldList.replaceChildren();
       option(fieldList,'','Fields · '+engine.fields.length);
-      engine.fields.forEach((f,i)=>option(fieldList,String(i),f.name+' · '+titles[f.scope]));
+      const byAccess=new Map();
+      engine.fields.forEach((f,i)=>{
+        const {label,detail}=access(f);
+        if(!byAccess.has(label)){
+          const group=node('optgroup');group.label=label;byAccess.set(label,group);fieldList.append(group);
+        }
+        option(byAccess.get(label),String(i),f.name+' · '+titles[f.scope]).title=detail;
+      });
       fieldList.value=editing?String(engine.fields.indexOf(editing)):'';
       fieldList.disabled=!engine.fields.length;
       remove.hidden=!editing;
@@ -382,12 +602,14 @@ window.GatewayTableFormulas=(()=>{
       edit(null,false);
       const label=key==='offset'||key==='header_offset'?'Source byte position':'Bitcoin field';
       input.placeholder=display(key)+' · '+label+' · '+key;
+      showAccess(note,{scope:kind});
     }
     function showBitcoin(def,focus=true){
       const match=engine.fields.find(f=>f.scope===def.scope&&f.source===def.source);
       scope.value=def.scope;
       edit(match||null,false);
       initialText=input.value=def.source;
+      showAccess(note,match||def);
       if(focus)input.focus({preventScroll:true});
       input.setSelectionRange(0,0);
       input.scrollLeft=0;
@@ -411,6 +633,8 @@ window.GatewayTableFormulas=(()=>{
       if(new TextEncoder().encode(json).byteLength>1024*1024)fail('Recipes must be under 1 MB.');
       if(persist)storeRecipe(json);
       ({engine,book,external}=data);
+      indexTabs?.installed();
+      historyDisplay?.clear(false);
       version++;
       edit(engine.fields[i]||null,false);
       redraw();
@@ -488,6 +712,13 @@ window.GatewayTableFormulas=(()=>{
       const pos=input.selectionStart;
       input.setRangeText(text,pos,input.selectionEnd,'end');
       if(choices.selectedOptions[0]?.dataset.parameters)input.setSelectionRange(pos+text.length-1,pos+text.length-1);
+      previewAccess(input.value);
+      if(text==='SUM_BEFORE([My block field],169)')message('Replace My block field with a numeric block field and 169 with your starting height.');
+      else if(text==='SUM([transactions.Output sats])'&&!fields('transactions').some(f=>norm(f.name)==='output sats'))
+        message('This example uses Output sats. Add it from the Field library before entering the formula.');
+      else if(text==='SUM_BEFORE([Block output sats])'&&!fields('blocks').some(f=>norm(f.name)==='block output sats'))
+        message('This example uses Block output sats. Add it from the Field library before entering the formula.');
+      else message();
       choices.value='';input.focus();
     };
     scope.onchange=()=>{
@@ -495,8 +726,9 @@ window.GatewayTableFormulas=(()=>{
         const draft=input.value!==initialText?input.value:'';
         edit(null,false);input.value=draft;
       }else syncOptions();
+      if(input.value!==initialText)previewAccess(input.value);
     };
-    input.oninput=()=>message();
+    input.oninput=()=>{message();previewAccess(input.value);};
     input.onkeydown=e=>{
       if(e.key==='Enter'){e.preventDefault();apply.click();}
       if(e.key==='Escape')edit(editing);
@@ -504,6 +736,8 @@ window.GatewayTableFormulas=(()=>{
 
     const expanded=dialog('Field formula','expanded');
     const longInput=id(node('textarea'),'long','Full formula');
+    longInput.setAttribute('aria-describedby',expandedNote.id);
+    longInput.oninput=()=>previewAccess(longInput.value,expandedNote);
     longInput.spellcheck=false;longInput.maxLength=4096;
     const instruction=node('p',null,'tf-description');
     const problem=node('div',null,'tf-status');problem.setAttribute('role','alert');
@@ -513,10 +747,13 @@ window.GatewayTableFormulas=(()=>{
       node('p','Use a field name for the current row. Put names with spaces in brackets, such as [Double height]. Select a calculated heading to edit its formula.'),
       node('p','POSITION() counts from zero in the original chain, block, input or output list, witness stack or script. Sorting and filtering leave it unchanged.'),
       node('p','SUM_BEFORE(length) adds the sizes of earlier items under the same parent, even on other pages. On outputs, SUM_BEFORE(value_sats) totals earlier amounts. Missing earlier values give Unknown.'),
+      node('p','On Blocks, SUM([transactions.Output sats]) reads every transaction in the block in its original order. Add Output sats from the Field library first.'),
+      node('p','SUM_BEFORE([Block output sats]) adds earlier blocks from Genesis. Add [Block output sats] to include the current block.'),
+      node('p','SUM_BEFORE([My block field],169) starts at block 169. Replace the field name and starting height as needed. Save continuous history from that height to check later values. Sorting and paging never reset the total.'),
       node('p','COMPACT_SIZE_LEN(n) counts the bytes needed to encode a Bitcoin count or length.'),
       node('p','Use parent_block.height or parent_tx.txid for an ancestor. For a fixed position use [block.0.tx.0.output.0.value_sats]. A full block hash can replace the height. Indexes start at zero.'),
       node('p','The result is Unknown when required data is missing. Opening a block can make more fields available.'));
-    editorActions.append(button('insert-example','Use example',()=>{longInput.value=samples[scope.value];longInput.focus();}),
+    editorActions.append(button('insert-example','Use example',()=>{longInput.value=samples[scope.value];longInput.oninput();longInput.focus();}),
       button('confirm-field','Apply field',()=>action(()=>{
         const value=longInput.value.replace(/[\r\n]+/g,' ');
         const old=input.value;
@@ -524,9 +761,11 @@ window.GatewayTableFormulas=(()=>{
         try{changeField(false);}catch(e){input.value=old;throw e;}
         expanded.close();
       },problem),null,'tf-primary'));
-    expanded.append(instruction,longInput,reference,problem,editorActions);
+    expanded.append(instruction,longInput,expandedNote,reference,problem,editorActions);
     function expandFormula(){
       longInput.placeholder=samples[scope.value];longInput.value=input.value;
+      if(editing&&input.value===initialText)showAccess(expandedNote,editing);
+      else longInput.oninput();
       instruction.textContent=scope.title+' · Enter a field name, an equals sign and a calculation. It applies to every row at this level.';
       message('',false,problem);expanded.showModal();longInput.focus();
     }
@@ -552,10 +791,10 @@ window.GatewayTableFormulas=(()=>{
     purposeLabel.append(purpose);
     const description=node('p',customHelp,'tf-description');
     const help=node('details',null,'tf-help');
-    const signature=node('code'),badge=node('span','Built-in · Read only');
+    const signature=node('code'),readOnly=node('span','Built-in · Read only');
     const heading=node('div',null,'tf-source-heading');
     const makeCopy=button('copy-function','Make a copy',copyFunction,'Edit a copy under a new name','tf-primary');
-    heading.append(signature,badge,makeCopy);
+    heading.append(signature,readOnly,makeCopy);
     const uses=node('div',null,'tf-calls tf-builtins');
     const identity=node('details',null,'tf-help');
     identity.append(node('summary','Function fingerprints'),fnInfo,
@@ -710,7 +949,9 @@ window.GatewayTableFormulas=(()=>{
           if(data.notice)message(data.notice,false,recipeStatus);
           source.textContent=[data.book.name,data.engine.fingerprint,...data.book.functions.map((fn,i)=>
             [data.book.descriptions?.[i],fn].filter(Boolean).join('\n')),
-            ...data.book.formulas.map(f=>titles[f.scope]+'  /  '+f.source)].join('\n\n');
+            ...data.book.formulas.map(f=>titles[f.scope]+'  /  '+f.source),
+            ...(data.book.indexes?.length?['Index tabs · Importing brings in definitions only. No indexing starts on import.',
+              ...data.book.indexes.map(d=>d.name+' · '+d.track+' · '+(d.enabled?'Build when indexing this field':'Manual build'))]:[])].join('\n\n');
         },{definitionsOnly:true});
       },recipeStatus);
     };
@@ -721,7 +962,10 @@ window.GatewayTableFormulas=(()=>{
       const json=JSON.stringify(pack(data),null,2);
       if(new TextEncoder().encode(json).byteLength>1024*1024)fail('Recipes must be under 1 MB.');
       const stored=storeRecipe(JSON.stringify(pack(data)),download);
-      if(stored){book=data.book;syncOptions();fieldIndex?.workChanged();}
+      if(stored){
+        if(book.name!==data.book.name)historyDisplay?.clear();
+        book=data.book;syncOptions();fieldIndex?.workChanged();
+      }
       if(download){
         const a=node('a');
         a.download=(name.replace(/[^\p{L}\p{N}_-]+/gu,'-')||'recipe')+'.table.json';
@@ -740,7 +984,7 @@ window.GatewayTableFormulas=(()=>{
       });
     },recipeStatus));
     const library=window.GatewayTableFieldLibrary.mount({
-      node,id,button,dialog,option,select,prepare,action,message,titles,read:()=>({book,engine}),
+      node,id,button,dialog,option,select,prepare,action,message,titles,access,badge,read:()=>({book,engine}),
       commit:(data,i)=>{
         if(input.value!==initialText)fail('Apply or discard your unfinished formula first.');
         install(data,i);revealField(engine.fields[i]);
@@ -760,7 +1004,7 @@ window.GatewayTableFormulas=(()=>{
     const addLibrary=menuButton('browse-library','Field library…',openLibrary,library.box);
     actions.append(addBitcoin,addLibrary,button('import','Import…',()=>file.click()),button('export','Export JSON',()=>saveRecipe(true)),
       button('save','Save',()=>saveRecipe(false),null,'tf-primary'));
-    recipes.append(node('p','The current recipe is autosaved in this browser. Export its formulas and function definitions to keep a portable copy. Bitcoin data stays local.','tf-description'),
+    recipes.append(node('p','The current recipe is autosaved in this browser. Export formulas, functions and index tabs together. Saved rows and search data stay on this device.','tf-description'),
       recipeName,details,file,review,recipeStatus,actions);
     function openRecipe(){
       incoming=null;review.hidden=true;actions.hidden=false;recipeName.disabled=false;
@@ -768,13 +1012,19 @@ window.GatewayTableFormulas=(()=>{
       addBitcoin.disabled=catalogue.definitions.every(d=>book.formulas.some(f=>f.scope===d.scope&&f.source===d.source));
       details.replaceChildren(node('strong',engine.fields.length+' calculated fields  ·  '+engine.functions.length+' custom functions'));
       for(const field of engine.fields){
-        details.append(button(null,titles[field.scope]+'   /   '+field.name,()=>{recipes.close();inspect(field.scope,null,field.name,true);},field.source));
+        const item=button(null,titles[field.scope]+'   /   '+field.name,()=>{recipes.close();inspect(field.scope,null,field.name,true);},field.source);
+        item.append(badge(field));details.append(item);
+      }
+      if(book.indexes?.length){
+        details.append(node('strong','Secondary index tabs'));
+        for(const d of indexTabs.list())details.append(node('div',d.name+' · '+(titles[d.group]||'Header')+' / '+d.label+
+          (d.automatic?' · Automatic':' · Manual'),'tf-info'));
       }
       const identity=node('details',null,'tf-help');
       identity.append(node('summary','Recipe fingerprint'),node('div',engine.fingerprint,'tf-info'));
-      if(book.descriptions){
+      if(book.descriptions||book.indexes){
         const {packageHash}=pack({book,engine});
-        identity.append(node('p','Package SHA-256 including descriptions'),node('div',packageHash,'tf-info'));
+        identity.append(node('p',book.indexes?'Package SHA-256 including index tabs':'Package SHA-256 including descriptions'),node('div',packageHash,'tf-info'));
       }
       details.append(identity);
       message('',false,recipeStatus);
@@ -783,7 +1033,10 @@ window.GatewayTableFormulas=(()=>{
 
     let fieldIndex;
     function describeWorkbook(data){
-      return {columns,config:execution(data.book,data.external),data:pack(data),fields:data.engine.fields};
+      // Adding a tab must not change the calculation, its replay identity
+      // or the source receipt. Only export the tab in the portable recipe.
+      const {indexes,...recipe}=data.book;
+      return {columns,config:execution(recipe,data.external),data:pack({...data,book:recipe}),fields:data.engine.fields};
     }
     function addIndexField(){
       if(busy||input.value!==initialText)fail('Apply or discard your unfinished formula in Table first.');
@@ -791,7 +1044,29 @@ window.GatewayTableFormulas=(()=>{
       const formulas=[...book.formulas,{scope,source}];
       return prepare({...book,formulas},data=>install(data,formulas.length-1));
     }
-    const api={get version(){return version;},get fieldIndex(){return fieldIndex;},evaluate,edit,showBitcoin,inspect,compare,
+    const workbook=data=>data?unpack(data,describeWorkbook):describeWorkbook({book,engine,external});
+    workbook.historyDisplay=historyDisplay;
+    const indexTabs=definitions?.create({
+      read:()=>({book,engine}),workbook,hidden:hiddenFields,
+      verified:revision=>fieldIndex?.verified(revision),
+      reveal:position=>fieldIndex?.reveal(position),
+      commit:indexes=>{
+        if(busy||input.value!==initialText)fail('Apply or discard your unfinished formula first.');
+        const next={...book};
+        if(indexes.length)next.indexes=indexes;
+        else delete next.indexes;
+        const json=JSON.stringify(pack({book:next,engine}));
+        if(new TextEncoder().encode(json).byteLength>1024*1024)fail('Recipes must be under 1 MB.');
+        storeRecipe(json);
+        book=next;
+        fieldIndex?.workChanged();
+      }
+    });
+    if(indexTabs){
+      workbook.secondary=indexTabs.secondary;
+      workbook.indexTabs=indexTabs;
+    }
+    const api={indexTabs,get version(){return version;},get fieldIndex(){return fieldIndex;},evaluate,edit,showBitcoin,inspect,compare,access,badge,
       fields:kind=>fields(kind).filter(f=>!catalogue.includes(f)),
       definition:catalogue.find,bindPage:catalogue.bindPage,
       sourceKeys:kind=>Object.keys(catalogue.sources[kind]||{}),
@@ -814,12 +1089,12 @@ window.GatewayTableFormulas=(()=>{
         tools.append(menuButton('recipe','Recipes',openRecipe,recipes));
         fieldIndex=window.GatewayTableIndex?.mount({doc,tools,node,button,id,dialog,expressions,runtime,columns,
           source:catalogue.find('blocks','block_hash'),recipe:()=>({name:book.name,fields:engine.fields,fingerprint:engine.fingerprint,hidden:[...hiddenFields]}),
-          workbook:data=>data?unpack(data,describeWorkbook):describeWorkbook({book,engine,external}),
+          workbook,
           add:addIndexField,inspect:f=>inspect(f.scope,f.key,f.key?null:f.name,true),message});
         tools.append(stamp);
         toolbar.append(tools);
         bar.append(scope,label,input,choices,remove,apply);
-        stage.append(bar,status);panel.insertBefore(stage,root);
+        stage.append(bar,note,status);panel.insertBefore(stage,root);
         edit(null,false);
         action(()=>{
           const json=lastStored=localStorage.getItem(storageKey);

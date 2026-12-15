@@ -190,6 +190,8 @@
       const problem=rangeIssue(mode,plan.fields,from,to);
       assert(!problem,problem);
       state.plan=plan;
+      state.children=plan.fields.flatMap(f=>f.children);
+      if(host.GatewayExpressions.historyFrom(plan.fields)!=null)state.history={};
       state.columns=columns;
       state.hash=host.GatewayExpressions.compile({columns:{},formulas:[{scope:'transactions',source:'digest = REVERSE_BYTES(HASH256(raw_hex))'}]});
     }else if(mode==='state'){
@@ -282,7 +284,14 @@
     for(const tx of ids)if(tx.raw_hex){
       tx.wtxid=hash.evaluate('transactions',{raw_hex:tx.raw_hex}).digest;
     }
-    for(const scope of Object.keys(positions)){
+    // Finish the original transactions before a block formula reads them.
+    const summaries=[],children=job.children;
+    const levels=Object.keys(positions);
+    if(children.length){
+      assert(ids.length&&ids.length===block.transaction_count,'A block aggregate needs all transactions.');
+      [levels[0],levels[1]]=['transactions','blocks'];
+    }
+    for(const scope of levels){
       const defs=plan.fields.filter(f=>f.scope===scope);
       if(!defs.length)continue;
       const list=fields[scope];
@@ -291,17 +300,21 @@
       for(let i=0;i<list.length;i+=100){
         const elements=list.slice(i,i+100);
         const rows=elements.map(row=>{
-          const refs={};
+          const refs=scope==='blocks'&&children.length?
+            host.GatewayExpressions.transactionValues(children,ids,summaries,block.transaction_count):{};
           for(const key of keys){
             const parent=host.GatewayBitcoinFormulas.parentValue(key,{block,tx:ids[row.tx_index]});
             if(parent!==undefined)refs[key]=parent;
             else if(Object.hasOwn(job.pins,key))refs[key]=job.pins[key];
           }
           return {position:row[positions[scope]],ordered:row.ordered,refs,
+            ...(scope==='blocks'&&job.history?{history:job.history,blockHash:block.block_hash,previousHash:block.previous_hash}:{}),
             data:Object.fromEntries(sources.map(k=>[k,row[k]??null]))};
         });
         const computed=book.external.length?await execute({book,scope,rows,cellErrors:false}):
-          rows.map(({data,position,ordered,refs})=>plan.evaluate(scope,data,{position,ordered,resolve:k=>refs[k]}));
+          rows.map(({data,refs,...context})=>plan.evaluate(scope,data,{...context,resolve:k=>refs[k]}));
+        if(scope==='transactions'&&children.length)summaries.push(...computed);
+        if(scope==='blocks'&&job.history)assert(job.history.through===block.height,'Incomplete block history.');
         for(const [j,values] of computed.entries()){
           const row=elements[j],result=identity(row);
           for(const def of defs){

@@ -27,13 +27,14 @@
     verify(engine.fields.length===rows.length&&!engine.functions.length,'Incomplete field library.');
     const fields=index(engine.fields,fieldID);
     const entries=engine.fields.map((field,i)=>({...rows[i],id:fieldID(field),field}));
-    // Only same-level field references add columns. Calling a function never
+    // Linked fields at this level or below add columns. Calling a function never
     // creates a personal function or consumes a workbook slot.
     function select(current,keys){
       const wanted=new Set(),available=index(current.engine.fields,fieldID);
       function visit(entry){
         if(wanted.has(entry))return;
         wanted.add(entry);
+        for(const child of entry.children)if(child.field)visit(fields.get(id(child.scope,child.key)));
         for(const ref of entry.references){
           const linked=fields.get(id(entry.scope,ref));
           if(linked)visit(linked);
@@ -67,7 +68,7 @@
     }
     return {entries,select,fieldID,fields};
   }
-  function mount({node,id,button,dialog,option,select,prepare,action,message,titles,read,commit}){
+  function mount({node,id,button,dialog,option,select,prepare,action,message,titles,access,badge,read,commit}){
     const box=dialog('Field library','library');
     const bar=node('div',null,'tf-lib-bar'),group=select('library-group','Field group');
     const query=id(node('input'),'library-search','Search library fields');
@@ -137,7 +138,8 @@
         preview();
       };
       const name=node('span',f.name),level=node('small',titles[f.scope]);
-      name.append(level);
+      name.append(level,badge(f));
+      tick.setAttribute('aria-description',access(f).label+'. '+access(f).detail);
       if(added)name.append(node('small',same?'In recipe':'Name in use','tf-lib-label'));
       else{
         const needed=node('small','Required','tf-lib-label tf-lib-required');
@@ -147,7 +149,7 @@
       const formula=node('details'),head=node('summary','ƒx');
       head.setAttribute('aria-label','Formula for '+f.name);
       head.title='Inspect formula';
-      formula.append(head,node('code',f.source));
+      formula.append(head,node('code',f.source),node('p',access(f).detail,'tf-description'));
       line.append(label,formula);
       return line;
     }
@@ -158,7 +160,7 @@
       for(const item of catalogue.entries){
         if(group.value&&group.value!==item.group)continue;
         const f=item.field;
-        if(term&&!norm([f.name,titles[f.scope],item.group,f.source].join(' ')).includes(term))continue;
+        if(term&&!norm([f.name,titles[f.scope],item.group,f.source,access(f).label].join(' ')).includes(term))continue;
         if(!groups.has(item.group))groups.set(item.group,[]);
         groups.get(item.group).push(item);
       }

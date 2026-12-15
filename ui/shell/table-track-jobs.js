@@ -11,6 +11,21 @@
   // new source for a result that cannot be published. Server CAS still wins.
   const limits={sources:64,results:128};
   const reason=e=>String(e?.message||e).slice(0,400);
+  const historyLiveIssue='Live and rolling windows need a verified history checkpoint. Use a fixed range for this field.';
+  function historyIssue(row,{from,to}){
+    const start=row.historyFrom;
+    if(start==null)return '';
+    if(row.live)return historyLiveIssue;
+    if(from!==start||to<start)return 'This field needs continuous history from '+host.GatewayExpressions.originText(start)+
+      '. Start at block '+fmt(start)+' and choose an end at or after it.';
+    if(to-start+1>row.historyLimit){
+      const rows=host.GatewayExpressions.resultLimits.rows;
+      return 'History must fit in one result of '+fmt(rows)+' rows'+(row.historyLimit<rows?' including transactions':'')+
+        '. Set Through to block '+fmt(start+row.historyLimit-1)+' or earlier.'+
+        (row.historyLimit<rows?' Busy blocks can fill the result sooner.':'');
+    }
+    return '';
+  }
   const range=(a,b)=>a===b?fmt(a):fmt(a)+'–'+fmt(b);
   const intersection=(spans,other)=>spans.flatMap(a=>other.filter(b=>a.from<=b.to&&b.from<=a.to)
     .map(b=>({from:Math.max(a.from,b.from),to:Math.min(a.to,b.to)})));
@@ -42,6 +57,8 @@
     function visit(f){
       if(!f||used.has(f))return;
       used.add(f);
+      for(const child of f.children)if(child.field)
+        visit(original.fields.find(k=>k.scope===child.scope&&k.name===child.field));
       if(f.scope)for(const ref of f.references)
         visit(original.fields.find(k=>k.scope===f.scope&&k.name.toLowerCase()===ref));
       for(const call of f.calls)visit(original.functions.find(k=>k.name.toUpperCase()===call));
@@ -60,12 +77,20 @@
       data:{format,runtime,expressions,recipe,fingerprint:plan.fingerprint,dependencies}};
   }
 
+  // Package equality is useful for selecting a receipt. Only a successful
+  // replay below can grant it checked coverage in this session.
+  function matchesRecipe(item,book,packageText){
+    const d=item?.definition;
+    return !!book?.data&&d?.mode==='fields'&&d.format==='gateway.table-run/1'&&d.runtime==='table-scan/1'&&
+      d.recipe?.fingerprint===book.data.fingerprint&&JSON.stringify(d.recipe)===(packageText??JSON.stringify(book.data));
+  }
+
   function plan(field,book){
     if(field.sourceKey){
       const selected=host.GatewayTableSources.tracks.find(row=>row.id===field.id&&row.sourceKey===field.sourceKey);
       check(selected,'Unknown Bitcoin data track.');
       const fields=[...selected.fields];
-      return {book:null,fields,pins:[],needs:()=>fields};
+      return {book:null,fields,pins:[],historyFrom:null,needs:()=>fields};
     }
     const isolated=isolate(field,book);
     const refs=isolated?.fields||[{scope:field.scope,references:[field.key]}];
@@ -83,7 +108,14 @@
     const needs=(fields,defs)=>host.GatewayTableCalculations.requirements('fields',{fields:defs},fields);
     const fields=[...new Set([...needs(scripts,[...refs,...pins]),...scripts])];
     for(const pin of pins)pin.needs=available=>needs(available,[pin]);
-    return {book:isolated,packageText:isolated&&JSON.stringify(isolated.data),fields,pins,
+    const historyFrom=host.GatewayExpressions.historyFrom(refs);
+    const primary=isolated?.fields.find(f=>f.scope===field.scope&&f.name===isolated.data.recipe.name);
+    // A transaction formula emits at least one extra row per block. Dense
+    // blocks or large values can reach the worker's budget sooner.
+    const perBlock=refs.some(f=>f.scope==='transactions')?2:1;
+    return {book:isolated,packageText:isolated&&JSON.stringify(isolated.data),fields,pins,historyFrom,
+      primaryFingerprint:primary?.fingerprint,
+      historyLimit:historyFrom==null?null:Math.floor(host.GatewayExpressions.resultLimits.rows/perBlock),
       needs:available=>[...needs(available,refs),...scripts]};
   }
 
@@ -124,8 +156,30 @@
     const notify=()=>{if(!dead)change();};
     const say=(state,message)=>{report={...report,state,message};notify();};
     const active=r=>job?.selected.has(r)===true;
+    const secondary=()=>workbook.secondary?.();
+    function lookups(r,model){
+      if(!r.needs||r.sourceKey||r.book&&!r.primaryFingerprint)return [];
+      return (model?.definitions||[]).filter(d=>d.enabled===true&&d.track===r.id&&
+        (d.fingerprint??null)===(r.primaryFingerprint??null)).map(d=>({...d}));
+    }
+    const changedLookup='The secondary index selection changed. Review the field before starting again.';
+    function interrupt(r,message){
+      cancel(r);r.state='stopped';r.message=message;
+      if(job)job.interrupted=r;
+      report={...report,state:'stopped',message};
+    }
+    function updateLookups(r,model){
+      const next=lookups(r,model),token=JSON.stringify(next);
+      if(r.secondaryToken===token)return;
+      if(active(r)||r.watch)interrupt(r,changedLookup);
+      else if(r.state==='ready'||r.secondaryIssue){
+        r.state=r.armed?'armed':'idle';r.message='';
+        if(!job&&!watching().length)report={...report,state:'idle',message:''};
+      }
+      r.secondary=next;r.secondaryToken=token;r.secondaryIssue='';r.secondaryCheck=null;
+    }
     function sync(fields){
-      const ids=new Set();
+      const ids=new Set(),model=secondary();
       let book;
       for(const field of fields){
         const {id,scope,key,source,fingerprint}=field;
@@ -133,7 +187,7 @@
         ids.add(id);
         const signature=JSON.stringify([scope,key,source,fingerprint]);
         const prior=rows.get(id);
-        if(prior?.signature===signature)continue;
+        if(prior?.signature===signature){updateLookups(prior,model);continue;}
         if(prior)remove(prior);
         const row={...field,signature,armed:false,live:false,keep:0,state:'idle',message:'',fields:[]};
         try{
@@ -141,14 +195,14 @@
           row.windowTag=tail?.ownerTag(row);
         }
         catch(e){row.state='unavailable';row.message=reason(e);}
+        updateLookups(row,model);
         rows.set(id,row);
       }
       for(const r of rows.values())if(!ids.has(r.id))remove(r);
     }
     function remove(r){
-      cancel(r);
+      if(active(r)||r.watch)interrupt(r,'Field changed. Arm it again.');
       rows.delete(r.id);
-      if(report.state==='following'&&!watching().length)report={...report,state:'stopped',message:'Field changed. Arm it again.'};
     }
     function cancel(r){
       r.watch=null;
@@ -161,7 +215,7 @@
       const r=rows.get(id);
       if(!r||!r.needs||r.armed===!!on)return;
       r.armed=!!on;
-      if(!on){r.live=false;r.keep=0;cancel(r);r.owner=undefined;r.cache=null;}
+      if(!on){r.live=false;r.keep=0;cancel(r);r.owner=undefined;r.cache=null;r.secondaryCheck=null;r.secondaryIssue='';}
       r.state=on?'armed':'idle';r.message='';
       if(!watching().length&&report.state==='following')say('stopped','Following stopped. Saved fields are unchanged.');
       else notify();
@@ -170,6 +224,7 @@
       const r=rows.get(id);
       if(!r?.armed||r.live===!!on&&(!on||r.keep===keep))return;
       if(on){
+        check(r.historyFrom==null,historyLiveIssue);
         check(!active(r)&&!r.watch,'Stop this track before changing how much it keeps.');
         check(keep===0||tail?.keepValid(keep),'Keep all or choose 1 to 4,096 recent blocks.');
       }
@@ -190,10 +245,8 @@
       !item.live&&source.id===item.source_id&&source.revision===item.source_revision;
     const identity=item=>(item.live?'live/':'saved/')+item.id;
     function savedRuns(r){
-      return runs.filter(item=>item?.state==='ready'&&item.definition?.mode==='fields'&&
-        item.definition.format==='gateway.table-run/1'&&item.definition.runtime==='table-scan/1'&&
-        item.definition.recipe?.fingerprint===r.book.data.fingerprint&&
-        JSON.stringify(item.definition.recipe)===r.packageText&&
+      return runs.filter(item=>item?.state==='ready'&&matchesRecipe(item,r.book,r.packageText)&&
+        (r.historyFrom==null||item.from===r.historyFrom)&&
         height(item.from)&&height(item.to)&&item.to>=item.from&&hash(item.id)&&hash(item.revision)&&
         hash(item.values_hash)&&hash(item.block_hash)&&sources.some(s=>bound(item,s)&&
           spans(r,s).some(p=>p.from<=item.from&&p.to>=item.to)));
@@ -204,9 +257,10 @@
       if(r.cache?.sources===sources&&r.cache.runs===runs)return r.cache;
       const matched=!r.needs?[]:r.book?savedRuns(r):sources.filter(s=>supports(r,s));
       const saved=merge(r.book?matched:matched.flatMap(s=>spans(r,s)));
-      const checked=r.book?merge(matched.filter(item=>verified.get(identity(item))===item.revision)):saved;
+      const items=r.book?matched.filter(item=>verified.get(identity(item))===item.revision):matched;
+      const checked=r.book?merge(items):saved;
       const extent=merge(matched);
-      return r.cache={sources,runs,saved,checked,from:extent[0]?.from,to:extent.at(-1)?.to};
+      return r.cache={sources,runs,saved,checked,items,from:extent[0]?.from,to:extent.at(-1)?.to};
     }
     const coverage=r=>inventory(r).checked;
     function state(id){
@@ -219,7 +273,9 @@
       const missing=height(from)&&height(to)?gaps(checked,from,to):[];
       const through=missing.length?missing[0].from-1:to;
       const total=r.from==null?0:r.to-r.from+1;
-      return {id,armed:r.armed,live:r.live,keep:r.keep,fixedInputs:!!r.pins?.length,following:caughtUp(r)&&!active(r),busy:active(r),available:!!r.needs,
+      return {id,armed:r.armed,live:r.live,keep:r.keep,historyFrom:r.historyFrom??null,historyLimit:r.historyLimit??null,
+        secondary:r.secondary.map(d=>d.name),secondaryToken:r.secondaryToken,secondaryIssue:r.secondaryIssue,
+        fixedInputs:!!r.pins?.length,following:caughtUp(r)&&!active(r),busy:active(r),available:!!r.needs,
         from:r.from??null,to:r.to??null,cap:!!r.cap,allowPeers:!!r.allowPeers,total,
         completed:total?total-missing.reduce((n,s)=>n+s.to-s.from+1,0):0,
         state:r.state,message:r.message,fields:r.fields.slice(),coverage:checked,saved,gaps:missing,
@@ -230,6 +286,7 @@
       const shared=progress.length&&progress.every(s=>s.from===progress[0].from&&s.to===progress[0].to&&s.through!=null);
       const pending=watching().some(r=>!caughtUp(r));
       return {...report,busy:!!job||pending,following:!job&&watching().some(caughtUp),armed:armed.length,
+        secondaryIssue:armed.some(r=>!!r.secondaryIssue),
         remainingSources:limits.sources-heads.size,remainingResults:limits.results-ordinaryCount,
         liveIssue:liveData?.issue,remainingLiveSources:liveData&&!liveData.issue?tail.limit-liveData.ids.size:null,
         remainingLiveResults:liveData&&!liveData.issue?tail.receipts-(runs.length-ordinaryCount):null,
@@ -297,11 +354,14 @@
       heads=new Set(long.runs.map(s=>s.id));
       liveData=live;ordinaryCount=results.runs.length;job?.prefixes.clear();
       sources=list.concat(live?.sources||[]);runs=results.runs.concat(live?.runs||[]);
+      workbook.historyDisplay?.sync(list,null,results.runs);
     }
     function recheck(){
       for(const r of rows.values()){
         if(!r.watch&&r.state!=='ready')continue;
-        const issue=r.watch&&liveData?.issue;
+        const stale=r.secondaryCheck&&!pinsCurrent(r,r.secondaryCheck);
+        if(stale)r.secondaryIssue=changedSource;
+        const issue=stale?changedSource:r.watch&&liveData?.issue;
         if(!issue&&!gaps(coverage(r),r.from,r.to).length)continue;
         r.watch=null;r.state='blocked';r.message=issue||'Saved data changed. Recheck this range before continuing.';
         report={...report,state:'blocked',message:r.message};
@@ -315,6 +375,7 @@
       try{await catalogue(ctl.signal);recheck();}
       catch(e){
         if(ctl.signal.aborted)return;
+        workbook.historyDisplay?.clear();
         sources=[];runs=[];recheck();report={...report,state:'error',message:reason(e)};
       }finally{if(reader===ctl){reader=null;notify();}}
     }
@@ -474,6 +535,7 @@
           bound(item,source)&&(existing||item.source_revision===revision)&&item.from===from&&item.to===to&&
           item.block_hash===out.head.block_hash,'The saved calculation differs. Review it in Index before continuing.');
         verified.set(identity(item),item.revision);r.cache=null;
+        if(r.historyFrom!=null)await job.preview?.capture({runner,out,source,from,to,recipe:r.book,track:r,item});
       }finally{
         signal.removeEventListener('abort',stop);
         if(!signal.aborted)stop();
@@ -544,24 +606,29 @@
 
     async function index(r,{from,to,pins},signal){
       // Reuse complete slices including short snapshots. Fill the first
-      // missing interval only, never replace either single-range slot.
+      // missing interval only for independent blocks. A saved total proves
+      // earlier results, but cannot seed a new worker. Replay the entire
+      // approved history from one pinned source whenever any block is missing.
+      const history=r.historyFrom!=null;
+      const canRecheck=(s,a)=>s.state==='resume'&&s.from<=a&&(history?s.through>=to:s.through>=a&&s.through<=to)&&
+        (!r.book||s.through===s.to)&&supports(r,s)&&
+        pins.every(p=>supports(p,s)&&s.from<=p.at&&p.at<=s.through);
       while(true){
         signal.throwIfAborted();
         const missing=gaps(coverage(r),from,to)[0];
         if(!missing)break;
-        const a=missing.from;
-        let b=missing.to,source,prior;
+        const a=history?from:missing.from;
+        let b=history?to:missing.to,source,prior;
         if(r.book){
           const available=sources.filter(s=>pins.every(p=>spans(p,s).some(v=>v.from<=p.at&&p.at<=v.to)))
-            .flatMap(s=>spans(r,s).map(span=>({...span,source:s})));
+            .flatMap(s=>spans(r,s).map(span=>({...span,source:s})))
+            .filter(p=>!history||p.from<=from&&p.to>=to);
           const match=available.filter(p=>p.from<=a&&p.to>=a).sort((x,y)=>y.to-x.to)[0];
           if(match){source=match.source;b=Math.min(b,match.to);}
           else for(const span of available)if(span.from>a)b=Math.min(b,span.from-1);
         }
         if(!source){
-          const cold=sources.find(s=>s.state==='resume'&&s.from<=a&&s.through>=a&&s.through<=to&&
-            (!r.book||s.through===s.to)&&supports(r,s)&&
-            pins.every(p=>supports(p,s)&&s.from<=p.at&&p.at<=s.through));
+          const cold=sources.find(s=>canRecheck(s,a));
           if(cold){await recheckSource(r,cold,signal);continue;}
           if(job.live.has(r))prior=tail.prior(sources,r.fields,r.from,a);
           for(const pin of pins)check(pin.at>=(prior?.from??a)&&pin.at<=b,
@@ -579,22 +646,28 @@
           // An interrupted raw range can already cover the first part. Keep
           // its original head and revision, and resume only this selection.
           prior=sources.find(s=>s.id&&!s.live&&s.state!=='ready'&&s.from>=from&&s.from<=a&&s.to>=a&&s.to<=b&&
+            (!history||s.to===to)&&
             (s.from===a||s.verified_through===a-1)&&s.fields.length===r.fields.length&&r.fields.every(k=>s.fields.includes(k)));
           if(prior)b=prior.to;
         }
         // A growing source may now cover several previously published slices.
         // Replay each original slice, without creating a second aggregate.
         if(r.book&&source){
-          const priorRun=savedRuns(r).find(v=>v.from===a&&v.to<=b&&v.definition.name===resultName(r,a,v.to));
+          const priorRun=savedRuns(r).find(v=>v.from===a&&v.to<=b&&(!history||v.to===to)&&
+            v.definition.name===resultName(r,a,v.to));
           if(priorRun){
             source=sources.find(s=>bound(priorRun,s));b=priorRun.to;
           }
         }
-        const end=r.book?Math.min(b,a+host.GatewayExpressions.resultLimits.rows-1):b;
+        const end=r.book&&!history?Math.min(b,a+host.GatewayExpressions.resultLimits.rows-1):b;
+        check(!history||a===r.historyFrom&&end===to,'Review the full history before indexing this field.');
         const target=r.book&&await resultTarget(r,a,end,source?.live);
         if(target?.existing){
           const item=target.existing;
           source=sources.find(s=>bound(item,s));
+          // A second complete source can hide the cold source that actually
+          // backs this result. Verify the original before replaying it.
+          if(history&&source&&canRecheck(source,a)){await recheckSource(r,source,signal);continue;}
           check(item.state==='ready'&&source&&spans(r,source).some(p=>p.from<=a&&p.to>=end),
             'The saved calculation changed. Review it in Index before continuing.');
         }
@@ -608,6 +681,86 @@
       await anchor(to,r.last,signal);
     }
 
+    // Secondary work is a separate, local pass. Do not ask the primary
+    // planner for extra groups, advance a source or replay a receipt here.
+    // A lookup belongs to a whole immutable source, even when this track
+    // only needs part of it. A fixed snapshot may have several field spans.
+    const changedSource='A source for a secondary index changed. Check the saved range and start again.';
+    function lookupPlan(r,target){
+      const from=Math.max(r.from,target.from),to=target.to;
+      const pins=new Map(),ranges=[];
+      for(const item of inventory(r).items){
+        if(!r.book&&item.id){
+          const prefix=!item.live&&['active','blocked'].includes(item.state)&&item.through<item.to;
+          if(item.state!=='ready'&&!prefix||!item.segments||item.checked_segments!==item.segments||
+              item.verified_through!==item.through)continue;
+        }
+        const covered=r.book?[item]:spans(r,item);
+        if(!covered.some(p=>p.to>=from&&p.from<=to))continue;
+        const kind=r.book?(item.live?'live-calculation':'calculation'):
+          item.live?'live':item.id?'segments':'bitcoin';
+        const source={kind,...(item.id?{id:item.id}:{}),revision:item.revision};
+        const end=!r.book&&item.id?item.verified_through:item.to;
+        const pin={source,from:item.from,to:end,required:intersection(covered,[{from,to}])};
+        // The receipt was already replayed in inventory(). Preserve it for
+        // local identity checks without putting its entire recipe in the key.
+        pins.set(JSON.stringify(pin),r.book?{...pin,receipt:item}:pin);
+        ranges.push(...covered);
+      }
+      const saved=merge(ranges),needed=intersection(coverage(r),[{from,to}]);
+      const missing=needed.some(p=>gaps(saved,p.from,p.to).length);
+      return {from,to,pins,missing,covered:intersection(saved,[{from,to}])};
+    }
+    function pinsCurrent(r,plan){
+      const current=lookupPlan(r,plan);
+      return [...plan.pins.keys()].every(key=>current.pins.has(key));
+    }
+    function checkLookups(r){
+      const model=secondary();
+      check(rows.get(r.id)===r&&JSON.stringify(lookups(r,model))===r.secondaryToken,changedLookup);
+      if(r.secondary.length){
+        check(typeof model?.build==='function','Secondary indexes are unavailable. Reopen Table before starting.');
+        if(!r.key)check(workbook().fields.some(f=>f.scope===r.scope&&f.source===r.source&&
+          f.fingerprint===r.primaryFingerprint),'The primary formula changed. Review the field before starting again.');
+      }
+      return model;
+    }
+    async function buildLookups(r,plan,signal){
+      const previous=r.message;
+      try{
+        check(pinsCurrent(r,plan),changedSource);
+        for(const definition of r.secondary)for(const pin of plan.pins.values()){
+          signal.throwIfAborted();
+          const label='Secondary index “'+definition.name+'”';
+          let running=true;
+          const update=message=>{if(running&&!signal.aborted)progress(r,label+' · '+message);};
+          update('Checking saved rows…');
+          signal.throwIfAborted();
+          const model=checkLookups(r);
+          job.dirty=true;
+          try{
+            const result=await model.build({definition:{...definition},source:{...pin.source},from:pin.from,to:pin.to,
+              receipt:pin.receipt,signal,progress:update});
+            check(result!==false,'The secondary index is unavailable.');
+            if(result?.coverage)check(result.kind===pin.source.kind&&result.id===pin.source.id&&
+              result.revision===pin.source.revision&&result.from===pin.from&&result.to===pin.to&&
+              result.index?.state==='ready'&&pin.required.every(p=>!gaps(result.coverage,p.from,p.to).length),
+              'The secondary index no longer covers the checked primary rows.');
+          }catch(e){
+            signal.throwIfAborted();
+            r.secondaryIssue||=label+' · '+reason(e);
+          }finally{running=false;}
+        }
+        signal.throwIfAborted();
+        checkLookups(r);
+        if(plan.missing)r.secondaryIssue||='Recheck the saved primary data before building the secondary index.';
+      }catch(e){
+        if(!signal.aborted)r.secondaryIssue=reason(e);
+      }finally{
+        if(!signal.aborted)r.message=previous;
+      }
+    }
+
     // Snapshot every armed request before the first asynchronous read. Empty
     // or missing entries must never inherit permission from another track.
     function selection(options){
@@ -619,7 +772,11 @@
       for(const item of list){
         const r=rows.get(item?.id);
         check(r?.armed&&!selected.has(r),'Review one range for each armed field.');
+        check(item.secondaryToken===undefined||item.secondaryToken===r.secondaryToken,changedLookup);
+        checkLookups(r);
         const {from,to,from_hash,to_hash,cap,backfill,backfill_hash}=item;
+        const issue=historyIssue(r,item);
+        check(!issue,r.name+' · '+issue);
         const keep=r.live?r.keep:0;
         check(item.keep===undefined||item.keep===keep,'The Live window changed. Review it again.');
         check(!keep||tail.keepValid(keep)&&!r.pins.length,
@@ -651,7 +808,9 @@
       }
       for(const [r,target] of selected){
         signal.throwIfAborted();
+        if(r.secondary.length)checkLookups(r);
         if(following){
+          check(!r.secondaryCheck||pinsCurrent(r,r.secondaryCheck),changedSource);
           check(r.watch&&r.to+1===target.from&&(liveData?.issue||!gaps(coverage(r),r.from,r.to).length),
             r.name+' · Saved coverage changed. Recheck the range before following.');
           await boundary(r.to,r.last);
@@ -671,9 +830,12 @@
         if(target.follow||target.keep)live.add(r);
         if(!following)Object.assign(r,{from:target.from,to:target.to,cap:target.cap,allowPeers:target.allowPeers,
           owner:target.owner,cache:null,origin:target.origin});
-        r.state='indexing';r.message='Checking the selected range…';
+        if(!following)r.secondaryCheck=null;
+        r.secondaryIssue='';r.state='indexing';r.message='Checking the selected range…';
       }
       const batch=job={ctrl,selected,following,live,blocked:new Map(),failed:new Map(),prefixes:new Map()};
+      if(!following&&[...selected.keys()].some(r=>r.historyFrom!=null))
+        batch.preview=workbook.historyDisplay?.begin(workbook());
       const from=following?report.from:Math.min(...[...selected.values()].map(s=>s.from));
       const to=Math.max(...[...selected.values()].map(s=>s.to));
       report={from,to:following?Math.max(report.to,to):to,state:'indexing',message:'Checking the selected range…'};
@@ -701,14 +863,46 @@
             r.watch=null;r.state=e.gap?'blocked':'error';r.message=reason(e);issue??=r;
           }
         }
-        await catalogue(signal);
+        // Keep the precise revisions used by the primary pass. A catalogue
+        // refresh cannot substitute another writer's replacement source.
+        const plans=new Map();
+        for(const [r,target] of selected)if(r.secondary.length&&r.state!=='error')
+          plans.set(r,lookupPlan(r,target));
         const ends=new Map();
         for(const target of selected.values())ends.set(target.to,target.last);
-        for(const [height,digest] of ends)await anchor(height,digest,signal);
+        async function confirmSources(){
+          await catalogue(signal);
+          for(const [height,digest] of ends)await anchor(height,digest,signal);
+        }
+        await confirmSources();
+        for(const [r,plan] of plans){
+          if(!selected.has(r))continue;
+          signal.throwIfAborted();
+          batch.current=r;batch.task=new AbortController();
+          await buildLookups(r,plan,AbortSignal.any([signal,batch.task.signal]));
+        }
+        if(plans.size)await confirmSources();
+        let checkedLookups=false;
+        for(const [r,plan] of plans){
+          if(!selected.has(r))continue;
+          try{checkLookups(r);}catch(e){r.secondaryIssue=reason(e);}
+          if(!pinsCurrent(r,plan))r.secondaryIssue=changedSource;
+          if(!r.secondaryIssue){
+            r.secondaryCheck=plan;
+            if(plan.pins.size)checkedLookups=true;
+          }
+          if(r.state==='blocked'){
+            if(r.secondaryIssue)r.message+=' '+r.secondaryIssue;
+            else if(plan.covered.length){
+              const checked=plan.covered.map(p=>range(p.from,p.to));
+              r.message+=' Secondary indexes checked for '+checked.slice(0,3).join(', ')+(checked.length>3?'…':'.');
+            }
+          }
+        }
         for(const r of success){
           if(!selected.has(r))continue;
           const missing=gaps(coverage(r),r.from,r.to);
-          const {follow}=selected.get(r),unavailable=follow&&liveData?.issue;
+          const {follow}=selected.get(r),unavailable=r.secondaryIssue||follow&&liveData?.issue;
           r.watch=!unavailable&&!missing.length&&follow&&r.live;
           r.state=missing.length||unavailable?'blocked':caughtUp(r)?'following':r.watch?'indexing':'ready';
           r.message=unavailable||missing.length?unavailable||'Saved coverage changed. Check this range again.':
@@ -716,13 +910,18 @@
           if(missing.length||unavailable)issue??=r;
         }
         recheck();
-        issue??=enabled().find(r=>r.state==='blocked'||r.state==='error');
+        batch.preview?.publish(page=>{
+          const r=rows.get(page.track);
+          return selected.has(r)&&success.includes(r)&&!gaps(coverage(r),r.from,r.to).length&&
+            savedRuns(r).some(item=>item.revision===page.receipt);
+        });
+        issue??=batch.interrupted||enabled().find(r=>r.state==='blocked'||r.state==='error');
         const watched=watching(),n=watched.length,waiting=watched.some(r=>!caughtUp(r));
         const end=n?Math.min(...watched.map(r=>r.to)):to;
         const message=!n&&ends.size>1?'Verified all selected ranges.':
           (waiting?'Catching up after block ':n?'Following new blocks after ':'Verified through block ')+fmt(end)+'.';
         report={...report,state:issue?.state||(waiting?'indexing':n?'following':'ready'),
-          message:issue?issue.name+' · '+issue.message:message};
+          message:issue?issue.name+' · '+issue.message:message+(checkedLookups?' Secondary indexes checked.':'')};
       }catch(e){
         if(!signal.aborted){
           sources=[];runs=[];
@@ -769,6 +968,7 @@
       if(lost){
         reader?.abort();reader=null;
         sources=[];runs=[];verified.clear();
+        workbook.historyDisplay?.clear();
         stop('The selected chain changed. Check the range before starting again.');
         recheck();notify();return;
       }
@@ -783,7 +983,11 @@
       doc.removeEventListener('visibilitychange',hide);
       win.removeEventListener('pagehide',leave);
     }
-    return {sync,arm,live,start,stop,state,status,tip,refresh,destroy};
+    // A tab may display a calculation only as checked if this exact
+    // receipt was verified and is still attached to the saved source.
+    const replayed=revision=>runs.some(item=>item?.state==='ready'&&item.revision===revision&&
+      verified.get(identity(item))===revision&&sources.some(source=>bound(item,source)));
+    return {sync,arm,live,start,stop,state,status,tip,refresh,destroy,replayed};
   }
-  host.GatewayTableTrackJobs={create};
+  host.GatewayTableTrackJobs={create,historyIssue,historyLiveIssue,isolate,matchesRecipe};
 })(typeof window==='undefined'?globalThis:window);

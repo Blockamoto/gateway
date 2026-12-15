@@ -265,6 +265,65 @@ func TestTableSegmentsDelayedNotification(t *testing.T) {
 	}
 }
 
+// During a cold restart an unrelated header notification can arrive after
+// the first read. A single bounded retry may confirm the very same trace.
+// A changed byte or a second change during the retry must invalidate it.
+func TestTableSegmentsNoticeDuringResume(t *testing.T) {
+	for _, mode := range []string{"late", "changed", "unstable"} {
+		t.Run(mode, func(t *testing.T) {
+			a, _ := tableBodyFixture(t, 2)
+			service, handler := tablePeerRoutes(a)
+			row := createSegment(t, handler, 0, 1, []string{"header"})
+			for range 2 {
+				row = segmentCall(t, handler, segmentLimit(row, 1), 200)
+			}
+			pin, err := a.pinTableStoreLocked()
+			if err != nil {
+				t.Fatal(err)
+			}
+			head, err := pin.readHead(row.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if row.State != "ready" || head.segments() != 2 {
+				t.Fatal(row)
+			}
+			first := segmentSeal{data: &segmentWatch{}, headers: &segmentWatch{}}
+			after := segmentSeal{data: first.data, headers: &segmentWatch{}}
+			checks := 0
+			probe := func(tableStorePin) segmentSeal {
+				checks++
+				switch checks {
+				case 1:
+					return first
+				case 2:
+					if mode == "changed" {
+						rewriteSegmentSameTime(t, pin.segmentBlobPath(head.Tail[0].Hash), 30)
+					}
+				case 3:
+					if mode == "unstable" {
+						return segmentSeal{data: &segmentWatch{}, headers: after.headers}
+					}
+				default:
+					t.Fatal("verification exceeded its retry budget")
+				}
+				return after
+			}
+			got := service.progressWithProbe(context.Background(), pin, &head, probe)
+			if got.Revision != row.Revision {
+				t.Fatal("verification changed the revision")
+			}
+			if mode == "late" {
+				if got.State != "ready" || got.Checked != 2 || checks != 3 || service.checks[row.ID].seal != after {
+					t.Fatalf("delayed notice dropped valid progress after %d checks: %+v", checks, got)
+				}
+			} else if got.State != "resume" || got.Checked != 0 || got.VerifiedThrough != -1 {
+				t.Fatalf("retained a changed source: %+v", got)
+			}
+		})
+	}
+}
+
 func TestTableSegmentsWatchBudgetEdges(t *testing.T) {
 	s := newTableSegments(nil)
 	for _, tc := range []struct {

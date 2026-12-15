@@ -33,7 +33,7 @@
       (row.state!=='ready'||verified_through===to&&segments===checked_segments),bad);
     return row;
   }
-  function mount({node,button,id,doc,panel,tabs,message,show,change,markedRange,fields,lock}){
+  function mount({node,button,id,doc,panel,tabs,message,show,change,markedRange,fields,lock,indexTabs}){
     const win=doc.defaultView,channel=win.BroadcastChannel?new win.BroadcastChannel('gateway.table.segments.v1'):null;
     const tab=button('segment-tab','Long runs',()=>show());
     const page=id(node('section',null,'tf-index-page tf-segments'),'segment-page');
@@ -97,7 +97,8 @@
     const mode=node('span');
     const once=button('segment-step','One chunk',()=>run(false));
     const start=button('segment-start','Start run',()=>run(true),null,'tf-primary');
-    const pause=button('segment-pause','Pause after chunk',()=>{paused=true;paint();});
+    let building=null;
+    const pause=button('segment-pause','Pause after chunk',()=>{paused=true;building?.abort();paint();});
     actions.append(mode,once,start,pause);
     const foot=note('Uses local data only. Each chunk holds up to 512 blocks or 64 MiB. Your single saved range stays separate.');
     page.append(top,form,summary,feedback,actions,foot);
@@ -160,7 +161,7 @@
       const stop=!readable(row)&&saved||['ready','stale','unavailable'].includes(row?.state);
       once.hidden=start.hidden=busy||stop;
       once.disabled=start.disabled=locked||!!reader||!!issue||(!saved&&!good);
-      pause.hidden=!busy;pause.disabled=paused;pause.textContent=paused?'Pausing…':'Pause after chunk';
+      pause.hidden=!busy;pause.disabled=paused&&!building;pause.textContent=building?'Stop index build':paused?'Pausing…':'Pause after chunk';
       const recheck=row?.state==='resume'||row?.state==='damaged';
       start.textContent=!saved?'Start run':recheck?'Recheck and continue':row.state==='blocked'?'Retry':'Continue';
       once.textContent=recheck?'Check one chunk':'One chunk';
@@ -221,7 +222,8 @@
       if(!active||writing||busy||reader||issue||start.disabled)return;
       busy=true;paused=false;external=false;reload=false;
       paint();notify();
-      let row=current();
+      const afterSave=indexTabs?.onSave();
+      let row=current(),advanced=false;
       try{
         if(!row){
           const data={action:'create',from:read(from.value),to:read(to.value),fields:selectedFields()};
@@ -238,10 +240,20 @@
           check(next.id===row.id&&next.from===row.from&&next.to===row.to,'The selected range changed.');
           const moved=action==='resume'?next.checked_segments===row.checked_segments+1:
             next.segments===row.segments+1&&next.through>row.through;
+          if(action==='advance'&&moved)advanced=true;
           row=next;apply(row);
           if(!moved||!continuous||!['resume','active'].includes(row.state))break;
           // Give Pause and tab changes a chance to run at the commit boundary.
           await new Promise(resolve=>win.setTimeout(resolve,50));
+        }
+        // Build once per committed prefix, not from scratch on every chunk.
+        if(advanced&&afterSave&&['active','blocked','ready'].includes(row.state)){
+          building=new AbortController();lock(true);paint();
+          try{
+            const indexIssue=await afterSave('segments',row,building.signal,notify);
+            if(indexIssue){notify(indexIssue,true);return;}
+            describe();
+          }finally{building=null;lock(false);}
         }
         if((paused||doc.hidden)&&row?.state==='active')notify('Paused. Continue from block '+format(row.next)+'.');
       }catch(e){
@@ -253,7 +265,7 @@
       }
     }
     function suspend(){
-      active=false;paused=true;
+      active=false;paused=true;building?.abort();
       reader?.abort();reader=null;
     }
     if(channel)channel.onmessage=()=>{if(busy){paused=external=true;}else refresh();};

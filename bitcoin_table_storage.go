@@ -294,6 +294,7 @@ func (a *app) saveBitcoinFields(ctx context.Context, in *bitcoinFieldRequest) (b
 		if err = pin.save(ctx, path, buf); err != nil {
 			return out, 500, fmt.Errorf("cannot save Bitcoin fields: %w", err)
 		}
+		_ = a.refreshSavedSecondaries(ctx, pin, secondarySource{Kind: "bitcoin", Revision: revision})
 	}
 	out.Revision, out.Bytes = revision, len(buf)
 	s.summary(&out)

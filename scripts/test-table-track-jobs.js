@@ -8,21 +8,22 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 global.window=global;
 if(!globalThis.crypto)globalThis.crypto=require('node:crypto').webcrypto;
 for(const file of ['bitcoin-sheet','table-expressions','table-derived','table-scan','table-export','table-runs',
-  'table-segments','table-sources','table-continuous','table-calculations','table-track-live','table-track-jobs'])
+  'table-segments','table-sources','table-continuous','table-calculations','table-track-live','table-track-jobs',
+  'table-index-definitions'])
   require('../ui/shell/'+file+'.js');
 
 const digest=x=>createHash('sha256').update(x).digest();
 const sha=x=>digest(x).toString('hex');
-const blocks=[];
+const headers=[];
 for(let height=0;height<150;height++){
-  const previous_hash=blocks.at(-1)?.block_hash||'0'.repeat(64);
+  const previous_hash=headers.at(-1)?.block_hash||'0'.repeat(64);
   const header=Buffer.alloc(80);
   Buffer.from(previous_hash,'hex').reverse().copy(header,4);
   header.writeUInt32LE(height+100,68);
   const block_hash=digest(digest(header)).reverse().toString('hex');
-  blocks.push({height,block_hash,header_hex:header.toString('hex'),previous_hash,timestamp:height+100,transaction_count:1});
+  headers.push({height,block_hash,header_hex:header.toString('hex'),previous_hash,timestamp:height+100,transaction_count:1});
 }
-const at=i=>blocks[i].block_hash;
+const at=i=>headers[i].block_hash;
 const span=(from,to)=>({from,to});
 const requestRange=(id,from,to,cap=true)=>({id,from,to,cap,from_hash:at(from),to_hash:at(to)});
 const bitcoin=(scope,key)=>({scope,key,id:scope+'.'+key,name:GatewayBitcoinSheet.display(key)});
@@ -33,6 +34,9 @@ function makeBook(source='Total = SCALE(Base)',external=[]){
   const config={external,functions:['SCALE(x) = x * 2','NEVER(x) = 1 / x'],formulas:[
     {scope:'blocks',source:'Base = height + 1'},{scope:'blocks',source},
     {scope:'outputs',source:'Ignored = NEVER(0)'},{scope:'blocks',source:'Block hash = 9'}]};
+  return compileBook(config);
+}
+function compileBook(config){
   const engine=GatewayExpressions.compile({columns,...config});
   const data={format:'gateway.table/1',runtime:'quickjs-wasm-0.32.0/table-js-1',expressions:'table-expression-v1',
     fingerprint:engine.fingerprint};
@@ -60,7 +64,8 @@ global.Worker=class {
   terminate(){this.context=null;workers--;}
 };
 
-function fixture(){
+function fixture(blocks=headers,parts=[]){
+  const at=i=>blocks[i].block_hash;
   const doc=new EventTarget(),win=doc.defaultView=new EventTarget();
   const f={doc,book:makeBook(),short:{state:'empty'},long:[],runs:[],posts:[],reads:[],values:[],updates:0,chunk:2};
   const ok=(body,status=200)=>({ok:status===200,status,json:async()=>structuredClone(body)});
@@ -137,6 +142,7 @@ function fixture(){
     const q=new URLSearchParams(query);
     if(options.method==='POST'){
       const body=JSON.parse(typeof options.body==='string'?options.body:await options.body.text());
+      if(path==='secondary')return ok(await f.secondaryAPI(body));
       f.posts.push({path,...body});
       await f.beforePost?.(body);
       if(path==='segments')return segment(body);
@@ -192,13 +198,16 @@ function fixture(){
     assert.equal(q.get('scope'),'scan');
     const start=q.has('hash')?blocks.findIndex(b=>b.block_hash===q.get('hash')):Number(q.get('height'));
     const end=start+Number(q.get('limit'));
-    const batch=blocks.slice(start,end).map(header=>({...s,header,height:header.height,selected:header.block_hash,parts:{}}));
+    const batch=blocks.slice(start,end).map(header=>({...s,header,height:header.height,selected:header.block_hash,
+      parts:parts[header.height]||{}}));
     if(f.stale)batch[0].revision=sha('changed');
     return ok({...s,blocks:batch});
   };
   f.open=()=>{
     f.jobs?.destroy();
-    const jobs=f.jobs=GatewayTableTrackJobs.create({doc,workbook:()=>f.book,refresh:()=>f.updates++});
+    const workbook=()=>f.book;
+    workbook.secondary=()=>f.secondary;
+    const jobs=f.jobs=GatewayTableTrackJobs.create({doc,workbook,refresh:()=>f.updates++});
     jobs.sync([time,amount,hash,input,op,custom(f.book),custom(f.book,3)]);
     return jobs;
   };
@@ -206,7 +215,301 @@ function fixture(){
   return f;
 }
 
+function defineLookups(f,...tracks){
+  const builds=[];
+  const definitions=tracks.map(field=>{
+    const isolated=GatewayTableTrackJobs.isolate(field,f.book);
+    const fingerprint=isolated?.fields.find(row=>row.name===isolated.data.recipe.name)?.fingerprint;
+    return {name:'Find '+field.name,track:field.id,enabled:true,...(fingerprint?{fingerprint}:{})};
+  });
+  f.secondary={definitions,async build(request){
+    const {definition,source,from,to,signal,progress}=request;
+    signal.throwIfAborted();
+    assert(!('allow_peers' in request));
+    if(source.kind.endsWith('calculation')){
+      assert.equal(request.receipt.id,source.id);
+      assert.equal(request.receipt.revision,source.revision);
+    }else assert.equal(request.receipt,undefined);
+    progress('Checking saved rows');
+    builds.push({definition,source,from,to});
+    await f.onBuild?.(request);
+  }};
+  f.jobs.sync(tracks);
+  return builds;
+}
+
+async function secondaryChecks(){
+  {
+    // Exercise the real recipe model and its compare-and-build loop. The
+    // test service offers one native column and one isolated result vector.
+    const f=fixture(),j=f.jobs,total=custom(f.book),built=new Set(),requests=[];
+    const indexes=[time,total].map(t=>({track:t.id,name:'Lookup '+t.name,enabled:true}));
+    const model=GatewayTableIndexDefinitions.create({read:()=>({book:{indexes},engine:f.book}),workbook:()=>f.book});
+    f.secondary=model.secondary();
+    f.secondaryAPI=async body=>{
+      const {action,source}=body,raw=source.kind==='segments';
+      const item=(raw?f.long:f.runs).find(s=>s.id===source.id);
+      assert(item&&source.revision===item.revision);
+      const table=raw?'header':'blocks',field=raw?'timestamp':'Total';
+      if(action==='build'){
+        assert.deepEqual(body,{action,source,table,field,previous:''});
+        assert(!built.has(source.id));built.add(source.id);
+      }else assert.equal(action,'describe');
+      requests.push(action);
+      return {source,from:item.from,to:item.to,fields:{[table]:[field]},
+        indexes:built.has(source.id)?[{table,field,state:'ready',etag:sha(source.id)}]:[]};
+    };
+    j.sync([time,total]);j.arm(time.id,true);j.arm(total.id,true);await j.refresh();
+    assert.deepEqual(requests,[]);
+    await j.start(span(0,2));
+    assert.equal(j.status().state,'ready',j.status().message);
+    assert.deepEqual(requests,['describe','build','describe','build']);
+    const count=f.posts.length;
+    await j.start(span(0,2));
+    assert.equal(j.status().state,'ready',j.status().message);
+    assert.deepEqual(requests.slice(4),['describe','describe']);assert.equal(f.posts.length,count);
+    const saved=f.secondaryAPI;
+    f.secondaryAPI=async body=>{
+      const result=await saved(body);
+      return body.source.kind==='segments'?{...result,partial:true,coverage:[span(0,0)]}:result;
+    };
+    await j.start(span(0,2));
+    assert.equal(j.status().state,'blocked');assert.match(j.status().message,/no longer covers/);
+    assert.deepEqual(j.state(time.id).coverage,[span(0,2)]);
+    assert.equal(j.state(total.id).state,'ready');
+    j.destroy();
+  }
+  {
+    const f=fixture(),j=f.jobs,calls=defineLookups(f,time,amount);
+    const [byTime,byAmount]=f.secondary.definitions;
+    byAmount.enabled=false;
+    j.sync([time,amount]);j.arm(time.id,true);
+    assert.deepEqual(j.state(time.id).secondary,[byTime.name]);
+    assert.deepEqual(j.state(amount.id).secondary,[]);
+    const secondaryToken=j.state(time.id).secondaryToken;
+    byTime.name='Find timestamps';j.sync([time,amount]);
+    await j.start({...span(0,3),secondaryToken});
+    assert.match(j.status().message,/selection changed/);
+    assert.deepEqual(f.reads,[]);assert.deepEqual(f.posts,[]);assert.deepEqual(calls,[]);
+    await j.start(span(0,3));
+    assert.equal(j.status().state,'ready',j.status().message);
+    const {id,revision}=f.long[0];
+    assert.deepEqual(calls,[{definition:byTime,source:{kind:'segments',id,revision},from:0,to:3}]);
+    const posts=f.posts.length;
+    await j.start(span(1,2));
+    assert.equal(f.posts.length,posts);assert.deepEqual(calls[1],calls[0]);
+    await j.refresh();assert.equal(calls.length,2,'Opening or refreshing a catalogue cannot authorize a build');
+    f.long[0].revision=sha('replaced source');await j.refresh();
+    assert.equal(j.state(time.id).state,'blocked');
+    assert.match(j.status().message,/source for a secondary index changed/);
+    assert.deepEqual(j.state(time.id).coverage,[span(0,3)]);
+    j.destroy();
+  }
+  {
+    // A short snapshot with holes and the retained backfill are separate
+    // sources. Neither can claim the other one's heights.
+    const f=fixture(),j=f.jobs,calls=defineLookups(f,amount);
+    f.short={network:'mainnet',state:'partial',revision:sha('short'),from:0,to:4,
+      fields:['header','transactions','outputs','value_sats'],coverage:[span(0,1),span(3,4)],gaps:[span(2,2)]};
+    j.arm(amount.id,true);await j.start(span(0,4));
+    assert.equal(j.status().state,'ready',j.status().message);
+    assert.deepEqual(calls.map(c=>[c.source.kind,c.from,c.to]),[['bitcoin',0,4],['segments',2,2]]);
+    assert.deepEqual(calls[0].source,{kind:'bitcoin',revision:f.short.revision});
+    assert.equal(calls[1].source.revision,f.long[0].revision);
+    assert(!f.posts.some(p=>p.allow_peers));assert.equal(f.long.length,1);
+    await j.start(span(3,4));assert.deepEqual(calls.slice(2),[calls[0]]);
+    j.destroy();
+  }
+  {
+    const f=fixture(),j=f.jobs,calls=defineLookups(f,amount);
+    f.gap=2;j.arm(amount.id,true);await j.start(span(0,4));
+    assert.equal(j.status().state,'blocked',j.status().message);
+    assert.match(j.status().message,/Missing local block 2.*Secondary indexes checked for 0–1/);
+    assert.deepEqual(j.state(amount.id).gaps,[span(2,4)]);
+    assert.deepEqual(calls.map(c=>[c.from,c.to]),[[0,1]]);
+    f.gap=null;await j.start(span(0,4));
+    assert.equal(j.status().state,'ready',j.status().message);
+    assert.deepEqual(calls.map(c=>[c.from,c.to]),[[0,1],[0,4]]);
+    assert.equal(calls[1].source.id,calls[0].source.id);
+    assert.notEqual(calls[1].source.revision,calls[0].source.revision);
+    j.destroy();
+  }
+  {
+    const f=fixture(),j=f.jobs,total=custom(f.book),calls=defineLookups(f,hash,total);
+    for(const track of [hash,total])j.arm(track.id,true);
+    await j.start(span(0,2));
+    assert.equal(j.status().state,'ready',j.status().message);
+    assert.equal(calls.length,2);
+    for(const [i,field] of [hash,total].entries()){
+      const item=f.runs[i];
+      assert(GatewayTableTrackJobs.matchesRecipe(item,GatewayTableTrackJobs.isolate(field,f.book)));
+      assert(!GatewayTableTrackJobs.matchesRecipe(item,f.book));
+      assert.deepEqual(calls[i].source,{kind:'calculation',id:item.id,revision:item.revision});
+    }
+    const posted=f.posts.length;
+    await j.start(span(0,2));assert.deepEqual(calls.slice(2),calls.slice(0,2));
+    const cold=f.open();cold.arm(total.id,true);f.stale=true;
+    await cold.start(span(0,2));assert.equal(cold.status().state,'error');
+    assert.equal(calls.length,4,'A saved receipt is not a replay');
+    f.stale=false;await cold.start(span(0,2));
+    assert.deepEqual(calls[4],calls[1]);assert.equal(f.posts.length,posted);
+    cold.destroy();
+  }
+  {
+    const f=fixture(),j=f.jobs,total=custom(f.book),calls=defineLookups(f,time,total);
+    for(const row of [time,total]){j.arm(row.id,true);j.live(row.id,true,row===total?2:0);}
+    await j.tip(2,at(2));await j.start({from:0,to:2,cap:false});
+    assert.equal(j.status().state,'following',j.status().message);
+    assert.deepEqual(calls.map(c=>[c.source.kind,c.from,c.to]),[
+      ['live',0,2],['live-calculation',1,1],['live-calculation',2,2]]);
+    await j.tip(3,at(3));
+    assert.equal(j.status().state,'following',j.status().message);
+    assert.deepEqual(calls.slice(3).map(c=>[c.source.kind,c.from,c.to]),[['live',0,3],['live-calculation',3,3]]);
+    assert.equal(calls[0].source.id,calls[3].source.id);
+    assert.notEqual(calls[0].source.revision,calls[3].source.revision);
+    assert.deepEqual(j.state(total.id).coverage,[span(2,3)]);
+    f.secondary.definitions[0].enabled=false;j.sync([time,total]);
+    assert(!j.state(time.id).following);assert(j.state(total.id).following);
+    await j.tip(4,at(4));assert.equal(calls.length,6);assert.equal(calls[5].source.kind,'live-calculation');
+    j.destroy();
+  }
+  {
+    const f=fixture(),j=f.jobs,calls=defineLookups(f,time);
+    j.arm(time.id,true);
+    f.onBuild=()=>{throw Error('Refresh the saved index.');};
+    await j.start(span(0,2));
+    assert.equal(j.status().state,'blocked');assert.match(j.status().message,/Refresh the saved index/);
+    assert.deepEqual(j.state(time.id).coverage,[span(0,2)]);
+    const count=f.posts.length;
+    f.onBuild=()=>{f.long[0].revision=sha('changed during build');};
+    await j.start(span(0,2));
+    assert.equal(j.status().state,'blocked');assert.match(j.status().message,/source for a secondary index changed/);
+    f.onBuild=({signal})=>{
+      f.secondary.definitions[0].name='Different';j.sync([time]);
+      assert(signal.aborted);
+    };
+    await j.start(span(0,2));
+    assert.equal(j.status().state,'stopped',j.status().message);
+    assert.equal(calls.length,3);assert.equal(f.posts.length,count);
+    j.destroy();
+  }
+  {
+    const f=fixture(),j=f.jobs,field=custom(f.book),calls=defineLookups(f,field);
+    j.arm(field.id,true);
+    f.beforePost=body=>{
+      if(!body.definition)return;
+      f.book=makeBook('Total = 10');j.sync([custom(f.book)]);
+    };
+    await j.start(span(0,2));
+    assert.deepEqual(calls,[]);assert(!j.state(field.id).armed);
+    assert.deepEqual(j.state(field.id).secondary,[],'A reused field name cannot inherit an old calculation lookup');
+    j.destroy();
+  }
+}
+
 async function main(){
+  await secondaryChecks();
+  {
+    // A nonzero origin applies to downstream formulas too, even when a
+    // larger source is ready. Never infer permission from the other field.
+    const f=fixture();
+    f.book.config.formulas[0].source='Base = SUM_BEFORE(height, 3) + height';
+    f.book=compileBook(f.book.config);
+    const j=f.open(),id=custom(f.book).id;
+    f.short={network:'mainnet',state:'ready',revision:sha('full'),from:0,to:9,
+      fields:['header'],coverage:[span(0,9)],gaps:[]};
+    assert.equal(j.state(id).historyFrom,3);
+    assert.equal(j.state(time.id).historyFrom,null);
+    j.arm(time.id,true);j.arm(id,true);
+    for(const start of [0,4]){
+      await j.start({ranges:[requestRange(time.id,0,9),requestRange(id,start,5)]});
+      assert.match(j.status().message,/Start at block 3/);
+      assert.deepEqual(f.reads,[]);assert.deepEqual(f.posts,[]);
+    }
+    await j.start({ranges:[requestRange(time.id,7,9),requestRange(id,3,5)]});
+    assert.equal(j.status().state,'ready',j.status().message);
+    assert.deepEqual(f.values[0].tables.blocks.fields.Total.map(v=>v.$integer),['6','14','24']);
+    assert.deepEqual([j.state(time.id).from,j.state(time.id).to],[7,9]);
+    j.arm(time.id,false);await j.start(span(3,6));
+    assert.equal(j.status().state,'ready',j.status().message);
+    assert.deepEqual(f.values[1].tables.blocks.fields.Total.map(v=>v.$integer),['6','14','24','36']);
+    assert.deepEqual(f.posts.map(p=>[p.path,p.from,p.to]),[['calculations',3,5],['calculations',3,6]]);
+    assert.deepEqual(j.state(id).coverage,[span(3,6)]);
+    j.destroy();
+  }
+  {
+    // Use the shipped recipe and the first five Bitcoin blocks. A partial
+    // prior result must never become a starting balance or split this scan.
+    const {decode}=require('./test-table-match-real');
+    const bytes=fs.readFileSync(path.join(__dirname,'../testdata/table-0-170.bin'));
+    const chain=[],parts=[];
+    for(let offset=0;chain.length<5;){
+      const length=bytes.readUInt32LE(offset+4),raw=bytes.subarray(offset+8,offset+8+length);
+      offset+=length+8;
+      const head=raw.subarray(0,80),expected=digest(digest(head)).reverse().toString('hex');
+      const {height,block_hash,previous_hash,transaction_count,transactions}=decode(raw,chain.length,expected,true);
+      chain.push({height,block_hash,previous_hash,transaction_count,header_hex:head.toString('hex'),length});
+      parts.push({transactions,block:[{block_hex:raw.toString('hex')}]});
+    }
+    const f=fixture(chain,parts);
+    const formulas=require('../examples/table-index-chain.json').formulas
+      .filter(f=>/^(Output sats|Block output sats|Cumulative output sats) =/.test(f.source));
+    f.book=compileBook({external:[],functions:[],formulas:[...formulas,
+      {scope:'blocks',source:'Forwarded = [Cumulative output sats] + 1'}]});
+    const total=custom(f.book,1),running=custom(f.book,2),forwarded=custom(f.book,3);
+    const fields=[total,running,forwarded],id=running.id;
+    const j=f.open();j.sync(fields);
+    assert.deepEqual(fields.map(field=>j.state(field.id).historyFrom),[null,0,0]);
+    assert.deepEqual(j.state(id).fields,['header','transactions','block']);
+    j.arm(id,true);
+    for(const keep of [0,1,4096])assert.throws(()=>j.live(id,true,keep),/verified history checkpoint/);
+    assert.equal(j.state(id).live,false);
+    await j.start({from:1,to:4,allow_peers:true});
+    assert.match(j.status().message,/Genesis.*block 0/);
+    await j.start(span(0,90000));
+    assert.match(j.status().message,/180,000 rows including transactions.*89,999/);
+    assert.deepEqual(f.reads,[]);assert.deepEqual(f.posts,[]);
+    await j.start(span(0,1));
+    assert.equal(j.status().state,'ready',j.status().message);
+    assert.deepEqual(f.runs[0].definition.recipe.recipe.formulas,formulas);
+    const totals=()=>f.values.at(-1).tables.blocks.fields[running.name].map(v=>BigInt(v.$integer));
+    const expected=chain.map(({height})=>BigInt(height+1)*5000000000n);
+    assert.deepEqual(totals(),expected.slice(0,2));
+    f.gap=2;await j.start(span(0,4));
+    assert.equal(j.status().state,'blocked',j.status().message);
+    assert.deepEqual(j.state(id).coverage,[span(0,1)]);
+    assert.equal(f.values.length,1);
+    f.gap=null;await j.start(span(0,4));
+    assert.equal(j.status().state,'ready',j.status().message);
+    assert.deepEqual(totals(),expected);
+    assert.deepEqual(f.long.map(s=>span(s.from,s.to)),[span(0,1),span(0,4)]);
+    assert.deepEqual(f.runs.map(s=>span(s.from,s.to)),[span(0,1),span(0,4)]);
+    assert(!f.posts.some(p=>p.allow_peers||p.path.startsWith('live')));
+    const count=f.posts.length;
+    await j.start(span(0,3));
+    assert.equal(f.posts.length,count,'Verified history already covers a shorter selection');
+    Object.assign(f.long[1],{state:'resume',checked_segments:0,verified_through:-1});
+    const cold=f.open();cold.sync(fields);cold.arm(id,true);
+    await cold.start(span(0,3));
+    assert.equal(cold.status().state,'ready',cold.status().message);
+    assert.deepEqual(totals(),expected.slice(0,4));
+    assert.deepEqual(f.posts.slice(count).map(p=>p.action||p.path),['resume','resume','resume','calculations']);
+    await cold.start(span(0,4));
+    assert.equal(cold.status().state,'ready',cold.status().message);
+    assert.equal(f.posts.length,count+4,'Recheck the original result without replacing it');
+    cold.arm(id,false);cold.arm(forwarded.id,true);await cold.start(span(0,4));
+    assert.equal(cold.status().state,'ready',cold.status().message);
+    assert.deepEqual(f.values.at(-1).tables.blocks.fields.Forwarded.map(v=>BigInt(v.$integer)),expected.map(v=>v+1n));
+    assert.equal(f.long.length,2,'All dependent calculations reuse the complete source');
+    Object.assign(f.long[0],{state:'resume',checked_segments:0,verified_through:-1});
+    const reopened=f.open();reopened.sync(fields);reopened.arm(id,true);
+    const before=f.posts.length;
+    await reopened.start(span(0,1));
+    assert.equal(reopened.status().state,'ready',reopened.status().message);
+    assert.deepEqual(f.posts.slice(before).map(p=>p.action),['resume'],
+      'Replay the same receipt even when a different, longer source is already ready');
+    reopened.destroy();
+  }
   {
     const needs=(scope,ref,available)=>GatewayTableCalculations.requirements('fields',
       {fields:[{scope,references:[ref]}]},available);
@@ -790,6 +1093,6 @@ async function main(){
     assert.equal(f.posts.length,0);j.destroy();
   }
   assert.equal(workers,0,'Workers must be released on all exit paths');
-  console.log('Table track jobs passed · independent drafts, local slices, verified results, gaps, interruptions and Live boundaries');
+  console.log('Table track jobs passed · secondary indexes, independent drafts, local slices, verified results, gaps, interruptions and Live boundaries');
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

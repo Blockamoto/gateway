@@ -31,6 +31,7 @@ async function blockFacts(raw,height,chainBook,outBook,full=true) {
   const totals = Array(transaction_count).fill(0n);
   for (const output of outputs) totals[output.tx_index]+=output.value_sats;
   const last = transactions.length-1;
+  const projected = [];
   const sample = (full ? transactions : transactions.slice(-2)).slice().reverse();
   for(let i=0;i<sample.length;i+=64) {
     const rows=sample.slice(i,i+64).map(data=>({data,refs,ordered,position:data.tx_index}));
@@ -39,6 +40,7 @@ async function blockFacts(raw,height,chainBook,outBook,full=true) {
       const {data:tx,position:p}=rows[n];
       assert.equal(res['TX coordinate'],p+'.'+height);
       assert.equal(res['Output sats'],totals[p]);
+      projected[p]=res;
       assert.equal(res['Virtual bytes'],BigInt(Math.ceil(tx.weight / 4)));
       for(const [key,expected] of Object.entries({
         'Block input count':inputs.length, 'Block output count':outputs.length,
@@ -46,6 +48,14 @@ async function blockFacts(raw,height,chainBook,outBook,full=true) {
         'Block stripped bytes':strip,'Block weight':3*strip+raw.length,'Block virtual bytes':Math.ceil((3*strip+raw.length)/4)
       })) assert.equal(res[key],p===last?BigInt(expected):null, key+' at '+height+'.'+p);
     }
+  }
+  if(full){
+    const refs=GatewayExpressions.transactionValues(chainBook.engine.fields.flatMap(f=>f.children),
+      transactions,projected,transaction_count);
+    const merged=await one(chainBook,'blocks',{header_hex,timestamp},height,refs);
+    const amount=outputs.reduce((sum,o)=>sum+o.value_sats,0n);
+    assert.equal(merged['Block output sats'],amount);
+    assert.equal(merged['Cumulative output sats'],height===0?amount:null);
   }
   if(height===0||height===170) {
     const outputRefs = tx => ({ 'parent_tx.txid': tx.txid, 'parent_tx.tx_index': tx.tx_index,
@@ -202,7 +212,7 @@ async function main(){
   const all = [chain, outpoints, scripts, address, subsidy];
   for(const group of all) assert.equal(group.functions.length,group.descriptions.length);
   const everything=await prepare({functions:all.flatMap(t=>t.functions),formulas:GatewayBitcoinFormulas.definitions.concat(all.flatMap(t=>t.formulas))});
-  assert.equal(everything.engine.fields.length,110);
+  assert.equal(everything.engine.fields.length,112);
   assert.equal(everything.engine.functions.length,0);
   assert.equal(GatewayExpressions.builtins.length,48);
   await blockSizeCases();
@@ -218,7 +228,7 @@ async function main(){
   const full=process.argv.includes('--full');
   const block=await blockFacts(fs.readFileSync(path.join(root,'docs/bitmap-evidence/genesis-block.raw')),792435,a,b,full);
   const count=await reveals(block,c,full);
-  console.log('PASS worker validation of 110 formulas with the 48 built-ins, UTC and totals, outpoint keys, repeated envelopes and',count,'real reveals at',block.height,
+  console.log('PASS worker validation of 112 formulas with the 48 built-ins, UTC and totals, outpoint keys, repeated envelopes and',count,'real reveals at',block.height,
     full?'on all '+block.transactions.length+' transactions and '+block.witnesses.length+' witness rows':'on selected rows');
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

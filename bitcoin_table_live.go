@@ -204,6 +204,9 @@ func (s *tableSegments) appendLive(ctx context.Context, req tableSegmentRequest)
 		}
 	}
 	peers.published(ctx, pin, status)
+	if status.State == "ready" {
+		s.refreshLiveSecondaries(ctx, pin, &h)
+	}
 	return status, 200, nil
 }
 

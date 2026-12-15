@@ -45,6 +45,14 @@ async function check(browser){
     if(url.origin!==origin.origin)return route.abort();
     if(!['GET','HEAD'].includes(req.method())&&!['/api/v1/navigate','/api/v1/flow'].includes(url.pathname)){
       const body=req.postDataJSON();
+      if(moving&&url.pathname==='/api/v1/table/secondary'){
+        if(['describe','sources','filter'].includes(body.action))return route.continue();
+        if(body.action==='build'&&['value_sats','Next height'].includes(body.field)){
+          writes.push({path:url.pathname,action:body.action,field:body.field});
+          return route.continue();
+        }
+        return route.abort();
+      }
       writes.push({path:url.pathname,action:body.action,peers:body.allow_peers,from:body.from,to:body.to});
       if(!(moving&&url.pathname==='/api/v1/table/live/calculations')&&!['/api/v1/table/segments','/api/v1/table/live'].includes(url.pathname))
         return route.abort();
@@ -146,6 +154,14 @@ async function check(browser){
     await el('tf-scope').selectOption('blocks');
     await el('tf-expression').fill('Next height = POSITION() + 1');
     await el('tf-expression').press('Enter');await computed.waitFor();
+    // These are portable tab definitions. Nothing should run until the Start review is accepted.
+    const def=id=>el('tf-index-tab-'+id),main=el('tf-index-main');
+    for(const [group,field,name] of [['outputs','outputs.value_sats','Amounts'],['blocks','custom:blocks:next height','Next']]){
+      await hit(el('tf-index-add-tab'));await def('level').selectOption(group);await def('field').selectOption(field);
+      await def('name').fill(name);await hit(def('save'));
+      await ws.locator('[role=tab][aria-selected=true][data-index-id="'+field+'"]').waitFor();
+      await hit(main);
+    }
     // All three anchored sources deliberately follow past an old Global Out.
     await setRange(globalRange,0,target-4);
     for(const [row,n] of [[raw,1],[value,2],[computed,3]]){
@@ -154,6 +170,7 @@ async function check(browser){
     }
     await smallReview();
     assert(await panel.locator('.tf-raw-warning').isVisible());
+    assert.equal(await panel.locator('.tf-review-secondary').count(),2);
     assert.match(await panel.innerText(),/Raw blocks.*complete block bytes/);
     assert.match(await panel.innerText(),/Latest 3 blocks/);
     assert.equal(await panel.locator('.tf-review-fields li').filter({hasText:'Live continues past Global Out'}).count(),3);
@@ -210,14 +227,34 @@ async function check(browser){
         assert(runs.every(r=>r.source_id===s.id&&r.from===r.to&&r.state==='ready'));
       }
     }
+    const lookup=async body=>{
+      const res=await fetch(new URL('/api/v1/table/secondary',origin),
+        {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      assert(res.ok,(await res.clone().text()).slice(0,160));return res.json();
+    };
+    const checkIndex=async(kind,row,table,field)=>{
+      const source={kind,id:row.id,revision:row.revision};
+      const desc=await lookup({action:'describe',source});
+      assert(desc.indexes.some(i=>i.table===table&&i.field===field&&i.state==='ready'),field+' is missing a ready secondary');
+      const page=await lookup({action:'filter',source,table,field});
+      assert.equal(page.mode,'index');
+      assert(page.rows.length&&page.rows.every(hit=>hit.location.height>=row.from&&hit.location.height<=row.to));
+      return page;
+    };
+    await checkIndex('live',sources.find(s=>s.keep===2),'outputs','value_sats');
+    for(const r of runs){
+      const page=await checkIndex('live-calculation',r,'blocks','Next height');
+      assert.equal(page.total,1);assert.equal(page.rows[0].key.value,String(r.from+1));
+    }
+    if(stage==='save')assert(writes.some(w=>w.field==='value_sats')&&writes.some(w=>w.field==='Next height'));
     assert(!writes.some(w=>w.action==='append'&&w.to<target-2));
     assert.deepEqual((await endpoint('table/segments')).runs||[],[]);
     if(stage==='reopen'&&existingLive.every(s=>s.to===tip)){
       assert.equal(await downloaded(),0);
-      assert(!writes.some(w=>w.action==='append'||w.path.includes('calculations')));
+      assert(!writes.some(w=>w.action==='append'||w.action==='build'||w.path.includes('calculations')));
     }
     assert.deepEqual(errors,[]);
-    console.log('PASS',stage,width,'raw 1, amount 2, computed 3, verified at',tip,'downloads',await downloaded());
+    console.log('PASS',stage,width,'raw 1, amount 2, computed 3, secondary indexes verified at',tip,'downloads',await downloaded());
   }
   try{
     await page.goto('/?resolve=table.gateway',{waitUntil:'domcontentloaded'});

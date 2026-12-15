@@ -1,0 +1,334 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func secondaryLiveHeight(head tableSegmentStatus) secondaryRequest {
+	return secondaryRequest{Action: "filter", Source: secondarySource{Kind: "live", ID: head.ID, Revision: head.Revision}, Table: "header", Field: "height"}
+}
+
+func secondaryLiveText(receipt tableRunSummary) secondaryRequest {
+	return secondaryRequest{Action: "filter", Source: secondarySource{Kind: "live-calculation", ID: receipt.ID, Revision: receipt.Revision}, Table: "rows", Field: "text"}
+}
+
+func savedLiveIndex(t *testing.T, p tableStorePin, q secondaryRequest) secondaryManifest {
+	t.Helper()
+	m := secondaryManifest{Source: q.Source, Table: q.Table, Field: q.Field}
+	f, err := loadSecondaryIndex(p, q.Source, m.id())
+	if err != nil || f.broken || f.tag == "" {
+		t.Fatal("missing or damaged Live lookup", q, err)
+	}
+	return f.manifest
+}
+
+func checkLiveHeights(t *testing.T, h http.Handler, head tableSegmentStatus, mode string) {
+	t.Helper()
+	var page secondaryPage
+	secondaryCall(t, h, secondaryLiveHeight(head), 200, &page)
+	if head.State != "ready" || page.Mode != mode || int64(len(page.Rows)) != head.To-head.From+1 {
+		t.Fatal(head, page)
+	}
+	for i, match := range page.Rows {
+		height := head.From + int64(i)
+		if match.Part != i || match.Location["height"] != float64(height) || match.Key.Value != fmt.Sprint(height) {
+			t.Fatal(i, height, match)
+		}
+	}
+}
+
+func TestSecondaryLiveRetainsKeys(t *testing.T) {
+	for _, keep := range []int{0, 2} {
+		t.Run(fmt.Sprint("keep", keep), func(t *testing.T) {
+			a, headers, _ := tableHashFixture(t)
+			h, p := indexInterfaceHandler(a), windowPin(t, a)
+			next := func(prev tableSegmentStatus, to int) tableSegmentStatus {
+				body := liveAppendBody(headers, 0, to, []string{"header"}, prev.Revision)
+				if keep > 0 {
+					body = windowBody(headers, 0, to, []string{"header"}, prev.Revision, keep, genesisHashDisplay)
+				}
+				return liveCall(t, h, body, 200)
+			}
+			head := next(next(tableSegmentStatus{}, 0), 1)
+			q := secondaryLiveHeight(head)
+			if _, err := os.Stat(q.Source.dir(p)); !os.IsNotExist(err) {
+				t.Fatal("unchosen lookup created", err)
+			}
+			secondaryBuildTest(t, h, q, "")
+			m := savedLiveIndex(t, p, q)
+			retained := secondaryShardPath(m.shardDir(p), m.Pieces[1].Shard.Digest)
+			before, err := os.Stat(retained)
+			if err != nil {
+				t.Fatal(err)
+			}
+			head = next(head, 2)
+			secondaryCall(t, h, q, 409, nil)
+			checkLiveHeights(t, h, head, "index")
+			fresh := savedLiveIndex(t, p, secondaryLiveHeight(head))
+			if fresh.Source.Revision != head.Revision || len(fresh.Pieces) != head.Segments {
+				t.Fatal("lookup did not advance", fresh)
+			}
+			if after, err := os.Stat(retained); err != nil || !os.SameFile(before, after) || fresh.Pieces[1-int(head.From)].Shard != m.Pieces[1].Shard {
+				t.Fatal("retained keys rewritten", err)
+			}
+			if _, err := os.Stat(secondaryShardPath(m.shardDir(p), m.Pieces[0].Shard.Digest)); os.IsNotExist(err) != (keep > 0) {
+				t.Fatal("wrong first shard retention", err)
+			}
+		})
+	}
+}
+
+func TestSecondaryLiveSharedAndReceipts(t *testing.T) {
+	a, headers := tableBodyFixture(t, 2)
+	h, p := indexInterfaceHandler(a), windowPin(t, a)
+	fields := []string{"header", "transactions", "outputs", "value_sats"}
+	start := func(name string) (tableSegmentStatus, secondaryRequest) {
+		head := liveCall(t, h, windowBody(headers, 0, 0, fields, "", 1, recipeStoreHash([]byte(name))), 200)
+		receipt := secondaryLiveText(windowReceipt(t, h, head))
+		secondaryBuildTest(t, h, secondaryLiveHeight(head), "")
+		secondaryBuildTest(t, h, receipt, "")
+		return head, receipt
+	}
+	first, q := start("first")
+	second, other := start("second")
+	native, receipt := savedLiveIndex(t, p, secondaryLiveHeight(first)), savedLiveIndex(t, p, q)
+	unrelated := secondaryShardPath(receipt.shardDir(p), recipeStoreHash([]byte("unrelated")))
+	if err := os.WriteFile(unrelated, []byte("unrelated"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	after := liveCall(t, h, windowBody(headers, 0, 1, fields, first.Revision, 1, first.Owner), 200)
+	checkLiveHeights(t, h, after, "index")
+	checkLiveHeights(t, h, second, "index")
+	secondaryCall(t, h, q, 409, nil)
+	var page secondaryPage
+	secondaryCall(t, h, other, 200, &page)
+	if page.Mode != "index" || len(page.Rows) != 1 {
+		t.Fatal("lost another owner's receipt", page)
+	}
+	for _, path := range []string{receipt.path(p), secondaryShardPath(receipt.shardDir(p), receipt.Pieces[0].Shard.Digest),
+		secondaryShardPath(native.shardDir(p), native.Pieces[0].Shard.Digest), filepath.Join(p.liveRunsDir(), q.Source.ID+".bin")} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatal("expired entry retained", path, err)
+		}
+	}
+	if b, err := os.ReadFile(unrelated); err != nil || string(b) != "unrelated" {
+		t.Fatal("swept unknown file", err)
+	}
+	if _, err := os.Stat(p.segmentBlobPath(native.Pieces[0].Revision)); err != nil {
+		t.Fatal("lost shared primary", err)
+	}
+}
+
+func TestSecondaryLiveNoExtraDownloads(t *testing.T) {
+	a, peer, blocks, headers := tablePeerFixture(t)
+	h := indexInterfaceHandler(a)
+	fields := []string{"header", "transactions", "outputs", "value_sats"}
+	var head tableSegmentStatus
+	var q secondaryRequest
+	for height := 1; height <= 3; height++ {
+		done := tablePeerReplies(peer, blocks[height])
+		body := windowBody(headers, 1, height, fields, head.Revision, 2, genesisHashDisplay)
+		head = liveCall(t, h, tableAllowPeers(body), 200)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		q = secondaryRequest{Action: "filter", Source: secondaryLiveHeight(head).Source, Table: "outputs", Field: "value_sats"}
+		if height == 1 {
+			secondaryBuildTest(t, h, q, "")
+		}
+		tablePeerNoRaw(t, a, int64(height))
+	}
+	for _, session := range a.network.listSessions() {
+		session.close("finished supplying the three test blocks")
+	}
+	var page secondaryPage
+	secondaryCall(t, h, q, 200, &page)
+	if page.Mode != "index" || len(page.Rows) != 2 || page.Rows[0].Location["height"] != float64(2) ||
+		page.Rows[1].Location["height"] != float64(3) || a.bSourceStatus()["download_requests"] != uint64(3) {
+		t.Fatal("incorrect rolling values or extra download", page)
+	}
+}
+
+func TestSecondaryLiveRefreshFailure(t *testing.T) {
+	a, headers, _ := tableHashFixture(t)
+	h, p := indexInterfaceHandler(a), windowPin(t, a)
+	next := func(to int, rev string) tableSegmentStatus {
+		return liveCall(t, h, liveAppendBody(headers, 0, to, []string{"header"}, rev), 200)
+	}
+	first := next(0, "")
+	q := secondaryLiveHeight(first)
+	secondaryBuildTest(t, h, q, "")
+	m := savedLiveIndex(t, p, q)
+	dir := m.shardDir(p)
+	if err := os.Rename(dir, dir+".offline"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir, []byte("occupied"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Optional maintenance cannot roll back the append or serve old values.
+	second := next(1, first.Revision)
+	checkLiveHeights(t, h, second, "scan")
+	if old := savedLiveIndex(t, p, q); old.Seal != m.Seal {
+		t.Fatal("failed refresh advanced the catalogue")
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir+".offline", dir); err != nil {
+		t.Fatal(err)
+	}
+	checkLiveHeights(t, h, next(2, second.Revision), "index")
+}
+
+func TestSecondaryLivePausedWindow(t *testing.T) {
+	a, headers, _ := tableHashFixture(t)
+	h, p := indexInterfaceHandler(a), windowPin(t, a)
+	first := liveCall(t, h, windowBody(headers, 0, 0, []string{"header"}, "", 1, genesisHashDisplay), 200)
+	q := secondaryLiveHeight(first)
+	secondaryBuildTest(t, h, q, "")
+	m := savedLiveIndex(t, p, q)
+	m.Paused = true
+	if err := m.save(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+	shard := secondaryShardPath(m.shardDir(p), m.Pieces[0].Shard.Digest)
+	head := first
+	for height := 1; height <= 2; height++ {
+		head = liveCall(t, h, windowBody(headers, height-1, height, []string{"header"}, head.Revision, 1, head.Owner), 200)
+		checkLiveHeights(t, h, head, "scan")
+		paused := savedLiveIndex(t, p, q)
+		if !paused.Paused || len(paused.Pieces) != 0 || paused.Source.Revision == head.Revision {
+			t.Fatal(paused)
+		}
+		if _, err := os.Stat(shard); !os.IsNotExist(err) {
+			t.Fatal("paused lookup retained expired keys", err)
+		}
+	}
+}
+
+func TestSecondaryLiveRefusesUnsafeDrop(t *testing.T) {
+	for _, damage := range []string{"catalogue", "shard", "binding", "receipt"} {
+		t.Run(damage, func(t *testing.T) {
+			a, headers, _ := tableHashFixture(t)
+			h, p := indexInterfaceHandler(a), windowPin(t, a)
+			fields := []string{"header"}
+			first := liveCall(t, h, windowBody(headers, 0, 0, fields, "", 1, genesisHashDisplay), 200)
+			receipt := secondaryLiveText(windowReceipt(t, h, first))
+			q := secondaryLiveHeight(first)
+			secondaryBuildTest(t, h, q, "")
+			secondaryBuildTest(t, h, receipt, "")
+			m := savedLiveIndex(t, p, q)
+			if damage == "receipt" {
+				m = savedLiveIndex(t, p, receipt)
+			}
+			shard := secondaryShardPath(m.shardDir(p), m.Pieces[0].Shard.Digest)
+			switch damage {
+			case "catalogue":
+				rewriteSegmentSameTime(t, m.path(p), 30)
+			case "shard":
+				rewriteSegmentSameTime(t, shard, int(m.Pieces[0].Shard.Bytes)-1)
+			case "binding":
+				m.Pieces[0].Revision = recipeStoreHash([]byte("unrelated"))
+				if err := m.save(context.Background(), p); err != nil {
+					t.Fatal(err)
+				}
+			case "receipt":
+				m.Source.Revision = recipeStoreHash([]byte("different receipt"))
+				if err := m.save(context.Background(), p); err != nil {
+					t.Fatal(err)
+				}
+			}
+			liveCall(t, h, windowBody(headers, 0, 1, fields, first.Revision, 1, first.Owner), 503)
+			if saved, err := p.readHead(first.ID); err != nil || saved.Live != first.Revision || saved.Window.Pending != nil {
+				t.Fatal("unsafe release published a head", err)
+			}
+			for _, file := range []string{m.path(p), shard, filepath.Join(p.liveRunsDir(), receipt.Source.ID+".bin")} {
+				if _, err := os.Stat(file); err != nil {
+					t.Fatal("deleted before publication", file, err)
+				}
+			}
+		})
+	}
+}
+
+// Stop at three durable points between committing the new head and removing
+// the old primary. Recovery must require explicit resume in a cold service.
+func TestSecondaryLiveInterruptedRelease(t *testing.T) {
+	for _, stage := range []string{"publication", "shard", "catalogue"} {
+		t.Run(stage, func(t *testing.T) {
+			a, headers, _ := tableHashFixture(t)
+			h, p := indexInterfaceHandler(a), windowPin(t, a)
+			first := liveCall(t, h, windowBody(headers, 0, 0, []string{"header"}, "", 1, genesisHashDisplay), 200)
+			q := secondaryLiveHeight(first)
+			receipt := secondaryLiveText(windowReceipt(t, h, first))
+			secondaryBuildTest(t, h, q, "")
+			secondaryBuildTest(t, h, receipt, "")
+			m, r := savedLiveIndex(t, p, q), savedLiveIndex(t, p, receipt)
+			shard := secondaryShardPath(m.shardDir(p), m.Pieces[0].Shard.Digest)
+			stored, err := p.readHead(first.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := context.Background()
+			old, ref, err := stored.openChunk(ctx, p, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mark := tableSegmentCheck{live: stored.liveSeed()}
+			mark.note(ref, old)
+			next, err := a.collectBitcoinFields(ctx, newBitcoinFieldMeta(1, 1, stored.Plan.Fields), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := next.encodeSegment()
+			if err != nil {
+				t.Fatal(err)
+			}
+			last := hash256(headers[80:160])
+			stored.Plan.To, stored.Plan.ToHash = 1, reverseHex(last[:])
+			if err = newTableSegments(a).appendWindow(ctx, p, &stored, &mark, next, raw); err != nil {
+				t.Fatal(err)
+			}
+			switch stage {
+			case "shard":
+				if err = os.Remove(shard); err != nil {
+					t.Fatal(err)
+				}
+			case "catalogue":
+				files, err := p.windowReleases(ctx, &stored, true)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = p.releaseWindowSecondaries(ctx, &stored, files, true); err != nil {
+					t.Fatal(err)
+				}
+				if interim := savedLiveIndex(t, p, q); len(interim.Pieces) != 0 || interim.Source.Revision == stored.Live {
+					t.Fatal("incomplete lookup made current", interim)
+				}
+			}
+			cold := indexInterfaceHandler(&app{dataDir: a.dataDir, headersPath: a.headersPath})
+			pending := liveList(t, cold).Sources[0]
+			if pending.State != "resume" {
+				t.Fatal(pending)
+			}
+			secondaryCall(t, cold, secondaryLiveHeight(pending), 409, nil)
+			primary := p.segmentBlobPath(ref.Hash)
+			if _, err := os.Stat(primary); err != nil {
+				t.Fatal("read removed the primary", err)
+			}
+			finished := liveCall(t, cold, pending.step("resume"), 200)
+			checkLiveHeights(t, cold, finished, "index")
+			for _, file := range []string{shard, primary, r.path(p), r.Source.dir(p), secondaryShardPath(r.shardDir(p), r.Pieces[0].Shard.Digest), filepath.Join(p.liveRunsDir(), receipt.Source.ID+".bin")} {
+				if _, err := os.Stat(file); !os.IsNotExist(err) {
+					t.Fatal("interrupted release left expired data", file, err)
+				}
+			}
+		})
+	}
+}

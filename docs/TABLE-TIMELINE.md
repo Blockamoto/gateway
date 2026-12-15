@@ -19,6 +19,17 @@ The Timeline mirrors the fields visible in **Table → Fields**. A track shows t
 - Keep the tab visible for Live. **Stop**, hiding the tab and closing the page stop further work. A write already committed can remain. Reopen the same range and start again to check earlier chunks and continue. A second window can pick up saved coverage without inheriting the first window’s Arm or Live choices.
 - A shaded request is a selection. A saved range can still need a recheck. A verified band establishes which fields are available. Collapsed groups distinguish complete and partial coverage. Verifying a single block cannot establish its unspent balances.
 
+## On-demand fields and history
+
+The label beside a field describes what it needs to run. Shading shows what you have saved. A field marked **On demand** can still have an index.
+
+- **Block output sats** sums the transactions in one block. A complete block 170 contains 100 BTC in outputs.
+- **Cumulative output sats** at 170 is 8,600 BTC from Genesis. Include the coinbase and change once per output. Spending the same coins again adds their output values again. This measures output volume.
+- For a history field, the formula supplies the starting height. A later In mark cannot reset its meaning. The review explains which earlier blocks are required before authorizing a run. A gap leaves the cumulative result unknown. Fields still use the selected end height.
+- Use **Index → Calculate** with continuous saved data for that history. Extending a result currently replays the approved range. Keep these fields on a fixed range until a [verified restart point](TABLE-RETENTION-DESIGN.md#running-field-history) can replace the older rows.
+
+Use **＋** by the Table page controls to define a [secondary index](TABLE-SECONDARY-INDEXES.md) before saving any rows. With automatic building on, **Play** lists the named index under its armed field. **Start** saves or checks that field and builds the lookup using the local rows. Cancelling review leaves both untouched. If the lookup fails, the primary rows stay saved. Repair or resume the index in its tab. Each saved source and Live window keeps its own coverage.
+
 ## Choose what to retain
 
 **Raw blocks** is a separate storage track above Blocks. It keeps the original serialized blocks for a range even when you have no other fields selected. **Bytes** measures a length. Arming only ordinary output amounts or locking scripts lets Gateway parse a fetched block without adding its full body to the saved field data. Some formulas use transaction bytes, including the witness ID. The review names those dependencies before Start. Turning the Raw blocks track off leaves existing saved data in place.
@@ -54,6 +65,8 @@ The [indexing guide](TABLE-INDEXING.md) covers saved ranges, calculations, expor
 
 Find checks a bounded source in full before using its next page. For larger sources it checks the previous chunk at the page boundary, the current chunks and the change notifications for the archive. Other reads recheck small sources of up to eight chunks and 1 MiB directly. Both saved fields and Live calculations use these checks.
 
+If a file notification arrives during an otherwise successful check of a small range, Gateway can retry once. It rereads every chunk and its selected headers. This retry requires both notification sources to remain available, a range of at most 512 chunks and 8 MiB, and enough verification budget for both passes. A digest mismatch or another change during the retry prevents the range from being marked ready.
+
 An operating system can miss a file change. Large archives still rely on notifications for chunks outside the pages being checked. After copying or repairing index files externally, restart Gateway and run the full saved-range recheck before relying on existing calculations.
 
 ## Run the connected checks
@@ -63,8 +76,10 @@ Use a development binary, a recent public Bitcoin header chain and Playwright fo
 ```sh
 python -B scripts/test-table-track-connected.py --client PATH_TO_CLIENT --headers PATH_TO_HEADERS_BIN --width 1360
 python -B scripts/test-table-track-connected.py --client PATH_TO_CLIENT --headers PATH_TO_HEADERS_BIN --width 320 --layout
+python -B scripts/test-table-track-connected.py --client PATH_TO_CLIENT --headers PATH_TO_HEADERS_BIN --secondary
+python -B scripts/test-table-track-connected.py --client PATH_TO_CLIENT --headers PATH_TO_HEADERS_BIN --index-tabs --width 320
 python -B scripts/test-table-track-connected.py --client PATH_TO_CLIENT --headers PATH_TO_HEADERS_BIN --window --width 320
 python -B scripts/test-table-track-connected.py --client PATH_TO_CLIENT --headers PATH_TO_HEADERS_BIN --width 390 --follow-minutes 45
 ```
 
-Set `GATEWAY_TEST_BROWSER` to a browser executable if Playwright’s Chromium is unavailable. The window check saves separate limits for raw bytes, amounts and a custom formula and reopens them after shutdown. Add `--follow-minutes 45` to check all three on the next peer block. The last command waits up to 45 minutes for a real block after initial catch-up. A quiet mining interval can leave that check inconclusive. The default connected test still checks a missing body, explicit approval, verified amounts, Live scripts and restart. Run the [deterministic checks](TABLE-OFFLINE-TESTS.md) for outages, interrupted writes and competing headers as well.
+Set `GATEWAY_TEST_BROWSER` to a browser executable if Playwright’s Chromium is unavailable. The window check saves separate limits for raw bytes, amounts and a custom formula. It verifies the automatic secondary indexes for amounts and the formula, then checks them after shutdown. The tab check starts without saved data and exercises recipe import, history requirements and searches on partial data. Add `--follow-minutes 45` to check all three on the next peer block. The last command waits up to 45 minutes for a real block after initial catch-up. A quiet mining interval can leave that check inconclusive. The default connected test still checks a missing body, explicit approval, verified amounts, Live scripts and restart. Run the [deterministic checks](TABLE-OFFLINE-TESTS.md) for outages, interrupted writes and competing headers as well.

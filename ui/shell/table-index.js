@@ -183,7 +183,7 @@
     function activate(sources,calculating=false){
       if(run||other?.saving())return;
       primary.hidden=!!sources;
-      panel.dataset.section=calculating?.long?'long':calculating?'calculate':sources?'data':'hash';
+      panel.dataset.section=calculating?.secondary?'secondary':calculating?.long?'long':calculating?'calculate':sources?'data':'hash';
       tab.setAttribute('aria-pressed',String(!sources));
       other?.show(sources,calculating);
     }
@@ -316,11 +316,12 @@
         confirmation.hidden=false;cancelReplace.focus();return;
       }
       confirmation.hidden=true;expected=null;
+      const afterSave=workbook.indexTabs?.onSave();
       const ctrl=run=new AbortController();
       progress.max=to-from+1;progress.value=0;
       current={state:'loading',rows:[],revision:previous};
       sync();paintRows();drawTrack();notify('Checking local headers…');
-      let result,error,posted=false;
+      let result,error,indexIssue,posted=false;
       try{
         result=await client.build(from,to,previous,ctrl.signal,(n,total)=>{
           progress.value=n;
@@ -329,12 +330,13 @@
           writing=posted=true;
           sync();notify('Verifying and saving…');
         },marks);
+        if(result)indexIssue=await afterSave?.('hashes',result,ctrl.signal,notify);
       }catch(e){error=e;}
       run=null;writing=false;
       if(result){
         dirty=false;update(result,true);
         channel?.postMessage('saved');
-        notify('Saved and verified on this device.');
+        notify(indexIssue||'Saved and verified on this device.',!!indexIssue);
         timeline?.show(field);
         if(invalidated){invalidated=false;refresh();}
         return;
@@ -352,11 +354,13 @@
     const channel=win.BroadcastChannel?new win.BroadcastChannel('gateway.table.saved-fields.v1'):null;
     let invalidated=false;
     function invalidate(){
+      workbook.indexTabs?.changed();
       timeline?.refresh();other?.refresh();
       if(run){invalidated=true;return;}
       refresh();
     }
     function tracksChanged(){
+      workbook.indexTabs?.changed();
       timeline?.refresh();other?.refresh();
     }
     if(channel)channel.onmessage=event=>event.data==='tracks'?tracksChanged():invalidate();
@@ -366,6 +370,8 @@
     win.addEventListener('pageshow',event=>{if(event.persisted)invalidate();});
     return {
       open,refresh,markHash,
+      reveal:position=>timeline?.reveal(position),
+      verified:revision=>timeline?.replayed(revision)===true||other?.runs().some(r=>r.verified&&r.revision===revision)===true,
       find(text){
         open(true);
         other?.find(text);
@@ -373,6 +379,7 @@
       connect(layout){
         timeline=win.GatewayTableTimeline?.mount(layout,{doc,node,button,open,inspect,workbook,refresh(){
           other?.refresh();
+          workbook.indexTabs?.changedRows();
           channel?.postMessage('tracks');
         }});
         drawTrack();

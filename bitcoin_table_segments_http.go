@@ -386,7 +386,11 @@ func (s *tableSegments) readSegment(ctx context.Context, query string, req *tabl
 		mark.through = ref.To
 		mark.damaged = ""
 		s.checks[id] = mark
-		return s.progress(ctx, pin, &h), 200, nil
+		status = s.progress(ctx, pin, &h)
+		if !pin.live && status.Checked == status.Segments {
+			s.refreshFiniteSecondaries(ctx, pin, &h, status)
+		}
+		return status, 200, nil
 	}
 	if scan.bundle {
 		return scan.blocks(ctx, fields, status, chunk, q.height)
@@ -489,6 +493,9 @@ func (s *tableSegments) advance(ctx context.Context, req tableSegmentRequest) (a
 	s.checks[req.ID] = mark
 	status := s.progress(ctx, pin, &h)
 	peers.published(ctx, pin, status)
+	if fields != nil {
+		s.refreshFiniteSecondaries(ctx, pin, &h, status)
+	}
 	return status, 200, nil
 }
 func (s *tableSegments) handle(w http.ResponseWriter, r *http.Request) {

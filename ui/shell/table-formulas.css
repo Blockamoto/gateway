@@ -34,6 +34,37 @@
 .sheet-grid th[data-formula] button.sheet-sort{color:var(--accent);font-weight:650}
 .sheet-grid th[data-formula] button.sheet-sort::before{content:"ƒx";margin-right:4px;font-style:italic;font-family:Georgia,serif}
 .sheet-grid td[data-formula][data-unknown]{color:var(--muted);font-style:italic}
+/* The first required block stays visible without hovering, including on
+   narrow screens. The grid measures each badge with its heading button. */
+.tf-access-note{display:flex;align-items:baseline;gap:4px 8px;flex-wrap:wrap;color:var(--muted);font-size:12px;line-height:1.45}
+.tf-access-note:empty{display:none}
+.tf-stage .tf-access-note{padding:4px 10px;border-bottom:1px solid var(--line)}
+.tf-access-note>span{flex:1 1 210px;overflow-wrap:anywhere}
+.tf-field-access,.tf-lib-field small.tf-field-access,.sheet-chooser-list [data-choice] small.tf-field-access{
+  display:inline-block;flex:none;border-radius:4px;padding:1px 5px;background:var(--bg);color:var(--muted);
+  font:500 11px/1.4 var(--font-sans,system-ui);white-space:normal;overflow-wrap:anywhere
+}
+.tf-field-access[data-history-from],.tf-lib-field small.tf-field-access[data-history-from],
+.sheet-chooser-list [data-choice] small.tf-field-access[data-history-from]{
+  color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--panel))
+}
+.sheet-grid .sheet-sort .tf-field-access{
+  display:block;width:max-content;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
+  background:transparent;padding:0;text-align:left;margin-top:2px
+}
+/* Match the Timeline's lightning mark without repeating the full label
+   across every native column. The button also names its access method. */
+.sheet-grid .tf-native-access{
+  display:inline-block;width:10px;height:12px;vertical-align:-2px;margin-inline-start:4px;
+  background:var(--muted);clip-path:polygon(63% 0,0 59%,45% 59%,39% 100%,100% 41%,55% 41%)
+}
+.tf-details button .tf-field-access{margin-inline-start:8px}
+#tf-field-chooser:popover-open{grid-template-columns:minmax(0,1fr)}
+#tf-field-chooser .sheet-field-actions{min-width:0}
+#tf-field-chooser #tf-fields{min-width:0;text-overflow:ellipsis}
+.sheet-chooser-list [data-choice] small{max-width:48%;text-align:right;box-sizing:border-box}
+.sheet-chooser-list [data-choice] input{flex:none}
+.tf-dialog#tf-expanded{grid-template-columns:minmax(0,1fr)}
 .tf-dialog{width:min(540px,calc(100vw - 28px));max-height:calc(100dvh - 32px);max-width:100%;padding:18px;overflow:auto;
   border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--text);box-shadow:0 16px 74px #0003;box-sizing:border-box;margin:auto}
 .tf-dialog[open]{display:grid;gap:12px}
@@ -309,6 +340,7 @@
   padding:7px 10px;margin:0 3px 5px;border-radius:5px;font:12px/1.5 ui-monospace,Consolas,monospace;
   overflow-wrap:anywhere;white-space:pre-wrap}
 .tf-lib-field details::details-content{grid-column:1/-1;min-width:0}
+.tf-lib-field details .tf-description{grid-column:1/-1;margin:2px 5px 9px;overflow-wrap:anywhere}
 .tf-lib-more>summary,.tf-lib-plan summary{cursor:pointer;padding-block:6px;font-size:12px;font-weight:600}
 .tf-lib-more>summary{color:var(--muted)}
 .tf-lib-plan p{margin:3px 0;font-size:12px;line-height:1.45;overflow-wrap:anywhere;color:var(--muted)}
@@ -320,7 +352,10 @@
   .tf-lib-bar select{max-width:none}
   .tf-lib-field label{min-height:40px}
   .tf-lib-field summary{padding:12px}
-  .tf-lib-field small{display:block;margin-left:0}
+  .tf-lib-field small{margin-left:0}
+  .tf-lib-field label>span{padding-block:5px}
+  .tf-lib-field label>span>small:first-child{display:block}
+  .tf-lib-field small.tf-field-access{margin:3px 5px 0 0;max-width:100%;box-sizing:border-box}
   #tf-library .tf-actions{display:grid;grid-template-columns:1fr 1fr;gap:5px}
   #tf-library-clear{margin:0}
   #tf-library .tf-actions button{padding:5px 8px;min-height:35px}

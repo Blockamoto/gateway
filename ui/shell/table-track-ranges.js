@@ -4,6 +4,7 @@
 (function(win){
   const cache=new WeakMap();
   const fmt=n=>n.toLocaleString('en-US');
+  const firstBlock=n=>n===0?'Genesis (block 0)':win.GatewayExpressions.originText(n);
   const range=r=>r.from===r.to?fmt(r.from):fmt(r.from)+'–'+fmt(r.to);
   const describe=rs=>rs.slice(0,4).map(range).join(', ')+(rs.length>4?' and '+(rs.length-4)+' other ranges':'');
   const savedColor=dark=>dark?'#83cbbb':'#347b6a';
@@ -50,11 +51,16 @@
     return {from:keep&&Number.isSafeInteger(to)?Math.max(from,to-keep+1):from,to};
   }
   function requestWindow(marks,d,tip){
-    if(!d.armed&&!d.local)return null;
+    if(!d.armed&&!d.local&&d.historyFrom==null)return null;
     if(d.running&&Number.isSafeInteger(d.running.from)&&Number.isSafeInteger(d.running.to))
       return effective(d.running);
     if(d.running)return null;
     if(d.mixed||d.mixedKeep||!d.local&&d.mixedLive&&marks?.out!=null)return null;
+    if(d.historyFrom!=null){
+      if(!d.local&&marks?.valid===false)return null;
+      const to=(d.local?d.local.to:marks?.out)??tip;
+      return Number.isSafeInteger(to)&&d.historyFrom<=to?{from:d.historyFrom,to}:null;
+    }
     if(d.local){
       const {from,to}=d.local,end=to??tip;
       return Number.isSafeInteger(end)&&from<=end?effective({from,to:end,keep:d.keep}):null;
@@ -88,6 +94,7 @@
     canvas.dataset.coverage=JSON.stringify(sub?[]:spans);
     canvas.dataset.saved=JSON.stringify(sub?[]:unverified);
     const description=[d.name];
+    if(d.access)description.push(d.access);
     if(sub){
       const contains=r=>r.from<=block.height&&block.height<=r.to;
       const local=spans.some(contains);
@@ -125,7 +132,7 @@
       if(d.armed){ctx.fillStyle=dark?'#e8bb603b':'#b6751428';ctx.fillRect(x,0,Math.max(2,end-x),h);}
       ctx.strokeStyle=dark?'#f0c67f':'#86560e';ctx.setLineDash([4,2]);ctx.lineWidth=1;
       ctx.strokeRect(Math.min(w-2,x)+.5,.5,Math.max(1,end-x-1),Math.max(1,h-1));
-      description.push((d.running?'Indexing ':d.local?'Local range ':'Global range ')+range(requested));
+      description.push((d.running?'Indexing ':d.historyFrom!=null?'Required history ':d.local?'Local range ':'Global range ')+range(requested));
       canvas.dataset.requested=JSON.stringify(requested);
     }else delete canvas.dataset.requested;
     if(d.mixed||d.mixedKeep)description.push('Different ranges · expand to see each field');
@@ -143,7 +150,7 @@
   }
   // Overrides belong to the definition a user saw, never its current row
   // or category. Only bounds are remembered. No saved entry can arm a field.
-  function editor({doc,node,button,layout,paint,tip}){
+  function editor({doc,node,button,layout,paint,tip,jobs}){
     const key='gateway.table.track-ranges.v1';
     const valid=n=>Number.isSafeInteger(n)&&n>=0&&n<=2147483647;
     const identity=f=>f.key?f.id:f.id+'@'+f.fingerprint;
@@ -156,11 +163,25 @@
         const {from,to}=entry[1];overrides.set(entry[0],{from,to});
       }
     }catch{}
-    const ids=new Map();
+    const ids=new Map(),history=new Map();
     const sync=fields=>{
-      ids.clear();for(const f of fields)ids.set(f.id,identity(f));
+      ids.clear();history.clear();
+      for(const f of fields){
+        ids.set(f.id,identity(f));
+        const {historyFrom,historyLimit}=jobs.state(f.id);
+        if(historyFrom!=null)history.set(f.id,{historyFrom,historyLimit});
+      }
     };
-    const local=id=>overrides.get(ids.get(id));
+    function origin(keys){
+      const first=history.get(keys[0])?.historyFrom;
+      return keys.every(id=>history.get(id)?.historyFrom===first)?first:'mixed';
+    }
+    // A stored override controls Through only for a history field. Its
+    // starting height comes from the compiled expression, even in a group.
+    function local(id){
+      const own=overrides.get(ids.get(id));
+      return own&&history.has(id)?{from:history.get(id).historyFrom,to:own.to}:own;
+    }
     const global=()=>{
       const marks=layout.markedRange();
       return {from:marks?.in??0,to:marks?.out??null};
@@ -170,7 +191,8 @@
       const own=local(id),marks=layout.markedRange()||{};
       // An explicit local Through remains a hard stop. Live follows beyond a
       // global Out. Keep the selected historical boundary for verification.
-      const {from,to:limit}=own||global(),pastOut=!own&&live&&limit!==null;
+      const choice=own||global(),from=history.get(id)?.historyFrom??choice.from;
+      const limit=choice.to,pastOut=!own&&live&&limit!==null;
       const to=pastOut?end:limit??end;
       return {id,from,to,cap:limit!==null&&!pastOut,
         ...(pastOut?{backfill:limit,backfill_hash:marks.out_hash||undefined}:{}),
@@ -186,9 +208,11 @@
       return first;
     }
     function updateButton(track){
-      const own=common(track.controlIds);
-      const kind=own==='mixed'?'mixed':String(!!own);
-      const description=own==='mixed'?'Different field ranges':own?'Local range '+text(own):'Global range '+text(global());
+      const own=common(track.controlIds),start=origin(track.controlIds);
+      const kind=own==='mixed'||start==='mixed'?'mixed':String(!!own);
+      const description=kind==='mixed'?'Different field ranges':start!=null?
+        'History from '+firstBlock(start)+' · '+(own?'Local':'Global')+' end · '+text({from:start,to:(own||global()).to}):
+        own?'Local range '+text(own):'Global range '+text(global());
       const title='Range for '+track.label+' · '+description;
       const ctl=track.range;
       if(ctl.dataset.local!==kind)ctl.dataset.local=kind;
@@ -218,9 +242,9 @@
     actions.append(cancel,apply);
     form.append(heading,section,bounds,presets,hint,explain,actions);
     popup.append(form);doc.body.append(popup);
-    let editing=null;
+    let editing=null,start=null;
     function populate(range){
-      inputs.from.value=String(range.from);inputs.to.value=range.to??'';validate();
+      inputs.from.value=String(start??range.from);inputs.to.value=range.to??'';validate();
     }
     function value(){
       return {from:inputs.from.valueAsNumber,to:inputs.to.value===''?null:inputs.to.valueAsNumber};
@@ -228,14 +252,18 @@
     function validate(){
       if(!popup.open)return false;
       const p=value(),last=tip(),end=p.to??last;
+      const issue=editing?.map(([id])=>history.get(id)).filter(Boolean)
+        .map(row=>win.GatewayTableTrackJobs.historyIssue(row,{from:start==null?row.historyFrom:p.from,to:end})).find(Boolean);
       const error=!valid(last)?'Waiting for the current chain tip.':
+        valid(end)&&issue?issue:
         !validChoice(p)||inputs.to.validity.badInput?'Choose whole block heights with From at or before Through.':
         end>last||p.from>last?'The latest available block is '+fmt(last)+'.':
         end-p.from>=1048576?'Choose up to 1,048,576 consecutive blocks.':'';
       const n=end-p.from+1;
       hint.textContent=error||fmt(n)+' block'+(n===1?'':'s')+' · '+text(p);
       hint.dataset.error=String(!!error);apply.disabled=!!error;
-      explain.textContent=p.to===null?
+      explain.textContent=start!=null?'A blank end uses the current tip for one run. '+win.GatewayTableTrackJobs.historyLiveIssue:
+        p.to===null?
         'A blank end uses the current tip. Only fields with Live on will follow new blocks.':
         editing?'A local Through stops this field there, even with Live on. Clear it to follow the tip.':
         'Live fields continue past Global Out to the tip. Fields with a local range keep their own end.';
@@ -245,23 +273,34 @@
       if(popup.open)return;
       editing=keys?keys.map(id=>[id,ids.get(id)]):null;
       const selection=keys&&common(keys),shared=global();
+      const first=keys&&origin(keys);
+      start=valid(first)?first:null;
+      inputs.from.readOnly=start!=null;
+      all.textContent=start!=null?'Through tip':'Full chain';
+      visible.textContent=start!=null?'Visible end':'Visible range';
       heading.textContent=keys?'Range · '+label:'Global range';
       section.textContent=!keys?'Applies to fields that use the global range. Local ranges stay in place.':
         (keys.length>1?'Applies to '+fmt(keys.length)+' visible fields. ':'')+
+        (start!=null?'Continuous history must start at '+firstBlock(start)+'. ':
+          first==='mixed'?'History fields keep their required first blocks. ':'')+
         (selection==='mixed'?'These fields have different settings. ':selection?'This range overrides the global setting. ':'')+
         'Global range · '+text(shared);
       reset.textContent=keys?'Use global':'Clear marks';
       inputs.to.placeholder=valid(tip())?'Tip · '+fmt(tip()):'Tip';
       popup.showModal();
       populate(selection&&selection!=='mixed'?selection:shared);
-      inputs.from.focus();inputs.from.select();
+      const input=start!=null?inputs.to:inputs.from;
+      input.focus();input.select();
     }
     function commit(choice){
       if(editing){
         if(editing.some(([id,token])=>!token||token!==ids.get(id))){
           hint.textContent='A field changed. Reopen this range.';hint.dataset.error='true';return;
         }
-        for(const [,token] of editing)if(choice)overrides.set(token,choice);else overrides.delete(token);
+        for(const [id,token] of editing){
+          if(choice)overrides.set(token,{from:history.get(id)?.historyFrom??choice.from,to:choice.to});
+          else overrides.delete(token);
+        }
         try{win.localStorage.setItem(key,JSON.stringify([...overrides]));}
         catch{layout.notice('Local ranges will last only until this tab closes.');}
       }else if(!layout.setGlobal(choice?.from??null,choice?.to??null)){
@@ -289,7 +328,7 @@
       validate();
     }
     doc.addEventListener('gateway:timeline-range-changed',()=>{update();paint();});
-    return {sync,token:id=>ids.get(id),local,common,proposal,make,updateButton,update,sharedControl};
+    return {sync,token:id=>ids.get(id),local,common,origin,proposal,make,updateButton,update,sharedControl};
   }
-  win.GatewayTableTrackRanges={draw,compact,editor,effective};
+  win.GatewayTableTrackRanges={draw,compact,editor,effective,firstBlock};
 })(window);

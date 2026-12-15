@@ -29,6 +29,14 @@ Window size counts block heights. Actual space depends on the field. A profile c
 
 A global Out stops the historical selection for fields with Live off. Explicit Live follows through that mark to the current tip. A field’s own fixed Through remains a local stop. The review uses the actual interval for download permission. **Stop** ends follow. The last count is a preference, never permission to start after reopening.
 
+## Running field history
+
+A running total also depends on a prefix of the selected chain. Table currently keeps a cursor in the calculation worker during a continuous replay. The source revision, original order, rule fingerprints and block links must remain consistent. A new worker must start over at the formula's origin. A displayed number, a saved search key or a saved calculation alone cannot authorize a shorter replay.
+
+For a future rolling total, commit the verified prefix **before** pruning. The record must bind the network, rule and dependency versions, origin, source identity, height, block hash and exact integer state. Publish the successor atomically. Preserve the last good state across interrupted writes and keep enough undo data to handle a fork. Verify the successor's predecessor and the selected chain on restart. If no matching trusted checkpoint survives, require a replay from the origin and leave the total unknown until it succeeds.
+
+For example, a 1-block window ending at 170 would have to retain 860,000,000,000 sats of accumulated output volume before removing earlier amounts. The next block adds its own output sum once. A custom prefix function might require additional state, so only rules with a verified continuation format can eventually support pruning.
+
 ## What already works in Table
 
 ### Save exact block bytes

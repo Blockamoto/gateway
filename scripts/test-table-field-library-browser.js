@@ -95,12 +95,123 @@ async function check(browser){
     await el('function-editor').waitFor({state:'hidden'});
   }
   const grid=name=>ws.getByRole('table',{name,exact:true});
-  const cell=(level,name)=>grid(level).locator(':scope > tbody > tr[data-position="0"] > td[data-formula="'+name+'"]');
-  const expectCell=async(level,name,text)=>{
-    await cell(level,name).locator('span').waitFor({state:'attached'});
-    assert.equal((await cell(level,name).textContent()).trim(),text,level+' / '+name);
+  const cell=(level,name,at=0)=>grid(level).locator(':scope > tbody > tr[data-position="'+at+'"] > td[data-formula="'+name+'"]');
+  const expectCell=async(level,name,text,at=0)=>{
+    const target=cell(level,name,at);
+    await target.locator('span').filter({hasText:text}).waitFor({state:'attached'});
+    assert.equal((await target.textContent()).trim(),text,level+' / '+name+' at '+at);
   };
   const branch=async name=>hit(ws.locator('details.sheet-branch[data-branch="'+name+'"] > summary:visible').last());
+  const amounts=['Output sats','Block output sats','Cumulative output sats'];
+  const fifty='5,000,000,000';
+  const levels=['Transactions','Blocks','Blocks'];
+  const labels=['On demand','On demand','Needs history · Genesis'];
+  async function filterBlock(){
+    const blocks=grid('Blocks'),menu=ws.locator('.sheet-filter-menu:visible');
+    await hit(blocks.locator(':scope > thead th[data-field="height"] > .sheet-filter'));
+    await menu.getByLabel('Block height from').fill('170');
+    await menu.getByLabel('Block height to').fill('170');
+    await hit(menu.getByRole('button',{name:'Apply Blocks'}));
+    await expectCell('Blocks',amounts[2],'Unknown',170);
+  }
+  async function checkFilteredBlock(){
+    await filterBlock();
+    const blocks=grid('Blocks');
+    await hit(blocks.getByRole('button',{name:'Block 170',exact:true}));
+    await branch('transactions');
+    await expectCell('Transactions',amounts[0],fifty,0);
+    await expectCell('Transactions',amounts[0],fifty,1);
+    // The second transaction spends 50 BTC. Both the payment and the
+    // change belong in its output total. There is no separate fee term.
+    await hit(grid('Transactions').getByRole('button',{name:'Transaction 1',exact:true}));
+    await branch('outputs');
+    const outputs=grid('Outputs');
+    const column=await outputs.locator('thead th[data-field="value_sats"]').evaluate(th=>th.cellIndex);
+    const values=outputs.locator(':scope > tbody > tr[data-position] > td:nth-child('+(column+1)+')');
+    await values.nth(1).waitFor();
+    assert.deepEqual(await values.allTextContents(),['1,000,000,000','4,000,000,000']);
+    await expectCell('Blocks',amounts[1],'10,000,000,000',170);
+    // A filter must not turn the first visible row into a fresh running total.
+    await expectCell('Blocks',amounts[2],'Unknown',170);
+    assert.equal(await ws.locator('td[data-error]').count(),0);
+    assert.match(await cell('Blocks',amounts[2],170).getAttribute('title'),/history from Genesis/);
+    await hit(cell('Blocks',amounts[2],170));
+    assert.equal(await el('access').locator('.tf-field-access').innerText(),labels[2]);
+    await shot('filtered-history');
+  }
+  async function checkAmounts(){
+    const table=el('calc-table'),results=el('calc-grid');
+    // Read named columns so a value elsewhere in the row cannot pass the check.
+    async function rowsAt(height,fields){
+      if(height){
+        await el('calc-filter').fill(String(height));await hit(el('calc-find'));
+      }
+      const rows=results.locator('tbody tr:has(> td:first-child:text-is("'+height+'"))');
+      await rows.first().waitFor();
+      const headers=await results.locator('thead th').allTextContents();
+      const indices=fields.map(field=>{
+        assert(headers.includes(field),field);
+        return headers.indexOf(field);
+      });
+      return rows.evaluateAll((rs,indices)=>rs.map(row=>indices.map(i=>row.cells[i].textContent)),indices);
+    }
+    await table.selectOption('transactions');
+    assert.equal(await table.locator('option:checked').textContent(),'Transactions · 172');
+    const txn=['tx index',amounts[0]],blocks=amounts.slice(1);
+    assert.deepEqual(await rowsAt(0,txn),[['0',fifty]]);
+    assert.deepEqual(await rowsAt(170,txn),[['0',fifty],['1',fifty]]);
+    await table.selectOption('blocks');
+    assert.equal(await table.locator('option:checked').textContent(),'Blocks · 171');
+    assert.deepEqual(await rowsAt(0,blocks),[[fifty,fifty]]);
+    assert.deepEqual(await rowsAt(170,blocks),[['10,000,000,000','860,000,000,000']]);
+  }
+  async function checkTimeline(){
+    // The fixture is gone on this launch. Review one field with Global In
+    // at 170, then verify the whole history against the saved source.
+    await page.goto('/?resolve=table.gateway',{waitUntil:'domcontentloaded'});
+    const tracks=ws.locator('.tf-tracks'),collapse=ws.locator('#timeline-collapse');
+    const row=tracks.locator('[data-track-id="custom:blocks:cumulative output sats"]');
+    const editor=ws.locator('.tf-range-editor'),panel=ws.locator('.tf-track-confirm[open]');
+    const from=el('track-from'),to=el('track-to');
+    await row.waitFor({state:'attached'});
+    // A saved receipt alone must not seed the newly opened grid.
+    await filterBlock();
+    assert.equal(await row.getAttribute('data-history-from'),'0');
+    assert.match(await row.locator('.tf-track-access').getAttribute('aria-label'),/Needs history.*Genesis/);
+    assert.equal(await tracks.locator('[data-track-id="custom:blocks:block output sats"]').getAttribute('data-access'),'on-demand');
+    if(await collapse.getAttribute('aria-expanded')!=='true')await hit(collapse);
+    const toggle=tracks.locator('[data-track-group="blocks"] .tf-branch-toggle');
+    if(await toggle.getAttribute('aria-expanded')!=='true')await hit(toggle);
+    await hit(el('global-range'));await editor.waitFor();
+    await from.fill('170');await to.fill('170');
+    await hit(editor.locator('.tf-range-apply'));await editor.waitFor({state:'hidden'});
+    await hit(row.locator('.tf-range'));await editor.waitFor();
+    assert.equal(await from.inputValue(),'0');assert(await from.evaluate(n=>n.readOnly));
+    assert.equal(await to.inputValue(),'170');
+    assert.match(await editor.innerText(),/Genesis/);await fits(editor);
+    await hit(editor.getByRole('button',{name:'Cancel'}));
+    await hit(row.locator('.tf-arm'));assert(await row.locator('.tf-live').isDisabled());
+    assert.equal(await tracks.locator('.tf-arm[aria-pressed=true]').count(),1);
+    await hit(ws.locator('.tf-track-start'));await panel.waitFor();
+    assert.equal(await panel.locator('.tf-review-fields li').count(),1);
+    assert.equal(await panel.locator('.tf-review-fields strong').innerText(),'Needs history');
+    assert.match(await panel.locator('.tf-review-range').innerText(),/0 – 170$/);
+    assert(!(await el('track-peers').isChecked()));await fits(panel);await shot('history-range');
+    await hit(panel.locator('.tf-confirm-start'));
+    await row.locator('canvas[data-coverage*="170"]').waitFor({timeout:120000});
+    assert.deepEqual(JSON.parse(await row.locator('canvas').getAttribute('data-coverage')),[{from:0,to:170}]);
+    await expectCell('Blocks',amounts[2],'860,000,000,000',170);
+    const {runs}=await api('table/calculations');
+    assert.equal(runs.length,2);
+    const saved=runs.find(r=>r.definition.recipe.recipe.name===amounts[2]);
+    assert(saved);assert.deepEqual([saved.source_id,saved.from,saved.to],[source,0,170]);
+    assert.deepEqual(saved.definition.recipe.recipe.formulas.map(f=>f.source.split(' = ')[0]),amounts);
+    await hit(el('index'));await hit(el('calc-tab'));
+    await el('runs').selectOption(saved.id);await hit(el('calc-run'));
+    await el('run-status').filter({hasText:'matched'}).waitFor({timeout:120000});
+    await checkAmounts();
+    assert.equal((await api('network')).block_download?.responses||0,net.block_download?.responses||0);
+  }
   try{
     await page.goto('/?resolve=table.gateway',{waitUntil:'domcontentloaded'});
     await el('field-menu').waitFor();
@@ -108,7 +219,7 @@ async function check(browser){
       await checkList();
       assert.equal(await el('insert').locator('option[value="PAYMENT_HEX()"]').count(),1);
       await open();
-      assert.equal(await list.locator('.tf-lib-field').count(),65);
+      assert.equal(await list.locator('.tf-lib-field').count(),67);
       await hit(list.getByLabel('Formula for Destination',{exact:true}));
       await list.locator('code').filter({hasText:'Destination = COALESCE'}).first().waitFor();
       assert(await tick('Outputs / Bare public key').isVisible());
@@ -128,10 +239,20 @@ async function check(browser){
       assert(await tick('Outputs / Destination').isDisabled());
       await el('library-search').fill('NotAField123');
       assert.match(await list.innerText(),/No matching fields/);
+      await el('library-search').fill('Output sats');
+      await hit(tick('Blocks / Cumulative output sats'));
+      assert.equal(await modal.locator('.tf-lib-plan summary').innerText(),'3 fields');
+      for(const [i,name] of amounts.entries()){
+        const field=tick(levels[i]+' / '+name);
+        assert.equal(await field.locator('..').locator('.tf-field-access').innerText(),labels[i]);
+        assert.equal(await field.evaluate(n=>n.indeterminate),i<2,name+' dependency');
+      }
+      await fits(list);await shot('field-totals');await add();
+      const added=(await exportBook()).recipe.formulas.slice(first.recipe.formulas.length);
+      assert.deepEqual(added.map(f=>[f.scope,f.source.split(' = ')[0]]),amounts.map((name,i)=>[i?'blocks':'transactions',name]));
+      await open();
       await el('library-search').fill('First sat name');
       await hit(tick('Blocks / First sat name'));
-      await el('library-search').fill('Output sats');
-      await hit(tick('Transactions / Output sats'));
       await el('library-search').fill('Outpoint');
       await hit(tick('Outputs / Outpoint'));
       await el('library-search').fill('First envelope');
@@ -140,7 +261,14 @@ async function check(browser){
       await page.reload({waitUntil:'domcontentloaded'});
       await expectCell('Blocks','First sat name','nvtdijuwxlp');
       await hit(grid('Blocks').getByRole('button',{name:'Block 0',exact:true}));
-      await branch('transactions');await expectCell('Transactions','Output sats','5,000,000,000');
+      await branch('transactions');await expectCell('Transactions',amounts[0],fifty);
+      for(const name of amounts.slice(1))await expectCell('Blocks',name,fifty);
+      const height=grid('Blocks').locator(':scope > thead th[data-field="height"] .sheet-fx');
+      assert.match(await height.getAttribute('aria-description'),/^On demand/);
+      for(const [i,name] of amounts.entries()){
+        const badge=grid(levels[i]).locator(':scope > thead th[data-formula="'+name+'"] .tf-field-access');
+        assert.equal(await badge.innerText(),labels[i]);
+      }
       await hit(ws.getByRole('button',{name:'Transaction 0',exact:true}));await branch('outputs');
       await expectCell('Outputs','Script type','p2pk');
       const destination=await cell('Outputs','Destination').innerText();
@@ -151,8 +279,12 @@ async function check(browser){
       assert.equal(await ws.locator('.tf-arm[aria-pressed=true]').count(),0);
       assert.equal(await ws.locator('.tf-tracks [data-track-id="custom:outputs:destination"]').count(),1);
       await shot('field-values');
+      await checkFilteredBlock();
       await expr.fill('Keep this draft = 1');
-      await hit(el('field-menu'));await hit(el('open-library'));
+      await hit(el('field-menu'));
+      const chooser=el('field-chooser');
+      assert.equal(await chooser.getByRole('button',{name:'Edit '+amounts[2],exact:true}).locator('.tf-field-access').innerText(),labels[2]);
+      await hit(el('open-library'));
       assert(await modal.isHidden());assert.equal(await expr.inputValue(),'Keep this draft = 1');
       await expr.press('Escape');
       await open();
@@ -162,10 +294,10 @@ async function check(browser){
       assert.equal(await list.locator('.tf-lib-more input:checked').count(),0);
       for(const detail of await list.locator('.tf-lib-more').all())if(!(await detail.evaluate(n=>n.open)))await hit(detail.locator(':scope > summary'));
       await hit(el('library-select'));
-      assert.equal(await list.locator('input[type=checkbox]:checked').count(),65);
+      assert.equal(await list.locator('input[type=checkbox]:checked').count(),67);
       await fits(modal);await add();
       const packet=await exportBook();
-      assert.equal(packet.recipe.formulas.length,65);assert.deepEqual(packet.recipe.functions,[]);
+      assert.equal(packet.recipe.formulas.length,67);assert.deepEqual(packet.recipe.functions,[]);
       assert.deepEqual(packet.dependencies,[]);assert.equal(packet.recipe.descriptions,undefined);
       await fs.writeFile(fixture,JSON.stringify(packet),{flag:'wx'});
       await checkList();
@@ -206,11 +338,22 @@ async function check(browser){
       assert.equal(exported.fingerprint,packet.fingerprint);
       assert.equal(exported.packageHash,packet.packageHash);
     }
+    await filterBlock();
     await hit(el('index'));await hit(el('calc-tab'));
     await el('calc-source').selectOption(source);
     const run=el('calc-run');
     if(stage==='save'){
       await el('calc-recipe').selectOption('fields');
+      assert.equal(await el('calc-from').inputValue(),'0');
+      assert.equal(await el('calc-end').inputValue(),'170');
+      await el('calc-from').fill('170');
+      await el('calc-requirements').filter({hasText:'history from Genesis'}).waitFor();
+      assert.equal(await el('calc-requirements').getAttribute('data-check'),'missing');
+      await hit(run);
+      await el('calc-message').filter({hasText:'history from Genesis'}).waitFor();
+      assert.equal(await el('calc-grid').locator('tbody tr').count(),0);
+      await el('calc-from').fill('0');
+      assert.equal(await el('calc-requirements').getAttribute('data-check'),'ready');
       await hit(run);
     }else{
       // Verification is session-local. A new browser must replay before it can show Checked.
@@ -221,11 +364,21 @@ async function check(browser){
     }
     const table=el('calc-table'),gridRows=el('calc-grid').locator('tbody tr');
     await gridRows.first().waitFor({timeout:120000});
+    await checkAmounts();
     await table.selectOption('outputs');
     await gridRows.first().filter({hasText:'p2pk'}).waitFor();
-    assert.match(await table.locator('option:checked').textContent(),/173/);
+    assert.equal(await table.locator('option:checked').textContent(),'Outputs · 173');
     if(stage==='save'){
       await hit(el('run-save'));await el('run-status').filter({hasText:'Saved ·'}).waitFor({timeout:60000});
+    }
+    await page.keyboard.press('Escape');await el('index-dialog').waitFor({state:'hidden'});
+    await expectCell('Blocks',amounts[2],'860,000,000,000',170);
+    // Even editing a transitive input must retire the displayed result.
+    if(stage==='save'){
+      await hit(cell('Blocks',amounts[1],170));
+      await expr.fill(amounts[1]+' = height');
+      await hit(el('apply'));
+      await expectCell('Blocks',amounts[2],'Unknown',170);
     }
     if(stage==='reopen'){
       assert.equal((await api('network')).block_download?.responses||0,net.block_download?.responses||0);
@@ -259,9 +412,11 @@ async function check(browser){
         assert.equal(writes,0);
       }
       assert.deepEqual((await api('table/calculations')).runs,before.runs);
+      await page.unroute('**/api/v1/table/calculations');
+      await checkTimeline();
     }
     assert.deepEqual(errors,[]);
-    console.log('PASS',width,stage,'field library, 65 formulas, 48 shared functions, previous imports, original positions and 173 outputs');
+    console.log('PASS',width,stage,'67 formulas, 48 shared functions, previous imports, 172 transactions, 173 outputs, 100 BTC in block 170 and 8,600 BTC from Genesis');
   }catch(error){
     await shot('failure').catch(()=>{});
     for(const name of ['library-status','calc-message','status','run-status']){

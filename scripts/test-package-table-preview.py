@@ -67,6 +67,8 @@ class PortableTableTest(unittest.TestCase):
             self.assertEqual(json.loads(raw), dict(module["OFFLINE"], network_disabled=False, headers_paused=False))
             self.assertIn(b"connects to Bitcoin peers", z.read("Table/READ-ME.txt"))
             self.assertIn("Table/TABLE-TIMELINE.md", z.namelist())
+            self.assertIn("Table/TABLE-SECONDARY-INDEXES.md", z.namelist())
+            self.assertIn(b"Secondary indexes", z.read("Table/READ-ME.txt"))
         self.assertTrue(module["OFFLINE"]["network_disabled"] and module["OFFLINE"]["headers_paused"])
 
     def test_only_reviewed_rules_and_optional_index_guide(self):

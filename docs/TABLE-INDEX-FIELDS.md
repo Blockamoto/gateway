@@ -11,9 +11,9 @@ Open **Fields → Field library** or **Recipes → Field library**. Choose a fie
 
 ## Selection and saving
 
-- The five groups offer 65 additional fields. All [48 built-in functions](TABLE-FORMULAS.md#read-copy-and-change-a-function) are visible in an empty recipe. The library adds only field formulas. No extra field becomes visible or armed until you choose it. Indexing a field requires a separate decision on the [Timeline](TABLE-TIMELINE.md).
+- The five groups offer 67 additional fields. All [48 built-in functions](TABLE-FORMULAS.md#read-copy-and-change-a-function) are visible in an empty recipe. The library adds only field formulas. No extra field becomes visible or armed until you choose it. Indexing a field requires a separate decision on the [Timeline](TABLE-TIMELINE.md).
 - **Select shown** includes visible matches, plus any dependencies. Open **Coordinates and lookup keys** first to include optional keys. Search includes field names, groups, scopes and formula text. **Clear** resets the selection without changing the recipe.
-- A matching existing definition is reused. Conflicting code under the same name blocks the addition. Finish or cancel any draft first. A recipe can hold 128 definitions. The 65 fields and 45 original Bitcoin formulas use 110 slots, leaving 18 for your own functions or fields. Built-ins take no slots.
+- A matching existing definition is reused. Conflicting code under the same name blocks the addition. Finish or cancel any draft first. A recipe can hold 128 definitions. The 67 fields and 45 original Bitcoin formulas use 112 slots, leaving 16 for your own functions or fields. Built-ins take no slots.
 - **Output sats** reads serialized transaction bytes. A saved run that needs those bytes requires the raw block source. Retaining a full block is a separate storage choice. The result of a formula cannot restore missing source bytes.
 
 ## Field catalogue
@@ -42,16 +42,16 @@ Original input and output coordinates, spend references, UTXO creation rules and
 
 Function · `COINBASE_TEXT`.
 
-### [Blocks and transactions](../examples/table-index-chain.json) · 12
+### [Blocks and transactions](../examples/table-index-chain.json) · 14
 
-Block time and compact target, serialized transaction measurements and totals. Block totals appear on the last transaction in the original order. Reading stripped transaction bytes requires storing the complete block.
+Block time and compact target, serialized transaction measurements and totals. **Block output sats** appears on the block row. **Cumulative output sats** adds that field from Genesis through the current block. See [worked example and history rules](TABLE-FORMULAS.md#add-transactions-and-carry-a-total-across-blocks). The block counts, weight and byte totals remain on the final transaction in the original order.
 
 | Table level | Fields |
 | --- | --- |
-| Blocks | *Block coordinate*, Block time UTC, Bits hex |
+| Blocks | *Block coordinate*, Block time UTC, Bits hex, Block output sats, Cumulative output sats |
 | Transactions | *TX coordinate*, Virtual bytes, Output sats, Block input count, Block output count, Block witness TX count, Block stripped bytes, Block weight, Block virtual bytes |
 
-Functions · `UTC_BLOCK_TIME`, `READ_LE_UINT`, `READ_COMPACT_SIZE`, `OUTPUT_TOTAL`, `COUNT_FLAGS_BEFORE`.
+Functions · `UTC_BLOCK_TIME`, `READ_LE_UINT`, `READ_COMPACT_SIZE`, `OUTPUT_TOTAL`, `COUNT_FLAGS_BEFORE`, `SUM`, `SUM_BEFORE`.
 
 ### [Witness scripts and reveals](../examples/table-index-scripts.json) · 11
 

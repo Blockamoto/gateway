@@ -26,6 +26,7 @@ func (a *app) registerIndexRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/table/bitcoin-fields", a.handleBitcoinFields)
 	service := newTableSegments(a)
 	mux.HandleFunc(tableRunsRoute, service.handleRuns)
+	mux.HandleFunc(tableSecondaryRoute, service.handleSecondary)
 	mux.HandleFunc(tableSegmentsRoute, service.handle)
 	mux.HandleFunc(tableLiveRoute, service.handle)
 	mux.HandleFunc(tableLiveRunsRoute, service.handleRuns)

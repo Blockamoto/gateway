@@ -1,0 +1,74 @@
+/* Keep the same controls for a scan and an indexed lookup. The number of
+   bounds changes with the match mode, independently of the source field. */
+#tf-index-dialog:has(#tf-secondary-page:not([hidden])){width:min(1024px,calc(100vw - 24px))}
+#tf-secondary-page{container:secondary / inline-size;gap:10px}
+#tf-secondary-page :is(input,select){width:100%;min-width:0;text-overflow:ellipsis}
+#tf-secondary-page :is(input,select,button){min-height:34px}
+#tf-secondary-page :is(.tf-status,.tf-description){overflow-wrap:anywhere;max-height:none}
+#tf-secondary-page .tf-description:empty{display:none}
+.tf-secondary-selection,.tf-secondary-form,.tf-secondary-bounds{
+  display:grid;gap:8px;align-items:end;min-width:0
+}
+.tf-secondary-selection{grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1.4fr) auto}
+.tf-secondary-selection .tf-index-bound,.tf-secondary-form .tf-index-bound{min-width:0}
+.tf-secondary-context{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.tf-secondary-context>p{flex:1 1 200px;min-width:0}
+#tf-secondary-page #tf-secondary-saved{width:auto;max-width:100%;color:var(--accent)}
+.tf-secondary-summary{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-block:11px;
+  border-block:1px solid var(--line);font-size:13px
+}
+.tf-secondary-summary>div{display:grid;gap:3px;flex:1 1 185px;min-width:0}
+.tf-secondary-summary progress{flex:1 1 100px;max-width:100%;min-width:56px;accent-color:var(--accent)}
+#tf-secondary-page[data-state=ready] #tf-secondary-state{color:var(--accent)}
+#tf-secondary-page #tf-secondary-remove{color:var(--muted);border-color:transparent}
+#tf-secondary-page #tf-secondary-remove:hover{color:var(--text);border-color:var(--line)}
+#tf-secondary-page #tf-secondary-review{overflow-wrap:anywhere}
+#tf-secondary-form{grid-template-columns:1fr 1fr auto}
+#tf-secondary-form[data-mode=exact]{grid-template-columns:1fr 1fr 1.7fr 1fr auto}
+#tf-secondary-form[data-mode=range]{grid-template-columns:1fr 1fr 4fr 1fr auto}
+#tf-secondary-form .tf-secondary-bounds{grid-template-columns:1fr 1fr}
+#tf-secondary-form[data-mode=exact] .tf-secondary-bounds{grid-template-columns:1fr}
+.tf-secondary-bound{display:grid;min-width:0;gap:5px;font-size:12px;color:var(--muted)}
+.tf-secondary-bound>div{display:flex;gap:4px;min-width:0}
+#tf-secondary-page .tf-secondary-bound select:last-child{flex:none;width:96px;padding-inline:4px}
+#tf-secondary-page .tf-secondary-bound input{font:12px/1.4 ui-monospace,Consolas,monospace}
+#tf-secondary-page #tf-secondary-search{min-width:85px}
+#tf-secondary-results{border-top:1px solid var(--line);padding-top:10px}
+#tf-secondary-results[data-mode=index] #tf-secondary-position{color:var(--accent)}
+#tf-secondary-grid td:not(:first-child){white-space:pre}
+#tf-secondary-grid td button{min-height:26px}
+@container secondary (max-width:890px){
+  #tf-secondary-form[data-mode=range]{
+    grid-template-columns:1fr 1fr 1fr auto
+  }
+  #tf-secondary-form[data-mode=range] .tf-secondary-bounds{grid-column:1/-1;grid-row:2}
+}
+@container secondary (max-width:630px){
+  .tf-secondary-selection{grid-template-columns:1fr 1fr auto}
+  .tf-secondary-selection>label:first-child{grid-column:1/3}
+  .tf-secondary-selection>label:nth-child(3){grid-column:2/-1}
+  #tf-secondary-refresh{grid-row:1;grid-column:3}
+  #tf-secondary-form[data-mode=exact],#tf-secondary-form[data-mode=range]{grid-template-columns:1fr 1fr}
+  #tf-secondary-form .tf-secondary-bounds{grid-column:1/-1;grid-row:2}
+}
+@container secondary (max-width:440px){
+  #tf-secondary-form[data-mode=range] .tf-secondary-bounds{grid-template-columns:1fr}
+  #tf-secondary-form[data-mode=browse]{grid-template-columns:1fr 1fr}
+  #tf-secondary-form[data-mode=browse] button{grid-column:1/-1}
+  .tf-secondary-selection{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto}
+  .tf-secondary-selection>label:nth-child(2){grid-column:1/2}
+  #tf-secondary-page #tf-secondary-saved{width:100%}
+  .tf-secondary-summary>div{flex-basis:100%}
+  .tf-secondary-summary button{flex:1}
+  #tf-secondary-results .tf-index-pages{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  #tf-secondary-position{grid-column:1/-1}
+}
+@media(pointer:coarse){
+  #tf-secondary-page :is(input,select,button){min-height:40px}
+}
+@media(max-width:560px){
+  #tf-index-dialog .tf-index-tabs:has(#tf-secondary-tab){display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:3px}
+  #tf-index-dialog .tf-index-tabs:has(#tf-secondary-tab) button{grid-column:span 2;padding-inline:2px;white-space:normal;align-self:stretch}
+  #tf-index-dialog .tf-index-tabs:has(#tf-secondary-tab) button:nth-child(n+4){grid-column:span 3}
+}

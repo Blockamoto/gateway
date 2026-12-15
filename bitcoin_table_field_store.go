@@ -308,6 +308,7 @@ func (a *app) tableBlockHashes(ctx context.Context, in *tableHashRequest) (table
 			if err = pin.save(ctx, path, buf); err != nil {
 				return out, 500, fmt.Errorf("cannot save the Block hash index: %w", err)
 			}
+			_ = a.refreshSavedSecondaries(ctx, pin, secondarySource{Kind: "hashes", Revision: recipeStoreHash(buf)})
 		}
 		out.Revision = recipeStoreHash(buf)
 		out.Bytes = len(buf)

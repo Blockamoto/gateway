@@ -27,7 +27,11 @@ assert.equal(single('SUM_BEFORE(length)',{length:33},{position:1,ordered:Object.
 assert.throws(()=>single('SUM_BEFORE(length + 1)'),/numeric source/);
 assert.throws(()=>single('SUM_BEFORE(script_pubkey)'),/numeric source/);
 assert.throws(()=>single('SUM_BEFORE(parent_tx.length)'),/numeric source/);
-assert.throws(()=>compile({formulas:[field('New = SUM_BEFORE(length)','blocks')]}),/transaction, input/);
+const lengths=compile({formulas:[field('New = SUM_BEFORE(length)','blocks')]});
+assert.equal(lengths.fields[0].historyFrom,0);
+assert.equal(lengths.evaluate('blocks',{length:1},{position:0}).New,0n);
+assert.equal(lengths.evaluate('blocks',{length:1},{position:1}).New,null);
+assert.throws(()=>compile({formulas:[field('New = SUM_BEFORE(header_hex)','blocks')]}),/numeric block/);
 assert.throws(()=>compile({functions:['prefix(a) = SUM_BEFORE(a)']}),/transaction, input/);
 assert.throws(()=>compile({formulas:[field('calc = 7'),field('New = SUM_BEFORE(calc)')]}),/numeric source/);
 assert.equal(compile({formulas:[field('Version sum = SUM_BEFORE(version)','transactions')]})

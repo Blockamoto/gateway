@@ -99,6 +99,7 @@ Extract the entire ZIP to a short, new path before starting GatewayClient.exe.
 Keep portable.marker and {DATA} next to the executable. Launching the
 executable alone in another folder starts a different profile at Genesis.
 
+To search saved fields, open Index, then Secondary indexes. See TABLE-SECONDARY-INDEXES.md.
 Open Table. There are headers from 0 through {len(data) // 80 - 1}.
 Full blocks available offline: {available}.
 {notice}
@@ -153,7 +154,7 @@ def sample_files(headers, sources, heights):
     for name in ("TABLE-FORMULAS.md", "examples/bitcoin-fields.table.json",
                  "examples/block-rewards.table.json"):
         files[name] = read_file(ROOT / "docs" / name, DOC_LIMIT)
-    for doc in ("TABLE-INDEXING.md", "TABLE-MATCH-REVIEW.md", "TABLE-TIMELINE.md"):
+    for doc in ("TABLE-INDEXING.md", "TABLE-MATCH-REVIEW.md", "TABLE-TIMELINE.md", "TABLE-SECONDARY-INDEXES.md"):
         if (ROOT / "docs" / doc).is_file():
             files[doc] = read_file(ROOT / "docs" / doc, DOC_LIMIT)
     files[GUIDE] = read_file(ROOT / GUIDE, DOC_LIMIT)

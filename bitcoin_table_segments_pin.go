@@ -58,9 +58,20 @@ func (s *tableSegments) confirmWithProbe(ctx context.Context, pin tableStorePin,
 }
 
 func (s *tableSegments) confirmContent(ctx context.Context, pin tableStorePin, h *tableSegmentHead, probe segmentProbe, direct bool) error {
+	// Calculations, scans and Find still require the full requested interval.
+	if h.Through != h.Plan.To {
+		return fmt.Errorf("resume the saved long run before calculating")
+	}
+	return s.confirmSavedContent(ctx, pin, h, probe, direct)
+}
+
+// A secondary lookup may opt into the saved prefix. Keep the original plan
+// and identity intact and check the complete durable frontier, including the
+// same change guards, byte totals and header trace as a completed range.
+func (s *tableSegments) confirmSavedContent(ctx context.Context, pin tableStorePin, h *tableSegmentHead, probe segmentProbe, direct bool) error {
 	id := h.id()
 	mark, ok := s.checks[id]
-	if !ok || mark.revision != h.Checksum || mark.live != h.Live || mark.checked != h.segments() || mark.through != h.Plan.To || mark.bytes != h.Bytes || mark.damaged != "" {
+	if !ok || mark.revision != h.Checksum || mark.live != h.Live || mark.checked != h.segments() || mark.through != h.Through || mark.bytes != h.Bytes || mark.damaged != "" {
 		return fmt.Errorf("resume the saved long run before calculating")
 	}
 	if err := ctx.Err(); err != nil {
@@ -90,11 +101,11 @@ func (s *tableSegments) confirmContent(ctx context.Context, pin tableStorePin, h
 	}
 	if err == nil {
 		after := probe(pin)
-		// An event for our just-published Live chunk can arrive after the
-		// first probe. A small source can afford one complete byte and
-		// header pass under the new guards within the original budgets.
+		// Late notices for a saved chunk or header can race a cold restart
+		// as well as a Live append. For small sources recheck every byte
+		// and header once under the new guards within the original budgets.
 		// Never retry a mismatch or publish another chunk here.
-		if pin.live && after != watch && after.data != nil && after.headers != nil &&
+		if after != watch && after.data != nil && after.headers != nil &&
 			h.Bytes <= min(s.verifyBudget/2, 8<<20) && h.segments() <= 512 {
 			watch = after
 			err = s.validateSegmentTraceLocked(ctx, pin, h, mark.trace, true, [16]bool{})

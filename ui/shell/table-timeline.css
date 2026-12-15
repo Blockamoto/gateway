@@ -19,8 +19,10 @@
 .tf-tracks .tf-track-group .presentation-heading .tf-branch-toggle[aria-expanded=true]::before{transform:rotate(45deg) translate(-1px,-1px)}
 .tf-tracks .tf-track-group .presentation-heading .tf-branch-count{font-size:10px;font-variant-numeric:tabular-nums;color:var(--muted);padding-right:4px}
 .tf-tracks .tf-track-group .presentation-lane{font-size:10px}
-.tf-tracks .tf-track .tf-track-type{display:inline-flex;justify-content:center;align-items:center;flex:0 0 16px;font:italic 600 12px Georgia,serif;color:var(--accent)}
-.tf-tracks .tf-track-type:empty::before{content:"";display:block;width:4px;height:4px;background:var(--muted);border-radius:1px}
+.tf-tracks .tf-track .tf-track-type{display:inline-flex;justify-content:center;align-items:center;flex:0 0 13px;font:italic 600 12px Georgia,serif;color:var(--accent)}
+.tf-tracks .tf-track-access{display:inline-flex;align-items:center;justify-content:center;flex:none;color:var(--muted)}
+.tf-tracks .tf-track-access svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.tf-tracks [data-access=history] .tf-track-access{color:var(--accent)}
 .tf-tracks .tf-track .presentation-heading{position:relative}
 .tf-tracks .tf-track .presentation-heading::after{content:"";position:absolute;height:100%;width:1px;left:calc(3px + var(--tf-step));background:var(--line);pointer-events:none}
 #index-timeline .tf-tracks .tf-track .presentation-heading .tf-track-manage{font-size:10px;height:auto;padding:1px 4px;color:var(--accent);border:1px solid var(--line);border-radius:4px;max-width:48%;overflow:hidden}
@@ -110,9 +112,11 @@
 .tf-review-fields strong{margin-left:auto;color:var(--accent);font-size:11px}
 .tf-review-fields small{flex-basis:100%;color:var(--muted);overflow-wrap:anywhere}
 .tf-review-fields small[data-issue=true]{color:var(--accent)}
+.tf-review-fields small.tf-review-secondary{color:var(--accent);font-weight:600}
 .tf-track-bounds{display:flex;gap:10px}
 .tf-track-bounds label{flex:1;min-width:0;font-size:12px}
 .tf-track-bounds input{box-sizing:border-box;width:100%;margin-top:5px}
+.tf-track-bounds input[readonly]{background:var(--panel2);color:var(--muted)}
 .tf-track-confirm p[data-error=true]{color:var(--bad,#bf5746)}
 .tf-track-confirm summary{cursor:pointer;font-size:12px}
 .tf-tracks [data-track-id] .presentation-lane canvas{cursor:crosshair}
@@ -209,8 +213,8 @@
   #index-timeline .tf-tracks .presentation-row{--tf-indent:3px}
   #index-timeline .tf-tracks .presentation-heading{padding-left:calc(2px + var(--tf-step));padding-right:2px;gap:0}
   #index-timeline .tf-tracks .tf-track-group[data-track-category] .presentation-heading{padding-left:calc(2px + var(--tf-step))}
-  #index-timeline .tf-tracks .tf-track .tf-track-type:empty{display:none}
-  #index-timeline .tf-tracks .tf-track .tf-track-type{font-size:10px;flex-basis:11px}
+  #index-timeline .tf-tracks .tf-track .tf-track-type{display:none}
+  #index-timeline .tf-tracks .tf-track-access svg{width:11px;height:11px}
   #index-timeline .tf-tracks button.tf-track-drag{flex-basis:25px}
   #index-timeline .tf-tracks .tf-track .tf-origin{display:none}
   #index-timeline .tf-tracks .tf-track .presentation-heading .tf-track-manage{max-width:28%;padding:2px}

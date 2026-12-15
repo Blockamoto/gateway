@@ -172,7 +172,7 @@ window.GatewayBitcoinSheet=(()=>{
       entry.child.remove();
       opened.delete(identity);
     }
-    let ready,returnView;
+    let ready,returnView,indexTabs;
     const back=button('Return to filters','Return to '+name+' filters',()=>{
       if(!returnView)return;
       ({query,sort,order}=returnView);
@@ -198,6 +198,7 @@ window.GatewayBitcoinSheet=(()=>{
     async function reveal(position,openChild,valid,expectedHash){
       await ready;
       if(signal.aborted||!valid())return;
+      indexTabs?.main();
       if(!targets.has(position)){
         const first=Number(query.from||0),last=first+lastTotal-1;
         if(sort!==primary||Object.keys(query).some(k=>k.includes('.'))||position<first||position>last){
@@ -267,6 +268,13 @@ window.GatewayBitcoinSheet=(()=>{
         fx.title=def.source;fx.className='sheet-fx';th.append(fx);
         b.title='Sort by '+display(k);
       }
+      if(formulas?.access){
+        const target=def?th.firstElementChild:b,{label,detail}=formulas.access(def);
+        const icon=el('span',undefined,'tf-native-access');
+        icon.setAttribute('aria-hidden','true');
+        target.append(icon);target.setAttribute('aria-description',label+'. '+detail);
+        target.title=[target.title,label,detail].filter(Boolean).join(' · ');
+      }
       th.append(b,filter);row.append(th);return th;
     }
     const headers=keys.map(k=>heading(k,header));
@@ -275,37 +283,52 @@ window.GatewayBitcoinSheet=(()=>{
     // Keep the same insertion slot for headers, cells and widths, including
     // when a field is hidden or an expanded block repaints its values.
     const formulaSlot=keys.findIndex(k=>layout[kind].derived.includes(k));
-    let formulaVersion,formulaHeaders=[];
+    let formulaVersion,formulaHeaders=[],calculation=new AbortController(),suspended=false;
+    function suspend(){
+      suspended=true;calculation.abort();indexTabs?.suspend();
+    }
+    if(blocks){
+      doc.addEventListener('visibilitychange',()=>{if(doc.hidden)suspend();},{signal});
+      doc.defaultView?.addEventListener('pagehide',suspend,{signal});
+    }
     async function calculate(rows){
       if(!formulaHeaders.length||!rows.length||signal.aborted)return;
       const version=formulaVersion;
+      const local=AbortSignal.any([signal,calculation.signal]);
       const cells=rows.map(({line})=>formulaHeaders.map((th,i)=>{
         const td=line.insertCell(formulaSlot+i);
         td.dataset.formula=th.dataset.formula;
         td.append(el('div','…','sheet-value'));
         return td;
       }));
-      let results,failure;
-      try{results=await formulas.evaluate(kind,rows.map(row=>row.data),ancestors);}
-      catch(err){failure=err.message||String(err);}
-      if(signal.aborted||version!==formulas.version)return;
-      for(const [i,row] of cells.entries()){
+      if(suspended||local.aborted)return;
+      function paint(i,result,failure){
+        const row=cells[i];
         // Each repaint replaces the cells, including when expanding a block
         // supplies previously unavailable header or body values.
-        if(!body.contains(row[0]))continue;
-        for(const td of row){
-          const value=results?.[i]?.[td.dataset.formula];
+        if(!row||local.aborted||version!==formulas.version||!body.contains(row[0]))return;
+        cells[i]=null;
+        for(const [column,td] of row.entries()){
+          const value=result?.[td.dataset.formula];
           const error=failure||value?.error;
           const numeric=typeof value==='bigint'||typeof value==='number';
           const text=error?'Error':value==null?'Unknown':numeric?number(value):String(value);
           const label=el('span',text);
           if(error){td.dataset.error='';td.title=error;}
-          else if(value==null)td.dataset.unknown='';
+          else if(value==null){
+            td.dataset.unknown='';
+            const hint=formulaHeaders[column].dataset.accessDetail;
+            if(hint)td.title=hint;
+          }
           else if(typeof value==='string'){label.className='sheet-hex';label.title=text;}
           td.firstElementChild.replaceChildren(label);
         }
+        fitColumns?.();
       }
-      fitColumns?.();
+      let results,failure;
+      try{results=await formulas.evaluate(kind,rows.map(row=>row.data),ancestors,{signal:local,onRow:paint});}
+      catch(err){failure=err.message||String(err);}
+      for(let i=0;i<cells.length;i++)if(cells[i])paint(i,results?.[i],failure);
     }
     function applyFormulas(newPage=false){
       if(!formulas||signal.aborted)return;
@@ -329,6 +352,13 @@ window.GatewayBitcoinSheet=(()=>{
             edit.className='sheet-sort';
             th.append(edit);
           }
+          if(formulas.access){
+            const edit=th.firstElementChild,{label,detail}=formulas.access(field);
+            edit.replaceChildren(field.name,formulas.badge(field));
+            edit.setAttribute('aria-description',label+'. '+detail);
+            th.dataset.accessDetail=detail;
+            th.title=field.source+' · '+detail;
+          }
           th.onclick=event=>{if(!event.target.closest('.sheet-resize'))formulas.inspect(kind,undefined,field.name,true);};
           return th;
         });
@@ -337,6 +367,7 @@ window.GatewayBitcoinSheet=(()=>{
         sizedHeaders.splice(formulaSlot,0,...formulaHeaders);
         fitColumns?.syncHeaders();
       }else if(!newPage)return;
+      calculation.abort();calculation=new AbortController();
       for(const {line} of targets.values())line.nextElementSibling.cells[0].colSpan=sizedHeaders.length;
       calculate([...targets.values()]);
     }
@@ -708,8 +739,14 @@ window.GatewayBitcoinSheet=(()=>{
 
     }
     // Only revisit the submitted page. Never apply unfinished edits or interrupt a user request.
+    function resume(){
+      if(suspended&&!signal.aborted&&!doc.hidden){suspended=false;formulaVersion=undefined;applyFields();}
+    }
     function refresh(){
-      if(signal.aborted||doc.hidden||sheet.closest('[hidden]'))return;
+      if(signal.aborted||doc.hidden||parent.closest('[hidden]'))return;
+      indexTabs?.refresh();
+      if(sheet.hidden)return;
+      resume();
       if(flight){refreshPending=true;return;}
       return load(failedPage??offset,true);
     }
@@ -725,6 +762,7 @@ window.GatewayBitcoinSheet=(()=>{
           target?.focus({preventScroll:true});
       };
       if(!quiet){
+        calculation.abort();
         prev.disabled=next.disabled=true;retry.hidden=true;failedPage=null;
         status.textContent='Loading…';
       }
@@ -772,7 +810,7 @@ window.GatewayBitcoinSheet=(()=>{
         failedPage=null;retry.hidden=true;
         const orderOfFocus=origin===prev?[prev,next]:[next,prev];
         restore(orderOfFocus.find(button=>!button.disabled)||header.querySelector('button'));
-        if(!quiet&&panel){
+        if(!quiet&&panel&&!sheet.hidden){
           const delta=sheet.getBoundingClientRect().top-panel.getBoundingClientRect().top-panel.clientTop;
           if(delta<0)panel.scrollTop+=delta;
         }
@@ -800,6 +838,7 @@ window.GatewayBitcoinSheet=(()=>{
     // for the sizing pass, and yield to any intervening scroll or edit.
     let flash;
     function revealColumn(name,key,current){
+      indexTabs?.main();
       const th=key?headers.find(h=>h.dataset.field===key):formulaHeaders.find(h=>h.dataset.formula===name);
       if(!th||th.hidden)return 'hidden';
       const left=wrap.scrollLeft;
@@ -823,7 +862,11 @@ window.GatewayBitcoinSheet=(()=>{
       }));
     }
     signal.addEventListener('abort',()=>flash?.(),{once:true});
-    sheet.gatewaySheet={refresh,reveal,revealColumn,applyFields};
+    sheet.gatewaySheet={refresh,reveal,revealColumn,applyFields,suspend};
+    if(blocks&&formulas?.indexTabs&&window.GatewayTableIndexTabs){
+      indexTabs=window.GatewayTableIndexTabs.mount({doc,parent,sheet,pager,footer,formulas,signal,resume});
+      sheet.gatewaySheet.indexTabs=indexTabs;
+    }
     return sheet.gatewaySheet;
   }
   return {mount,blocator,columns,names,titles,display,layout,grids,fieldGroups,defaults};

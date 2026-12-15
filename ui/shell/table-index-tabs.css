@@ -1,0 +1,142 @@
+/* Only the outer Blocks footer has sheet tabs. Each expanded Table level
+   keeps its existing scrollbar and pager. */
+.sheet-footer:has(>.ti-strip){align-items:center;flex-wrap:nowrap}
+.ti-strip,.ti-pages,#tf-index-tabs{
+  display:flex;align-items:center;gap:3px;min-width:0
+}
+.ti-strip{flex:0 1 auto;max-width:48%;min-width:min(104px,50%)}
+#tf-index-tabs{overflow-x:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.ti-strip button,.ti-pages button{
+  cursor:pointer;flex:none;min-height:28px;padding:3px 8px;white-space:nowrap;
+  font:inherit;border:1px solid transparent;border-radius:4px;color:var(--muted);background:transparent
+}
+#tf-index-tabs button{
+  max-width:min(190px,100%);overflow:hidden;text-overflow:ellipsis;
+  border-radius:4px 4px 0 0;border-bottom-width:2px
+}
+#tf-index-tabs #tf-index-main{position:sticky;left:0;z-index:1;background:var(--panel)}
+#tf-index-tabs button[data-index-id]{max-width:min(190px,max(44px,100% - 51px))}
+#tf-index-tabs button[aria-selected=true],#tf-index-tabs #tf-index-main[aria-selected=true]{
+  background:color-mix(in srgb,var(--accent) 10%,var(--panel));color:var(--accent);
+  border-bottom-color:currentColor;font-weight:650
+}
+#tf-index-add-tab{color:var(--text);font:400 20px/1 system-ui,sans-serif;padding:2px 6px;min-width:28px}
+.ti-strip button:is(:focus-visible,:hover),.ti-pages button:is(:focus-visible,:hover):enabled{
+  background:var(--bg);border-color:var(--line);color:var(--accent)
+}
+.ti-pages{margin-left:auto;color:var(--muted);white-space:nowrap}
+.ti-pages button{color:var(--text);border-color:var(--line);font-size:16px;line-height:1;min-width:28px}
+.ti-pages button:disabled{opacity:.45;cursor:default}
+.sheet-footer[data-secondary]>.sheet-bottom-scroll{display:none!important}
+.sheet-footer[data-secondary] .ti-strip{max-width:calc(100% - 135px)}
+.sheet-footer[data-secondary]:has(.ti-pages[hidden]) .ti-strip{max-width:100%}
+:is(.ti-strip,.ti-page,.ti-pages) :focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.sheet-listing>.ti-page{display:grid;grid-template-columns:minmax(0,1fr);gap:9px;padding:12px;min-width:0}
+.ti-page :is(h3,p){margin:0;padding:0;font-size:inherit;line-height:1.45;overflow-wrap:anywhere}
+.ti-page :is(p,div):empty{display:none}
+.ti-page :is(input,select,button){
+  box-sizing:border-box;height:auto;min-height:32px;font:inherit;
+  color:var(--text);background:var(--panel);border:1px solid var(--line);
+  border-radius:5px;padding:5px 8px;min-width:0
+}
+.ti-page :is(input,select){width:100%;text-overflow:ellipsis}
+.ti-page input{cursor:text;background:var(--bg);font:12px/1.4 ui-monospace,Consolas,monospace}
+.ti-page :is(select,button):enabled{cursor:pointer}
+.ti-page :is(select,button):enabled:hover{border-color:var(--accent)}
+.ti-page button:disabled{opacity:.5}
+#tf-index-sheet .ti-primary,#tf-index-tab-editor #tf-index-tab-save{
+  color:var(--bg);background:var(--accent);font-weight:650;border-color:var(--accent)
+}
+#tf-index-sheet .ti-primary:is(:hover,:focus-visible),#tf-index-tab-editor #tf-index-tab-save:is(:hover,:focus-visible){
+  background:color-mix(in srgb,var(--accent) 88%,var(--text));color:var(--bg)
+}
+.ti-heading,.ti-source{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.ti-heading button,.ti-source button{flex:none}
+.ti-title,.ti-report{display:grid;min-width:0;gap:2px;overflow-wrap:anywhere;flex:1 1 180px;line-height:1.45}
+.ti-title h3{font-size:14px;font-weight:650;color:var(--text)}
+.ti-title span,.ti-report span,.ti-hint,.ti-message{color:var(--muted)}
+.ti-report strong{font-weight:600}
+.ti-message{overflow-wrap:anywhere;line-height:1.4}
+.ti-message[data-error]{color:var(--bad,var(--red))}
+.ti-source{border-block:1px solid var(--line);padding:8px 0;gap:8px 12px}
+.ti-source select{flex:1 1 230px;max-width:48%}
+.ti-source select:disabled{opacity:1;color:var(--text);appearance:none}
+#tf-index-sheet[data-state=ready] #tf-index-tab-state,.ti-note{color:var(--accent)}
+#tf-index-sheet .ti-empty{
+  border-top:1px solid var(--line);display:grid;gap:6px;align-content:center;
+  justify-items:center;text-align:center;padding:clamp(18px,5vh,60px) 8px
+}
+.ti-empty strong{font-size:15px}
+.ti-empty p{color:var(--muted);max-width:52ch}
+.ti-filter{display:grid;gap:6px;grid-template-columns:minmax(0,160px) minmax(0,160px) auto;justify-content:start}
+.ti-filter[data-mode=exact]{grid-template-columns:1fr 1fr 2.3fr 1fr auto}
+.ti-filter[data-mode=range]{grid-template-columns:1fr 1fr 1.8fr 1.8fr 1fr auto}
+.ti-bound{display:flex;min-width:0;gap:3px}
+.ti-bound select:first-child{width:47px;flex:none;padding-inline:4px}
+.ti-filter button{min-width:76px}
+.ti-grid-wrap{overflow-x:auto;min-width:0;scrollbar-width:thin}
+.ti-grid{
+  width:100%;border-collapse:separate;border-spacing:0;font-size:12px;
+  font-variant-numeric:tabular-nums;text-align:left;white-space:nowrap;user-select:text
+}
+.ti-grid :is(th,td){
+  color:var(--text);border:0;border-bottom:1px solid var(--line);
+  background:var(--panel);padding:5px 9px;height:31px;text-align:left
+}
+.ti-grid th{background:var(--bg);color:var(--muted);font-weight:550}
+.ti-grid tr:has(button)>td:first-child,.ti-grid:has(button) th:first-child{position:sticky;left:0;border-right:1px solid var(--line)}
+.ti-grid td.ti-key{white-space:pre;font-family:ui-monospace,Consolas,monospace}
+.ti-grid tr:is(:hover,:focus-within) td{background:color-mix(in srgb,var(--accent) 8%,var(--panel))}
+.ti-grid td button{min-height:24px;padding:2px 5px;color:var(--accent);border-color:transparent;background:transparent}
+.ti-grid details{max-width:240px;cursor:pointer}
+.ti-grid details textarea{display:block;width:100%;height:76px;font:inherit;margin-top:4px}
+
+#tf-index-tab-editor,.ti-editor,.ti-label{display:grid;grid-template-columns:minmax(0,1fr);min-width:0}
+#tf-index-tab-editor:not([open]){display:none}
+.ti-editor{gap:12px}
+.ti-editor .ti-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:8px}
+.ti-label{gap:5px;color:var(--muted);font-size:12px}
+.ti-label :is(input,select){min-height:34px;text-overflow:ellipsis}
+.ti-automatic{display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px}
+#tf-index-tab-editor .ti-automatic input{width:16px;min-height:16px;height:16px;flex:none;accent-color:var(--accent);cursor:pointer}
+#tf-index-tab-editor p:empty{display:none}
+#tf-index-tab-remove{margin-right:auto;border-color:transparent}
+#tf-index-tab-confirm{color:var(--bad,var(--red))}
+@container (max-width:850px){
+  .ti-filter[data-mode=range]{grid-template-columns:1fr 1fr 1fr auto}
+  .ti-filter[data-mode=range] .ti-bound{grid-row:2;grid-column:span 2}
+}
+@container (max-width:620px){
+  .sheet-listing>.sheet-footer:has(>.ti-strip){flex-wrap:wrap;column-gap:5px}
+  .sheet-listing>.sheet-footer:has(>.ti-strip)>.sheet-bottom-scroll{order:-1;flex-basis:100%}
+  .sheet-footer .ti-strip,.sheet-footer[data-secondary] .ti-strip{max-width:calc(100% - 115px);flex:1 1 92px}
+  .sheet-footer:has(>.ti-strip)>.sheet-pager{max-width:calc(100% - 106px);padding-left:0;border:0}
+  .ti-pages{font-size:11px}
+  .sheet-listing>.ti-page{padding:8px}
+  .ti-source select{max-width:100%;flex-basis:100%}
+  .ti-filter[data-mode=exact],.ti-filter[data-mode=range]{grid-template-columns:1fr 1fr}
+  .ti-filter .ti-bound{grid-row:2;grid-column:1/-1}
+  .ti-filter[data-mode=range] .ti-bound:last-of-type{grid-row:3}
+  .ti-editor .ti-pair{grid-template-columns:minmax(0,1fr)}
+}
+@container(max-width:390px){
+  .sheet-listing>.ti-page{gap:6px;padding:6px 8px}
+  .ti-title{flex-basis:126px}
+  .ti-heading button{padding-inline:6px}
+  .ti-source{gap:6px;padding-block:6px}
+  .ti-filter{gap:4px}
+  .ti-source .ti-report{flex-basis:134px}
+  .ti-filter[data-mode=browse]{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .ti-filter[data-mode=browse] button{grid-column:1/-1}
+  .ti-pages button{padding-inline:6px}
+  .ti-strip button{padding-inline:6px}
+}
+@media(max-width:480px){
+  .ti-editor .ti-pair{grid-template-columns:minmax(0,1fr)}
+}
+@media(pointer:coarse){
+  .ti-page :is(button,input,select),.ti-editor :is(button,select),.ti-label input{min-height:38px}
+  .ti-heading button{min-height:36px}
+  .ti-strip button,.ti-pages button{min-height:34px}
+  .sheet-footer:has(>.ti-strip)>.sheet-pager button{min-width:25px;min-height:32px}
+}

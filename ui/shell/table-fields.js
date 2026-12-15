@@ -76,6 +76,19 @@ window.GatewayTableFields=(()=>{
         const keys=grids[group],kind=group==='headers'?'blocks':group,title=group==='headers'?'Header':titles[group];
         const section=details(title,list);section.open=group==='blocks';
         groups.push(section);section.dataset.group=group;
+        // Calculated columns are edited here. Visibility switches below
+        // continue to control only the original Bitcoin columns.
+        if(group!=='headers')for(const field of formulas?.fields(kind)||[]){
+          const {label,detail}=formulas.access(field);
+          const item=button(field.name,()=>{
+            chooser.hidePopover();formulas.inspect(kind,undefined,field.name,true);
+          });
+          item.dataset.choice=[title,field.name,'formula',field.source,label].join(' ').toLowerCase();
+          item.title=field.source+' · '+detail;
+          item.setAttribute('aria-label','Edit '+field.name);
+          item.setAttribute('aria-description',label+'. '+detail);
+          item.append(formulas.badge(field));section.append(item);
+        }
         for(const [i,key] of keys.entries()){
           const box=make('input'),id=kind+'.'+key;
           box.dataset.field=id;
@@ -83,10 +96,17 @@ window.GatewayTableFields=(()=>{
           const item=label(display(key),box);item.prepend(box);
           item.dataset.choice=(title+' '+display(key)+' '+key).toLowerCase();
           const def=formulas?.definition(kind,key);
+          const access=formulas?.access(def);
+          const description=[def?'ƒx Formula':box.disabled?'Position':'',access?.label].filter(Boolean);
+          if(description.length){
+            const badge=make('small',description.join(' · '));
+            badge.title=def?.source||access?.detail||'';
+            item.append(badge);
+          }
+          if(access)item.dataset.choice+=' '+access.label.toLowerCase();
           if(def){
-            const badge=make('small','ƒx Formula');badge.title=def.source;item.append(badge);
             item.dataset.choice+=' formula derived '+def.source.toLowerCase();
-          }else if(box.disabled)item.append(make('small','Position'));
+          }
           box.onchange=()=>{if(box.checked)hiddenFields.delete(id);else hiddenFields.add(id);applyFields()};
           section.append(item);
         }
@@ -321,6 +341,7 @@ window.GatewayTableFields=(()=>{
     }
     function cancelFollow(){
       ++followSerial;
+      sheet?.suspend?.();
       if(chooser.matches(':popover-open'))chooser.hidePopover();
     }
     return {activate,follow,cancelFollow,refresh:refreshTable,refreshBlockView:refreshTable};

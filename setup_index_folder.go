@@ -105,6 +105,7 @@ func setGatewayIndexFolder(profile, selected string) (string, error) {
 		filepath.Join(tableFieldDirectory, tableRunsDirectory),
 		filepath.Join(tableFieldDirectory, tableSegmentDirectory),
 		filepath.Join(tableFieldDirectory, tableLiveDirectory),
+		filepath.Join(tableFieldDirectory, secondaryDirectory),
 	} {
 		path := filepath.Join(current, "recipe-workbench", name)
 		if err = updateapply.CheckPath(path); err != nil {

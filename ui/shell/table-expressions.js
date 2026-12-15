@@ -19,6 +19,7 @@ host.GatewayExpressions=(()=>{
     witnesses:'item_index item_count offset length data_offset data_length'.split(' '),
     script:'token_index opcode offset length data_offset data_length'.split(' ')
   });
+  const blockNumbers=Object.freeze(['height','version','timestamp','bits','nonce','transaction_count','length','subsidy_sats']);
   const precedence={'=':1,'==':1,'!=':1,'<>':1,'>':1,'<':1,'>=':1,'<=':1,'&':2,'+':3,'-':3,'*':4,'/':4,'%':4,'^':5};
   const digest=parts=>SHA256_TEXT(JSON.stringify(['table-expression-v1',...parts]));
   // Only explicitly declared byte functions can receive oversized Bitcoin
@@ -962,6 +963,50 @@ host.GatewayExpressions=(()=>{
     return history.previous;
   }
 
+  // A transaction collection has exactly one owner, the containing block.
+  // Descriptors come from the linker. No formula gets a row reader or a way
+  // to extend a range. An incomplete page never becomes a smaller total.
+  function transactionValues(children,rows,computed,count){
+    const refs=Object.create(null);
+    if(!Number.isSafeInteger(count)||count<=0||count!==rows.length||
+       rows.some((r,i)=>r?.tx_index!==i))return refs;
+    for(const {ref,key,field} of children){
+      if(Object.hasOwn(refs,ref))continue;
+      refs[ref]=rows.map((row,i)=>{
+        const v=field?computed[i]?.[field]:row[key];
+        return v==null||typeof v==='object'?null:v;
+      });
+    }
+    return refs;
+  }
+  // The same variadic JavaScript runs for a copy and for a shipped function.
+  // Large groups are folded left to right, carrying one result at a time,
+  // without exceeding the ordinary 32 argument limit of the sandbox.
+  function reduceGroup(values,invoke,frame,checked){
+    if(!Array.isArray(values)||!values.length)return null;
+    let args=[],value;
+    for(const raw of values){
+      if(raw==null)return null;
+      args.push(int(scalar(raw)));
+      if(args.length===32){
+        value=checked(invoke(args,frame));
+        if(value===null)return null;
+        args=[value];
+      }
+    }
+    return value!==undefined&&args.length===1?value:checked(invoke(args,frame));
+  }
+  function historyFrom(fields){
+    const starts=fields?.map(f=>f.historyFrom).filter(Number.isSafeInteger);
+    return starts?.length?Math.min(...starts):null;
+  }
+  const originText=n=>n===0?'Genesis':'block '+n.toLocaleString('en-US');
+  function access(field){
+    if(field?.historyFrom!=null)return {label:'Needs history',detail:'Needs continuous history from '+originText(field.historyFrom)+' through this block.'};
+    if(field?.fixedReferences?.length)return {label:'On demand · fixed',detail:'Also reads the referenced blocks. Missing references return Unknown.'};
+    return {label:'On demand',detail:field?.children?.length?'Reads every transaction in the current block.':'Uses data within the current block.'};
+  }
+
   // Only compile can produce an evaluator. Old exports omitted built-in
   // dependencies from expressions. Their identity can check the supplied
   // definitions at import, but cannot authorize a run or reuse saved results.
@@ -971,7 +1016,7 @@ host.GatewayExpressions=(()=>{
   function build({functions=[],formulas=[],external=[],columns=host.GatewayBitcoinSheet?.columns}={},identityOnly,legacy=false){
     const available=identityOnly?originalNames:library;
     if(!Array.isArray(functions)||!Array.isArray(formulas)||!Array.isArray(external)||functions.length+formulas.length+external.length>128)fail('Use up to 128 fields and functions.');
-    const custom=new Map(),byScope=new Map(),all=[];
+    const custom=new Map(),byScope=new Map(),all=[],blockSteps=new Map();
     function define(source,scope){
       const fn=scope===null;
       if(typeof source!=='string'||source.length>4096)fail('Each definition must fit in 4,096 characters.');
@@ -1026,7 +1071,16 @@ host.GatewayExpressions=(()=>{
       if(entry.visiting)fail('Circular dependency at '+entry.name+'.');
       entry.visiting=true;
       const deps=new Set();
-      function visit(node,depth){
+      function includeHistory(from){
+        if(from!=null)entry.historyFrom=Math.min(entry.historyFrom??from,from);
+      }
+      function dependsOn(field){
+        const hash=link(field);
+        includeHistory(field.historyFrom);
+        for(const ref of field.fixedReferences||[])(entry.fixedReferences??=new Set()).add(ref);
+        return hash;
+      }
+      function visit(node,depth,group=false){
         if(depth>MAX_DEPTH)fail('Expression is nested too deeply.');
         const [kind,name]=node;
         if(kind==='ref'){
@@ -1034,8 +1088,17 @@ host.GatewayExpressions=(()=>{
           if(entry.scope===null){
             if(!entry.args.includes(name))fail('Unknown parameter '+name+' in '+entry.name+'.');
           }else{
-            const field=byScope.get(entry.scope).get(name);
-            if(field)deps.add(link(field));
+            if(name.startsWith('transactions.')){
+              if(!group)fail('Use a transaction column inside a block aggregate, such as SUM([transactions.Output sats]).');
+              const key=name.slice('transactions.'.length),field=byScope.get('transactions')?.get(key);
+              if(!field&&!summable.transactions.includes(key))fail('Unknown numeric transaction field '+key+'.');
+              (entry.children??=new Map()).set(name,Object.freeze({ref:name,scope:'transactions',key,field:field?.name}));
+              deps.add(digest(['transaction-group-v1',name,field?dependsOn(field):null]));
+            }else{
+              if(name.startsWith('block.'))(entry.fixedReferences??=new Set()).add(name);
+              const field=byScope.get(entry.scope).get(name);
+              if(field)deps.add(dependsOn(field));
+            }
           }
         }else if(kind==='call'){
           entry.calls.add(name);
@@ -1043,16 +1106,37 @@ host.GatewayExpressions=(()=>{
           if(!target&&!available.has(name))fail('Unknown function '+name+'.');
           const arity=target?(target.arity??target.args.length):library.get(name).arity;
           const [lo,hi]=Array.isArray(arity)?arity:[arity,arity];
-          if(node.length-2<lo||node.length-2>hi)fail(name+' expects '+(lo===hi?lo:lo+'–'+hi)+' argument'+(hi===1?'':'s')+'.');
-          if((target||library.get(name)).mode==='prefix'){
-            const options=summable[entry.scope];
-            if(!options)fail('Use '+name+' in a transaction, input, output, witness item or script field.');
-            if(node[2][0]!=='ref'||!options.includes(node[2][1])||byScope.get(entry.scope).has(node[2][1]))
-              fail(name+' takes one numeric source field at this level, such as length.');
-            (entry.priorFields??=new Set()).add(node[2][1]);
+          const fn=target||library.get(name);
+          // For a block prefix the optional second term is a constant
+          // starting height. It selects rows. JavaScript still sees one value.
+          const anchored=entry.scope==='blocks'&&fn.mode==='prefix'&&node.length===4;
+          if(!anchored&&(node.length-2<lo||node.length-2>hi))fail(name+' expects '+(lo===hi?lo:lo+'–'+hi)+' argument'+(hi===1?'':'s')+'.');
+          if(fn.mode==='prefix'){
+            const key=node[2][1],options=summable[entry.scope];
+            if(entry.scope==='blocks'){
+              if(node[2][0]!=='ref'||!byScope.get('blocks').has(key)&&!blockNumbers.includes(key))
+                fail(name+' needs a numeric block field. Index its history from Genesis.');
+              if(anchored&&(node[3][0]!=='int'||BigInt(node[3][1])>2147483647n))
+                fail('Choose a constant starting block from 0 to 2,147,483,647.');
+              const from=anchored?Number(node[3][1]):0;
+              includeHistory(from);
+              blockSteps.set(name+'/'+key+'/'+from,{name,key,fn,from});
+              deps.add(digest(['block-prefix-v1',key,from]));
+            }else{
+              if(!options)fail('Use '+name+' in a transaction, input, output, witness item or script field.');
+              if(node[2][0]!=='ref'||!options.includes(key)||byScope.get(entry.scope).has(key))
+                fail(name+' takes one numeric source field at this level, such as length.');
+            }
+            (entry.priorFields??=new Set()).add(key);
           }
-          if(target)deps.add(link(target));
+          if(target)deps.add(dependsOn(target));
           else if(!legacy)deps.add(builtinFingerprint(name));
+          if(node[2]?.[0]==='ref'&&node[2][1].startsWith('transactions.')){
+            if(entry.scope!=='blocks'||node.length!==3||fn.mode!=='value'||lo!==1||hi!==32)
+              fail('Pass one transaction column to a numeric aggregate on Blocks, such as SUM([transactions.Output sats]).');
+            visit(node[2],depth+1,true);
+            return;
+          }
         }
         for(let i=2;i<node.length;i++)visit(node[i],depth+1);
       }
@@ -1078,6 +1162,8 @@ host.GatewayExpressions=(()=>{
     const describe=e=>Object.freeze({external:!!e.external,name:e.name,source:e.source,scope:e.scope,fingerprint:e.fingerprint,
       sourceHash:SHA256_TEXT(e.source),mode:e.mode||'value',
       priorFields:Object.freeze([...(e.priorFields||[])]),
+      children:Object.freeze([...(e.children?.values()||[])]),historyFrom:e.historyFrom??null,
+      fixedReferences:Object.freeze([...(e.fixedReferences||[])]),
       references:Object.freeze([...e.refs]),calls:Object.freeze([...e.calls]),parameters:Object.freeze([...e.args])});
     const fields=Object.freeze(all.filter(e=>e.scope!==null).map(describe));
     const fnList=Object.freeze([...custom.values()].map(describe));
@@ -1086,6 +1172,11 @@ host.GatewayExpressions=(()=>{
       const defs=byScope.get(scope);
       if(!defs)return {};
       const cache=new Map(),keys=new Map();
+      const {history,position}=context;
+      const linked=history?.through===position-1&&history?.fingerprint===fingerprint&&
+        history.hash===context.previousHash&&typeof history.hash==='string';
+      const hasHistory=from=>scope==='blocks'&&Number.isSafeInteger(position)&&
+        (position===from||position>from&&linked&&history.from<=from);
       for(const key of Object.keys(row)){
         const id=canonical(key);
         if(keys.has(id)||defs.has(id))fail('Ambiguous field '+key+'.');
@@ -1101,7 +1192,13 @@ host.GatewayExpressions=(()=>{
       function read(name,depth){
         if(cache.has(name))return cache.get(name);
         let value;
-        if(defs.has(name))value=run(defs.get(name).tree,null,depth+1);
+        if(defs.has(name)){
+          const def=defs.get(name);
+          // A fallback such as COALESCE must not manufacture a starting
+          // total when the history needed by a referenced field is absent.
+          if(def.historyFrom!=null&&!hasHistory(def.historyFrom))value=null;
+          else value=run(def.tree,null,depth+1);
+        }
         else if(keys.has(name))value=row[keys.get(name)]??null;
         else if(typeof context.resolve==='function')value=context.resolve(name,row,scope);
         if(value===undefined)fail('Unknown field '+name+' in '+scope+'.');
@@ -1111,6 +1208,20 @@ host.GatewayExpressions=(()=>{
         }else value=checked(value);
         cache.set(name,value);
         return value;
+      }
+      // One exact scalar per prefix, independent of chain length. The host
+      // owns this cursor and checks source order and block hashes. Reusing it
+      // for another recipe, skipping a height or crossing a fork fails closed.
+      const before=new Map();
+      function blockPrefix(name,field,from,invoke){
+        const key=name+'/'+field+'/'+from;
+        if(!hasHistory(from))return null;
+        if(!before.has(key)){
+          if(position!==from&&!Object.hasOwn(history.values,key))fail('Missing running field history.');
+          before.set(key,checked(position===from?
+            invoke([null],{position:0n,previous:null}):history.values[key]));
+        }
+        return before.get(key);
       }
       function run(node,params,depth){
         if(--remaining<0||depth>128)fail('Formula evaluation limit exceeded.');
@@ -1130,8 +1241,13 @@ host.GatewayExpressions=(()=>{
           if(item.tree)return run(item.tree,new Map(item.args.map((p,i)=>[p,arg(i)])),depth+1);
           if(item.external&&typeof context.call!=='function')fail('No JavaScript runtime for '+item.name+'.');
           const invoke=(args,frame)=>item.external?context.call(item.name,args,frame):item.fn.apply(frame,args);
-          if(item.mode==='prefix')return checked(prior(item,node[2][1],context,invoke));
+          if(item.mode==='prefix'){
+            if(scope==='blocks')return blockPrefix(name,node[2][1],Number(node[3]?.[1]??0),invoke);
+            return checked(prior(item,node[2][1],context,invoke));
+          }
           const frame={get position(){return positionValue(context.position);},previous:null};
+          if(node[2]?.[0]==='ref'&&node[2][1].startsWith('transactions.'))
+            return reduceGroup(context.resolve?.(node[2][1]),invoke,frame,checked);
           if(item.mode==='lazy'){
             const lazy=[];
             for(let i=0;i<node.length-2;i++)lazy.push(()=>normal(arg(i)));
@@ -1169,6 +1285,20 @@ host.GatewayExpressions=(()=>{
           out[entry.name]={error:message.slice(0,400)};
         }
       }
+      // Advance even a prefix inside an untaken IF branch. Publish the new
+      // cursor only after all steps have succeeded, including custom JS.
+      if(scope==='blocks'&&history&&blockSteps.size){
+        const values=Object.create(null);
+        for(const [id,{name,key,fn,from}] of blockSteps){
+          if(position<from)continue;
+          if(!hasHistory(from))fail('Missing or disconnected field history from '+originText(from)+'.');
+          const invoke=(args,frame)=>fn.external?context.call(fn.name,args,frame):fn.fn.apply(frame,args);
+          const previous=blockPrefix(name,key,from,invoke);
+          const raw=read(key,0);
+          values[id]=scalar(invoke([raw===null?null:int(raw)],{position:BigInt(position-from)+1n,previous}));
+        }
+        Object.assign(history,{from:linked?history.from:position,through:position,hash:context.blockHash,fingerprint,values});
+      }
       return out;
     }
     return Object.freeze({fields,functions:fnList,fingerprint,evaluate});
@@ -1182,6 +1312,9 @@ host.GatewayExpressions=(()=>{
   // Page and worker must agree on the budget before any range is read.
   const resultLimits=Object.freeze({rows:180000,bytes:48*1024*1024});
   function rangeIssue(mode,fields,from,to){
+    const start=mode==='fields'?historyFrom(fields):null;
+    if(start!=null&&from>start&&to>=start)
+      return 'This field needs continuous history from '+originText(start)+'. Start at block '+start+'.';
     if(to-from+1<=resultLimits.rows)return '';
     const limit=resultLimits.rows.toLocaleString('en-US');
     if(mode==='state')return 'Full history needs at least one record per block. The preview holds '+limit+' records. Choose an earlier end block.';
@@ -1228,7 +1361,7 @@ host.GatewayExpressions=(()=>{
     if(!text||text.length>120000)fail('Expected a state recipe up to 120,000 characters');
     return statePlan(JSON.parse(text)).revision;
   }
-  return Object.freeze({compile,legacyIdentity,bundledIdentity,formerlyBundled,builtins,summable,inspectBuiltin,requestPositions,batchMilliseconds,
+  return Object.freeze({compile,legacyIdentity,bundledIdentity,formerlyBundled,builtins,summable,blockNumbers,access,historyFrom,originText,transactionValues,inspectBuiltin,requestPositions,batchMilliseconds,
     ruleText,packageDigest,recipeRevision,statePlan,stateRevision,resultLimits,rangeIssue});
 })();
 })(typeof window==='undefined'?globalThis:window);

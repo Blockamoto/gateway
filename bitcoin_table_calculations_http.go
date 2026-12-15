@@ -79,6 +79,9 @@ func (service *tableSegments) saveTableRun(ctx context.Context, s tableRunSummar
 		if err = pin.save(ctx, filepath.Join(dir, s.ID+".bin"), data); err != nil {
 			return s, 500, fmt.Errorf("cannot save calculation: %w", err)
 		}
+		if old.Revision != "" {
+			_ = a.refreshSavedSecondaries(ctx, pin, secondarySource{Kind: "calculation", ID: s.ID, Revision: s.Revision})
+		}
 	}
 	return s, 200, nil
 }

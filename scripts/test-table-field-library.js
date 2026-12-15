@@ -50,10 +50,12 @@ async function checkImport(book){
 }
 async function main() {
   const {book,rows}=join(templates);
-  await checkImport(book);
+  const oldFormulas=book.formulas.filter(f=>!/^((Block|Cumulative) output sats) =/.test(f.source));
+  assert.equal(oldFormulas.length,65);
+  await checkImport({...book,formulas:oldFormulas});
   const data=await prepare(book),lib=library(data,rows);
   const blank=await fresh();
-  assert.equal(lib.entries.length,65);
+  assert.equal(lib.entries.length,67);
   assert.equal(GatewayExpressions.builtins.length,48);
   assert.equal(blank.engine.functions.length,0);
   assert.equal(data.engine.functions.length,0);
@@ -75,11 +77,11 @@ async function main() {
   }
   const original=await fresh(GatewayBitcoinFormulas.definitions);
   const all=lib.select(original,keys);
-  assert.equal(all.book.formulas.length,110);
+  assert.equal(all.book.formulas.length,112);
   assert.deepEqual(all.book.functions,[]);
   const restored=await prepare(JSON.parse(JSON.stringify(all.book)));
   all.verify(restored.engine);
-  const own=Array.from({length:19},(_,i)=>({scope:'blocks',source:'Personal '+i+' = height + 1'}));
+  const own=Array.from({length:17},(_,i)=>({scope:'blocks',source:'Personal '+i+' = height + 1'}));
   const exact=await fresh(original.book.formulas.concat(own.slice(1)));
   assert.equal(lib.select(exact,keys).book.formulas.length,128);
   const full=await fresh(original.book.formulas.concat(own));
@@ -101,6 +103,6 @@ async function main() {
   assert.throws(()=>lib.select(blank,['inputs/destination']),/Choose a field/);
   assert.throws(()=>dest.verify(blank.engine),/dependency changed/);
   assert.equal(blank.book.functions.length+blank.book.formulas.length,0);
-  console.log('PASS 65 individual library selections, dependency closure, replay, combined Bitcoin workbook, name conflicts and limit checks');
+  console.log('PASS 67 individual library selections, dependency closure, replay, combined Bitcoin workbook, name conflicts and limit checks');
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

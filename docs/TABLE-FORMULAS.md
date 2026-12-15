@@ -2,7 +2,7 @@
 
 Table is the editor and the Bitcoin explorer. An expression applies to one level of the hierarchy. Each result stays beside its original block, transaction, input, output, witness item or script instruction when the native rows are sorted or filtered.
 
-Open **Fields → Field library** to choose from [65 optional fields](TABLE-INDEX-FIELDS.md). You can inspect the formula before adding it. The editor brings along only the fields and functions it needs.
+Open **Fields → Field library** to choose from [67 optional fields](TABLE-INDEX-FIELDS.md). You can inspect the formula before adding it. Each selection includes its supporting fields. All 48 functions are available even in an empty recipe.
 
 ## Inspect Bitcoin fields
 
@@ -47,7 +47,29 @@ Offsets count bytes from the start of the block. In block 908,657 the header occ
 | Witness items | `SUM_BEFORE(length)` | Earlier item sizes with length prefixes, within this input |
 | Script instructions | `SUM_BEFORE(length)` | Bytes consumed by earlier instructions in this script |
 
-The argument must be a numeric source column at that level. You can pass the result to your own function. Summing arbitrary calculated expressions and accumulating across the block chain are outside this preview.
+For those five levels the argument must be a numeric source column at the same level. A function can use the result as an input.
+
+### Add transactions and carry a total across blocks
+
+Choose **Fields → Field library → Cumulative output sats**. You can also enter these three formulas in order. Choose the level in the first column before saving each formula.
+
+| Level | Formula | Data needed |
+| --- | --- | --- |
+| Transactions | `Output sats = OUTPUT_TOTAL(stripped_hex)` | The serialized transaction |
+| Blocks | `Block output sats = SUM([transactions.Output sats])` | Every transaction in this block |
+| Blocks | `Cumulative output sats = SUM_BEFORE([Block output sats]) + [Block output sats]` | Every block from Genesis through this height |
+
+The first two fields work **on demand** as soon as the required bytes are available. The third **needs history**. For a range calculation, use **Index → Calculate → Current Table formulas** with a checked source that includes headers, transactions and raw blocks. Choose a range beginning at block 0. For a single late block, use the first two fields on their own.
+
+At height 170 the coinbase transaction has one 50 BTC output. The other transaction has outputs of 10 and 40 BTC. The block total is 10,000,000,000 sats and the running total is 860,000,000,000 sats. A sat can be counted again each time it moves. The figures include change and coinbase. No separate fee is added.
+
+**Seeing totals in Table.** A complete calculation or a verified fixed Timeline run can fill the most recent 500 block rows for up to eight history fields in the open session. A displayed value must come from the same formula, saved source revision and block hash. The display never feeds a new calculation. After reopening, run the calculation or replay its saved result to check the numbers again. Use Calculate to inspect older rows and longer values. Live, incomplete and resumed previews cannot fill those cells.
+
+**Transaction groups.** A block expression can pass a whole numeric transaction column as the only argument of a function such as `SUM`, `MIN` or `MAX`. For example, `MAX(transactions.output_count)` finds the most outputs in one transaction. The original order, count and positions matter. Missing rows give **Unknown**. The same rule works for JavaScript copies with one required argument and a rest parameter. For groups larger than 32, Gateway passes the result of the first 32 values as the first argument to the next call, followed by up to 31 more values. Use a function whose partial results combine correctly.
+
+**Starting height.** A block prefix uses Genesis by default. For example, `Since 169 = SUM_BEFORE([Block output sats], 169) + [Block output sats]` gives 50 BTC at 169 and 150 BTC at 170. Before 169 its value is unknown. The optional start must be a constant whole block height. It changes the formula’s fingerprint. Changing a Timeline selection leaves the meaning of the formula intact.
+
+A function declared with `"use prefix"` receives one value at a time. At the chosen start its position is zero. At each later step it receives the previous field value and the earlier result in `this.previous`. The separate `POSITION()` formula continues to return the block height. Fields that depend on a running result inherit its required history. If several starting heights are needed, the earliest one sets the range required for the calculation. No user-supplied starting balance is accepted.
 
 The block and its header start at zero. Input and output starts use the parent transaction’s position, version width, optional witness marker and flag, and the encoded counts. Outputs also use the byte size of all serialized inputs. Witness and instruction offsets use the parser’s stack and script starts as anchors. Table retains those anchors and the original byte positions for navigation and comparison.
 
@@ -92,7 +114,7 @@ Choose **+ Field**, pick a row level and enter the name and calculation together
 | Witness items | `Payload size = data_length` |
 | Script tokens | `Push size = IF(is_push, data_length, 0)` |
 
-A bare name is relative to the current row. Use brackets for calculated names with spaces or fixed paths such as `[block.0.tx.0.output.0.value_sats]`. A full block hash can replace the height. Indexes start at zero. The prototype supports same-level formulas, native ancestors and fixed block, transaction, input and output fields. Missing values show **Unknown**. Open a block to load more of its data. Hover an error cell to see why the calculation failed.
+A bare name is relative to the current row. Use brackets for calculated names with spaces or fixed paths such as `[block.0.tx.0.output.0.value_sats]`. A full block hash can replace the height. Indexes start at zero. The editor supports same-level formulas, native ancestors, transaction groups on block rows and fixed block, transaction, input and output fields. Missing values show **Unknown**. Open a block to load more of its data. Hover an error cell to see why the calculation failed.
 
 ## Read, copy and change a function
 
@@ -144,7 +166,7 @@ The transaction count, input and output script sizes and offsets, and witness it
 
 ## Save and share
 
-Use **Description** for plain-language notes, units or examples. **Function fingerprints** shows the source hash and the fingerprint including dependencies. JavaScript comments, including documentation above the function declaration, belong to the saved source. Changing a comment changes both. Updating a description leaves those values and the calculation fingerprint unchanged. For recipes containing descriptions, Table adds a separate SHA-256 hash over the canonical JSON package, including the descriptions. Import checks that hash before offering to replace your recipe. Older packages without descriptions still work.
+Use **Description** for plain-language notes, units or examples. **Function fingerprints** shows the source hash and the fingerprint including dependencies. JavaScript comments, including documentation above the function declaration, belong to the saved source. Changing a comment changes both. Updating a description leaves those values and the calculation fingerprint unchanged. Recipes containing descriptions or [secondary index tabs](TABLE-SECONDARY-INDEXES.md) also have a SHA-256 hash over the canonical JSON package. The hash covers tab names, fields and automatic settings. These preferences do not change the formula or saved calculation identity. Import checks that hash before offering to replace your recipe. Older packages without descriptions still work.
 
 A formula fingerprint includes the functions it calls, the functions they call in turn and any calculated fields it reads. For example, editing the single SHA-256 function would change the fingerprints of double hashing, Block hash and the recipe that uses it. A change to an unrelated built-in leaves those fingerprints intact. These checks also apply to saved state and restart points.
 

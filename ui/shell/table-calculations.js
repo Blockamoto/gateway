@@ -41,7 +41,7 @@
       const bodySource=key=>fields.includes(key)||!fields.includes('block')?key:'block';
       for(const field of book.fields){
         need.add(scopes[field.scope]);
-        if(field.scope!=='blocks')need.add('transactions');
+        if(field.scope!=='blocks'||field.children?.length)need.add('transactions');
         for(const ref of field.references){
           // Fixed dependencies only need coverage at the referenced block.
           if(ref.startsWith('block.'))continue;
@@ -103,6 +103,108 @@
     const source=await load(saved+'?revision='+revision,signal);
     assert(valid(source.state)&&source.revision===revision,'The saved fields changed. Check the range again.');
     return source;
+  }
+  // One view per open workbook. Only finished worker rows enter it, never
+  // saved values. Keep at most eight block fields and one page per field.
+  function historyDisplay(redraw){
+    const cache=new Map(),hash=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+    let generation=0;
+    function remember(map,field,page){
+      map.delete(field);
+      if(map.size===8)map.delete(map.keys().next().value);
+      map.set(field,page);
+    }
+    function matches(page,source){
+      return source?.state==='ready'&&!source.live&&!source.gaps?.length&&page.id===source.id&&page.revision===source.revision&&
+        source.from<=page.from&&source.to>=page.to&&(!source.id||source.verified_through===source.to&&
+        source.checked_segments===source.segments&&source.segments>0&&(source.to!==page.to||source.to_hash===page.head));
+    }
+    function clear(repaint=true){
+      generation++;
+      const changed=cache.size;
+      cache.clear();
+      if(changed&&repaint)redraw();
+    }
+    function sync(sources,long,runs){
+      let changed=false;
+      for(const [field,page] of cache){
+        if(long!=null&&!!page.id!==long)continue;
+        if(sources.some(s=>matches(page,s))&&(!runs||!page.receipt||runs.some(r=>r.state==='ready'&&
+          r.id===page.runId&&r.revision===page.receipt&&r.source_revision===page.revision&&r.source_id===page.id&&
+          r.from===page.from&&r.to===page.to&&r.block_hash===page.head&&r.values_hash===page.digest)))continue;
+        cache.delete(field);changed=true;
+      }
+      if(changed)redraw();
+    }
+    function begin(book){
+      const fields=book.fields.filter(f=>f.scope==='blocks'&&f.historyFrom!=null);
+      if(!fields.length)return;
+      const ticket=++generation,pending=new Map();
+      async function capture({runner,out,source,from,to,recipe,track,item}){
+        if(ticket!==generation||out.partial!==false||out.restored||out.head?.height!==to||!hash(out.head.block_hash)||
+           !hash(out.revision)||out.tables?.blocks!==to-from+1)return;
+        // A Timeline run uses a smaller recipe. Its one selected field must
+        // match the active definition including all transitive dependencies.
+        const same=(f,g)=>f.scope===g.scope&&f.name===g.name&&f.source===g.source&&f.fingerprint===g.fingerprint;
+        if(!track&&recipe!==book&&JSON.stringify(recipe.data)!==JSON.stringify(book.data))return;
+        const defs=fields.filter(f=>from<=f.historyFrom&&f.historyFrom<=to&&(!track||same(f,track))&&
+          recipe.fields.some(g=>same(f,g)));
+        const total=out.tables.blocks,limit=Math.min(total,500),offset=total-limit;
+        const page={from,to,head:out.head.block_hash,id:source.id,revision:out.revision,
+          receipt:item?.revision,runId:item?.id,digest:item?.values_hash,track:track?.id,start:from+offset};
+        if(!defs.length||!matches(page,source))return;
+        const result=await runner.send('page',{revision:page.revision,table:'blocks',offset,limit}).catch(()=>null);
+        if(!result)return;
+        const {rows}=result;
+        if(ticket!==generation||result.revision!==page.revision||result.total!==total||rows?.length!==limit||
+          !rows.every((row,i)=>row.height===page.start+i&&hash(row.block_hash))||rows.at(-1).block_hash!==page.head)return;
+        for(const field of defs){
+          const cells=rows.map(row=>{
+            const value=row[field.name];
+            if(row.height<field.historyFrom||!['bigint','string','boolean'].includes(typeof value)||String(value).length>256)return null;
+            return {hash:row.block_hash,value};
+          });
+          remember(pending,field,{...page,cells});
+        }
+      }
+      function publish(accepted=()=>true){
+        if(ticket!==generation)return;
+        let changed=false;
+        for(const [field,page] of pending)if(accepted(page)){
+          remember(cache,field,page);changed=true;
+        }
+        pending.clear();
+        if(changed)redraw();
+      }
+      return {capture,publish};
+    }
+    async function forRows(fields,rows,signal){
+      if(!cache.size)return;
+      const cell=(page,row)=>{
+        if(!Number.isSafeInteger(row.height))return null;
+        const entry=page.cells[row.height-page.start];
+        return entry&&entry.hash===row.block_hash?entry:null;
+      };
+      const hits=[...cache].filter(([field,page])=>fields.includes(field)&&rows.some(row=>cell(page,row)));
+      if(!hits.length)return;
+      const checks=new Map();
+      for(const [,p] of hits)if(!checks.has(p.revision))
+        checks.set(p.revision,checkRevision(p.revision,signal,p.id).catch(()=>null));
+      const checked=await Promise.all(hits.map(([,p])=>checks.get(p.revision)));
+      signal?.throwIfAborted();
+      let changed=false;
+      for(const [i,[field,p]] of hits.entries())if(cache.get(field)===p&&!matches(p,checked[i])){
+        cache.delete(field);changed=true;
+      }
+      if(changed)redraw();
+      return (row,result)=>{
+        const copy={...result};
+        for(const [field,p] of hits)if(cache.get(field)===p&&copy[field.name]===null)
+          copy[field.name]=cell(p,row)?.value??null;
+        return copy;
+      };
+    }
+    return {begin,clear,sync,forRows};
   }
   async function readRows(source,scope,signal,height,through=source.to,from=source.from){
     const rows=[];
@@ -268,6 +370,13 @@
     const guidance=node('span');
     const configure=button('calc-configure','Review Bitcoin data',()=>tabs.querySelector(target?'#tf-segment-tab':'#tf-source-tab').click());
     sourceHelp.append(guidance,configure);
+    // Match the first required block automatically for a new selection.
+    // Never change an explicit request or the interval of a saved result.
+    function initialHeight(){
+      if(!revision)return '';
+      const first=mode()==='fields'?host.GatewayExpressions.historyFrom(workbook().fields):null;
+      return String(first!=null&&first>=source.from&&first<=source.to?first:source.from);
+    }
     function explain(){
       const kind=archived?.definition?.mode||mode();
       sourceHelp.hidden=true;
@@ -297,7 +406,10 @@
           (gaps.length?'First gaps · '+gaps.join(', ')+'.':'');
         configure.hidden=!issue||!!preflight;
         configure.textContent=target?'Review long runs':'Review Bitcoin data';
-        guidance.textContent=issue||(kind==='state'?'Complete history from block 0 required. ':'')+'Uses '+needs.map(k=>labels[k]).join(', ')+'.';
+        const first=host.GatewayExpressions.historyFrom(book?.fields);
+        const reason=kind==='state'?'Complete history from block 0 required. ':first!=null?
+          'Needs continuous history from '+host.GatewayExpressions.originText(first)+'. ':'';
+        guidance.textContent=issue||reason+'Uses '+needs.map(k=>labels[k]).join(', ')+'.';
         sourceHelp.hidden=false;
         sourceHelp.dataset.check=issue?'missing':'ready';
       }catch{ /* Invalid rules are explained by Calculate. */ }
@@ -376,7 +488,7 @@
     output.append(report,helper,form,viewport,footer);
     let archived=null,active=null,saving=false,pointWriting=false;
     let target='',single=null,longRuns=[],checking=false,point=null,probe=null,pauseRequested=false;
-    const runs=host.GatewayTableRuns.mount({doc,node,button,id,message,change,refresh,
+    const runs=host.GatewayTableRuns.mount({doc,node,button,id,message,change,refresh,indexTabs:workbook.indexTabs,
       review:()=>!reading&&active&&out?{...active,out,runner,signal:ctrl.signal}:null,
       lock:flag=>{saving=flag;lock(flag);controls();},finish:refresh,
       onSelect:item=>{
@@ -450,6 +562,7 @@
       reset();
       const key=recipe.value,ticket=++loadSeq;
       const custom=mode()!=='fields';
+      if(!dirty&&revision)begin.value=initialHeight();
       editor.readOnly=!custom;
       tools.hidden=!custom;
       editor.value='';controls();
@@ -542,7 +655,7 @@
         target?'Open Long runs and recheck this range before calculating.':
         longRuns.length?'Choose a completed long run or save a Bitcoin data range.':'Save a range under Bitcoin data before calculating.';
       if(!dirty&&!archived&&(target||!checking)){
-        begin.value=revision?String(source.from):'';
+        begin.value=initialHeight();
         end.value=revision?String(source.to):'';
       }
       if(!target&&checking){sourceText.textContent='Checking Bitcoin data…';sourceHelp.hidden=true;}
@@ -560,6 +673,7 @@
     sourceList.onchange=()=>choose(sourceList.value);
     function sync(data,readingSingle){
       single=data;checking=readingSingle;
+      if(!checking)workbook.historyDisplay?.sync(data?[data]:[],false);
       useSource();
       const ticket=++catalogueTicket;
       if(checking)return;
@@ -579,6 +693,7 @@
       });
     }
     function setLongRuns(rows){
+      workbook.historyDisplay?.sync(rows,true);
       const changed=longRuns.length!==rows.length||rows.some((r,i)=>{
         const old=longRuns[i];
         return r.id!==old.id||r.state!==old.state||r.revision!==old.revision&&r.state==='ready';
@@ -603,7 +718,10 @@
       try{
         const method=archived?.definition?.mode||mode();
         const config=method==='fields'?null:JSON.parse(editor.value);
-        const current=method==='fields'&&archived?await workbook(archived.definition.recipe):workbook();
+        const live=workbook();
+        const preview=method==='fields'&&(!archived||JSON.stringify(archived.definition.recipe)===JSON.stringify(live.data))?
+          workbook.historyDisplay?.begin(live):null;
+        const current=method==='fields'&&archived?await workbook(archived.definition.recipe):live;
         if(ticket!==seq)return;
         const name=method==='fields'?current.data.recipe.name:config.name;
         const definition=archived?.definition||{format:'gateway.table-run/1',runtime:'table-scan/1',mode:method,name,
@@ -636,6 +754,8 @@
           await runs.verify(archived,{...active,out,runner,signal:ctrl.signal});
           if(ticket!==seq)return;
         }
+        await preview?.capture({runner,out,source,from,to:through,recipe:current,item:archived});
+        if(ticket!==seq)return;
         runs.saveButton.hidden=!!archived||!!out.partial||!!out.restored;
         exportRows.hidden=!!out.partial||!!out.restored;
         busy=false;controls();
@@ -656,6 +776,7 @@
           out.note,missing?format(missing)+' unavailable values are shown as —.':'',
           out.partial?doc.getElementById('table-partial-warning').content.textContent:''].filter(Boolean).join(' ');
         output.hidden=false;notify();await read(0);
+        if(ticket===seq)preview?.publish();
       }catch(e){
         if(ticket===seq){error(e);lookForPoint();}
       }finally{
@@ -725,5 +846,5 @@
       if(active)select();else{probe?.abort();probe=point=pointTask=null;reset();}
     }};
   }
-  host.GatewayTableCalculations={mount,requirements,calculate,createRunner};
+  host.GatewayTableCalculations={mount,requirements,calculate,createRunner,historyDisplay};
 })(typeof window==='undefined'?globalThis:window);

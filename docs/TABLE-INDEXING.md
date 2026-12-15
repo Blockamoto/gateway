@@ -32,6 +32,10 @@ Open **Transactions** and expand a transaction to choose **Inputs** or **Outputs
 
 A field shown only on loaded rows has no saved coverage. Field coverage and Timeline refer to the selected Bitcoin chain. A record search over a partial range cannot establish a complete balance or prove that an output remains unspent. For ordered state the source must include uninterrupted history starting at block zero. A valid empty result and a missing source are different outcomes.
 
+## Search a saved column
+
+Create a [secondary index](TABLE-SECONDARY-INDEXES.md) with **＋** beside **Table**. Select a field and name the tab, even before saving any rows. Keep automatic building on to add the lookup when indexing that field. You can also search the saved values before building an index. **Index → Secondary indexes** manages existing lookups independently of your recipe. Each search covers one selected source and lists the checked ranges when coverage is partial. Matches retain their original positions.
+
 ## Export the selected Bitcoin rows
 
 1. In **Index → Bitcoin data** choose **Export range**, then **Outputs** and **JSON**. The initial bounds use the two Timeline markers when both are set. Set both heights to **170** to check a single block.

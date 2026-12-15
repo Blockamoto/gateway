@@ -47,7 +47,8 @@
     function validate(){
       if(!popup.open)return false;
       const states=editing.map(({id})=>jobs.state(id));
-      const changed=editing.some(({id,token},i)=>ranges.token(id)!==token||!states[i].available||!states[i].armed);
+      const changed=editing.some(({id,token},i)=>ranges.token(id)!==token||!states[i].available||
+        !states[i].armed||states[i].historyFrom!=null);
       const busy=states.some(running),n=value();
       const invalid=field.validity.badInput||field.value!==''&&(!/^\d+$/.test(field.value)||!Number.isInteger(n)||n<1||n>keepLimit);
       const fixed=states.some(s=>s.fixedInputs);
@@ -73,12 +74,14 @@
     }
     function show(track){
       if(popup.open)return;
-      const states=track.controlIds.map(id=>jobs.state(id)).filter(s=>s.armed&&s.available);
+      const armed=track.controlIds.map(id=>jobs.state(id)).filter(s=>s.armed&&s.available);
+      const states=armed.filter(s=>s.historyFrom==null);
       if(!states.length)return;
       editing=states.map(({id})=>({id,token:ranges.token(id)}));
       const n=common(states),any=states.some(s=>s.live);
       heading.textContent='Live · '+track.label;
       context.textContent=(track.group?'Applies to '+number(states.length)+(states.length===1?' armed field. ':' armed fields. '):'')+
+        (states.length!==armed.length?'Fields that need continuous history stay off. ':'')+
         (n==null?'These fields have different limits. Saving applies one setting to all of them.':'');
       context.hidden=!context.textContent;
       field.placeholder='Keep all';field.value=n?String(n):'';
@@ -104,7 +107,7 @@
   }
   function create({doc,button,node,jobs,layout,titles,columns,paint}){
     let tip,tipHash,redrawing=false,revision,reviewTip,reviewHash,inspect=false;
-    const ranges=win.GatewayTableTrackRanges.editor({doc,node,button,layout,paint,tip:()=>tip});
+    const ranges=win.GatewayTableTrackRanges.editor({doc,node,button,layout,paint,jobs,tip:()=>tip});
     const effective=win.GatewayTableTrackRanges.effective;
     const live=liveSettings({doc,node,button,layout,jobs,ranges,tip:()=>tip,
       apply:(ids,on,n)=>batch(ids,id=>jobs.live(id,on,n))});
@@ -154,9 +157,11 @@
           'Could not check the connection. Only local data will be used.';
         return;
       }
-      // For larger runs the user must explicitly select network downloads.
+      // History can begin earlier than Global In. Require explicit network
+      // permission even for short backfills, as well as for larger runs.
       // Never change the checkbox asynchronously while a review is open.
-      usePeers.checked=info.count>0&&total>0&&total<=32;
+      usePeers.checked=info.count>0&&total>0&&total<=32&&
+        ![...rows].some(([id,row])=>row.body&&jobs.state(id).historyFrom!=null);
       const describe=()=>{
         const link=info.count?number(info.count)+(info.count===1?' peer connected. ':' peers connected. '):'No peers connected yet. ';
         peerNote.textContent=link+(usePeers.checked?
@@ -177,7 +182,8 @@
     const enabled=()=>columns().filter(f=>jobs.state(f.id).armed);
     const proposal=(id,end,digest)=>{
       const state=jobs.state(id);
-      return {...ranges.proposal(id,end,digest,state.live),keep:state.live?state.keep||0:0};
+      return {...ranges.proposal(id,end,digest,state.live),keep:state.live?state.keep||0:0,
+        secondaryToken:state.secondaryToken};
     };
     const selected=()=>enabled().map(f=>proposal(f.id,reviewTip,reviewHash));
     const signature=()=>JSON.stringify(enabled().map(f=>[f.id,f.fingerprint,jobs.state(f.id).live,
@@ -190,7 +196,7 @@
       }));
       const text=!previous&&(running(s)||['blocked','error','stopped','ready'].includes(s.state))?s.message:'';
       const choices=s.armed?number(s.armed)+' armed'+(s.live?' · '+number(s.live)+' Live':''):'';
-      const label=s.state==='blocked'?'Check gaps':s.state==='error'?'Check index':
+      const label=s.state==='blocked'&&!s.secondaryIssue?'Check gaps':s.state==='error'||s.secondaryIssue?'Check index':
         s.following?'Following':s.busy?'Indexing':text&&s.state==='ready'?'Verified':
         s.state==='stopped'?'Stopped':choices;
       const detail=s.busy&&s.total?' · '+Math.floor(100*s.completed/s.total)+'%':
@@ -208,9 +214,10 @@
         const {from,to}=effective(p);
         const n=to-from+1;
         const source=ranges.local(id)?'Local':'Global';
-        const label=(inspect?'':source+' · ')+displayRange({...p,from});
+        const history=state.historyFrom!=null;
+        const label=(inspect?'':history?'Required · ':source+' · ')+displayRange({...p,from});
         if(entry.range.textContent!==label)entry.range.textContent=label;
-        const badge=state.live?(p.cap?'Live capped':'Live')+' · '+keepText(p.keep):'';
+        const badge=history?'Needs history':state.live?(p.cap?'Live capped':'Live')+' · '+keepText(p.keep):'';
         if(entry.badge.textContent!==badge)entry.badge.textContent=badge;
         let note=inspect?state.message:'';
         const issue=['blocked','error'].includes(state.state)&&state.message&&
@@ -218,12 +225,13 @@
         entry.detail.dataset.issue=String(!!issue);
         if(!inspect&&height(from)&&height(to)&&n>0){
           const count=state.coverage.reduce((total,r)=>total+Math.max(0,Math.min(to,r.to)-Math.max(from,r.from)+1),0);
-          note=count===n?'Already verified':count?
+          note=count===n?(state.secondary?.length?'Primary field verified':'Already verified'):history?
+            'Checks the full range from '+win.GatewayTableTrackRanges.firstBlock(state.historyFrom)+'.':count?
             number(count)+' verified · '+number(n-count)+' left to check':
             state.saved.some(r=>r.to>=from&&r.from<=to)?'Saved · needs a recheck':'';
-          if(issue&&count<n)note=[note,state.message].filter(Boolean).join(' · ');
+          if(issue&&(count<n||state.secondaryIssue))note=[note,state.message].filter(Boolean).join(' · ');
           if(p.backfill!=null)note=['Live continues past Global Out ('+number(p.backfill)+')',note].filter(Boolean).join(' · ');
-          if(count===n)entry.detail.dataset.issue='false';
+          if(count===n&&!state.secondaryIssue)entry.detail.dataset.issue='false';
         }
         entry.detail.hidden=!note;
         if(entry.detail.textContent!==note)entry.detail.textContent=note;
@@ -233,6 +241,8 @@
       if(!box.open||inspect)return false;
       const s=stats(),marks=layout.markedRange(),requests=selected();
       const typed=requests.some(p=>!ranges.local(p.id));
+      const history=requests.map(p=>({id:p.id,issue:win.GatewayTableTrackJobs.historyIssue(jobs.state(p.id),p)}))
+        .find(r=>r.issue);
       const bad=requests.find(p=>!height(p.from)||!height(p.to)||p.from>p.to||p.to-p.from>=1048576||p.to>tip||
         p.backfill!=null&&(!height(p.backfill)||p.backfill<p.from||p.backfill>p.to));
       const stale=tip===reviewTip&&reviewHash&&tipHash!==reviewHash;
@@ -240,6 +250,7 @@
       const error=!s.armed?'Arm at least one field.':revision!==signature()?'The selection changed. Reopen the review.':
         typed&&marks?.valid===false?marks.reason||'Clear or move the global marks.':
         !height(reviewTip)||!height(tip)?'Waiting for the selected chain. Reopen when it is ready.':
+        history?rows.get(history.id).name+' · '+history.issue:
         bad?'Check the range for '+rows.get(bad.id).name+' on the Timeline.':
         stale||latest?'The chain changed. Reopen to check the latest block.':'';
       const distinct=new Set(requests.map(p=>[effective(p).from,p.to,p.cap].join('/')));
@@ -258,12 +269,13 @@
       const s=stats(),chosen=enabled();
       inspect=running(s);reviewTip=tip;reviewHash=tipHash;revision=signature();
       heading.textContent=inspect?'Indexing status':'Index fields';
-      description.textContent=inspect?s.summary:chosen.length?
+      description.textContent=inspect?s.summary:chosen.some(f=>jobs.state(f.id).historyFrom!=null)?
+        'History fields start at their required first block, even when Global In is later. Check each range before starting. A gap pauses that field.':chosen.length?
         'Gateway checks saved data first. Live follows the tip unless a field has a local end. A gap pauses that field.':
         'Use the circle beside a field to arm it. Global sets the default range. Each field can use its own range.';
       rows.clear();list.replaceChildren();
       const sources=new Set(),dependent=[];
-      let raw=false;
+      let raw=false,lookups=0;
       for(const f of chosen){
         const row=node('li'),state=jobs.state(f.id);
         const name=titles[f.group]+' / '+f.name;
@@ -273,10 +285,16 @@
         if(f.sourceKey==='block')raw=true;
         else if(state.fields.includes('block'))dependent.push(name);
         row.append(node('span',name),badge,range,detail);
+        if(state.secondary?.length){
+          lookups+=state.secondary.length;
+          row.append(node('small',(state.secondary.length===1?'Secondary index · ':'Secondary indexes · ')+
+            state.secondary.join(', '),'tf-review-secondary'));
+        }
         list.append(row);
         for(const source of state.fields)sources.add(source);
       }
       peerOptions(info,needsBody(),raw,dependent);
+      if(lookups&&!inspect)description.textContent+=' Start also indexes each matching saved source in full, using only local data.';
       list.hidden=!chosen.length;
       requirements.textContent=[...sources].map(key=>key.replaceAll('_',' ')).join(', ')+
         '. Shared inputs may also fill related tracks. Only selected calculations run. '+
@@ -323,7 +341,8 @@
       ranges.updateButton(track);
       for(const key of ['arm','live']){
         const control=track[key],arm=key==='arm';
-        const valid=arm?available:available.filter(s=>s.armed);
+        const valid=arm?available:available.filter(s=>s.armed&&s.historyFrom==null);
+        const history=!arm&&available.some(s=>s.historyFrom!=null);
         const selected=valid.filter(s=>active(s,key)).length;
         const all=selected>0&&selected===valid.length;
         control.checked=all;
@@ -333,8 +352,13 @@
         const n=!arm&&available.length?live.common(valid.length?valid:available):0;
         const limit=n==null?'Different limits':keepText(n);
         control.title=!available.length?members[0]?.message||'No fields in this group':
+          history&&!valid.length&&(available.some(s=>s.armed)||available.every(s=>s.historyFrom!=null))?
+            win.GatewayTableTrackJobs.historyLiveIssue:
           !valid.length?'Arm a field before enabling Live · '+limit:verb+' '+track.label+
-            (arm?' · Start is separate':' · '+limit+' · Only a local Through stops Live');
+            (arm?' · Start is separate':' · '+limit+' · Only a local Through stops Live'+
+              (history?' · Excludes fields that need history':''));
+        if(arm&&!track.group&&available[0]?.secondary?.length)
+          control.title+=' · Secondary indexes · '+available[0].secondary.join(', ');
         control.setAttribute('aria-label',(arm?'Arm ':'Live ')+track.label);
         if(!arm){
           control.dataset.keep=n==null?'mixed':String(n);

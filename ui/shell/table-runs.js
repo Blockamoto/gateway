@@ -17,7 +17,7 @@
   }
   const usable=(entry,revision,id)=>entry?.state==='ready'&&entry.source_revision===revision&&(entry.source_id||'')===(id||'')&&
     entry.definition?.runtime===runtime&&entry.definition?.format==='gateway.table-run/1';
-  function mount({doc,node,button,id,message,refresh,change,onSelect,review,lock,finish}){
+  function mount({doc,node,button,id,message,refresh,change,onSelect,review,lock,finish,indexTabs}){
     const items=new Map(),verified=new Set();
     const channel=host.BroadcastChannel?new host.BroadcastChannel('gateway.table.runs.v1'):null;
     if(channel)channel.onmessage=()=>refresh();
@@ -95,6 +95,7 @@
         write=true;lock(true);picker.disabled=saveButton.disabled=true;reviewBox.hidden=true;
         read?.abort();++ticket;
         notify('Checking the source and calculated fields…');
+        const afterSave=indexTabs?.onSave();
         const {bytes,id,values_hash}=await digest(run);
         const old=items.get(id);
         const unchanged=old&&usable(old,run.revision,run.sourceId)&&old.values_hash===values_hash&&old.from===run.from&&old.to===run.out.head.height;
@@ -114,7 +115,8 @@
           data.from===run.from&&data.to===head.height&&valid(data.revision),'The saved calculation does not match this result. Check again.');
         items.set(id,data);verified.add(data.revision);options();
         channel?.postMessage('changed');
-        notify('Saved · '+fmt(data.bytes)+' bytes · '+label(data));saveButton.hidden=true;
+        const indexIssue=await afterSave?.('calculation',data,run.signal,notify);
+        notify(indexIssue||'Saved · '+fmt(data.bytes)+' bytes · '+label(data),!!indexIssue);saveButton.hidden=true;
       }catch(e){
         notify(e.message||'Could not save. Check the current revision before retrying.',true);
       }finally{

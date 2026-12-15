@@ -345,7 +345,8 @@
         kind:run.definition.name+' · '+name,scope:target,scopes:[[target,name]],snapshot,from,to,revision:run.revision,
         metadata:{as_of:head.height,block_hash:head.block_hash,calculation:run.definition.name,mode:run.definition.mode,
           ...(run.sourceId?{source_id:run.sourceId}:{}),
-          recipe_fingerprint:run.definition.recipe.fingerprint||head.recipe_revision||null,run_revision:pinned?.revision||null,
+          recipe_fingerprint:run.definition.mode==='fields'?run.definition.recipe.fingerprint:head.recipe_revision||null,
+          run_revision:pinned?.revision||null,
           snapshot,history_from:run.from},
         gaps:(_,a,b)=>host.GatewayTableExport.coverage({from:a,to:b,spans:[{from,to}]}).map(r=>format(r.from)+'–'+format(r.to)),
         async check(signal){

@@ -132,9 +132,19 @@ On Outputs, enter `Double amount = DOUBLE(value_sats)`. Integer fields enter Jav
 
 The standard library ships as statically compiled JavaScript. The worker checks those same declarations under the editor rules. Your code, including any library functions it calls, runs in QuickJS inside a worker. Each call has fresh local variables and a read-only row context. The supported subset includes scalar arguments, local arrays, conditions, loops within time limits, selected string and math operations, optional parameters and rest parameters. Functions return an integer, text, a Boolean or null. There is no host interface for changing the page, writing files or making requests. Imported code should still be reviewed.
 
+## Fewer repeated checks
+
+The transaction count, input and output script sizes and offsets, and witness item sizes and offsets use `COMPACT_SIZE_LEN` to measure the length prefix. For example, 252 takes one byte and 253 takes three. An absent count stays unknown. A negative or oversized count is invalid.
+
+**Block stripped bytes** checks whether this is the block's final transaction in its original order. **Block weight** reads that field. **Block virtual bytes** reads **Block weight**. On earlier transactions the missing value passes through both formulas. Sorting or paging does not move the total to a different transaction.
+
 ## Save and share
 
 Use **Description** for plain-language notes, units or examples. **Function fingerprints** shows the source hash and the fingerprint including dependencies. JavaScript comments, including documentation above the function declaration, belong to the saved source. Changing a comment changes both. Updating a description leaves those values and the calculation fingerprint unchanged. For recipes containing descriptions, Table adds a separate SHA-256 hash over the canonical JSON package, including the descriptions. Import checks that hash before offering to replace your recipe. Older packages without descriptions still work.
+
+A formula fingerprint includes the functions the expression calls, their helpers and any calculated fields it reads. For example, editing the single SHA-256 function would change the fingerprints of double hashing, Block hash and the recipe that uses it. A change to an unrelated built-in leaves those fingerprints intact. These checks also apply to saved state and restart points.
+
+When opening an older workbook, Table checks its original fingerprint and any package hash before recompiling its definitions. The import review flags earlier recipes. Exact standard byte-length and block-total formulas can be updated automatically. The two totals keep their earlier conditions if their upstream formula has been edited. Simply opening a browser autosave leaves the stored copy intact until you save, edit or export. A saved calculation from the previous rules cannot certify results under the new ones. Recalculate affected fields from saved Bitcoin data. For an older saved Block hash range, review the replacement before confirming. Rebuild old state checkpoints from Genesis.
 
 Each valid edit saves the current recipe in the browser for this Gateway origin. **Recipe → Export JSON** includes all definitions, JavaScript source hashes, dependency fingerprints and runtime versions. Export before moving to another browser, port or machine. The importer checks compatibility and dependencies before offering to replace the active recipe. Fingerprints establish consistency. They do not identify a trusted author.
 

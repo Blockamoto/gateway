@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { root, prepare, sha256 } = require('./table-test-workbook.js');
+require('../ui/shell/table-field-library.js');
 const { decode } = require('./test-table-match-real.js');
 const chain = require('../examples/table-index-chain.json');
 const outpoints = require('../examples/table-index-outpoints.json');
@@ -85,6 +86,42 @@ async function blockFacts(raw,height,chainBook,outBook,full=true) {
   }
   return block;
 }
+async function blockSizeCases(){
+  // Select only the end of the chain, as a user adding Block virtual bytes would.
+  const {book,rows}=GatewayTableFieldLibrary.join([chain]);
+  const library=GatewayTableFieldLibrary.library(await prepare(book),rows);
+  const blank=await prepare({formulas:[],functions:[]});
+  const plan=library.select(blank,['transactions/block virtual bytes']);
+  const totals=await prepare(plan.book);
+  plan.verify(totals.engine);
+  const fields=totals.engine.fields;
+  assert.deepEqual(fields.map(f=>f.name),['Block stripped bytes','Block weight','Block virtual bytes']);
+  assert.deepEqual(fields.filter(f=>f.calls.includes('POSITION')).map(f=>f.name),['Block stripped bytes']);
+  assert.deepEqual(fields[1].references,['block stripped bytes','offset','length']);
+  assert.deepEqual(fields[2].references,['block weight']);
+
+  const refs={'parent_block.header_hex':'00'.repeat(80),'parent_block.transaction_count':2};
+  const ordered={stripped_size:[100]};
+  const first={position:0,refs,ordered,data:{offset:81,length:120,stripped_size:100}};
+  const last={position:1,refs,ordered,data:{offset:201,length:111,stripped_size:100}};
+  const sizes=(stripped=null,weight=null,virtual=null)=>
+    ({'Block stripped bytes':stripped,'Block weight':weight,'Block virtual bytes':virtual});
+  const run=page=>totals.evaluate('transactions',page);
+  // 281 stripped bytes, 312 total bytes. Weight 1155 must round up to 289 vbytes.
+  assert.deepEqual(await run([last,first]),[sizes(281n,1155n,289n),sizes()]);
+  assert.deepEqual(await run([first]),[sizes()]);
+  for(const row of [
+    {...last,position:null}, {...last,ordered:undefined},
+    {...last,ordered:{stripped_size:[]}}, {...last,ordered:{stripped_size:[null]}},
+    {...last,refs:{...refs,'parent_block.transaction_count':null}},
+    {...last,refs:{...refs,'parent_block.header_hex':null}},
+    {...last,data:{...last.data,stripped_size:null}}
+  ]) assert.deepEqual(await run([row]),[sizes()]);
+  for(const key of ['offset','length']){
+    assert.deepEqual(await run([{...last,data:{...last.data,[key]:null}}]),[sizes(281n)]);
+  }
+}
+
 async function cases(chainBook,outBook,scriptBook){
   for(const timestamp of [0, 951782400, 4107542400, 4294967295]){
     const r = await one(chainBook,'blocks',{timestamp,header_hex:null});
@@ -167,6 +204,7 @@ async function main(){
   const everything=await prepare({functions:all.flatMap(t=>t.functions),formulas:GatewayBitcoinFormulas.definitions.concat(all.flatMap(t=>t.formulas))});
   assert.equal(everything.engine.fields.length,110);
   assert.equal(everything.engine.functions.length,18);
+  await blockSizeCases();
   const a=await prepare(chain), b=await prepare(outpoints), c=await prepare(scripts);
   await cases(a,b,c);
   const bytes=fs.readFileSync(path.join(root,'testdata/table-0-170.bin'));

@@ -42,6 +42,7 @@ async function scan(name,mode='state',from=0,to=blocks.length-1) {
   const summary=await submit('finish');
   assert.equal(summary.partial,false);
   assert.equal(summary.head.height,to);
+  assert.equal(summary.head.recipe_revision,globalThis.GatewayExpressions.stateRevision(recipe));
   assert.equal(summary.head.block_hash,blocks[to].block_hash);
   const {tables,head}=JSON.parse(new TextDecoder().decode(await submit('snapshot')));
   assert.deepEqual(head,summary.head);

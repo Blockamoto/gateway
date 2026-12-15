@@ -12,7 +12,7 @@ async function check(browser){
   const context=await browser.newContext({baseURL:origin.origin,viewport:{width:1200,height:850},serviceWorkers:'block'});
   let pending,release,slow=false,writes=0;
   let report={state:'ready',from:0,to:1,network:'mainnet',expressions:'table-expression-v1',runtime:'quickjs-wasm-0.32.0/table-js-1',
-    source:fixture.reference.formula,fingerprint:'53f90fcb63e1a83b3dc0e97994de7ef08a912c23ee299f514589e18b7fe6b155',
+    source:fixture.reference.formula,fingerprint:'5b7c8ff143707f5e3732f12112f293d48d3fd0e611defbcb9e26190d16bbd1ff',
     revision:'a'.repeat(64),bytes:479,rows:fixture.rows.slice(0,2).map(({height,block_hash:value})=>({height,value}))};
   const errors=[];
   context.on('page',p=>p.on('pageerror',e=>errors.push(e.message)));

@@ -40,7 +40,7 @@
       },
       {
         "scope": "blocks",
-        "source": "Transaction count bytes = IF(transaction_count < 253, 1, IF(transaction_count <= 65535, 3, IF(transaction_count <= 4294967295, 5, 9)))"
+        "source": "Transaction count bytes = COMPACT_SIZE_LEN(transaction_count)"
       },
       {
         "scope": "blocks",
@@ -104,11 +104,11 @@
       },
       {
         "scope": "inputs",
-        "source": "Input script offset = offset + 36 + IF(BYTE_LEN(script_sig) < 253, 1, IF(BYTE_LEN(script_sig) <= 65535, 3, IF(BYTE_LEN(script_sig) <= 4294967295, 5, 9)))"
+        "source": "Input script offset = offset + 36 + COMPACT_SIZE_LEN(BYTE_LEN(script_sig))"
       },
       {
         "scope": "inputs",
-        "source": "Input bytes = 36 + IF(BYTE_LEN(script_sig) < 253, 1, IF(BYTE_LEN(script_sig) <= 65535, 3, IF(BYTE_LEN(script_sig) <= 4294967295, 5, 9))) + BYTE_LEN(script_sig) + 4"
+        "source": "Input bytes = 36 + COMPACT_SIZE_LEN(BYTE_LEN(script_sig)) + BYTE_LEN(script_sig) + 4"
       },
       {
         "scope": "outputs",
@@ -124,11 +124,11 @@
       },
       {
         "scope": "outputs",
-        "source": "Output script offset = offset + 8 + IF(BYTE_LEN(script_pubkey) < 253, 1, IF(BYTE_LEN(script_pubkey) <= 65535, 3, IF(BYTE_LEN(script_pubkey) <= 4294967295, 5, 9)))"
+        "source": "Output script offset = offset + 8 + COMPACT_SIZE_LEN(BYTE_LEN(script_pubkey))"
       },
       {
         "scope": "outputs",
-        "source": "Output bytes = 8 + IF(BYTE_LEN(script_pubkey) < 253, 1, IF(BYTE_LEN(script_pubkey) <= 65535, 3, IF(BYTE_LEN(script_pubkey) <= 4294967295, 5, 9))) + BYTE_LEN(script_pubkey)"
+        "source": "Output bytes = 8 + COMPACT_SIZE_LEN(BYTE_LEN(script_pubkey)) + BYTE_LEN(script_pubkey)"
       },
       {
         "scope": "witnesses",
@@ -144,11 +144,11 @@
       },
       {
         "scope": "witnesses",
-        "source": "Witness data offset = offset + IF(BYTE_LEN(data) < 253, 1, IF(BYTE_LEN(data) <= 65535, 3, IF(BYTE_LEN(data) <= 4294967295, 5, 9)))"
+        "source": "Witness data offset = offset + COMPACT_SIZE_LEN(BYTE_LEN(data))"
       },
       {
         "scope": "witnesses",
-        "source": "Witness item bytes = IF(BYTE_LEN(data) < 253, 1, IF(BYTE_LEN(data) <= 65535, 3, IF(BYTE_LEN(data) <= 4294967295, 5, 9))) + BYTE_LEN(data)"
+        "source": "Witness item bytes = COMPACT_SIZE_LEN(BYTE_LEN(data)) + BYTE_LEN(data)"
       },
       {
         "scope": "witnesses",
@@ -188,6 +188,6 @@
       }
     ]
   },
-  "fingerprint": "c2dd14b73f7f4ff1d3f53c46012e3b639e4dacfca36d43bf6e9d35c0b4f5b20c",
+  "fingerprint": "c21c176ce4f75f28cc35708fba308613387b80244c0981adb04cf3a30ac74d6a",
   "dependencies": []
 }

@@ -43,12 +43,13 @@ type tableFieldSpec struct {
 
 func tableBlockHashSpec() tableFieldSpec {
 	// This is the field's dependency fingerprint, not a specific workbook's.
-	// It has no custom helpers. Its built-ins are pinned by the expression version.
+	// The expression fingerprint includes the byte reversal and the complete
+	// double-hash call chain. An earlier unbound file must be rebuilt.
 	return tableFieldSpec{
 		Schema: 1, Network: "mainnet", Genesis: genesisHashDisplay,
 		Scope: "blocks", Field: "block_hash",
 		Source:      "Block hash = REVERSE_BYTES(HASH256(header_hex))",
-		Fingerprint: "53f90fcb63e1a83b3dc0e97994de7ef08a912c23ee299f514589e18b7fe6b155",
+		Fingerprint: "5b7c8ff143707f5e3732f12112f293d48d3fd0e611defbcb9e26190d16bbd1ff",
 		Expressions: "table-expression-v1", Runtime: "quickjs-wasm-0.32.0/table-js-1",
 	}
 }

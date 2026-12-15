@@ -208,10 +208,12 @@
         state.engine=host.GatewayTableState.create(recipe,undefined,bounds);
       }
     }else if(mode==='project'){
+      state.ruleRevision=host.GatewayExpressions.stateRevision(recipe);
       state.projection=recipe.mark?'marks':recipe.distribution?'distribution':'payments';
       state.tables[state.projection]=[];
     }else if(mode==='match'){
       state.engine=host.GatewayTableMatch.create(recipe);
+      state.ruleRevision=state.engine.revision;
       state.tables.records=[];
     }else throw Error('Choose an indexing method.');
     job=state;
@@ -376,6 +378,8 @@
       job.head=at;
       for(const key of job.engine.tables())job.tables[key]=job.engine.entries(key,at);
     }
+    // Include non-workbook rules in the replayed bytes, even with zero rows.
+    if(job.ruleRevision)job.head.recipe_revision=job.ruleRevision;
     job.complete=true;
     return {head:job.head,revision:job.revision,summary:job.summary,partial:!!job.partial,note:job.note,
       tables:Object.fromEntries(Object.entries(job.tables).map(([name,rows])=>[name,rows.length]))};

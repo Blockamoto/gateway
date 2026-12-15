@@ -102,18 +102,64 @@ window.GatewayTableFormulas=(()=>{
       if(b.descriptions)payload.packageHash=window.GatewayExpressions.packageDigest(payload);
       return payload;
     }
-    function unpack(data,accept){
+    function sameIdentity(data,expected){
+      return data.fingerprint===expected.fingerprint&&Array.isArray(data.dependencies)&&
+        data.dependencies.length===expected.dependencies.length&&
+        expected.dependencies.every(({name,sourceHash,fingerprint})=>data.dependencies.some(d=>
+          d?.name===name&&d.sourceHash===sourceHash&&d.fingerprint===fingerprint));
+    }
+    // Only exact, unmodified shipped definitions qualify for the nine source
+    // updates. A user field with the same title keeps its own expression.
+    function priorDefinitions(result,accept){
+      const native=new Map([
+        ['04929daa08d13091041eba9a73588c2eac9d7e67d27145269fb83f1fa1e5545f',catalogue.find('blocks','count_length')],
+        ['2ff09a64ce0be812897a84bb533afa31b56eaf674f97f8d1a411f211beb96ebf',catalogue.find('inputs','script_offset')],
+        ['6c664ac16163dc6d5552f715e4d673d6dc4cab0215b04414e0dddc31c8b2ef59',catalogue.find('inputs','length')],
+        ['8b577f6d5e4f27c93e5c4e93b6c9c197539824b1905fd5897ee56807fbbad537',catalogue.find('outputs','script_offset')],
+        ['1c744df002fa5bad7c9c8b78a334307e7d1eca9ba84db157f8ec392d8f7fcbe4',catalogue.find('outputs','length')],
+        ['f7a627130473874b285f1d750393aab12741ad492c60d7fd6c2e36652bb8f785',catalogue.find('witnesses','data_offset')],
+        ['ca1d23d31a9070e822afa0d5d03fcd87d441842f7fcdb9452f3610608236e080',catalogue.find('witnesses','length')]
+      ]);
+      const exact=(field,i)=>field.source===result.book.formulas[i].source;
+      const has=hash=>result.engine.fields.some((f,i)=>f.scope==='transactions'&&f.sourceHash===hash&&exact(f,i));
+      const stripped='e76ee70a73c210020484a069741d0347d990514453fcef4dd869ef375e0fb245';
+      const weight='beb238ef251e015132fa3d875ad20a4262aabe1e2ab87de06465cb0fd7f0f19b';
+      const virtual='ecb8c4681b91a6bd56baf055c1fb5b80f4138e3aaa4e34b395be3a1d2f393cee';
+      const totals=has(stripped)&&has(weight);
+      let updated=0;
+      const formulas=result.book.formulas.map((row,i)=>{
+        const f=result.engine.fields[i],def=native.get(f.sourceHash);
+        if(!exact(f,i))return row;
+        let source;
+        if(def&&def.scope===row.scope)source=def.source;
+        else if(totals&&row.scope==='transactions'&&(f.sourceHash===weight||f.sourceHash===virtual))
+          source=row.source.replace('IF(POSITION() + 1 = parent_block.transaction_count, ','').replace(/, null\)$/,'');
+        if(!source||source===row.source)return row;
+        updated++;
+        return {scope:row.scope,source};
+      });
+      const finish=current=>accept({...current,notice:
+        'Earlier recipe opened with current function fingerprints. '+
+        (updated?'Updated '+updated+' standard formula'+(updated===1?'':'s')+'. ':'')+
+        'Recalculate results before using them.'});
+      return updated?prepare({...result.book,formulas},finish):finish(result);
+    }
+    function unpack(data,accept,{definitionsOnly=false}={}){
       if(data?.format!==format||data.runtime!==runtime||data.expressions!==expressions)fail('Incompatible Table package or function runtime.');
       return prepare(data.recipe,result=>{
-        const expected=pack(result);
-        if(data.fingerprint!==expected.fingerprint||!Array.isArray(data.dependencies)||
-          data.dependencies.length!==expected.dependencies.length||
-          expected.dependencies.some(({name,sourceHash,fingerprint})=>!data.dependencies.some(d=>d?.name===name&&d.sourceHash===sourceHash&&d.fingerprint===fingerprint)))
-          fail('A formula or function is missing or its fingerprint has changed.');
+        let expected=pack(result);
+        const earlier=!sameIdentity(data,expected);
+        if(earlier){
+          const prior=window.GatewayExpressions.legacyIdentity({...execution(result.book,result.external),columns});
+          expected=pack({...result,engine:prior});
+          if(!sameIdentity(data,expected))fail('A formula or function is missing or its fingerprint has changed.');
+        }
         if(expected.packageHash!==data.packageHash||
           (Object.hasOwn(data.recipe,'descriptions')&&!expected.packageHash))
           fail('The recipe package has changed. Check the function descriptions and export it again.');
-        return accept(result);
+        if(!earlier)return accept(result);
+        if(!definitionsOnly)fail('This saved result predates function fingerprint checks. Recalculate from the current recipe.');
+        return priorDefinitions(result,accept);
       });
     }
     // Fixed references are read from local Table APIs only. Never fetch a
@@ -628,7 +674,8 @@ window.GatewayTableFormulas=(()=>{
     const applyImport=button('confirm-import','Replace with import',()=>action(()=>{
       if(!incoming)return;
       if(input.value!==initialText)fail('Apply your formula or press Escape in the formula bar before importing.');
-      install(incoming);incoming=null;recipes.close();message('Imported '+book.name+'.');
+      const notice=incoming.notice;
+      install(incoming);incoming=null;recipes.close();message(notice||'Imported '+book.name+'.');
     },recipeStatus),null,'tf-primary');
     const review=node('div',null,'tf-review');
     const source=node('pre');
@@ -644,10 +691,11 @@ window.GatewayTableFormulas=(()=>{
         const raw=JSON.parse(await item.text());
         await unpack(raw,data=>{
           incoming=data;review.hidden=false;actions.hidden=true;recipeName.disabled=true;
+          if(data.notice)message(data.notice,false,recipeStatus);
           source.textContent=[data.book.name,data.engine.fingerprint,...data.book.functions.map((fn,i)=>
             [data.book.descriptions?.[i],fn].filter(Boolean).join('\n')),
             ...data.book.formulas.map(f=>titles[f.scope]+'  /  '+f.source)].join('\n\n');
-        });
+        },{definitionsOnly:true});
       },recipeStatus);
     };
     const saveRecipe=download=>action(()=>{
@@ -759,7 +807,10 @@ window.GatewayTableFormulas=(()=>{
         edit(null,false);
         action(()=>{
           const json=lastStored=localStorage.getItem(storageKey);
-          if(json)return unpack(JSON.parse(json),data=>install(data,-1,false));
+          if(json)return unpack(JSON.parse(json),data=>{
+            install(data,-1,false);
+            if(data.notice)message(data.notice);
+          },{definitionsOnly:true});
         });
       }};
     root.tableFormulas=api;

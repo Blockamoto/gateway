@@ -11,7 +11,7 @@ const {chromium}=require(path.join(os.homedir(),'.cache/codex-runtimes/codex-pri
 const frozen=require('../testdata/table-header-reference-079.json');
 const spec={
   schema:1,network:'mainnet',genesis:frozen.rows[0].block_hash,scope:'blocks',field:'block_hash',
-  source:frozen.reference.formula,fingerprint:'53f90fcb63e1a83b3dc0e97994de7ef08a912c23ee299f514589e18b7fe6b155',
+  source:frozen.reference.formula,fingerprint:'5b7c8ff143707f5e3732f12112f293d48d3fd0e611defbcb9e26190d16bbd1ff',
   expressions:'table-expression-v1',runtime:'quickjs-wasm-0.32.0/table-js-1'
 };
 const sha=bytes=>createHash('sha256').update(bytes).digest();

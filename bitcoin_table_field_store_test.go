@@ -321,6 +321,11 @@ func TestTableBlockHashesDamageAndRebuild(t *testing.T) {
 	run(encode(d, wrong), "stale")
 	for _, edit := range []func(*tableFieldRange){
 		func(s *tableFieldRange) { s.Fingerprint = strings.Repeat("a", 64) },
+		// An old file can contain the right hashes and a valid checksum, yet
+		// predate dependency-aware fingerprints. Do not claim it as current.
+		func(s *tableFieldRange) {
+			s.Fingerprint = "53f90fcb63e1a83b3dc0e97994de7ef08a912c23ee299f514589e18b7fe6b155"
+		},
 		func(s *tableFieldRange) { s.Network = "other" },
 		func(s *tableFieldRange) { s.Source = "Block hash = block_hash" },
 		func(s *tableFieldRange) { s.Runtime = "older-runtime" },

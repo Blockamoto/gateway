@@ -592,7 +592,12 @@ host.GatewayExpressions=(()=>{
     return history.previous;
   }
 
-  function compile({functions=[],formulas=[],external=[],columns=host.GatewayBitcoinSheet?.columns}={}){
+  // Only compile can produce an evaluator. Old exports omitted built-in
+  // dependencies from expressions. Their identity can check the supplied
+  // definitions at import, but cannot authorize a run or reuse saved results.
+  const compile=config=>build(config,false);
+  const legacyIdentity=config=>build(config,true);
+  function build({functions=[],formulas=[],external=[],columns=host.GatewayBitcoinSheet?.columns}={},legacy){
     if(!Array.isArray(functions)||!Array.isArray(formulas)||!Array.isArray(external)||functions.length+formulas.length+external.length>128)fail('Use up to 128 fields and functions.');
     const custom=new Map(),byScope=new Map(),all=[];
     function define(source,scope){
@@ -675,6 +680,7 @@ host.GatewayExpressions=(()=>{
             (entry.priorFields??=new Set()).add(node[2][1]);
           }
           if(target)deps.add(link(target));
+          else if(!legacy)deps.add(builtinFingerprint(name));
         }
         for(let i=2;i<node.length;i++)visit(node[i],depth+1);
       }
@@ -694,13 +700,15 @@ host.GatewayExpressions=(()=>{
       return entry.fingerprint;
     }
     for(const entry of all)link(entry);
+    const fingerprint=digest(all.map(e=>e.fingerprint).sort());
+    if(legacy)return Object.freeze({fingerprint,functions:Object.freeze([...custom.values()].map(e=>
+      Object.freeze({name:e.name,sourceHash:SHA256_TEXT(e.source),fingerprint:e.fingerprint})))});
     const describe=e=>Object.freeze({external:!!e.external,name:e.name,source:e.source,scope:e.scope,fingerprint:e.fingerprint,
       sourceHash:SHA256_TEXT(e.source),mode:e.mode||'value',
       priorFields:Object.freeze([...(e.priorFields||[])]),
       references:Object.freeze([...e.refs]),calls:Object.freeze([...e.calls]),parameters:Object.freeze([...e.args])});
     const fields=Object.freeze(all.filter(e=>e.scope!==null).map(describe));
     const fnList=Object.freeze([...custom.values()].map(describe));
-    const fingerprint=digest(all.map(e=>e.fingerprint).sort());
 
     function evaluate(scope,row,context={}){
       const defs=byScope.get(scope);
@@ -821,6 +829,34 @@ host.GatewayExpressions=(()=>{
     return 4000+Math.min(22000,Math.ceil(chars/300));
   }
   const packageDigest=payload=>SHA256_TEXT(ruleText(payload));
-  return Object.freeze({compile,builtins,summable,inspectBuiltin,requestPositions,batchMilliseconds,ruleText,packageDigest,resultLimits,rangeIssue});
+
+  // Rules also control record order, selection and state transitions. Bind
+  // those bytes, the compiled formulas, and operations the runner calls
+  // outside the formulas. An unrelated built-in never enters this digest.
+  function recipeRevision(recipe,plan,intrinsicNames=[]){
+    if(plan!==null&&(typeof plan?.evaluate!=='function'||!/^[0-9a-f]{64}$/.test(plan.fingerprint)))
+      fail('Expected a compiled formula plan.');
+    const calls=[...new Set(intrinsicNames)].sort().map(name=>{
+      if(!library.has(name))fail('Unknown recipe function '+name+'.');
+      return [name,builtinFingerprint(name)];
+    });
+    return packageDigest(['table-recipe-dependencies-v1',recipe,plan?.fingerprint??null,calls]);
+  }
+  function statePlan(recipe){
+    if(!Array.isArray(recipe?.formulas))fail('Expected state field formulas');
+    const engine=compile({columns:{},formulas:recipe.formulas,functions:recipe.functions});
+    const required=['HASH256']; // Verify block headers and transaction Merkle roots.
+    if(recipe.allocation?.movements)required.push('SHA256_TEXT'); // Movement cursors.
+    if(Array.isArray(recipe.classify)&&recipe.classify.some(t=>t?.encoding==='base58check'))
+      required.push('LEFT'); // First four bytes of the double hash.
+    return {engine,revision:recipeRevision(recipe,engine,required)};
+  }
+  function stateRevision(recipe){
+    const text=JSON.stringify(recipe);
+    if(!text||text.length>120000)fail('Expected a state recipe up to 120,000 characters');
+    return statePlan(JSON.parse(text)).revision;
+  }
+  return Object.freeze({compile,legacyIdentity,builtins,summable,inspectBuiltin,requestPositions,batchMilliseconds,
+    ruleText,packageDigest,recipeRevision,statePlan,stateRevision,resultLimits,rangeIssue});
 })();
 })(typeof window==='undefined'?globalThis:window);

@@ -147,7 +147,13 @@ async function publicMessages(){
     const request=(action,data={})=>GatewayTableScan.request({action:'scan:'+action,revision,...data});
     await request('start',{mode:'match',recipe:recipe(key),from:header.height,to:header.height});
     await request('block',{header,selected:header.block_hash,parts});
-    assert.equal((await request('finish')).tables.records,expected.length);
+    const finished=await request('finish');
+    assert.equal(finished.tables.records,expected.length);
+    const ruleRevision=load(key).revision;
+    assert.match(ruleRevision,/^[0-9a-f]{64}$/);
+    assert.equal(finished.head.recipe_revision,ruleRevision);
+    const snapshot=JSON.parse(new TextDecoder().decode(await request('snapshot')));
+    assert.equal(snapshot.head.recipe_revision,ruleRevision);
     const page=await request('page',{table:'records',limit:500});
     assert.deepEqual(page.rows,expected);
   }

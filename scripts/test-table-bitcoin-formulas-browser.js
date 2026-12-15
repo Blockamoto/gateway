@@ -171,6 +171,79 @@ async function check(browser,origin,width){
     await page.reload({waitUntil:'domcontentloaded'});
     await checkHashes(false);
     assert.deepEqual((await exportRecipe()).recipe,all.recipe);
+
+    // Older workbooks may be opened as definitions. Importing an unmodified
+    // stock workbook must not turn its seven former widths into extra columns.
+    const previous=require('../testdata/table-legacy-45-fields.json');
+    const key='gateway.table.workbook.v1';
+    const setPacket=packet=>page.evaluate(([k,p])=>localStorage.setItem(k,JSON.stringify(p)),[key,packet]);
+    const readPacket=()=>page.evaluate(k=>JSON.parse(localStorage.getItem(k)),key);
+    await setPacket(previous);
+    await page.reload({waitUntil:'domcontentloaded'});
+    await ws.locator('#tf-status').filter({hasText:'Updated 7 standard formulas'}).waitFor();
+    await checkHashes(false);
+    assert.deepEqual(await readPacket(),previous,'Opening an old autosave does not overwrite it');
+    const upgraded=await exportRecipe();
+    // Keep the older recipe's field order. In the UI test above Block hash
+    // was pinned before Block height, whereas the sample leads with height.
+    assert.deepEqual(upgraded.recipe.formulas,require('../docs/examples/bitcoin-fields.table.json').recipe.formulas);
+    assert.equal(upgraded.fingerprint,all.fingerprint);
+    assert.notEqual(upgraded.fingerprint,previous.fingerprint);
+    const inputFile=packet=>recipe.locator('#tf-file').setInputFiles({
+      name:'previous.table.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(packet))
+    });
+    await ws.locator('#tf-recipe').click();
+    const changed=structuredClone(previous);
+    changed.recipe.formulas[1].source='Block hash = SHA256(header_hex)';
+    await inputFile(changed);
+    await recipe.getByRole('alert').filter({hasText:'fingerprint has changed'}).waitFor();
+    assert(await recipe.locator('#tf-confirm-import').isHidden());
+    assert.deepEqual(await readPacket(),upgraded);
+    await inputFile(previous);
+    await recipe.getByRole('alert').filter({hasText:'Updated 7 standard formulas'}).waitFor();
+    await recipe.locator('#tf-confirm-import').click();
+    await recipe.waitFor({state:'hidden'});
+    assert.equal((await readPacket()).fingerprint,all.fingerprint);
+    await checkHashes(false);
+
+    // Upgrade only unchanged shipped chains. If the user edited the upstream
+    // test for a final transaction, it is unsafe to discard the other guards.
+    const blockTotals=require('../examples/table-index-chain.json').formulas.filter(f=>
+      /^Block (stripped bytes|weight|virtual bytes) =/.test(f.source));
+    assert.equal(blockTotals.length,3);
+    const original=blockTotals.map((f,i)=>i?{...f,source:f.source.replace(' = ',
+      ' = IF(POSITION() + 1 = parent_block.transaction_count, ')+', null)'}:f);
+    const oldPackage=formulas=>input.evaluate((_,{formulas,format,runtime,expressions})=>{
+      const recipe={name:'Earlier totals',functions:['Add(x) = SUM(x, 1)'],descriptions:['Adds one'],formulas};
+      const {fingerprint,functions:dependencies}=window.GatewayExpressions.legacyIdentity(recipe);
+      const data={format,runtime,expressions,recipe,fingerprint,dependencies};
+      return {...data,packageHash:window.GatewayExpressions.packageDigest(data)};
+    },{...previous,formulas});
+    const oldTotals=await oldPackage(original);
+    const damaged=structuredClone(oldTotals);
+    damaged.recipe.descriptions[0]='Changed after export';
+    await ws.locator('#tf-recipe').click();
+    await inputFile(damaged);
+    await recipe.getByRole('alert').filter({hasText:'package has changed'}).waitFor();
+    assert(await recipe.locator('#tf-confirm-import').isHidden());
+    await inputFile(oldTotals);
+    await recipe.getByRole('alert').filter({hasText:'Updated 2 standard formulas'}).waitFor();
+    await recipe.locator('#tf-confirm-import').click();
+    const totalsNow=await readPacket();
+    assert.deepEqual(totalsNow.recipe.formulas,blockTotals);
+    assert.deepEqual(totalsNow.recipe.descriptions,oldTotals.recipe.descriptions);
+    assert.notEqual(totalsNow.packageHash,oldTotals.packageHash);
+    const edited=structuredClone(original);
+    edited[0].source=edited[0].source.replace('POSITION() + 1','POSITION() + 2');
+    await ws.locator('#tf-recipe').click();
+    await inputFile(await oldPackage(edited));
+    await recipe.locator('#tf-confirm-import').click();
+    assert.deepEqual((await readPacket()).recipe.formulas,edited);
+    await ws.locator('#tf-recipe').click();
+    await inputFile(all);
+    await recipe.locator('#tf-confirm-import').click();
+    await checkHashes(false);
+
     await ws.locator('#tf-field-menu').click();
     const chooser=ws.locator('.sheet-field-chooser');
     await chooser.getByRole('button',{name:'Show all Bitcoin columns'}).click();

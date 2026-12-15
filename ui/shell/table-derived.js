@@ -29,7 +29,7 @@
       return block[key]??header[key]??(key==='header_offset'?header.offset:key==='header_length'?header.length:null)??null;
     }
   }
-  const width=n=>'IF('+n+' < 253, 1, IF('+n+' <= 65535, 3, IF('+n+' <= 4294967295, 5, 9)))';
+  const width=n=>'COMPACT_SIZE_LEN('+n+')';
   const hash=bytes=>'REVERSE_BYTES(HASH256('+bytes+'))';
   const measured=(data,base,tail=0)=>base+' + '+width('BYTE_LEN('+data+')')+' + BYTE_LEN('+data+')'+(tail?' + '+tail:'');
   const indexCheck=(prefix,n)=>'AND(item_count >= '+n+', item_index = item_count - '+n+', OR('+prefix+'_item_prefix = "c0", '+prefix+'_item_prefix = "c1"), '+prefix+'_item_length >= 33, '+prefix+'_item_length <= 4129, MOD('+prefix+'_item_length - 33, 32) = 0)';

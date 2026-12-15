@@ -4,6 +4,7 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
+const vm=require('node:vm');
 const {createHash}=require('node:crypto');
 const {Worker,isMainThread,parentPort,workerData}=require('node:worker_threads');
 if(!globalThis.crypto)globalThis.crypto=require('node:crypto').webcrypto;
@@ -27,6 +28,16 @@ for(let i=0;i<sample.length;){
 assert.equal(blocks.length,171);
 assert.equal(blocks[170].block_hash,'00000000d1145790a8694403d4063f323d499e655c83426834d4ce2f8dd4a2ee');
 const example=name=>require('../examples/table-state-'+name+'.json');
+// Load an isolated worker with just one built-in's source changed. An old
+// checkpoint must be rejected even when the recipe text itself hasn't moved.
+function workerVariant(name){
+  const read=file=>fs.readFileSync(require.resolve('../ui/shell/'+file+'.js'),'utf8');
+  const before='function '+name+'(',source=read('table-expressions'),context={};
+  assert.equal(source.split(before).length,2);
+  vm.runInNewContext(source.replace(before,before+' '),context);
+  vm.runInNewContext(read('table-state'),context);
+  return context;
+}
 const send=(action,args={})=>GatewayTableScan.request({action:'scan:'+action,revision,...args});
 const run=(recipe,args={})=>send('start',{mode:'state',recipe,from:0,to:170,...args});
 function source(height){
@@ -82,6 +93,7 @@ async function isolated(){
 }
 async function main(){
   const names=['utxo','address','ranges','movements','counters','distribution','mark','colours','custom-colours','spent-mark'];
+  const changed=['HASH256','SHA256','LEFT','SHA256_TEXT','BIT_RSHIFT','UPPER'].map(name=>[name,workerVariant(name)]);
   let movement,expected;
   for(const name of names){
     const recipe=example(name);
@@ -93,6 +105,8 @@ async function main(){
     const first=await send('checkpoint');
     assert.equal(first.checksum,digest(first.bytes));
     assert.equal(first.head.height,9);
+    assert.equal(first.head.recipe_revision,GatewayExpressions.stateRevision(recipe),name);
+    assert.notEqual(first.head.recipe_revision,digest(GatewayExpressions.ruleText(recipe)),name);
     await assert.rejects(send('snapshot'),/missing history/);
     const start=await restart(recipe,first,{from:0,to:169});
     assert.equal(start.next,10);
@@ -112,6 +126,18 @@ async function main(){
     // final transition, including restored private indexes and counter values.
     const lines=new TextDecoder().decode(final.bytes).trimEnd().split('\n').map(s=>JSON.parse(s));
     const header=lines.shift();
+    if(['counters','address','movements'].includes(name)){
+      const needed=['HASH256','SHA256']; // Header verification, even without hashing in formulas.
+      if(name==='address')needed.push('LEFT'); // Base58Check template.
+      if(name==='movements')needed.push('SHA256_TEXT','BIT_RSHIFT'); // Cursor and issuance formula.
+      const resume=worker=>worker.GatewayTableState.create(recipe,{head:header.head,records:lines.values()});
+      for(const [fn,worker] of changed){
+        const message=name+' / '+fn;
+        assert.equal(worker.GatewayExpressions.stateRevision(recipe)!==header.head.recipe_revision,needed.includes(fn),message);
+        if(needed.includes(fn))assert.throws(()=>resume(worker),/recipe changed/,message);
+        else assert.equal(resume(worker).head().block_hash,header.head.block_hash,message);
+      }
+    }
     const restored=GatewayTableState.create(recipe,{head:header.head,records:lines.values()});
     const before=restored.head();
     const digestTables=()=>digest(JSON.stringify(restored.tables().map(t=>restored.entries(t,restored.head()))));

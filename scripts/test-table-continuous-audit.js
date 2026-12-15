@@ -60,7 +60,8 @@ globalThis.fetch=async (route,options)=>{
     assert.equal(q.get('source_id'),source.id);
     assert.equal(q.get('source_revision'),revision);
     assert.equal(q.get('recipe'),point.head.recipe_revision);
-    if(!q.has('version'))return {ok:true,json:async()=>({...point,state:'ready',bytes:point.bytes.length})};
+    if(!q.has('version'))return {ok:true,json:async()=>({...point,state:'ready',bytes:point.bytes.length,
+      head:fault==='stale-recipe'?{...point.head,recipe_revision:mismatch}:point.head})};
     assert.equal(q.get('version'),point.version);
     return {ok:true,headers:{get:()=>'application/octet-stream'},arrayBuffer:async()=>point.bytes};
   }
@@ -110,6 +111,10 @@ async function calculate(args,issue,resume=false){
     args:{from:0,sourceFrom:0,...args,to:170,revision},workbook:compiled,requiredParts:()=>['transactions','outputs']});
 }
 async function main(){
+  const aborted=AbortSignal.abort();
+  await assert.rejects(continuous.locate(source,stateArgs.recipe,aborted),/aborted/i);
+  await assert.rejects(continuous.locate(source,{...stateArgs.recipe,name:'x'.repeat(120001)}),/120,000/);
+  await assert.rejects(continuous.locate(source,{...stateArgs.recipe,formulas:[{scope:'outputs',source:'a = MISSING()'}]}),/Unknown function/);
   const result=await calculate(formulaArgs);
   assert.deepEqual(requests,[0,9,0,64,170,170]);
   assert.deepEqual(read,parts);
@@ -147,6 +152,10 @@ async function main(){
   await calculate(distribution);
   const correct=await resultHash();
   point={...await runner.send('checkpoint',{revision}),version:'d'.repeat(64)};
+  const reordered=Object.fromEntries(Object.entries(distribution.recipe).reverse());
+  assert.equal((await continuous.locate(source,reordered)).key.recipe,point.head.recipe_revision);
+  fault='stale-recipe';
+  await assert.rejects(continuous.locate(source,distribution.recipe),/Invalid restart point metadata/);
   assert.equal((await calculate(distribution,null,true)).restored,true);
   assert.equal(await resultHash(),correct);
   const text=new TextDecoder().decode(point.bytes);

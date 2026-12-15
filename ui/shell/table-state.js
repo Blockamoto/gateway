@@ -578,23 +578,24 @@
     }
   }
 
-  // Fingerprint every rule, including eligibility, address templates and order.
-  // JSON member order is irrelevant. Different formula text pins a new version.
+  // Use the same canonical representation for head comparisons and cursors.
   const fingerprint = value => host.GatewayExpressions.ruleText(value);
   let integrity;
-  function digestText(value) {
-    if (!integrity) integrity = host.GatewayExpressions.compile({columns:{},formulas:[
+  function integrityPlan() {
+    return integrity ??= host.GatewayExpressions.compile({columns:{},formulas:[
       {scope:'blocks',source:'digest = SHA256_TEXT(payload)'},
       {scope:'transactions',source:'digest = HASH256(payload)'}
     ]});
-    return integrity.evaluate('blocks',{payload:value}).digest;
+  }
+  function digestText(value) {
+    return integrityPlan().evaluate('blocks',{payload:value}).digest;
   }
   function reverseHex(bytes) {
     return bytes.match(/../g).reverse().join('');
   }
   function verifyHeader(header, block_hash, prior, list) {
     requireThat(typeof header === 'string' && /^[a-f0-9]{160}$/.test(header),'Invalid header bytes');
-    const hash256 = payload => integrity.evaluate('transactions',{payload}).digest;
+    const hash256 = payload => integrityPlan().evaluate('transactions',{payload}).digest;
     requireThat(reverseHex(hash256(header)) === block_hash && reverseHex(header.slice(8,72)) === prior,
       'Header bytes conflict with selected block or parent');
     if (!list) return;
@@ -622,9 +623,8 @@
       }
       requireThat(recipe.insert.key.length === recipe.remove.key.length,'State key widths differ');
     }
-    const engine = host.GatewayExpressions.compile({columns:{}, formulas:recipe.formulas, functions:recipe.functions});
+    const {engine, revision} = host.GatewayExpressions.statePlan(recipe);
     checkDefinitions(recipe,engine);
-    const revision = digestText(fingerprint(recipe));
     const derive = (scope, row, pos) => {
       Object.assign(row,engine.evaluate(scope,row,{position:pos}));
       // Preserve the types of parent calculations while children evaluate.

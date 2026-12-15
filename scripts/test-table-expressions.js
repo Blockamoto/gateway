@@ -1,6 +1,8 @@
 'use strict';
 const assert=require('node:assert/strict');
 const {createHash}=require('node:crypto');
+const {readFileSync}=require('node:fs');
+const vm=require('node:vm');
 global.window={};
 require('../ui/shell/table-expressions.js');
 const {compile,builtins}=window.GatewayExpressions;
@@ -49,6 +51,89 @@ for(const [name,[formula,expected]] of Object.entries(inspectionCases)){
 }
 assert.deepEqual(inspectBuiltin('SHA256').calls,['BYTE_LEN']);
 assert.deepEqual(inspectBuiltin('FORMAT_DECIMAL').calls,['VALUE']);
+
+// Compare independent copies of the actual engine. No production hook can
+// override a built-in or pass in a precomputed dependency fingerprint.
+const expressionSource=readFileSync(require.resolve('../ui/shell/table-expressions.js'),'utf8');
+function variant(before,after){
+  assert.equal(expressionSource.split(before).length,2);
+  const context={};
+  vm.runInNewContext(expressionSource.replace(before,after),context);
+  return context.GatewayExpressions;
+}
+for(const [name,[body]] of Object.entries(inspectionCases)){
+  // A source-only change should reach every caller, including prefix and
+  // lazy functions, but should not invalidate a wholly unrelated workbook.
+  const other=variant('function '+name+'(','function '+name+'( ');
+  const relevant={formulas:[field('Result = '+body)]},unrelated={formulas:[field('Amount = value_sats')]};
+  const a=compile(relevant),b=other.compile(relevant);
+  assert.equal(a.fields[0].sourceHash,b.fields[0].sourceHash,name);
+  assert.notEqual(a.fields[0].fingerprint,b.fields[0].fingerprint,name);
+  assert.notEqual(a.fingerprint,b.fingerprint,name);
+  assert.equal(compile(unrelated).fingerprint,other.compile(unrelated).fingerprint,name);
+}
+
+// A direct call, a field chain, an expression helper, an inactive branch
+// and an unrelated function coexist in the same workbook.
+const hashBook={
+  functions:['Digest(x) = HASH256(x)','Display(x) = REVERSE_BYTES(Digest(x))','Size(x) = BYTE_LEN(x)'],
+  formulas:['Block hash = REVERSE_BYTES(HASH256(header_hex))','Echo = [Block hash]',
+    'Indirect = Display(header_hex)','Skipped = IF(false, HASH256(header_hex), null)',
+    'Bytes = Size(header_hex)'].map(s=>field(s,'blocks'))
+};
+const genesis={header_hex:readFileSync(require.resolve('../testdata/table-0-170.bin')).subarray(8,88).toString('hex')};
+const original=compile(hashBook);
+const changed=variant('return SHA256(SHA256(bytes));','return SHA256(bytes);');
+const nested=variant('function SHA256(bytes) {','function SHA256( bytes) {');
+const answer=original.evaluate('blocks',genesis)['Block hash'];
+assert.equal(answer,'000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f');
+assert.notEqual(answer,changed.compile(hashBook).evaluate('blocks',genesis)['Block hash']);
+assert.equal(inspectBuiltin('HASH256').sourceHash,nested.inspectBuiltin('HASH256').sourceHash);
+assert.notEqual(inspectBuiltin('HASH256').fingerprint,nested.inspectBuiltin('HASH256').fingerprint);
+for(const engine of [changed,nested]){
+  const other=engine.compile(hashBook);
+  assert.notEqual(original.fingerprint,other.fingerprint);
+  assert.equal(other.fingerprint,engine.compile({functions:[...hashBook.functions].reverse(),formulas:[...hashBook.formulas].reverse()}).fingerprint);
+  for(const group of ['fields','functions'])for(const [i,item] of original[group].entries()){
+    assert.equal(item.sourceHash,other[group][i].sourceHash);
+    assert.equal(item.fingerprint===other[group][i].fingerprint,['Bytes','Size'].includes(item.name),item.name);
+  }
+}
+
+// The exact pre-upgrade export and one old expression helper must remain
+// checkable as source. No legacy identity can supply an executable plan.
+const legacy=require('../testdata/table-legacy-45-fields.json');
+const {legacyIdentity}=window.GatewayExpressions;
+assert.equal(legacy.recipe.formulas.length,45);
+assert.equal(legacy.fingerprint,'c2dd14b73f7f4ff1d3f53c46012e3b639e4dacfca36d43bf6e9d35c0b4f5b20c');
+assert.deepEqual(legacyIdentity(legacy.recipe),{fingerprint:legacy.fingerprint,functions:[]});
+assert.notEqual(compile(legacy.recipe).fingerprint,legacy.fingerprint);
+assert.equal(compile(legacy.recipe).fingerprint,compile({...legacy.recipe,legacy:true},true).fingerprint);
+const oldHelper={functions:[hashBook.functions[0]],formulas:[field('Hash = REVERSE_BYTES(Digest(header_hex))','blocks')]};
+const oldID=legacyIdentity(oldHelper);
+assert.deepEqual(oldID,{
+  fingerprint:'f9fcca1c82b6881c96ae49e9684d225e3806e62bd9ffc8a150d4859ca7890ce4',
+  functions:[{name:'Digest',sourceHash:sha(oldHelper.functions[0]),
+    fingerprint:'b5762aa14af7335e6120a9f9026f604e5669e064152a10d29c63f0e9532c8d5a'}]
+});
+assert.notEqual(compile(oldHelper).functions[0].fingerprint,oldID.functions[0].fingerprint);
+assert.notEqual(legacyIdentity({...oldHelper,functions:['Digest(x) = SHA256(x)']}).fingerprint,oldID.fingerprint);
+assert.throws(()=>legacyIdentity({...oldHelper,functions:[]}),/Unknown function/);
+
+// A state or projection rule can invoke operations outside its field formulas.
+// Preserve canonical key order and bind each runner dependency exactly once.
+const {recipeRevision}=window.GatewayExpressions;
+const rules={undo:12,select:['digest','position']};
+const fixedRevision=recipeRevision(rules,null,['HASH256','LEFT']);
+assert.equal(fixedRevision,recipeRevision({select:rules.select,undo:12},null,['LEFT','HASH256','LEFT']));
+assert.notEqual(fixedRevision,recipeRevision({...rules,undo:13},null,['HASH256','LEFT']));
+assert.notEqual(fixedRevision,recipeRevision(rules,null,['LEFT']));
+assert.notEqual(fixedRevision,nested.recipeRevision(rules,null,['HASH256','LEFT']));
+assert.equal(recipeRevision(rules,null,['LEFT']),nested.recipeRevision(rules,null,['LEFT']));
+assert.notEqual(recipeRevision(rules,original),nested.recipeRevision(rules,nested.compile(hashBook)));
+assert.throws(()=>recipeRevision(rules,oldID),/compiled formula plan/);
+assert.throws(()=>recipeRevision(rules,null,['MISSING']),/Unknown recipe function/);
+
 assert.equal(single('SUM_BEFORE(value_sats)',{},{position:2,ordered:{value_sats:['18446744073709551615',2]}}),18446744073709551617n);
 assert.equal(single('SUM_BEFORE(length)',{},{position:2,ordered:{length:[1]}}),null);
 

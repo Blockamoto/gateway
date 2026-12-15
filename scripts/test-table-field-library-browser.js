@@ -176,7 +176,35 @@ async function check(browser){
     if(stage==='save'){
       await hit(el('run-save'));await el('run-status').filter({hasText:'Saved ·'}).waitFor({timeout:60000});
     }
-    if(stage==='reopen')assert.equal((await api('network')).block_download?.responses||0,net.block_download?.responses||0);
+    if(stage==='reopen'){
+      assert.equal((await api('network')).block_download?.responses||0,net.block_download?.responses||0);
+      // Present an earlier, internally valid source package as a saved run.
+      // It may be opened for editing, but it cannot authorize any old values.
+      const before=await api('table/calculations');
+      assert.equal(before.runs.length,1);
+      const catalog=structuredClone(before);
+      const prior=require('../testdata/table-legacy-45-fields.json');
+      const item=catalog.runs[0];
+      item.definition.recipe=prior;
+      item.definition.name=prior.recipe.name;
+      item.id=require('node:crypto').createHash('sha256').update(JSON.stringify(item.definition)).digest('hex');
+      let writes=0;
+      await page.route('**/api/v1/table/calculations',route=>{
+        if(route.request().method()==='GET')return route.fulfill({json:catalog});
+        writes++;return route.abort();
+      });
+      await page.reload({waitUntil:'domcontentloaded'});
+      await hit(el('index'));await hit(el('calc-tab'));
+      await el('calc-source').selectOption(source);
+      const old=el('runs').locator('option').filter({hasText:/Bitcoin fields.* · saved$/}).first();
+      await old.waitFor({state:'attached'});await el('runs').selectOption(await old.getAttribute('value'));
+      await hit(run);
+      await el('calc-message').filter({hasText:'predates function fingerprint checks'}).waitFor();
+      assert.equal(await gridRows.count(),0);
+      assert(await el('run-save').isHidden());
+      assert.equal(writes,0);
+      assert.deepEqual((await api('table/calculations')).runs,before.runs);
+    }
     assert.deepEqual(errors,[]);
     console.log('PASS',width,stage,'field library, 65 formulas, 18 functions, original positions and 173 outputs');
   }catch(error){

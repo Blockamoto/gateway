@@ -58,11 +58,11 @@
     },
     {
       "scope": "transactions",
-      "source": "Block weight = IF(POSITION() + 1 = parent_block.transaction_count, 3 * [Block stripped bytes] + offset + length, null)"
+      "source": "Block weight = 3 * [Block stripped bytes] + offset + length"
     },
     {
       "scope": "transactions",
-      "source": "Block virtual bytes = IF(POSITION() + 1 = parent_block.transaction_count, QUOTIENT([Block weight] + 3, 4), null)"
+      "source": "Block virtual bytes = QUOTIENT([Block weight] + 3, 4)"
     }
   ],
   "secondary": [

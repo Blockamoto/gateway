@@ -85,7 +85,8 @@
     }
   }
   async function locate(source,recipe,signal){
-    const digest=await sha(new TextEncoder().encode(host.GatewayExpressions.ruleText(recipe)));
+    signal?.throwIfAborted();
+    const digest=host.GatewayExpressions.stateRevision(recipe);
     const key={source_id:source.id,source_revision:source.revision,recipe:digest};
     const info=await (await request(images,key,signal)).json();
     check(info.state==='none'&&info.version==='none'||hash(info.version)&&(info.state==='damaged'||

@@ -12,6 +12,12 @@ const {columns,compare}=library.create(GatewayBitcoinSheet,GatewayExpressions);
 const packet=JSON.parse(fs.readFileSync(path.join(__dirname,'../docs/examples/bitcoin-fields.table.json'),'utf8'));
 const plan=GatewayExpressions.compile({...packet.recipe,columns});
 assert.equal(plan.fingerprint,packet.fingerprint);
+// The independent Go verifier must follow changes to the full hash pipeline.
+const spec=fs.readFileSync(path.join(__dirname,'../bitcoin_table_field_store.go'),'utf8')
+  .split('func tableBlockHashSpec() tableFieldSpec {')[1].split('\n}')[0];
+const blockHash=plan.fields.find(f=>f.source===library.find('blocks','block_hash').source);
+assert.equal(spec.match(/Fingerprint:\s+"([a-f0-9]{64})"/)?.[1],blockHash.fingerprint);
+assert.equal(spec.match(/Source:\s+"([^"]+)"/)?.[1],blockHash.source);
 assert.deepEqual(packet.recipe.formulas,library.definitions.map(({scope,source})=>({scope,source})));
 assert.equal(new Set(library.definitions.map(d=>d.scope+'.'+d.key)).size,45);
 assert.equal(compare('blocks',{height:170}).header_id.value,'170.header');
@@ -43,6 +49,31 @@ const verify=(scope,row,ancestors={})=>{
   for(const [key,item] of Object.entries(compare(scope,row,undefined,ancestors)))assert.equal(item.check,'match',scope+' '+key+' '+item.value);
 };
 verify('blocks',block);
+// These seven measurements must use the same CompactSize rule as the
+// transaction offsets, including when the underlying bytes are unavailable.
+for(const [scope,input,keys] of [
+  ['blocks','transaction_count',['count_length']],
+  ['inputs','script_sig',['script_offset','length']],
+  ['outputs','script_pubkey',['script_offset','length']],
+  ['witnesses','data',['data_offset','length']]
+]){
+  const invalid=scope==='blocks'?[-1n,1n<<64n]:['0','zz'];
+  const missing=compare(scope,{offset:0});
+  for(const key of keys){
+    const field=library.find(scope,key);
+    const [compiled]=GatewayExpressions.compile({columns,formulas:[field]}).fields;
+    assert(compiled.calls.includes('COMPACT_SIZE_LEN'),field.name);
+    assert(compiled.references.includes(input),field.name);
+    assert.equal(missing[key].check,'unavailable',field.name);
+    for(const value of invalid){
+      assert.equal(compare(scope,{offset:0,[input]:value})[key].check,'error',field.name);
+    }
+  }
+}
+for(const [transaction_count,count_length] of [[0,1],[252,1],[253,3],[65535,3],[65536,5],
+  [0xffffffffn,5],[0x100000000n,9],[0xffffffffffffffffn,9]]){
+  assert.equal(compare('blocks',{transaction_count,count_length}).count_length.check,'match');
+}
 assert.equal(compare('blocks',{...block,header_hex:'00'.repeat(80)}).block_hash.check,'mismatch');
 assert.equal(compare('blocks',{...block,header_hex:undefined}).block_hash.check,'unavailable');
 assert.equal(compare('blocks',{...block,body_end:undefined}).length.check,'unavailable');
@@ -71,6 +102,14 @@ for(const [n,w] of [[0,1],[252,1],[253,3],[65535,3],[65536,5]]){
       last_item_prefix:last,penultimate_item_prefix:prior,last_item_length:33,penultimate_item_length:65,script_candidate:hit});
   }
 }
+// Reverse the visible outputs and hide the middle one. Its three-byte
+// prefix must still contribute to the third output's original offset.
+const filtered={inputs_bytes:41,ordered:{length:[261,264]},rows:[
+  {output_index:2,offset:653,length:65549,script_offset:666,script_length:65536,script_pubkey:'00'.repeat(65536)},
+  {output_index:0,offset:128,length:261,script_offset:137,script_length:252,script_pubkey:'00'.repeat(252)}
+]};
+library.bindPage('outputs',filtered);
+for(const row of filtered.rows)verify('outputs',row,{tx:{offset:81,input_count:1,output_count:3,has_witness:false}});
 for(const [bytes,valid,headerLen] of [['00',true,1],['01ff',true,1],['4c01ff',true,2],['4d0100ff',true,3],
   ['4e01000000ff',true,5],['4c',false],['4d01',false],['4e010000',false],['4effffffff',false],['02ff',false],['ac',true]]){
   const opcode=parseInt(bytes.slice(0,2),16),push=opcode<=78;

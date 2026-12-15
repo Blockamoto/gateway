@@ -1,0 +1,193 @@
+{
+  "format": "gateway.table/1",
+  "runtime": "quickjs-wasm-0.32.0/table-js-1",
+  "expressions": "table-expression-v1",
+  "recipe": {
+    "name": "Bitcoin fields",
+    "functions": [],
+    "formulas": [
+      {
+        "scope": "blocks",
+        "source": "Block height = POSITION()"
+      },
+      {
+        "scope": "blocks",
+        "source": "Block hash = REVERSE_BYTES(HASH256(header_hex))"
+      },
+      {
+        "scope": "blocks",
+        "source": "Header ID = CONCAT(POSITION(), \".header\")"
+      },
+      {
+        "scope": "blocks",
+        "source": "Block offset = 0"
+      },
+      {
+        "scope": "blocks",
+        "source": "Header offset = 0"
+      },
+      {
+        "scope": "blocks",
+        "source": "Header bytes = BYTE_LEN(header_hex)"
+      },
+      {
+        "scope": "blocks",
+        "source": "Block bytes = body_end - offset"
+      },
+      {
+        "scope": "blocks",
+        "source": "Transaction count offset = IF(IS_UNKNOWN(transaction_count), null, header_offset + BYTE_LEN(header_hex))"
+      },
+      {
+        "scope": "blocks",
+        "source": "Transaction count bytes = IF(transaction_count < 253, 1, IF(transaction_count <= 65535, 3, IF(transaction_count <= 4294967295, 5, 9)))"
+      },
+      {
+        "scope": "blocks",
+        "source": "Difficulty period = QUOTIENT(height, 2016)"
+      },
+      {
+        "scope": "blocks",
+        "source": "Halving era = QUOTIENT(height, 210000)"
+      },
+      {
+        "scope": "blocks",
+        "source": "Subsidy (sats) = IF(QUOTIENT(height, 210000) >= 33, 0, BIT_RSHIFT(5000000000, QUOTIENT(height, 210000)))"
+      },
+      {
+        "scope": "transactions",
+        "source": "Transaction index = POSITION()"
+      },
+      {
+        "scope": "transactions",
+        "source": "Transaction ID = REVERSE_BYTES(HASH256(stripped_hex))"
+      },
+      {
+        "scope": "transactions",
+        "source": "Witness transaction ID = REVERSE_BYTES(HASH256(raw_hex))"
+      },
+      {
+        "scope": "transactions",
+        "source": "Transaction offset = BYTE_LEN(parent_block.header_hex) + COMPACT_SIZE_LEN(parent_block.transaction_count) + SUM_BEFORE(length)"
+      },
+      {
+        "scope": "transactions",
+        "source": "Transaction bytes = BYTE_LEN(raw_hex)"
+      },
+      {
+        "scope": "transactions",
+        "source": "Stripped bytes = BYTE_LEN(stripped_hex)"
+      },
+      {
+        "scope": "transactions",
+        "source": "Transaction weight = 3 * BYTE_LEN(stripped_hex) + BYTE_LEN(raw_hex)"
+      },
+      {
+        "scope": "transactions",
+        "source": "Has witness = BYTE_LEN(raw_hex) > BYTE_LEN(stripped_hex)"
+      },
+      {
+        "scope": "transactions",
+        "source": "Is coinbase = AND(input_count = 1, first_prev_txid = \"0000000000000000000000000000000000000000000000000000000000000000\", first_prev_vout = 4294967295)"
+      },
+      {
+        "scope": "inputs",
+        "source": "Input index = POSITION()"
+      },
+      {
+        "scope": "inputs",
+        "source": "Input offset = parent_tx.offset + 4 + IF(parent_tx.has_witness, 2, 0) + COMPACT_SIZE_LEN(parent_tx.input_count) + SUM_BEFORE(length)"
+      },
+      {
+        "scope": "inputs",
+        "source": "Input script bytes = BYTE_LEN(script_sig)"
+      },
+      {
+        "scope": "inputs",
+        "source": "Input script offset = offset + 36 + IF(BYTE_LEN(script_sig) < 253, 1, IF(BYTE_LEN(script_sig) <= 65535, 3, IF(BYTE_LEN(script_sig) <= 4294967295, 5, 9)))"
+      },
+      {
+        "scope": "inputs",
+        "source": "Input bytes = 36 + IF(BYTE_LEN(script_sig) < 253, 1, IF(BYTE_LEN(script_sig) <= 65535, 3, IF(BYTE_LEN(script_sig) <= 4294967295, 5, 9))) + BYTE_LEN(script_sig) + 4"
+      },
+      {
+        "scope": "outputs",
+        "source": "Output index = POSITION()"
+      },
+      {
+        "scope": "outputs",
+        "source": "Output offset = parent_tx.offset + 4 + IF(parent_tx.has_witness, 2, 0) + COMPACT_SIZE_LEN(parent_tx.input_count) + inputs_bytes + COMPACT_SIZE_LEN(parent_tx.output_count) + SUM_BEFORE(length)"
+      },
+      {
+        "scope": "outputs",
+        "source": "Output script bytes = BYTE_LEN(script_pubkey)"
+      },
+      {
+        "scope": "outputs",
+        "source": "Output script offset = offset + 8 + IF(BYTE_LEN(script_pubkey) < 253, 1, IF(BYTE_LEN(script_pubkey) <= 65535, 3, IF(BYTE_LEN(script_pubkey) <= 4294967295, 5, 9)))"
+      },
+      {
+        "scope": "outputs",
+        "source": "Output bytes = 8 + IF(BYTE_LEN(script_pubkey) < 253, 1, IF(BYTE_LEN(script_pubkey) <= 65535, 3, IF(BYTE_LEN(script_pubkey) <= 4294967295, 5, 9))) + BYTE_LEN(script_pubkey)"
+      },
+      {
+        "scope": "witnesses",
+        "source": "Witness item index = POSITION()"
+      },
+      {
+        "scope": "witnesses",
+        "source": "Witness item offset = stack_offset + COMPACT_SIZE_LEN(item_count) + SUM_BEFORE(length)"
+      },
+      {
+        "scope": "witnesses",
+        "source": "Witness data bytes = BYTE_LEN(data)"
+      },
+      {
+        "scope": "witnesses",
+        "source": "Witness data offset = offset + IF(BYTE_LEN(data) < 253, 1, IF(BYTE_LEN(data) <= 65535, 3, IF(BYTE_LEN(data) <= 4294967295, 5, 9)))"
+      },
+      {
+        "scope": "witnesses",
+        "source": "Witness item bytes = IF(BYTE_LEN(data) < 253, 1, IF(BYTE_LEN(data) <= 65535, 3, IF(BYTE_LEN(data) <= 4294967295, 5, 9))) + BYTE_LEN(data)"
+      },
+      {
+        "scope": "witnesses",
+        "source": "Possible witness script = IF(AND(item_count >= 2, last_item_prefix = \"50\"), AND(item_count >= 3, item_index = item_count - 3, OR(penultimate_item_prefix = \"c0\", penultimate_item_prefix = \"c1\"), penultimate_item_length >= 33, penultimate_item_length <= 4129, MOD(penultimate_item_length - 33, 32) = 0), AND(item_count >= 2, item_index = item_count - 2, OR(last_item_prefix = \"c0\", last_item_prefix = \"c1\"), last_item_length >= 33, last_item_length <= 4129, MOD(last_item_length - 33, 32) = 0))"
+      },
+      {
+        "scope": "script",
+        "source": "Instruction index = POSITION()"
+      },
+      {
+        "scope": "script",
+        "source": "Instruction offset = script_start + SUM_BEFORE(length)"
+      },
+      {
+        "scope": "script",
+        "source": "Opcode number = BYTE_AT(token_bytes, 0)"
+      },
+      {
+        "scope": "script",
+        "source": "Instruction bytes = BYTE_LEN(token_bytes)"
+      },
+      {
+        "scope": "script",
+        "source": "Is data push = BYTE_AT(token_bytes, 0) <= 78"
+      },
+      {
+        "scope": "script",
+        "source": "Parse error = IF(BYTE_AT(token_bytes, 0) > 78, null, IF(BYTE_LEN(token_bytes) < IF(BYTE_AT(token_bytes, 0) < 76, 1, 1 + 2 ^ (BYTE_AT(token_bytes, 0) - 76)), \"incomplete data push\", IF(BYTE_LEN(token_bytes) = IF(BYTE_AT(token_bytes, 0) < 76, 1, 1 + 2 ^ (BYTE_AT(token_bytes, 0) - 76)) + IF(BYTE_AT(token_bytes, 0) < 76, BYTE_AT(token_bytes, 0), IF(BYTE_AT(token_bytes, 0) = 76, BYTE_AT(token_bytes, 1), IF(BYTE_AT(token_bytes, 0) = 77, BYTE_AT(token_bytes, 1) + 256 * BYTE_AT(token_bytes, 2), BYTE_AT(token_bytes, 1) + 256 * BYTE_AT(token_bytes, 2) + 65536 * BYTE_AT(token_bytes, 3) + 16777216 * BYTE_AT(token_bytes, 4)))), null, \"incomplete data push\")))"
+      },
+      {
+        "scope": "script",
+        "source": "Pushed bytes = IF(IS_UNKNOWN(error), BYTE_LEN(data), null)"
+      },
+      {
+        "scope": "script",
+        "source": "Push data offset = IF(AND(IS_UNKNOWN(error), BYTE_AT(token_bytes, 0) <= 78), offset + IF(BYTE_AT(token_bytes, 0) < 76, 1, 1 + 2 ^ (BYTE_AT(token_bytes, 0) - 76)), null)"
+      }
+    ]
+  },
+  "fingerprint": "c2dd14b73f7f4ff1d3f53c46012e3b639e4dacfca36d43bf6e9d35c0b4f5b20c",
+  "dependencies": []
+}

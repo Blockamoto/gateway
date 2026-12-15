@@ -690,6 +690,7 @@
       requireThat(projection.fields.some(f=>f.scope==='inputs'&&f.name==='item'),'Name the stack selector item');
       if(recipe.registries.length)requireThat(projection.fields.some(f=>f.scope==='script'&&f.name==='id'),'Registration requires an id formula');
     }
+    const revision=host.GatewayExpressions.recipeRevision(recipe,projection);
     const saved=new Map(recipe.registries.map(rule=>[rule.name,new Map()]));
     let tip=null;
     // Inspect a positive reference across a coverage gap without advancing
@@ -773,7 +774,7 @@
       tip={height,block_hash};
       return {state:'ready',rows:output,diagnostics,message:'Completed through block '+height+'.'};
     }
-    return Object.freeze({apply,inspectReferences,get head(){return tip&&{...tip};}});
+    return Object.freeze({apply,inspectReferences,revision,get head(){return tip&&{...tip};}});
   }
   host.GatewayTableMatch=Object.freeze({create,format});
 })(typeof window==='undefined'?globalThis:window);

@@ -59,6 +59,10 @@ async function files() {
   assert.equal(await encode({format:'csv',rows,columns:['height','offset','missing']}).text(),
     'height,offset,missing\r\n1,0,\r\n0,,\r\n');
   assert.equal(await encode({format:'csv',rows:[],columns:['height','hash']}).text(),'height,hash\r\n');
+  assert.equal(await encode({format:'json',rows,columns:['offset','height','missing']}).text(),
+    '{"metadata":{},"rows":[{"offset":0,"height":1},{"height":0}]}');
+  assert.equal(await encode({format:'json',rows:[{'2':2,'3':3,'4':4}],columns:['4','2']}).text(),
+    '{"metadata":{},"rows":[{"4":4,"2":2}]}');
   assert.equal(await encode({format:'csv',rows:[]}).text(),'');
   assert.equal(await encode({format:'json',rows:[]}).text(),'{"metadata":{},"rows":[]}');
   const saved=await encode({format:'json',meta:reference,rows:headers}).text();

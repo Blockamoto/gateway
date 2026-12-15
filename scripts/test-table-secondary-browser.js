@@ -289,6 +289,29 @@ async function integration(browser){
       assert.match(await el('position').textContent(),/173 matches/);
       await click('next');await el('position').filter({hasText:'Page 2'}).waitFor();
       await click('prev');await el('position').filter({hasText:'Page 1'}).waitFor();
+      const grid=el('grid'),column=key=>grid.locator('thead [data-col-key="'+key+'"]');
+      await hit(column('height').locator('.sheet-filter'));
+      const popup=ws.locator('.rv-filter:popover-open');
+      await popup.getByLabel('Block minimum').fill('160');
+      await hit(popup.getByRole('button',{name:'Apply Block'}));
+      await el('position').filter({hasText:'13 matches'}).waitFor();
+      await hit(column('txid').locator('.tc-button'));
+      await hit(ws.locator('.tc-pop:popover-open').getByRole('button',{name:'Hide column'}));
+      const visible=await grid.evaluate(g=>Array.from(g.tHead.rows[0].cells)
+        .filter(c=>!c.hidden&&c.dataset.colKey!=='inspect').map(c=>c.dataset.colKey));
+      assert(!visible.includes('txid'));
+      const wait=page.waitForEvent('download');
+      await click('export-json');
+      const file=await wait,parts=[];
+      for await(const part of await file.createReadStream())parts.push(part);
+      await file.delete();
+      const resultFile=JSON.parse(Buffer.concat(parts).toString('utf8'));
+      assert.equal(resultFile.rows.length,13);assert.deepEqual(resultFile.metadata.columns,visible);
+      for(const row of resultFile.rows){
+        assert(row.height>=160&&row.height<=170);
+        assert.deepEqual(Object.keys(row),visible);
+      }
+      await click('export-clear');await el('position').filter({hasText:'173 matches'}).waitFor();
       await choose('mode','exact');
       await el('lower').fill('420');
       await find('scan');

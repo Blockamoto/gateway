@@ -1,0 +1,58 @@
+/* Keep controls in the headings. Body text and expanded rows stay selectable. */
+.tc-columns{--tc-size:21px}
+@media(pointer:coarse){.tc-columns{--tc-size:28px}}
+th[data-col-key]{user-select:none;touch-action:pan-x pan-y}
+th[data-col-key]:not([data-col-fixed]){cursor:grab}
+th[data-col-drag]{opacity:.65;cursor:grabbing}
+th[data-col-drop=left]{box-shadow:inset 3px 0 var(--accent)!important}
+th[data-col-drop=right]{box-shadow:inset -3px 0 var(--accent)!important}
+th[data-col-key][hidden],.tc-columns td[hidden]{display:none!important}
+:is(#indexed-fields-panel,#tf-index-dialog,body) .tc-columns>thead>tr>th>.tc-button{
+  display:inline-grid;place-items:center;vertical-align:middle;
+  margin:0 1px 0 2px;padding:0;width:var(--tc-size);height:var(--tc-size);min-height:0;
+  color:var(--muted);background:none;border:0;border-radius:4px;
+  cursor:grab;touch-action:none
+}
+.tc-button::before{
+  content:"";width:10px;height:15px;
+  background:radial-gradient(circle,currentColor 1.3px,transparent 1.5px) 0 0/5px 5px
+}
+[data-col-fixed]>.tc-button::before{
+  width:12px;height:11px;box-sizing:border-box;border:1px solid currentColor;border-radius:2px;
+  background:linear-gradient(90deg,transparent 25%,currentColor 25% 35%,transparent 35% 65%,currentColor 65% 75%,transparent 75%)
+}
+:is(#indexed-fields-panel,#tf-index-dialog,body) .tc-columns th[data-col-fixed]>.tc-button{cursor:pointer}
+:is(#indexed-fields-panel,#tf-index-dialog,body) .tc-columns th>.tc-button:is(:hover,[aria-expanded=true]){
+  color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,var(--panel))
+}
+.tc-button:focus-visible,.tc-pop button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.sheet-sized:not(.sheet-measuring)>thead>tr>th[data-col-key]:not([data-bitcoin-formula])>.sheet-sort{
+  max-width:calc(100% - var(--filter-size) - var(--tc-size) - 7px)
+}
+.sheet-sized:not(.sheet-measuring)>thead>tr>th[data-col-key][data-formula]>.sheet-sort{
+  max-width:calc(100% - var(--tc-size) - 3px)
+}
+#indexed-fields-panel .sheet-sized:not(.sheet-measuring)>thead>tr>th[data-col-key]>.sheet-fx{
+  max-width:calc(100% - var(--filter-size) - var(--tc-size) - 27px)
+}
+.tc-pop{
+  position:fixed;inset:auto;margin:0;box-sizing:border-box;padding:6px;
+  background:var(--panel);color:var(--text);font:13px/1.4 system-ui,sans-serif;
+  border:1px solid var(--line);border-radius:7px;box-shadow:0 5px 20px #0003;
+  width:min(230px,calc(100vw - 12px));max-height:min(380px,calc(100dvh - 12px));
+  overflow:auto;overscroll-behavior:contain;white-space:normal;overflow-wrap:anywhere
+}
+.tc-pop:popover-open{display:grid;gap:2px}
+.tc-pop strong{padding:6px 8px;color:var(--muted);font-weight:600}
+.tc-pop strong:not(:first-child){margin-top:3px;border-top:1px solid var(--line)}
+.tc-pop[popover] button,#indexed-fields-panel .sheet-chooser-list .tc-formula-choice button{
+  height:auto;min-height:30px;font:inherit;cursor:pointer;padding:5px 8px;
+  color:inherit;background:none;border:0;border-radius:4px;text-align:left;
+  white-space:normal;overflow-wrap:anywhere;min-width:0
+}
+.tc-pop[popover] button:enabled:hover,.tc-pop[popover] button:focus-visible{background:color-mix(in srgb,var(--accent) 14%,var(--panel))}
+.tc-pop[popover] button:disabled{cursor:default;opacity:.45}
+#indexed-fields-panel .sheet-chooser-list .tc-formula-choice button{
+  display:flex;flex:1;align-items:center;gap:8px;padding:0
+}
+@media(pointer:coarse){.tc-pop[popover] button{min-height:40px}}

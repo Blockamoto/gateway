@@ -16,6 +16,38 @@ type secondaryData struct {
 	Parts         []secondaryPart
 	Scope         secondaryCoverage
 	FieldCoverage map[string][]bitcoinSpan
+	sequence      *secondarySequence
+}
+
+// Long, append-only sources already have a verified, paged directory.
+// Borrow its digests and fetch one page of revisions at a time. A browser
+// request must not allocate a closure or reopen a reference for every
+// historical chunk to index the next 32.
+type secondarySequence struct {
+	count  int
+	pages  []string
+	proofs [][32]byte
+	at     func(int) (secondaryPart, error)
+}
+
+func (d secondaryData) partCount() int {
+	if d.sequence != nil {
+		return d.sequence.count
+	}
+	return len(d.Parts)
+}
+
+func (d secondaryData) part(ctx context.Context, n int) (secondaryPart, error) {
+	if err := ctx.Err(); err != nil {
+		return secondaryPart{}, err
+	}
+	if n < 0 || n >= d.partCount() {
+		return secondaryPart{}, errSecondaryShard
+	}
+	if d.sequence != nil {
+		return d.sequence.at(n)
+	}
+	return d.Parts[n], nil
 }
 
 // From and To delimit the actual source being searched. Never extend a

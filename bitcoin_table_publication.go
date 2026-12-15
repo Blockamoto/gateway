@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -67,10 +68,36 @@ func localTableRequest(r *http.Request) bool {
 // Capture the selected directory's identity as well as its path. A removable
 // drive can be reconnected under the old name while the inputs are being read.
 type tableStorePin struct {
-	app  *app
-	path string
-	info os.FileInfo
-	live bool
+	app   *app
+	path  string
+	info  os.FileInfo
+	live  bool
+	space func(string) (uint64, error)
+}
+
+const tableStoreHeadroom = 1 << 20
+
+var errTableStoreFull = errors.New("insufficient space")
+
+func (p tableStorePin) checkSpace(dir string, size int64) error {
+	space := p.space
+	if space == nil {
+		space = tableAvailableSpace
+	}
+	free, err := space(dir)
+	if err != nil {
+		return fmt.Errorf("cannot check the index folder's free space: %w", err)
+	}
+	// Leave room for directory and filesystem bookkeeping. The write and
+	// sync must still succeed if another process consumes the free space.
+	if size < 0 || uint64(size)+tableStoreHeadroom > free {
+		return fmt.Errorf("%w for a %d-byte replacement in the index folder (%d bytes available)", errTableStoreFull, size, free)
+	}
+	return nil
+}
+
+func tableStorageFull(err error) bool {
+	return errors.Is(err, errTableStoreFull) || tableSpaceError(err)
 }
 
 func (a *app) pinTableStoreLocked() (tableStorePin, error) {
@@ -150,14 +177,8 @@ func (p tableStorePin) publish(ctx context.Context, path string, size int64, wri
 			break
 		}
 	}
-	free, err := tableAvailableSpace(dir)
-	if err != nil {
-		return fmt.Errorf("cannot check the index folder's free space: %w", err)
-	}
-	// Leave room for directory and filesystem bookkeeping. The write and
-	// sync must still succeed if another process consumes the free space.
-	if size < 0 || uint64(size)+(1<<20) > free {
-		return fmt.Errorf("insufficient space for a %d-byte replacement in the index folder (%d bytes available)", size, free)
+	if err = p.checkSpace(dir, size); err != nil {
+		return err
 	}
 	destination, err := root.OpenRoot(subdir)
 	if err != nil {

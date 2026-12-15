@@ -392,6 +392,13 @@ async function check(browser){
         if(route.request().method()==='GET')return route.fulfill({json:catalog});
         writes++;return route.abort();
       });
+      // Open Calculate before the initial long-run catalogue finishes.
+      // The app must still offer the checked source after the tab switch.
+      const slowList=async route=>{
+        await new Promise(ok=>setTimeout(ok,350));
+        await route.continue().catch(()=>{});
+      };
+      await page.route('**/api/v1/table/segments',slowList);
       for(const [prior,reason] of [
         [require('../testdata/table-legacy-45-fields.json'),'predates function fingerprint checks'],
         [previous.simple,'earlier function library']
@@ -412,6 +419,7 @@ async function check(browser){
         assert.equal(writes,0);
       }
       assert.deepEqual((await api('table/calculations')).runs,before.runs);
+      await page.unroute('**/api/v1/table/segments',slowList);
       await page.unroute('**/api/v1/table/calculations');
       await checkTimeline();
     }

@@ -16,8 +16,9 @@ ROOT = Path(__file__).resolve().parents[1]
 NODE_TESTS = ("expressions", "bitcoin-formulas", "header-reference", "export",
               "match", "match-messages", "match-parcel", "state", "state-flows", "state-scan", "state-reference",
               "state-checkpoint", "continuous-audit", "find", "track-jobs", "index-definitions",
-              "index-address", "index-issuance", "index-fields", "field-library", "block-totals")
-GO_TESTS = (r"^Test(Secondary|ShellAssetRevalidation|SheetBlocks|BitcoinTable|BitcoinFields|Table(BlockHashes|Formula|Native|"
+              "index-address", "index-issuance", "index-fields", "field-library", "block-totals",
+              "scan-progress", "field-stream", "field-stream-run", "columns", "view-export")
+GO_TESTS = (r"^Test(Secondary|ShellAssetRevalidation|SheetBlocks|BitcoinTable|BitcoinFields|Table(BlockHashes|Formula|FieldPoint|ScanSpace|Native|"
             r"Nested|Runs|Segments|Live|Peers|Checkpoint|Store|Workspace))")
 NEEDS_ARCHIVE_OR_PEERS = (r"^Test(SecondaryBitcoinSealedPage|TablePeersProductionOptIn|BitcoinTableOriginalPositions|BitcoinFieldsMainnetWitness|"
                  r"Table(NativeWitness|BlockHashesCompetingHeader|SegmentsLongHeaders))$")

@@ -56,7 +56,6 @@ func (s *tableSegments) secondarySegmentData(ctx context.Context, pin tableStore
 	mask := head.Plan.Fields
 	columns := secondaryBitcoinColumns(mask, mask.has("transactions") || mask.has("block"))
 	data.Fields = columns
-	data.Parts = make([]secondaryPart, 0, head.segments())
 	// Share the checked head across closures. A large range needs just an
 	// ordinal per opener. openChunk rechecks both the reference page and
 	// the selected data file, even when a directory watch is warm.
@@ -79,6 +78,30 @@ func (s *tableSegments) secondarySegmentData(ctx context.Context, pin tableStore
 		}
 		return set.secondaryBitcoinRows(ctx, table, field)
 	}
+	// Rolling windows are bounded and use a different release protocol.
+	// Only append-only heads have stable full-page digests. The status
+	// check above covers the complete prefix, including height/byte totals.
+	if head.Window == nil && head.segments() > 2*tableSegmentPageSize {
+		var cached tableChunkReader
+		mark := s.checks[status.ID]
+		if mark.revision != head.Checksum || mark.checked != head.segments() || len(mark.secondaryProofs) > len(head.Pages) {
+			return secondaryData{}, errTableSegmentDamage
+		}
+		mark.secondaryProofs = extendSecondaryProofs(mark.secondaryProofs, head.Pages)
+		s.checks[status.ID] = mark
+		data.sequence = &secondarySequence{count: head.segments(), pages: head.Pages, proofs: mark.secondaryProofs, at: func(chunk int) (secondaryPart, error) {
+			ref, err := cached.ref(head, pin, chunk)
+			if err != nil {
+				delete(s.checks, status.ID)
+				return secondaryPart{}, err
+			}
+			return secondaryPart{Revision: ref.Hash, Open: func(ctx context.Context, table, field string) (secondaryRows, error) {
+				return open(ctx, chunk, table, field)
+			}}, nil
+		}}
+		return data, nil
+	}
+	data.Parts = make([]secondaryPart, 0, head.segments())
 	// Bind each part to the immutable object digest. A Live append or
 	// window slide preserves the digests of every retained chunk.
 	next, size := data.From, int64(0)

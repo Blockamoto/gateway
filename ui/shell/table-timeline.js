@@ -26,7 +26,7 @@
       }
       // Mirror the order of Table. Header columns share block scope. A
       // catalogue expression added to the recipe stays on its source track.
-      const custom=group==='headers'?[]:book.fields.filter(f=>f.scope===scope&&!formulas.includes(f))
+      const custom=group==='headers'?[]:book.fields.filter(f=>f.scope===scope&&!formulas.includes(f)&&!hidden.has('custom:'+fieldKey(f)))
         .map(f=>({...f,group,id:'custom:'+fieldKey(f),formula:true,member:f}));
       const firstDerived=native.findIndex(f=>sheet.layout[scope].derived.includes(f.key));
       native.splice(firstDerived<0?native.length:firstDerived,0,...custom);

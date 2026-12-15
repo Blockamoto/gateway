@@ -86,8 +86,9 @@ function fixture(blocks=headers,parts=[]){
     assert.equal(s.revision,body.previous);
     if(action==='resume'){
       assert.equal(s.state,'resume');
-      s.checked_segments++;
-      s.verified_through=Math.min(s.through,s.verified_through+2);
+      const step=Math.min(body.max_chunks||1,f.verifyBatch||1,s.segments-s.checked_segments);
+      s.checked_segments+=step;
+      s.verified_through=Math.min(s.through,s.verified_through+2*step);
       s.state=s.checked_segments<s.segments?'resume':s.through===s.to?'ready':'active';
     }else{
       assert.equal(action,'advance');
@@ -101,6 +102,8 @@ function fixture(blocks=headers,parts=[]){
       }
       s.state=blocked?'blocked':s.through===s.to?'ready':'active';
       if(blocked)s.message='Missing local block '+s.next+'.';
+      if(blocked&&f.reason)s.blocked_reason=f.reason;
+      else delete s.blocked_reason;
     }
     return ok(s);
   }
@@ -407,7 +410,39 @@ async function secondaryChecks(){
   }
 }
 
+async function recoveryChecks(){
+  // Simulate the three bounded waits, without sleeping in the offline suite.
+  const before=global.setTimeout;
+  try{
+    for(const [choice,reason,returns,waits] of [[true,'peer',true,[2000]],[true,'peer',false,[2000,5000,15000]],
+      [false,'peer',false,[]],[true,'space',false,[]],[true,'',false,[]]]){
+      const f=fixture(),j=f.jobs,delays=[];
+      f.gap=1;f.reason=reason;
+      global.setTimeout=(fn,t,...args)=>{
+        if(t>=2000){delays.push(t);if(returns)f.gap=undefined;return before(fn,0,...args);}
+        return before(fn,t,...args);
+      };
+      j.arm(amount.id,true);
+      await j.start({allow_peers:choice,ranges:[requestRange(amount.id,0,2)]});
+      assert.deepEqual(delays,waits);
+      assert.equal(j.status().state,returns?'ready':'blocked',j.status().message);
+      assert.equal(f.long.length,1);assert.equal(f.long[0].verified_through,returns?2:0);
+      assert.equal(f.posts.filter(p=>p.action==='advance').length,waits.length+1);
+      j.destroy();
+    }
+  }finally{global.setTimeout=before;}
+  const f=fixture(),j=f.jobs;
+  j.arm(time.id,true);await j.start(span(0,140));
+  assert.equal(f.long[0].segments,71);
+  Object.assign(f.long[0],{state:'resume',checked_segments:0,verified_through:-1});
+  const beforeCold=f.posts.length,again=f.open();
+  f.verifyBatch=32;again.arm(time.id,true);await again.start(span(0,140));
+  assert.equal(again.status().state,'ready',again.status().message);
+  assert.deepEqual(f.posts.slice(beforeCold).map(x=>[x.action,x.max_chunks]),Array(3).fill(['resume',32]));
+  again.destroy();
+}
 async function main(){
+  await recoveryChecks();
   await secondaryChecks();
   {
     // A nonzero origin applies to downstream formulas too, even when a

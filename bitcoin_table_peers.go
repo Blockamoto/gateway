@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -21,6 +22,7 @@ const (
 type tablePeerBudget struct {
 	blocks, bytes int
 	issue         string
+	retry         bool
 	source        *tablePeerHandoff
 	owner         tablePeerOwner
 	wait          time.Duration
@@ -79,7 +81,11 @@ func (p *tablePeerBudget) open(ctx context.Context, a *app, target blockTarget) 
 		}
 		if err != nil || wait.Err() != nil || !a.network.enabled() {
 			p.issue = "Bitcoin peers could not supply a verified copy. Review and start again when peers are available."
-			if errors.Is(wait.Err(), context.DeadlineExceeded) {
+			timedOut := errors.Is(wait.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded)
+			// Retry only transport availability within the original consent.
+			// A parser rejection or a changed selection requires review.
+			p.retry = a.network.enabled() && (timedOut || err != nil && strings.HasPrefix(err.Error(), "WAITING_FOR_PEERS:"))
+			if timedOut {
 				p.issue = "Bitcoin peers did not supply the block in time. Review and start again."
 			}
 			return none, errTableMissing

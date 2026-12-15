@@ -31,7 +31,7 @@ A global Out stops the historical selection for fields with Live off. Explicit L
 
 ## Running field history
 
-A running total also depends on a prefix of the selected chain. Table currently keeps a cursor in the calculation worker during a continuous replay. The source revision, original order, rule fingerprints and block links must remain consistent. A new worker must start over at the formula's origin. A displayed number, a saved search key or a saved calculation alone cannot authorize a shorter replay.
+A running total depends on a prefix of the selected chain. A fixed block-level field saved on the [Timeline](TABLE-TIMELINE.md#run-a-long-scan-on-windows) can resume using a local checkpoint, the original verified source and the corresponding saved results. The source revision, original order, rule fingerprints and block links must remain consistent. A displayed number, a saved search key or a saved calculation alone cannot authorize a shorter replay. Standalone replay still starts at the origin.
 
 For a future rolling total, commit the verified prefix **before** pruning. The record must bind the network, rule and dependency versions, origin, source identity, height, block hash and exact integer state. Publish the successor atomically. Preserve the last good state across interrupted writes and keep enough undo data to handle a fork. Verify the successor's predecessor and the selected chain on restart. If no matching trusted checkpoint survives, require a replay from the origin and leave the total unknown until it succeeds.
 

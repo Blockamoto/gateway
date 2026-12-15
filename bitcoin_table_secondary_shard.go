@@ -453,38 +453,52 @@ func readSecondaryShard(ctx context.Context, dir, binding string, shard secondar
 }
 
 func readSecondaryPage(ctx context.Context, dir, binding string, shard secondaryShard, seek secondarySeek, limit int, bounds secondarySeek, total *int64) ([]secondaryEntry, error) {
+	if limit < 0 {
+		return nil, errSecondaryShard
+	}
+	var result []secondaryEntry
+	err := withSecondaryShard(ctx, dir, binding, shard, func(reader *secondaryShardReader) error {
+		if total != nil {
+			n, err := reader.rangeCount(ctx, bounds)
+			if err != nil {
+				return err
+			}
+			*total += int64(n)
+		}
+		var err error
+		result, err = reader.seek(ctx, seek, limit)
+		return err
+	})
+	return result, err
+}
+
+// Keep the validated file handle and page cache through a bounded traversal.
+func withSecondaryShard(ctx context.Context, dir, binding string, shard secondaryShard, visit func(*secondaryShardReader) error) error {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return err
 	}
 	path := secondaryShardPath(dir, shard.Digest)
-	if path == "" || !secondaryShardHash(binding) || limit < 0 {
-		return nil, errSecondaryShard
+	if path == "" || !secondaryShardHash(binding) {
+		return errSecondaryShard
 	}
 	info, err := os.Lstat(path)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if !info.Mode().IsRegular() || info.Size() != shard.Bytes {
-		return nil, errSecondaryShard
+		return errSecondaryShard
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer file.Close()
 	if opened, err := file.Stat(); err != nil || !os.SameFile(opened, info) || opened.Size() != shard.Bytes {
-		return nil, errSecondaryShard
+		return errSecondaryShard
 	}
 	reader, err := openSecondaryShard(file, binding, shard)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if total != nil {
-		n, err := reader.rangeCount(ctx, bounds)
-		if err != nil {
-			return nil, err
-		}
-		*total += int64(n)
-	}
-	return reader.seek(ctx, seek, limit)
+	return visit(reader)
 }

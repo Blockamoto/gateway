@@ -177,7 +177,13 @@
     confirm.type='submit';
     const stop=button(null,'Stop indexing',()=>jobs.stop(),null,'tf-review-stop');
     actions.append(dismiss,stop,confirm);
-    form.append(heading,description,list,network,storage,detailed,hint,actions);
+    const meter=win.GatewayTableScanProgress?.meter({doc,node,id:'tf-track-meter'});
+    form.append(heading,description);
+    if(meter){
+      form.append(meter.panel);
+      box.addEventListener('close',()=>{if(!box.open)meter.stop();});
+    }
+    form.append(list,network,storage,detailed,hint,actions);
     box.append(form);doc.body.append(box);
     const enabled=()=>columns().filter(f=>jobs.state(f.id).armed);
     const proposal=(id,end,digest)=>{
@@ -201,13 +207,20 @@
         s.state==='stopped'?'Stopped':choices;
       const detail=s.busy&&s.total?' · '+Math.floor(100*s.completed/s.total)+'%':
         label&&s.through!=null&&(s.following||label==='Verified')?' · '+number(s.through):'';
-      return {...s,text,choices,label:label+detail,summary:[choices,text].filter(Boolean).join(' · ')||'Choose fields to index on the Timeline.'};
+      const phase=s.busy&&s.scan?meter?.label():'';
+      const estimate=s.busy&&s.scan?meter?.summary():'';
+      return {...s,text,choices,label:phase||label+detail,
+        summary:[choices,text,estimate].filter(Boolean).join(' · ')||'Choose fields to index on the Timeline.'};
     }
     function displayRange(p){
       if(!height(p?.from)||!height(p?.to))return 'Waiting for chain';
       return number(p.from)+' – '+(p.cap?number(p.to):'tip ('+number(p.to)+')');
     }
     function describeRows(){
+      // Show header-only storage once for shared ranges. Selections that
+      // include bodies get projections from actual committed chunks.
+      const needed=[];
+      let headers=true;
       for(const [id,entry] of rows){
         const state=jobs.state(id);
         const p=inspect&&height(state.from)?state:entry.proposal;
@@ -225,6 +238,16 @@
         entry.detail.dataset.issue=String(!!issue);
         if(!inspect&&height(from)&&height(to)&&n>0){
           const count=state.coverage.reduce((total,r)=>total+Math.max(0,Math.min(to,r.to)-Math.max(from,r.from)+1),0);
+          if(count<n){
+            if(entry.body)headers=false;
+            let at=from;
+            for(const span of state.coverage){
+              if(span.to<at||span.from>to)continue;
+              if(at<span.from)needed.push({from:at,to:span.from-1});
+              at=span.to+1;
+            }
+            if(at<=to)needed.push({from:at,to});
+          }
           note=count===n?(state.secondary?.length?'Primary field verified':'Already verified'):history?
             'Checks the full range from '+win.GatewayTableTrackRanges.firstBlock(state.historyFrom)+'.':count?
             number(count)+' verified · '+number(n-count)+' left to check':
@@ -236,6 +259,8 @@
         entry.detail.hidden=!note;
         if(entry.detail.textContent!==note)entry.detail.textContent=note;
       }
+      const remaining=needed.length&&headers?win.GatewayIndexTimeline.normalizeRanges(needed).reduce((s,p)=>s+p.to-p.from+1,0):0;
+      return {headers,remaining,complete:!needed.length};
     }
     function validate(){
       if(!box.open||inspect)return false;
@@ -380,11 +405,14 @@
     }
     function update(){
       ranges.update();live.validate();
+      // Keep taking samples with the dialog closed. Opening status should
+      // never discard the current rate or count time spent paused.
+      const s=jobs.status(),plan=box.open?describeRows():null;
+      meter?.paint({scan:s.busy?s.scan:null,visible:box.open&&rows.size>0,plan:inspect?
+        {complete:!s.busy}:plan});
       if(!box.open)return;
-      const s=stats();
-      describeRows();
       if(inspect){
-        description.textContent=s.summary;
+        description.textContent=[s.armed&&number(s.armed)+' armed',s.message].filter(Boolean).join(' · ');
         stop.disabled=stop.hidden=!running(s);
         hint.textContent=running(s)?'Stopping keeps completed blocks. Hiding or closing this tab stops indexing.':
           'Close this window to review a new range.';

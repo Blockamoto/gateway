@@ -2,6 +2,18 @@
 
 Use the [portable walkthrough](TABLE-INDEXING.md), [clean checkout checks](TABLE-OFFLINE-TESTS.md), [field plan](TABLE-PARITY-PLAN.md) and [46-example inventory](TABLE-RECIPE-INVENTORY.md). This is a development checkpoint. Full Bitcoin body replay and release approval remain open.
 
+## Laptop scan checkpoint
+
+Use the [fixed-range instructions](TABLE-TIMELINE.md#run-a-long-scan-on-windows) before a long run. The Windows preview has three separate kinds of evidence.
+
+| Check | What it establishes | What remains open |
+| --- | --- | --- |
+| Cold restart and independent replay of a running block field over heights 0–90,000 | The sum of the heights reached 4,050,045,000 across three saved results. The interrupted pass resumed from its checkpoint. A fresh replay from Genesis agreed. | These are real headers. A running total of outputs still needs the transactions. |
+| Early mainnet blocks 0–170 | A transaction-dependent total gave 100 BTC in block 170 and 8,600 BTC through it. Saved amounts stayed searchable after the source blocks were withdrawn from a test profile. | Full-chain body and balance replay, reorganisation handling and sustained throughput. |
+| Secondary catalogue and exports | The directory benchmark covered 1,048,576 synthetic entries. A separate 515-height HTTP run checked updating a partially built lookup and reopening it. The browser compared 22 filtered matches over three pages with JSON and CSV. | A million directory entries are not a million full block bodies. A broad search can still time out. Exports are bounded. |
+
+The [offline checks](TABLE-OFFLINE-TESTS.md) and the connected tests use separate disposable profiles. A focused pass cannot substitute for the full suite, a second Windows machine, installer and upgrade testing, or an independent release review.
+
 ## One function list
 
 - A blank recipe shows 48 built-ins. Desktop and phone browsers opened each definition read-only, saved 48 editable copies and checked names, call links, descriptions and fingerprints. The worker ran another set of copies with all calls redirected to copies.
@@ -54,7 +66,7 @@ The unrestricted Go suite is still red. It stopped in `TestIndexLayoutPersistsAc
 - A local **header** establishes a block reference. A header cannot supply transaction count, transaction positions or spend evidence.
 - A saved **field interval** gives coverage for the fields actually saved. A later range can support a positive match, while absence of a spend in that range cannot establish that an output is still unspent.
 - A calculated **snapshot** is tied to an end height, block hash, source revision, runtime, recipe and result digest. Replaying is explicit. A missing field, changed source, damaged calculation or incomplete registration history must remain distinguishable from zero matching rows.
-- A long run saves independent chunks. The calculation worker still reads a single bounded Bitcoin data range. A complete long run of headers cannot stand in for a continuous UTXO or address index.
+- A long run saves independent chunks. Fixed running fields on Blocks can carry checked progress across multiple results. Standalone calculations and state recipes still have per-result limits. A complete long run of headers cannot stand in for a continuous UTXO or address index.
 
 ## What has been checked against the earlier release
 

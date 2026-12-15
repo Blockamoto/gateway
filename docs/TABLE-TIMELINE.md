@@ -26,9 +26,23 @@ The label beside a field describes what it needs to run. Shading shows what you 
 - **Block output sats** sums the transactions in one block. A complete block 170 contains 100 BTC in outputs.
 - **Cumulative output sats** at 170 is 8,600 BTC from Genesis. Include the coinbase and change once per output. Spending the same coins again adds their output values again. This measures output volume.
 - For a history field, the formula supplies the starting height. A later In mark cannot reset its meaning. The review explains which earlier blocks are required before authorizing a run. A gap leaves the cumulative result unknown. Fields still use the selected end height.
-- Use **Index → Calculate** with continuous saved data for that history. Extending a result currently replays the approved range. Keep these fields on a fixed range until a [verified restart point](TABLE-RETENTION-DESIGN.md#running-field-history) can replace the older rows.
+- For a long running total, use a fixed Timeline range. **Calculate** remains available for individual result sets and independent replay. Rolling an accumulated field forward while pruning its inputs needs additional history protections.
 
 Use **＋** by the Table page controls to define a [secondary index](TABLE-SECONDARY-INDEXES.md) before saving any rows. With automatic building on, **Play** lists the named index under its armed field. **Start** saves or checks that field and builds the lookup using the local rows. Cancelling review leaves both untouched. If the lookup fails, the primary rows stay saved. Repair or resume the index in its tab. Each saved source and Live window keeps its own coverage.
+
+## Run a long scan on Windows
+
+1. Extract the entire portable ZIP into a new short folder on a drive with enough free space. Keep the executable, portable marker and data directory together. Wait for Bitcoin peers and header sync. Header coverage alone cannot supply transaction amounts.
+2. In **Fields → Field library**, choose **Cumulative output sats** and add its dependencies. Arm **Cumulative output sats** in Blocks on the Timeline. Leave Live off. Set a fixed **From** of 0 and a specific **Through** height. Write that height down so the selection stays the same even when the tip moves.
+3. Try 0–170 first. Expect 100 BTC in outputs at block 170 and 8,600 BTC through that block. Then use a larger fixed range. Review the fields, missing inputs, selected secondary indexes and peer permissions under **Play**. Only press **Start** when ready for the download and storage costs.
+4. Check the rate and remaining time for the current phase. The estimate updates as data arrives. It resets when the phase changes. Early blocks can be much smaller than recent blocks. The extra space estimate uses saved primary data, so leave room for larger blocks, calculation results, secondary indexes and temporary writes.
+5. To resume, reopen the same folder and recipe, arm the same field and choose the same start and end. Check **Index → Long runs** for the original end height. Review and start again. Gateway checks the saved prefix before continuing. A previously completed selection can reopen without repeating the calculation. **Replay** explicitly recomputes the result from the required origin.
+
+Keep the app and Table open while scanning. A lost peer can trigger up to three retries, after 2, 5 and 15 seconds, on a permitted finite download. Low space, damaged data and an unconfirmed write require attention. After freeing space or restoring connectivity, recheck the range and resume. Do not delete individual files to restart a job. If the underlying chain, field rules or range change, Gateway cannot apply the original checkpoint to the changed calculation.
+
+Long block-level running fields save up to 32,768 heights per result. The first progress checkpoint falls after 512 completed blocks on a fast scan. Subsequent checkpoints normally cover up to 4,096 additional blocks or about 30 seconds of work. A shutdown can leave work since the last successful save to repeat. Each completed result and its original data must stay available. A local checkpoint protects interrupted work. It does not prove that a remote calculation is correct.
+
+This workflow exercises a development build. A successful header scan or a short transaction run does not establish the speed, space requirements or correctness of a full-chain transaction and balance replay.
 
 ## Choose what to retain
 

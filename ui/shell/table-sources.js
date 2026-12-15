@@ -349,10 +349,10 @@
       for(const row of values)for(const k of Object.keys(row))columns.add(k);
       const keys=[...new Set([...order.filter(k=>columns.has(k)),...columns])];
       const header=destination.createTHead().insertRow();
-      header.append(node('th','Inspect'));
+      const inspect=node('th','Inspect');inspect.dataset.field='inspect';header.append(inspect);
       for(const k of keys){
         const title=titles[k]||k.replaceAll('_',' ').replace(/^./,s=>s.toUpperCase());
-        header.append(node('th',title));
+        const th=node('th',title);th.dataset.field=k;header.append(th);
       }
       const body=destination.createTBody();
       for(const row of values){
@@ -452,6 +452,10 @@
         tab.setAttribute('aria-pressed',String(selectedPage));calc.show(!!(active&&calculating&&!long&&!lookup));
         secondary?.show(lookup);
         segments.show(long);
+        // Switching tabs suspends any pending Long runs request. On a cold
+        // open this can be the only request for the saved source list.
+        // Calculate needs a fresh catalogue even when opened immediately.
+        if(active&&calculating&&!long&&!lookup)segments.refresh();
         if(long&&calculating.id)segments.select(calculating.id);
         runFind.update();
         if(active&&!long&&!lookup)refresh();else stopReading();

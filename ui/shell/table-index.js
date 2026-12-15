@@ -81,7 +81,7 @@
     const field=client.field;
     const included=()=>recipe().fields.some(f=>same(f,field));
     const panel=dialog('Field index','index-dialog');
-    const downloads=host.GatewayTableDownload.mount({doc,dialog,id,node,button,message,markedRange:()=>timeline?.markedRange?.()});
+    const downloads=host.GatewayTableDownload.mount({doc,dialog,id,node,button,message,recipe,markedRange:()=>timeline?.markedRange?.()});
     const openButton=button('index','Index',()=>open(),'Field index');
     openButton.setAttribute('aria-haspopup','dialog');
     openButton.setAttribute('aria-controls',panel.id);

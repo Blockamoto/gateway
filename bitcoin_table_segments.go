@@ -229,7 +229,19 @@ func (h *tableSegmentHead) append(ctx context.Context, p tableStorePin, fields *
 	return p.writeHead(ctx, h)
 }
 
+// Cache one validated directory page during one request with a pinned
+// head. A new request always reopens the page and verifies its hash.
+type tableChunkReader struct {
+	page int
+	refs []tableSegmentRef
+}
+
 func (h *tableSegmentHead) ref(p tableStorePin, chunk int) (tableSegmentRef, error) {
+	var reader tableChunkReader
+	return reader.ref(h, p, chunk)
+}
+
+func (r *tableChunkReader) ref(h *tableSegmentHead, p tableStorePin, chunk int) (tableSegmentRef, error) {
 	var zero tableSegmentRef
 	if chunk < 0 || chunk >= h.segments() {
 		return zero, fmt.Errorf("chunk is outside the saved range")
@@ -237,11 +249,15 @@ func (h *tableSegmentHead) ref(p tableStorePin, chunk int) (tableSegmentRef, err
 	if h.Window != nil {
 		return h.Tail[chunk], nil
 	}
-	refs, err := h.refs(p, chunk/tableSegmentPageSize)
-	if err != nil {
-		return zero, err
+	current := chunk / tableSegmentPageSize
+	if r.refs == nil || r.page != current {
+		refs, err := h.refs(p, current)
+		if err != nil {
+			return zero, err
+		}
+		r.page, r.refs = current, refs
 	}
-	return refs[chunk%tableSegmentPageSize], nil
+	return r.refs[chunk%tableSegmentPageSize], nil
 }
 func (h *tableSegmentHead) refs(p tableStorePin, page int) ([]tableSegmentRef, error) {
 	if page == len(h.Pages) {
@@ -261,8 +277,15 @@ func (h *tableSegmentHead) openChunk(ctx context.Context, p tableStorePin, chunk
 	if err != nil {
 		return nil, r, err
 	}
+	return h.openChunkRef(ctx, p, r)
+}
+
+// The reference must come from this head's validated tail or one of its
+// hash-checked pages. Batched rechecks read a page once, then check each
+// referenced blob separately.
+func (h *tableSegmentHead) openChunkRef(ctx context.Context, p tableStorePin, r tableSegmentRef) (*bitcoinFieldSet, tableSegmentRef, error) {
 	path := p.segmentBlobPath(r.Hash)
-	if err = updateapply.CheckPath(path); err != nil {
+	if err := updateapply.CheckPath(path); err != nil {
 		return nil, r, err
 	}
 	f, revision, n, err := openBitcoinFieldFile(path)

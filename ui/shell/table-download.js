@@ -99,7 +99,65 @@
       }};
   }
 
-  function mount({doc,dialog,id,node,button,message,markedRange}){
+  // An export may include the parent coordinates as well as columns from
+  // the selected level. Treat each level's layout independently. A raw block
+  // or a saved calculation can also carry export-only properties.
+  const resultScope=(mode,scope)=>'calculation:'+mode+':'+scope;
+  // Build the row schema once for both the results grid and its file.
+  // Hidden result columns stay in the grid's model so they can be restored.
+  function baseColumns(scope,names,book={},mode){
+    const tools=host.GatewayTableColumns,sheet=host.GatewayBitcoinSheet;
+    const keys=[...new Set(names)];
+    if(!tools||!sheet)return keys;
+    if(mode&&mode!=='fields'){
+      const priority=['height','tx_index','input_index','output_index','item_index','token_index','occurrence','status','start','length','offset','value_sats','destination'];
+      return [...new Set([...priority.filter(k=>keys.includes(k)),...keys])];
+    }
+    const group=({header:'headers',block:'blocks',block_hash:'blocks',operations:'script'})[scope]||scope;
+    if(!Object.hasOwn(sheet.grids,group))return keys;
+    const hidden=book.hidden;
+    const levels=new Map(),other=[];
+    function put(level,k,name){
+      if(!levels.has(level))levels.set(level,new Map());
+      const byID=levels.get(level);
+      if(!byID.has(k))byID.set(k,[]);
+      byID.get(k).push(name);
+    }
+    const coordinates={height:'blocks',block_hash:'blocks',tx_index:'transactions',txid:'transactions',
+      input_index:'inputs',output_index:'outputs',item_index:'witnesses',token_index:'script'};
+    for(const key of keys){
+      if(sheet.grids[group].includes(key)){put(group,key,key);continue;}
+      if(Object.hasOwn(coordinates,key)){put(coordinates[key],key,key);continue;}
+      if(group==='headers'&&sheet.grids.blocks.includes(key)){put('blocks',key,key);continue;}
+      if(group==='blocks'&&sheet.grids.headers.includes(key)){put('headers',key,key);continue;}
+      if(group==='inputs'&&key==='coinbase'){put('transactions',key,key);continue;}
+      if(mode==='fields'){
+        const field=book.fields?.find(f=>f.name===key&&f.scope===group);
+        const native=field&&sheet.columns[group]?.find(k=>host.GatewayBitcoinFormulas?.find(group,k)?.source===field.source);
+        if(native)put(group==='blocks'&&sheet.grids.headers.includes(native)?'headers':group,native,key);
+        else put(group,'formula:'+key,key);
+      }else other.push(key);
+    }
+    const result=[];
+    for(const level of ['blocks','headers','transactions','inputs','outputs','witnesses','script']){
+      const byID=levels.get(level);
+      if(!byID)continue;
+      const layout=sheet.layout[level];
+      const order=[...sheet.grids[level]];
+      const extras=[...byID.keys()].filter(k=>!order.includes(k));
+      const slot=order.findIndex(k=>layout?.derived.includes(k));
+      order.splice(slot<0?order.length:slot,0,...extras);
+      const list=tools.fields(level,order.filter(k=>byID.has(k)),hidden);
+      for(const k of list)result.push(...byID.get(k));
+    }
+    result.push(...other);
+    return result;
+  }
+  function columns(scope,names,book={},mode){
+    const keys=baseColumns(scope,names,book,mode);
+    return mode&&host.GatewayTableColumns?host.GatewayTableColumns.visible(resultScope(mode,scope),keys):keys;
+  }
+  function mount({doc,dialog,id,node,button,message,markedRange,recipe}){
     const panel=dialog('Export range','export-dialog');
     const select=(name,label)=>id(node('select'),'export-'+name,label);
     const scope=select('scope','Rows'),format=select('format','Format');
@@ -134,6 +192,7 @@
     actions.append(cancel,preview,save);
     panel.append(title,bounds,controls,info,note,summary,actions);
     let source=null,ctrl=null,prepared=null;
+    const projection=(target,range,names)=>columns(range.scope,names,recipe?.(),target.metadata?.mode);
     function busy(flag){
       preview.hidden=flag;cancel.hidden=!flag;
       save.disabled=flag||!prepared;
@@ -161,6 +220,7 @@
       busy(false);repair.hidden=true;preview.disabled=false;
       save.textContent='Download '+format.value.toUpperCase();
       info.textContent=(source.snapshot?'Whole snapshot at block '+fmt(source.to)+'. ': 'Includes all rows in original order, across pages. ')+
+        'Hidden columns are omitted. The current order applies within each level. '+
         (format.value==='csv'?'CSV protects formula-like text and long identifiers. Choose JSON for exact types and provenance.':
         'JSON includes the source revision. Exact large integers are stored as decimal strings.');
       try{choice();notify(text);}
@@ -185,12 +245,15 @@
         const fields=new Set();
         for(const row of rows)for(const key of Object.keys(row))fields.add(key);
         assert(rows.length||range.format==='json','No matches in this verified range. Choose JSON to keep the range and zero count.');
-        const blob=writer.encode({format:range.format,meta,rows});
+        const visible=projection(target,range,fields);
+        assert(!rows.length||visible.length,'Show a column in Table before exporting these rows.');
+        if(visible.length)meta.columns=visible;
+        const blob=writer.encode({format:range.format,meta,rows,columns:visible.length?visible:undefined});
         const suffix=target.snapshot?'as-of-'+range.to:range.from+'-'+range.to;
         const filename='gateway-'+range.scope.replace(/[^a-z0-9_-]/gi,'_')+'-'+suffix+'.'+range.format;
-        prepared={range,blob,filename};
-        heading.textContent=fmt(rows.length)+' rows · '+fmt(fields.size)+' fields · '+fmt(blob.size)+' bytes';
-        keys.textContent=[...fields].join(' · ');summary.hidden=false;
+        prepared={range,blob,filename,fields,visible};
+        heading.textContent=fmt(rows.length)+' rows · '+fmt(visible.length)+' fields · '+fmt(blob.size)+' bytes';
+        keys.textContent=visible.join(' · ');summary.hidden=false;
         notify(rows.length?'Range checked. Ready to download.':'Range checked. No matching records.');
       }catch(e){if(ctrl===c)notify(e.message,true);}
       finally{if(ctrl===c){ctrl=null;busy(false);}}
@@ -203,6 +266,8 @@
         busy(true);notify('Checking for changes…');
         await source.check(c.signal,range);
         c.signal.throwIfAborted();
+        assert(JSON.stringify(prepared.visible)===JSON.stringify(projection(source,range,prepared.fields)),
+          'Column visibility or order changed. Preview the export again.');
         if(typeof host.GatewayAndroid?.save==='function'){
           assert(blob.size<=8388608,'Choose a smaller range for Android export (8 MiB maximum).');
           const content=await blob.text();
@@ -218,7 +283,7 @@
       finally{if(ctrl===c){ctrl=null;busy(false);}}
     }
     panel.onclose=()=>{source=null;invalidate();};
-    return {open(target){
+    return {baseColumns:(scope,names,mode)=>baseColumns(scope,names,recipe?.(),mode),open(target){
       source=target;
       scope.replaceChildren();
       for(const entry of target.scopes)add(scope,...entry);
@@ -231,5 +296,5 @@
       panel.showModal();
     }};
   }
-  host.GatewayTableDownload={mount,bitcoinSource};
+  host.GatewayTableDownload={mount,bitcoinSource,columns,resultScope};
 })(typeof window==='undefined'?globalThis:window);

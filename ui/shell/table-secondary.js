@@ -118,6 +118,9 @@
     let visible=false,locked=false,busy=null,review=null,selectionKey,report;
     let sources=[],trail=[],cursor='',query='',generation=0;
     const selected=()=>sources[source.selectedIndex];
+    const pair=b=>({field:b.text,bool:b.boolean,comparison:b.choice,get value(){return b.value;}});
+    const view=host.GatewayTableResultView?.create({doc,grid,anchor:scroll,prefix:'tf-secondary-export-',
+      order,mode,type,low:pair(low),high:pair(high),configure,search:()=>search(),notify});
     const current=()=>report?.indexes.find(i=>i.table===table.value&&i.field===field.value);
     const repairNeeded=()=>current()?.state==='damaged';
     const active=()=>visible&&!locked;
@@ -141,7 +144,7 @@
     const indexLabel=(scope,key)=>tableLabel(scope)+' / '+fieldLabel(key);
     function dismiss(){review=null;confirmation.hidden=true;}
     function clearRows(){
-      ++generation;trail=[];cursor=query='';results.hidden=true;grid.replaceChildren();
+      view?.clear();++generation;trail=[];cursor=query='';results.hidden=true;grid.replaceChildren();
       delete results.dataset.mode;position.textContent='';
     }
     function abort(){
@@ -237,6 +240,7 @@
       context.textContent=notes.join(' · ');
     }
     function chooseField(){
+      view?.select(JSON.stringify([table.value,field.value]));
       type.value=defaultType(field.value,current());
       mode.value='browse';order.value='asc';configure(true);sync();
     }
@@ -397,7 +401,9 @@
       perform('filter',async op=>{
         const limits=bounds(mode.value,type.value,low.value,high.value,low.choice.value==='open',high.choice.value==='open');
         notify('Searching saved rows…');
-        const data=await request(op,{action:'filter',...target(),...limits,reverse:order.value==='desc',limit:10,...(after?{cursor:after}:{})});
+        const choice=target();
+        const boundsQuery={...limits,...view?.options(),reverse:order.value==='desc',limit:10,...(after?{cursor:after}:{})};
+        const data=await request(op,{action:'filter',...choice,...boundsQuery});
         check(sameSource(data,selected())&&data.table===table.value&&data.field===field.value&&
           typeof data.query==='string'&&data.query&&(!expected||data.query===expected)&&
           ['index','scan'].includes(data.mode)&&Array.isArray(data.rows)&&data.rows.length<=10&&
@@ -410,6 +416,7 @@
         }));
         const version=generation;
         if(rows.length)render(rows,grid,()=>version===generation&&active()&&panel.open);
+        view?.show(data,boundsQuery,(args,signal)=>request({controller:{signal}},{action:'filter',...choice,...args}));
         trail=pages;cursor=data.next||'';query=data.query;
         results.dataset.mode=data.mode;
         const matches=count(data.total)?fmt(data.total)+(data.total===1?' match':' matches'):
@@ -431,7 +438,7 @@
     field.onchange=()=>{invalidate();chooseField();};
     form.onsubmit=e=>{e.preventDefault();search();};
     form.oninput=e=>{
-      invalidate();
+      view?.input(e.target);invalidate();
       if(e.target===mode||e.target===type)configure(e.target===mode);
       sync();
     };

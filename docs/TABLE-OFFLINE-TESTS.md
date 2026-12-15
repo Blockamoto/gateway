@@ -75,6 +75,16 @@ python -B scripts/test-table-track-connected.py --client /path/to/GatewayClient.
 python -B scripts/test-table-track-connected.py --client /path/to/GatewayClient.exe --headers /path/to/headers.bin --index-tabs --width 320
 ```
 
+### Running fields and exports
+
+The offline suite tests the checkpoint upload through the outer request limit, interruption and resume, receipt integrity, column settings, peer retry limits and progress estimates. For a compiled Windows check, use the following command with a recent public header snapshot. This test runs isolated restart and replay checks. It needs enough temporary space for the header data and results.
+
+```shell
+python -B scripts/test-table-field-stream-restart.py --client /path/to/GatewayClient.exe --headers /path/to/headers.bin --width 1360
+```
+
+The connected index-tab check downloads both JSON and CSV from the second page. It compares every match and the visible headings, repeats the search after reopening, and checks the gap warning on a separate partial source. The primary export driver `scripts/test-table-download-browser.js` also checks nested column ordering, hidden columns, snapshots and a cross-chunk range. Run that driver only on a disposable offline profile with headers 0–599 and complete blocks 0–170.
+
 ### Measuring a secondary lookup
 
 For a reproducible timing check, run the following from the checkout with a trusted Windows client, a complete header file and access to Bitcoin peers.

@@ -1,5 +1,26 @@
 /* Local chunks and the single Bitcoin data snapshot have distinct lifetimes. */
 .tf-segments{font-variant-numeric:tabular-nums}
+.tf-segment-network label{display:flex;gap:8px;align-items:center;font-size:12px;margin-bottom:3px;cursor:pointer}
+.tf-segment-network input[type=checkbox]{flex:none;width:16px;height:16px;min-height:0;accent-color:var(--accent);margin:0}
+.tf-segment-network .tf-description{padding-inline-start:24px;font-size:11px}
+.tf-segment-network[hidden],.tf-scan-meter[hidden],.tf-scan-meter [hidden]{display:none}
+/* The same measured phase summary appears in Timeline and Long runs. */
+.tf-scan-meter{
+  display:grid;gap:6px;min-width:0;padding:8px 10px;border:1px solid var(--line);border-radius:5px;
+  font-size:12px;line-height:1.4;font-variant-numeric:tabular-nums;background:var(--bg);overflow-wrap:anywhere
+}
+.tf-track-confirm .tf-scan-meter{margin:0 0 10px}
+.tf-scan-phase,.tf-scan-metrics{display:flex;flex-wrap:wrap;gap:5px 12px;justify-content:space-between}
+.tf-scan-phase strong{color:var(--accent)}
+.tf-scan-meter progress{width:100%;height:6px;accent-color:var(--accent)}
+.tf-scan-metrics>div{display:grid;flex:1 0 72px;gap:1px;min-width:0}
+.tf-scan-metrics span,.tf-scan-meter small{color:var(--muted);font-size:11px}
+.tf-scan-metrics strong{font-size:12px;color:var(--text);font-weight:600}
+.tf-scan-warning{color:var(--accent);font-weight:600}
+.tf-scan-meter[data-warning=true]{border-color:var(--accent)}
+@media(max-width:430px){
+  .tf-scan-metrics>div{flex-basis:calc(50% - 6px)}
+}
 .tf-segment-switch{display:flex;align-items:center;gap:6px;min-width:0}
 .tf-dialog .tf-segment-switch select{min-width:0;flex:1 1 120px;text-overflow:ellipsis;font-weight:600}
 .tf-dialog .tf-segment-switch button{flex:none}

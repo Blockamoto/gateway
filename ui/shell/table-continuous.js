@@ -123,26 +123,44 @@
   }
   async function calculate(options){
     const {source,runner,signal,workbook,readRows,progress,parts,args,point,resume,shouldPause,pausing}=options;
-    const {revision,from,to}=args;
+    const {revision,from,to,stream}=args;
     const start={...args,longRun:true};
+    // Re-read the parent independently from this exact source. A running
+    // field can resume within a slice as well as at the start of a new one.
+    if(stream?.carry){
+      const {through,block_hash,previous_hash}=stream.carry;
+      check(Number.isSafeInteger(through)&&through>=stream.origin&&through>=from-1&&through<=to,
+        'Missing or overlapping blocks in the running field.');
+      const [b]=await batch(source,through,1,[],signal);
+      check(b.selected===block_hash&&b.header.previous_hash===previous_hash,
+        'The previous block changed. Recheck this running field.');
+      start.stream={...stream,previous:b.selected};
+    }
     if(resume){
       check(point?.info.state==='ready'&&point.info.head.height<=to,'Choose an end height at or after the restart point.');
       Object.assign(start,await reopen(source,point,signal));
     }
     const startResult=await runner.send('start',start);
-    let next=resume?point.info.head.height+1:from,selected=start.previous;
+    let next=stream?.carry?stream.carry.through+1:resume?point.info.head.height+1:from;
+    let selected=start.stream?.previous??start.previous;
     check(startResult?.revision===revision&&startResult.next===next,'The worker could not verify the start of the calculation.');
-    if(args.mode==='fields')await anchors(options);
+    if(args.mode==='fields')await anchors(stream?{...options,to:stream.through}:options);
+    const grouped=stream&&!parts.length&&!workbook.config.external.length;
     while(next<=to){
       const blocks=await batch(source,next,Math.min(512,to-next+1),parts,signal,readRows);
-      for(const b of blocks){
+      for(let i=0;i<blocks.length;){
         signal.throwIfAborted();
-        check(b.height===next,'Missing block '+fmt(next)+'.');
-        if((next-from)%20===0||next===to)progress('Calculating block '+fmt(next)+' of '+fmt(to)+'…');
-        const finished=await runner.send('block',b);
-        check(finished.through===next,'The calculation stopped before block '+fmt(next)+'.');
+        check(blocks[i].height===next,'Missing block '+fmt(next)+'.');
+        const size=grouped?Math.min(64,blocks.length-i,512-(next-from)%512):1;
+        const b=blocks[i+size-1];
+        if((next-from)%(grouped?512:20)===0||b.height===to)
+          progress('Calculating block '+fmt(next)+' of '+fmt(options.slice?.to??stream?.through??to)+'…');
+        const finished=size===1?await runner.send('block',b):
+          await runner.send('headers',{revision,blocks:blocks.slice(i,i+size)});
+        check(finished.through===next+size-1,'The calculation stopped before block '+fmt(b.height)+'.');
         selected=b.selected;
-        next++;
+        next+=size;i+=size;
+        if(stream&&options.onFieldBlock)await options.onFieldBlock(finished.through,selected,b.header.previous_hash,size);
         if(shouldPause?.()&&next<=to){
           check(point&&args.mode==='state','No restart point is available.');
           pausing?.(next-1);

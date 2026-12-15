@@ -1,0 +1,44 @@
+/* Flat results use the Table's sort and filter controls. Allow horizontal
+   scrolling inside the results, never on the outer sheet or Index dialog. */
+.rv-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.rv-tools[hidden],.rv-tools button[hidden]{display:none!important}
+.rv-tools button{min-height:28px;white-space:nowrap;font-size:12px;padding:4px 9px}
+.rv-selection{flex:1 1 130px;min-width:0;overflow-wrap:anywhere;color:var(--muted);font-size:12px}
+.rv-selection:empty{flex-basis:0}
+:is(#indexed-fields-panel,#tf-secondary-page) .rv-grid>thead>tr>th{
+  white-space:nowrap;vertical-align:middle;text-align:left;padding:3px 5px;font-weight:550;
+  color:var(--muted);background:var(--bg);border-bottom:1px solid var(--line);max-width:none;
+}
+:is(#indexed-fields-panel,#tf-secondary-page) .rv-grid th>button:is(.sheet-sort,.sheet-filter){
+  background:transparent;color:inherit;border:0;border-radius:4px;margin:0;
+  font-size:12px;min-height:26px;min-width:0;vertical-align:middle;cursor:pointer;box-shadow:none;
+}
+:is(#indexed-fields-panel,#tf-secondary-page) .rv-grid th>.sheet-sort{padding:0 4px;font-weight:600}
+:is(#indexed-fields-panel,#tf-secondary-page) .rv-grid th>.sheet-filter{
+  width:26px;height:26px;padding:0;display:inline-grid;place-items:center
+}
+:is(#indexed-fields-panel,#tf-secondary-page) .rv-grid th>button:is(.sheet-sort,.sheet-filter):is(:hover,:focus-visible,[aria-expanded=true]){
+  color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,var(--panel))
+}
+:is(#indexed-fields-panel,#tf-secondary-page) .rv-grid th[data-filtered]{
+  background:color-mix(in srgb,var(--accent) 24%,var(--panel));box-shadow:inset 0 -2px var(--accent)
+}
+:is(#indexed-fields-panel,#tf-secondary-page) .rv-grid th[data-filtered]>.sheet-filter{background:var(--accent);color:var(--panel)}
+.rv-grid th[aria-sort=ascending] .sheet-sort::after{content:' \2191'}
+.rv-grid th[aria-sort=descending] .sheet-sort::after{content:' \2193'}
+.rv-grid th[aria-sort] .sheet-sort::after{color:var(--accent)}
+.rv-grid :is(td,th)[hidden]{display:none!important}
+.rv-grid th[data-col-fixed]{z-index:2}
+.rv-grid.ti-grid:not(:has(th[data-col-fixed])) th:first-child{left:auto}
+.rv-filter{font-variant-numeric:tabular-nums;overflow:auto}
+.rv-filter:not(:popover-open){display:none}
+@media(pointer:coarse){
+  :is(#indexed-fields-panel,#tf-secondary-page) .rv-grid th>button:is(.sheet-sort,.sheet-filter){min-height:32px}
+  :is(#indexed-fields-panel,#tf-secondary-page) .rv-grid th>.sheet-filter{min-width:30px}
+  .rv-tools button{min-height:34px}
+}
+@container (max-width:420px){
+  .rv-tools{gap:5px}
+  .rv-tools button{flex:1 0 auto}
+  .rv-selection:not(:empty){flex-basis:100%;order:-1}
+}

@@ -15,6 +15,16 @@ Use **＋** on the left of the page controls to create an index tab. Pick the le
 3. Open **Amounts**. If there are multiple saved sources, select blocks 0–170. Search **Equals** for `4000000000`. The match is block 170, transaction 1, output 1. Choose **Table** beside it to return to that position.
 4. Try **Equals** for `420` on the same source. With complete coverage, there are zero matches in these 171 blocks. On a partial source the answer covers only the displayed ranges.
 
+## Filter, arrange and download results
+
+Use the three-line button beside a column name to set a filter or a direction. Click a heading to sort by it. For example, filter **Block** to 151–170 and **TX index** to a minimum of 1. With output amounts saved over 0–170, only two rows remain, the 10 BTC and 40 BTC outputs in block 170. **Clear filters** restores the other rows. Row positions always refer to the original Bitcoin data.
+
+Drag a heading to change its position. You can also open its dotted handle to move or hide it. In that menu, choose **Show** beside a hidden column to bring it back. The **Inspect** control stays anchored. Each tab has its own local column settings. Changing the order leaves the recipe, field hierarchy and Timeline in place.
+
+**Export JSON** and **Export CSV** include all matches across every page in the chosen sort order. The download includes the visible data columns from left to right. Keep the block and position columns visible if you plan to find a row again. **Inspect** is a control and has no data in the download. CSV protects spreadsheet-sensitive text. JSON preserves the typed values and includes the selection, row count and source revision.
+
+For partial coverage, read the checked spans before choosing **Export checked rows only**. The filename includes `partial`. Use JSON for a record of the gaps, especially for a search with no matches. CSV contains only the headings and data. A changed selection, stale source or oversized export requires a new search or a narrower range. The export limits are 150,000 rows and 64 MiB, including a separate budget for collecting the matches.
+
 ## Manage saved indexes
 
 Use **Table → Index → Secondary indexes**. Select the saved source, table and field. Search once or choose **Build index** to keep a sorted lookup for later. You can use the same search and order in either case. The line above the results says whether Gateway scanned the saved rows or used the index.
@@ -48,7 +58,7 @@ Search supports equality, open and closed range ends, one-sided bounds and order
 
 A partially saved field shows **Partial coverage** with the checked spans. Its result count says **in checked blocks** even if no rows match. For example, with only blocks 0–39 and 110–170 saved, zero matches tells you nothing about blocks 40–109. A short Bitcoin data save can have different gaps for amounts and scripts. A long run can have a checked prefix and a later target. A source with no checked rows cannot answer a search. A historical calculation still requires its complete input history. A missing block can let you search saved amounts while leaving a cumulative total unknown.
 
-When several saved runs contain the same field, choose one in the tab. Gateway keeps their revisions and coverage separate. It never adds overlapping sources together. A single chosen run can contain many chunks. A cold source may need **Index → Long runs** to recheck the saved chunks. Use **Refresh** on the tab after rechecking.
+When several saved runs contain the same field, choose one in the tab. Gateway keeps their revisions and coverage separate. It never adds overlapping sources together. A single chosen run can contain many chunks. A cold source may need **Index → Long runs** to recheck the saved chunks. Use **Refresh** on the tab after rechecking. If a complete and a partial lookup are both ready, Gateway prefers the complete one on first open. You can select either source.
 
 ## Storage, refresh and cost
 
@@ -56,7 +66,7 @@ The design follows the [IndexedDB index and primary key model](https://www.w3.or
 
 - An initial build reads the available local column. It never requests blocks, recalculates a workbook or reorders the source. Large sources publish progress in batches. A paused build can be resumed.
 - A scan examines the chosen field in primary order and keeps a bounded result page. An indexed query seeks into each sorted part, merges the best matches, and reopens the relevant primary rows to check the keys and produce the locations. Work still depends on the number of parts and the cost of source verification. A small fixed range or a saved calculation can still require reading and verifying its entire file.
-- Lookup files have a checksummed directory and independently checked pages. A damaged page fails when read. Rebuild the lookup to regenerate keys from the current source. The ordinary source checks in the [Timeline guide](TABLE-TIMELINE.md#reading-saved-results-after-a-restart) still apply.
+- Lookup files have a checksummed directory and independently checked pages. A damaged page fails when read. Rebuild the lookup to regenerate keys from the current source. The ordinary source checks in the [Timeline guide](TABLE-TIMELINE.md#reading-saved-results-after-a-restart) still apply. For large, append-only runs, Gateway saves a directory page for every 256 completed pieces and groups pages in sets of 64. Existing lookups remain readable. When reliable bounds are available, the search can skip pages outside the requested values. A broad search or sorting by another column may still need many primary rows. Narrow the selection if the request times out.
 - Each previously selected lookup updates after the primary save. The primary commit is authoritative. If a refresh cannot finish, older keys cannot answer the new query. Gateway scans the current data or asks you to recheck the source. A partial build never answers a complete lookup. A conflicting edit in another tab requires a refresh.
 - One encoded key can occupy up to 1 MiB and one part can hold up to 128 MiB of key bytes. Each source supports up to 1,024 lookups. Search pages contain up to 50 rows through the local endpoint and 10 in the editor. These limits are independent of the export limits.
 - Uniqueness constraints, multi-entry array keys, arbitrary compound keys and a single index spanning unrelated saved sources are outside this first version. A complete export in block order can still read the primary rows directly.

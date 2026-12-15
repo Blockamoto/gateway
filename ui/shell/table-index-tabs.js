@@ -137,6 +137,8 @@
     let selected='',definitions=[],sources=[],chosen,task,paused=false,dialog,refreshTimer;
     let rowsVersion=0,trail=[],cursor='',queryID='',scroll,sequence=0;
     const current=()=>definitions.find(d=>d.id===selected);
+    const view=host.GatewayTableResultView?.create({doc,grid,anchor:gridWrap,prefix:'tf-index-tab-export-',
+      order,mode:match,type,low,high,configure,search:()=>find(undefined,false),notify,signal});
     const tabMap=new Map(),memory=new Map();
     const active=()=>selected&&!paused&&!signal.aborted;
     function revealTab(focus=false){
@@ -192,11 +194,11 @@
     };
     function remember(){
       if(!selected||!readable(chosen))return;
-      memory.set(selected,{pin:pin(chosen),kind:chosen.kind,id:chosen.id,mode:match.value,type:type.value,order:order.value,
+      memory.set(selected,{pin:pin(chosen),kind:chosen.kind,id:chosen.id,mode:match.value,type:type.value,order:order.value,columns:view?.snapshot(),
         values:[low,high].map(b=>[b.field.value,b.bool.value,b.comparison.value])});
     }
     function clearRows(){
-      ++rowsVersion;trail=[];cursor=queryID='';
+      view?.clear();++rowsVersion;trail=[];cursor=queryID='';
       grid.replaceChildren();gridWrap.hidden=true;pageNo.textContent='';nav.hidden=true;
       delete grid.dataset.mode;
     }
@@ -326,9 +328,14 @@
             source.append(new Option(labels[i]+suffix,String(i)));
           }
           const saved=memory.get(selected);
+          // A fixed backfill can overlap a complete long run. Honor explicit
+          // choices first, then prefer an index covering all of its range.
+          const indexed=s=>readable(s)&&s.index?.state==='ready';
           const preferred=sources.find(s=>pin(s)===saved?.pin)||
-            sources.find(s=>s.kind===saved?.kind&&s.id===saved?.id)||sources.find(s=>readable(s)&&s.index?.state==='ready')||
-            sources.find(readable)||sources.find(s=>s.deferred)||sources[0];
+            sources.find(s=>s.kind===saved?.kind&&s.id===saved?.id)||
+            sources.find(s=>indexed(s)&&!partial(s))||sources.find(indexed)||
+            sources.find(s=>readable(s)&&!partial(s))||sources.find(readable)||
+            sources.find(s=>s.deferred)||sources[0];
           source.selectedIndex=sources.indexOf(preferred);
           choose(data.message);
         };
@@ -347,6 +354,7 @@
       }
       const saved=memory.get(selected);
       const previous=saved?.pin===pin(chosen)?saved:null;
+      view?.select(selected,previous?.columns);
       match.value=previous?.mode||'browse';
       type.value=previous?.type||service.defaultType(chosen.field,chosen.index);
       order.value=previous?.order||'asc';
@@ -386,7 +394,7 @@
         const limits=service.bounds(match.value,type.value,low.value,high.value,
           low.comparison.value==='open',high.comparison.value==='open');
         tell('Searching saved rows…');
-        const query={...limits,reverse:order.value==='desc',limit:10,...(after?{cursor:after}:{})};
+        const query={...limits,...view?.options(),reverse:order.value==='desc',limit:10,...(after?{cursor:after}:{})};
         const data=await model.filter(selected,chosen,query,abort);
         return ()=>{
           if(!['scan','index'].includes(data.mode)||!Array.isArray(data.rows)||data.rows.length>query.limit||
@@ -396,7 +404,9 @@
             data.next&&(typeof data.next!=='string'||pages.includes(data.next)))
             throw Error('The saved source or search changed. Refresh this tab.');
           trail=pages;cursor=data.next||'';queryID=data.query;
-          render(data);
+          const keys=render(data);
+          const definition=selected,source=chosen;
+          view?.show(data,query,(args,signal)=>model.filter(definition,source,args,signal),keys);
           if(explicit)showFirstMatch();
         };
       });
@@ -432,7 +442,7 @@
       const absent=count(missing)&&missing?' · '+fmt(missing)+(missing===1?' missing value':' missing values')+' excluded':'';
       const scope=partial(chosen)?' in checked blocks':'';
       notify(used+' · '+matches+scope+absent);
-      if(!rows.length)return;
+      if(!rows.length)return [];
       const mixed=chosen.index?.types?.length!==1||new Set(rows.map(row=>row.key.kind)).size>1;
       const names=[['height','Block'],['tx_index','TX index'],['input_index','Input'],['output_index','Output'],
         ['item_index','Witness'],['token_index','Token'],['occurrence','Occurrence'],['txid','TX ID'],['block_hash','Block hash']];
@@ -467,11 +477,12 @@
       }
       gridWrap.hidden=nav.hidden=false;gridWrap.scrollLeft=0;
       pageNo.textContent='Page '+fmt(trail.length);
+      return [...(inspect?['inspect']:[]),'value',...(mixed?['type']:[]),...columns.map(c=>c[0]),...(fallback?['part','row']:[])];
     }
     source.onchange=()=>{memory.delete(selected);choose();};
     form.onsubmit=e=>{e.preventDefault();find();};
     form.oninput=e=>{
-      reset();controls();
+      view?.input(e.target);reset();controls();
       if(e.target===match||e.target===type)configure(e.target===match);
     };
 

@@ -19,6 +19,7 @@
     if(from!==start||to<start)return 'This field needs continuous history from '+host.GatewayExpressions.originText(start)+
       '. Start at block '+fmt(start)+' and choose an end at or after it.';
     if(to-start+1>row.historyLimit){
+      if(row.streaming)return 'Choose up to 1,048,576 blocks, starting at '+fmt(start)+'.';
       const rows=host.GatewayExpressions.resultLimits.rows;
       return 'History must fit in one result of '+fmt(rows)+' rows'+(row.historyLimit<rows?' including transactions':'')+
         '. Set Through to block '+fmt(start+row.historyLimit-1)+' or earlier.'+
@@ -85,6 +86,20 @@
       d.recipe?.fingerprint===book.data.fingerprint&&JSON.stringify(d.recipe)===(packageText??JSON.stringify(book.data));
   }
 
+  // A projected window still belongs to the original calculation. A later
+  // slice is never a new starting balance. Its range, graph and name must
+  // agree, then replay or journal verification must still confirm the bytes.
+  function matchesHistory(item,book,origin){
+    if(origin==null)return true;
+    const api=host.GatewayTableFieldStream,name=item?.definition?.name;
+    const part=api?.parse(name);
+    if(!part)return item.from<=origin&&item.to>=origin;
+    if(origin!==part.origin||item.from!==part.from||item.to!==part.to||!item.source_id||item.live||
+        part.from<origin||part.to>part.end||part.end-origin>=1048576||
+        (part.from-origin)%api.windowSize||part.to!==Math.min(part.end,part.from+api.windowSize-1))return false;
+    const rules=api.rules({workbook:book,field:book.data.recipe.name,from:origin,to:part.end});
+    return name===api.name({...part,rules});
+  }
   function plan(field,book){
     if(field.sourceKey){
       const selected=host.GatewayTableSources.tracks.find(row=>row.id===field.id&&row.sourceKey===field.sourceKey);
@@ -113,9 +128,10 @@
     // A transaction formula emits at least one extra row per block. Dense
     // blocks or large values can reach the worker's budget sooner.
     const perBlock=refs.some(f=>f.scope==='transactions')?2:1;
-    return {book:isolated,packageText:isolated&&JSON.stringify(isolated.data),fields,pins,historyFrom,
+    const streaming=!!host.GatewayTableFieldStream&&historyFrom!=null&&primary?.scope==='blocks';
+    return {book:isolated,streaming,packageText:isolated&&JSON.stringify(isolated.data),fields,pins,historyFrom,
       primaryFingerprint:primary?.fingerprint,
-      historyLimit:historyFrom==null?null:Math.floor(host.GatewayExpressions.resultLimits.rows/perBlock),
+      historyLimit:historyFrom==null?null:streaming?1048576:Math.floor(host.GatewayExpressions.resultLimits.rows/perBlock),
       needs:available=>[...needs(available,refs),...scripts]};
   }
 
@@ -246,7 +262,7 @@
     const identity=item=>(item.live?'live/':'saved/')+item.id;
     function savedRuns(r){
       return runs.filter(item=>item?.state==='ready'&&matchesRecipe(item,r.book,r.packageText)&&
-        (r.historyFrom==null||item.from===r.historyFrom)&&
+        matchesHistory(item,r.book,r.historyFrom)&&
         height(item.from)&&height(item.to)&&item.to>=item.from&&hash(item.id)&&hash(item.revision)&&
         hash(item.values_hash)&&hash(item.block_hash)&&sources.some(s=>bound(item,s)&&
           spans(r,s).some(p=>p.from<=item.from&&p.to>=item.to)));
@@ -273,7 +289,7 @@
       const missing=height(from)&&height(to)?gaps(checked,from,to):[];
       const through=missing.length?missing[0].from-1:to;
       const total=r.from==null?0:r.to-r.from+1;
-      return {id,armed:r.armed,live:r.live,keep:r.keep,historyFrom:r.historyFrom??null,historyLimit:r.historyLimit??null,
+      return {id,armed:r.armed,live:r.live,keep:r.keep,historyFrom:r.historyFrom??null,historyLimit:r.historyLimit??null,streaming:!!r.streaming,
         secondary:r.secondary.map(d=>d.name),secondaryToken:r.secondaryToken,secondaryIssue:r.secondaryIssue,
         fixedInputs:!!r.pins?.length,following:caughtUp(r)&&!active(r),busy:active(r),available:!!r.needs,
         from:r.from??null,to:r.to??null,cap:!!r.cap,allowPeers:!!r.allowPeers,total,
@@ -285,7 +301,7 @@
       const armed=enabled(),progress=armed.filter(r=>r.from!=null).map(r=>state(r.id));
       const shared=progress.length&&progress.every(s=>s.from===progress[0].from&&s.to===progress[0].to&&s.through!=null);
       const pending=watching().some(r=>!caughtUp(r));
-      return {...report,busy:!!job||pending,following:!job&&watching().some(caughtUp),armed:armed.length,
+      return {...report,scan:job?.scan??null,busy:!!job||pending,following:!job&&watching().some(caughtUp),armed:armed.length,
         secondaryIssue:armed.some(r=>!!r.secondaryIssue),
         remainingSources:limits.sources-heads.size,remainingResults:limits.results-ordinaryCount,
         liveIssue:liveData?.issue,remainingLiveSources:liveData&&!liveData.issue?tail.limit-liveData.ids.size:null,
@@ -307,6 +323,9 @@
       // Two arms may request the same Live series with different ends. An
       // ambiguous commit blocks that previous revision at every end height.
       if(path==='live'&&body.action==='append'){delete signature.to;delete signature.to_hash;}
+      // The rule digest, source and previous version identify this save.
+      // Avoid holding a second serialized copy of a multi-megabyte checkpoint.
+      if(path==='field-checkpoints')delete signature.point;
       const key=path+JSON.stringify(signature);
       const failed=job.failed;
       if(failed.has(key))throw failed.get(key);
@@ -387,8 +406,9 @@
       check(!expected||row.block_hash===expected,'The selected chain changed at block '+fmt(n)+'. Check the range again.');
       return row.block_hash;
     }
-    function progress(r,message){
+    function progress(r,message,scan){
       if(!active(r))return;
+      job.scan=scan||null;
       r.message=message;say('indexing',r.name+' · '+message);
     }
     async function fixedInputs(r,to,signal,byHash){
@@ -405,22 +425,32 @@
       }
       return pins;
     }
+    function peerDelay(seconds,signal){
+      signal.throwIfAborted();
+      return new Promise((resolve,reject)=>{
+        const timer=setTimeout(()=>{signal.removeEventListener('abort',cancel);resolve();},seconds*1000);
+        function cancel(){clearTimeout(timer);reject(signal.reason);}
+        signal.addEventListener('abort',cancel,{once:true});
+      });
+    }
     async function recheckSource(r,source,signal){
       // A cold source can serve either kind of run. Recheck only its existing
       // immutable chunks. Never advance an unrelated range or recollect bodies.
       let s=source;
       while(s.state==='resume'){
-        const body={action:'resume',id:s.id,previous:s.revision};
+        const body={action:'resume',id:s.id,previous:s.revision,max_chunks:32};
         const next=host.GatewayTableSegments.validate(await request(s.live?'live':'segments',signal,body));
         check(next.id===s.id&&!!next.live===!!s.live&&next.revision===s.revision&&
           next.keep===s.keep&&next.owner===s.owner&&
           next.from===s.from&&next.to===s.to&&next.from_hash===s.from_hash&&next.to_hash===s.to_hash&&
           next.fields.join()===s.fields.join()&&next.segments===s.segments&&next.through===s.through&&
-          next.checked_segments===s.checked_segments+1&&next.verified_through>s.verified_through&&
+          next.checked_segments>s.checked_segments&&next.checked_segments<=s.checked_segments+32&&
+          next.checked_segments<=s.segments&&next.bytes===s.bytes&&next.verified_through>s.verified_through&&
           ['resume','ready','active','blocked'].includes(next.state),
           next.message||'Unable to recheck the saved source. Reopen the saved range.');
         s=next;sources=sources.filter(v=>v.id!==s.id);sources.push(s);
-        progress(r,'Rechecked through '+fmt(s.verified_through)+'.');
+        progress(r,'Rechecked through '+fmt(s.verified_through)+'.',
+          {phase:'verify',id:s.id,from:s.from,to:s.through,through:s.verified_through});
       }
       // Calculation eligibility changes on the last check, even when its
       // source revision is unchanged. Reload before replaying any output.
@@ -444,22 +474,36 @@
         check(['active','resume','ready','blocked'].includes(s.state),s.message||'Check the saved chunks again.');
         heads.add(s.id);
         sources=sources.filter(a=>a.id!==s.id);sources.push(s);
-        progress(r,s.verified_through<from?'Checking saved data…':'Checked inputs through '+fmt(s.verified_through)+'.');
+        progress(r,s.verified_through<from?'Checking saved data…':'Checked inputs through '+fmt(s.verified_through)+'.',
+          {phase:'save',id:s.id,from,to,through:s.verified_through,bytes:s.bytes});
         return s;
       };
       if(prior)check(prior.from_hash===first&&prior.to_hash===last,'The selected chain changed. Check this range again.');
       let s=prior||await post({action:'create',from,to,fields,from_hash:first,to_hash:last});
-      if(s.state==='resume')s=await recheckSource(r,s,signal);
+      const delays=[2,5,15];
+      let retries=0;
       while(s.state!=='ready'){
+        if(s.state==='resume'){s=await recheckSource(r,s,signal);continue;}
         check(s.state==='active'||s.state==='blocked','Recheck the saved range before continuing.');
         const next=await post({action:'advance',id:s.id,previous:s.revision});
+        const moved=next.revision!==s.revision&&next.segments===s.segments+1&&next.through>s.through;
+        const stopped=next.state==='blocked'&&next.revision===s.revision&&next.segments===s.segments&&
+          next.through===s.through&&next.bytes===s.bytes;
+        check(moved||stopped,'No verified progress. Recheck the saved range before continuing.');
+        if(moved)retries=0;
+        s=next;
         if(next.state==='blocked'){
+          // Only a definite peer failure with a known committed prefix can
+          // retry. Network errors on the management POST remain ambiguous.
+          if(r.allowPeers&&next.blocked_reason==='peer'&&retries<delays.length){
+            const seconds=delays[retries++];
+            progress(r,'Waiting for a Bitcoin peer at block '+fmt(next.next)+'. Retry in '+seconds+' s.',job.scan);
+            await peerDelay(seconds,signal);
+            continue;
+          }
           const error=blocked(next.message||'Missing local block '+fmt(next.next)+'.');
           job.blocked.set(next.id,error);throw error;
         }
-        check(next.revision!==s.revision&&next.segments===s.segments+1&&next.through>s.through,
-          'No verified progress. Recheck the saved range before continuing.');
-        s=next;
       }
       return s;
     }
@@ -470,7 +514,8 @@
         throw blocked('This profile already has 64 Live series. Set Out for a finite run or continue an existing series.');
       const update=s=>{
         sources=sources.filter(a=>a.id!==s.id);sources.push(s);
-        progress(r,'Checked inputs through '+fmt(s.verified_through)+'.');
+        progress(r,'Checked inputs through '+fmt(s.verified_through)+'.',
+          {phase:'save',id:s.id,from:r.from,to:r.to,through:s.verified_through,bytes:s.bytes});
       };
       if(prior?.state==='resume'){
         prior=await recheckSource(r,prior,signal);
@@ -498,8 +543,8 @@
       const suffix=' · '+range(from,to);
       return Array.from(r.name).slice(0,80-suffix.length).join('')+suffix;
     }
-    async function resultTarget(r,from,to,live){
-      const name=resultName(r,from,to);
+    async function resultTarget(r,from,to,live,part){
+      const name=part?host.GatewayTableFieldStream.name({...part,from,to}):resultName(r,from,to);
       const definition={format:'gateway.table-run/1',runtime:'table-scan/1',mode:'fields',name,recipe:r.book.data};
       const id=await host.GatewayTableRuns.sha(new TextEncoder().encode(JSON.stringify(definition)));
       const existing=runs.find(v=>v?.id===id&&!!v.live===!!live);
@@ -604,12 +649,39 @@
       await anchor(to,target.last,signal);
     }
 
+    // A complete block field can be projected without materialising every
+    // transaction in every window. Retain the previous path for small recipes
+    // and saved receipts, including single-range Bitcoin snapshots.
+    const projecting=(r,from,to)=>r.streaming&&(to-from>=512||
+      from>0&&to-from>=16&&r.book.fields.some(f=>f.scope==='transactions'));
+    function streamPlan(r,from,to){
+      const api=host.GatewayTableFieldStream,field=r.book.data.recipe.name;
+      const rules=api.rules({workbook:r.book,field,from,to});
+      const parts=[];
+      for(let n=from;n<=to;n+=api.windowSize){
+        const end=Math.min(n+api.windowSize-1,to);
+        parts.push(api.name({rules,origin:from,end:to,from:n,to:end}));
+      }
+      return parts;
+    }
+    async function stream(r,source,from,to,signal){
+      check(source.id&&!source.live&&source.state==='ready','Use a checked long run for a running field.');
+      const {id}=source;
+      await host.GatewayTableFieldStream.run({source,workbook:r.book,field:r.book.data.recipe.name,from,to,signal,
+        request,progress:(message,stats)=>progress(r,message,{phase:'calculate',id,from,to,through:from-1,...stats}),
+        target:(a,b,part)=>resultTarget(r,a,b,false,part),
+        confirmed:async({item,runner,out,from,to,created})=>{
+          signal.throwIfAborted();
+          if(created){ordinaryCount++;runs=[...runs,item];}
+          verified.set(identity(item),item.revision);r.cache=null;
+          if(runner)await job.preview?.capture({runner,out,source,from,to,recipe:r.book,track:r,item});
+        }});
+    }
     async function index(r,{from,to,pins},signal){
       // Reuse complete slices including short snapshots. Fill the first
-      // missing interval only for independent blocks. A saved total proves
-      // earlier results, but cannot seed a new worker. Replay the entire
-      // approved history from one pinned source whenever any block is missing.
-      const history=r.historyFrom!=null;
+      // missing interval only for independent blocks. Running fields need
+      // one pinned source plus a checked checkpoint or contiguous replay.
+      const history=r.historyFrom!=null,project=projecting(r,from,to);
       const canRecheck=(s,a)=>s.state==='resume'&&s.from<=a&&(history?s.through>=to:s.through>=a&&s.through<=to)&&
         (!r.book||s.through===s.to)&&supports(r,s)&&
         pins.every(p=>supports(p,s)&&s.from<=p.at&&p.at<=s.through);
@@ -620,7 +692,7 @@
         const a=history?from:missing.from;
         let b=history?to:missing.to,source,prior;
         if(r.book){
-          const available=sources.filter(s=>pins.every(p=>spans(p,s).some(v=>v.from<=p.at&&p.at<=v.to)))
+          const available=sources.filter(s=>(!project||s.id&&!s.live)&&pins.every(p=>spans(p,s).some(v=>v.from<=p.at&&p.at<=v.to)))
             .flatMap(s=>spans(r,s).map(span=>({...span,source:s})))
             .filter(p=>!history||p.from<=from&&p.to>=to);
           const match=available.filter(p=>p.from<=a&&p.to>=a).sort((x,y)=>y.to-x.to)[0];
@@ -652,6 +724,27 @@
         }
         // A growing source may now cover several previously published slices.
         // Replay each original slice, without creating a second aggregate.
+        if(project){
+          // Prefer the source behind existing slices, even when another
+          // checked range covers the same heights.
+          const first=streamPlan(r,from,to)[0];
+          const receipt=runs.find(v=>!v.live&&v.definition?.name===first&&matchesRecipe(v,r.book,r.packageText));
+          if(receipt){
+            source=sources.find(s=>bound(receipt,s));
+            if(source&&canRecheck(source,a)){await recheckSource(r,source,signal);continue;}
+            check(source&&spans(r,source).some(p=>p.from<=from&&p.to>=to),
+              'Reopen the original source for this running calculation.');
+          }
+          if(!source&&!prior){
+            const interrupted=sources.find(s=>s.id&&!s.live&&s.from===from&&s.to<to&&s.through>=from&&s.state!=='ready'&&
+              s.fields.length===r.fields.length&&r.fields.every(k=>s.fields.includes(k)));
+            if(interrupted)throw blocked('To resume the saved run, set Through to block '+fmt(interrupted.to)+'.');
+          }
+          if(!source)source=await retain(r,from,to,signal,prior);
+          await stream(r,source,from,to,signal);
+          check(!gaps(coverage(r),from,to).length,'A running result is missing. Reopen the saved calculation.');
+          break;
+        }
         if(r.book&&source){
           const priorRun=savedRuns(r).find(v=>v.from===a&&v.to<=b&&(!history||v.to===to)&&
             v.definition.name===resultName(r,a,v.to));
@@ -733,7 +826,8 @@
           signal.throwIfAborted();
           const label='Secondary index “'+definition.name+'”';
           let running=true;
-          const update=message=>{if(running&&!signal.aborted)progress(r,label+' · '+message);};
+          const update=message=>{if(running&&!signal.aborted)progress(r,label+' · '+message,
+            {phase:'secondary',id:pin.source.id||pin.source.revision,from:pin.from,to:pin.to,through:pin.from-1});};
           update('Checking saved rows…');
           signal.throwIfAborted();
           const model=checkLookups(r);
@@ -798,7 +892,7 @@
     // Verify all distinct boundaries before any write, including the prior
     // checked ends when several Live fields catch up from different heights.
     async function preflight(selected,following,signal){
-      const anchors=new Map(),byHash=new Map();
+      const anchors=new Map(),byHash=new Map(),required=new Set();
       async function boundary(n,expected){
         if(!anchors.has(n))anchors.set(n,await anchor(n,expected,signal));
         const actual=anchors.get(n);
@@ -820,7 +914,13 @@
         target.first=await boundary(target.from,target.from_hash);
         target.last=await boundary(target.to,target.to_hash);
         target.pins=await fixedInputs(r,target.to,signal,byHash);
+        if(projecting(r,target.from,target.to)){
+          for(const name of streamPlan(r,target.from,target.to))
+            if(!runs.some(item=>!item.live&&item.definition?.name===name&&matchesRecipe(item,r.book,r.packageText)))required.add(name);
+        }
       }
+      check(ordinaryCount+required.size<=limits.results,'This run needs '+required.size+' available calculation slots. '+
+        (limits.results-ordinaryCount)+' remain. Review saved results in Index.');
     }
     async function run(selected,following){
       reader?.abort();reader=null;
@@ -975,7 +1075,9 @@
       return followTip();
     }
     const leave=()=>stop('Indexing paused. Press Start to verify and continue.');
-    const hide=()=>{if(doc.hidden)leave();};
+    // A reviewed finite laptop scan continues in a background tab. Live
+    // follow still pauses when hidden. Closing the page always stops both.
+    const hide=()=>{if(doc.hidden&&(!job||job.live.size||watching().length))leave();};
     doc.addEventListener('visibilitychange',hide);
     win.addEventListener('pagehide',leave);
     function destroy(){
@@ -989,5 +1091,5 @@
       verified.get(identity(item))===revision&&sources.some(source=>bound(item,source)));
     return {sync,arm,live,start,stop,state,status,tip,refresh,destroy,replayed};
   }
-  host.GatewayTableTrackJobs={create,historyIssue,historyLiveIssue,isolate,matchesRecipe};
+  host.GatewayTableTrackJobs={create,historyIssue,historyLiveIssue,isolate,matchesRecipe,matchesHistory};
 })(typeof window==='undefined'?globalThis:window);

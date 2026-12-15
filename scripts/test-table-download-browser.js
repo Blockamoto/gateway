@@ -71,7 +71,20 @@ async function run(browser,origin,width){
   await context.route('**/*',async route=>{
     const req=route.request(),url=new URL(req.url());
     if(url.origin!==origin)return route.abort('blockedbyclient');
-    if(!['GET','HEAD'].includes(req.method())){unexpected.push(url.pathname);return route.abort('blockedbyclient');}
+    if(!['GET','HEAD'].includes(req.method())){
+      // Opening an output in the Table asks the local explorer to show
+      // Genesis or its coinbase. Keep the export itself strictly read-only.
+      if(url.pathname==='/api/v1/navigate'&&req.method()==='POST'){
+        const {address}=req.postDataJSON();
+        if(/^(?:0\.){1,3}bitcoin$/.test(address))return route.continue();
+        unexpected.push(address);
+      }
+      if(url.pathname==='/api/v1/flow'&&req.method()==='POST'){
+        const {height,block_hash}=req.postDataJSON();
+        if(height===0&&block_hash===hashes[0].value)return route.continue();
+      }
+      unexpected.push(url.pathname);return route.abort('blockedbyclient');
+    }
 
     if(url.pathname.startsWith(base)&&url.searchParams.has('scope')){
       reads.push(url.searchParams);
@@ -91,8 +104,23 @@ async function run(browser,origin,width){
     const [l,r,t,b,client,scroll,w,h]=dimensions;
     assert(l>=-1&&r<=w+1&&t>=-1&&b<=h+1&&scroll<=client+1,'Dialog overflow '+JSON.stringify(dimensions));
   }
-  async function start(){
+  const grid=name=>frame.getByRole('table',{name,exact:true}).first();
+  async function chooseColumn(t,key,action){
+    const menu=frame.locator('.tc-pop:popover-open');
+    await t.locator(':scope > thead > tr > th[data-col-key="'+key+'"] .tc-button').click();
+    await menu.getByRole('button',{name:action,exact:true}).click();
+    await menu.waitFor({state:'hidden'});
+  }
+  async function start(layout=false){
     await page.goto('/?resolve=table.gateway',{waitUntil:'domcontentloaded'});
+    if(layout){
+      for(const [name,level] of [['Blocks','transactions'],['Transactions','outputs']]){
+        await grid(name).locator(':scope > tbody > tr[data-position="0"] > td:first-child .index-browser-disclosure').click();
+        await frame.locator('details.sheet-branch[data-branch="'+level+'"] > summary:visible').first().click();
+      }
+      await chooseColumn(grid('Outputs'),'script_pubkey','Move left');
+      await chooseColumn(grid('Blocks'),'block_hash','Hide column');
+    }
     await el('index').click();
     await el('index-dialog').waitFor();
   }
@@ -199,13 +227,32 @@ async function run(browser,origin,width){
     await close();
     console.log('PASS '+width+'px coverage gap, real spend at 170, cancellation, '+ops.rows.length+' instructions and stale download refusal');
 
-    await start();
+    // Hidden columns and order follow the Table. The indexed amounts
+    // and block identities still exist when the same rows are read again.
+    await start(true);
+    await el('source-tab').click();await open('source-export');
+    await field('scope').selectOption('outputs');await field('format').selectOption('json');
+    await range(170,170);await prepare();
+    const moved=await download();
+    assert.equal(moved.rows.length,3);
+    const names=moved.metadata.columns;
+    assert(names.includes('script_pubkey')&&names.indexOf('script_pubkey')<names.indexOf('value_sats'));
+    assert(!names.includes('block_hash'));
+    for(const row of moved.rows)assert.deepEqual(Object.keys(row),names);
+    await field('format').selectOption('csv');await prepare();
+    assert.equal((await download('csv')).split('\r\n')[0],names.join(','));
+    await close();
+    console.log('PASS '+width+'px nested column order and hidden block hash in JSON and CSV');
     await el('calc-tab').click();
     await el('calc-recipe').selectOption('state-utxo');
     await el('calc-end').fill('170');
     await el('calc-run').click();
     await el('calc-export-rows:enabled').waitFor({timeout:90000});
     assert.equal(await el('calc-table').inputValue(),'live');
+    const resultGrid=el('calc-grid');
+    await chooseColumn(resultGrid,'value_sats','Move left');
+    await chooseColumn(resultGrid,'tx_index','Hide column');
+    const resultKeys=await resultGrid.evaluate(t=>Array.from(t.tHead.rows[0].cells).filter(c=>!c.hidden).map(c=>c.dataset.colKey));
     await open('calc-export-rows');
     assert(await field('from').isHidden()&&await field('to').isHidden()&&await field('all').isHidden());
     await field('format').selectOption('json');
@@ -216,6 +263,9 @@ async function run(browser,origin,width){
     assert.equal(live.metadata.to,170);assert.equal(live.metadata.as_of,170);
     assert.equal(live.metadata.block_hash,hash170);
     assert.equal(live.rows.length,171);
+    assert(!live.metadata.columns.includes('tx_index'));
+    assert.deepEqual(live.metadata.columns.filter(k=>resultKeys.includes(k)),resultKeys);
+    for(const row of live.rows)assert(!Object.hasOwn(row,'tx_index'));
     assert(live.rows.every(r=>r.as_of_height===170&&r.as_of_hash===hash170&&r.height>0&&r.height!==9));
     assert(live.rows.some(r=>r.height===1&&r.value_sats==='5000000000'));
     await close();

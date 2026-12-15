@@ -14,11 +14,18 @@ import (
 	"time"
 )
 
+const (
+	tableResumeMaxChunks = 32
+	tableResumeMaxBytes  = bitcoinFieldMaxBytes
+	tableResumeMaxTime   = 2 * time.Second
+)
+
 type tableSegmentRequest struct {
 	AllowPeers bool     `json:"allow_peers"`
 	Keep       int      `json:"keep,omitempty"`
 	Owner      string   `json:"owner,omitempty"`
 	MaxBlocks  *int     `json:"max_blocks"`
+	MaxChunks  *int     `json:"max_chunks"`
 	Action     string   `json:"action"`
 	From       *int64   `json:"from"`
 	To         *int64   `json:"to"`
@@ -46,10 +53,14 @@ type tableSegmentStatus struct {
 	Message         string   `json:"message"`
 	Live            bool     `json:"live,omitempty"`
 	Blocked         bool     `json:"blocked,omitempty"`
+	BlockedReason   string   `json:"blocked_reason,omitempty"`
 	Keep            int      `json:"keep,omitempty"`
 	Owner           string   `json:"owner,omitempty"`
 }
 type tableSegmentCheck struct {
+	// One digest per sealed primary reference page. Discarded with the
+	// verified cursor on a changed revision, folder, chain or restart.
+	secondaryProofs  [][32]byte
 	seal             segmentSeal
 	trace            [32]byte
 	revision         string
@@ -60,6 +71,7 @@ type tableSegmentCheck struct {
 	headers          os.FileInfo
 	folder           os.FileInfo
 	blocked, damaged string
+	blockedReason    string
 }
 type tableSegments struct {
 	watches      segmentSeal
@@ -70,6 +82,7 @@ type tableSegments struct {
 	checks       map[string]tableSegmentCheck
 	budget       int
 	verifyBudget int64
+	space        func(string) (uint64, error)
 }
 
 func newTableSegments(a *app) *tableSegments {
@@ -121,7 +134,11 @@ func (s *tableSegments) create(ctx context.Context, req tableSegmentRequest) (ta
 	if len(ids) >= tableSegmentMaxHeads {
 		return status, 409, fmt.Errorf("no more than %d segmented ranges per profile", tableSegmentMaxHeads)
 	}
+	pin.space = s.space
 	if err = pin.writeHead(ctx, &h); err != nil {
+		if tableStorageFull(err) {
+			return status, http.StatusInsufficientStorage, fmt.Errorf("not enough disk space to start a saved range. Free space in the index folder and retry: %w", err)
+		}
 		return status, 503, err
 	}
 	return s.status(pin, &h), 200, nil
@@ -186,6 +203,7 @@ func (s *tableSegments) status(pin tableStorePin, h *tableSegmentHead) tableSegm
 		}
 	case mark.blocked != "":
 		out.State, out.Message = "blocked", mark.blocked
+		out.BlockedReason = mark.blockedReason
 	default:
 		out.State, out.Message = "active", "Ready for the next local chunk."
 	}
@@ -347,36 +365,67 @@ func (s *tableSegments) readSegment(ctx context.Context, query string, req *tabl
 	} else if chunk >= status.Segments {
 		return nil, 400, fmt.Errorf("chunk is outside this range")
 	}
-	fields, ref, err := h.openChunk(ctx, pin, chunk)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, 503, ctx.Err()
+	// A step has always meant one chunk. Continuous clients may request
+	// several at once. Bound bytes and lock time as well as chunk count,
+	// and preserve the last checked chunk if the request is cancelled.
+	count := 1
+	if req != nil && req.MaxChunks != nil {
+		count = *req.MaxChunks
+		if count < 1 || count > tableResumeMaxChunks {
+			return nil, 400, fmt.Errorf("max_chunks must be between 1 and %d", tableResumeMaxChunks)
 		}
-		if chunk < mark.checked {
-			mark.checked, mark.through, mark.bytes = 0, h.Plan.From-1, 0
-			mark.trace = [32]byte{}
-			mark.seal = segmentSeal{}
-			if pin.live {
-				mark.live = h.liveSeed()
+	}
+	end := min(status.Segments, chunk+count)
+	started := time.Now()
+	left := int64(tableResumeMaxBytes)
+	var reader tableChunkReader
+	var fields *bitcoinFieldSet
+	var ref tableSegmentRef
+	for ; chunk < end; chunk++ {
+		if err = ctx.Err(); err != nil {
+			return nil, 503, err
+		}
+		ref, err = reader.ref(&h, pin, chunk)
+		if err == nil {
+			if ref.Bytes > left {
+				break
 			}
+			fields, _, err = h.openChunkRef(ctx, pin, ref)
 		}
-		mark.damaged = fmt.Sprintf("Cannot verify saved chunk %d. Restore its original file and recheck.", chunk)
-		s.checks[id] = mark
-		if req != nil {
-			return s.status(pin, &h), 200, nil
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, 503, ctx.Err()
+			}
+			if chunk < mark.checked {
+				mark.checked, mark.through, mark.bytes = 0, h.Plan.From-1, 0
+				mark.trace = [32]byte{}
+				mark.seal = segmentSeal{}
+				if pin.live {
+					mark.live = h.liveSeed()
+				}
+			}
+			mark.damaged = fmt.Sprintf("Cannot verify saved chunk %d. Restore its original file and recheck.", chunk)
+			s.checks[id] = mark
+			if req != nil {
+				return s.status(pin, &h), 200, nil
+			}
+			return nil, 409, errors.New(mark.damaged)
 		}
-		return nil, 409, errors.New(mark.damaged)
-	}
-	if _, err = fields.verifyLocked(ctx, s.app); err != nil {
-		delete(s.checks, id)
-		if req != nil {
-			status.State, status.Message = "stale", err.Error()
-			status.Checked, status.VerifiedThrough = 0, h.Plan.From-1
-			return status, 200, nil
+		if _, err = fields.verifyLocked(ctx, s.app); err != nil {
+			if ctx.Err() != nil {
+				return nil, 503, ctx.Err()
+			}
+			delete(s.checks, id)
+			if req != nil {
+				status.State, status.Message = "stale", err.Error()
+				status.Checked, status.VerifiedThrough = 0, h.Plan.From-1
+				return status, 200, nil
+			}
+			return nil, 409, err
 		}
-		return nil, 409, err
-	}
-	if req != nil {
+		if req == nil {
+			break
+		}
 		if ref.From != mark.through+1 {
 			return nil, 409, errTableSegmentDamage
 		}
@@ -386,6 +435,12 @@ func (s *tableSegments) readSegment(ctx context.Context, query string, req *tabl
 		mark.through = ref.To
 		mark.damaged = ""
 		s.checks[id] = mark
+		left -= ref.Bytes
+		if left == 0 || time.Since(started) >= tableResumeMaxTime {
+			break
+		}
+	}
+	if req != nil {
 		status = s.progress(ctx, pin, &h)
 		if !pin.live && status.Checked == status.Segments {
 			s.refreshFiniteSecondaries(ctx, pin, &h, status)
@@ -409,6 +464,7 @@ func (s *tableSegments) currentLocked(req tableSegmentRequest) (tableStorePin, t
 	if err != nil {
 		return pin, tableSegmentHead{}, 503, err
 	}
+	pin.space = s.space
 	h, err := pin.readHead(req.ID)
 	if errors.Is(err, os.ErrNotExist) {
 		return pin, h, 404, fmt.Errorf("saved range is missing")
@@ -425,6 +481,25 @@ func (s *tableSegments) currentLocked(req tableSegmentRequest) (tableStorePin, t
 	}
 	return pin, h, 200, nil
 }
+
+// A full disk can interrupt any stage, including a directory sync after
+// replacement. Only report a resumable position if the previous head is
+// still the authoritative revision on disk. Never publish a tentative tip.
+func (s *tableSegments) spacePauseLocked(ctx context.Context, req tableSegmentRequest, cause error) (any, int, error) {
+	if ctx.Err() != nil || !tableStorageFull(cause) {
+		return nil, 503, cause
+	}
+	pin, head, _, err := s.currentLocked(req)
+	if err != nil {
+		return nil, http.StatusInsufficientStorage, fmt.Errorf("disk space ran out during save. Free space and refresh the range before continuing: %w", err)
+	}
+	mark := s.checks[req.ID]
+	mark.blockedReason = "space"
+	mark.blocked = fmt.Sprintf("Not enough disk space. Free space in the index folder and continue from block %d.", head.Through+1)
+	s.checks[req.ID] = mark
+	return s.status(pin, &head), 200, nil
+}
+
 func (s *tableSegments) advance(ctx context.Context, req tableSegmentRequest) (any, int, error) {
 	select {
 	case bitcoinFieldWriter <- struct{}{}:
@@ -435,6 +510,16 @@ func (s *tableSegments) advance(ctx context.Context, req tableSegmentRequest) (a
 	s.app.headerChainMu.RLock()
 	gatewayIndexFolderMu.RLock()
 	pin, h, code, err := s.currentLocked(req)
+	if err == nil {
+		// Avoid even the first peer request when there is no room to
+		// publish. The exact size is checked again at each file write.
+		if spaceErr := pin.checkSpace(pin.path, 1); spaceErr != nil {
+			paused, status, issue := s.spacePauseLocked(ctx, req, spaceErr)
+			gatewayIndexFolderMu.RUnlock()
+			s.app.headerChainMu.RUnlock()
+			return paused, status, issue
+		}
+	}
 	gatewayIndexFolderMu.RUnlock()
 	s.app.headerChainMu.RUnlock()
 	if err != nil {
@@ -479,7 +564,7 @@ func (s *tableSegments) advance(ctx context.Context, req tableSegmentRequest) (a
 			return nil, 409, err
 		}
 		if err = h.append(ctx, pin, fields, data); err != nil {
-			return nil, 503, err
+			return s.spacePauseLocked(ctx, req, err)
 		}
 		ref, err := h.ref(pin, h.segments()-1)
 		if err != nil {
@@ -490,6 +575,13 @@ func (s *tableSegments) advance(ctx context.Context, req tableSegmentRequest) (a
 		mark.revision, mark.through, mark.bytes, mark.checked = h.Checksum, h.Through, h.Bytes, h.segments()
 	}
 	mark.blocked = reason
+	mark.blockedReason = ""
+	if reason != "" {
+		mark.blockedReason = "missing"
+		if peers != nil && peers.retry {
+			mark.blockedReason = "peer"
+		}
+	}
 	s.checks[req.ID] = mark
 	status := s.progress(ctx, pin, &h)
 	peers.published(ctx, pin, status)
@@ -558,6 +650,13 @@ func (s *tableSegments) handle(w http.ResponseWriter, r *http.Request) {
 		if live && req.Action != "append" && req.Action != "resume" {
 			jsonError(w, 400, fmt.Errorf("choose append or resume"))
 			return
+		}
+		if keys["max_chunks"] != nil {
+			if req.Action != "resume" || req.MaxChunks == nil || *req.MaxChunks < 1 || *req.MaxChunks > tableResumeMaxChunks {
+				jsonError(w, 400, fmt.Errorf("only resume accepts max_chunks from 1 to %d", tableResumeMaxChunks))
+				return
+			}
+			delete(keys, "max_chunks")
 		}
 		switch req.Action {
 		case "append":

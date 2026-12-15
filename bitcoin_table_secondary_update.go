@@ -13,11 +13,16 @@ import (
 // A long run only grows. A rolling release removes expired pieces before
 // synchronising the new tail. Never retire unrelated work on append.
 func (m secondaryManifest) prefixOf(d secondaryData) bool {
-	if len(m.Pieces) > len(d.Parts) {
+	if m.pieceCount() > d.partCount() {
 		return false
 	}
+	if m.Directory != nil && !m.Directory.matches(d) {
+		return false
+	}
+	start := m.pieceCount() - len(m.Pieces)
 	for n, piece := range m.Pieces {
-		if piece.Revision != d.Parts[n].Revision {
+		part, err := d.part(context.Background(), start+n)
+		if err != nil || piece.Revision != part.Revision {
 			return false
 		}
 	}
@@ -53,10 +58,10 @@ func maintainSecondaryIndexes(ctx context.Context, pin tableStorePin, src second
 			switch {
 			case !d.allows(next.Table, next.Field):
 				// Do not retain values for a field removed from this source.
-				next.Pieces = nil
+				next.Pieces, next.Directory, next.Version = nil, nil, 1
 				err = next.save(ctx, pin)
 				if err == nil {
-					err = old.manifest.release(pin, nil)
+					err = old.manifest.releaseAll(ctx, pin)
 				}
 			case next.Paused:
 				continue

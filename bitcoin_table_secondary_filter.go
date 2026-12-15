@@ -16,19 +16,22 @@ import (
 )
 
 type secondaryRequest struct {
-	Action    string          `json:"action"`
-	Source    secondarySource `json:"source"`
-	Table     string          `json:"table"`
-	Field     string          `json:"field"`
-	Previous  string          `json:"previous,omitempty"`
-	Repair    bool            `json:"repair,omitempty"`
-	Lower     *secondaryValue `json:"lower,omitempty"`
-	Upper     *secondaryValue `json:"upper,omitempty"`
-	LowerOpen bool            `json:"lower_open,omitempty"`
-	UpperOpen bool            `json:"upper_open,omitempty"`
-	Reverse   bool            `json:"reverse,omitempty"`
-	Cursor    string          `json:"cursor,omitempty"`
-	Limit     int             `json:"limit,omitempty"`
+	Action    string               `json:"action"`
+	Source    secondarySource      `json:"source"`
+	Table     string               `json:"table"`
+	Field     string               `json:"field"`
+	Previous  string               `json:"previous,omitempty"`
+	Repair    bool                 `json:"repair,omitempty"`
+	Lower     *secondaryValue      `json:"lower,omitempty"`
+	Upper     *secondaryValue      `json:"upper,omitempty"`
+	LowerOpen bool                 `json:"lower_open,omitempty"`
+	UpperOpen bool                 `json:"upper_open,omitempty"`
+	Reverse   bool                 `json:"reverse,omitempty"`
+	Cursor    string               `json:"cursor,omitempty"`
+	Limit     int                  `json:"limit,omitempty"`
+	Sort      string               `json:"sort,omitempty"`
+	Where     []secondaryCondition `json:"where,omitempty"`
+	Export    bool                 `json:"export,omitempty"`
 }
 
 type secondaryMatch struct {
@@ -58,6 +61,9 @@ func (q secondaryRequest) seek() (secondarySeek, error) {
 	seek := secondarySeek{LowerOpen: q.LowerOpen, UpperOpen: q.UpperOpen, Reverse: q.Reverse}
 	if q.Limit < 0 || q.Limit > 50 || len(q.Cursor) > 96 || q.LowerOpen && q.Lower == nil || q.UpperOpen && q.Upper == nil {
 		return seek, fmt.Errorf("use a page of up to 50 rows and valid filter boundaries")
+	}
+	if err := q.checkColumns(); err != nil {
+		return seek, err
 	}
 	var err error
 	if q.Lower != nil {
@@ -98,7 +104,7 @@ func (q secondaryRequest) seek() (secondarySeek, error) {
 }
 
 func (q secondaryRequest) queryID() string {
-	q.Cursor, q.Limit = "", 0
+	q.Cursor, q.Limit, q.Export = "", 0, false
 	raw, _ := json.Marshal(q)
 	return secondaryHash("filter/1", string(raw))
 }
@@ -137,17 +143,35 @@ func (q secondaryRequest) after(ctx context.Context, d secondaryData, seek secon
 		return nil, bad
 	}
 	n := int(binary.BigEndian.Uint32(token[32:]))
-	if n < 0 || n >= len(d.Parts) {
+	if n < 0 || n >= d.partCount() {
 		return nil, bad
 	}
-	rows, err := d.Parts[n].Open(ctx, q.Table, q.Field)
+	part, err := d.part(ctx, n)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := part.Open(ctx, q.Table, q.Field)
 	if err != nil {
 		return nil, err
 	}
 	row := binary.BigEndian.Uint32(token[36:])
-	key, _, err := rows.keyAt(row)
+	key, value, err := rows.keyAt(row)
 	if err != nil || key == "" || seek.below(key) || seek.above(key) {
 		return nil, bad
+	}
+	if q.extraColumns() {
+		at, e := rows.Locate(row)
+		if e != nil {
+			return nil, e
+		}
+		match := secondaryMatch{value, n, part.Revision, row, at}
+		if !q.include(match) {
+			return nil, bad
+		}
+		key, err = q.orderKey(match, key)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return &secondaryPointer{n, secondaryEntry{Key: key, Row: row}}, nil
 }
@@ -203,24 +227,45 @@ func (q secondaryRequest) filter(ctx context.Context, pin tableStorePin, d secon
 	}
 	if index != nil {
 		out.Mode = "index"
-		if index.Source != q.Source || index.Table != q.Table || index.Field != q.Field || len(index.Pieces) != len(d.Parts) {
+		if index.Source != q.Source || index.Table != q.Table || index.Field != q.Field || index.pieceCount() != d.partCount() {
 			return out, errSecondaryShard
 		}
 		if err := updateapply.CheckPath(index.shardDir(pin)); err != nil {
 			return out, err
 		}
 	}
-	for n, part := range d.Parts {
+	if q.extraColumns() || q.Export {
+		return q.selectRows(ctx, pin, d, index, base, after, limit, out)
+	}
+	for n := 0; n < d.partCount(); n++ {
+		if index != nil {
+			skip, missing, e := index.skip(ctx, pin, d, n, base)
+			if e != nil {
+				return out, e
+			}
+			if skip > 0 {
+				out.Missing += missing
+				n += skip - 1
+				continue
+			}
+		}
+		part, err := d.part(ctx, n)
+		if err != nil {
+			return out, err
+		}
 		if err := ctx.Err(); err != nil {
 			return out, err
 		}
 		seek := secondaryPartSeek(base, after, n)
 		if index != nil {
-			p := index.Pieces[n]
-			if p.Revision != part.Revision {
+			p, err := index.piece(ctx, pin, n)
+			if err != nil || p.Revision != part.Revision {
 				return out, errSecondaryShard
 			}
 			out.Missing += int64(p.Rows - p.Shard.Count)
+			if p.outside(base) {
+				continue
+			}
 			entries, err := readSecondaryPage(ctx, index.shardDir(pin), index.binding(part.Revision), p.Shard, seek, limit+1, base, &out.Total)
 			if err != nil {
 				return out, fmt.Errorf("unable to check the saved keys. Rebuild this secondary index")
@@ -271,14 +316,20 @@ func (q secondaryRequest) filter(ctx context.Context, pin tableStorePin, d secon
 	var rows secondaryRows
 	for _, i := range order {
 		p := best[i]
-		part := d.Parts[p.part]
+		part, err := d.part(ctx, p.part)
+		if err != nil {
+			return out, err
+		}
 		if p.part != last {
 			rows, err = part.Open(ctx, q.Table, q.Field)
 			if err != nil {
 				return out, err
 			}
-			if index != nil && rows.Count != index.Pieces[p.part].Rows {
-				return out, errSecondaryShard
+			if index != nil {
+				piece, e := index.piece(ctx, pin, p.part)
+				if e != nil || rows.Count != piece.Rows {
+					return out, errSecondaryShard
+				}
 			}
 			last = p.part
 		}

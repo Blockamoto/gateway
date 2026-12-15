@@ -53,8 +53,12 @@ Once every saved chunk has been checked, select **Calculate** on the run or sele
 - **Find** accepts a transaction ID, an outpoint, or a spending input. Try `170.1.0` with inputs and outputs saved for heights 0–170. The first number is the block height. Transaction and input indexes start at zero. Find checks the entire selected run and reports ambiguity for repeated IDs. [BIP 30](https://bips.dev/30/) describes the historical duplicate coinbases.
 - For a field calculation, try `Next height = height + 1` on Blocks, then set **From block** to 168 and **To block** to 170. The three results are 169, 170 and 171. Explicit references can use earlier blocks in the same verified source.
 - **Unspent outputs** and **Address balances** need history from Genesis. **Pause and save** keeps a restart point for the exact rules and data. After resuming, **Verify from Genesis** compares an independent replay before you can save or export the result.
-- The preview caps calculated results at 180,000 rows or 48 MiB and restart points at 32 MiB. Use shorter ranges for larger results. A complete header test cannot establish full-chain transaction or balance coverage.
+- A single calculation result is limited to 180,000 rows or 48 MiB, with a 32 MiB checkpoint limit. [Long block-level running fields](TABLE-TIMELINE.md#run-a-long-scan-on-windows) on the Timeline save successive results of up to 32,768 heights. Other calculations, including UTXO state, retain their individual limits. A complete header test cannot establish full-chain transaction or balance coverage.
 - If Gateway cannot monitor file changes, it can recheck small sources directly. If a large source shows **Verification unavailable**, restore local file notifications and refresh. The saved files remain in place.
+
+## Column order in downloads
+
+Use a heading's dotted handle to drag, move or hide a column. Its menu also restores hidden columns or resets the order. The original Bitcoin positions, recipe and order in Fields stay intact. Table and saved calculation downloads use the column order for each level. Hidden columns are omitted. Parent coordinates and source-only properties may also occur in an exported row. A calculation result has its own column controls. For a [secondary index](TABLE-SECONDARY-INDEXES.md#filter-arrange-and-download-results), the download also follows the filters and sort across all pages.
 
 ## Reading the grid
 

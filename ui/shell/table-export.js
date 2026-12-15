@@ -120,8 +120,9 @@
     return /[",\r\n]/.test(s) ? '"'+s.replace(/"/g,'""')+'"' : s;
   }
 
-  // Optional columns control CSV projection and order. Otherwise use the union
-  // in first-seen order. JSON always includes the full metadata and rows.
+  // Optional columns control order and visibility in both formats. JSON keeps
+  // exact types and absent properties. Explicitly write the keys in the chosen
+  // order even when a field is named with a decimal integer.
   function encode({format,meta={},rows,columns}) {
     assert(format==='json'||format==='csv','Choose JSON or CSV.');
     assert(Array.isArray(rows) && rows.length<=limits.maxRows,'Invalid export rows or row limit exceeded.');
@@ -165,7 +166,18 @@
       }
     } else {
       append('{"metadata":'+stringify(meta)+',"rows":[');
-      for (let i=0; i<rows.length; ++i) append((i?',':'')+stringify(rows[i]));
+      for (let i=0; i<rows.length; ++i) {
+        const row=rows[i];
+        if(columns===undefined)append((i?',':'')+stringify(row));
+        else {
+          append(i?',{':'{');
+          let comma='';
+          for(const key of fields)if(Object.hasOwn(row,key)){
+            append(comma+stringify(key)+':'+stringify(row[key]));comma=',';
+          }
+          append('}');
+        }
+      }
       append(']}');
     }
     if (buffer) flush();

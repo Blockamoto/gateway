@@ -1,6 +1,6 @@
 'use strict';
-// The browser advances one bounded local chunk at a time. There is no
-// background worker to outlive this panel or initiate a block download.
+// The open panel advances one bounded request at a time. A user can opt
+// into peer retrieval for the next run. Rechecks always use saved rows.
 (function(host){
   const path='/api/v1/table/segments';
   const groups={header:'Headers',block:'Raw blocks',transactions:'Transactions',inputs:'Inputs',outputs:'Outputs',
@@ -15,6 +15,8 @@
   const range=(a,b)=>a>b?'None':a===b?format(a):format(a)+'–'+format(b);
   const name=row=>row.fields.length===1?'Headers':row.fields.length===Object.keys(groups).length?'All fields':row.fields.length+' field groups';
   const labels={ready:'Complete',active:'In progress',resume:'Needs recheck',blocked:'Missing block',stale:'Chain changed',unavailable:'Verification unavailable',damaged:'Damaged'};
+  const label=r=>r.state!=='blocked'?labels[r.state]:
+    r.blocked_reason==='space'?'Low disk space':r.blocked_reason==='peer'?'Waiting for peers':labels.blocked;
   const check=(ok,msg)=>{if(!ok)throw Error(msg);};
   const readable=r=>hash(r?.revision);
   function validate(row){
@@ -40,6 +42,7 @@
     page.hidden=true;tabs.append(tab);panel.append(page);
     let rows=new Map(),selected='',reader=null,busy=false,writing=false,paused=false,reload=false;
     let anchors=null,initialized=false,active=false,issue='',external=false;
+    let peerInfo=null,peerRequest=null,retry=null,approved=false;
     const current=()=>rows.get(selected);
     const note=(text='')=>node('p',text,'tf-description');
     const top=node('div',null,'tf-segment-switch');
@@ -98,10 +101,72 @@
     const once=button('segment-step','One chunk',()=>run(false));
     const start=button('segment-start','Start run',()=>run(true),null,'tf-primary');
     let building=null;
-    const pause=button('segment-pause','Pause after chunk',()=>{paused=true;building?.abort();paint();});
+    const pause=button('segment-pause','Pause after chunk',()=>{pauseWork();paint();});
     actions.append(mode,once,start,pause);
-    const foot=note('Uses local data only. Each chunk holds up to 512 blocks or 64 MiB. Your single saved range stays separate.');
-    page.append(top,form,summary,feedback,actions,foot);
+    const foot=note('Each chunk holds up to 512 blocks or 64 MiB. Your single saved range stays separate.');
+    const network=node('div',null,'tf-segment-network');
+    const permission=node('label'),peers=id(node('input'),'segment-peers'),networkNote=note();
+    peers.type='checkbox';peers.autocomplete='off';network.hidden=true;
+    networkNote.id='tf-segment-peer-note';peers.setAttribute('aria-describedby',networkNote.id);
+    permission.append(peers,node('span','Use Bitcoin peers for missing blocks'));
+    network.append(permission,networkNote);
+    const meterView=win.GatewayTableScanProgress?.meter({node,doc,id:'tf-segment-estimates',showProgress:false});
+    page.append(top,form,summary);
+    if(meterView)page.append(meterView.panel);
+    page.append(feedback,network,actions,foot);
+
+    function revoke(){
+      peers.checked=false;approved=false;
+    }
+    function pauseWork(){
+      paused=true;building?.abort();retry?.end();revoke();
+    }
+    async function checkPeers(){
+      const controller=peerRequest=new AbortController();
+      try{
+        const response=await win.fetch('/api/v1/network',{cache:'no-store',credentials:'same-origin',
+          signal:AbortSignal.any([controller.signal,AbortSignal.timeout(3000)])});
+        const data=response.ok?await response.json():null;
+        if(peerRequest===controller)peerInfo={enabled:data?.enabled===true,count:valid(data?.connected)?data.connected:0};
+      }catch{if(peerRequest===controller)peerInfo={enabled:false,count:0};}
+      finally{if(peerRequest===controller){peerRequest=null;paint();}}
+    }
+    function peerChoice(plan){
+      network.hidden=!plan||plan.headers||!plan.remaining;
+      if(network.hidden){peers.checked=false;return;}
+      if(!peerRequest&&!peerInfo)checkPeers();
+      const connected=peerInfo?.enabled;
+      peers.disabled=!!reader||busy||!connected;
+      const bodyRange=range(plan.next,plan.to);
+      networkNote.textContent=busy?(approved?'Approved for this run. Only missing blocks can be fetched.':'Using local data only.'):
+        !peerInfo?'Checking Bitcoin peers…':!connected?'Peer retrieval unavailable. Local data only.':
+        (peerInfo.count?format(peerInfo.count)+(peerInfo.count===1?' peer. ':' peers. '):'No peers connected yet. ')+
+        'Blocks '+bodyRange+'. Permission lasts for this run only. Large ranges can require substantial downloads.';
+    }
+    // Pausing during backoff cancels the next request immediately. A started
+    // write is never replayed solely because its HTTP reply failed to arrive.
+    function waitForPeer(seconds,attempt,row){
+      return new Promise(resolve=>{
+        const timeout=win.setTimeout(end,seconds*1000);
+        function end(){win.clearTimeout(timeout);retry=null;resolve();}
+        retry={end};paint();
+        notify('Waiting for Bitcoin peers. Retrying block '+format(row.next)+' in '+seconds+
+          ' s ('+attempt+' of 3). Pause to keep the saved range.');
+      });
+    }
+    function estimate(row,a,b,good){
+      if(!active||issue||row&&(!readable(row)||['stale','damaged','unavailable'].includes(row.state)))return null;
+      if(!row)return good?{next:a,to:b,headers:selectedFields().length===1,remaining:b-a+1}:null;
+      const remaining=row.to-row.through,headers=row.fields.length===1;
+      const info={next:row.next,to:row.to,headers,remaining,complete:!remaining&&row.state==='ready'};
+      // Retain a projection when paused or reopened, but never count stored
+      // heights until the session has verified the entire committed prefix.
+      if(!busy&&!headers&&remaining>0&&row.bytes&&row.verified_through===row.through&&row.through>=row.from){
+        info.sample=row.through-row.from+1;
+        info.estimate=Math.ceil(row.bytes/info.sample*remaining);
+      }
+      return info;
+    }
 
     const selectedFields=()=>Object.keys(boxes).filter(k=>boxes[k].checked);
     function setField(key,on){
@@ -117,12 +182,12 @@
       edit();
     }
     function allowed(a,b){return valid(a)&&valid(b)&&b>=a&&b-a<1048576;}
-    function edit(){notify();paint();}
+    function edit(){revoke();if(!issue)notify();paint();}
     function options(){
       const opt=(key,text)=>{const item=node('option',text);item.value=key;picker.append(item);};
       picker.replaceChildren();opt('','New long run');
       for(const r of rows.values()){
-        const tag=readable(r)?range(r.from,r.to)+' · '+name(r)+' · '+labels[r.state]:'Damaged run';
+        const tag=readable(r)?range(r.from,r.to)+' · '+name(r)+' · '+label(r):'Damaged run';
         opt(r.id,tag+' · '+r.id.slice(0,6));
       }
       picker.value=selected;
@@ -141,9 +206,9 @@
       for(const el of [choices,from,to,marks,source,headers,all,copy])el.disabled=locked;
       const a=read(from.value),b=read(to.value),good=allowed(a,b);
       hint.textContent=good?format(b-a+1)+' blocks · '+(selectedFields().length===1?
-        'Only local headers are needed.':'Pauses at the first missing block.'):'Enter an ordered range of 1 to 1,048,576 blocks.';
+        'Only local headers are needed.':'Local data first. A gap pauses the run.'):'Enter an ordered range of 1 to 1,048,576 blocks.';
       if(saved){
-        title.textContent=readable(row)?range(row.from,row.to)+' · '+labels[row.state]:'Damaged run';
+        title.textContent=readable(row)?range(row.from,row.to)+' · '+label(row):'Damaged run';
         meter.hidden=coverage.hidden=copy.hidden=stats.hidden=!readable(row);
         description.textContent=readable(row)?row.fields.map(k=>groups[k]).join(' · '):'';
         if(readable(row)){
@@ -161,14 +226,21 @@
       const stop=!readable(row)&&saved||['ready','stale','unavailable'].includes(row?.state);
       once.hidden=start.hidden=busy||stop;
       once.disabled=start.disabled=locked||!!reader||!!issue||(!saved&&!good);
-      pause.hidden=!busy;pause.disabled=paused&&!building;pause.textContent=building?'Stop index build':paused?'Pausing…':'Pause after chunk';
+      pause.hidden=!busy;pause.disabled=paused&&!building;
+      pause.textContent=building?'Stop index build':paused?'Pausing…':retry?'Pause':row?.state==='resume'?'Pause after batch':'Pause after chunk';
       const recheck=row?.state==='resume'||row?.state==='damaged';
       start.textContent=!saved?'Start run':recheck?'Recheck and continue':row.state==='blocked'?'Retry':'Continue';
       once.textContent=recheck?'Check one chunk':'One chunk';
-      mode.textContent=busy?(paused?'Finishing current chunk…':recheck?'Checking saved data…':'Saving locally…'):
+      mode.textContent=busy?(paused?'Finishing current request…':retry?'Waiting for peers…':recheck?'Checking saved data…':building?'Building index…':'Saving locally…'):
         row?.state==='blocked'?'Stopped at '+format(row.next):row?.state==='resume'?format(row.checked_segments)+' of '+format(row.segments)+' chunks checked':
         saved&&row.state==='active'?'Next block '+format(row.next):'';
       actions.hidden=!busy&&stop;
+      const plan=estimate(row,a,b,good);
+      peerChoice(plan);
+      const scan=plan&&row&&busy&&!paused&&!retry&&!building?{
+        id:row.id,phase:recheck?'verify':'save',from:row.from,to:recheck?row.through:row.to,
+        through:row.verified_through,...(!recheck?{bytes:row.bytes}:{})}:null;
+      meterView?.paint({visible:!!plan,scan,plan});
     }
     function describe(){
       const row=current();
@@ -176,7 +248,7 @@
     }
     function select(key){
       if(busy||writing)return;
-      selected=key||'';options();paint();describe();
+      revoke();selected=key||'';options();paint();describe();
       if(key&&!rows.has(key)&&!reader)refresh();
     }
     picker.onchange=()=>select(picker.value);
@@ -190,7 +262,7 @@
     }
     async function refresh(){
       if(busy||writing){reload=true;return;}
-      reader?.abort();
+      reader?.abort();peerRequest?.abort();peerRequest=null;peerInfo=null;revoke();
       const ctl=reader=new AbortController();
       paint();
       try{
@@ -220,10 +292,11 @@
     }
     async function run(continuous){
       if(!active||writing||busy||reader||issue||start.disabled)return;
+      approved=!network.hidden&&!peers.disabled&&peers.checked&&peerInfo?.enabled===true;
       busy=true;paused=false;external=false;reload=false;
       paint();notify();
       const afterSave=indexTabs?.onSave();
-      let row=current(),advanced=false;
+      let row=current(),advanced=false,retries=0;
       try{
         if(!row){
           const data={action:'create',from:read(from.value),to:read(to.value),fields:selectedFields()};
@@ -236,18 +309,40 @@
         }
         while(!paused&&active&&panel.open&&!doc.hidden&&readable(row)&&!['ready','stale','unavailable'].includes(row.state)){
           const action=['resume','damaged'].includes(row.state)?'resume':'advance';
-          const next=await post({action,id:row.id,previous:row.revision});
-          check(next.id===row.id&&next.from===row.from&&next.to===row.to,'The selected range changed.');
-          const moved=action==='resume'?next.checked_segments===row.checked_segments+1:
-            next.segments===row.segments+1&&next.through>row.through;
-          if(action==='advance'&&moved)advanced=true;
+          const checking=action==='resume';
+          const next=await post({action,id:row.id,previous:row.revision,
+            ...(checking&&continuous?{max_chunks:32}:{}),
+            ...(!checking&&approved?{allow_peers:true}:{})});
+          check(next.id===row.id&&next.from===row.from&&next.to===row.to&&next.from_hash===row.from_hash&&
+            next.to_hash===row.to_hash&&next.fields.join()===row.fields.join(),'The selected range changed.');
+          const delta=next.checked_segments-row.checked_segments;
+          const moved=checking?delta>0&&delta<=(continuous?32:1)&&next.verified_through>row.verified_through:
+            next.segments===row.segments+1&&next.through>row.through&&next.revision!==row.revision;
+          if(checking){
+            check(next.revision===row.revision&&next.bytes===row.bytes&&next.through===row.through&&
+              next.segments===row.segments&&(moved||['damaged','stale','unavailable'].includes(next.state)),
+              'The recheck did not confirm the saved data. Refresh before continuing.');
+          }else{
+            const stopped=next.state==='blocked'&&next.revision===row.revision&&next.segments===row.segments&&
+              next.through===row.through&&next.bytes===row.bytes;
+            check(moved||stopped,'The save could not be confirmed. Refresh before continuing.');
+            if(moved){advanced=true;retries=0;}
+          }
           row=next;apply(row);
+          if(!checking&&continuous&&approved&&row.state==='blocked'&&row.blocked_reason==='peer'&&
+              retries<3&&!paused&&active&&panel.open&&!doc.hidden){
+            const delay=[2,5,15][retries++];
+            await waitForPeer(delay,retries,row);
+            if(!paused){paint();notify();}
+            continue;
+          }
           if(!moved||!continuous||!['resume','active'].includes(row.state))break;
           // Give Pause and tab changes a chance to run at the commit boundary.
           await new Promise(resolve=>win.setTimeout(resolve,50));
         }
         // Build once per committed prefix, not from scratch on every chunk.
-        if(advanced&&afterSave&&['active','blocked','ready'].includes(row.state)){
+        if(advanced&&afterSave&&!paused&&active&&panel.open&&!doc.hidden&&row.blocked_reason!=='space'&&
+            ['active','blocked','ready'].includes(row.state)){
           building=new AbortController();lock(true);paint();
           try{
             const indexIssue=await afterSave('segments',row,building.signal,notify);
@@ -255,26 +350,36 @@
             describe();
           }finally{building=null;lock(false);}
         }
-        if((paused||doc.hidden)&&row?.state==='active')notify('Paused. Continue from block '+format(row.next)+'.');
+        if(paused||doc.hidden){
+          if(row?.state==='active')notify('Paused. Continue from block '+format(row.next)+'.');
+          else describe();
+        }
       }catch(e){
         issue=e.message||'Run interrupted. Refresh to check the last saved chunk.';
-        notify(issue,true);rows.clear();options();change();
+        // Refresh is required before another attempt. An unacknowledged
+        // write may already be durable. Never create a replacement selection.
+        if(!/refresh/i.test(issue))issue+=' Refresh before trying again.';
+        if(row)rows.set(row.id,{...row,state:'unavailable',message:issue,checked_segments:0,verified_through:row.from-1});
+        notify(issue,true);options();change();
       }finally{
-        busy=false;paused=false;paint();
+        busy=false;paused=false;revoke();paint();
         if(reload||external){reload=external=false;refresh();}
       }
     }
     function suspend(){
-      active=false;paused=true;building?.abort();
-      reader?.abort();reader=null;
+      active=false;pauseWork();meterView?.stop();
+      reader?.abort();reader=null;peerRequest?.abort();peerRequest=null;peerInfo=null;
     }
-    if(channel)channel.onmessage=()=>{if(busy){paused=external=true;}else refresh();};
-    doc.addEventListener('visibilitychange',()=>{if(doc.hidden&&busy){paused=true;paint();}});
+    if(channel)channel.onmessage=()=>{if(busy){external=true;pauseWork();}else refresh();};
+    doc.addEventListener('visibilitychange',()=>{
+      if(doc.hidden){if(busy)pauseWork();else revoke();}
+      if(active)paint();
+    });
     options();choose(['header']);
     return {
       show(value){
         active=!!value;page.hidden=!active;tab.setAttribute('aria-pressed',String(active));
-        if(!active){if(busy)paused=true;return;}
+        if(!active){suspend();return;}
         if(!initialized){initialized=true;choose(fields?.()||['header']);}
         refresh();
       },

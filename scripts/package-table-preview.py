@@ -99,7 +99,11 @@ Extract the entire ZIP to a short, new path before starting GatewayClient.exe.
 Keep portable.marker and {DATA} next to the executable. Launching the
 executable alone in another folder starts a different profile at Genesis.
 
-To search saved fields, open Index, then Secondary indexes. See TABLE-SECONDARY-INDEXES.md.
+For a laptop scan, see "Run a long scan on Windows" in TABLE-TIMELINE.md.
+Try blocks 0 through 170 before committing disk space to a longer range.
+Keep the same Through height when you resume a running total.
+Use the plus beside Table to add a secondary index. See TABLE-SECONDARY-INDEXES.md.
+For JSON or CSV, arrange the columns first. Hidden columns are left out.
 Open Table. There are headers from 0 through {len(data) // 80 - 1}.
 Full blocks available offline: {available}.
 {notice}

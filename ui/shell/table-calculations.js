@@ -104,8 +104,8 @@
     assert(valid(source.state)&&source.revision===revision,'The saved fields changed. Check the range again.');
     return source;
   }
-  // One view per open workbook. Only finished worker rows enter it, never
-  // saved values. Keep at most eight block fields and one page per field.
+  // One view per open workbook. Keep at most eight block fields and one
+  // page per field. Completed windows also have a sealed receipt chain.
   function historyDisplay(redraw){
     const cache=new Map(),hash=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
     let generation=0;
@@ -147,7 +147,8 @@
         // match the active definition including all transitive dependencies.
         const same=(f,g)=>f.scope===g.scope&&f.name===g.name&&f.source===g.source&&f.fingerprint===g.fingerprint;
         if(!track&&recipe!==book&&JSON.stringify(recipe.data)!==JSON.stringify(book.data))return;
-        const defs=fields.filter(f=>from<=f.historyFrom&&f.historyFrom<=to&&(!track||same(f,track))&&
+        const defs=fields.filter(f=>(out.history?out.history.origin===f.historyFrom&&out.history.field===f.name:
+          from<=f.historyFrom&&f.historyFrom<=to)&&(!track||same(f,track))&&
           recipe.fields.some(g=>same(f,g)));
         const total=out.tables.blocks,limit=Math.min(total,500),offset=total-limit;
         const page={from,to,head:out.head.block_hash,id:source.id,revision:out.revision,
@@ -238,9 +239,18 @@
     assert(Number.isSafeInteger(to)&&to>=from&&to<=source.to,'Choose an end height inside the saved range, at or after the starting block.');
     const needed=required.filter(k=>Object.values(scopes).includes(k)||k==='block');
     if(mode==='state')assert(from===0,'This recipe requires history from Genesis. Save the range from block 0.');
-    const problem=host.GatewayExpressions.rangeIssue(mode,workbook?.fields,from,to);
-    assert(!problem,problem);
     const args={mode,recipe,revision,from,to,sourceFrom:source.from};
+    const {stream}=options;
+    if(stream!==undefined){
+      assert(mode==='fields'&&sourceId&&!source.live&&!source.gaps?.length&&!options.resume&&!options.point&&
+        stream?.origin>=source.from&&stream.through<=source.to&&
+        stream.origin===host.GatewayExpressions.historyFrom(workbook.fields),
+        'A running field needs a complete saved range covering its history.');
+      args.stream=stream;
+    }else{
+      const problem=host.GatewayExpressions.rangeIssue(mode,workbook?.fields,from,to);
+      assert(!problem,problem);
+    }
     if(mode==='fields')Object.assign(args,{book:workbook.config,columns:workbook.columns,expected:workbook.data.fingerprint});
     if(sourceId){
       const requiredParts=refs=>{
@@ -248,7 +258,8 @@
         for(const key of keys)assert(source.fields.includes(key),'Fixed reference requires '+labels[key].toLowerCase()+' in the selected long run.');
         return keys.filter(k=>k!=='header'&&(Object.values(scopes).includes(k)||k==='block'));
       };
-      return continuous.calculate({...options,args,source,to,parts:needed.filter(k=>k!=='header'),requiredParts,readRows});
+      const result=await continuous.calculate({...options,args,source,to,parts:needed.filter(k=>k!=='header'),requiredParts,readRows});
+      return stream?{...result,history:{origin:stream.origin,field:stream.field}}:result;
     }
     // Only data actually consumed by this recipe needs to cover the range.
     for(const key of required){
@@ -506,7 +517,9 @@
           notify('This run uses a different source, version or damaged data. Its values are unavailable.',true);
           return;
         }
-        notify('Review the saved rules. Replay recalculates from the saved source and compares every result.');
+        const slice=streamSlice(item);
+        notify(slice?'Replay starts at block '+format(slice.origin)+' to verify the running total through block '+format(slice.to)+'.':
+          'Review the saved rules. Replay recalculates from the saved source and compares every result.');
       }});
     output.prepend(runs.line,runs.reviewBox);
     page.append(runs.picker,dataset,line,sourceText,sourceHelp,pointBar,rules,status,output,
@@ -514,6 +527,7 @@
     let revision,source,runner,ctrl,out,start=0,seq=0,reading=false,loadSeq=0,dirty=false,busy=false;
     const definitions=new Map();
     const mode=()=>recipe.value.split('-')[0];
+    const streamSlice=item=>item?.definition?.mode==='fields'&&item.source_id&&host.GatewayTableFieldStream?.parse(item.definition.name);
     const matches=item=>item?.state==='ready'&&item.source_revision===revision&&(item.source_id||'')===target&&item.definition?.runtime==='table-scan/1';
     const pointAllowed=()=>!page.hidden&&!!target&&!!revision&&!archived&&mode()==='state'&&source.from===0&&!!editor.value;
     function controls(){
@@ -732,7 +746,9 @@
         notify('Checking the saved range…');
         if(pointAllowed())await pointTask;
         if(ticket!==seq)return;
-        const outcome=await calculate({mode:method,workbook:current,revision,recipe:config,runner,sourceId:target,from,
+        const slice=streamSlice(archived);
+        const execute=slice?host.GatewayTableFieldStream.replay:calculate;
+        const outcome=await execute({mode:method,workbook:current,revision,recipe:config,runner,sourceId:target,from,slice,
           point:pointAllowed()?point:null,resume:continueRun,shouldPause:()=>pauseRequested,pausing:height=>{
             if(ticket===seq){publishing(true);notify('Saving progress at block '+format(height)+'…');}
           },
@@ -787,8 +803,8 @@
       grid.replaceChildren();viewport.scrollLeft=0;
       if(!rows.length)return;
       const names=rows.flatMap(r=>Object.keys(r));
-      const priority=['height','tx_index','input_index','output_index','item_index','token_index','occurrence','status','start','length','offset','value_sats','destination'];
-      const keys=[...new Set([...priority.filter(k=>names.includes(k)),...names])];
+      const mode=active.definition.mode;
+      const keys=downloads.baseColumns?.(table.value,names,mode)||[...new Set(names)];
       const header=grid.createTHead().insertRow();
       for(const key of keys)header.append(node('th',key.replaceAll('_',' ')));
       const body=grid.createTBody();
@@ -804,6 +820,7 @@
           }else cell.textContent=value;
         }
       }
+      if(keys.length)host.GatewayTableColumns?.attach({table:grid,scope:host.GatewayTableDownload.resultScope(mode,table.value),keys,signal:ctrl.signal});
     }
     async function read(offset){
       if(!out||reading)return;

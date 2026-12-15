@@ -114,6 +114,84 @@ async function check(browser){
     assert(!keys.includes('script_pubkey'));
     if(await collapse.getAttribute('aria-expanded')==='true')await hit(collapse);
   }
+  async function receive(button){
+    const wait=page.waitForEvent('download',{timeout:18000});
+    await hit(button);
+    const file=await wait;
+    return {name:file.suggestedFilename(),text:await fs.readFile(await file.path(),'utf8')};
+  }
+  async function resultControls(){
+    await hit(member(raw));await state('ready');
+    const grid=entry('grid'),status=entry('status');
+    await grid.locator('.ti-key').first().waitFor();
+    const col=key=>grid.locator('thead [data-col-key="'+key+'"]');
+    const waitFor=async re=>status.filter({hasText:re}).waitFor();
+    const menu=ws.locator('.tc-pop:popover-open');
+    const option=async(key,name)=>{
+      await hit(col(key).locator('.tc-button'));await menu.waitFor();
+      await hit(menu.getByRole('button',{name,exact:true}));await menu.waitFor({state:'hidden'});
+    };
+    if(stage==='reopen'){
+      const label=await entry('source').evaluate(s=>s.selectedOptions[0].textContent);
+      assert.match(label,/Long run/,'Prefer a complete index on reopen when a partial copy covers the same range');
+    }
+    await waitFor(/173 matches/);
+    const dialog=ws.locator('.rv-filter:popover-open');
+    const open=async key=>{
+      await hit(col(key).locator('.sheet-filter'));await dialog.waitFor();
+      assert(await dialog.evaluate(n=>{
+        const r=n.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+1&&r.top>=0&&r.bottom<=innerHeight+1;
+      }),'filter outside viewport');
+    };
+    await open('height');
+    await dialog.getByLabel('Block minimum').fill('151');
+    await dialog.getByLabel('Block maximum').fill('170');
+    await hit(dialog.getByRole('button',{name:'Apply Block'}));await waitFor(/22 matches/);
+    await open('height');await hit(dialog.getByRole('button',{name:'Descending'}));
+    await grid.locator('th[data-col-key=height][aria-sort=descending]').waitFor();
+    const heading=()=>grid.evaluate(t=>Array.from(t.tHead.rows[0].cells).filter(c=>!c.hidden).map(c=>c.dataset.colKey));
+    const rows=()=>grid.evaluate(t=>Array.from(t.tBodies[0].rows).map(r=>Object.fromEntries(
+      Array.from(r.cells).map(c=>[c.dataset.colKey||t.tHead.rows[0].cells[c.cellIndex].dataset.colKey,c.innerText]))));
+    assert.equal((await rows())[0].height,'170');
+    if(touch)await option('height','Move left');
+    else{
+      const a=await col('height').locator('.sheet-sort').boundingBox(),b=await col('value').locator('.sheet-sort').boundingBox();
+      await page.mouse.move(a.x+6,a.y+6);await page.mouse.down();
+      await page.mouse.move(b.x+6,b.y+6,{steps:16});await page.mouse.up();
+    }
+    assert.deepEqual((await heading()).slice(0,3),['inspect','height','value']);
+    await option('block_hash','Hide column');await option('txid','Hide column');
+    const cols=['height','value','tx_index','output_index'];
+    assert.deepEqual(await heading(),['inspect',...cols]);
+    await hit(entry('next'));await waitFor(/22 matches/);
+    await grid.locator('tbody tr').nth(9).waitFor();assert.equal((await rows())[0].height,'162');
+    assert.equal(await col('height').getAttribute('aria-sort'),'descending');
+    await screenshot('columns');
+    const downloaded=await receive(entry('export-json')),file=JSON.parse(downloaded.text);
+    assert(!downloaded.name.includes('partial'));assert.deepEqual(file.metadata.columns,cols);
+    assert.equal(file.metadata.direction,'descending');assert.equal(file.metadata.order,'height');
+    assert.equal(file.rows.length,22);assert(!file.metadata.partial);
+    assert.deepEqual(file.rows.slice(0,3).map(r=>[r.height,r.value,r.tx_index,r.output_index]),
+      [[170,'4000000000',1,1],[170,'1000000000',1,0],[170,'5000000000',0,0]]);
+    assert.equal(file.rows.at(-1).height,151);
+    for(const row of file.rows)assert.deepEqual(Object.keys(row),cols);
+    const csv=(await receive(entry('export-csv'))).text;
+    assert.equal(csv,cols.join(',')+'\r\n'+file.rows.map(row=>cols.map(k=>row[k]).join(',')+'\r\n').join(''));
+    await open('tx_index');await dialog.getByLabel('TX index minimum').fill('1');
+    await hit(dialog.getByRole('button',{name:'Apply TX index'}));await waitFor(/2 matches/);
+    const two=JSON.parse((await receive(entry('export-json'))).text);
+    assert.deepEqual(two.rows,file.rows.slice(0,2));
+    await open('value');await dialog.getByLabel('Value minimum').fill('2000000000');
+    await hit(dialog.getByRole('button',{name:'Apply Value'}));await waitFor(/1 match\b/);
+    assert.equal((await rows())[0].value,'4000000000');
+    await hit(entry('export-clear'));await waitFor(/173 matches/);
+    await option('height','Reset column order');await option('height','Show Block hash');
+    await option('height','Show TX ID');
+    assert(await grid.evaluate(g=>g.parentElement.scrollWidth>=g.parentElement.clientWidth&&
+      document.documentElement.scrollWidth<=innerWidth+1));
+    await hit(main);
+    console.log('PASS',width,'secondary column filtering, drag/move, hidden columns and order in JSON and CSV on page two, 22 of 173 matches');
+  }
   async function sparse(){
     if(stage==='save'){
       // First save only positions. Add amounts to the outer two ranges from
@@ -148,6 +226,11 @@ async function check(browser){
     assert.equal(await entry('grid').getAttribute('data-mode'),'index');
     assert.match(await entry('note').textContent(),/Only saved rows/);
     await screenshot('sparse');
+    await hit(entry('export-json'));await entry('export-partial').waitFor();
+    const {text,name}=await receive(entry('export-partial'));
+    const empty=JSON.parse(text);
+    assert.match(name,/partial/);assert.deepEqual(empty.rows,[]);
+    assert.equal(empty.metadata.partial,true);assert.deepEqual(empty.metadata.gaps,[{from:40,to:109}]);
     await hit(main);
   }
   async function checkTab(id,value){
@@ -228,6 +311,7 @@ async function check(browser){
         assert.equal(row.verified_through,initial.to);
       }
     }
+    await resultControls();
     await checkTab(raw,'4000000000');
     await checkTab(cumulative,'860000000000');
     await hit(member(script));await state('none');

@@ -42,7 +42,8 @@
         items.push({track,scope,group,field,label:sheet.display(field),historyFrom:null,hidden:hidden.has(track)});
       }
       if(group!=='headers')for(const f of fields)if(f.scope===scope&&!library.includes(f)){
-        items.push({track:key(f),scope,group,field:f.name,label:f.name,historyFrom:f.historyFrom??null,hidden:false});
+        const track=key(f);
+        items.push({track,scope,group,field:f.name,label:f.name,historyFrom:f.historyFrom??null,hidden:hidden.has(track)});
       }
     }
     return items;
@@ -139,8 +140,9 @@
           f.fingerprint===bound.definition.fingerprint);
         bound.books=(exact?[isolated,full]:[isolated]).filter(Boolean).map(b=>[b,JSON.stringify(b.data)]);
       }
-      return (bound.d.historyFrom==null||receipt.from<=bound.d.historyFrom&&receipt.to>=bound.d.historyFrom)&&
-        bound.books.some(([b,json])=>jobs.matchesRecipe(receipt,b,json));
+      return bound.books.some(([b,json])=>jobs.matchesRecipe(receipt,b,json)&&
+        (jobs.matchesHistory?jobs.matchesHistory(receipt,b,bound.d.historyFrom):
+          bound.d.historyFrom==null||receipt.from<=bound.d.historyFrom&&receipt.to>=bound.d.historyFrom));
     }
     function remember(bound,s){
       auth.set(s,{definition:bound.definition,pin:pin(s),from:s.from,to:s.to,table:s.table,field:s.field});

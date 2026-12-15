@@ -92,7 +92,7 @@ window.GatewayBitcoinSheet=(()=>{
     if(Number.isSafeInteger(input))return 'i'+input+'.'+parent;
     return Number.isSafeInteger(output)?output+'.'+parent:parent;
   }
-  function mount({parent,kind,coords={},ancestors={},hiddenFields,formulas,selectRow,request,signal,initialHeight,expand,describe,prepareBlock}){
+  function mount({parent,kind,coords={},ancestors={},hiddenFields=new Set(),columnsChanged,formulas,selectRow,request,signal,initialHeight,expand,describe,prepareBlock}){
     const doc=parent.ownerDocument;
     function el(tag,text,cls){
       const n=doc.createElement(tag);
@@ -280,10 +280,22 @@ window.GatewayBitcoinSheet=(()=>{
     const headers=keys.map(k=>heading(k,header));
     const sizedHeaders=[...headers];
     const fitColumns=window.GatewaySheetSizing?.(table,sizedHeaders,body,signal);
-    // Keep the same insertion slot for headers, cells and widths, including
-    // when a field is hidden or an expanded block repaints its values.
+    // Insertion is in recipe order. Then project complete rows into the
+    // current view, keeping each formula result attached to its cell.
     const formulaSlot=keys.findIndex(k=>layout[kind].derived.includes(k));
     let formulaVersion,formulaHeaders=[],calculation=new AbortController(),suspended=false;
+    function bindColumns(table,scope,signal,native,custom,sized,fit){
+      return window.GatewayTableColumns?.attach({table,scope,signal,locked:[grids[scope][0]],
+        hidden:hiddenFields,changed:columnsChanged,
+        columns(){
+          const byKey=native.map(th=>({key:th.dataset.field,label:display(th.dataset.field),th}));
+          if(custom)byKey.splice(formulaSlot,0,...custom().map(th=>({key:'formula:'+th.dataset.formula,label:th.dataset.formula,th})));
+          return byKey;
+        },
+        layout(visual){sized.splice(0,sized.length,...visual);fit?.syncHeaders();}
+      });
+    }
+    const arrangement=bindColumns(table,kind,signal,headers,()=>formulaHeaders,sizedHeaders,fitColumns);
     function suspend(){
       suspended=true;calculation.abort();indexTabs?.suspend();
     }
@@ -297,7 +309,7 @@ window.GatewayBitcoinSheet=(()=>{
       const local=AbortSignal.any([signal,calculation.signal]);
       const cells=rows.map(({line})=>formulaHeaders.map((th,i)=>{
         const td=line.insertCell(formulaSlot+i);
-        td.dataset.formula=th.dataset.formula;
+        td.dataset.formula=th.dataset.formula;td.dataset.colKey='formula:'+th.dataset.formula;
         td.append(el('div','…','sheet-value'));
         return td;
       }));
@@ -340,9 +352,9 @@ window.GatewayBitcoinSheet=(()=>{
         }
         const existing=new Map(formulaHeaders.map(th=>[th.dataset.formula,th]));
         if(!newPage&&formulaHeaders.length){
-          for(const {line} of targets.values())for(const th of formulaHeaders)line.deleteCell(formulaSlot);
+          for(const {line} of targets.values())for(const td of Array.from(line.cells))if(td.hasAttribute('data-formula'))td.remove();
         }
-        sizedHeaders.splice(formulaSlot,formulaHeaders.length);
+        sizedHeaders.splice(0,sizedHeaders.length,...headers);
         formulaHeaders=formulas.fields(kind).map(field=>{
           const th=existing.get(field.name)||el('th');
           existing.delete(field.name);
@@ -373,6 +385,7 @@ window.GatewayBitcoinSheet=(()=>{
     }
     function applyFields(){
       applyFormulas();
+      if(arrangement){arrangement.sync();return;}
       headers.forEach((th,i)=>{
         const hide=i!==0&&hiddenFields?.has(kind+'.'+keys[i])===true;
         th.hidden=hide;
@@ -394,7 +407,8 @@ window.GatewayBitcoinSheet=(()=>{
       line.dataset.position=String(data.height);
       line.dataset.identity=data.block_hash;
       scroll.append(grid);section.append(scroll);parent.append(section);
-      const fit=window.GatewaySheetSizing?.(grid,cells,items,local);
+      const sized=[...cells],fit=window.GatewaySheetSizing?.(grid,sized,items,local);
+      const headerLayout=bindColumns(grid,'headers',local,cells,null,sized,fit);
       function reflect(){
         updateHeadings(cells);
         for(const th of cells){
@@ -403,6 +417,7 @@ window.GatewayBitcoinSheet=(()=>{
         }
       }
       function apply(){
+        if(headerLayout){headerLayout.sync();reflect();return;}
         let visible=false;
         for(const [i,th] of cells.entries()){
           th.hidden=line.cells[th.cellIndex].hidden=hiddenFields?.has('blocks.'+headerKeys[i])===true;
@@ -425,7 +440,7 @@ window.GatewayBitcoinSheet=(()=>{
           const label=el('span',val==null?'—':typeof val==='string'?val:number(val));
           if(typeof val==='string'){label.className='sheet-hex';label.title=val;}
           const content=el('div',undefined,'sheet-value');content.append(label);cell.append(content);
-          cell.dataset.field=k;
+          cell.dataset.field=k;cell.dataset.colKey=k;
           if(line.dataset.pickedKey===k)cell.setAttribute('data-picked','');
           cell.onclick=()=>{
             if(doc.getSelection()?.toString())return;
@@ -588,6 +603,7 @@ window.GatewayBitcoinSheet=(()=>{
             paintCells();
             view.headerGrid?.update(data);
             calculate([{line,data}]);
+            arrangement?.syncRow(line);
             fitColumns?.();
           };
           view.headerGrid?.update(data);
@@ -617,7 +633,7 @@ window.GatewayBitcoinSheet=(()=>{
             mark(line);
             picked.setAttribute('data-picked','');return;
           }
-          const key=keys[headers.indexOf(sizedHeaders[picked?.cellIndex])];
+          const key=sizedHeaders[picked?.cellIndex]?.dataset.field;
           if(key!==undefined)formulas?.inspect(kind,key);
           // Selecting a calculation is local to Table. Only a second click
           // opens its source. Locators and disclosure controls still open directly.
@@ -677,7 +693,7 @@ window.GatewayBitcoinSheet=(()=>{
           const checked=formulas?.compare?.(kind,data,undefined,ancestors);
           line.replaceChildren();
           for(const k of keys){
-            const td=line.insertCell();
+            const td=line.insertCell();td.dataset.colKey=k;
             td.hidden=headers[td.cellIndex].hidden;
             if(line.dataset.pickedKey===k)td.setAttribute('data-picked','');
             const proof=checked?.[k];

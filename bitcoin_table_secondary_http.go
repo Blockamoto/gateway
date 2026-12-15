@@ -69,7 +69,8 @@ func secondaryDescribe(ctx context.Context, pin tableStorePin, src secondarySour
 }
 
 func (q secondaryRequest) validate() error {
-	hasFilter := q.Lower != nil || q.Upper != nil || q.LowerOpen || q.UpperOpen || q.Reverse || q.Cursor != "" || q.Limit != 0
+	hasFilter := q.Lower != nil || q.Upper != nil || q.LowerOpen || q.UpperOpen || q.Reverse || q.Cursor != "" || q.Limit != 0 ||
+		q.Sort != "" || len(q.Where) > 0 || q.Export
 	if q.Action != "filter" && hasFilter || q.Repair && q.Action != "build" ||
 		q.Previous != "" && (q.Action != "build" && q.Action != "remove" || !recipeStoreHashValid(q.Previous)) {
 		return fmt.Errorf("unexpected secondary index options")

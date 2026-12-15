@@ -1301,7 +1301,10 @@ host.GatewayExpressions=(()=>{
       }
       return out;
     }
-    return Object.freeze({fields,functions:fnList,fingerprint,evaluate});
+    // Restart cursors must have exactly the prefixes that this plan has
+    // advanced at the saved height, even in an untaken conditional branch.
+    const historyKeys=through=>[...blockSteps].filter(([,step])=>step.from<=through).map(([key])=>key).sort();
+    return Object.freeze({fields,functions:fnList,fingerprint,evaluate,historyKeys});
   }
   // Recipe property order is cosmetic. Use identical bytes for restart-point
   // discovery in the page and integrity checks in its worker.
@@ -1362,6 +1365,6 @@ host.GatewayExpressions=(()=>{
     return statePlan(JSON.parse(text)).revision;
   }
   return Object.freeze({compile,legacyIdentity,bundledIdentity,formerlyBundled,builtins,summable,blockNumbers,access,historyFrom,originText,transactionValues,inspectBuiltin,requestPositions,batchMilliseconds,
-    ruleText,packageDigest,recipeRevision,statePlan,stateRevision,resultLimits,rangeIssue});
+    ruleText,packageDigest,recipeRevision,statePlan,stateRevision,resultLimits,rangeIssue,scalar});
 })();
 })(typeof window==='undefined'?globalThis:window);

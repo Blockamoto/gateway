@@ -31,16 +31,18 @@ type secondaryPiece struct {
 	Rows     uint32         `json:"rows"`
 	Types    []string       `json:"types"`
 	Shard    secondaryShard `json:"shard"`
+	secondaryBounds
 }
 
 type secondaryManifest struct {
-	Version int              `json:"version"`
-	Source  secondarySource  `json:"source"`
-	Table   string           `json:"table"`
-	Field   string           `json:"field"`
-	Pieces  []secondaryPiece `json:"pieces"`
-	Paused  bool             `json:"paused,omitempty"`
-	Seal    string           `json:"seal"`
+	Version   int                 `json:"version"`
+	Source    secondarySource     `json:"source"`
+	Table     string              `json:"table"`
+	Field     string              `json:"field"`
+	Pieces    []secondaryPiece    `json:"pieces"`
+	Paused    bool                `json:"paused,omitempty"`
+	Directory *secondaryCatalogue `json:"directory,omitempty"`
+	Seal      string              `json:"seal"`
 }
 
 type secondaryInfo struct {
@@ -97,22 +99,43 @@ func (m secondaryManifest) seal() string {
 }
 
 func (m secondaryManifest) valid(src secondarySource, id string) bool {
-	if m.Version != 1 || m.Source.Kind != src.Kind || m.Source.ID != src.ID ||
+	if m.Source.Kind != src.Kind || m.Source.ID != src.ID ||
 		!recipeStoreHashValid(m.Source.Revision) || m.id() != id || m.Seal != m.seal() || m.Table == "" || m.Field == "" {
 		return false
 	}
-	seen := make(map[string]bool, len(m.Pieces))
-	for _, p := range m.Pieces {
+	if m.Directory == nil {
+		if m.Version != 1 {
+			return false
+		}
+	} else if m.Version != 2 || (src.Kind != "segments" && src.Kind != "live") || len(m.Pieces) >= tableSegmentPageSize ||
+		m.pieceCount() > tableSegmentPageSize*tableSegmentMaxPages || !m.Directory.valid() ||
+		!m.Paused && m.Directory.RepairBase != "" {
+		return false
+	}
+	return secondaryValidPieces(m.Pieces)
+}
+
+func secondaryValidTypes(types []string) bool {
+	if len(types) > 3 {
+		return false
+	}
+	for _, t := range types {
+		if t != "integer" && t != "text" && t != "boolean" {
+			return false
+		}
+	}
+	return true
+}
+
+func secondaryValidPieces(pieces []secondaryPiece) bool {
+	seen := make(map[string]bool, len(pieces))
+	for _, p := range pieces {
 		if !recipeStoreHashValid(p.Revision) || seen[p.Revision] || !recipeStoreHashValid(p.Shard.Digest) ||
-			p.Shard.Bytes < int64(secondaryShardHeader) || p.Shard.Bytes > 512<<20 || p.Shard.Count > p.Rows || len(p.Types) > 3 {
+			p.Shard.Bytes < int64(secondaryShardHeader) || p.Shard.Bytes > 512<<20 || p.Shard.Count > p.Rows ||
+			!secondaryValidTypes(p.Types) || !p.secondaryBounds.valid() {
 			return false
 		}
 		seen[p.Revision] = true
-		for _, t := range p.Types {
-			if t != "integer" && t != "text" && t != "boolean" {
-				return false
-			}
-		}
 	}
 	return true
 }
@@ -124,17 +147,20 @@ func (f secondaryFile) info(src secondarySource, d secondaryData) secondaryInfo 
 		state = "damaged"
 	} else if src != m.Source || !d.allows(m.Table, m.Field) {
 		state = "stale"
-	} else if m.Paused || len(m.Pieces) < len(d.Parts) {
-		state = "updating"
-	} else if len(m.Pieces) > len(d.Parts) {
+	} else if !m.prefixOf(d) {
 		state = "damaged"
+	} else if m.Paused || m.pieceCount() < d.partCount() {
+		state = "updating"
 	}
-	i := secondaryInfo{Table: m.Table, Field: m.Field, State: state, ETag: f.tag, Parts: len(m.Pieces), TotalParts: len(d.Parts)}
+	i := secondaryInfo{Table: m.Table, Field: m.Field, State: state, ETag: f.tag, Parts: m.pieceCount(), TotalParts: d.partCount()}
 	types := map[string]bool{}
-	for n, p := range m.Pieces {
-		if src == m.Source && (n >= len(d.Parts) || p.Revision != d.Parts[n].Revision) {
-			i.State = "damaged"
+	if c := m.Directory; c != nil {
+		i.Keys, i.Rows, i.Bytes = c.Keys, c.Rows, c.Bytes
+		for _, t := range c.Types {
+			types[t] = true
 		}
+	}
+	for _, p := range m.Pieces {
 		i.Keys += int64(p.Shard.Count)
 		i.Rows += int64(p.Rows)
 		i.Bytes += p.Shard.Bytes
@@ -207,7 +233,7 @@ func loadSecondaryIndex(pin tableStorePin, src secondarySource, id string) (seco
 func (m secondaryManifest) save(ctx context.Context, pin tableStorePin) error {
 	m.Seal = m.seal()
 	raw, err := json.Marshal(m)
-	if err != nil || len(raw) > secondaryMaxManifest {
+	if err != nil || len(raw) > secondaryMaxManifest || m.Directory != nil && len(raw) > secondaryCatalogueLimit {
 		return fmt.Errorf("the secondary index catalogue is too large")
 	}
 	return pin.save(ctx, m.path(pin), raw)
@@ -222,6 +248,7 @@ func (m secondaryManifest) collect(ctx context.Context, pin tableStorePin, part 
 	p.Revision, p.Rows = part.Revision, data.Count
 	entries := make([]secondaryEntry, 0, min(data.Count, 65536))
 	kinds := map[string]bool{}
+	var low, high string
 	size := 0
 	for i := uint32(0); i < data.Count; i++ {
 		if i%256 == 0 && ctx.Err() != nil {
@@ -239,7 +266,18 @@ func (m secondaryManifest) collect(ctx context.Context, pin tableStorePin, part 
 			return p, fmt.Errorf("one saved part exceeds the secondary key budget. Choose a smaller column")
 		}
 		kinds[value.Kind] = true
+		if m.Version == 2 {
+			if low == "" || key < low {
+				low = key
+			}
+			if high == "" || key > high {
+				high = key
+			}
+		}
 		entries = append(entries, secondaryEntry{Key: key, Row: i})
+	}
+	if low != "" && len(low) <= secondaryBoundLimit && len(high) <= secondaryBoundLimit {
+		p.Low, p.High = []byte(low), []byte(high)
 	}
 	p.Types = secondaryNames(kinds)
 	dir := m.shardDir(pin)
@@ -327,7 +365,7 @@ func (m secondaryManifest) drop(ctx context.Context, pin tableStorePin) error {
 	if err := updateapply.CheckPath(m.path(pin)); err != nil {
 		return err
 	}
-	if err := m.release(pin, nil); err != nil {
+	if err := m.releaseAll(ctx, pin); err != nil {
 		return err
 	}
 	root, err := os.OpenRoot(m.Source.dir(pin))
@@ -358,6 +396,9 @@ func (m secondaryManifest) build(ctx context.Context, pin tableStorePin, d secon
 	}
 	if prior.broken && !repair {
 		return fmt.Errorf("the secondary catalogue is damaged. Rebuild this index")
+	}
+	if d.sequence != nil || prior.manifest.Directory != nil {
+		return m.buildSequence(ctx, pin, d, prior, repair)
 	}
 	byDigest := make(map[string]secondaryPiece, len(prior.manifest.Pieces))
 	if !repair {

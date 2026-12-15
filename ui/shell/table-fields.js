@@ -14,7 +14,9 @@ window.GatewayTableFields=(()=>{
     let session,sheet,followSerial=0;
     // The chooser only changes presentation. The Index dialog owns raw retention.
     let chooserRequest;
+    const columns=window.GatewayTableColumns;
     const hiddenFields=window.GatewayBitcoinSheet.defaults();
+    columns?.hydrate(hiddenFields);
     const chooser=make('div',undefined,'sheet-field-chooser');
     chooser.id='tf-field-chooser';chooser.popover='auto';chooser.setAttribute('role','dialog');chooser.setAttribute('aria-label','Table fields');
     const fieldsButton=button('Fields',()=>chooser.matches(':popover-open')?chooser.hidePopover():showFields());
@@ -42,14 +44,17 @@ window.GatewayTableFields=(()=>{
       const visibility=make('div',undefined,'sheet-field-presets');
       const noMatch=make('p','No matching fields. Try a field name or a section.','sheet-no-match');
       noMatch.hidden=true;noMatch.setAttribute('role','status');
-      function setVisibility(hidden){
-        hiddenFields.clear();
-        for(const field of hidden)hiddenFields.add(field);
-        for(const box of list.querySelectorAll('label[data-choice] input'))box.checked=!hiddenFields.has(box.dataset.field);
+      function setVisibility(reset){
+        if(columns)columns.preset(hiddenFields,reset);
+        else{
+          hiddenFields.clear();
+          if(reset)for(const field of defaults())hiddenFields.add(field);
+        }
+        for(const box of list.querySelectorAll('[data-choice] input'))box.checked=!hiddenFields.has(box.dataset.field);
         applyFields();
       }
-      visibility.append(button('Restore defaults',()=>setVisibility(defaults())),
-        button('Show all Bitcoin columns',()=>setVisibility([])));
+      visibility.append(button('Restore defaults',()=>setVisibility(true)),
+        button('Show all Bitcoin columns',()=>setVisibility(false)));
       const actions=chooser.querySelector('.sheet-field-actions');
       chooser.replaceChildren(heading,...(actions?[actions]:[]),search,visibility,list);
       const groups=[],opened=new Set();
@@ -76,18 +81,24 @@ window.GatewayTableFields=(()=>{
         const keys=grids[group],kind=group==='headers'?'blocks':group,title=group==='headers'?'Header':titles[group];
         const section=details(title,list);section.open=group==='blocks';
         groups.push(section);section.dataset.group=group;
-        // Calculated columns are edited here. Visibility switches below
-        // continue to control only the original Bitcoin columns.
+        // Visibility never removes a formula or changes its dependencies.
         if(group!=='headers')for(const field of formulas?.fields(kind)||[]){
           const {label,detail}=formulas.access(field);
           const item=button(field.name,()=>{
             chooser.hidePopover();formulas.inspect(kind,undefined,field.name,true);
           });
-          item.dataset.choice=[title,field.name,'formula',field.source,label].join(' ').toLowerCase();
+          const choice=[title,field.name,'formula',field.source,label].join(' ').toLowerCase();
           item.title=field.source+' · '+detail;
           item.setAttribute('aria-label','Edit '+field.name);
           item.setAttribute('aria-description',label+'. '+detail);
-          item.append(formulas.badge(field));section.append(item);
+          item.append(formulas.badge(field));
+          if(columns){
+            const line=make('div',undefined,'tc-formula-choice'),box=make('input'),key='formula:'+field.name;
+            line.dataset.choice=choice;box.type='checkbox';box.dataset.field=columns.track(group,key);
+            box.checked=!hiddenFields.has(box.dataset.field);box.setAttribute('aria-label','Show '+field.name);
+            box.onchange=()=>{columns.setField(hiddenFields,group,key,!box.checked);applyFields();};
+            line.append(box,item);section.append(line);
+          }else{item.dataset.choice=choice;section.append(item);}
         }
         for(const [i,key] of keys.entries()){
           const box=make('input'),id=kind+'.'+key;
@@ -107,7 +118,11 @@ window.GatewayTableFields=(()=>{
           if(def){
             item.dataset.choice+=' formula derived '+def.source.toLowerCase();
           }
-          box.onchange=()=>{if(box.checked)hiddenFields.delete(id);else hiddenFields.add(id);applyFields()};
+          box.onchange=()=>{
+            if(columns)columns.setField(hiddenFields,group,key,!box.checked);
+            else if(box.checked)hiddenFields.delete(id);else hiddenFields.add(id);
+            applyFields();
+          };
           section.append(item);
         }
       }
@@ -171,7 +186,7 @@ window.GatewayTableFields=(()=>{
       session=new AbortController();
       listing.replaceChildren();
       sheet=window.GatewayBitcoinSheet.mount({
-        parent:listing,kind:'blocks',hiddenFields,formulas,request,
+        parent:listing,kind:'blocks',hiddenFields,columnsChanged:applyFields,formulas,request,
         signal:session.signal,initialHeight,
         describe:row=>'Block '+row.height,selectRow:(data,wait)=>selectRow(coordinates(data),wait),
         prepareBlock:row=>mountBlock(row,session.signal)
@@ -248,7 +263,7 @@ window.GatewayTableFields=(()=>{
         const tokens=kind==='script';
         const rowFor=data=>({block_hash:current.block_hash,...base,...data});
         window.GatewayBitcoinSheet.mount({
-          parent,kind,hiddenFields,formulas,ancestors:{block:{...blockRow,...current},tx:tokens?base.tx:base._tx},coords:{height:current.height,block_hash:current.block_hash,...coords},request:nestedRequest,signal,
+          parent,kind,hiddenFields,columnsChanged:applyFields,formulas,ancestors:{block:{...blockRow,...current},tx:tokens?base.tx:base._tx},coords:{height:current.height,block_hash:current.block_hash,...coords},request:nestedRequest,signal,
           selectRow:(data,wait)=>selectRow(coordinates({height:current.height,block_hash:current.block_hash,
             transaction_count:current.transaction_count,...(tokens?base.row:base),...data}),wait),
           describe:data=>tokens?'Token '+data.token_index:position(kind,rowFor(data)),

@@ -7,12 +7,13 @@ window.GatewaySheetSizing=function(table,headers,body,signal){
   const columns=[];
   table.prepend(group);
   table.classList.add('sheet-sized');
-  const manual=new WeakMap(),minimum=48;
+  const manual=new WeakMap(),limits=new WeakMap(),minimum=48;
   let natural=[],frame,available,checkbox;
   function layout(){
     if(!natural.length)return;
     if(natural.length!==headers.length)return;
-    const widths=natural.map((w,i)=>headers[i].hidden?0:manual.get(headers[i])??w);
+    const widths=natural.map((w,i)=>headers[i].hidden?0:
+      Math.max(limits.get(headers[i])||minimum,manual.get(headers[i])??w));
     const total=widths.reduce((sum,w)=>sum+w,0),auto=widths.filter((w,i)=>w&&!manual.has(headers[i])).length;
     const visible=columns.filter((_,i)=>!headers[i].hidden);
     if(group.children.length!==visible.length||visible.some((col,i)=>col!==group.children[i]))group.replaceChildren(...visible);
@@ -40,7 +41,15 @@ window.GatewaySheetSizing=function(table,headers,body,signal){
     table.classList.add('sheet-measuring');
     const style=getComputedStyle(headers[0]);
     const inset=parseFloat(style.paddingLeft)+parseFloat(style.paddingRight)+parseFloat(style.borderRightWidth);
-    natural=headers.map(th=>Math.max(minimum,Math.ceil(th.firstElementChild.getBoundingClientRect().width+(th.querySelector('.sheet-filter')?.offsetWidth||0)+(th.hasAttribute('data-bitcoin-formula')?th.querySelector('.sheet-sort').offsetWidth:0)+inset+4)));
+    natural=headers.map(th=>{
+      const filter=th.querySelector('.sheet-filter')?.offsetWidth||0,move=th.querySelector('.tc-button')?.offsetWidth||0;
+      const sort=th.hasAttribute('data-bitcoin-formula')?th.querySelector('.sheet-sort').offsetWidth:0;
+      const controls=filter+sort+inset+4+(move?move+3:0);
+      // Keep each heading's filter and move button reachable at minimum width.
+      const min=move?Math.ceil(controls+22):minimum;
+      limits.set(th,min);th.querySelector('.sheet-resize').setAttribute('aria-valuemin',min);
+      return Math.max(min,Math.ceil(th.firstElementChild.getBoundingClientRect().width+controls));
+    });
     let tick;
     for(const row of body.rows){
       if(!row.hasAttribute('data-position'))continue;
@@ -79,7 +88,7 @@ window.GatewaySheetSizing=function(table,headers,body,signal){
     th.append(grip);
     let drag;
     function resize(width){
-      manual.set(th,Math.max(minimum,Math.round(width)));
+      manual.set(th,Math.max(limits.get(th)||minimum,Math.round(width)));
       layout();
     }
     function fit(){manual.delete(th);schedule();}

@@ -1,12 +1,8 @@
 {
   "name": "Outpoints and UTXO inputs",
   "description": "Original input and output coordinates, spend references, UTXO creation rules and lookup keys. An eligible output can still be spent. Only replaying history can establish current ownership.",
-  "functions": [
-    "function COINBASE_TEXT(hex) {\n  \"use bytes\";\n  if (hex === null) return null;\n  if (hex.length % 2 || hex.length > 200) throw Error(\"Expected up to 100 bytes of coinbase script.\");\n  const printable = \" !\\\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\\\]^_`abcdefghijklmnopqrstuvwxyz{|}~\";\n  const runs = [];\n  let text = \"\";\n  for (let i = 0; i <= hex.length; i += 2) {\n    const byte = i < hex.length ? Number(\"0x\" + hex.slice(i, i + 2)) : 0;\n    if (byte >= 32 && byte <= 126) {\n      text += printable.at(byte - 32);\n    } else {\n      if (text.length >= 3) runs.push(text);\n      text = \"\";\n    }\n  }\n  return runs.join(\" · \");\n}"
-  ],
-  "descriptions": [
-    "Read printable ASCII runs of at least three bytes from the first coinbase input script, as displayed by Gateway 0.7.9. Push-length bytes can also be printable, as in the E before the Genesis headline."
-  ],
+  "functions": [],
+  "descriptions": [],
   "formulas": [
     {
       "scope": "transactions",

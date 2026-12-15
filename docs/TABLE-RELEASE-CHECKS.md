@@ -2,16 +2,23 @@
 
 Use the [portable walkthrough](TABLE-INDEXING.md), [clean checkout checks](TABLE-OFFLINE-TESTS.md), [field plan](TABLE-PARITY-PLAN.md) and [46-example inventory](TABLE-RECIPE-INVENTORY.md). This is a development checkpoint. Full Bitcoin body replay and release approval remain open.
 
+## One function list
+
+- A blank recipe shows 48 built-ins. Desktop and phone browsers opened each definition read-only, saved 48 editable copies and checked names, call links, descriptions and fingerprints. The worker ran another set of copies with all calls redirected to copies.
+- Adding any single field from the library leaves personal functions unchanged. A recipe with all 110 supplied formulas has room for 18 more definitions.
+- [Previous Table exports](../testdata/table-previous-functions.json) cover an unchanged Script type and an edited function with a naming conflict. The old version of the complete library also opened with zero extra functions. A browser autosave remained intact on open. Editing a description outside Gateway caused import to stop before replacing the active recipe.
+- The connected restart checks at 1,360 and 320 pixels verified 173 output rows from saved Bitcoin data. A saved result using the previous bundled functions was refused until recalculation. These checks used disposable profiles and touch emulation for the narrow layout.
+
 ## Function fingerprints and shared formulas
 
-- The engine tests change each of the 30 built-ins in isolation. Changes reach callers through other functions and through named fields. The Genesis test covers a changed double hash with unchanged formula text. Unrelated formulas keep their identities.
+- The engine tests change each of the 48 built-ins in isolation. Changes reach callers through other functions and through named fields. The Genesis test covers a changed double hash with unchanged formula text. Unrelated formulas keep their identities.
 - The seven length expressions now measure the CompactSize prefix with one function. The two downstream block totals inherit the final transaction test from Block stripped bytes. Ordered, reversed and filtered comparisons include 3,139 transactions in the public block at height 792,435.
 - Desktop and narrow browser checks opened earlier workbooks for editing, checked the current export against the library, rejected an altered formula or description and preserved edited upstream conditions. Connected Windows runs at 1,360 and 320 pixels saved all 65 optional fields, restarted without source blocks, replayed 173 outputs, and rejected a previous-generation workbook presented as a saved result. The last check substituted the catalogue response in an isolated browser.
 - Portable recovery used a disposable profile for six launches. It checked stale definitions, corrupted content, incorrect values with recomputed checksums, a missing header and recovery. Saved state tests also cover changed nested helpers, a 513-block continuation and an unrelated function edit.
 
 ## Field library
 
-The [field catalogue](TABLE-INDEX-FIELDS.md) lists 65 optional formulas and 18 editable functions across five groups. [The mapping to 0.7.9](TABLE-079-FIELD-AUDIT.md) covers the 11 index and service families. Adding these fields leaves the existing historical calculations separate.
+The [field catalogue](TABLE-INDEX-FIELDS.md) lists 65 optional formulas across five groups. All 48 built-in functions appear in **Functions** before any field is selected. [The mapping to 0.7.9](TABLE-079-FIELD-AUDIT.md) covers the 11 index and service families. Adding these fields leaves the existing historical calculations separate.
 
 - Individual additions, linked fields, matching definitions, conflicting functions, capacity and export round trips passed. The standard offline suite ran 19 JavaScript scripts and 113 Go tests.
 - On connected Windows builds at widths of 1,360 and 320 pixels, a fresh recipe selected Destination with its dependencies, then imported and exported all 65 fields. A restart in a new browser with the test source blocks withheld replayed the saved calculation for blocks 0–170. All 173 output rows matched without new block downloads. The narrow test used an emulated touch viewport.

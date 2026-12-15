@@ -468,6 +468,354 @@ host.GatewayExpressions=(()=>{
     return VALUE(value) >> shift;
   }
 
+  // Payment destinations
+  function PAYMENT_HEX(bytes) {
+    "use bytes";
+    if (typeof bytes !== "string" || bytes.length % 2 || bytes.length > 134) return null;
+    const text = bytes.toLowerCase();
+    for (let i = 0; i < text.length; i++) {
+      if (!"0123456789abcdef".includes(text.at(i))) return null;
+    }
+    return text;
+  }
+  function PAYMENT_SCRIPT_TYPE(script) {
+    "use bytes";
+    if (typeof script !== "string" || script.length % 2) return null;
+    // Only OP_RETURN can match a script longer than a 65-byte key and its two opcodes.
+    if (script.length > 134) return script.slice(0, 2).toLowerCase() === "6a" ? "op_return" : "nonstandard";
+    const s = PAYMENT_HEX(script);
+    if (s === null) return null;
+    if (s.length === 50 && s.startsWith("76a914") && s.endsWith("88ac")) return "p2pkh";
+    if (s.length === 46 && s.startsWith("a914") && s.endsWith("87")) return "p2sh";
+    if (s.length === 44 && s.startsWith("0014")) return "p2wpkh";
+    if (s.length === 68 && s.startsWith("0020")) return "p2wsh";
+    if (s.length === 68 && s.startsWith("5120")) return "p2tr";
+    if (s.startsWith("6a")) return "op_return";
+    if ((s.length === 70 && s.startsWith("21") || s.length === 134 && s.startsWith("41")) && s.endsWith("ac")) return "p2pk";
+    return "nonstandard";
+  }
+  function PAYMENT_BASE58(version, hash) {
+    "use bytes";
+    const payload = PAYMENT_HEX(hash);
+    if (payload === null || payload.length !== 40 || (version !== 0n && version !== 5n)) return null;
+    const body = version.toString(16).padStart(2, "0") + payload;
+    const all = body + HASH256(body).slice(0, 8);
+    const alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    let number = BigInt("0x" + all);
+    let result = "";
+    while (number > 0n) {
+      result = alphabet.at(Number(number % 58n)) + result;
+      number /= 58n;
+    }
+    for (let i = 0; all.slice(i, i + 2) === "00"; i += 2) result = "1" + result;
+    return result;
+  }
+  function PAYMENT_WITNESS(version, program) {
+    "use bytes";
+    const data = PAYMENT_HEX(program);
+    if (data === null || (version !== 0n && version !== 1n)) return null;
+    if (data.length !== 64 && !(version === 0n && data.length === 40)) return null;
+    // Expand the high bits of b and c, separator, low bits, then witness version.
+    const words = [3, 3, 0, 2, 3, Number(version)];
+    let acc = 0;
+    let bits = 0;
+    for (let i = 0; i < data.length; i += 2) {
+      acc = ((acc << 8) | parseInt(data.slice(i, i + 2), 16)) & 4095;
+      bits += 8;
+      while (bits >= 5) {
+        bits -= 5;
+        words.push((acc >>> bits) & 31);
+      }
+    }
+    if (bits) words.push((acc << (5 - bits)) & 31);
+    const generator = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
+    let check = 1;
+    for (let i = 0; i < words.length + 6; i++) {
+      const top = check >>> 25;
+      check = ((check & 0x1ffffff) << 5) ^ (i < words.length ? words.at(i) : 0);
+      for (let bit = 0; bit < 5; bit++) {
+        if ((top >>> bit) & 1) check ^= generator.at(bit);
+      }
+    }
+    check ^= version === 0n ? 1 : 0x2bc830a3;
+    const alphabet = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+    let address = "bc1";
+    for (let i = 5; i < words.length; i++) address += alphabet.at(words.at(i));
+    for (let shift = 25; shift >= 0; shift -= 5) address += alphabet.at((check >>> shift) & 31);
+    return address;
+  }
+  function PAYMENT_ADDRESS(script) {
+    "use bytes";
+    if (typeof script !== "string" || script.length > 68) return null;
+    const kind = PAYMENT_SCRIPT_TYPE(script);
+    if (kind === "p2pkh") return PAYMENT_BASE58(0n, script.slice(6, -4));
+    if (kind === "p2sh") return PAYMENT_BASE58(5n, script.slice(4, -2));
+    if (kind === "p2wpkh" || kind === "p2wsh") return PAYMENT_WITNESS(0n, script.slice(4));
+    if (kind === "p2tr") return PAYMENT_WITNESS(1n, script.slice(4));
+    return null;
+  }
+  function PAYMENT_PUBLIC_KEY(script) {
+    "use bytes";
+    if (PAYMENT_SCRIPT_TYPE(script) !== "p2pk") return null;
+    const key = script.slice(2, -2).toLowerCase();
+    const prefix = key.slice(0, 2);
+    if (key.length === 66 ? prefix !== "02" && prefix !== "03" : prefix !== "04") return null;
+    const p = (1n << 256n) - (1n << 32n) - 977n;
+    const x = BigInt("0x" + key.slice(2, 66));
+    if (x >= p) return null;
+    const rhs = (x * x * x + 7n) % p;
+    let y = 1n;
+    if (prefix === "04") {
+      y = BigInt("0x" + key.slice(66));
+      if (y >= p) return null;
+    } else {
+      // For this prime a square root, when present, is rhs raised to (p + 1) / 4.
+      let base = rhs;
+      for (let power = (p + 1n) >> 2n; power > 0n; power >>= 1n) {
+        if (power & 1n) y = (y * base) % p;
+        base = (base * base) % p;
+      }
+    }
+    return y * y % p === rhs ? key : null;
+  }
+  function PAYMENT_POSITION_KEY(height, tx, output) {
+    if (typeof height !== "bigint" || typeof tx !== "bigint" || typeof output !== "bigint") return null;
+    if (height < 0n || height > 0x7fffffffffffffffn || tx < 0n || tx > 0xffffffffn || output < 0n || output > 0xffffffffn) return null;
+    return height.toString(16).padStart(16, "0") + tx.toString(16).padStart(8, "0") + output.toString(16).padStart(8, "0");
+  }
+
+  // Blocks and transactions
+  function UTC_BLOCK_TIME(seconds) {
+    if (seconds === null) return null;
+    if (seconds < 0n || seconds > 4294967295n) throw Error("Expected a Bitcoin header timestamp.");
+    let days = seconds / 86400n;
+    let year = 1970;
+    for (; year <= 2106; year++) {
+      const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+      const span = leap ? 366n : 365n;
+      if (days < span) break;
+      days -= span;
+    }
+    const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+    const months = [31n, leap ? 29n : 28n, 31n, 30n, 31n, 30n, 31n, 31n, 30n, 31n, 30n, 31n];
+    let month = 0;
+    while (days >= months.at(month)) {
+      days -= months.at(month);
+      month++;
+    }
+    return String(year) + "-" + String(month + 1).padStart(2, "0") + "-" +
+      String(days + 1n).padStart(2, "0") + "T" + String(seconds / 3600n % 24n).padStart(2, "0") +
+      ":" + String(seconds / 60n % 60n).padStart(2, "0") + ":" + String(seconds % 60n).padStart(2, "0") + "Z";
+  }
+  function READ_LE_UINT(hex, position, width) {
+    "use bytes";
+    if (hex === null || position === null || width === null) return null;
+    const start = Number(position);
+    const size = Number(width);
+    if (size < 1 || size > 8 || start < 0 || (start + size) * 2 > hex.length) throw Error("Truncated integer.");
+    let value = 0n;
+    for (let i = start + size - 1; i >= start; i--) {
+      const pair = hex.slice(i * 2, i * 2 + 2);
+      value = (value << 8n) + BigInt("0x" + pair);
+    }
+    return value;
+  }
+  function READ_COMPACT_SIZE(hex, position) {
+    "use bytes";
+    const tag = READ_LE_UINT(hex, position, 1n);
+    if (tag === null || tag < 253n) return tag;
+    const width = tag === 253n ? 2n : tag === 254n ? 4n : 8n;
+    const value = READ_LE_UINT(hex, position + 1n, width);
+    if (COMPACT_SIZE_LEN(value) !== width + 1n) throw Error("Noncanonical CompactSize integer.");
+    return value;
+  }
+  function OUTPUT_TOTAL(hex) {
+    "use bytes";
+    if (hex === null) return null;
+    const end = BigInt(hex.length) / 2n - 4n;
+    let cursor = 4n;
+    const inputs = READ_COMPACT_SIZE(hex, cursor);
+    cursor += COMPACT_SIZE_LEN(inputs);
+    if (inputs < 1n || inputs * 41n > end - cursor) throw Error("Expected a transaction without witness bytes.");
+    for (let i = 0n; i < inputs; i++) {
+      cursor += 36n;
+      const size = READ_COMPACT_SIZE(hex, cursor);
+      cursor += COMPACT_SIZE_LEN(size) + size + 4n;
+    }
+    const outputs = READ_COMPACT_SIZE(hex, cursor);
+    cursor += COMPACT_SIZE_LEN(outputs);
+    if (outputs < 1n || outputs * 9n > end - cursor) throw Error("Invalid output count.");
+    let total = 0n;
+    for (let i = 0n; i < outputs; i++) {
+      total += READ_LE_UINT(hex, cursor, 8n);
+      cursor += 8n;
+      const size = READ_COMPACT_SIZE(hex, cursor);
+      cursor += COMPACT_SIZE_LEN(size) + size;
+    }
+    if (cursor !== end || hex.length % 2) throw Error("Transaction length mismatch.");
+    return total;
+  }
+  function COUNT_FLAGS_BEFORE(flag) {
+    "use prefix";
+    if (this.position === 0n) return 0n;
+    return this.previous + (flag === null ? 0n : 1n);
+  }
+
+  // Outpoints and UTXO inputs
+  function COINBASE_TEXT(hex) {
+    "use bytes";
+    if (hex === null) return null;
+    if (hex.length % 2 || hex.length > 200) throw Error("Expected up to 100 bytes of coinbase script.");
+    const printable = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    const runs = [];
+    let text = "";
+    for (let i = 0; i <= hex.length; i += 2) {
+      const byte = i < hex.length ? Number("0x" + hex.slice(i, i + 2)) : 0;
+      if (byte >= 32 && byte <= 126) {
+        text += printable.at(byte - 32);
+      } else {
+        if (text.length >= 3) runs.push(text);
+        text = "";
+      }
+    }
+    return runs.join(" · ");
+  }
+
+  // Sat issuance
+  function SATS_BEFORE_HEIGHT(height) {
+    if (typeof height !== "bigint" || height < 0n) return null;
+    let total = 0n;
+    let subsidy = 5000000000n;
+    for (let left = height; left > 0n && subsidy > 0n; left -= 210000n) {
+      const blocks = left < 210000n ? left : 210000n;
+      total += subsidy * blocks;
+      subsidy >>= 1n;
+    }
+    return total;
+  }
+  function SAT_RARITY(height, offset = 0n) {
+    const first = SATS_BEFORE_HEIGHT(height);
+    if (first === null || typeof offset !== "bigint" || offset < 0n) return null;
+    if (first + offset >= SATS_BEFORE_HEIGHT(height + 1n)) return null;
+    if (offset > 0n) return "common";
+    if (height === 0n) return "mythic";
+    if (height % 1260000n === 0n) return "legendary";
+    if (height % 210000n === 0n) return "epic";
+    if (height % 2016n === 0n) return "rare";
+    return "uncommon";
+  }
+  function SAT_NAME(number) {
+    const supply = SATS_BEFORE_HEIGHT(33n * 210000n);
+    if (typeof number !== "bigint" || number < 0n || number >= supply) return null;
+    const letters = "abcdefghijklmnopqrstuvwxyz";
+    let name = "";
+    for (let n = supply - number; n > 0n; n /= 26n) {
+      n -= 1n;
+      name = letters.at(Number(n % 26n)) + name;
+    }
+    return name;
+  }
+  function SAT_PERCENTILE(number) {
+    const supply = SATS_BEFORE_HEIGHT(33n * 210000n);
+    if (typeof number !== "bigint" || number < 0n || number >= supply) return null;
+    const text = String(Number(number) / Number(supply - 1n) * 100);
+    // Expand very small percentages without rounding or printing an exponent.
+    const exponent = text.indexOf("e-");
+    if (exponent < 0) return text + "%";
+    const zeros = Number(text.slice(exponent + 2)) - 1;
+    return "0." + "0".repeat(zeros) + text.slice(0, exponent).replace(".", "") + "%";
+  }
+
+  // Witness scripts and reveals
+  function READ_ORD_ENVELOPE(hex, occurrence, part) {
+    "use bytes";
+    if (hex === null || occurrence === null || occurrence < 0n || hex.length % 2) return null;
+    let p = 0;
+    let stage = 0;
+    let start = 0;
+    let count = 0n;
+    let found = null;
+    let tag = null;
+    let contentType = null;
+    let body = false;
+    let size = 0n;
+    let chunks = [];
+    while (p < hex.length) {
+      const offset = p / 2;
+      const op = Number("0x" + hex.slice(p, p + 2));
+      p += 2;
+      const push = op <= 78;
+      let length = 0;
+      if (push) {
+        length = op;
+        if (op >= 76) {
+          const width = op === 76 ? 1 : op === 77 ? 2 : 4;
+          if (p + width * 2 > hex.length) return null;
+          length = 0;
+          for (let b = width - 1; b >= 0; b--) {
+            length = length * 256 + Number("0x" + hex.slice(p + b * 2, p + b * 2 + 2));
+          }
+          p += width * 2;
+        }
+        if (p + length * 2 > hex.length) return null;
+      }
+      const dataAt = p;
+      p += length * 2;
+      if (stage === 1 && op === 99) {
+        stage = 2;
+        continue;
+      }
+      if (stage === 2 && push && length === 3 && hex.slice(dataAt, p).toLowerCase() === "6f7264") {
+        stage = 3;
+        body = false;
+        size = 0n;
+        chunks = [];
+        tag = null;
+        contentType = null;
+        continue;
+      }
+      if (stage !== 3) {
+        stage = push && length === 0 ? 1 : 0;
+        if (stage === 1) start = offset;
+        continue;
+      }
+      if (op === 104) {
+        if (count === occurrence) {
+          if (part === "offset") found = BigInt(start);
+          if (part === "type") found = contentType;
+          if (body && part === "bytes") found = size;
+          if (body && part === "hash") found = SHA256(chunks.join(""));
+        }
+        count++;
+        stage = 0;
+        continue;
+      }
+      const numeric = op === 79 || (op >= 81 && op <= 96);
+      if (!push && !numeric) {
+        stage = 0;
+        continue;
+      }
+      if (count !== occurrence || part === "count" || part === "offset") continue;
+      const itemBytes = numeric ? 1 : length;
+      if (body && part !== "hash") {
+        size += BigInt(itemBytes);
+        continue;
+      }
+      const data = push ? hex.slice(dataAt, p).toLowerCase() : op === 79 ? "81" : (op - 80).toString(16).padStart(2, "0");
+      if (body) {
+        chunks.push(data);
+      } else if (tag !== null) {
+        if (tag === "01" && contentType === null) contentType = data;
+        tag = null;
+      } else if (data === "") {
+        body = true;
+      } else {
+        tag = data;
+      }
+    }
+    return part === "count" ? count : found;
+  }
+
   const library=new Map();
   const sourceOf=fn=>Function.prototype.toString.call(fn).replace(/\r\n?/g,'\n').replace(/^  /gm,'');
   // A declaration is the source of its signature and optional evaluation mode.
@@ -511,7 +859,29 @@ host.GatewayExpressions=(()=>{
   register(BYTE_LEN,'bytes','Counts the bytes in hexadecimal data.');
   register(BYTE_AT,'bytes, index','Reads one byte at a zero-based index.');
   register(BIT_RSHIFT,'value, count','Shifts the integer right by the specified number of bits.');
+  // Only the import verifier needs to know which names were once supplied
+  // by older recipes. All registered functions share the same runtime.
+  const originalNames=new Set(library.keys());
+  register(PAYMENT_HEX,'bytes',"Normalize one complete payment template or its payload to lowercase hex. The longest recognized script is 67 bytes.");
+  register(PAYMENT_SCRIPT_TYPE,'script',"Classify a Bitcoin locking script by exact byte length and opcodes. A P2PK shape still needs a valid public key.");
+  register(PAYMENT_BASE58,'version, hash',"Encode a 20-byte hash as a mainnet Base58Check payment address. Version 0 identifies a public key hash and version 5 a script hash.");
+  register(PAYMENT_WITNESS,'version, program',"Encode a mainnet v0 witness program in Bech32 or a v1 Taproot program in Bech32m. The checksum includes the bc network prefix.");
+  register(PAYMENT_ADDRESS,'script',"Extract the hash or witness program from one exact payment script. Bare public keys have their own destination field.");
+  register(PAYMENT_PUBLIC_KEY,'script',"Keep the exact SEC encoding of a bare CHECKSIG public key only when its coordinates are on secp256k1.");
+  register(PAYMENT_POSITION_KEY,'height, tx, output',"Encode the 0.7.9 payment history sort key with 16 hex digits for height followed by eight each for transaction and output.");
+  register(UTC_BLOCK_TIME,'seconds',"Format the header timestamp in UTC using the Gregorian calendar. Works independently of the local clock and time zone.");
+  register(READ_LE_UINT,'hex, position, width',"Read one to eight bytes as an unsigned little-endian integer. Position and width are measured in bytes.");
+  register(READ_COMPACT_SIZE,'hex, position',"Read the CompactSize count beginning at a byte offset in a hex string. Reject truncated and non-minimal encodings.");
+  register(OUTPUT_TOTAL,'hex',"Sum output amounts, in satoshis, from a transaction serialized without witness. Includes change and unspendable outputs.");
+  register(COUNT_FLAGS_BEFORE,'flag',"Count earlier transactions with a witness flag in wire order. Transactions without witness omit both marker and flag.");
+  register(COINBASE_TEXT,'hex',"Read printable ASCII runs of at least three bytes from the first coinbase input script, as displayed by Gateway 0.7.9. Push-length bytes can also be printable, as in the E before the Genesis headline.");
+  register(SATS_BEFORE_HEIGHT,'height',"Count the sats scheduled before a block. Halve the integer reward every 210,000 blocks and stop once the reward reaches zero.");
+  register(SAT_RARITY,'height, [offset]',"Classify an issued sat by its block height and zero-based subsidy offset. The first sat uses the highest applicable rarity.");
+  register(SAT_NAME,'number',"Convert a zero-based sat number to its lowercase Ord name. Count back from the final supply using bijective base 26.");
+  register(SAT_PERCENTILE,'number',"Format the sat number as a percentage of the last scheduled sat number. The 0.7.9 display uses floating-point division and plain decimal text.");
+  register(READ_ORD_ENVELOPE,'hex, occurrence, part',"Scan a hexadecimal script in instruction order. Choose count, offset, type (hex), bytes or hash for a zero-based envelope. A malformed push invalidates the script. Absent and empty bodies stay distinct.");
   const builtins=Object.freeze([...library.keys()]);
+  const formerlyBundled=name=>library.has(name)&&!originalNames.has(name);
   for(const {fn,source} of library.values()){
     const calls=[...new Set(Array.from(source.matchAll(/\b([A-Z][A-Z0-9_]*)\(/g),m=>m[1])
       .filter(name=>name!==fn.name&&library.has(name)))];
@@ -596,8 +966,10 @@ host.GatewayExpressions=(()=>{
   // dependencies from expressions. Their identity can check the supplied
   // definitions at import, but cannot authorize a run or reuse saved results.
   const compile=config=>build(config,false);
-  const legacyIdentity=config=>build(config,true);
-  function build({functions=[],formulas=[],external=[],columns=host.GatewayBitcoinSheet?.columns}={},legacy){
+  const legacyIdentity=config=>build(config,true,true);
+  const bundledIdentity=config=>build(config,true,false);
+  function build({functions=[],formulas=[],external=[],columns=host.GatewayBitcoinSheet?.columns}={},identityOnly,legacy=false){
+    const available=identityOnly?originalNames:library;
     if(!Array.isArray(functions)||!Array.isArray(formulas)||!Array.isArray(external)||functions.length+formulas.length+external.length>128)fail('Use up to 128 fields and functions.');
     const custom=new Map(),byScope=new Map(),all=[];
     function define(source,scope){
@@ -615,7 +987,7 @@ host.GatewayExpressions=(()=>{
       if(!/^[\p{L}_][\p{L}\p{N}_ ()%-]{0,63}$/u.test(name)||reserved(name))fail('Choose a valid '+(fn?'function':'field')+' name.');
       const args=fn&&header[2].trim()?header[2].split(',').map(canonical):[];
       if(args.length>32||new Set(args).size!==args.length||args.some(arg=>!/^[a-z_]\w*$/.test(arg)||reserved(arg)))fail('Use distinct parameter names.');
-      if(fn&&builtins.includes(key))fail(name+' is already a built-in function.');
+      if(fn&&available.has(key))fail(name+' is already a built-in function.');
       const native=columns?.[scope]||[];
       if(!fn&&native.some(col=>canonical(col)===key))fail(name+' is already a Bitcoin field.');
       if(!fn&&!byScope.has(scope))byScope.set(scope,new Map());
@@ -629,7 +1001,7 @@ host.GatewayExpressions=(()=>{
       const {name,params,source,calls=[]}=item||{};
       if(typeof name!=='string'||!/^[a-z_]\w{0,63}$/i.test(name)||reserved(name))fail('Choose a valid external function name.');
       const key=name.toUpperCase();
-      if(builtins.includes(key)||custom.has(key))fail('Duplicate function '+name+'.');
+      if(available.has(key)||custom.has(key))fail('Duplicate function '+name+'.');
       if(!Array.isArray(params)||params.length>32||params.some(p=>typeof p!=='string'||!/^[a-z_$][\w$]*$/i.test(p))||new Set(params).size!==params.length)fail('Use distinct external parameter names.');
       if(typeof source!=='string'||!source.trim()||source.length>16384)fail('Provide JavaScript source up to 16,384 characters.');
       if(!Array.isArray(calls)||calls.length>128||calls.some(n=>typeof n!=='string'||!/^[a-z_]\w{0,63}$/i.test(n)))fail('Invalid external function references.');
@@ -668,7 +1040,7 @@ host.GatewayExpressions=(()=>{
         }else if(kind==='call'){
           entry.calls.add(name);
           const target=custom.get(name);
-          if(!target&&!library.has(name))fail('Unknown function '+name+'.');
+          if(!target&&!available.has(name))fail('Unknown function '+name+'.');
           const arity=target?(target.arity??target.args.length):library.get(name).arity;
           const [lo,hi]=Array.isArray(arity)?arity:[arity,arity];
           if(node.length-2<lo||node.length-2>hi)fail(name+' expects '+(lo===hi?lo:lo+'–'+hi)+' argument'+(hi===1?'':'s')+'.');
@@ -687,7 +1059,7 @@ host.GatewayExpressions=(()=>{
       if(entry.external){
         const calls=[...entry.calls].sort().map(name=>{
           const target=custom.get(name);
-          if(!target&&library.has(name))return [name,builtinFingerprint(name)];
+          if(!target&&available.has(name))return [name,builtinFingerprint(name)];
           if(!target?.external)fail('Unknown external function '+name+' in '+entry.name+'.');
           return [name,link(target)];
         });
@@ -701,7 +1073,7 @@ host.GatewayExpressions=(()=>{
     }
     for(const entry of all)link(entry);
     const fingerprint=digest(all.map(e=>e.fingerprint).sort());
-    if(legacy)return Object.freeze({fingerprint,functions:Object.freeze([...custom.values()].map(e=>
+    if(identityOnly)return Object.freeze({fingerprint,functions:Object.freeze([...custom.values()].map(e=>
       Object.freeze({name:e.name,sourceHash:SHA256_TEXT(e.source),fingerprint:e.fingerprint})))});
     const describe=e=>Object.freeze({external:!!e.external,name:e.name,source:e.source,scope:e.scope,fingerprint:e.fingerprint,
       sourceHash:SHA256_TEXT(e.source),mode:e.mode||'value',
@@ -856,7 +1228,7 @@ host.GatewayExpressions=(()=>{
     if(!text||text.length>120000)fail('Expected a state recipe up to 120,000 characters');
     return statePlan(JSON.parse(text)).revision;
   }
-  return Object.freeze({compile,legacyIdentity,builtins,summable,inspectBuiltin,requestPositions,batchMilliseconds,
+  return Object.freeze({compile,legacyIdentity,bundledIdentity,formerlyBundled,builtins,summable,inspectBuiltin,requestPositions,batchMilliseconds,
     ruleText,packageDigest,recipeRevision,statePlan,stateRevision,resultLimits,rangeIssue});
 })();
 })(typeof window==='undefined'?globalThis:window);

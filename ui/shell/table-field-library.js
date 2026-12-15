@@ -1,7 +1,6 @@
 'use strict';
-// A library entry is a normal workbook fragment. The editor validates its
-// functions and compiles its expressions before anything can be selected.
-// No category may supply an evaluator, an index hook or a storage policy.
+// The library supplies field formulas. Every shipped function is already
+// available in a blank workbook, independent of field visibility or selection.
 (function(host){
   const files=['address','chain','outpoints','issuance','scripts'];
   const norm=s=>s.trim().toLowerCase();
@@ -11,13 +10,11 @@
   const functionID=f=>f.name.toUpperCase();
   const verify=(ok,message)=>{if(!ok)throw Error(message)};
   function join(templates){
-    const book={name:'Field library',formulas:[],functions:[],descriptions:[]},rows=[];
+    const book={name:'Field library',formulas:[],functions:[]},rows=[];
     for(const t of templates){
-      verify(typeof t.name==='string'&&typeof t.description==='string'&&Array.isArray(t.functions)&&
-        Array.isArray(t.formulas)&&t.descriptions?.length===t.functions.length,'Invalid library group.');
+      verify(typeof t.name==='string'&&typeof t.description==='string'&&Array.isArray(t.formulas)&&
+        !t.functions?.length&&!t.descriptions?.length,'The field library is out of date. Reload Table to use the current formulas.');
       const secondary=new Set(t.secondary||[]);
-      book.functions.push(...t.functions);
-      book.descriptions.push(...t.descriptions);
       for(const f of t.formulas){
         book.formulas.push(f);
         rows.push({group:t.name,description:t.description,secondary:secondary.has(f.source.split('=')[0].trim())});
@@ -26,27 +23,20 @@
     return {book,rows};
   }
   function library(data,rows){
-    const {engine,book}=data;
-    verify(engine.fields.length===rows.length,'Incomplete library.');
-    const fields=index(engine.fields,fieldID),functions=index(engine.functions,functionID);
-    const descriptions=new Map(book.functions.map((text,i)=>[text.trim(),book.descriptions?.[i]||'']));
+    const {engine}=data;
+    verify(engine.fields.length===rows.length&&!engine.functions.length,'Incomplete field library.');
+    const fields=index(engine.fields,fieldID);
     const entries=engine.fields.map((field,i)=>({...rows[i],id:fieldID(field),field}));
-    // Walk only dependencies reachable from a selection. Same-named fields at
-    // a different level do not participate. A helper can call another helper.
+    // Only same-level field references add columns. Calling a function never
+    // creates a personal function or consumes a workbook slot.
     function select(current,keys){
-      const wanted=new Set(),helpers=new Set(),available=index(current.engine.fields,fieldID);
-      const custom=index(current.engine.functions,functionID);
+      const wanted=new Set(),available=index(current.engine.fields,fieldID);
       function visit(entry){
-        const seen=entry.scope?wanted:helpers;
-        if(seen.has(entry))return;
-        seen.add(entry);
-        if(entry.scope)for(const ref of entry.references){
+        if(wanted.has(entry))return;
+        wanted.add(entry);
+        for(const ref of entry.references){
           const linked=fields.get(id(entry.scope,ref));
           if(linked)visit(linked);
-        }
-        for(const name of entry.calls){
-          const helper=functions.get(name.toUpperCase());
-          if(helper)visit(helper);
         }
       }
       for(const key of keys){
@@ -60,28 +50,22 @@
         return false;
       }
       const addFields=engine.fields.filter(f=>wanted.has(f)&&needed(f,available.get(fieldID(f))));
-      const addFunctions=engine.functions.filter(f=>helpers.has(f)&&needed(f,custom.get(functionID(f))));
       const next=current.book,remaining=128-next.functions.length-next.formulas.length;
-      const cost=addFields.length+addFunctions.length;
-      verify(cost<=remaining,'These fields and functions need '+cost+' slots. Your recipe has '+remaining+' left. Select fewer fields.');
-      const incoming={...next,
-        formulas:next.formulas.concat(addFields.map(({scope,source})=>({scope,source}))),
-        functions:next.functions.concat(addFunctions.map(f=>f.source))};
-      if(addFunctions.length)incoming.descriptions=next.functions.map((_,i)=>next.descriptions?.[i]||'')
-        .concat(addFunctions.map(f=>descriptions.get(f.source)||''));
-      const result={book:incoming,fields:addFields,functions:addFunctions};
+      verify(addFields.length<=remaining,'These fields need '+addFields.length+' slots. Your recipe has '+remaining+' left. Select fewer fields.');
+      const incoming={...next,formulas:next.formulas.concat(addFields.map(({scope,source})=>({scope,source})))};
+      const result={book:incoming,fields:addFields};
       // Recompilation against the actual workbook is the final check. A
       // colliding name may never silently bind to a different dependency.
       result.verify=compiled=>{
         const finalFields=index(compiled.fields,fieldID),finalFns=index(compiled.functions,functionID);
         for(const f of [...wanted,...current.engine.fields])
           verify(finalFields.get(fieldID(f))?.fingerprint===f.fingerprint,'Field dependency changed for '+f.name+'.');
-        for(const f of [...helpers,...current.engine.functions])
+        for(const f of current.engine.functions)
           verify(finalFns.get(functionID(f))?.fingerprint===f.fingerprint,'Function dependency changed for '+f.name+'.');
       };
       return result;
     }
-    return {entries,select,fieldID,functions,fields,descriptions};
+    return {entries,select,fieldID,fields};
   }
   function mount({node,id,button,dialog,option,select,prepare,action,message,titles,read,commit}){
     const box=dialog('Field library','library');
@@ -89,7 +73,7 @@
     const query=id(node('input'),'library-search','Search library fields');
     query.type='search';query.placeholder='Search fields';query.autocomplete='off';
     const list=id(node('div',null,'tf-lib-list'),'library-list');
-    const instructions=node('p','Choose fields to add to your recipe. Each formula and its supporting functions remain editable.','tf-description');
+    const instructions=node('p','Choose fields to add to your recipe. All built-in functions are already available in Functions.','tf-description');
     const actions=node('div',null,'tf-actions'),status=id(node('div',null,'tf-status'),'library-status');
     const summary=node('details',null,'tf-lib-plan');
     status.setAttribute('role','status');
@@ -132,11 +116,10 @@
         const supporting=plan.fields.filter(f=>!chosen.has(fieldID(f)));
         dependencies(new Set(supporting.map(fieldID)));
         const extras=supporting.map(f=>f.name);
-        const title=[noun(plan.fields.length,'field'),noun(plan.functions.length,'function')].join(' · ');
+        const title=noun(plan.fields.length,'field');
         summary.append(node('summary',title));
         if(extras.length)summary.append(node('p','Supporting fields · '+extras.join(', ')));
-        if(plan.functions.length)summary.append(node('p','Functions · '+plan.functions.map(f=>f.name).join(', ')));
-        if(!extras.length&&!plan.functions.length)summary.append(node('p','No extra fields or functions required.'));
+        if(!extras.length)summary.append(node('p','No other fields required.'));
         summary.hidden=false;apply.disabled=!plan.fields.length;
       }catch(e){dependencies(new Set());message(e.message,true,status);}
     }
@@ -238,7 +221,7 @@
         const i=data.engine.fields.findIndex(f=>fieldID(f)===fieldID(show));
         commit(data,i);
         box.close();
-        message('Added '+noun(plan.fields.length,'field')+' and '+noun(plan.functions.length,'function')+
+        message('Added '+noun(plan.fields.length,'field')+
           '. '+show.name+' is in '+titles[show.scope]+'.');
       }finally{
         list.inert=false;

@@ -53,7 +53,7 @@ async function check(browser,origin,width){
     await open();
     const before=await workbook();
     const names=await picker.evaluate(()=>[...window.GatewayExpressions.builtins]);
-    assert.equal(names.length,30);
+    assert.equal(names.length,48);
     const offered=await picker.locator('option[value^="builtin:"]').evaluateAll(options=>options.map(o=>o.value.slice(8)));
     assert.deepEqual(offered.sort(),[...names].sort(),'Each built-in must be selectable exactly once');
 

@@ -77,6 +77,23 @@ async function check(browser){
     await el('file').setInputFiles({name:'fields.table.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(packet))});
     await hit(el('confirm-import'));await el('recipe-editor').waitFor({state:'hidden'});
   };
+  const previous=require('../testdata/table-previous-functions.json');
+  async function checkList(own=[]){
+    await hit(el('functions'));
+    const options=el('function-list');
+    const builtins=await options.locator('option[value^="builtin:"]').allTextContents();
+    assert.equal(builtins.length,48);
+    assert.equal(new Set(builtins).size,48);
+    assert(builtins.includes('PAYMENT_HEX')&&builtins.includes('COUNT_FLAGS_BEFORE'));
+    const personal=options.locator('optgroup[label="Your functions"]');
+    assert.equal(await personal.count(),own.length?1:0);
+    assert.deepEqual((await personal.locator('option').allTextContents()).map(label=>label.split('(')[0]),own);
+    await options.selectOption('builtin:PAYMENT_HEX');
+    assert(await el('definition').evaluate(n=>n.readOnly));
+    assert.match(await el('definition').inputValue(),/function PAYMENT_HEX\(/);
+    await page.keyboard.press('Escape');
+    await el('function-editor').waitFor({state:'hidden'});
+  }
   const grid=name=>ws.getByRole('table',{name,exact:true});
   const cell=(level,name)=>grid(level).locator(':scope > tbody > tr[data-position="0"] > td[data-formula="'+name+'"]');
   const expectCell=async(level,name,text)=>{
@@ -88,6 +105,8 @@ async function check(browser){
     await page.goto('/?resolve=table.gateway',{waitUntil:'domcontentloaded'});
     await el('field-menu').waitFor();
     if(stage==='save'){
+      await checkList();
+      assert.equal(await el('insert').locator('option[value="PAYMENT_HEX()"]').count(),1);
       await open();
       assert.equal(await list.locator('.tf-lib-field').count(),65);
       await hit(list.getByLabel('Formula for Destination',{exact:true}));
@@ -98,12 +117,13 @@ async function check(browser){
       await hit(el('library-clear'));
       assert(!(await tick('Outputs / Script type').evaluate(n=>n.indeterminate)));
       await hit(tick('Outputs / Destination'));
-      assert.match(await modal.locator('.tf-lib-plan summary').innerText(),/4 fields.*6 functions/);
+      assert.match(await modal.locator('.tf-lib-plan summary').innerText(),/^4 fields$/);
       await fits(list);await shot('field-library');await add();
       assert.match(await expr.inputValue(),/^Destination = /);
       const first=await exportBook();
-      assert.equal(first.recipe.formulas.length,4);assert.equal(first.recipe.functions.length,6);
-      assert.equal(first.recipe.descriptions.length,6);
+      assert.equal(first.recipe.formulas.length,4);assert.deepEqual(first.recipe.functions,[]);
+      assert.deepEqual(first.dependencies,[]);assert.equal(first.recipe.descriptions,undefined);
+      await checkList();
       await open(true);
       assert(await tick('Outputs / Destination').isDisabled());
       await el('library-search').fill('NotAField123');
@@ -145,9 +165,40 @@ async function check(browser){
       assert.equal(await list.locator('input[type=checkbox]:checked').count(),65);
       await fits(modal);await add();
       const packet=await exportBook();
-      assert.equal(packet.recipe.formulas.length,65);assert.equal(packet.recipe.functions.length,18);
-      assert.equal(packet.recipe.descriptions.length,18);
+      assert.equal(packet.recipe.formulas.length,65);assert.deepEqual(packet.recipe.functions,[]);
+      assert.deepEqual(packet.dependencies,[]);assert.equal(packet.recipe.descriptions,undefined);
       await fs.writeFile(fixture,JSON.stringify(packet),{flag:'wx'});
+      await checkList();
+      // Recover an earlier autosave without overwriting its original source on open.
+      const autosave='gateway.table.workbook.v1';
+      await expr.evaluate((_,[key,data])=>localStorage.setItem(key,JSON.stringify(data)),[autosave,previous.simple]);
+      // Opening the Genesis row above can change the shell's address.
+      // Open Table explicitly, as a new browser session would.
+      await page.goto('/?resolve=table.gateway',{waitUntil:'domcontentloaded'});
+      await el('status').filter({hasText:'Using shared built-in functions'}).waitFor();
+      assert.deepEqual(await expr.evaluate((_,key)=>JSON.parse(localStorage.getItem(key)),autosave),previous.simple);
+      await checkList();
+      const migrated=await exportBook();
+      assert.deepEqual(migrated.recipe.functions,[]);
+      assert.deepEqual(migrated.recipe.formulas,previous.simple.recipe.formulas);
+      await importBook(previous.simple);await checkList();
+      assert.equal((await exportBook()).fingerprint,migrated.fingerprint);
+      await importBook(previous.edited);
+      const names=['MY_PAYMENT_HEX_2','MY_PAYMENT_SCRIPT_TYPE','MY_PAYMENT_HEX','UserTest'];
+      await checkList(names);
+      const changed=await exportBook();
+      assert.deepEqual(changed.recipe.descriptions,previous.edited.recipe.descriptions);
+      assert.equal(changed.recipe.functions.length,4);
+      assert.match(changed.recipe.formulas[0].source,/MY_PAYMENT_SCRIPT_TYPE\(/);
+      await importBook(changed);await checkList(names);
+      const damaged=structuredClone(previous.simple);
+      damaged.recipe.descriptions[0]+='!';await hit(el('recipe'));
+      await el('file').setInputFiles({name:'altered.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(damaged))});
+      await el('recipe-editor').getByRole('alert').filter({hasText:'package has changed'}).waitFor();
+      assert(await el('confirm-import').isHidden());
+      await page.keyboard.press('Escape');
+      assert.equal((await exportBook()).fingerprint,changed.fingerprint);
+      await importBook(packet);
     }else{
       const packet=JSON.parse(await fs.readFile(fixture,'utf8'));
       await importBook(packet);
@@ -183,30 +234,34 @@ async function check(browser){
       const before=await api('table/calculations');
       assert.equal(before.runs.length,1);
       const catalog=structuredClone(before);
-      const prior=require('../testdata/table-legacy-45-fields.json');
-      const item=catalog.runs[0];
-      item.definition.recipe=prior;
-      item.definition.name=prior.recipe.name;
-      item.id=require('node:crypto').createHash('sha256').update(JSON.stringify(item.definition)).digest('hex');
       let writes=0;
       await page.route('**/api/v1/table/calculations',route=>{
         if(route.request().method()==='GET')return route.fulfill({json:catalog});
         writes++;return route.abort();
       });
-      await page.reload({waitUntil:'domcontentloaded'});
-      await hit(el('index'));await hit(el('calc-tab'));
-      await el('calc-source').selectOption(source);
-      const old=el('runs').locator('option').filter({hasText:/Bitcoin fields.* · saved$/}).first();
-      await old.waitFor({state:'attached'});await el('runs').selectOption(await old.getAttribute('value'));
-      await hit(run);
-      await el('calc-message').filter({hasText:'predates function fingerprint checks'}).waitFor();
-      assert.equal(await gridRows.count(),0);
-      assert(await el('run-save').isHidden());
-      assert.equal(writes,0);
+      for(const [prior,reason] of [
+        [require('../testdata/table-legacy-45-fields.json'),'predates function fingerprint checks'],
+        [previous.simple,'earlier function library']
+      ]){
+        const item=catalog.runs[0];
+        item.definition.recipe=prior;
+        item.definition.name=prior.recipe.name;
+        item.id=require('node:crypto').createHash('sha256').update(JSON.stringify(item.definition)).digest('hex');
+        await page.reload({waitUntil:'domcontentloaded'});
+        await hit(el('index'));await hit(el('calc-tab'));
+        await el('calc-source').selectOption(source);
+        const old=el('runs').locator('option').filter({hasText:prior.recipe.name}).first();
+        await old.waitFor({state:'attached'});await el('runs').selectOption(await old.getAttribute('value'));
+        await hit(run);
+        await el('calc-message').filter({hasText:reason}).waitFor();
+        assert.equal(await gridRows.count(),0);
+        assert(await el('run-save').isHidden());
+        assert.equal(writes,0);
+      }
       assert.deepEqual((await api('table/calculations')).runs,before.runs);
     }
     assert.deepEqual(errors,[]);
-    console.log('PASS',width,stage,'field library, 65 formulas, 18 functions, original positions and 173 outputs');
+    console.log('PASS',width,stage,'field library, 65 formulas, 48 shared functions, previous imports, original positions and 173 outputs');
   }catch(error){
     await shot('failure').catch(()=>{});
     for(const name of ['library-status','calc-message','status','run-status']){

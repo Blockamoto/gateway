@@ -158,8 +158,8 @@ async function checkModernBlock(book) {
 }
 
 async function main() {
-  assert.equal(template.functions.length, template.descriptions.length);
-  assert(template.descriptions.every(s => typeof s === 'string' && s.trim()));
+  assert.deepEqual(template.functions, []);
+  assert.deepEqual(template.descriptions, []);
   assert(template.formulas.every(f => f.scope === 'outputs'));
   const external = await request('validate', { sources: template.functions });
   const book = { functions: [], formulas: template.formulas, external };

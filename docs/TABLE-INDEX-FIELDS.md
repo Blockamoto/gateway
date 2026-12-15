@@ -1,19 +1,19 @@
 # Table field library
 
-Open **Fields → Field library** or **Recipes → Field library**. Choose a field at its original Table level. Open **ƒx** to read the expression, then expand the selection summary to see which other fields and functions it uses. **Add selected** copies the definitions into your current recipe. The editor leaves existing formulas and saved data in place. Adding fields does not start an index run.
+Open **Fields → Field library** or **Recipes → Field library**. Choose a field at its original Table level. Open **ƒx** to read the expression, then expand the selection summary to see which other fields it needs. **Add selected** copies those field formulas into your current recipe. The editor leaves existing formulas and saved data in place. Adding fields does not start an index run.
 
 ## Try one output
 
-1. Choose **Destination**. The library also selects **Script type**, **Payment address** and **Bare public key**. An empty workbook needs four fields and six editable functions in total.
+1. Choose **Destination**. The library also selects **Script type**, **Payment address** and **Bare public key**. An empty workbook gains four fields. The six functions they call are already available, even before you choose a field.
 2. Select **Add selected**. Expand block 0, Transactions, transaction 0 and Outputs. The Genesis output has a bare public key. Its **Payment address** has no value, and **Destination** shows that public key.
-3. Select the **Destination** cell to see `Destination = COALESCE([Payment address], [Bare public key])`. Open **Functions** to inspect its dependencies. You can edit the copies, export your recipe and import it in another workspace.
+3. Select the **Destination** cell to see `Destination = COALESCE([Payment address], [Bare public key])`. Open **Functions** and inspect `COALESCE`. Use **Make a copy** to edit a function and refer to your copy by its new name.
 4. For a block example, choose **First sat name**. Block 0 should display `nvtdijuwxlp`. A transaction example is **Output sats**. The Genesis transaction totals 5,000,000,000 sats.
 
 ## Selection and saving
 
-- The five groups offer 65 additional fields and 18 JavaScript functions. Each uses the ordinary formula editor and worker. No extra field becomes visible or armed until you choose it. Indexing a field requires a separate decision on the [Timeline](TABLE-TIMELINE.md).
+- The five groups offer 65 additional fields. All [48 built-in functions](TABLE-FORMULAS.md#read-copy-and-change-a-function) are visible in an empty recipe. The library adds only field formulas. No extra field becomes visible or armed until you choose it. Indexing a field requires a separate decision on the [Timeline](TABLE-TIMELINE.md).
 - **Select shown** includes visible matches, plus any dependencies. Open **Coordinates and lookup keys** first to include optional keys. Search includes field names, groups, scopes and formula text. **Clear** resets the selection without changing the recipe.
-- A matching existing definition is reused. Conflicting code under the same name blocks the addition. Finish or cancel any draft first. A recipe can hold 128 definitions. All 65 fields and 18 functions together use 83 slots, leaving room for the 45 original Bitcoin formulas in an otherwise empty recipe.
+- A matching existing definition is reused. Conflicting code under the same name blocks the addition. Finish or cancel any draft first. A recipe can hold 128 definitions. The 65 fields and 45 original Bitcoin formulas use 110 slots, leaving 18 for your own functions or fields. Built-ins take no slots.
 - **Output sats** reads serialized transaction bytes. A saved run that needs those bytes requires the raw block source. Retaining a full block is a separate storage choice. The result of a formula cannot restore missing source bytes.
 
 ## Field catalogue

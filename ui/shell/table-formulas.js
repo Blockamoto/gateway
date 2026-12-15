@@ -71,7 +71,7 @@ window.GatewayTableFormulas=(()=>{
         fail('Use up to 16 fixed references per recipe.');
     }
     const execution=(next,js)=>({functions:next.functions.filter(f=>!isJS(f)),external:js,formulas:next.formulas});
-    function prepare(next,accept){
+    function cleanBook(next){
       if(typeof next?.name!=='string'||next.name.length>80||!next.name.trim()||
         !Array.isArray(next.functions)||!Array.isArray(next.formulas)||next.functions.length+next.formulas.length>128||
         next.functions.some(s=>typeof s!=='string'||s.length>16384)||
@@ -85,6 +85,10 @@ window.GatewayTableFormulas=(()=>{
         if(next.descriptions.some(Boolean))clean.descriptions=[...next.descriptions];
       }
       if(clean.formulas.some(f=>/[\r\n]/.test(f.source)))fail('Use one line per formula.');
+      return clean;
+    }
+    function prepare(next,accept){
+      const clean=cleanBook(next);
       const finish=js=>{
         const plan=compile({...execution(clean,js),columns});
         checkReferences(plan);
@@ -146,19 +150,31 @@ window.GatewayTableFormulas=(()=>{
     }
     function unpack(data,accept,{definitionsOnly=false}={}){
       if(data?.format!==format||data.runtime!==runtime||data.expressions!==expressions)fail('Incompatible Table package or function runtime.');
-      return prepare(data.recipe,result=>{
-        let expected=pack(result);
-        const earlier=!sameIdentity(data,expected);
-        if(earlier){
-          const prior=window.GatewayExpressions.legacyIdentity({...execution(result.book,result.external),columns});
-          expected=pack({...result,engine:prior});
-          if(!sameIdentity(data,expected))fail('A formula or function is missing or its fingerprint has changed.');
-        }
+      const api=window.GatewayExpressions;
+      const verify=expected=>{
+        if(!sameIdentity(data,expected))fail('A formula or function is missing or its fingerprint has changed.');
         if(expected.packageHash!==data.packageHash||
           (Object.hasOwn(data.recipe,'descriptions')&&!expected.packageHash))
           fail('The recipe package has changed. Check the function descriptions and export it again.');
-        if(!earlier)return accept(result);
-        if(!definitionsOnly)fail('This saved result predates function fingerprint checks. Recalculate from the current recipe.');
+      };
+      const bundled=Array.isArray(data.dependencies)&&data.dependencies.some(d=>typeof d?.name==='string'&&api.formerlyBundled(d.name.toUpperCase()));
+      if(bundled){
+        if(!definitionsOnly)fail('This saved result used an earlier function library. Open its recipe and recalculate the results.');
+        const original=cleanBook(data.recipe);
+        return run({action:'unbundle',book:original,columns,fingerprint:data.fingerprint}).then(migration=>{
+          verify(pack({book:original,engine:migration.identity}));
+          const note=[migration.reused?'Using shared built-in functions.':'',
+            migration.renamed.length?'Kept your versions under Your functions as '+migration.renamed.join(', ')+'.':''].filter(Boolean).join(' ');
+          const ready=result=>accept({...result,notice:note+' '+(result.notice||'Recalculate affected results.')});
+          return prepare(migration.book,result=>migration.earlier?priorDefinitions(result,ready):ready(result));
+        });
+      }
+      return prepare(data.recipe,result=>{
+        const expected=pack(result);
+        if(sameIdentity(data,expected)){verify(expected);return accept(result);}
+        if(!definitionsOnly)fail('This saved result predates function fingerprint checks or its rules changed. Recalculate from the current recipe.');
+        const prior=api.legacyIdentity({...execution(result.book,result.external),columns});
+        verify(pack({...result,engine:prior}));
         return priorDefinitions(result,accept);
       });
     }
@@ -320,14 +336,14 @@ window.GatewayTableFormulas=(()=>{
       group('Calculated fields',fields(scope.value).filter(f=>f!==editing),f=>['['+f.name+']',f.name]);
       group('Parent fields',namesFor(scope.value).filter(k=>k.includes('.')),k=>[k,k]);
       const user=engine.functions.map(f=>({...f,description:book.descriptions?.[book.functions.findIndex(s=>s.trim()===f.source)]}));
-      group('My functions',user.filter(f=>f.mode!=='prefix'),f=>[
+      group('Your functions',user.filter(f=>f.mode!=='prefix'),f=>[
         f.name+'()',f.name+'('+f.parameters.join(', ')+')',f.description,f.parameters.length
       ]);
       for(const f of [...user,...standards]){
         if(f.mode==='prefix')group(f.name+' · Earlier rows',summable[scope.value]||[],
           k=>[f.name+'('+k+')',display(k),f.description]);
       }
-      group('Functions',standards.filter(f=>f.mode!=='prefix'),f=>[f.name+'()',f.name,f.description,f.arity]);
+      group('Functions',standards.filter(f=>f.mode!=='prefix').sort((a,b)=>a.name.localeCompare(b.name)),f=>[f.name+'()',f.name,f.description,f.arity]);
       fieldList.replaceChildren();
       option(fieldList,'','Fields · '+engine.fields.length);
       engine.fields.forEach((f,i)=>option(fieldList,String(i),f.name+' · '+titles[f.scope]));
@@ -750,7 +766,7 @@ window.GatewayTableFormulas=(()=>{
       incoming=null;review.hidden=true;actions.hidden=false;recipeName.disabled=false;
       recipeName.value=book.name;
       addBitcoin.disabled=catalogue.definitions.every(d=>book.formulas.some(f=>f.scope===d.scope&&f.source===d.source));
-      details.replaceChildren(node('strong',engine.fields.length+' calculated fields  ·  '+engine.functions.length+' functions'));
+      details.replaceChildren(node('strong',engine.fields.length+' calculated fields  ·  '+engine.functions.length+' custom functions'));
       for(const field of engine.fields){
         details.append(button(null,titles[field.scope]+'   /   '+field.name,()=>{recipes.close();inspect(field.scope,null,field.name,true);},field.source));
       }

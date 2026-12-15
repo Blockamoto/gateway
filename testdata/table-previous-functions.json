@@ -1,0 +1,92 @@
+{
+  "simple": {
+    "format": "gateway.table/1",
+    "runtime": "quickjs-wasm-0.32.0/table-js-1",
+    "expressions": "table-expression-v1",
+    "recipe": {
+      "name": "Old script types",
+      "functions": [
+        "function PAYMENT_HEX(bytes) {\n  \"use bytes\";\n  if (typeof bytes !== \"string\" || bytes.length % 2 || bytes.length > 134) return null;\n  const text = bytes.toLowerCase();\n  for (let i = 0; i < text.length; i++) {\n    if (!\"0123456789abcdef\".includes(text.at(i))) return null;\n  }\n  return text;\n}",
+        "function PAYMENT_SCRIPT_TYPE(script) {\n  \"use bytes\";\n  if (typeof script !== \"string\" || script.length % 2) return null;\n  // Only OP_RETURN can match a script longer than a 65-byte key and its two opcodes.\n  if (script.length > 134) return script.slice(0, 2).toLowerCase() === \"6a\" ? \"op_return\" : \"nonstandard\";\n  const s = PAYMENT_HEX(script);\n  if (s === null) return null;\n  if (s.length === 50 && s.startsWith(\"76a914\") && s.endsWith(\"88ac\")) return \"p2pkh\";\n  if (s.length === 46 && s.startsWith(\"a914\") && s.endsWith(\"87\")) return \"p2sh\";\n  if (s.length === 44 && s.startsWith(\"0014\")) return \"p2wpkh\";\n  if (s.length === 68 && s.startsWith(\"0020\")) return \"p2wsh\";\n  if (s.length === 68 && s.startsWith(\"5120\")) return \"p2tr\";\n  if (s.startsWith(\"6a\")) return \"op_return\";\n  if ((s.length === 70 && s.startsWith(\"21\") || s.length === 134 && s.startsWith(\"41\")) && s.endsWith(\"ac\")) return \"p2pk\";\n  return \"nonstandard\";\n}"
+      ],
+      "formulas": [
+        {
+          "scope": "outputs",
+          "source": "Script type = PAYMENT_SCRIPT_TYPE(script_pubkey)"
+        }
+      ],
+      "descriptions": [
+        "Normalize one complete payment template or its payload to lowercase hex. The longest recognized script is 67 bytes.",
+        "Classify a Bitcoin locking script by exact byte length and opcodes. A P2PK shape still needs a valid public key."
+      ]
+    },
+    "fingerprint": "69a1de5ac255cf8c4519d6c3b036800db39048736e5275d8b344af349db877bb",
+    "dependencies": [
+      {
+        "name": "PAYMENT_HEX",
+        "sourceHash": "625413f3127dccb9ad5a226b1b2244c4ee228d913113ec4ad97463e85893d929",
+        "fingerprint": "2ce959fc21c67da209ea35370d288c03ec1e3894e79549bde84a63010c5bdfb1"
+      },
+      {
+        "name": "PAYMENT_SCRIPT_TYPE",
+        "sourceHash": "8040b4e61fb4b5de688464963d17d00d97ea3f7a898324b9733f1c00594bcc72",
+        "fingerprint": "2018afed66eef042ebcab658f9218178eb441f3c4239e2706b5b80d22e12fccb"
+      }
+    ],
+    "packageHash": "db823d8b563214029830337b8c7a9a0634310f01e5ab156b1e011e8f187c3881"
+  },
+  "edited": {
+    "format": "gateway.table/1",
+    "runtime": "quickjs-wasm-0.32.0/table-js-1",
+    "expressions": "table-expression-v1",
+    "recipe": {
+      "name": "Custom payment rule",
+      "functions": [
+        "function PAYMENT_HEX(bytes) { return \"6a\"; }",
+        "function PAYMENT_SCRIPT_TYPE(script) {\n  \"use bytes\";\n  if (typeof script !== \"string\" || script.length % 2) return null;\n  // Only OP_RETURN can match a script longer than a 65-byte key and its two opcodes.\n  if (script.length > 134) return script.slice(0, 2).toLowerCase() === \"6a\" ? \"op_return\" : \"nonstandard\";\n  const s = PAYMENT_HEX(script);\n  if (s === null) return null;\n  if (s.length === 50 && s.startsWith(\"76a914\") && s.endsWith(\"88ac\")) return \"p2pkh\";\n  if (s.length === 46 && s.startsWith(\"a914\") && s.endsWith(\"87\")) return \"p2sh\";\n  if (s.length === 44 && s.startsWith(\"0014\")) return \"p2wpkh\";\n  if (s.length === 68 && s.startsWith(\"0020\")) return \"p2wsh\";\n  if (s.length === 68 && s.startsWith(\"5120\")) return \"p2tr\";\n  if (s.startsWith(\"6a\")) return \"op_return\";\n  if ((s.length === 70 && s.startsWith(\"21\") || s.length === 134 && s.startsWith(\"41\")) && s.endsWith(\"ac\")) return \"p2pk\";\n  return \"nonstandard\";\n}",
+        "function MY_PAYMENT_HEX(x) { return x; }",
+        "function UserTest(x) { /* PAYMENT_HEX() */ return PAYMENT_HEX(x); }"
+      ],
+      "formulas": [
+        {
+          "scope": "outputs",
+          "source": "Script type = PAYMENT_SCRIPT_TYPE(script_pubkey)"
+        },
+        {
+          "scope": "outputs",
+          "source": "Own test = CONCAT(\"PAYMENT_HEX(\", UserTest(script_pubkey), MY_PAYMENT_HEX(\")\"))"
+        }
+      ],
+      "descriptions": [
+        "Always use the local override.",
+        "Classify a Bitcoin locking script by exact byte length and opcodes. A P2PK shape still needs a valid public key.",
+        "Manual function.",
+        "Keep my comment."
+      ]
+    },
+    "fingerprint": "e04a059b081e45903668dcdedf10f6deec016846b72f9bbbe89d3a330c7253f8",
+    "dependencies": [
+      {
+        "name": "PAYMENT_HEX",
+        "sourceHash": "9cd1024b87b52dd1604fe782976ce755d653513682606cbf8f4f86abb519217c",
+        "fingerprint": "3bef2792428f077c57aed968861be5dcdb178b1e6d19c020d809caca961dd9da"
+      },
+      {
+        "name": "PAYMENT_SCRIPT_TYPE",
+        "sourceHash": "8040b4e61fb4b5de688464963d17d00d97ea3f7a898324b9733f1c00594bcc72",
+        "fingerprint": "724fe4ae872a4b1a31becac81724caa4804d982cb9f958edfb57c857d4d1bf14"
+      },
+      {
+        "name": "MY_PAYMENT_HEX",
+        "sourceHash": "96eba556e08f3bea8a918fa395259160470105ef06829cdc662e4c0d88ee478f",
+        "fingerprint": "2a3321afd0fd3d83f9c4bbd9e848d69948864253fff67f761e6e3a842f81ee79"
+      },
+      {
+        "name": "UserTest",
+        "sourceHash": "fb40998d0bbe4e273c0b58ed195bf73577534e42331a5ce3fa0cb15e3665ab2c",
+        "fingerprint": "f8487a4161cfc8f6782e7b946c17293df0de83a675b42fc2fed233b295cdfb9a"
+      }
+    ],
+    "packageHash": "968edcabd5cf888ce1fde40de966d1635c7094be5923d291722a8a0104a1abbd"
+  }
+}

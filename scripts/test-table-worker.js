@@ -146,7 +146,7 @@ async function main(){
     assert.match((await evaluate([{source:'function Run(n){return 1 / 2;}'}],'RUN(height)')).error,/exact integer/);
     assert.match((await evaluate([{source:'function Run(n){return n / 0n;}'}],'RUN(height)')).error,/zero/i);
     assert.deepEqual((await evaluate(checked.result,'TIMES2(height)')).result,[{Test:10n}]);
-    console.log('QuickJS worker passed all 30 renamed library functions, custom prefixes, lazy calls, custom helpers, exact values, bounds, rejection and recovery in a browser.');
+    console.log('QuickJS worker passed all 48 renamed built-in functions, custom prefixes, lazy calls, custom helpers, exact values, bounds, rejection and recovery in a browser.');
   }finally{
     if(browser)await browser.close();
     server.close();

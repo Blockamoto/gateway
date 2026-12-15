@@ -15,9 +15,13 @@ const forbidden=new Set(['Error','eval','arguments','constructor','__proto__','p
 const binary=new Set(['+','-','*','/','%','**','&','|','^','<<','>>','>>>','===','!==','==','!=','>','<','>=','<=']);
 const validName=name=>typeof name==='string'&&/^[A-Za-z_]\w{0,63}$/.test(name)&&!forbidden.has(name)&&!conversions.has(name);
 
-function declaration(source){
+const strictPrefix='"use strict";\n';
+function recordSymbol(points,node){
+  if(points)points.push({name:node.name,start:node.start-strictPrefix.length,end:node.end-strictPrefix.length});
+}
+function declaration(source,points){
   if(typeof source!=='string'||source.length>16384)fail('JavaScript functions must fit in 16,384 characters.');
-  const program=TableVM.parse('"use strict";\n'+source,{ecmaVersion:2022});
+  const program=TableVM.parse(strictPrefix+source,{ecmaVersion:2022});
   const nodes=program.body.slice(1).filter(n=>n.type!=='EmptyStatement'),fn=nodes[0];
   if(nodes.length!==1||fn.type!=='FunctionDeclaration'||fn.async||fn.generator||!validName(fn.id.name))
     fail('Write one named JavaScript function, for example function DOUBLE(x) { return x * 2n; }');
@@ -42,12 +46,13 @@ function declaration(source){
   if(mode==='prefix'&&(required!==1||params.length!==1))fail('A prefix function takes exactly one source field.');
   if(mode==='lazy'&&optional)fail('Lazy arguments cannot have default values.');
   const arity=required===params.length?required:[required,rest?32:params.length];
+  recordSymbol(points,fn.id);
   return {name:fn.id.name,params,source,body:fn.body,mode,rest,arity};
 }
 
 // Validate the entire syntax tree, including dead branches. An identifier can
 // only read a parameter or local. Calls bind directly to verified declarations.
-function inspect(fn,library){
+function inspect(fn,library,points){
   const locals=new Set(fn.params),calls=new Set();
   let budget=2048,returns=false;
   const error=message=>fail(fn.name+' · '+message);
@@ -112,6 +117,7 @@ function inspect(fn,library){
           const [lo,hi]=Array.isArray(helper.arity)?helper.arity:[helper.arity,helper.arity];
           if(n.arguments.length<lo||n.arguments.length>hi)error(name+' expects '+(lo===hi?lo:lo+'–'+hi)+' arguments.');
           if(helper.mode==='prefix'&&fn.mode!=='prefix')error('Call '+name+' with a source field in a formula, or within a prefix function.');
+          recordSymbol(points,callee);
           calls.add(name);
         }
       }else if(callee.type==='MemberExpression'&&!callee.computed&&!callee.optional){
@@ -158,16 +164,94 @@ function standards(){
   return standard={declarations,checked};
 }
 
-function validate(sources){
+function readFunctions(sources,symbols){
   if(!Array.isArray(sources)||sources.length>128||sources.some(s=>typeof s!=='string')||sources.reduce((n,s)=>n+s.length,0)>262144)
     fail('Use up to 128 JavaScript functions and 256 KiB of source.');
-  const declarations=sources.map(declaration);
+  const declarations=sources.map(source=>{
+    const points=symbols?[]:null;
+    const fn=declaration(source,points);
+    if(symbols)symbols.set(fn.name,points);
+    return fn;
+  });
   const library=new Map(standards().declarations);
+  if(symbols)for(const key of library.keys())if(GatewayExpressions.formerlyBundled(key))library.delete(key);
   for(const fn of declarations){
     if(library.has(fn.name))fail('Duplicate function '+fn.name+'.');
     library.set(fn.name,fn);
   }
-  const external=declarations.map(fn=>inspect(fn,library));
+  return declarations.map(fn=>inspect(fn,library,symbols?.get(fn.name)));
+}
+
+// Older Table exports included source for functions that are now always
+// available. Check those bytes in isolation. This path never executes them.
+function unbundle({book,columns,fingerprint}){
+  const api=GatewayExpressions;
+  const isJS=s=>/^\s*(?:function\b|\/[*/])/.test(s);
+  const symbols=new Map();
+  const sources=book.functions.filter(isJS);
+  const external=readFunctions(sources,symbols);
+  const config={columns,external,functions:book.functions.filter(s=>!isJS(s)),formulas:book.formulas};
+  let identity=api.bundledIdentity(config);
+  const earlier=identity.fingerprint!==fingerprint;
+  if(earlier)identity=api.legacyIdentity(config);
+  if(identity.fingerprint!==fingerprint)fail('A formula or function is missing or its fingerprint has changed.');
+
+  // Stock functions and every function they depend on must match. Preserve
+  // edits as visible, distinct definitions, including any modified call chain.
+  let at=0;
+  const items=book.functions.map((source,i)=>{
+    const js=isJS(source)?external[at++]:null;
+    const name=js?js.name:source.trim().replace(/^=\s*/,'').split('(')[0].trim();
+    const key=name.toUpperCase();
+    const builtin=api.formerlyBundled(key)?api.inspectBuiltin(key):null;
+    const description=book.descriptions?.[i]||'';
+    const stock=builtin&&js&&builtin.source===source&&(!description||description===builtin.description);
+    return {name,key,source,description,builtin,js,stock};
+  });
+  const reserved=new Set([...api.builtins,...items.map(f=>f.key)]);
+  const names=new Map(),removed=new Set();
+  function keep(item){
+    let next='MY_'+item.key;
+    for(let i=2;reserved.has(next);i++)next='MY_'+item.key+'_'+i;
+    reserved.add(next);names.set(item.key,next);
+  }
+  for(const item of items)if(item.builtin&&!item.stock)keep(item);
+  let changed=true;
+  while(changed){
+    changed=false;
+    for(const item of items)if(item.stock&&!names.has(item.key)&&item.js.calls.some(k=>names.has(k.toUpperCase()))){
+      keep(item);changed=true;
+    }
+  }
+  // Rewrite only identifiers in calls or declarations. Leave quoted text,
+  // bracketed field names, comments and JavaScript local variables intact.
+  const rename=name=>names.get(name.toUpperCase())||name;
+  function expression(source,declaration){
+    const equal=source.indexOf('=',source.search(/[^\s=]/));
+    const left=source.slice(0,equal+1),right=source.slice(equal+1);
+    const pattern=/"(?:""|[^"])*"|'(?:''|[^'])*'|\[[^\]]*\]|\b([a-z_]\w*)(?=\s*\()/gi;
+    return (declaration?left.replace(pattern,(text,n)=>n?rename(n):text):left)+
+      right.replace(pattern,(text,n)=>n?rename(n):text);
+  }
+  const functions=[],descriptions=[];
+  for(const item of items){
+    if(item.stock&&!names.has(item.key)){removed.add(item.key);continue;}
+    let source=item.source;
+    if(item.js){
+      for(const {name,start,end} of symbols.get(item.name).sort((a,b)=>b.start-a.start)){
+        if(names.has(name.toUpperCase()))source=source.slice(0,start)+rename(name)+source.slice(end);
+      }
+    }else source=expression(source,true);
+    functions.push(source);descriptions.push(item.description);
+  }
+  const formulas=book.formulas.map(f=>({...f,source:expression(f.source,false)}));
+  const next={name:book.name,functions,formulas};
+  if(descriptions.some(Boolean))next.descriptions=descriptions;
+  return {book:next,identity,earlier,reused:removed.size,renamed:[...names.values()]};
+}
+
+function validate(sources){
+  const external=readFunctions(sources);
   GatewayExpressions.compile({external}); // collisions and cycles
   return external;
 }
@@ -313,7 +397,8 @@ self.onmessage=async({data:request})=>{
       if(!self.GatewayTableScan)importScripts('/shell/table-derived.js','/shell/table-state.js','/shell/table-scan.js');
       if(request.action==='scan:start'&&request.mode==='match'&&!self.GatewayTableMatch)importScripts('/shell/table-match.js');
       result=await self.GatewayTableScan.request(request,evaluate);
-    }else if(request.action==='validate')result=validate(request.sources);
+    }else if(request.action==='unbundle')result=unbundle(request);
+    else if(request.action==='validate')result=validate(request.sources);
     else if(request.action==='evaluate')result=await evaluate(request);
     else fail('Unknown Table worker action.');
     self.postMessage({id,result});

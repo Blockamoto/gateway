@@ -96,11 +96,15 @@ A bare name is relative to the current row. Use brackets for calculated names wi
 
 ## Read, copy and change a function
 
+Open **Functions** in an empty recipe. All 48 built-in functions are already available. They share the same list, read-only source, description, **Calls** links and **Make a copy** action. A function can call another function by name. Only definitions you create or import appear under **Your functions**.
+
+For example, select **Outputs** and enter `My type = PAYMENT_SCRIPT_TYPE(script_pubkey)` before adding anything from the [field library](TABLE-INDEX-FIELDS.md). On the Genesis output the result is `p2pk`. Inspect `PAYMENT_SCRIPT_TYPE` and follow the link to `PAYMENT_HEX`. Adding **Script type** from the library uses those same functions. Neither action creates a personal function.
+
 1. In **Functions**, select `FORMAT_DECIMAL` under **Built-in functions · Read only**. The source shows how it pads the fractional digits. Select **VALUE** under **Calls** to inspect the named function that checks the integer.
 2. Select `FORMAT_DECIMAL` again and choose **Make a copy**. The first copy is named `MY_FORMAT_DECIMAL`. Change its name or code and enter an optional description. Selecting another function preserves your open draft while the dialog stays open.
 3. Choose **Save function**. In **Outputs**, add `My BTC = MY_FORMAT_DECIMAL(value_sats, 8)`. The Genesis output gives `50.00000000`. The shipped function remains read-only.
 
-Every library definition uses the JavaScript syntax available in the editor. A call to another function uses its public name. The **Calls** buttons open the corresponding definitions. Saved calls describe the last saved version. A renamed copy can call the same functions or your own replacements.
+Every built-in uses the JavaScript syntax available in the editor. A call to another function uses its public name. The **Calls** buttons open the corresponding definitions. Saved calls describe the last saved version. A renamed copy can call the same functions or your own replacements.
 
 ### Work with the current row and its siblings
 
@@ -142,7 +146,9 @@ The transaction count, input and output script sizes and offsets, and witness it
 
 Use **Description** for plain-language notes, units or examples. **Function fingerprints** shows the source hash and the fingerprint including dependencies. JavaScript comments, including documentation above the function declaration, belong to the saved source. Changing a comment changes both. Updating a description leaves those values and the calculation fingerprint unchanged. For recipes containing descriptions, Table adds a separate SHA-256 hash over the canonical JSON package, including the descriptions. Import checks that hash before offering to replace your recipe. Older packages without descriptions still work.
 
-A formula fingerprint includes the functions the expression calls, their helpers and any calculated fields it reads. For example, editing the single SHA-256 function would change the fingerprints of double hashing, Block hash and the recipe that uses it. A change to an unrelated built-in leaves those fingerprints intact. These checks also apply to saved state and restart points.
+A formula fingerprint includes the functions it calls, the functions they call in turn and any calculated fields it reads. For example, editing the single SHA-256 function would change the fingerprints of double hashing, Block hash and the recipe that uses it. A change to an unrelated built-in leaves those fingerprints intact. These checks also apply to saved state and restart points.
+
+Earlier Table recipes sometimes included JavaScript for functions now provided by Gateway. On import, Table checks the saved source, dependencies and package hash when present. Exact matches use the built-in directly. If you changed the code or its description, the import review shows a separate, editable name such as `MY_PAYMENT_HEX`. Table updates the calls that need your version and preserves any other personal functions. Everything runs on the current engine. The old fingerprint is only used to check the incoming definitions.
 
 When opening an older workbook, Table checks its original fingerprint and any package hash before recompiling its definitions. The import review flags earlier recipes. Exact standard byte-length and block-total formulas can be updated automatically. The two totals keep their earlier conditions if their upstream formula has been edited. Simply opening a browser autosave leaves the stored copy intact until you save, edit or export. A saved calculation from the previous rules cannot certify results under the new ones. Recalculate affected fields from saved Bitcoin data. For an older saved Block hash range, review the replacement before confirming. Rebuild old state checkpoints from Genesis.
 

@@ -164,6 +164,10 @@
     const tail=host.GatewayTableTrackLive;
     let liveData,ordinaryCount=0;
     let sources=[],runs=[],heads=new Set(),reader,job,tipNow,dead=false;
+    // Native Header columns are views over the verified file, independent
+    // of armed fields, the browser lifecycle and manual saved calculations.
+    let headerRange=[],headerAnchor='';
+    const headerColumn=r=>r.group==='headers'&&r.scope==='blocks'&&r.key&&r.id==='blocks.'+r.key;
     let report={state:'idle',message:'',from:null,to:null};
     const all=()=>[...rows.values()];
     const watching=()=>all().filter(r=>r.watch);
@@ -203,7 +207,7 @@
         ids.add(id);
         const signature=JSON.stringify([scope,key,source,fingerprint]);
         const prior=rows.get(id);
-        if(prior?.signature===signature){updateLookups(prior,model);continue;}
+        if(prior?.signature===signature){prior.group=field.group;updateLookups(prior,model);continue;}
         if(prior)remove(prior);
         const row={...field,signature,armed:false,live:false,keep:0,state:'idle',message:'',fields:[]};
         try{
@@ -215,6 +219,7 @@
         rows.set(id,row);
       }
       for(const r of rows.values())if(!ids.has(r.id))remove(r);
+      if(rawPolicy)setArm('source.block',rawPolicy.armed);
     }
     function remove(r){
       if(active(r)||r.watch)interrupt(r,'Field changed. Arm it again.');
@@ -227,7 +232,31 @@
       if(job.current===r)job.task?.abort();
       if(!job.selected.size)job.ctrl.abort();
     }
+    // Only Raw Blocks shares arming with the native profile. Other fields
+    // remain local drafts. Never let a poll overwrite an in-flight choice.
+    let rawPolicy,saveRaw,rawPending=false;
+    function rawTrack(policy,save){
+      if(rawPending||typeof policy?.armed!=='boolean')return;
+      rawPolicy=policy;saveRaw=save;
+      setArm('source.block',policy.armed);
+      notify();
+    }
+    async function changeRaw(armed){
+      if(rawPending||rawPolicy.locked)return say('error','Stop or finish the current run before changing Raw Blocks.');
+      rawPending=true;notify();
+      try{
+        const policy=await saveRaw({armed,epoch:rawPolicy.epoch});
+        if(typeof policy?.armed!=='boolean')throw Error('Raw Blocks selection could not be confirmed.');
+        rawPolicy=policy;
+        setArm('source.block',policy.armed);
+      }catch(e){say('error','Raw Blocks: '+reason(e));}
+      finally{rawPending=false;notify();}
+    }
     function arm(id,on){
+      if(id==='source.block'&&rawPolicy&&rows.get(id)?.armed!==!!on)return changeRaw(!!on);
+      setArm(id,on);
+    }
+    function setArm(id,on){
       const r=rows.get(id);
       if(!r||!r.needs||r.armed===!!on)return;
       r.armed=!!on;
@@ -278,18 +307,23 @@
       const extent=merge(matched);
       return r.cache={sources,runs,saved,checked,items,from:extent[0]?.from,to:extent.at(-1)?.to};
     }
-    const coverage=r=>inventory(r).checked;
+    let nativeBodies=[];
+    function storedRaw(ranges){
+      nativeBodies=merge([...ranges]);
+    }
+    const coverage=r=>headerColumn(r)&&!r.secondary.length&&!r.owner?headerRange:r.id==='source.block'&&!r.owner?
+      merge([...inventory(r).checked,...nativeBodies]):inventory(r).checked;
     function state(id){
       const r=rows.get(id);
       if(!r)return {id,armed:false,live:false,following:false,busy:false,available:false,state:'unavailable',
         from:null,to:null,cap:false,completed:0,total:0,
         message:'This field is no longer available.',through:null,fields:[],coverage:[],gaps:[],saved:[]};
-      const info=inventory(r),{checked,saved}=info;
-      const from=r.from??info.from,to=r.to??info.to;
+      const native=headerColumn(r),info=inventory(r),checked=native?headerRange:coverage(r),saved=native?[]:info.saved;
+      const from=r.from??(native?checked[0]?.from:info.from),to=r.to??(native?checked[0]?.to:info.to);
       const missing=height(from)&&height(to)?gaps(checked,from,to):[];
       const through=missing.length?missing[0].from-1:to;
       const total=r.from==null?0:r.to-r.from+1;
-      return {id,armed:r.armed,live:r.live,keep:r.keep,historyFrom:r.historyFrom??null,historyLimit:r.historyLimit??null,streaming:!!r.streaming,
+      return {id,armLocked:id==='source.block'&&(rawPending||rawPolicy?.locked),armed:r.armed,live:r.live,keep:r.keep,historyFrom:r.historyFrom??null,historyLimit:r.historyLimit??null,streaming:!!r.streaming,
         secondary:r.secondary.map(d=>d.name),secondaryToken:r.secondaryToken,secondaryIssue:r.secondaryIssue,
         fixedInputs:!!r.pins?.length,following:caughtUp(r)&&!active(r),busy:active(r),available:!!r.needs,
         from:r.from??null,to:r.to??null,cap:!!r.cap,allowPeers:!!r.allowPeers,total,
@@ -301,7 +335,7 @@
       const armed=enabled(),progress=armed.filter(r=>r.from!=null).map(r=>state(r.id));
       const shared=progress.length&&progress.every(s=>s.from===progress[0].from&&s.to===progress[0].to&&s.through!=null);
       const pending=watching().some(r=>!caughtUp(r));
-      return {...report,scan:job?.scan??null,busy:!!job||pending,following:!job&&watching().some(caughtUp),armed:armed.length,
+      return {...report,scan:job?.scan??null,busy:!!job||pending,following:!job&&(watching().some(caughtUp)),armed:armed.length,
         secondaryIssue:armed.some(r=>!!r.secondaryIssue),
         remainingSources:limits.sources-heads.size,remainingResults:limits.results-ordinaryCount,
         liveIssue:liveData?.issue,remainingLiveSources:liveData&&!liveData.issue?tail.limit-liveData.ids.size:null,
@@ -332,6 +366,7 @@
       try{return await send(path,signal,body);}
       catch(e){failed.set(key,e);throw e;}
     }
+    let lastAppend=-Infinity;
     async function send(path,signal,body){
       signal.throwIfAborted();
       const options={cache:'no-store',credentials:'same-origin',signal:AbortSignal.any([signal,AbortSignal.timeout(95000)])};
@@ -339,9 +374,9 @@
         // A commit may already be durable when Stop is pressed. Let this
         // response settle, then re-read the catalogue. Stop may also cancel
         // a peer download in flight. Neither case retries an uncertain POST.
-        job.dirty=true;
+        if(job)job.dirty=true;
         Object.assign(options,{method:'POST',headers:{'Content-Type':'application/json'},
-          body:body instanceof Blob?body:JSON.stringify(body),signal:body.allow_peers?options.signal:AbortSignal.timeout(95000)});
+          body:body instanceof Blob?body:JSON.stringify(body),signal:!job||body.allow_peers?options.signal:AbortSignal.timeout(95000)});
       }
       const response=await win.fetch('/api/v1/table/'+path,options);
       let data;
@@ -352,6 +387,11 @@
       }
       if(!response.ok&&path==='live'&&/^Missing local block /.test(data?.error))throw blocked(data.error);
       check(response.ok,data?.error||'Unable to verify local Table data.');
+      if(win.CustomEvent&&body&&(path==='raw-track/retain'||body.action==='advance'||body.action==='append')&&
+        performance.now()-lastAppend>=500){
+        lastAppend=performance.now();
+        doc.dispatchEvent(new win.CustomEvent('gateway:table-append'));
+      }
       signal.throwIfAborted();
       return data;
     }
@@ -386,12 +426,35 @@
         report={...report,state:'blocked',message:r.message};
       }
     }
+    // A cold Gateway process has no verification marks. Recheck at most one
+    // batch of immutable Raw Blocks chunks on open (also byte/time bounded
+    // by Gateway). No advance, peer permission, or rolling-window release.
+    let checkedColdRaw=false,coldPending;
+    async function checkColdRaw(signal){
+      if(checkedColdRaw||!rows.has('source.block'))return;
+      const cold=sources.find(s=>s.id&&!s.live&&!s.owner&&s.state==='resume'&&s.fields.includes('block'));
+      if(!cold)return;
+      checkedColdRaw=true;
+      // An overlapping status refresh may supersede the reader while the
+      // local verification is in flight. Share this one bounded check.
+      coldPending=Promise.resolve().then(()=>send('segments',AbortSignal.timeout(95000),{action:'resume',id:cold.id,previous:cold.revision,max_chunks:32}))
+        .catch(()=>{}).finally(()=>{coldPending=null;});
+      await coldPending;
+      signal.throwIfAborted();
+      // Trust only the current catalogue, including after a conflict or a
+      // failed integrity check. A saved but unchecked suffix is not coverage.
+      await catalogue(signal);
+    }
     async function refresh(){
       if(dead)return;
       if(job){job.reload=true;return;}
       reader?.abort();
       const ctl=reader=new AbortController();
-      try{await catalogue(ctl.signal);recheck();}
+      try{
+        if(coldPending)await coldPending;
+        ctl.signal.throwIfAborted();
+        await catalogue(ctl.signal);await checkColdRaw(ctl.signal);recheck();
+      }
       catch(e){
         if(ctl.signal.aborted)return;
         workbook.historyDisplay?.clear();
@@ -677,7 +740,25 @@
           if(runner)await job.preview?.capture({runner,out,source,from,to,recipe:r.book,track:r,item});
         }});
     }
+    // Keep-all uses the same native Raw Blocks producer as setup. Reuse
+    // existing verified Table spans. Rolling windows retain their separate
+    // expiry rules and never enable permanent retention through this path.
+    async function retainRaw(r,from,to,signal){
+      const policy=rawPolicy;
+      check(policy.armed&&!policy.locked,'Stop or finish the active run before saving another Raw Blocks range.');
+      for(const missing of gaps(coverage(r),from,to)){
+        for(let n=missing.from;n<=missing.to;n++){
+          signal.throwIfAborted();
+          const digest=await anchor(n,n===r.to?r.last:null,signal);
+          const result=await send('raw-track/retain',signal,{epoch:policy.epoch,height:n,block_hash:digest,allow_peers:r.allowPeers});
+          check(result.retained===true&&result.height===n&&result.block_hash===digest,'Raw Blocks receipt did not match the checked header.');
+          storedRaw([...nativeBodies,{from:n,to:n}]);
+          progress(r,'Saved block '+fmt(n)+'.');
+        }
+      }
+    }
     async function index(r,{from,to,pins},signal){
+      if(r.id==='source.block'&&rawPolicy&&!r.owner)return retainRaw(r,from,to,signal);
       // Reuse complete slices including short snapshots. Fill the first
       // missing interval only for independent blocks. Running fields need
       // one pinned source plus a checked checkpoint or contiguous replay.
@@ -1044,6 +1125,16 @@
         await run(pending,true);
       }
     }
+    function headerFields(policy){
+      if(dead)return;
+      const ok=policy?.enabled===true&&height(policy.through)&&hash(policy.block_hash)&&
+        (!tipNow||policy.through<tipNow.height||policy.through===tipNow.height&&(!tipNow.hash||policy.block_hash===tipNow.hash));
+      const anchor=ok?policy.through+':'+policy.block_hash:'';
+      if(headerAnchor===anchor)return;
+      headerAnchor=anchor;
+      headerRange=ok?[{from:0,to:policy.through}]:[];
+      notify();
+    }
     async function start(options={}){
       if(dead||job||watching().length)return;
       if(doc.hidden)return say('stopped','Open this tab before starting a run.');
@@ -1066,8 +1157,9 @@
         watching().some(r=>n<r.to||n===r.to&&value&&r.last!==value);
       tipNow=height(n)&&(!value||hash(value))?{height:n,hash:value}:null;
       if(lost){
+        headerRange=[];headerAnchor='';
         reader?.abort();reader=null;
-        sources=[];runs=[];verified.clear();
+        sources=[];runs=[];nativeBodies=[];verified.clear();
         workbook.historyDisplay?.clear();
         stop('The selected chain changed. Check the range before starting again.');
         recheck();notify();return;
@@ -1089,7 +1181,7 @@
     // receipt was verified and is still attached to the saved source.
     const replayed=revision=>runs.some(item=>item?.state==='ready'&&item.revision===revision&&
       verified.get(identity(item))===revision&&sources.some(source=>bound(item,source)));
-    return {sync,arm,live,start,stop,state,status,tip,refresh,destroy,replayed};
+    return {sync,rawTrack,storedRaw,arm,live,start,stop,headerFields,state,status,tip,refresh,destroy,replayed};
   }
   host.GatewayTableTrackJobs={create,historyIssue,historyLiveIssue,isolate,matchesRecipe,matchesHistory};
 })(typeof window==='undefined'?globalThis:window);

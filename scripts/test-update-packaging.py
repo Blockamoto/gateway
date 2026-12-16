@@ -17,7 +17,7 @@ from unittest.mock import patch
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-WINDOWS = ('GatewayClient.exe', 'GatewayOnDemand.exe', 'GatewayNativeHost.exe', 'GatewayUpdateHelper.exe')
+WINDOWS = ('GatewayClient.exe', 'GatewayOnDemand.exe', 'GatewayUpdateHelper.exe')
 NOTICES = ('LICENSE', 'THIRD-PARTY-NOTICES.txt', 'GO-LICENSE.txt')
 COMPANION = ('content.js', 'IDENTITY.txt', 'manifest.json', 'popup.html', 'popup.js', 'README.txt', 'search.js', 'service-worker.js', 'test.js')
 PREVIEW_COMPANION = ('PREVIEW-IDENTITY.json', 'Register-PreviewNativeHost.ps1', 'TESTING-PREVIEW.md', 'Test-PreviewCompanion.js', 'future-unreviewed.js')
@@ -55,19 +55,10 @@ class PackagingTests(unittest.TestCase):
     def namespace(self, script):
         return runpy.run_path(str(self.root / 'scripts' / script))
 
-    def test_both_companion_copiers_exclude_preview_and_unknown_files(self):
-        self.assertEqual(set(self.namespace('audit-release.py')['PRODUCTION_COMPANION_FILES']), set(COMPANION))
-        for script in ('build-release.py', 'package-release.py'):
-            with self.subTest(script=script):
-                destination = self.root / (script + '-companion')
-                module = self.namespace(script)
-                self.assertEqual(set(module['PRODUCTION_COMPANION_FILES']), set(COMPANION))
-                module['copy_production_companion'](self.root/'browser-companion', destination)
-                self.assertEqual({path.name for path in destination.iterdir()}, set(COMPANION))
-                for name in COMPANION:
-                    self.assertEqual((destination/name).read_bytes(), (self.root/'browser-companion'/name).read_bytes())
-                for name in PREVIEW_COMPANION:
-                    self.assertTrue((self.root/'browser-companion'/name).is_file())
+    def test_no_companion_copy_in_release(self):
+        for script in ('build-release.py','package-release.py'):
+            self.assertNotIn('copy_production_companion', self.namespace(script))
+
 
     def test_release_build_info_rejects_personal_package_identities(self):
         validate = self.namespace('build-release.py')['validate_release_build_info']
@@ -103,7 +94,8 @@ class PackagingTests(unittest.TestCase):
             calls.append((target.name, options['env']['GOOS'], command[command.index('-ldflags') + 1]))
             if target.name.endswith('-installer.exe'):
                 payload = Path(options['cwd']) / 'payload'
-                self.assertEqual({path.name for path in (payload/'browser-companion').iterdir()}, set(COMPANION))
+                self.assertFalse((payload/'browser-companion').exists())
+                self.assertFalse((payload/'GatewayNativeHost.exe').exists())
                 self.assertTrue(Path(options['cwd']).resolve().is_relative_to(self.root/'build/release-work'))
                 self.assertEqual((Path(options['cwd'])/'gateway_windows_amd64.syso').read_bytes(),b'fixture-installer-resource-object')
                 self.assertEqual((payload / 'COMPATIBILITY.json').read_bytes(), self.compatibility)
@@ -126,7 +118,7 @@ class PackagingTests(unittest.TestCase):
         self.assertEqual(json.loads((out/'release-bootstrap.json').read_text())['block_hashes']['count'], 0)
         self.assertIn(('gateway-update-helper', 'linux', '-s -w'), calls)
         self.assertIn(('GatewayUpdateHelper.exe', 'windows', '-s -w -H windowsgui'), calls)
-        self.assertEqual(len(calls), 7)
+        self.assertEqual(len(calls), 6)
         replacements = json.loads((out/'bootstrap/overlay.json').read_text())['Replace']
         self.assertFalse(any('headers-mainnet' in name for name in replacements))
 
@@ -182,7 +174,8 @@ class PackagingTests(unittest.TestCase):
             package_root = 'gateway-client-v0.6.4-' + platform
             with zipfile.ZipFile(out / (package_root + '.zip')) as archive:
                 companion = {name.removeprefix(package_root+'/browser-companion/') for name in archive.namelist() if name.startswith(package_root+'/browser-companion/')}
-                self.assertEqual(companion, set(COMPANION) if platform == 'windows-amd64' else set())
+                self.assertFalse(companion)
+                self.assertNotIn(package_root+'/GatewayNativeHost.exe',archive.namelist())
                 self.assertEqual(archive.read(package_root + '/COMPATIBILITY.json'), self.compatibility)
                 self.assertEqual(archive.read(package_root + '/TESTING-0.6.4.md'), (self.root / 'docs/TESTING-0.6.4.md').read_bytes())
                 self.assertEqual(json.loads(archive.read(package_root + '/RELEASE-ACCEPTANCE.json'))['fixture'], 'current')
@@ -219,7 +212,8 @@ class PackagingTests(unittest.TestCase):
                     self.assertEqual(hashlib.sha256(archive.read(package_root + '/' + name)).hexdigest(), digest)
             with zipfile.ZipFile(out / (package_root + '-fresh.zip')) as archive:
                 companion = {name.removeprefix(package_root+'/browser-companion/') for name in archive.namelist() if name.startswith(package_root+'/browser-companion/')}
-                self.assertEqual(companion, set(COMPANION) if platform == 'windows-amd64' else set())
+                self.assertFalse(companion)
+                self.assertNotIn(package_root+'/GatewayNativeHost.exe',archive.namelist())
                 self.assertEqual(archive.read(package_root + '/bootstrap/hashes-mainnet.bin'), header_payload)
                 self.assertEqual(archive.read(package_root + '/STATUS.md').decode('utf-8'), expected_status)
                 for document in supplemental:

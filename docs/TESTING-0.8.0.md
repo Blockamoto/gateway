@@ -1,29 +1,33 @@
-# Gateway 0.8.0 portable preview
+# Gateway 0.8.0 Windows test guide
 
-## Settings
+## Start with a separate profile
 
-Settings opens on **Connection**. Select an illustration or use the left and right arrow keys while a section is focused. Moving between sections leaves changes pending. Connection and Storage share **Save settings**. Advanced connection settings include Core folders, mounted files and RPC authentication. Storage has a separate **Apply index folder** action that does not move existing indexes.
+Extract the whole portable ZIP to a new folder. Run `GatewayClient.exe` and open the local address it displays in Chrome. A fresh portable profile uses `Gateway Data` beside the executable. A fresh Windows installation uses `%LOCALAPPDATA%\Gateway\Gateway Data`. Existing profiles can keep their previous locations. Use a new folder for each test so your everyday profile stays separate.
 
-**Base recipe** saves independently. Choosing full blocks changes what the recipe will collect when you run it on Timeline. Saving the choice does not start a download. Startup and Appearance apply their own changes immediately. Browser opens the companion setup and approval flow. Updates keeps its existing verification and installation controls.
+## Check setup and indexing
 
-Under **More options**, choose **Legacy settings** to compare the menu layout using the same controls and edits, or **Resume guided setup** to revisit onboarding. Unavailable sharing controls stay hidden. Visited-block retention defaults to off. Its switch is hidden in both layouts, and existing preferences and retained blocks are preserved.
+1. Choose Bitcoin peers in setup to test direct synchronization. Keep local Bitcoin Core RPC and block-file mounting disabled for this test. Check that switching setup sections changes the selection immediately.
+2. Select **Headers only** and choose **Enter Gateway**. With networking enabled, indexing starts automatically. If you previously paused synchronization, use **Resume headers** in Gateway status when ready.
+3. Open **Peers** and compare the estimated network height with the checked header count. The estimate can change as peers connect. Only verified progress should fill the timeline.
+4. Open **Table** at a checked height. **Headers only** indexes the six header fields directly, beginning with **Version**, followed by the previous block hash, Merkle root, timestamp, difficulty bits and nonce. At height zero, check that Version is 1 and the previous block hash contains only zeros.
+5. In a small window, check that the expanded timeline initially fits within the bottom third and leaves the peer list accessible. Drag its divider above halfway, then reduce it again.
 
-## Open the Table
+## Check Timeline persistence
 
-Extract the complete Windows archive into a new folder and run `Start-Preview.cmd`. Keep the bootstrap folder beside `GatewayClient.exe`. The Recipe editor and **Save fields for this block** use Python 3.10 or newer. Gateway uses the `python` executable on Windows, or the executable named by `GATEWAY_B_PYTHON`.
+On first entry, look for one **Raw Blocks** row above the Blocks group. It starts unarmed for Headers Only and armed for Raw Blocks. Moving it changes the layout. Arming it stages a selection. Existing downloads keep their original selection until stopped. Reload the same browser origin to check your saved layout.
 
-1. Open **Indexes → Table**. Enter **908657** in **From**, choose **Apply**, and expand the row at that height. The endpoints of each range are inclusive. A blank end leaves the range open. The timing beside each grid covers the request through the next browser frame.
-2. If the block bytes are missing, choose **Fetch block bytes**. Gateway gets the block from an available source, checks its header hash against the selected hash, and verifies the transaction and witness commitments as applicable.
-3. Set the transaction range to **1** through **3**. Click the Transaction heading to reverse their order. Expand transaction **2**. On output **1**, tick **Value (sats)** and **Locking script**. The recipe appears beneath that row.
-4. Choose **Save fields for this block**. Under **Saved fields at block 908657** you should see one row worth **100,000,000 sats**, the locking script, the transaction ID and the original output number. The same recipe can be opened in the editor.
-5. Stop the preview with `Stop-Preview.cmd`, then launch it again. Open the same height to see the saved fields even when the full block is unavailable. **Recipe coverage** shows which recipes checked the block, including those with zero matches.
+Both setup modes read the six Header fields directly from the same verified 80-byte records. Coverage follows the verified prefix even while paused or offline. There is no second browser job. Existing manual saved sources remain readable. Reopening the profile rechecks the canonical headers. External changes can invalidate coverage.
 
-In a fresh profile, finish setup with **Enter Gateway**. Timeline expands to show one **Base recipe** track for your chosen headers or full blocks. Press Play separately to begin indexing. Independent header sync starts paused on a new profile, even after **Set up later** or saving a recipe. Choose **Resume headers** in Gateway status or enable **Sync Bitcoin headers** under Settings → Bitcoin connection to fetch and verify new headers. Existing headers and Bitcoin Core remain available while paused. With Raw Blocks off, a block fetched in the Table is held temporarily. Published recipe results use files covering 32 block heights.
+## Check raw block storage
 
-Each field selection starts at the exact position you opened. Choose the broader scope in **Apply to** to save matching fields across rows of the same kind. New runnable recipes saved from Table or Alchemy appear on Timeline. In Alchemy, press Enter in the recipe name to save. Editing a saved recipe preserves its existing placement. Use **Add to timeline** to restore a removed track.
+Use another fresh profile and select **Raw blocks** only when you are ready to download data. Gateway retains the exact block bytes after verification. This mode can consume substantial bandwidth and disk space. After **Enter Gateway**, watch checked headers and saved blocks separately. Saved blocks can lag behind headers. For a short test, pause indexing after the first few blocks and pause header synchronization separately. Exit Gateway when finished.
 
-## Preview profiles
+## Change settings
 
-`Preview.ps1 -NoOpen` prints the local browser URL and profile path. Add `-ProfilePath` to use a separate profile. Add `-Offline` when creating a profile to keep Bitcoin networking off. The default profile is `blocks-on-demand-data` beside the preview.
+In **Settings**, use **Connection** to manage networking and header synchronization. **Connection** and **Storage** share **Save settings**. **Apply index folder** changes the selected location without moving existing indexes. Use **Resume guided setup** to revisit onboarding.
 
-`artifact-manifest.json` records the source revision, snapshot metadata and SHA-256 digest of each packaged file. The local preview launches independently of an installed Gateway and uses its own profile by default.
+### Checking saved blocks and the configured source
+
+Review a finite range before selecting Start. With direct Bitcoin peers selected during setup, Gateway reads local blocks first and may request missing blocks from Bitcoin peers. Peers can see the requested hashes and your IP address. The review shows the block count. Download size depends on the missing blocks. A live selection can continue past the current tip. Offline, Core-assisted and mounted-only configurations do not opt into this Table peer fallback. Header sync has a separate pause control.
+
+Open Details for a retained height with networking disabled. Check the source, hash, transaction count and verification receipt. A block held only in a verified older Table segment should show Saved Table block. A manually retained native block should show Saved Raw Blocks.

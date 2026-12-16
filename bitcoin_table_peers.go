@@ -44,7 +44,10 @@ func (p *tablePeerBudget) open(ctx context.Context, a *app, target blockTarget) 
 	if err := a.checkWorkbenchSelectedTarget(ctx, target); err != nil {
 		return none, err
 	}
-	if a.network == nil || !a.network.enabled() {
+	a.settingsMu.RLock()
+	configured := a.settings.tablePeerSource()
+	a.settingsMu.RUnlock()
+	if !configured || a.network == nil || !a.network.enabled() {
 		p.issue = "Bitcoin peer networking is unavailable. Supply the block locally or connect Gateway, then review and start again."
 		return none, errTableMissing
 	}

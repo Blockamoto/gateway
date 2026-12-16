@@ -471,3 +471,27 @@ func TestSignedApplyRestartAndRollbackPreserveProfile(t *testing.T) {
 		})
 	}
 }
+func Test080WindowsStandalonePayload(t *testing.T) {
+	for _, optional := range []string{"", "GatewayNativeHost.exe", "browser-companion/manifest.json"} {
+		var b bytes.Buffer
+		w := zip.NewWriter(&b)
+		for _, n := range []string{"GatewayClient.exe", "GatewayOnDemand.exe", "GatewayUpdateHelper.exe", "COMPATIBILITY.json", optional} {
+			if n == "" {
+				continue
+			}
+			if _, err := w.Create("gateway-client-v0.8.0-windows-amd64/" + n); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		r, err := zip.NewReader(bytes.NewReader(b.Bytes()), int64(b.Len()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = inspectArchive(r, "0.8.0", "windows-amd64"); (err != nil) != (optional != "") {
+			t.Fatalf("payload extra %q: %v", optional, err)
+		}
+	}
+}

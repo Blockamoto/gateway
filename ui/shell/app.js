@@ -113,10 +113,10 @@
  root.innerHTML='<div id="settings-body"><span class="loader"></span>Reading local settings…</div>';
  const ticket=sequence;
  try{
- const [p,b,sys]=await Promise.all([api('/api/v1/settings'),api('/api/v1/browser/status'),api('/api/v1/system/status')]);
+ const [p,sys]=await Promise.all([api('/api/v1/settings'),api('/api/v1/system/status')]);
  if(ticket!==sequence)return;
  settings=p.settings;
- const c=p.core,bc=b.browser||b,canServe=settings.bitcoin_serving_locked===false;
+ const c=p.core,canServe=settings.bitcoin_serving_locked===false;
  const browse=(kind,label)=>`<button type="button" data-folder="${kind}">${label}</button>`;
  $('settings-body').innerHTML=`
  <form id="settings-form" class="stack">
@@ -157,17 +157,11 @@
   <div class="actions"><button class="primary" type="submit">Save settings</button></div>
  </form>
  <section id="settings-recipe" class="panel">
-  <h2>Base recipe</h2><p class="small muted">Choose what the Base recipe collects. Indexing starts when you press Play on Timeline.</p>
+  <h2>Base recipe</h2><p class="small muted">Choose the Timeline data to keep. Saving starts indexing when online and unpaused. Raw blocks can use substantial bandwidth and disk space.</p>
   <label class="field">Collect<select id="base-choice" disabled><option value="headers">Headers only</option><option value="blocks">Full blocks</option></select></label>
   <p id="base-estimate" class="small muted"></p>
   <button type="button" id="base-apply" class="primary" disabled>Save Base recipe</button>
   <p role="status" id="base-result"></p>
- </section>
- <section id="settings-browser" class="panel"><h2>Browser access</h2>
-  ${badge(bc.native_active?'Companion connected':'Browser access pending',!bc.native_active)}
-  <p>Manage browser routing, choose a profile and check the companion connection.</p>
-  <button data-gateway-setup="browser">Set up browser access</button>
-  <p class="small muted">${esc(bc.note||'Registration and browser approval are checked independently.')}</p>
  </section>
  <section id="settings-startup" class="panel"><h2>Desktop startup</h2>
   <p>Open Gateway automatically when you sign in to Windows.</p>
@@ -179,7 +173,6 @@
  window.GatewayTheme.mountSettings();
  const body=$('settings-body'),base=$('base-choice'),apply=$('base-apply'),folder=$('recipe-folder');
  if(boot.mobile){
-  $('settings-browser').remove();
   $('core-disabled').closest('details').hidden=true;
   folder.readOnly=true;
   folder.closest('.field')?.querySelector('small')?.remove();
@@ -210,10 +203,10 @@
  apply.onclick=async()=>{
   const full=base.value==='blocks';base.disabled=apply.disabled=true;
   try{
-   await window.GatewayFirstRecipe.save({headers:true,hashes:true,blocks:full,fullHistory:full});
+   await window.GatewayFirstRecipe.save({headers:true,hashes:true,blocks:full,fullHistory:full},true);
    if(!body.isConnected)return;
    if(panelEmbedded)parent.postMessage({type:'gateway:base-recipe-ready'},location.origin);
-   $('base-result').textContent='Base recipe saved. Use Timeline to manage indexing.';
+   $('base-result').textContent=settings.network_disabled?'Saved. Enable outbound networking to sync.':settings.headers_paused?'Saved. Resume headers in Gateway status when ready.':'Saved. Open Timeline to follow indexing.';
   }catch(e){if(body.isConnected)$('base-result').textContent=e.message}
   finally{base.disabled=apply.disabled=false}
  };

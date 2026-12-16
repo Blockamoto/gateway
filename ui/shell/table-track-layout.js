@@ -36,8 +36,8 @@
       if(active)endDrag();
       categories=new Map(nodes.map(n=>[category(n.id),n]));
       const assigned=new Map();
-      for(const [target,ids] of order)if(categories.has(target)){
-        for(const id of ids)assigned.set(id,target);
+      for(const [target,ids] of order)if(categories.has(target)||target==='sources-after'){
+        for(const id of ids)if(target!=='sources-after'||id==='source.block')assigned.set(id,target);
       }
       fields=new Map();groups=new Map();
       for(const f of columns){
@@ -48,10 +48,10 @@
       }
       for(const [id,values] of groups)collate(values,order.get(id)||[]);
     }
-    const title=id=>categories.get(id)?.name||titles[id];
+    const title=id=>id==='sources-after'?'Below Blocks':categories.get(id)?.name||titles[id];
     function commit(id,group,before=null,after=false){
       const source=fields.get(id),target=fields.get(before);
-      if(!source||before===id||!(group===source.f.group||categories.has(group))||
+      if(!source||before===id||!(group===source.f.group||categories.has(group)||id==='source.block'&&group==='sources-after')||
         before&&target?.group!==group)return false;
       // Keep hidden columns in the layout so that toggling visibility never
       // moves a field back to a different category.
@@ -98,6 +98,10 @@
         const group=fields.get(id)?.group,list=groups.get(group)||[];
         const to=list[list.findIndex(f=>f.id===id)+delta];
         if(to)commit(id,group,to.id,delta>0);
+        else if(id==='source.block'){
+          if(group==='sources'&&delta>0)commit(id,'sources-after');
+          if(group==='sources-after'&&delta<0)commit(id,'sources');
+        }
       }
     }
 
@@ -123,7 +127,8 @@
       function add(value,name){
         const opt=node('option',name);opt.value=value;choices.append(opt);
       }
-      add(home,cat?'Top level':titles[home]+' · original group');
+      if(id==='source.block'){add(home,'Above Blocks');add('sources-after','Below Blocks');}
+      else add(home,cat?'Top level':titles[home]+' · original group');
       for(const [target,n] of categories){
         if(cat&&!canNest(id,n.id))continue;
         let path=n.name;
@@ -136,6 +141,10 @@
         groups.get(current).map(f=>f.id);
       const at=siblings.indexOf(id);
       up.disabled=at<=0;down.disabled=at<0||at>=siblings.length-1;
+      if(id==='source.block'){
+        if(current==='sources')down.disabled=false;
+        if(current==='sources-after')up.disabled=false;
+      }
       up.onclick=()=>{dialog.close();moveStep(id,-1);};
       down.onclick=()=>{dialog.close();moveStep(id,1);};
       choices.onchange=()=>{apply.disabled=current===choices.value;};
@@ -157,6 +166,8 @@
       const fraction=(y-box.top)/box.height;
       const position=fraction<.5?'before':'after';
       if(src){
+        if(active.id==='source.block'&&group==='blocks')
+          return {row,group:position==='before'?'sources':'sources-after',position};
         const to=field?fields.get(field)?.group:group;
         if(!to||field===active.id||to!==src.f.group&&!categories.has(to))return null;
         return {row,field,group:to,position:field?position:'inside'};

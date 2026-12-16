@@ -192,7 +192,7 @@ func (p tableStorePin) retireWindowIndex(ctx context.Context, index secondaryFil
 }
 
 func (p tableStorePin) removeEmptySecondaryDir(path string) {
-	if p.check() != nil || updateapply.CheckPath(path) != nil {
+	if p.writable() != nil || updateapply.CheckPath(path) != nil {
 		return
 	}
 	dir, err := os.OpenRoot(filepath.Dir(path))
@@ -256,6 +256,9 @@ func (p tableStorePin) checkWindowSecondaryFile(ctx context.Context, path string
 	}
 	if err != nil {
 		return err
+	}
+	if remove && p.namespace != timelineNamespace {
+		return p.writable()
 	}
 	if err = p.check(); err != nil {
 		return err

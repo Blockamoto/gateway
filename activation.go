@@ -116,9 +116,6 @@ func (a *app) guardGateway(next http.Handler) http.Handler {
 			} else if r.URL.Path == "/api/v1/index/recipes" || r.URL.Path == "/api/v1/index/recipes/validate" || r.URL.Path == "/api/v1/index/recipes/text/registered" {
 				bodyLimit = recipeRegistryMaxHTTPBytes
 			}
-			if r.URL.Path == "/api/run" || r.URL.Path == "/api/validate" {
-				bodyLimit = bRecipeMaxRequest
-			}
 			r.Body = http.MaxBytesReader(w, r.Body, bodyLimit)
 			// Only the checkpoint handler accepts binary uploads. It requires
 			// an exact application/octet-stream media type and local origin.

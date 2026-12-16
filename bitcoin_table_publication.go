@@ -68,11 +68,12 @@ func localTableRequest(r *http.Request) bool {
 // Capture the selected directory's identity as well as its path. A removable
 // drive can be reconnected under the old name while the inputs are being read.
 type tableStorePin struct {
-	app   *app
-	path  string
-	info  os.FileInfo
-	live  bool
-	space func(string) (uint64, error)
+	namespace string
+	app       *app
+	path      string
+	info      os.FileInfo
+	live      bool
+	space     func(string) (uint64, error)
 }
 
 const tableStoreHeadroom = 1 << 20
@@ -115,7 +116,11 @@ func (a *app) pinTableStoreLocked() (tableStorePin, error) {
 	if err != nil {
 		return pin, err
 	}
-	return tableStorePin{app: a, path: root, info: info}, nil
+	namespace, err := tableNamespace(root)
+	if err != nil {
+		return pin, err
+	}
+	return tableStorePin{app: a, path: root, info: info, namespace: namespace}, nil
 }
 
 func (p tableStorePin) check() error {
@@ -123,10 +128,17 @@ func (p tableStorePin) check() error {
 	if err != nil {
 		return err
 	}
-	if p.path != current.path || !os.SameFile(p.info, current.info) {
+	if p.namespace != current.namespace || p.path != current.path || !os.SameFile(p.info, current.info) {
 		return fmt.Errorf("the selected index folder changed. Reopen it before saving")
 	}
 	return nil
+}
+
+func (p tableStorePin) writable() error {
+	if p.namespace != timelineNamespace {
+		return fmt.Errorf("older Table files are read-only. Use a fresh Gateway profile to save new fields")
+	}
+	return p.check()
 }
 
 func (p tableStorePin) save(ctx context.Context, path string, data []byte) error {
@@ -143,14 +155,14 @@ func (p tableStorePin) publish(ctx context.Context, path string, size int64, wri
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := p.check(); err != nil {
+	if err := p.writable(); err != nil {
 		return err
 	}
 	if err := updateapply.CheckPath(path); err != nil {
 		return err
 	}
 	relative, err := filepath.Rel(p.path, path)
-	if err != nil || !filepath.IsLocal(relative) || !strings.HasPrefix(relative, filepath.Join("recipe-workbench", tableFieldDirectory)+string(filepath.Separator)) {
+	if err != nil || !filepath.IsLocal(relative) || !strings.HasPrefix(relative, filepath.Join(timelineNamespace, tableFieldDirectory)+string(filepath.Separator)) {
 		return fmt.Errorf("invalid saved Table destination")
 	}
 	root, err := os.OpenRoot(p.path)

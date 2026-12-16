@@ -1,8 +1,6 @@
 /* Local chunks and the single Bitcoin data snapshot have distinct lifetimes. */
 .tf-segments{font-variant-numeric:tabular-nums}
-.tf-segment-network label{display:flex;gap:8px;align-items:center;font-size:12px;margin-bottom:3px;cursor:pointer}
-.tf-segment-network input[type=checkbox]{flex:none;width:16px;height:16px;min-height:0;accent-color:var(--accent);margin:0}
-.tf-segment-network .tf-description{padding-inline-start:24px;font-size:11px}
+.tf-segment-network .tf-description{padding-inline-start:0;font-size:11px}
 .tf-segment-network[hidden],.tf-scan-meter[hidden],.tf-scan-meter [hidden]{display:none}
 /* The same measured phase summary appears in Timeline and Long runs. */
 .tf-scan-meter{

@@ -311,9 +311,22 @@ func (a *app) fetchBlockWithPolicyContext(ctx context.Context, target blockTarge
 	settings := a.settings
 	a.settingsMu.RUnlock()
 	acquireStarted := time.Now()
-	view, err := a.coalescedBlockBaseContext(ctx, target, settings, func(work context.Context) (blockView, error) {
-		return a.acquireBlockBaseContext(work, target, settings)
-	})
+	var view blockView
+	var err error
+	// Explorer reads may reuse private Table ranges. Keep the automatic
+	// Raw producer and peer-serving paths independent of this fallback.
+	if policy == "legacy" && target.LocalHeader && len(target.ExpectedHeader) == 80 && a.dataDir != "" {
+		if body, e := a.openSavedBitcoinTableBlock(ctx, target, new(nativeTableHint)); e == nil {
+			view = body.view
+			view.SourceNetwork, view.SourcePeer, view.FromCache = body.storage, "Saved Table Bitcoin data", false
+		}
+	}
+	savedTable := view.Hash != ""
+	if !savedTable {
+		view, err = a.coalescedBlockBaseContext(ctx, target, settings, func(work context.Context) (blockView, error) {
+			return a.acquireBlockBaseContext(work, target, settings)
+		})
+	}
 	if err != nil {
 		return blockView{}, err
 	}
@@ -324,7 +337,8 @@ func (a *app) fetchBlockWithPolicyContext(ctx context.Context, target blockTarge
 	if target.Height < 0 && view.Height >= 0 {
 		target.Height = view.Height
 	}
-	if target.ChainAuthority == shippedHashAuthority {
+
+	if target.ChainAuthority == shippedHashAuthority || savedTable {
 		if err := a.checkWorkbenchSelectedTarget(ctx, target); err != nil {
 			return blockView{}, err
 		}
@@ -350,7 +364,7 @@ func (a *app) fetchBlockWithPolicyContext(ctx context.Context, target blockTarge
 			view.CacheVisibility = "public"
 		}
 	}
-	if view.SourceNetwork == "index_retained" || view.SourceNetwork == "local_index" {
+	if savedTable || view.SourceNetwork == "index_retained" || view.SourceNetwork == "local_index" {
 		view.CacheVisibility = "private"
 	}
 	if target.ConsensusAuthority {
@@ -365,6 +379,11 @@ func (a *app) fetchBlockWithPolicyContext(ctx context.Context, target blockTarge
 	}
 	if view.CoinbaseMessage == nil {
 		view.CoinbaseMessage = coinbaseMessageForTransactions(view.Transactions)
+	}
+	// An explorer read of an already retained Table body is not an
+	// instruction to publish a second copy into the native Raw store.
+	if savedTable && (view.SourceNetwork == "table-segment-block" || view.SourceNetwork == "table-block") {
+		return view, ctx.Err()
 	}
 	// Legacy call signatures remain source-compatible. Their retention string
 	// cannot override the timeline's sole Raw on/off choice.

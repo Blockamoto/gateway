@@ -8,7 +8,7 @@ assert.equal(url.hostname,'127.0.0.1');
 assert.equal(url.protocol,'http:');
 const initial={
   Blocks:['height','block_hash','transaction_count'],
-  Header:['header_id','version','previous_hash','merkle_root','timestamp','bits','nonce'],
+  Header:['version','previous_hash','merkle_root','timestamp','bits','nonce'],
   Transactions:['tx_index','txid','version','marker','flag','input_count','output_count','locktime'],
   Inputs:['input_index','prev_txid','prev_vout','script_sig','sequence','item_count'],
   Outputs:['output_index','value_sats','script_pubkey'],
@@ -44,10 +44,9 @@ async function check(browser,width){
     await page.goto(url.origin+'/?resolve=table.gateway');
     await row('Blocks',0).waitFor();
     await checkGrid('Blocks');
-    // The header label is an expression. Inserting the raw key would fail to compile.
     assert.equal(await ws.locator('#tf-insert option[value="header_id"]').count(),0);
-    await ws.locator('#tf-insert').selectOption('@header_id');
-    assert.equal(await ws.locator('#tf-expression').inputValue(),'Header ID = CONCAT(POSITION(), ".header")');
+    assert.equal(await ws.locator('#tf-insert option[value="@header_id"]').count(),0);
+
     const filter=grid('Blocks').locator(':scope > thead th[data-field="height"] > .sheet-filter');
     const theme=await filter.evaluate(n=>n.ownerDocument.documentElement.dataset.theme);
     for(const mode of ['light','dark','observatory']){
@@ -95,10 +94,14 @@ async function check(browser,width){
     await row('Header',0).waitFor();
     await checkGrid('Header');
     const head=row('Header',0);
-    assert.equal(await head.locator('td').first().innerText(),'0.header');
+    assert.equal(await head.locator('td').first().innerText(),'1');
+    assert(await head.evaluate(row=>{
+      const [version,prev]=[...row.cells].map(c=>getComputedStyle(c));
+      return version.backgroundColor===prev.backgroundColor&&version.fontWeight===prev.fontWeight&&version.position===prev.position;
+    }));
     assert.equal((await head.locator('[data-field="nonce"]').innerText()).replaceAll(',',''),'2083236893');
     await click(head.locator('td').first());
-    assert.equal(await ws.locator('#tf-expression').inputValue(),'Header ID = CONCAT(POSITION(), ".header")');
+
     await click(head.locator('[data-field="timestamp"]'));
     assert.match(await ws.locator('#tf-expression').getAttribute('placeholder'),/timestamp/i);
     assert.deepEqual(bodyReads,[],'Reading only the header should not request a body');

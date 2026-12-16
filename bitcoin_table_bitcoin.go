@@ -340,6 +340,10 @@ func (a *app) tableHeaderBatch(ctx context.Context, from, to int64) ([]byte, err
 	}
 	a.headerChainMu.RLock()
 	defer a.headerChainMu.RUnlock()
+	return a.tableHeaderBatchLocked(from, to)
+}
+
+func (a *app) tableHeaderBatchLocked(from, to int64) ([]byte, error) {
 	v, err := a.openBlockHashesLocked()
 	if err != nil {
 		return nil, err

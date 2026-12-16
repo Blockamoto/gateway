@@ -59,7 +59,7 @@ func ResolveSelected(install, local, goos, selected string, updateChild bool) (s
 // A journal makes finalization restartable.
 func Resolve(install, local, goos string) (string, error) {
 	target := Default(install, local, goos)
-	if !same(target, filepath.Join(local, "Gateway", "data")) || goos != "windows" {
+	if goos != "windows" || (!same(target, filepath.Join(local, "Gateway", "data")) && !same(target, filepath.Join(local, "Gateway", "Gateway Data"))) {
 		return target, nil
 	}
 	var err error

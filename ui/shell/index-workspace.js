@@ -49,7 +49,7 @@ window.GatewayIndexWorkspace = (() => {
     function bounds() {
       const available = Math.max(0, root.clientHeight - divider.offsetHeight - (root.querySelector(':scope > .workspace-sidebar')?.offsetHeight||0));
       const fit = tracks && addRow && root.dataset.timelineCollapsed !== 'true' ? fittedHeight() : available * .56;
-      const minimum = Math.min(220, available * .52, fit);
+      const minimum = Math.min(180, available / 3, fit);
       return {available, fit, minimum, maximum:Math.max(minimum, available - Math.min(130, available * .3))};
     }
     function paint(value, save = false) {
@@ -59,8 +59,7 @@ window.GatewayIndexWorkspace = (() => {
       const b = bounds();
       // Let the tracks scroll instead of pushing every Table row offscreen.
       // A manually sized divider continues to take precedence.
-      const auto = root.dataset.activePane==='index'
-        ? Math.min(b.fit,b.available*(root.clientWidth < 720 ? .40 : .50)) : b.fit;
+      const auto = Math.min(b.fit,b.available/3);
       const size = clamp(value ?? (drag?.node === divider ? drag.value : null) ?? (ratio === null ? auto : b.available * ratio), b.minimum, b.maximum);
       if (!compact) root.style.setProperty('--timeline-panel-height', size + 'px');
       paintPane();

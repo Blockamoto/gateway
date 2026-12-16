@@ -72,7 +72,7 @@ func secondaryHash(parts ...string) string {
 // Short directory names keep nested portable paths below the Windows shell limit.
 // Bind and check the complete source identity and field digest inside every index.
 func (src secondarySource) dir(pin tableStorePin) string {
-	return filepath.Join(pin.path, "recipe-workbench", tableFieldDirectory, secondaryDirectory,
+	return filepath.Join(pin.path, pin.namespace, tableFieldDirectory, secondaryDirectory,
 		secondaryHash("source/1", genesisHashDisplay, src.Kind, src.ID)[:secondaryFolderDigits])
 }
 
@@ -281,7 +281,7 @@ func (m secondaryManifest) collect(ctx context.Context, pin tableStorePin, part 
 	}
 	p.Types = secondaryNames(kinds)
 	dir := m.shardDir(pin)
-	if err = pin.check(); err != nil {
+	if err = pin.writable(); err != nil {
 		return p, err
 	}
 	if err = updateapply.CheckPath(dir); err != nil {
@@ -306,7 +306,7 @@ func (m secondaryManifest) release(pin tableStorePin, keep []secondaryPiece) err
 		return nil
 	}
 	dir := m.shardDir(pin)
-	if err := pin.check(); err != nil {
+	if err := pin.writable(); err != nil {
 		return err
 	}
 	if err := updateapply.CheckPath(dir); err != nil {
@@ -359,7 +359,7 @@ func (m secondaryManifest) drop(ctx context.Context, pin tableStorePin) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := pin.check(); err != nil {
+	if err := pin.writable(); err != nil {
 		return err
 	}
 	if err := updateapply.CheckPath(m.path(pin)); err != nil {

@@ -49,6 +49,12 @@ func TestSheetBlocksPagination(t *testing.T) {
 			}
 		}
 	}
+	check("heights=3,0,99,2", 3, 0, 3, 0, 2)
+	for _, bad := range []string{"heights=0,0", "heights=0,-2", "heights=1&sort=height", "heights=1&offset=1", "heights=1,", "heights=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30"} {
+		if w := indexInterfaceCall(handler, "GET", "/api/v1/table/blocks?"+bad, ""); w.Code != 400 {
+			t.Fatal(bad, w.Code)
+		}
+	}
 	check("min.difficulty_period=1", 0, 0)
 	check("min.halving_era=1", 0, 0)
 	check("min.subsidy_sats=5000000000&sort=difficulty_period&limit=1", 4, 1, 0)
@@ -171,7 +177,9 @@ func TestSheetBlocksSparseCatalog(t *testing.T) {
 	a := independentTestApp(t)
 	rows := rawCoverageMetadataFixture(t, a, []heightInterval{{0, 0}, {4097, 4097}})
 	h := indexInterfaceHandler(a)
-	p := sheetBlocksGET(t, h, "field=length&min=81&sort=version&order=desc&limit=1")
+	// These two synthetic catalog entries do not form a valid chain.
+	// Sort by the retained block position, never by unverified header bytes.
+	p := sheetBlocksGET(t, h, "field=length&min=81&sort=height&order=desc&limit=1")
 	if p.Total != 2 || p.Next != 1 || p.Rows[0].Height != 4097 || p.Rows[0].Count != 1 {
 		t.Fatal(p)
 	}

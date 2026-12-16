@@ -1,6 +1,5 @@
 'use strict';
-// The open panel advances one bounded request at a time. A user can opt
-// into peer retrieval for the next run. Rechecks always use saved rows.
+// Runs follow the configured source. Rechecks always use saved rows.
 (function(host){
   const path='/api/v1/table/segments';
   const groups={header:'Headers',block:'Raw blocks',transactions:'Transactions',inputs:'Inputs',outputs:'Outputs',
@@ -105,18 +104,16 @@
     actions.append(mode,once,start,pause);
     const foot=note('Each chunk holds up to 512 blocks or 64 MiB. Your single saved range stays separate.');
     const network=node('div',null,'tf-segment-network');
-    const permission=node('label'),peers=id(node('input'),'segment-peers'),networkNote=note();
-    peers.type='checkbox';peers.autocomplete='off';network.hidden=true;
-    networkNote.id='tf-segment-peer-note';peers.setAttribute('aria-describedby',networkNote.id);
-    permission.append(peers,node('span','Use Bitcoin peers for missing blocks'));
-    network.append(permission,networkNote);
+    const networkNote=note();
+    network.hidden=true;networkNote.id='tf-segment-peer-note';
+    network.append(networkNote);
     const meterView=win.GatewayTableScanProgress?.meter({node,doc,id:'tf-segment-estimates',showProgress:false});
     page.append(top,form,summary);
     if(meterView)page.append(meterView.panel);
     page.append(feedback,network,actions,foot);
 
     function revoke(){
-      peers.checked=false;approved=false;
+      approved=false;
     }
     function pauseWork(){
       paused=true;building?.abort();retry?.end();revoke();
@@ -127,21 +124,21 @@
         const response=await win.fetch('/api/v1/network',{cache:'no-store',credentials:'same-origin',
           signal:AbortSignal.any([controller.signal,AbortSignal.timeout(3000)])});
         const data=response.ok?await response.json():null;
-        if(peerRequest===controller)peerInfo={enabled:data?.enabled===true,count:valid(data?.connected)?data.connected:0};
+        if(peerRequest===controller)peerInfo={enabled:data?.enabled===true&&data.table_peer_source===true,count:valid(data?.connected)?data.connected:0};
       }catch{if(peerRequest===controller)peerInfo={enabled:false,count:0};}
       finally{if(peerRequest===controller){peerRequest=null;paint();}}
     }
     function peerChoice(plan){
       network.hidden=!plan||plan.headers||!plan.remaining;
-      if(network.hidden){peers.checked=false;return;}
+      if(network.hidden){return;}
       if(!peerRequest&&!peerInfo)checkPeers();
       const connected=peerInfo?.enabled;
-      peers.disabled=!!reader||busy||!connected;
+      if(peerRequest)once.disabled=start.disabled=true;
       const bodyRange=range(plan.next,plan.to);
-      networkNote.textContent=busy?(approved?'Approved for this run. Only missing blocks can be fetched.':'Using local data only.'):
+      networkNote.textContent=busy?(approved?'Local data first, then Bitcoin peers for missing blocks.':'Using local data only.'):
         !peerInfo?'Checking Bitcoin peers…':!connected?'Peer retrieval unavailable. Local data only.':
         (peerInfo.count?format(peerInfo.count)+(peerInfo.count===1?' peer. ':' peers. '):'No peers connected yet. ')+
-        'Blocks '+bodyRange+'. Permission lasts for this run only. Large ranges can require substantial downloads.';
+        'Blocks '+bodyRange+'. Local data first, then Bitcoin peers for missing blocks. Large ranges can require substantial downloads.';
     }
     // Pausing during backoff cancels the next request immediately. A started
     // write is never replayed solely because its HTTP reply failed to arrive.
@@ -292,7 +289,7 @@
     }
     async function run(continuous){
       if(!active||writing||busy||reader||issue||start.disabled)return;
-      approved=!network.hidden&&!peers.disabled&&peers.checked&&peerInfo?.enabled===true;
+      approved=!network.hidden&&peerInfo?.enabled===true;
       busy=true;paused=false;external=false;reload=false;
       paint();notify();
       const afterSave=indexTabs?.onSave();

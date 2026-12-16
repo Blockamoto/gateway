@@ -129,11 +129,14 @@ func (d nativeTableHint) confirm(a *app) error {
 }
 
 type nativeTablePage struct {
-	ctx     context.Context
-	app     *app
-	hint    nativeTableHint
-	catalog *nativeTableCatalog
-	tried   bool
+	ctx       context.Context
+	app       *app
+	hint      nativeTableHint
+	catalog   *nativeTableCatalog
+	tried     bool
+	segments  []sheetSegment
+	readBytes int64
+	issue     error
 }
 
 func (a *app) sheetSavedBodies(ctx context.Context) *nativeTablePage {
@@ -143,30 +146,41 @@ func (a *app) sheetSavedBodies(ctx context.Context) *nativeTablePage {
 	gatewayIndexFolderMu.RLock()
 	hint, err := a.nativeTableHintLocked()
 	gatewayIndexFolderMu.RUnlock()
-	if err != nil || !hint.fields.has("block") && !hint.fields.has("transactions") {
+	p := &nativeTablePage{ctx: ctx, app: a}
+	if err == nil && (hint.fields.has("block") || hint.fields.has("transactions")) {
+		p.hint = hint
+	}
+	p.listSegments()
+	if p.hint.stat == nil && len(p.segments) == 0 {
 		return nil
 	}
-	return &nativeTablePage{ctx: ctx, app: a, hint: hint}
+	return p
 }
 func (p *nativeTablePage) at(height int64, hash [32]byte) *SheetBody {
-	if height < p.hint.first || height > p.hint.last {
-		return nil
+	if p.hint.stat == nil || height < p.hint.first || height > p.hint.last {
+		return p.segmentBody(height, hash)
 	}
 	if !p.tried {
 		p.tried = true
 		p.catalog = p.app.sheetSavedCatalog(p.ctx, p.hint)
 	}
 	if p.catalog == nil {
-		return nil
+		return p.segmentBody(height, hash)
 	}
 	h := &p.catalog.entries[height-p.hint.first]
 	if h.Length == 0 || hash256(h.Header[:]) != hash {
-		return nil
+		return p.segmentBody(height, hash)
 	}
 	return sheetBodySize(uint64(h.TxCount), int(h.Length))
 }
 func (p *nativeTablePage) confirm() error {
-	if p == nil || !p.tried {
+	if p == nil {
+		return nil
+	}
+	if err := p.confirmSegments(); err != nil {
+		return err
+	}
+	if !p.tried {
 		return nil
 	}
 	return p.hint.confirm(p.app)
@@ -319,24 +333,27 @@ func (a *app) openSavedBitcoinTableBlock(ctx context.Context, target blockTarget
 	if err != nil {
 		return empty, err
 	}
-	ids, err := pin.listHeads()
-	if err != nil {
-		return empty, err
-	}
-	for _, id := range ids {
-		if err = ctx.Err(); err != nil {
+	for _, live := range []bool{false, true} {
+		pin.live = live
+		ids, err := pin.listHeads()
+		if err != nil {
 			return empty, err
 		}
-		head, err := pin.readHead(id)
-		if err != nil || !head.Plan.Fields.nativeCandidate() || target.Height < head.Plan.From || target.Height > head.Through {
-			continue
-		}
-		body, err := a.savedSegmentNativeLocked(ctx, pin, &head, target)
-		if err == nil {
-			return body, nil
-		}
-		if !errors.Is(err, errTableMissing) {
-			problem = err
+		for _, id := range ids {
+			if err = ctx.Err(); err != nil {
+				return empty, err
+			}
+			head, err := pin.readHead(id)
+			if err != nil || !head.Plan.Fields.nativeCandidate() || target.Height < head.Plan.From || target.Height > head.Through {
+				continue
+			}
+			body, err := a.savedSegmentNativeLocked(ctx, pin, &head, target)
+			if err == nil {
+				return body, nil
+			}
+			if !errors.Is(err, errTableMissing) {
+				problem = err
+			}
 		}
 	}
 	if problem != nil {

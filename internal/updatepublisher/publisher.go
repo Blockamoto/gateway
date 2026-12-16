@@ -593,6 +593,9 @@ func sourceRevisionMatches(data []byte, version, revision string) bool {
 }
 
 func approvedEntry(relative, version, platform string) bool {
+	if version == "0.8.0" && (relative == "GatewayNativeHost.exe" || strings.HasPrefix(relative, "browser-companion/")) {
+		return false
+	}
 	if relative == "LICENSE" || relative == "THIRD-PARTY-NOTICES.txt" || relative == "GO-LICENSE.txt" {
 		return true
 	}

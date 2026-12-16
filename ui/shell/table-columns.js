@@ -45,12 +45,12 @@
   }
   const track=(scope,key)=>key.startsWith('formula:')?'custom:'+scope+':'+key.slice(8).toLowerCase():
     (scope==='headers'?'blocks':scope)+'.'+key;
-  const fixed=scope=>host.GatewayBitcoinSheet?.grids?.[scope]?.[0];
+  const fixed=scope=>scope==='headers'?undefined:host.GatewayBitcoinSheet?.grids?.[scope]?.[0];
   function hydrate(hidden){
     for(const scope of host.GatewayBitcoinSheet.fieldGroups){
       const model=state(scope),keys=host.GatewayBitcoinSheet.grids[scope];
       for(const k of model.shown)if(keys.includes(k))hidden.delete(track(scope,k));
-      for(const k of model.hidden)if(k!==keys[0]&&(keys.includes(k)||k.startsWith('formula:')))hidden.add(track(scope,k));
+      for(const k of model.hidden)if(k!==fixed(scope)&&(keys.includes(k)||k.startsWith('formula:')))hidden.add(track(scope,k));
     }
     return hidden;
   }

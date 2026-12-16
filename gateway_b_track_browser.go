@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"sort"
 	"strconv"
+	"strings"
 )
 
 func bBrowserNumber(q url.Values, k string, def int64) (int64, error) {
@@ -153,7 +154,7 @@ func (a *app) handleBTrackBrowser(w http.ResponseWriter, r *http.Request) {
 	}
 	reply["unit"], reply["state"], reply["row_count"] = unit, "covered", len(result.Rows)
 	// A header alone contains no transaction count.
-	if count := max(result.TransactionCount, len(result.Transactions)); count > 0 || len(entry.headerVials()) == 0 {
+	if count := max(result.TransactionCount, len(result.Transactions)); count > 0 || !strings.Contains(entry.Recipe, "ingredient decoded_header") {
 		reply["transaction_count"] = count
 	}
 	if entry.State != nil {

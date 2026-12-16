@@ -16,7 +16,17 @@ async function run(){
   const browser=await chromium.launch({executablePath,args:['--disable-background-networking']});
   try{
     const context=await browser.newContext({serviceWorkers:'block',reducedMotion:'reduce',viewport:{width:1440,height:1000}});
-    const page=await context.newPage(),origin='https://gateway.test',errors=[];
+    const live=process.argv.includes('--live-table');
+    const stored=live||process.argv.includes('--stored-bodies');
+    let revision=1,tx,changed=false;
+    const reads=[];
+    const raw=stored||process.argv.includes('--raw-track'),geometry=raw||process.argv.includes('--geometry');
+    const blocks=process.argv.includes('--blocks');
+    const saved={id:'a'.repeat(64),revision:'b'.repeat(64),from:0,to:3,through:3,next:4,fields:['header','block'],
+      from_hash:'c'.repeat(64),to_hash:'d'.repeat(64),segments:1,bytes:1200,checked_segments:0,verified_through:-1,state:'resume'};
+    const daemon={scope:'gateway_retained_raw',state:'complete',complete:true,ranges:[{from:0,to:0}],total_blocks:1};
+    const rawTrack={armed:false,epoch:'test-epoch',locked:false};
+    const page=await context.newPage(),origin=geometry?'http://home.gateway':'https://gateway.test',errors=[];
     page.setDefaultTimeout(10000);
     page.on('pageerror',error=>errors.push(error.message));
     const settings={core_disabled:true,core_mount_disabled:true,network_disabled:true,onboarded:false};
@@ -33,7 +43,8 @@ async function run(){
       const unexpected=()=>{errors.push(request.method()+' '+url.href);return route.abort();};
       if(url.origin!==origin)return unexpected();
       const post=request.method()==='POST';
-      if(post&&!['/api/v1/settings','/api/v1/setup','/api/v1/index/recipe-tracks','/api/v1/index/layout/hierarchy'].includes(p))return unexpected();
+      if(live&&post&&p==='/api/v1/navigate')return json({ok:true});
+      if(post&&!(stored&&p==='/api/v1/table/segments')&&!['/api/v1/table/raw-track','/api/v1/settings','/api/v1/setup','/api/v1/index/recipe-tracks','/api/v1/index/layout/hierarchy'].includes(p))return unexpected();
       const body=post?request.postDataJSON():null;
       if(p==='/'||p==='/indexes'){
         const boot={version:'0.8.0-test',address:'.gateway',setup_first:!progress.completed};
@@ -51,7 +62,10 @@ async function run(){
           const {action,...changes}=body;
           Object.assign(progress,changes);
           // Simulate the profile transaction only when setup actually saves its recipe.
-          if(changes.first_recipe){
+          if(raw&&changes.first_recipe){
+            rawTrack.armed=changes.first_recipe.blocks;
+            progress.base_recipe_id=rawTrack.armed?'blocks':'headers';
+          }else if(changes.first_recipe){
             recipes.push(recipe);
             nodes.push({id:recipe.id,index:recipe.id,kind:'track',name:recipe.title});
             consumers.push({index:recipe.id,recipe:true,armed:true});
@@ -61,12 +75,31 @@ async function run(){
           progress.completed=settings.onboarded=true;
         }else if(post)return unexpected();
         return json({mode:'installed',show_automatically:!progress.completed,settings,progress,system,browser:companion,
-          data_directory:'C:\\fixture',core:{connected:false},core_store:{},retention:{enabled:false,locked:false}});
+          data_directory:'C:\\fixture',core:{connected:false},core_store:{},retention:{enabled:rawTrack.armed,locked:false}});
       }
       if(p==='/api/v1/settings'){
         if(body)Object.assign(settings,body);
         return json({settings,core:{connected:false},core_store:{}});
       }
+      if(raw&&post&&p==='/api/v1/table/raw-track'){
+        assert.deepEqual(body,{armed:!blocks,epoch:rawTrack.epoch});
+        rawTrack.armed=body.armed;
+        rawTrack.locked=true;
+        return json(rawTrack);
+      }
+      if(live&&p==='/api/v1/table/blocks'){
+        reads.push(url.search);
+        const rows=Array.from({length:4},(_,height)=>({height,block_hash:changed&&!height?'0'.repeat(64):String(height+1).repeat(64),
+          transaction_count:tx,header_length:80}));
+        return json({total:rows.length,rows,tip_height:3});
+      }
+      if(stored&&p==='/api/v1/table/segments'){
+        if(!post)return json({runs:[saved]});
+        assert.deepEqual(body,{action:'resume',id:saved.id,previous:saved.revision,max_chunks:32});
+        Object.assign(saved,{state:'ready',verified_through:3,checked_segments:1});
+        return json(saved);
+      }
+      if(geometry&&p.startsWith('/api/v1/table/'))return json({state:'empty',jobs:[],runs:[],items:[],rows:[]});
       if(p==='/api/v1/settings/visited-blocks')return json({enabled:false});
       if(p==='/api/v1/network')return json({enabled:false,headers:{header_height:0,header_target_height:0}});
       if(p==='/api/v1/system/status')return json(system);
@@ -74,7 +107,8 @@ async function run(){
       if(p==='/api/v1/appearance')return json({theme:'light',default:'light'});
       if(p==='/api/v1/updates/status')return json({state:'not_configured',configured:false,channels:[]});
       if(p==='/api/v1/index/status'||p==='/api/v1/index/progress')return json({
-        definitions:[],instances:[],live:[],jobs:[],providers:[],timeline:{tip_height:0,tracks:[]},run});
+        table_revision:String(revision),raw_track:raw?rawTrack:undefined,definitions:[],instances:[],live:[],jobs:[],providers:[],timeline:stored?
+          {tip_height:3,tip_hash:saved.to_hash,tracks:[{id:'blocks',retained_coverage:daemon}]}:{tip_height:0,tracks:[]},run});
       if(p==='/api/v1/index/run')return json(run);
       if(p==='/api/v1/index/recipe-tracks'){
         if(!body)return json({recipes});
@@ -99,12 +133,84 @@ async function run(){
     for(const stage of [2,5]){
       await page.locator('.rail-pick[data-stage="'+stage+'"]').click();
       await page.locator('#gateway-setup[aria-busy="false"] .centred[data-slot="'+stage+'"]').waitFor({state:'attached'});
+      if(stage===2&&blocks)await page.locator('#setup-blocks').click();
     }
     await page.getByRole('button',{name:'Enter Gateway',exact:true}).click();
     await page.locator('#gateway-setup').waitFor({state:'hidden'});
     assert.equal(progress.completed,true);
     assert.equal(progress.first_recipe.headers,true);
-    assert.equal(progress.first_recipe.blocks,false);
+    assert.equal(progress.first_recipe.blocks,blocks);
+    if(raw){
+      const frame=page.frameLocator('#indexes-module'),row=frame.locator('[data-track-id="source.block"]');
+      const arm=row.locator('.tf-arm');
+      const verify=async (top,armed)=>{
+        await frame.locator('[data-track-id="source.block"][data-armed="'+armed+'"]').waitFor({state:'attached'});
+        assert.equal(await row.count(),1);
+        assert.equal(await arm.evaluate(el=>el.checked),armed);
+        assert.equal(await row.evaluate(el=>!!(el.compareDocumentPosition(el.ownerDocument.querySelector('[data-track-group="blocks"]'))&4)),top);
+        assert.equal(await frame.locator('.presentation-row[data-index="blocks"]').count(),0);
+        assert.equal(recipes.length,0);
+      };
+      if(live){
+        const panel=frame.locator('#indexed-fields-panel');
+        await frame.locator('body').evaluate(el=>{el.ownerDocument.defaultView.location.hash='#table';});
+        const first=panel.locator('tr[data-position="0"]').first();
+        const count=first.locator('[data-col-key="transaction_count"]');
+        const waitTX=text=>count.filter({hasText:text}).waitFor({state:'attached'});
+        const announce=()=>page.evaluate(()=>{
+          const channel=new BroadcastChannel('gateway.table.saved-fields.v1');
+          channel.postMessage('rows');channel.close();
+        });
+        await waitTX('—');
+        const toggle=first.locator('.index-browser-disclosure');
+        await toggle.click();
+        tx=7;revision++;
+        await announce();await waitTX('7');
+        assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+        assert.equal(await first.getAttribute('aria-current'),'true');
+        tx=undefined;daemon.revision='next';
+        await announce();await waitTX('—');
+        assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+        await panel.locator('th[data-field="transaction_count"] .sheet-sort').first().click();
+        await panel.locator('.sheet-pager strong').first().filter({hasText:'Rows'}).waitFor({state:'attached'});
+        const before=reads.length;
+        tx=12;revision++;
+        await announce();await waitTX('12');
+        assert(reads.length>before&&reads.slice(before).every(q=>new URLSearchParams(q).get('heights')==='0,1,2,3'),JSON.stringify(reads));
+        changed=true;revision++;
+        await announce();
+        await panel.locator('.sheet-page-status').first().filter({hasText:'Chain changed'}).waitFor({state:'attached'});
+        assert.equal(await first.count(),0);
+        assert.deepEqual(errors,[]);
+        console.log('Live Table revision and native revision, expanded selection, TX counts, removal, bounded sort and stale hash passed.');
+        return;
+      }
+      if(stored){
+        const footer=frame.locator('#timeline-viewport-label');
+        await footer.filter({hasText:/Stored bodies 4\b/}).waitFor({state:'attached'});
+        Object.assign(saved,{state:'stale',verified_through:-1,checked_segments:0});
+        await page.reload();
+        await footer.filter({hasText:/Stored bodies 1\b/}).waitFor({state:'attached'});
+        await verify(true,blocks);
+        assert.match(await footer.textContent(),/Stored bodies 1\b/);
+        assert.deepEqual(errors,[]);
+        console.log('Stored bodies counted cold Table 0-3 and retained 0 once, excluding stale Table data after reload.');
+        return;
+      }
+      await verify(true,blocks);
+      await row.locator('.tf-track-drag').press('Alt+ArrowDown');
+      await verify(false,blocks);
+      await arm.click();
+      await verify(false,!blocks);
+      await page.reload();
+      await verify(false,!blocks);
+      assert(await arm.isDisabled());
+      await row.locator('.tf-track-drag').press('Alt+ArrowUp');
+      await verify(true,!blocks);
+      assert.deepEqual(errors,[]);
+      console.log('Single native Raw Blocks track, initial arm, move, switch, reload, lock and move back passed:',progress.base_recipe_id);
+      return;
+    }
     async function checkTimeline(first=false){
       const frame=page.frameLocator('#indexes-module'),toggle=frame.locator('#timeline-collapse');
       if(first)assert.equal(await toggle.getAttribute('aria-expanded'),'true','Enter reveals the track');
@@ -115,6 +221,34 @@ async function run(){
       assert.equal(await page.locator('#gateway-setup').isVisible(),false);
       assert.equal(recipes.length,1);
       assert.deepEqual(errors,[]);
+    }
+    if(geometry){
+      const frame=page.frameLocator('#indexes-module'),divider=frame.locator('#timeline-divider');
+      const measure=()=>frame.locator('#timeline-editor').evaluate(e=>({
+        height:e.getBoundingClientRect().height,viewport:e.ownerDocument.defaultView.innerHeight,
+        expanded:e.ownerDocument.querySelector('#timeline-collapse').getAttribute('aria-expanded'),
+        track:e.querySelector('.timeline-track-area').getBoundingClientRect().height
+      }));
+      for(const [width,height] of [[1280,720],[390,844],[1024,600]]){
+        await page.setViewportSize({width,height});
+        await divider.waitFor();
+        await frame.locator('body').evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+        const m=await measure();
+        assert.equal(m.expanded,'true');
+        assert(m.height<=m.viewport/3+1,JSON.stringify(m));
+        assert(m.track>0,JSON.stringify(m));
+        console.log(width,height,m);
+      }
+      const box=await divider.boundingBox();
+      await page.mouse.move(box.x+box.width*.25,box.y+box.height*.5);
+      await page.mouse.down();
+      await page.mouse.move(box.x+box.width*.25,box.y-220,{steps:6});
+      await page.mouse.up();
+      const m=await measure();
+      assert(m.height>m.viewport/2,JSON.stringify(m));
+      assert.deepEqual(errors,[]);
+      console.log('Expanded timeline initially fits one third and can be dragged past halfway.',m);
+      return;
     }
     await checkTimeline(true);
     await page.reload();

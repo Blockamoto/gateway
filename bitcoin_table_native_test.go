@@ -193,6 +193,18 @@ func TestTableNativeOfflineSegment(t *testing.T) {
 	}
 	b := withoutNativeSources(t, a, 0, 1)
 	h := indexInterfaceHandler(b)
+	page := sheetBlocksGET(t, h, "from=0&to=2&formula_data=1")
+	if len(page.Rows) != 3 || page.Rows[2].SheetBody != nil {
+		t.Fatal(page)
+	}
+	for i, n := range []int{285, 215} {
+		if page.Rows[i].SheetBody == nil || page.Rows[i].Count != 1 || page.Rows[i].Length != n {
+			t.Fatal(page.Rows[i])
+		}
+	}
+	if got := sheetBlocksGET(t, h, "from=0&to=2&min.transaction_count=1&sort=length"); got.Total != 2 || got.Rows[0].Height != 1 {
+		t.Fatal(got)
+	}
 	for i := int64(0); i < 2; i++ {
 		got := tableNativeRequest(t, h, i, "&view=transactions", 200)
 		if got["storage"] != "table-segment-block" || got["total"] != float64(1) {
@@ -209,6 +221,10 @@ func TestTableNativeOfflineSegment(t *testing.T) {
 	}
 	if err = os.Truncate(pin.segmentBlobPath(head.Tail[1].Hash), 20); err != nil {
 		t.Fatal(err)
+	}
+	after := sheetBlocksGET(t, h, "from=0&to=1")
+	if after.Rows[0].SheetBody == nil || after.Rows[1].SheetBody != nil {
+		t.Fatal("damaged segment leaked metadata")
 	}
 	tableNativeRequest(t, h, 1, "", 409)
 	if got := tableNativeRequest(t, h, 0, "", 200); got["storage"] != "table-segment-block" {
@@ -387,5 +403,41 @@ func TestTableNativeCrossWindow(t *testing.T) {
 	}
 	if got := bitcoinFieldsCall(t, h, "", "", 200); got.Revision != third.Revision {
 		t.Fatal("reader changed snapshot")
+	}
+}
+
+func TestTableNativeExactColumns(t *testing.T) {
+	for _, full := range []bool{false, true} {
+		a, _ := tableBodyFixture(t, 2)
+		fields := []string{"header", "transactions", "inputs", "outputs", "value_sats", "script_pubkey"}
+		if full {
+			fields = append(fields, "script_sig")
+		}
+		bitcoinFieldsCall(t, indexInterfaceHandler(a), "", bitcoinSaveJSON(0, 1, fields, ""), 200)
+		b := withoutNativeSources(t, a, 0, 1)
+		bitcoinFieldCache.Lock()
+		bitcoinFieldCache.set = nil
+		bitcoinFieldCache.Unlock()
+		for height := int64(0); height <= 1; height++ {
+			target, err := b.blockHashTarget(height)
+			if err != nil {
+				t.Fatal(err)
+			}
+			restored, err := b.openSavedBitcoinTableBlock(context.Background(), target, new(nativeTableHint))
+			if !full {
+				if !errors.Is(err, errTableMissing) {
+					t.Fatal("incomplete columns returned a block", err)
+				}
+				continue
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(fmt.Sprintf("experiment-b/fixtures/%d.raw", height))
+			if err != nil || !bytes.Equal(raw, restored.view.verifiedRaw) {
+				t.Fatal("serialized block mismatch", height, err)
+			}
+			t.Logf("height %d exact %d bytes from fields", height, len(raw))
+		}
 	}
 }

@@ -212,7 +212,7 @@ async function main(){
   const all = [chain, outpoints, scripts, address, subsidy];
   for(const group of all) assert.equal(group.functions.length,group.descriptions.length);
   const everything=await prepare({functions:all.flatMap(t=>t.functions),formulas:GatewayBitcoinFormulas.definitions.concat(all.flatMap(t=>t.formulas))});
-  assert.equal(everything.engine.fields.length,112);
+  assert.equal(everything.engine.fields.length,111);
   assert.equal(everything.engine.functions.length,0);
   assert.equal(GatewayExpressions.builtins.length,48);
   await blockSizeCases();
@@ -228,7 +228,7 @@ async function main(){
   const full=process.argv.includes('--full');
   const block=await blockFacts(fs.readFileSync(path.join(root,'docs/bitmap-evidence/genesis-block.raw')),792435,a,b,full);
   const count=await reveals(block,c,full);
-  console.log('PASS worker validation of 112 formulas with the 48 built-ins, UTC and totals, outpoint keys, repeated envelopes and',count,'real reveals at',block.height,
+  console.log('PASS worker validation of 111 formulas with the 48 built-ins, UTC and totals, outpoint keys, repeated envelopes and',count,'real reveals at',block.height,
     full?'on all '+block.transactions.length+' transactions and '+block.witnesses.length+' witness rows':'on selected rows');
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

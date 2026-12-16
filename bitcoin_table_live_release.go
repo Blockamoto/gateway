@@ -390,7 +390,7 @@ func (p tableStorePin) releaseWindowFile(ctx context.Context, file tableWindowFi
 	if err != nil || closeErr != nil || n != info.Size() || hex.EncodeToString(sum.Sum(nil)) != file.digest {
 		return errTableSegmentDamage
 	}
-	if err = p.check(); err != nil {
+	if err = p.writable(); err != nil {
 		return err
 	}
 	if err = updateapply.CheckPath(path); err != nil {

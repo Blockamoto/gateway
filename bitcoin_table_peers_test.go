@@ -25,6 +25,9 @@ func tableAllowPeers(body string) string {
 func tablePeerFixture(t *testing.T) (*app, net.Conn, [][]byte, []byte) {
 	t.Helper()
 	a, s, peer := sessionRepairRaw(t)
+	a.settingsMu.Lock()
+	a.settings.Onboarded, a.settings.CoreDisabled, a.settings.CoreMountDisabled = true, true, true
+	a.settingsMu.Unlock()
 	a.network.mu.Lock()
 	s.peer.services = nodeNetworkService
 	a.network.mu.Unlock()
@@ -257,7 +260,7 @@ func TestTablePeersCancelOrReorg(t *testing.T) {
 					t.Fatal("unpublished data entered temporary handoff")
 				}
 			}
-			if _, err := os.Stat(filepath.Join(a.dataDir, "recipe-workbench", tableFieldDirectory, "live")); !os.IsNotExist(err) {
+			if _, err := os.Stat(filepath.Join(a.dataDir, timelineNamespace, tableFieldDirectory, "live")); !os.IsNotExist(err) {
 				t.Fatal("cancelled peer call wrote files", err)
 			}
 		})
@@ -342,6 +345,9 @@ func TestTablePeersProductionOptIn(t *testing.T) {
 
 func testTablePeerBlockOne(t *testing.T, a *app) {
 	t.Helper()
+	a.settingsMu.Lock()
+	a.settings.Onboarded, a.settings.CoreDisabled, a.settings.CoreMountDisabled = true, true, true
+	a.settingsMu.Unlock()
 	h := indexInterfaceHandler(a)
 	headers, err := os.ReadFile(a.headersPath)
 	if err != nil {

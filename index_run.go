@@ -1330,6 +1330,11 @@ func (a *app) startIndexRunWithAdmissionBoundary(ctx context.Context, req indexR
 	if err = a.loadIndexRunLocked(); err != nil {
 		return indexRunDocument{}, err
 	}
+	if expected, ok := ctx.Value(setupAdmissionKey{}).(uint64); ok {
+		if a.indexRunState.Revision != expected {
+			return indexRunDocument{}, fmt.Errorf("timeline changed during setup")
+		}
+	}
 	if previous := a.indexRunState.Run; previous != nil && previous.State != "complete" && previous.State != "cancelled" {
 		return cloneIndexRunDocument(a.indexRunState), fmt.Errorf("stop the existing run before starting a different interval; Resume preserves its admitted choices")
 	}

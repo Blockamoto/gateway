@@ -319,7 +319,9 @@ func (a *app) superviseIndependentHeaders() {
 			a.headerControlMu.Lock()
 			a.headerCancel = cancel
 			a.headerControlMu.Unlock()
-			if a.updater != nil && (lastHeaderFeed.IsZero() || time.Since(lastHeaderFeed) >= updateCheckInterval) {
+			// Direct Bitcoin mode selects peer consensus sync, independently of
+			// the software updater. Do not delay it behind a publisher suffix.
+			if !settings.CoreDisabled && a.updater != nil && (lastHeaderFeed.IsZero() || time.Since(lastHeaderFeed) >= updateCheckInterval) {
 				a.updater.mu.Lock()
 				configured := a.updater.config.AutoCheck && a.updater.config.PublisherURL != ""
 				a.updater.mu.Unlock()
@@ -342,7 +344,7 @@ func (a *app) superviseIndependentHeaders() {
 			a.headerControlMu.Lock()
 			a.headerCancel = nil
 			a.headerControlMu.Unlock()
-			if e != nil && a.network.ctx.Err() == nil {
+			if e != nil && !errors.Is(e, context.Canceled) && a.network.ctx.Err() == nil {
 				a.setStatus(func(s *appStatus) {
 					s.Syncing = false
 					s.HeaderState = "waiting"
@@ -390,6 +392,7 @@ func (a *app) handleHeaderControl(w http.ResponseWriter, r *http.Request) {
 	switch q.Action {
 	case "pause", "resume", "start":
 		if e := a.updateSettings(func(s *appSettings) {
+			s.AwaitingFirstRecipe = false
 			s.HeadersPaused = q.Action == "pause"
 			if !s.HeadersPaused {
 				s.MaintainHeaderMirror = true
@@ -407,6 +410,7 @@ func (a *app) handleHeaderControl(w http.ResponseWriter, r *http.Request) {
 			a.setStatus(func(st *appStatus) {
 				st.Syncing = false
 				st.HeaderState = "paused"
+				st.Error = ""
 				st.Message = "Header synchronization paused. Progress is saved."
 			})
 		}
@@ -421,6 +425,13 @@ func (a *app) handleHeaderControl(w http.ResponseWriter, r *http.Request) {
 	a.needHeaders(0)
 	writeJSON(w, map[string]any{"ok": true, "status": a.getStatus()})
 }
+
+// The setup choice, not the number of connected peers, determines whether
+// reviewing a Table range includes retrieval of missing blocks.
+func (s appSettings) tablePeerSource() bool {
+	return s.Onboarded && s.CoreDisabled && s.CoreMountDisabled && !s.NetworkDisabled && !s.NetworkDisabledByCore
+}
+
 func (a *app) handleNetworkStatus(w http.ResponseWriter, r *http.Request) {
 	if r.Method != "GET" {
 		http.Error(w, "GET required", 405)
@@ -435,7 +446,7 @@ func (a *app) handleNetworkStatus(w http.ResponseWriter, r *http.Request) {
 	a.settingsMu.RUnlock()
 	network["enabled"] = !s.NetworkDisabled
 	network["headers_user_paused"] = s.HeadersPaused
-	network["headers"] = a.getStatus()
+	network["headers"] = a.displayHeaderStatus()
 	mode := "core-assisted"
 	if s.CoreDisabled {
 		mode = "mounted-storage"
@@ -444,6 +455,7 @@ func (a *app) handleNetworkStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	network["provider_mode"] = mode
+	network["table_peer_source"] = s.tablePeerSource()
 	network["core_enabled"] = !s.CoreDisabled
 	network["core_mount_enabled"] = !s.CoreMountDisabled
 	network["data_directory"] = filepath.Clean(a.dataDir)
@@ -464,8 +476,24 @@ func (a *app) appendCheckedHeaders(ctx context.Context, path string, count int64
 	if e != nil {
 		return count, e
 	}
-	defer f.Close()
-	return appendCheckedHeaderBatch051(ctx, path, count, headers, f)
+	var before os.FileInfo
+	if path == a.headersPath {
+		before, _ = f.Stat()
+		c := &a.tableHeaders
+		c.mu.Lock()
+		if !c.watch.current(filepath.Dir(path)) {
+			before = nil
+		}
+		c.mu.Unlock()
+	}
+	n, err := appendCheckedHeaderBatch051(ctx, path, count, headers, f)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil && before != nil && len(headers) > 0 {
+		a.extendTableHeaderProof(before, count, n, headers[len(headers)-1])
+	}
+	return n, err
 }
 
 type checkedHeaderAppendFile051 interface {

@@ -19,10 +19,9 @@ const blockHash=plan.fields.find(f=>f.source===library.find('blocks','block_hash
 assert.equal(spec.match(/Fingerprint:\s+"([a-f0-9]{64})"/)?.[1],blockHash.fingerprint);
 assert.equal(spec.match(/Source:\s+"([^"]+)"/)?.[1],blockHash.source);
 assert.deepEqual(packet.recipe.formulas,library.definitions.map(({scope,source})=>({scope,source})));
-assert.equal(new Set(library.definitions.map(d=>d.scope+'.'+d.key)).size,45);
-assert.equal(compare('blocks',{height:170}).header_id.value,'170.header');
-assert.equal(compare('blocks',{height:170},167).header_id.check,'mismatch');
-assert.equal(compare('blocks',{}).header_id.check,'unavailable');
+assert.equal(new Set(library.definitions.map(d=>d.scope+'.'+d.key)).size,44);
+assert.deepEqual(GatewayBitcoinSheet.grids.headers,['version','previous_hash','merkle_root','timestamp','bits','nonce']);
+assert.equal(library.find('blocks','header_id'),undefined);
 for(const d of library.definitions){
   const single=GatewayExpressions.compile({columns,formulas:[d]});
   assert(!single.fields[0].references.includes(d.key),'circular source for '+d.name);

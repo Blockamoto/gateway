@@ -9,7 +9,7 @@
   let stop;
   const visits=new Map(),symbols=new Map();
   // Reuse the exact engraved outlines from the sidebar sprite.
-  const marks={indexes:'overview',alchemy:'recipes',explorer:'details',inspector:'inspector',peers:'peers',settings:'settings'};
+  const marks={indexes:'overview',explorer:'details',inspector:'inspector',peers:'peers',settings:'settings'};
   fetch('/shell/observatory-icons.svg').then(r=>r.text()).then(text=>{
     const svg=new DOMParser().parseFromString(text,'image/svg+xml');
     for(const [name,id] of Object.entries(marks)){
@@ -95,10 +95,6 @@
       if(mark){
         ctx.lineJoin=ctx.lineCap='round';ctx.strokeStyle=light;ctx.lineWidth=.38;ctx.globalAlpha=ink;
         ctx.setLineDash([36,36]);ctx.lineDashOffset=34*(1-step(t,0,.38));ctx.stroke(mark);ctx.setLineDash([]);
-      }
-      if(tab==='alchemy')for(let i=0;i<5;i++){
-        const f=(i*.27+t*1.45)%1;
-        ctx.beginPath();ctx.arc(12+Math.sin(i*4+f*5)*.96,16-f*16,.18+f*.34,0,tau);stroke(jade,ink*Math.sin(f*Math.PI),.22);
       }
       if(tab==='indexes')glint(20,3,2+expand*4,ink);
       if(tab==='explorer')glint(10,10,1+3*step(t,.18,.6),ink);

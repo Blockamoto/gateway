@@ -363,7 +363,16 @@
       workbook.indexTabs?.changed();
       timeline?.refresh();other?.refresh();
     }
-    if(channel)channel.onmessage=event=>event.data==='tracks'?tracksChanged():invalidate();
+    const dataChanged=()=>doc.dispatchEvent(new win.CustomEvent('gateway:table-data'));
+    if(channel)channel.onmessage=event=>{
+      if(doc.hidden)return;
+      dataChanged();
+      if(event.data==='rows')return;
+      if(event.data==='tracks')tracksChanged();else invalidate();
+    };
+    doc.addEventListener('gateway:table-append',()=>{
+      dataChanged();channel?.postMessage('rows');
+    });
     doc.addEventListener('visibilitychange',()=>{
       if(!doc.hidden)invalidate();
     });
@@ -380,7 +389,7 @@
         timeline=win.GatewayTableTimeline?.mount(layout,{doc,node,button,open,inspect,workbook,refresh(){
           other?.refresh();
           workbook.indexTabs?.changedRows();
-          channel?.postMessage('tracks');
+          dataChanged();channel?.postMessage('tracks');
         }});
         drawTrack();
         other?.refresh();refresh();

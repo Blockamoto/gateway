@@ -114,11 +114,7 @@
   const checkpointLimit=32*1024*1024;
   const {resultLimits,rangeIssue}=host.GatewayExpressions;
   const checkpointTooLarge='State checkpoint exceeds the 32 MiB limit. Choose a shorter range.';
-  async function checksum(bytes){
-    assert(host.crypto?.subtle,'This browser cannot verify saved state checkpoints.');
-    const digest=new Uint8Array(await host.crypto.subtle.digest('SHA-256',bytes));
-    return Array.from(digest,b=>b.toString(16).padStart(2,'0')).join('');
-  }
+  const checksum=host.GatewayExpressions.sha256Bytes;
   async function checkpoint(revision){
     assert(job?.mode==='state'&&hash(revision)&&job.revision===revision,'Choose a state calculation on the same source revision.');
     const head=job.engine.head();

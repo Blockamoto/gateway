@@ -33,7 +33,20 @@ func (w *indexRunDownloadWindow) Update(authority chainAuthorityView, ranges []i
 		return
 	}
 	if w.authority.Source != authority.Source || w.authority.Hash != authority.Hash || w.authority.Height != authority.Height {
-		w.Reset()
+		// A new checked batch normally extends the selected chain. Keep
+		// in-flight requests only when both anchors still authenticate.
+		extended := w.authority.Source == authority.Source && authority.Height > w.authority.Height
+		if extended {
+			_, err := w.a.utxoSelectedTarget(w.ctx, w.authority, w.authority.Height)
+			extended = err == nil
+		}
+		if !extended {
+			w.Reset()
+		}
+		if _, err := w.a.utxoSelectedTarget(w.ctx, authority, authority.Height); err != nil {
+			w.Reset()
+			return
+		}
 		w.authority = authority
 	}
 	if w.known == nil {

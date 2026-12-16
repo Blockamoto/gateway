@@ -46,19 +46,24 @@ func sheetBodySize(count uint64, size int) *SheetBody {
 	return &SheetBody{count, size, 80, len(encodeVarInt(count))}
 }
 
-// Each request snapshots the temporary blocks and prune set. Only the current
-// height shard is buffered, even when selecting across the full chain.
+// Adjacent visible rows share one small aligned catalog read. An explicit
+// metadata sort/filter scans its requested interval in shard-sized batches.
+const sheetCatalogWindowRows = 4096 / rawSegmentMapBytes
+
+// Each request snapshots the temporary blocks and prune set. Catalog bounds
+// are half-open and include missing rows so gaps do not cause repeated reads.
 type sheetLocal struct {
-	app          *app
-	hasCache     bool
-	root         string
-	temporary    map[int64]*verifiedBlockBytes
-	sources      map[int64]string
-	pruned       map[rawSegmentLocation]bool
-	shard        int64
-	catalog      []byte
-	segmentSizes map[uint32]int64
-	saved        *nativeTablePage
+	app                     *app
+	hasCache                bool
+	root                    string
+	temporary               map[int64]*verifiedBlockBytes
+	sources                 map[int64]string
+	pruned                  map[rawSegmentLocation]bool
+	catalogFrom, catalogEnd int64
+	scanEnd                 int64
+	catalog                 []byte
+	segmentSizes            map[uint32]int64
+	saved                   *nativeTablePage
 }
 
 func (a *app) sheetLocalMetadata(ctx context.Context) *sheetLocal {
@@ -78,7 +83,7 @@ func (a *app) sheetLocalMetadata(ctx context.Context) *sheetLocal {
 	a.cacheMu.RLock()
 	hasCache := len(a.cacheIndex.Heights) > 0
 	a.cacheMu.RUnlock()
-	m := &sheetLocal{app: a, hasCache: hasCache && a.dataDir != "", temporary: proofs, sources: sources, shard: -1}
+	m := &sheetLocal{app: a, hasCache: hasCache && a.dataDir != "", temporary: proofs, sources: sources}
 	if a.dataDir == "" {
 		return m
 	}
@@ -100,7 +105,10 @@ func (a *app) sheetLocalMetadata(ctx context.Context) *sheetLocal {
 }
 
 func (m *sheetLocal) loadShard(h int64) {
-	m.shard, m.catalog = h/rawSegmentMapRows, m.catalog[:0]
+	shardStart := h - h%rawSegmentMapRows
+	shardEnd := shardStart + rawSegmentMapRows
+	m.catalog = m.catalog[:0]
+	m.catalogFrom, m.catalogEnd = shardStart, shardEnd
 	path := rawBodyCatalogHeightPath(m.root, h)
 	if updateapply.CheckPath(path) != nil {
 		return
@@ -114,9 +122,22 @@ func (m *sheetLocal) loadShard(h int64) {
 	if err != nil || !st.Mode().IsRegular() || st.Size() > rawSegmentMapRows*rawSegmentMapBytes {
 		return
 	}
-	n := int(st.Size())
+	// Never return a trailing partial record. Keep earlier complete records
+	// usable even if the writer has only published part of the next row.
+	end := shardStart + st.Size()/rawSegmentMapBytes
+	if h >= end {
+		m.catalogFrom = end
+		return
+	}
+	if m.scanEnd > h {
+		m.catalogFrom, m.catalogEnd = h, min(m.scanEnd, shardEnd)
+	} else {
+		m.catalogFrom = h - h%sheetCatalogWindowRows
+		m.catalogEnd = min(m.catalogFrom+sheetCatalogWindowRows, shardEnd)
+	}
+	n := int(min(m.catalogEnd, end)-m.catalogFrom) * rawSegmentMapBytes
 	m.catalog = slices.Grow(m.catalog, n)[:n]
-	if _, err := f.ReadAt(m.catalog, 0); err != nil {
+	if _, err := f.ReadAt(m.catalog, (m.catalogFrom-shardStart)*rawSegmentMapBytes); err != nil {
 		m.catalog = m.catalog[:0]
 	}
 }
@@ -138,18 +159,26 @@ func (m *sheetLocal) at(h int64, hash [32]byte, header []byte, needHeader bool) 
 			}
 		}
 	}
+	if m.root != "" {
+		if hdr, body := m.rawAt(h, hash, header, needHeader); body != nil {
+			return hdr, body
+		}
+	}
 	if m.saved != nil {
 		if body := m.saved.at(h, hash); body != nil {
 			return header, body
 		}
 	}
-	if m.root == "" {
+	return header, nil
+}
+func (m *sheetLocal) rawAt(h int64, hash [32]byte, header []byte, needHeader bool) ([]byte, *SheetBody) {
+	if h < 0 {
 		return header, nil
 	}
-	if m.shard != h/rawSegmentMapRows {
+	if h < m.catalogFrom || h >= m.catalogEnd {
 		m.loadShard(h)
 	}
-	pos := int(h%rawSegmentMapRows) * rawSegmentMapBytes
+	pos := int(h-m.catalogFrom) * rawSegmentMapBytes
 	if pos+rawSegmentMapBytes > len(m.catalog) {
 		return header, nil
 	}
@@ -282,6 +311,10 @@ func (m *sheetLocal) selectHeights(ctx context.Context, v blockHashLookup, q she
 		height int64
 		key    tableSortKey
 	}
+	// Once the global selection is known, its visible results may be sparse
+	// or arbitrarily ordered. Return to bounded reads for page materialization.
+	m.scanEnd = q.to + 1
+	defer func() { m.scanEnd = 0 }()
 	var matches []match
 	var missing []int64
 	needHeader, needBody := sheetColumnNeeds(q.sort)
@@ -323,6 +356,9 @@ func (m *sheetLocal) selectHeights(ctx context.Context, v blockHashLookup, q she
 			}
 			if needBody || needHeader && len(header) == 0 {
 				header, body = m.at(h, hash, header, needHeader)
+			}
+			if q.verifiedHeaders != nil && h < v.headerCount && h >= *q.verifiedHeaders {
+				header = nil
 			}
 			for _, f := range q.filters {
 				if !f.matches(sheetValue(f.field, h, hash, header, body)) {

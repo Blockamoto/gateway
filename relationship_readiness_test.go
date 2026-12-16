@@ -105,7 +105,7 @@ func Test078CoinbaseMessageExactBytesAndReadableText(t *testing.T) {
 		t.Fatal(e)
 	}
 	m := b.CoinbaseMessage
-	if m == nil || !strings.Contains(m.Text, "The Times 03/Jan/2009 Chancellor on brink of second bailout for banks") || m.Hex != b.Transactions[0].Inputs[0].ScriptSig || !strings.Contains(m.Note, "does not identify") {
+	if m == nil || m.Text != "The Times 03/Jan/2009 Chancellor on brink of second bailout for banks" || m.Hex != b.Transactions[0].Inputs[0].ScriptSig || !strings.Contains(m.Note, "does not identify") {
 		t.Fatal(m)
 	}
 	if coinbaseMessageForTransactions(nil) != nil || coinbaseMessageForTransactions([]transactionView{{}}) != nil {
@@ -113,6 +113,13 @@ func Test078CoinbaseMessageExactBytesAndReadableText(t *testing.T) {
 	}
 	tx := b.Transactions[0]
 	tx.Inputs = append([]inputView(nil), tx.Inputs...)
+	for script, want := range map[string]string{"0345617403426f62": "Eat · Bob", "4c03456174": "Eat", "45414243": "EABC", "4c04456174": "Eat"} {
+		tx.Inputs[0].ScriptSig = script
+		msg := coinbaseMessageForTransactions([]transactionView{tx})
+		if msg.Text != want || msg.Hex != script {
+			t.Fatalf("%s: %+v", script, msg)
+		}
+	}
 	tx.Inputs[0].ScriptSig = "zz"
 	if coinbaseMessageForTransactions([]transactionView{tx}) != nil {
 		t.Fatal("malformed bytes decoded")

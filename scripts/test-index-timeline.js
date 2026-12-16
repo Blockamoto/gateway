@@ -12,6 +12,19 @@ for (const file of ['index-cards.js','index-timeline.js']) {
 }
 const {normalizeRanges,subtractRanges,coveragePartitionRows,previewBoundary,toggleBlock,selectBlock,selectionMarkers,nearestMarker,clampView,coverageBins,trackModel,indexBounds,established,rulerMarks,rulerNotch} = sandbox.window.GatewayIndexTimeline;
 const {combineCoverage,bodyEvidence}=sandbox.window.GatewayIndexTimeline;
+const {storedBodies}=sandbox.window.GatewayIndexTimeline;
+const rawInventory={scope:'gateway_retained_raw',complete:true,state:'complete',ranges:[],total_blocks:0};
+const materialized=[{from:0,to:3}];
+assert.equal(storedBodies(rawInventory,materialized),'4');
+assert.equal(storedBodies(rawInventory),'0');
+assert.equal(storedBodies({...rawInventory,ranges:[{from:0,to:0}],total_blocks:1},materialized),'4');
+const overlapping={...rawInventory,ranges:[{from:2,to:6},{from:10,to:10}],total_blocks:6};
+assert.equal(storedBodies(overlapping,materialized),'8');
+assert.equal(storedBodies(overlapping,[...materialized,...overlapping.ranges]),'8');
+assert.equal(storedBodies({...overlapping,state:'partial',complete:false},materialized),'at least 8');
+assert.equal(storedBodies({...overlapping,state:'stale'},materialized),'at least 4');
+assert.equal(storedBodies({...overlapping,scope:'gateway_cache'}),'unknown');
+assert.equal(storedBodies(undefined),'unknown');
 const plain = value => JSON.parse(JSON.stringify(value));
 assert.deepEqual(plain(bodyEvidence({sources:[
   {kind:'local_raw_blocks',id:'gateway_indexed_raw_bodies',complete:false,ranges:[{from:5,to:5}]},

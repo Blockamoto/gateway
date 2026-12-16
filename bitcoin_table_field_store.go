@@ -173,7 +173,11 @@ func (a *app) tableHashPath() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	path := filepath.Join(root, "recipe-workbench", tableFieldDirectory, tableBlockHashFile)
+	namespace, err := tableNamespace(root)
+	if err != nil {
+		return "", err
+	}
+	path := filepath.Join(root, namespace, tableFieldDirectory, tableBlockHashFile)
 	return path, updateapply.CheckPath(path)
 }
 

@@ -12,12 +12,12 @@ func Test068DefaultProfileSelectionPreservesExistingData(t *testing.T) {
 		installed, portable bool
 		existing            []string
 	}{
-		{"fresh installed", "windows", "Gateway/data", true, false, nil},
+		{"fresh installed", "windows", "Gateway/Gateway Data", true, false, nil},
 		{"existing current", "windows", "Gateway/data", true, false, []string{"Gateway/data", "BlocksOnDemand/data"}},
 		{"existing BlocksOnDemand", "windows", "Gateway/data", true, false, []string{"BlocksOnDemand/data"}},
 		{"existing GatewayClient", "windows", "Gateway/data", true, false, []string{"GatewayClient/data"}},
 		{"legacy paths do not change default", "windows", "Gateway/data", true, false, []string{"BlocksOnDemand/data", "GatewayClient/data"}},
-		{"existing beside installed app", "windows", "Gateway/data", true, false, []string{"portable"}},
+		{"existing beside installed app", "windows", "legacy", true, false, []string{"legacy"}},
 		{"portable marker takes priority", "windows", "portable", true, true, []string{"Gateway/data"}},
 		{"unmarked checkout", "windows", "portable", false, false, []string{"Gateway/data"}},
 		{"Linux remains portable", "linux", "portable", true, false, []string{"Gateway/data"}},
@@ -30,6 +30,9 @@ func Test068DefaultProfileSelectionPreservesExistingData(t *testing.T) {
 			}
 			resolve := func(name string) string {
 				if name == "portable" {
+					return filepath.Join(install, "Gateway Data")
+				}
+				if name == "legacy" {
 					return filepath.Join(install, "blocks-on-demand-data")
 				}
 				return filepath.Join(local, filepath.FromSlash(name))
@@ -67,7 +70,20 @@ func Test068MissingLocalAppDataStaysBesideApp(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(install, "installed.marker"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if got := Default(install, " ", "windows"); got != filepath.Join(install, "blocks-on-demand-data") {
+	if got := Default(install, " ", "windows"); got != filepath.Join(install, "Gateway Data") {
 		t.Fatalf("unexpected profile with missing LOCALAPPDATA: %s", got)
+	}
+}
+func Test080PortableLegacyProfileStaysInPlace(t *testing.T) {
+	d := t.TempDir()
+	old := filepath.Join(d, "blocks-on-demand-data")
+	mustWrite(t, filepath.Join(d, "portable.marker"), nil)
+	mustWrite(t, filepath.Join(old, "settings.json"), []byte("sentinel"))
+	got, err := Resolve(d, t.TempDir(), "windows")
+	if err != nil || got != old || exists(filepath.Join(d, "Gateway Data")) {
+		t.Fatalf("resolved %q: %v", got, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(old, "settings.json")); err != nil || string(data) != "sentinel" {
+		t.Fatal("legacy profile changed")
 	}
 }

@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
 	"sync"
 	"time"
+
+	"./internal/updateapply"
 )
 
 // A progress poll must not reconstruct every disk-backed presence projection.
@@ -34,11 +37,18 @@ func (a *app) observeIndexProgressChain(out *indexStatusView) {
 	if out.Observation == nil {
 		return
 	}
+	out.HeaderFields.Enabled = false
+	out.HeaderFields.Through = -1
+	out.HeaderFields.Hash = ""
+	out.HeaderFields.Issue = ""
 	out.Observation.DetailsChainCurrent = false
 	out.Observation.RunChainCurrent = false
 	a.headerChainMu.RLock()
 	defer a.headerChainMu.RUnlock()
 	if _, err := os.Stat(headerAppendMarkerPath051(a.headersPath)); !os.IsNotExist(err) {
+		return
+	}
+	if updateapply.CheckPath(a.headersPath) != nil {
 		return
 	}
 	f, err := os.Open(a.headersPath)
@@ -50,8 +60,40 @@ func (a *app) observeIndexProgressChain(out *indexStatusView) {
 	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size()%80 != 0 {
 		return
 	}
+	verified, err := a.tableHeaderProofLocked(context.Background(), f, info)
+	if err == nil {
+		out.HeaderFields.Through = verified.count - 1
+		out.HeaderFields.Hash = verified.hash
+		out.HeaderFields.Enabled = verified.count > 0
+		out.HeaderFields.Issue = verified.issue
+	}
 	h := &timelineLocalReader{file: f, count: info.Size() / 80, hashes: make(map[int64]string)}
 	out.Observation.DetailsChainCurrent = out.Timeline.TipKnown && out.Timeline.TipHeight == h.count-1 && h.matches(out.Timeline.TipHeight, out.Timeline.TipHash)
+	// Keep inventory freshness independent of the current selected header.
+	// Progress polls can advance the ruler without treating old body maps as
+	// current or admitting a peer's estimate into the Table calculation range.
+	if out.Observation.Mode == "progress" && out.Timeline.TipKnown && !out.Observation.DetailsChainCurrent {
+		var raw [80]byte
+		if _, err := f.ReadAt(raw[:], (h.count-1)*80); err == nil {
+			digest := hash256(raw[:])
+			out.Timeline.TipHeight, out.Timeline.TipHash, out.Timeline.TipKnown = h.count-1, reverseHex(digest[:]), true
+			out.Timeline.TipTime = time.Unix(int64(binary.LittleEndian.Uint32(raw[68:72])), 0).UTC().Format(time.RFC3339)
+			if out.Timeline.TargetHeight <= out.Timeline.TipHeight {
+				out.Timeline.TargetHeight, out.Timeline.TargetSource = -1, ""
+			}
+		}
+	}
+	// Reuse the verified segment inventory instead of counting downloaded
+	// messages or reconstructing a second Table copy of raw Bitcoin blocks.
+	if out.Observation.Mode == "progress" {
+		for i := range out.Timeline.Tracks {
+			if out.Timeline.Tracks[i].ID == "blocks" {
+				retained := a.rawCoverageSnapshot(h, nil, nil)
+				out.Timeline.Tracks[i].RetainedCoverage = &retained
+				break
+			}
+		}
+	}
 	run := out.Run.Run
 	if run == nil || len(run.Consumers) > 512 || !h.matches(run.TargetHeight, run.TargetHash) {
 		return
@@ -68,6 +110,7 @@ func (a *app) observeIndexProgressChain(out *indexStatusView) {
 }
 
 type indexStatusPollCache struct {
+	table      tableRevisionState
 	mu         sync.Mutex
 	buildMu    sync.Mutex
 	raw        []byte
@@ -90,6 +133,7 @@ func statusObservation(mode string, at time.Time, refreshing bool) *indexStatusO
 func (a *app) refreshIndexStatusProgress(out *indexStatusView) string {
 	var progressErrors []string
 	out.Run = a.indexRunSnapshot()
+	out.RawTrack = rawTrackFor(out.Run)
 	if out.Run.Error != "" {
 		progressErrors = append(progressErrors, "run: "+out.Run.Error)
 	}
@@ -102,7 +146,17 @@ func (a *app) refreshIndexStatusProgress(out *indexStatusView) string {
 	out.Browse = resolvedIngestionCapabilities(out.Run)
 	a.settingsMu.RLock()
 	networkEnabled := !a.settings.NetworkDisabled
+	out.HeaderFields = headerFieldStatus{Through: -1, Paused: a.settings.HeadersPaused, Offline: !networkEnabled}
 	a.settingsMu.RUnlock()
+	// Do not wait for the slow inventory refresh to show peer advertisements.
+	if a.network != nil {
+		st := a.displayHeaderStatus()
+		out.Timeline.TargetHeight, out.Timeline.TargetSource = -1, ""
+		if networkEnabled && st.HeaderTargetHeight > out.Timeline.TipHeight && st.HeaderTargetHeight > 0 {
+			out.Timeline.TargetHeight, out.Timeline.TargetSource = st.HeaderTargetHeight, st.HeaderTargetSource
+		}
+		out.Timeline.Syncing, out.Timeline.HeaderState = st.Syncing, st.HeaderState
+	}
 	peersAvailable := networkEnabled && a.network != nil && len(a.network.listSessions()) > 0
 	for n := range out.Providers {
 		if out.Providers[n].ID == "blocks" && out.Providers[n].Provider == "gateway_cache" {
@@ -127,6 +181,7 @@ func (a *app) indexStatusSnapshot() indexStatusView {
 	out.Observation = statusObservation("details", at, false)
 	out.Observation.ProgressError = progressError
 	a.observeIndexProgressChain(&out)
+	out.TableRevision = a.tableRevision(&out)
 	// Progress always replaces these fields from live state. Keep Jobs:
 	// a failed queue read falls back to the last successful list.
 	details := out
@@ -206,6 +261,7 @@ func (a *app) indexProgressStatus(ctx context.Context) (indexStatusView, error) 
 			out.Observation.DetailsError = detailsErr.Error()
 		}
 		a.observeIndexProgressChain(&out)
+		out.TableRevision = a.tableRevision(&out)
 		return out, nil
 	}
 }

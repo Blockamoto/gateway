@@ -24,7 +24,7 @@ import (
 	"unsafe"
 )
 
-//go:embed payload/GatewayClient.exe payload/GatewayOnDemand.exe payload/GatewayNativeHost.exe payload/GatewayUpdateHelper.exe payload/COMPATIBILITY.json payload/TESTING-__GATEWAY_VERSION__.md payload/LICENSE payload/THIRD-PARTY-NOTICES.txt payload/GO-LICENSE.txt payload/browser-companion/* payload/bootstrap/*
+//go:embed payload/GatewayClient.exe payload/GatewayOnDemand.exe payload/GatewayUpdateHelper.exe payload/COMPATIBILITY.json payload/TESTING-__GATEWAY_VERSION__.md payload/LICENSE payload/THIRD-PARTY-NOTICES.txt payload/GO-LICENSE.txt payload/bootstrap/*
 var payload embed.FS
 
 const (
@@ -180,7 +180,7 @@ func writePayload(installDir string) error {
 			return err
 		}
 	}
-	for _, name := range []string{"GatewayClient.exe", "GatewayOnDemand.exe", "GatewayNativeHost.exe", "GatewayUpdateHelper.exe", "COMPATIBILITY.json", "TESTING-__GATEWAY_VERSION__.md", "LICENSE", "THIRD-PARTY-NOTICES.txt", "GO-LICENSE.txt"} {
+	for _, name := range []string{"GatewayClient.exe", "GatewayOnDemand.exe", "GatewayUpdateHelper.exe", "COMPATIBILITY.json", "TESTING-__GATEWAY_VERSION__.md", "LICENSE", "THIRD-PARTY-NOTICES.txt", "GO-LICENSE.txt"} {
 		b, err := payload.ReadFile("payload/" + name)
 		if err != nil {
 			return err
@@ -190,26 +190,6 @@ func writePayload(installDir string) error {
 			mode = 0755
 		}
 		if err := os.WriteFile(filepath.Join(installDir, name), b, mode); err != nil {
-			return err
-		}
-	}
-	companionDir := filepath.Join(installDir, "browser-companion")
-	if err := os.MkdirAll(companionDir, 0755); err != nil {
-		return err
-	}
-	entries, err := payload.ReadDir("payload/browser-companion")
-	if err != nil {
-		return err
-	}
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		b, err := payload.ReadFile("payload/browser-companion/" + e.Name())
-		if err != nil {
-			return err
-		}
-		if err := os.WriteFile(filepath.Join(companionDir, e.Name()), b, 0644); err != nil {
 			return err
 		}
 	}
@@ -389,8 +369,9 @@ func detectedInstallDirectory() string {
 func defaultInstallerUpdateMode(installDir string) string {
 	// Presence (or an unreadable path) is enough to preserve an earlier choice.
 	// This does not read secrets, open the profile, or trigger its migration.
-	paths := []string{filepath.Join(installDir, "installed.marker"), filepath.Join(installDir, "blocks-on-demand-data", "updates", "config.json")}
+	paths := []string{filepath.Join(installDir, "installed.marker"), filepath.Join(installDir, "Gateway Data", "updates", "config.json"), filepath.Join(installDir, "blocks-on-demand-data", "updates", "config.json")}
 	if local := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); local != "" {
+		paths = append(paths, filepath.Join(local, "Gateway", "Gateway Data", "updates", "config.json"))
 		for _, product := range []string{"Gateway", "BlocksOnDemand", "GatewayClient"} {
 			paths = append(paths, filepath.Join(local, product, "data", "updates", "config.json"))
 		}
@@ -502,17 +483,8 @@ func install(installDir string, startup, god, bitcoin, browserSetup, launch bool
 	}
 	// Stage each file before replacing it. Existing processes can refuse the rename;
 	// in that case keep their binary and ask the user to close Gateway and retry.
-	files := []string{"GatewayClient.exe", "GatewayOnDemand.exe", "GatewayNativeHost.exe", "GatewayUpdateHelper.exe", "COMPATIBILITY.json", "TESTING-__GATEWAY_VERSION__.md", "LICENSE", "THIRD-PARTY-NOTICES.txt", "GO-LICENSE.txt", "installed.marker", "update-defaults.json"}
+	files := []string{"GatewayClient.exe", "GatewayOnDemand.exe", "GatewayUpdateHelper.exe", "COMPATIBILITY.json", "TESTING-__GATEWAY_VERSION__.md", "LICENSE", "THIRD-PARTY-NOTICES.txt", "GO-LICENSE.txt", "installed.marker", "update-defaults.json"}
 	files = append(files, filepath.Join("bootstrap", "hashes-mainnet.bin"), filepath.Join("bootstrap", "hashes-mainnet.json"))
-	entries, err := os.ReadDir(filepath.Join(staging, "browser-companion"))
-	if err != nil {
-		return err
-	}
-	for _, e := range entries {
-		if !e.IsDir() {
-			files = append(files, filepath.Join("browser-companion", e.Name()))
-		}
-	}
 	type moved struct{ dst, backup string }
 	done := []moved{}
 	rollback := func() {
@@ -580,28 +552,6 @@ func install(installDir string, startup, god, bitcoin, browserSetup, launch bool
 		return hiddenCommand(client, "-setup").Start()
 	}
 	return nil
-}
-
-func openBrowserCompanionSetup(installDir string) {
-	manifest := filepath.Join(installDir, "browser-companion", "manifest.json")
-	_ = hiddenCommand("explorer.exe", "/select,"+manifest).Start()
-	pf, pfx, local := os.Getenv("PROGRAMFILES"), os.Getenv("PROGRAMFILES(X86)"), os.Getenv("LOCALAPPDATA")
-	type browserCandidate struct{ exe, page string }
-	candidates := []browserCandidate{
-		{filepath.Join(pf, "Google", "Chrome", "Application", "chrome.exe"), "chrome://extensions"},
-		{filepath.Join(pfx, "Google", "Chrome", "Application", "chrome.exe"), "chrome://extensions"},
-		{filepath.Join(local, "Google", "Chrome", "Application", "chrome.exe"), "chrome://extensions"},
-		{filepath.Join(pf, "Microsoft", "Edge", "Application", "msedge.exe"), "edge://extensions"},
-		{filepath.Join(pfx, "Microsoft", "Edge", "Application", "msedge.exe"), "edge://extensions"},
-		{filepath.Join(pf, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"), "brave://extensions"},
-		{filepath.Join(local, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"), "brave://extensions"},
-	}
-	for _, c := range candidates {
-		if st, err := os.Stat(c.exe); err == nil && !st.IsDir() {
-			_ = exec.Command(c.exe, c.page).Start()
-			break
-		}
-	}
 }
 
 type repeatedProfile []string
@@ -813,7 +763,7 @@ func uninstall(quiet, purge, confirmed bool, extra []string) error {
 	}
 	// Removing binaries before profile data prevents the installed launcher or
 	// companion from starting another writer during the destructive phase.
-	for _, name := range []string{"GatewayClient.exe", "GatewayOnDemand.exe", "GatewayNativeHost.exe", "GatewayUpdateHelper.exe", "COMPATIBILITY.json", "TESTING-__GATEWAY_VERSION__.md", "LICENSE", "THIRD-PARTY-NOTICES.txt", "GO-LICENSE.txt", "installed.marker", "update-defaults.json", "gateway-native-host.json"} {
+	for _, name := range []string{"GatewayClient.exe", "GatewayOnDemand.exe", "GatewayUpdateHelper.exe", "COMPATIBILITY.json", "TESTING-__GATEWAY_VERSION__.md", "LICENSE", "THIRD-PARTY-NOTICES.txt", "GO-LICENSE.txt", "installed.marker", "update-defaults.json", "gateway-native-host.json"} {
 		if e := os.Remove(filepath.Join(installDir, name)); e != nil && !os.IsNotExist(e) {
 			return fmt.Errorf("application file still in use; no data purge completed: %w", e)
 		}
@@ -833,13 +783,6 @@ func uninstall(quiet, purge, confirmed bool, extra []string) error {
 		_ = os.Remove(filepath.Join(plan.Root, cleanup.LockName))
 		_ = os.Remove(plan.Root)
 	}
-	entries, _ := payload.ReadDir("payload/browser-companion")
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			_ = os.Remove(filepath.Join(installDir, "browser-companion", entry.Name()))
-		}
-	}
-	_ = os.Remove(filepath.Join(installDir, "browser-companion"))
 	for _, name := range []string{"hashes-mainnet.bin", "hashes-mainnet.json"} {
 		_ = os.Remove(filepath.Join(installDir, "bootstrap", name))
 	}

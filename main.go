@@ -25,7 +25,7 @@ type app struct {
 	shippedHashes          []byte // immutable before workers start
 	tableBlockCache        tableBlockCache
 	sheetBlocks            sheetBlocksCache
-	bTrackEngine           *bRecipeWorker
+	tableHeaders           tableHeaderPrefix
 	closeRecipeWorkbench   func()
 	updater                *desktopUpdater
 	updateAPIWork          sync.WaitGroup
@@ -383,11 +383,6 @@ func main() {
 	registerAlias("system/god", a.handleSystemGOD)
 	registerAlias("system/ond", a.handleSystemOND)
 	registerAlias("system/bitcoin-domain", a.handleSystemBitcoinDomain)
-	registerAlias("browser/status", a.handleBrowserStatus)
-	registerAlias("browser/namespaces", a.handleBrowserNamespaces)
-	registerAlias("browser/validate", a.handleBrowserValidate)
-	registerAlias("browser/companion/heartbeat", a.handleBrowserCompanionHeartbeat)
-	registerAlias("browser/open-setup", a.handleBrowserOpenSetup)
 
 	a.registerGatewayRoutes(mux)
 	a.registerIndexRoutes(mux)

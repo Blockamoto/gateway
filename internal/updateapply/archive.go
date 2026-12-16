@@ -41,6 +41,9 @@ func archiveEntryAllowed(name, version, platform string) (allowed, managed bool)
 		return true, true
 	}
 	if platform == "windows-amd64" {
+		if version == "0.8.0" && (name == "GatewayNativeHost.exe" || strings.HasPrefix(name, "browser-companion/")) {
+			return false, false
+		}
 		switch name {
 		case "GatewayOnDemand.exe", "GatewayNativeHost.exe":
 			return true, true
@@ -169,7 +172,11 @@ func inspectArchive(reader *zip.Reader, version, platform string) ([]archiveFile
 		}
 	}
 	if platform == "windows-amd64" {
-		for _, required := range []string{"GatewayOnDemand.exe", "GatewayNativeHost.exe", "browser-companion/manifest.json", "browser-companion/IDENTITY.txt"} {
+		requiredFiles := []string{"GatewayOnDemand.exe"}
+		if version != "0.8.0" {
+			requiredFiles = append(requiredFiles, "GatewayNativeHost.exe", "browser-companion/manifest.json", "browser-companion/IDENTITY.txt")
+		}
+		for _, required := range requiredFiles {
 			if !seen[strings.ToLower(root+"/"+required)] {
 				return nil, fmt.Errorf("update ZIP missing %s", required)
 			}

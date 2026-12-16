@@ -190,7 +190,7 @@
 /* Expansion rows and draft rows never count toward striping. */
 #indexed-fields-panel :is(.sheet-grid,.index-browser-table)>tbody>tr:nth-child(even of [data-position],[data-position-link])>td{background:var(--sheet-data-stripe,var(--sheet-stripe))}
 #indexed-fields-panel :is(.sheet-grid,.index-browser-table)>thead>tr>th,
-#indexed-fields-panel :is(.sheet-grid,.index-browser-table)>tbody>tr:is([data-position],[data-position-link])>td:first-child{
+#indexed-fields-panel :is(.sheet-grid,.index-browser-table)>tbody>tr:is([data-position],[data-position-link])>td:first-child:not(.sheet-header-values td){
   background:var(--sheet-heading);font-weight:600
 }
 #indexed-fields-panel .sheet-grid>tbody>tr[data-position]:has(>td>.sheet-value input:checked)>td{background:color-mix(in srgb,var(--accent) 12%,var(--panel))}

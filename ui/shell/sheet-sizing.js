@@ -21,7 +21,7 @@ window.GatewaySheetSizing=function(table,headers,body,signal){
     // A narrow split pane (or a manually widened locator) can otherwise
     // leave the rightmost fields hidden behind the first cell at full scroll.
     const first=widths[0]+(manual.has(headers[0])?0:extra);
-    const pinned=first<=available*.4;
+    const pinned=!table.classList.contains('sheet-header-values')&&first<=available*.4;
     table.classList.toggle('sheet-scroll-first',!pinned);
     wrap.style.scrollPaddingInlineStart=pinned?first+'px':'0px';
     columns.forEach((col,i)=>{

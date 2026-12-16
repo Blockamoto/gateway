@@ -108,7 +108,7 @@ async function check(browser,width){
     assert.equal(await first(main).locator('td[data-formula="Plus"]').count(),0);
     await open(main);await branch('headers');
     await menuAction(header,'previous_hash','Move left');
-    assert.deepEqual((await order(header)).slice(0,3),['header_id','previous_hash','version']);
+    assert.deepEqual((await order(header)).slice(0,3),['previous_hash','version','merkle_root']);
     await branch('transactions');await first(tx).waitFor();
     await sync(main);await sync(header);
     await menuAction(tx,'version','Move left');
@@ -126,9 +126,9 @@ async function check(browser,width){
     await first(main).locator('td[data-formula="More"]').filter({hasText:'37'}).waitFor();
     assert.deepEqual(await order(main),final);await sync(main);
     await open(main);await branch('headers');
-    assert.deepEqual((await order(header)).slice(0,3),['header_id','previous_hash','version']);
-    await menuAction(header,'header_id','Reset column order');
-    assert.deepEqual((await order(header)).slice(0,3),['header_id','version','previous_hash']);
+    assert.deepEqual((await order(header)).slice(0,3),['previous_hash','version','merkle_root']);
+    await menuAction(header,'previous_hash','Reset column order');
+    assert.deepEqual((await order(header)).slice(0,3),['version','previous_hash','merkle_root']);
     assert.deepEqual(await order(main),final);
     await menuAction(main,'height','Show Block hash');
     assert((await order(main)).includes('block_hash'));

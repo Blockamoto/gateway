@@ -29,13 +29,31 @@ func coinbaseMessageForTransactions(txs []transactionView) *coinbaseMessageView 
 		}
 		current = nil
 	}
-	for _, b := range raw {
+	feed := func(b byte) {
 		if b >= 32 && b <= 126 {
 			current = append(current, b)
 		} else {
 			flush()
 		}
 	}
+	// Only suppress framing when the entire script consists of complete
+	// pushes. Arbitrary miner data must keep its original printable runs.
+	for offset := 0; offset < len(raw); {
+		token := recipeStreamScriptHeader(raw, offset)
+		if !token.valid || !token.push {
+			runs = nil
+			current = nil
+			for _, b := range raw {
+				feed(b)
+			}
+			break
+		}
+		for _, b := range raw[token.dataStart:token.end] {
+			feed(b)
+		}
+		flush()
+		offset = token.end
+	}
 	flush()
-	return &coinbaseMessageView{Text: strings.Join(runs, " · "), Hex: hex.EncodeToString(raw), Note: "Readable byte runs from the coinbase input script; raw bytes are authoritative. This does not identify a miner or mining pool."}
+	return &coinbaseMessageView{Text: strings.Join(runs, " · "), Hex: hex.EncodeToString(raw), Note: "Readable byte runs from coinbase pushes or the original unstructured input script. Raw bytes are authoritative. This does not identify a miner or mining pool."}
 }

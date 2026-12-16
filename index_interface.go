@@ -20,6 +20,9 @@ import (
 
 // Both local interfaces delegate state and work to the same index runtime.
 func (a *app) registerIndexRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("/api/v1/table/raw-track/retain", a.retainTableRaw)
+	mux.HandleFunc("/api/v1/table/raw-track", a.saveRawTrack)
+	mux.HandleFunc("/api/v1/table/header-fields/stop", a.stopAutomaticHeaderFields)
 	mux.HandleFunc("/api/v1/table/block", a.handleTableBlock)
 	mux.HandleFunc("/api/v1/table/blocks", a.handleTableBlocks)
 	mux.HandleFunc("/api/v1/table/block-hashes", a.handleTableBlockHashes)

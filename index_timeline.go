@@ -107,7 +107,7 @@ func (a *app) indexTimeline(defs []indexDefinition, providers []indexProviderVie
 func (a *app) indexTimelineWithBrowseSources(defs []indexDefinition, providers []indexProviderView, instances []indexInstance, sources map[string]indexTimelineSource, statusErrors ...string) indexTimelineView {
 	a.timelineMu.Lock()
 	defer a.timelineMu.Unlock()
-	st := a.getStatus()
+	st := a.displayHeaderStatus()
 	a.settingsMu.RLock()
 	settings := a.settings
 	a.settingsMu.RUnlock()

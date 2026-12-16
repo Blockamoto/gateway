@@ -13,7 +13,13 @@ import (
 	"time"
 )
 
-//go:embed ui/shell/*
+// Keep retired workbench and collection assets outside the executable.
+//
+//go:embed ui/shell/address-* ui/shell/app.js ui/shell/bitcoin-* ui/shell/bitmap-* ui/shell/block-*
+//go:embed ui/shell/details-* ui/shell/explorer-* ui/shell/first-recipe.js ui/shell/gateway* ui/shell/index*
+//go:embed ui/shell/inscription-* ui/shell/navigation.css ui/shell/network* ui/shell/observatory* ui/shell/recipe-*
+//go:embed ui/shell/sat-* ui/shell/script-* ui/shell/sheet-* ui/shell/sparse.css ui/shell/style.css ui/shell/table-*
+//go:embed ui/shell/theme* ui/shell/timeline-* ui/shell/transaction-* ui/shell/transmutation* ui/shell/updates* ui/shell/utxo-* ui/shell/workspace*
 //go:embed examples/table-match-brc2-programs.json examples/table-match-brc2-withdrawals.json examples/table-match-brc2.json
 //go:embed examples/table-match-brc20.json examples/table-match-brc420-deploy.json examples/table-match-brc420-references.json
 //go:embed examples/table-match-brc420.json examples/table-match-districts.json examples/table-match-inscriptions.json
@@ -41,7 +47,6 @@ func (a *app) registerGatewayRoutes(mux *http.ServeMux) {
 
 	mux.HandleFunc("/shell/", a.handleShellAsset)
 	mux.HandleFunc("/api/v1/activation", a.handleActivation)
-	mux.HandleFunc("/api/v1/native", a.handleNativeControl)
 	mux.HandleFunc("/api/v1/navigate", a.handleNavigate)
 	mux.HandleFunc("/api/v1/navigate/number", a.handleNumberNavigation077)
 	mux.HandleFunc("/api/v1/block/transactions", a.handleBlockPage)

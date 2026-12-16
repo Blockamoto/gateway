@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -244,12 +245,12 @@ func TestAlchemyRetiredSteps(t *testing.T) {
 }
 
 func TestAlchemyRuntimeBoundary(t *testing.T) {
-	for _, name := range []string{"ledger", "address", "protocols", "brc20", "ord", "positions", "colour"} {
-		if _, err := bRecipeRuntime.ReadFile("experiment-b/alchemy_" + name + ".py"); err == nil {
-			t.Fatalf("specialised reader shipped: %s", name)
+	a := independentTestApp(t)
+	mux := http.NewServeMux()
+	defer a.registerBRecipeRoutes(mux)()
+	for _, path := range []string{"/api/run", "/api/save", "/api/validate", "/api/run-saved-field", "/api/catalog", "/recipe-workbench/"} {
+		if _, pattern := mux.Handler(httptest.NewRequest("GET", path, nil)); pattern != "" {
+			t.Fatal(pattern)
 		}
-	}
-	if _, err := bRecipeRuntime.ReadFile("experiment-b/alchemy_state.py"); err != nil {
-		t.Fatal(err)
 	}
 }

@@ -140,7 +140,7 @@ window.GatewayTableFormulas=(()=>{
       const finish=js=>{
         const plan=compile({...execution(clean,js),columns});
         checkReferences(plan);
-        definitions?.validate(clean.indexes,plan.fields);
+        definitions?.validate(clean.indexes?.filter(d=>d.track!=='blocks.header_id'),plan.fields);
         return accept({book:clean,engine:plan,external:js});
       };
       const sources=jsSources(clean);
@@ -197,7 +197,19 @@ window.GatewayTableFormulas=(()=>{
         'Recalculate results before using them.'});
       return updated?prepare({...result.book,formulas},finish):finish(result);
     }
-    function unpack(data,accept,{definitionsOnly=false}={}){
+    function unpack(data,installBook,{definitionsOnly=false}={}){
+      // Authenticate the original package before retiring its obsolete
+      // synthetic header locator. Leave unrelated user formulas intact.
+      const accept=result=>{
+        const prior=result.book;
+        const indexes=(prior.indexes||[]).filter(d=>d.track!=='blocks.header_id');
+        const formulas=prior.formulas.filter(f=>f.scope!=='blocks'||f.source!=='Header ID = CONCAT(POSITION(), ".header")');
+        if(indexes.length===(prior.indexes?.length||0)&&formulas.length===prior.formulas.length)return installBook(result);
+        if(!definitionsOnly)fail('This calculation uses a retired column. Recalculate with the current fields.');
+        const next={...prior,formulas};
+        if(indexes.length)next.indexes=indexes;else delete next.indexes;
+        return prepare(next,current=>installBook({...current,notice:[result.notice,'Removed the retired header locator from this recipe.'].filter(Boolean).join(' ')}));
+      };
       if(data?.format!==format||data.runtime!==runtime||data.expressions!==expressions)fail('Incompatible Table package or function runtime.');
       const api=window.GatewayExpressions;
       const verify=expected=>{

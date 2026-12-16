@@ -1336,6 +1336,18 @@ host.GatewayExpressions=(()=>{
     }
     return 4000+Math.min(22000,Math.ceil(chars/300));
   }
+  // Web Crypto is unavailable on HTTP names such as home.gateway. Use
+  // the existing byte-exact formula implementation without changing any
+  // definition fingerprints. A rejected digest must still fail verification.
+  async function sha256Bytes(input){
+    const bytes=ArrayBuffer.isView(input)?new Uint8Array(input.buffer,input.byteOffset,input.byteLength):new Uint8Array(input);
+    const hex=bytes=>Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
+    const subtle=host.crypto?.subtle;
+    if(subtle?.digest)return hex(new Uint8Array(await subtle.digest('SHA-256',bytes)));
+    const chunks=[];
+    for(let i=0;i<bytes.length;i+=16384)chunks.push(hex(bytes.subarray(i,i+16384)));
+    return SHA256(chunks.join(''));
+  }
   const packageDigest=payload=>SHA256_TEXT(ruleText(payload));
 
   // Rules also control record order, selection and state transitions. Bind
@@ -1365,6 +1377,6 @@ host.GatewayExpressions=(()=>{
     return statePlan(JSON.parse(text)).revision;
   }
   return Object.freeze({compile,legacyIdentity,bundledIdentity,formerlyBundled,builtins,summable,blockNumbers,access,historyFrom,originText,transactionValues,inspectBuiltin,requestPositions,batchMilliseconds,
-    ruleText,packageDigest,recipeRevision,statePlan,stateRevision,resultLimits,rangeIssue,scalar});
+    ruleText,sha256Bytes,packageDigest,recipeRevision,statePlan,stateRevision,resultLimits,rangeIssue,scalar});
 })();
 })(typeof window==='undefined'?globalThis:window);

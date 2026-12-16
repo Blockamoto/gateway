@@ -13,6 +13,9 @@ import (
 )
 
 type appSettings struct {
+	AutoHeaderFields string `json:"auto_header_fields,omitempty"`
+	// True only for the initial pause before a new desktop profile enters Gateway.
+	AwaitingFirstRecipe   bool     `json:"awaiting_first_recipe,omitempty"`
 	LANDiscovery          bool     `json:"lan_discovery"`
 	CoreDisabled          bool     `json:"core_disabled"`
 	CoreMountDisabled     bool     `json:"core_mount_disabled"`
@@ -133,6 +136,7 @@ func (a *app) loadSettings() (appSettings, error) {
 	// starting a background header download. Existing profiles keep their
 	// previous policy, including explicit opt-ins and the packaged default.
 	if !hadSettings {
+		s.AwaitingFirstRecipe = tableMobileBuild == ""
 		s.HeadersPaused = true
 	} else if _, explicit := savedFields["headers_paused"]; !explicit && a.hasHashPackage() {
 		if _, err := os.Stat(a.headersPath); os.IsNotExist(err) {

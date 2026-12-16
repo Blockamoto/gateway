@@ -19,7 +19,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 PAYLOAD_FILES = (
-    'GatewayClient.exe', 'GatewayOnDemand.exe', 'GatewayNativeHost.exe',
+    'GatewayClient.exe', 'GatewayOnDemand.exe',
     'GatewayUpdateHelper.exe', 'COMPATIBILITY.json', 'TESTING-__GATEWAY_VERSION__.md',
     'LICENSE', 'THIRD-PARTY-NOTICES.txt', 'GO-LICENSE.txt',
     'bootstrap/hashes-mainnet.bin', 'bootstrap/hashes-mainnet.json',
@@ -91,9 +91,8 @@ import (
 )
 
 var fixtureManaged = []string{
-    "GatewayClient.exe", "GatewayOnDemand.exe", "GatewayNativeHost.exe",
+    "GatewayClient.exe", "GatewayOnDemand.exe",
     "GatewayUpdateHelper.exe", "COMPATIBILITY.json", "TESTING-__GATEWAY_VERSION__.md", "LICENSE", "THIRD-PARTY-NOTICES.txt", "GO-LICENSE.txt", "installed.marker", "update-defaults.json",
-    filepath.Join("browser-companion", "manifest.json"),
     filepath.Join("bootstrap", "hashes-mainnet.bin"),
     filepath.Join("bootstrap", "hashes-mainnet.json"),
 }
@@ -430,15 +429,13 @@ class InstallerTests(unittest.TestCase):
         folder = cls.root / name
         folder.mkdir()
         (folder / 'main.go').write_text(source, encoding='utf-8')
+        shutil.copytree(ROOT / 'internal/appdir', folder / 'internal/appdir')
         shutil.copytree(ROOT / 'internal/cleanup', folder / 'internal/cleanup')
         payload = folder / 'payload'
         payload.mkdir()
         for file in PAYLOAD_FILES:
             (payload / file).parent.mkdir(parents=True, exist_ok=True)
             (payload / file).write_bytes(('new fixture:' + file).encode())
-        companion = payload / 'browser-companion'
-        companion.mkdir()
-        (companion / 'manifest.json').write_text('{"fixture":true}', encoding='utf-8')
         return folder
 
     @classmethod

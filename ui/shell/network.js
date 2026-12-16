@@ -1,29 +1,27 @@
 'use strict';
 (() => {
  const $=id=>document.getElementById(id), esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])), num=v=>Number.isFinite(v)?v.toLocaleString('en-GB'):'unknown';
- const titles=['Your Bitcoin connection','Storage folders','Base recipe','Start at sign-in','Browser companion','Enter Gateway'];
- const captions=['Source','Folder','Scan','Startup','Browser','Enter'];
+ const titles=['Your Bitcoin connection','Storage folders','Base recipe','Start at sign-in',null,'Enter Gateway'];
+ const captions=['Source','Folder','Scan','Startup',null,'Enter'];
  // Older profiles persist three coarse milestones. Keep the active instrument
  // within a milestone for this tab without changing the installer schema.
  const flowStages=[0,0,2,1,1,1];
  let core=false,recipe=null;
  const mobile=JSON.parse($('gateway-bootstrap')?.textContent||'{}').mobile===true;
- const steps=()=>mobile?[0,1,2,3,5]:[0,1,2,3,4,5];
+ const steps=()=>[0,1,2,3,5];
  const event=(type,detail)=>window.dispatchEvent(new CustomEvent(type,{detail}));
  const embeddedPanel=document.body.classList.contains('workspace-service-document');
- let readinessTimer;
- let snapshot=null,network=null,indexStatus=null,stage=0,working=false,previousFocus=null,readinessOwner=null,routingFailure=false;
- async function api(path,body){const ctl=new AbortController(),timer=path.endsWith('/folder')?null:setTimeout(()=>ctl.abort(),body?.action==='browser-routing'?120000:15000);try{const r=await fetch(path,{signal:ctl.signal,...(body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})});const v=await r.json();if(!r.ok)throw Error(v.error||r.statusText);return v}finally{clearTimeout(timer)}}
+ let snapshot=null,network=null,indexStatus=null,stage=0,working=false,previousFocus=null;
+ async function api(path,body){const ctl=new AbortController(),timer=path.endsWith('/folder')?null:setTimeout(()=>ctl.abort(),15000);try{const r=await fetch(path,{signal:ctl.signal,...(body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})});const v=await r.json();if(!r.ok)throw Error(v.error||r.statusText);return v}finally{clearTimeout(timer)}}
  function error(e){$('setup-error').textContent=e.message||String(e);$('setup-error').hidden=false;}
  let navigating=false,afterMove=null;
  function readyControls(){
   const locked=working&&!navigating;
-  $('setup-next').disabled=working||routingFailure; $('setup-index').inert=locked||routingFailure;
+  $('setup-step').textContent=working?'Saving…':'GATEWAY  /  SETUP';
+  $('setup-next').disabled=working; $('setup-index').inert=locked;
   $('setup-body').inert=locked;
   $('gateway-setup').setAttribute('aria-busy',String(working));
-  if($('setup-enter'))$('setup-enter').disabled=locked||routingFailure;
-  if($('setup-companion'))$('setup-companion').inert=locked;
-  if($('setup-routing'))$('setup-routing').disabled=working||snapshot.portable_preview===true||snapshot.system?.supported===false;
+  if($('setup-enter'))$('setup-enter').disabled=locked;
  }
  // Saving the previous choice must not swallow clicks on the new instrument.
  // Direct toggles stay live. Serialize actions requiring their own API calls.
@@ -61,30 +59,11 @@
   const speed=h.header_speed>0?`${num(Math.round(h.header_speed))} headers/s · `:'';
   setText($('header-progress'),`${speed}${h.header_source?'Source '+h.header_source:'No header source yet'} · ${h.header_target_height>0?'peer target estimate '+num(h.header_target_height):'target estimate unavailable'}${h.header_bootstrap_state?' · bundled baseline '+h.header_bootstrap_state:''}${h.header_last_progress?' · last progress '+new Date(h.header_last_progress).toLocaleTimeString():''}`);
  }
- async function refreshReadiness(){
-  // A successful routing change or a reopened dialog owns a new snapshot.
-  const owner=snapshot;
-  const current=()=>owner===snapshot&&!working&&stage===4&&$('gateway-setup').open&&$('companion-options')?.hidden===false;
-  if(!owner||readinessOwner===owner||!current())return;
-  readinessOwner=owner;
-  try{
-   const fresh=await api('/api/v1/setup');
-   if(!current())return;
-   snapshot={...owner,browser:fresh.browser,system:fresh.system,native_host_registered:fresh.native_host_registered,
-    progress:{...owner.progress,navigation_at:fresh.progress.navigation_at,navigation_address:fresh.progress.navigation_address}};
-   renderBrowserState();
-  }catch(e){
-   if(current())setText($('setup-browser-state'),'Readiness unavailable: '+e.message);
-  }finally{
-   if(readinessOwner===owner)readinessOwner=null;
-  }
- }
  function observeNetwork(n){window.GatewayNetworkSnapshot={value:n,observedAt:Date.now()};window.dispatchEvent(new Event('gateway:network-status'));renderNetwork(n);}
  async function poll(){
   try{
    if(document.body.dataset.panelVisible==='false')return;
    observeNetwork(await api('/api/v1/network'));
-   await refreshReadiness();
   }catch(e){
    // Keep the timestamped observation for consumers, but never repaint it as live.
    network=null;
@@ -94,34 +73,7 @@
    $('header-warning').hidden=true;
   }finally{setTimeout(poll,2500)}
  }
- function routingReady(){const sys=snapshot.system||{},installed=(snapshot.browser?.browsers||[]).filter(x=>x.installed);return !!sys.god_protocol&&!!sys.bitcoin_domain_rule&&installed.length>0&&installed.every(x=>x.native_registered)}
  function setText(node,text){if(node.textContent!==text)node.textContent=text}
- function renderBrowserState(){
-  if(!snapshot||!$('setup-browser-state'))return;
-  const b=snapshot.browser||{},sys=snapshot.system||{},p=snapshot.progress;
-  const selected=$('setup-browser')?.value||p.browser,button=$('setup-routing'),disable=$('setup-disable-routing');
-  const preview=snapshot.portable_preview===true;
-  button.disabled=preview||working||sys.supported===false;
-  disable.hidden=preview||!(sys.god_protocol||sys.bitcoin_domain_rule||(b.browsers||[]).some(x=>x.native_registered));
-  disable.disabled=preview;
-  if(preview){
-   const section=button.closest('details');
-   const guidance=snapshot.browser_routing_note||'For the isolated Companion trial, follow browser-companion/TESTING-PREVIEW.md beside this preview. Installed routing is unchanged.';
-   setText(button,'Production routing is unavailable in this preview');
-   setText($('setup-routing-state'),guidance);
-   setText($('setup-browser-state'),'Use this preview’s separate Companion instructions and default profile. A real authenticated connection and displayed resource establish readiness.');
-   if(section){setText(section.querySelector('summary'),'Preview companion');setText(section.querySelector('p'),guidance)}
-  }else{
-   const routed=routingReady(),registration=(b.browsers||[]).find(x=>x.id===selected);
-   const delivered=p.navigation_at&&!p.navigation_at.startsWith('0001');
-   setText(button,routed?'Repair Gateway browser routing':'Enable Gateway browser routing');
-   setText($('setup-routing-state'),routed?'Native hosts, Gateway links and browser namespaces are registered.':`Gateway links: ${sys.god_protocol?'registered':'not registered'} · namespaces: ${sys.bitcoin_domain_rule?'registered':'not registered'}.`);
-   setText($('setup-browser-state'),b.native_active?`Authenticated native exchange observed${b.companion_browser?' ('+b.companion_browser+')':''}. ${delivered?'Latest companion delivery: '+p.navigation_address+'.':'Next: open 0.bitcoin from the companion and check its displayed resource.'}`:registration?.native_registered?'Next: load the companion in the selected browser profile, then open its toolbar panel and choose Open Gateway. Waiting for an authenticated native exchange.':'Next: enable browser routing to register the native host, then install the companion below.');
-  }
-  const list=$('setup-browser-list'),html=(b.browsers||[]).map(x=>`<li><strong>${esc(x.name)}</strong> · ${!x.installed?'not detected':x.native_registered?'native host registered':'native host needs registration'}</li>`).join('');
-  if(list.innerHTML!==html)list.innerHTML=html;
-  setText($('setup-browser-fallback'),({edge:'edge',brave:'brave',chrome:'chrome',chromium:'chrome'}[selected]||'chrome')+'://extensions/');
- }
  async function saveCoreSettings(extra){
   const {settings}=await api('/api/v1/settings');
   // Other workspaces can change privacy or storage between the read and save.
@@ -156,7 +108,7 @@
  function updateRail(){
   const rail=$('setup-index'),sequence=steps(),n=sequence.indexOf(stage);
   $('setup-title').textContent=titles[stage];
-  $('setup-step').textContent='GATEWAY  /  SETUP';
+  $('setup-step').textContent=working?'Saving…':'GATEWAY  /  SETUP';
   $('setup-core-options').hidden=!core;
   const spread=Math.max(n,sequence.length-1-n,1);
   for(const slot of rail.children){
@@ -266,7 +218,7 @@
  }
  const scanLevels={
   headers:{title:'Headers only',note:'Keep the headers and fetch transactions on demand.'},
-  blocks:{title:'Raw blocks',note:'Keep every block, including its header and transactions. Press Play on the timeline to start the full download.'}
+  blocks:{title:'Raw blocks',note:'Keep every block, including its header and transactions. Entering Gateway starts the full download when online unless paused.'}
  };
  function recipeView(source=snapshot){
   const choice=id=>`<button type="button" id="setup-${id}" data-level="${id}" role="radio" aria-label="${scanLevels[id].title}" class="scan-option" ${source.retention.locked?'disabled':''}></button>`;
@@ -306,7 +258,7 @@
   <output id="recipe-count" aria-live="polite" aria-atomic="true">
    <strong id="scan-title"></strong><span id="scan-estimate"></span><span id="scan-description"></span>
   </output>
-  <p class="scan-lead">Header sync follows your connection settings. Use Play on the timeline to review indexing.</p>
+  <p class="scan-lead">Entering Gateway starts indexing with checked headers first. Offline and pause settings are respected.</p>
   ${source.retention.locked?'<p id="storage-note">Finish the current run to change storage.</p>':''}`;
  }
  function showSpace(){
@@ -353,7 +305,7 @@
   control.onclick=()=>{control.setAttribute('aria-checked',String(control.getAttribute('aria-checked')!=='true'));update()};
   update();
  }
- function instrument(stage,sys,b,p){
+ function instrument(stage,sys){
   if(stage===0)return connectionView();
   if(stage===1)return folderView(snapshot.settings);
   if(stage===2)return recipeView();
@@ -375,13 +327,6 @@
     </svg>
     <strong>Start at sign-in</strong><small></small>
    </button><p>Open Gateway automatically when you sign in to Windows.</p>`;
-  if(stage===4)return `<button type="button" id="setup-companion" class="instrument" aria-expanded="false" aria-controls="companion-options">
-    <svg viewBox="0 0 100 112" fill="none" aria-hidden="true" stroke="currentColor" stroke-width="1.6">
-     <rect x="7" y="25" width="86" height="65" rx="7"/><path d="M7 40H93M15 33H18M22 33H25M29 33H32"/>
-     <g class="compass"><circle cx="50" cy="65" r="29" fill="#112b32"/><circle cx="50" cy="65" r="24" stroke-dasharray="1 3"/><path d="M66 49 55 70 34 81 45 60Z" fill="#a8e5d3"/><path d="M66 49 55 70 45 60Z" fill="#af7646"/></g></svg>
-    <strong>Browser companion</strong><small>Optional · Set up</small>
-   </button><p>Open Bitcoin addresses from your browser.</p><div id="companion-options" hidden>
-  <details class="setup-access-step" open><summary>1. Enable browser routing</summary><p>Connect installed browsers and register Gateway links for ${(b.namespaces||[{suffix:'.bitcoin'},{suffix:'.gateway'}]).map(x=>'<strong>'+esc(x.suffix)+'</strong>').join(', ')}. Windows may ask for administrator approval.</p><div class="actions"><button id="setup-routing" type="button">Enable Gateway browser routing</button><button id="setup-disable-routing" type="button" hidden>Disable browser routing</button></div><p id="setup-routing-state" class="small muted"></p><details><summary>Registration details</summary><ul id="setup-browser-list" class="small"></ul></details><div id="setup-routing-result" role="status"></div></details><details class="setup-access-step"><summary>2. Install the browser companion</summary><div class="form-grid"><label class="field" for="setup-browser">Browser<select id="setup-browser"><option value="chrome">Chrome</option><option value="edge">Edge</option><option value="brave">Brave</option><option value="chromium">Chromium</option></select></label>${field('setup-profile','Profile directory name',p.profile||'Default')}</div><p>Open Extensions, enable Developer mode, then choose Load unpacked.</p><button id="setup-open-browser" type="button">Copy extensions address & open browser</button><p id="setup-browser-launch" class="hint" role="status"></p><p class="small muted">Paste <code id="setup-browser-fallback"></code> into that browser’s address bar.</p><p>Select the companion folder: <span class="mono">${esc(b.companion_path||'browser-companion')}</span></p><button id="setup-open-folder" type="button">Open companion folder</button></details><details class="setup-access-step"><summary>3. Open Gateway from the companion</summary><p>Open the companion toolbar panel, choose Open Gateway, then try <strong>0.bitcoin</strong>. A displayed resource verifies delivery.</p><p id="setup-browser-state" class="hint" aria-live="polite"></p><button id="setup-check-browser" type="button">Check readiness</button><p class="small muted">Checks are automatic. Your search provider may see unresolved addresses.</p></details>${sys.supported===false?'<p class="hint">Native registration and the browser launcher are Windows-only in this release. Use Gateway in this browser and continue.</p>':''}</div>`;
   return `<button type="button" id="setup-enter" class="instrument centre" aria-label="Enter Gateway">
     <svg class="door" viewBox="0 0 300 206" fill="none" aria-hidden="true" stroke="currentColor" stroke-width="1.5">
      <defs><radialGradient id="gate-light" cx=".5" cy=".9" r=".9"><stop stop-color="#fffad4"/><stop offset=".18" stop-color="#ffe298"/><stop offset=".44" stop-color="#9ebfa7"/><stop offset="1" stop-color="#194059"/></radialGradient></defs>
@@ -413,8 +358,8 @@
   if(name==='providers')svg.insertAdjacentHTML('beforeend','<circle cx="150" cy="83" r="52" fill="#163740"/><circle cx="150" cy="83" r="46" stroke-dasharray="2 3"/><text x="150" y="105" font-size="64" text-anchor="middle" fill="currentColor" stroke="none">₿</text>');
   return svg.outerHTML.replaceAll('id="','id="settings-art-').replaceAll('url(#','url(#settings-art-');
  }};
- function render(expandBrowser){
-  const p=snapshot.progress,sys=snapshot.system||{},b=snapshot.browser||{};
+ function render(){
+  const sys=snapshot.system||{};
   const rail=$('setup-index'),body=$('setup-body');
   rail.replaceChildren();body.replaceChildren();
   $('gateway-setup').classList.add('instrument-mode');
@@ -428,7 +373,7 @@
    if(!steps().includes(i))return;
    const panel=document.createElement('div');
    panel.className='passage';panel.id='passage-'+i;
-   panel.innerHTML=instrument(i,sys,b,p);body.append(panel);
+   panel.innerHTML=instrument(i,sys);body.append(panel);
    const slot=document.createElement('div');
    slot.dataset.slot=i;slot.className='rail-slot';
    const art=panel.querySelector('.instrument,.vessel');
@@ -444,32 +389,7 @@
   bindFolder();bindRecipe();
   switchControl('setup-startup',sys.supported?'On':'Unavailable',sys.supported?'Off':'Unavailable');
   $('setup-enter').onclick=finish;
-  readyControls();
-  if(!mobile){
-   const companion=$('setup-companion'),options=$('companion-options');
-   function showOptions(expanded){
-    options.hidden=!expanded;
-    companion.setAttribute('aria-expanded',String(expanded));
-    companion.querySelector('small').textContent=expanded?'Hide options':'Optional · Set up';
-    if(expanded)$('setup-body').scrollTop=0;
-   }
-   // Direct entry already has the Setup response that opened this dialog.
-   if(expandBrowser)showOptions(true);
-   companion.onclick=()=>{
-    if(routingFailure&&!options.hidden)return;
-    showOptions(options.hidden);
-    if(!options.hidden)refreshReadiness();
-   };
-   $('setup-browser').value=p.browser||'chrome';renderBrowserState();$('setup-browser').onchange=renderBrowserState;
-   const configure=enabled=>task(async()=>{const result=await api('/api/v1/setup',{action:'browser-routing',enabled,consent:true});snapshot=result;routingFailure=!result.integration_result?.complete;renderBrowserState();$('setup-routing-result').innerHTML=(result.integration_result?.steps||[]).map(x=>`<p class="${x.success?'small':'setup-error'}">${esc(x.name)}: ${x.success?'saved':esc(x.error||'needs attention')}</p>`).join('')+(routingFailure?'<button id="setup-accept-partial" type="button">Keep partial browser access and continue</button>':'');if($('setup-accept-partial'))$('setup-accept-partial').onclick=()=>{routingFailure=false;readyControls()};});
-   $('setup-routing').onclick=()=>configure(true);$('setup-disable-routing').onclick=()=>configure(false);
-   $('setup-open-browser').onclick=()=>task(async()=>{let copied=false;try{await navigator.clipboard.writeText($('setup-browser-fallback').textContent);copied=true}catch{}await saveBrowser();try{await api('/api/v1/browser/open-setup',{browser:$('setup-browser').value,profile:$('setup-profile').value});$('setup-browser-launch').textContent=copied?'Extensions address copied. In the opened browser, press Ctrl+L, Ctrl+V, then Enter.':'Browser opened. Copy the displayed extensions address, paste it into the browser address bar, then press Enter.'}catch(e){throw Error(e.message+' Open '+$('setup-browser-fallback').textContent+' manually.')} });
-   $('setup-open-folder').onclick=()=>task(async()=>{await api('/api/v1/browser/open-setup',{action:'folder',browser:$('setup-browser').value,profile:$('setup-profile').value})});
-   $('setup-check-browser').onclick=()=>refreshReadiness();
-  }
-
  }
- async function saveBrowser(){if($('setup-browser')){const saved=await api('/api/v1/setup',{action:'save',flow_stage:flowStages[4],browser:$('setup-browser').value,profile:$('setup-profile').value.trim()});snapshot.progress=saved.progress;}}
  async function saveStage(stage){
   if(stage===0&&!core){
    await saveCoreSettings({core_disabled:true,core_mount_disabled:true,prepare_mounted_files:false});
@@ -506,10 +426,6 @@
     }
    }
   }
-  if(stage===4){
-   if(!$('companion-options').hidden)await saveBrowser();
-   await api('/api/v1/setup',{action:'save',integration_reviewed:true});
-  }
  }
  const resumeKey='gateway.setup.instrument.v2';
  function resume(){
@@ -523,13 +439,12 @@
      return saved.step;
     }
   }catch{}
-  return p.flow_stage===1?4:p.flow_stage===2?2:0;
+  return p.flow_stage===1?5:p.flow_stage===2?2:0;
  }
  let opening=false;
  async function open(trigger,initial){
   if(opening)return;
   opening=true;
-  const target=trigger?.dataset.gatewaySetup;
   previousFocus=trigger||document.activeElement;
   $('setup-open-error')?.remove();
   try{
@@ -537,17 +452,13 @@
    const s=snapshot.settings,p=snapshot.progress,blocks=!!snapshot.retention.enabled;
    core=(p.completed||s.onboarded||p.stage>0)?(!s.core_disabled||!s.core_mount_disabled):!!(snapshot.core?.connected||snapshot.core?.p2p_reachable||snapshot.mounted_preparation?.block_files_found);
    recipe={hashes:true,headers:true,blocks,fullHistory:blocks&&(!snapshot.retention.locked||!!p.first_recipe?.fullHistory)};
-   stage=target==='browser'?4:resume();
-   if(mobile){core=false;if(stage===4)stage=5}
+   stage=resume();
+   if(!steps().includes(stage))stage=5;
+   if(mobile)core=false;
    pendingFrom=stage;resetPointer();
-   routingFailure=false;$('setup-error').hidden=true;
+   $('setup-error').hidden=true;
    if(!$('gateway-setup').querySelector('.passage-stars'))$('gateway-setup').insertAdjacentHTML('afterbegin',sky());
-   render(target==='browser');if(!$('gateway-setup').open)$('gateway-setup').showModal();
-   // Embedded Settings has no status bar. It only needs browser readiness
-   // checks while the user is actually in Setup.
-   if(!mobile&&embeddedPanel&&!readinessTimer)readinessTimer=setInterval(()=>{
-    if(document.body.dataset.panelVisible!=='false')refreshReadiness();
-   },2500);
+   render();if(!$('gateway-setup').open)$('gateway-setup').showModal();
    centreRail();
    $('setup-title').focus();
   }catch(e){
@@ -560,7 +471,6 @@
   }finally{opening=false}
  }
  function close(completed=false){
-  clearInterval(readinessTimer);readinessTimer=null;
   resetPointer();$('gateway-setup').close();previousFocus?.focus({preventScroll:true});
   const revealBase=completed&&!!snapshot?.progress?.base_recipe_id;
   if(revealBase){
@@ -581,7 +491,7 @@
  }
  rail.addEventListener('pointerleave',resetPointer);
  rail.addEventListener('pointermove',e=>{
-  if(e.pointerType!=='mouse'||e.buttons||narrow.matches||routingFailure)return;
+  if(e.pointerType!=='mouse'||e.buttons||narrow.matches)return;
   const box=rail.getBoundingClientRect();
   const t=Math.max(-1,Math.min(1,2*(e.clientX-box.left)/box.width-1));
   // Keep a light response near the centre and pull distant instruments in.
@@ -596,24 +506,36 @@
   pendingFrom=next;
  }
  function move(next){
-  if(routingFailure||!steps().includes(next)||next===stage)return;
-  if(navigating){if(!afterMove)afterMove=()=>move(next);return}
-  if(working)return;
+  if(!steps().includes(next)||next===stage||working&&!navigating)return;
+  // Switch locally even during a pending write. Coalesce navigation to the
+  // most recent selection, retaining the earliest step revisited for edits.
+  pendingFrom=Math.min(pendingFrom,next);
+  focusInstrument(next);
+  if(next===2)showSpace();
+  if(navigating)return;
   task(async()=>{
-   const previous=stage;
-   focusInstrument(next);
-   if(next>previous)await applyUntil(next);
-   else pendingFrom=Math.min(pendingFrom,next);
-   try{snapshot=await api('/api/v1/setup',{action:'save',flow_stage:flowStages[next]})}
-   catch(e){pendingFrom=Math.min(pendingFrom,previous);focusInstrument(previous);throw e}
-   if(next===2)showSpace();
-   try{sessionStorage.setItem(resumeKey,JSON.stringify({step:next,core,updated:snapshot.progress.updated}))}catch{}
+   do{
+    const target=stage;
+    while(pendingFrom<target&&stage===target){
+     const i=pendingFrom;
+     if(steps().includes(i)){
+      try{await saveStage(i)}catch(e){focusInstrument(i);throw e}
+     }
+     if(stage<=i)break;
+     if(pendingFrom===i)pendingFrom++;
+    }
+    if(stage!==target)continue;
+    snapshot=await api('/api/v1/setup',{action:'save',flow_stage:flowStages[target]});
+    if(stage!==target)continue;
+    try{sessionStorage.setItem(resumeKey,JSON.stringify({step:target,core,updated:snapshot.progress.updated}))}catch{}
+    if(pendingFrom===target)return;
+   }while(true);
   },true);
  }
  function finish(){
-  if(routingFailure)return;
   task(async()=>{
    if(stage!==5)return;
+   if(!snapshot.progress.first_recipe)pendingFrom=Math.min(pendingFrom,2);
    await applyUntil(5);
    snapshot=await api('/api/v1/setup',{action:'complete'});
    try{sessionStorage.removeItem(resumeKey)}catch{}
@@ -627,7 +549,7 @@
  $('setup-close').onclick=()=>{if(!working)close()};
  $('gateway-setup').addEventListener('cancel',e=>{e.preventDefault();if(!working)close()});
  $('gateway-setup').addEventListener('keydown',e=>{
-  if(working||routingFailure||e.defaultPrevented||e.isComposing||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;
+  if((working&&!navigating)||e.defaultPrevented||e.isComposing||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;
   if(e.target.closest('input,textarea,select,summary,details,[role=radiogroup]'))return;
   const dir=e.key==='ArrowLeft'?-1:e.key==='ArrowRight'?1:0;
   if(dir){e.preventDefault();const seq=steps();move(seq[seq.indexOf(stage)+dir])}

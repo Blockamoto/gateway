@@ -19,7 +19,7 @@ const reads=[];
 const window={
   GatewayTableFields:{mountToolbar(){}},
   addEventListener(type,fn){if(!listeners.has(type))listeners.set(type,[]);listeners.get(type).push(fn);},
-  GatewayIndexTimeline:{mount(options){timelineOptions=options;return {attachTableFields(){},health(){},render(status){received=status;},select:id=>selections.push(id),refreshRecipes(){},cancelPendingNavigation(){},acceptGlobalResource(){}};}},
+  GatewayIndexTimeline:{mount(options){timelineOptions=options;return {tableControls(){return null},attachTableFields(){},health(){},render(status){received=status;},select:id=>selections.push(id),refreshRecipes(){},cancelPendingNavigation(){},acceptGlobalResource(){}};}},
   GatewayTimelineExplorer:{mount(){return {cancelResource(){},focus:value=>focus.push(value),navigate:address=>focus.push(address),health(){},setTab:name=>tabs.push(name),addToolPane:name=>panes.push(name)};}},
   GatewayAlchemyBridge:{mount({explorer}){explorer.addToolPane('alchemy');return {update(){},open(){}};}},
   GatewayIndexBrowser:{mount(){return {activate(){},follow:value=>focus.push(value),refreshTable(){reads.push('all')},refreshBlockView(){reads.push('block')},refreshRecipes(){},suspend(){}};}},

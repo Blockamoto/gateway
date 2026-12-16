@@ -349,7 +349,7 @@ func TestTableBlockHashesOfflineFolder(t *testing.T) {
 		t.Fatal("index selection", dir, e)
 	}
 	before := checkHashColumn(t, h, &in, "ready")
-	if _, e := os.Stat(filepath.Join(dir, "recipe-workbench", tableFieldDirectory, "block-hash.bin")); e != nil {
+	if _, e := os.Stat(filepath.Join(dir, timelineNamespace, tableFieldDirectory, "block-hash.bin")); e != nil {
 		t.Fatal("index location", e)
 	}
 	if _, e := setGatewayIndexFolder(a.dataDir, t.TempDir()); e == nil {

@@ -361,16 +361,28 @@ window.GatewayIndexTransport = (() => {
       const s=controller.stats(),working=s.busy||s.following;
       start.classList.add('tf-track-start');stop.classList.add('tf-track-stop');
       if(external&&!working){
-        fieldLabel.remove();signal.classList.remove('tf-run-status');
-        if(signal.parentElement===actions)toolbar.insertBefore(signal,observationAge);
-        return; // A pre-existing run keeps its Stop control.
+        // Table field calculations are independent of the native base run.
+        // Keep the native Pause/Stop controls and allow field review.
+        const current=runState.consumers?.find(c=>c.index==='blocks')||runState.consumers?.[0];
+        const label=current?.index==='blocks'?'Raw blocks':name(current?.index||'Index');
+        const progress=integer(current?.height)?' through '+current.height.toLocaleString('en-GB'):'';
+        const text=label+progress+' · '+runState.state;
+        setText(fieldLabel,text);
+        signal.classList.add('tf-run-status');
+        if(!signal.contains(fieldLabel))signal.append(fieldLabel);
+        if(signal.parentElement!==actions)actions.append(signal);
+        signal.hidden=false;signal.title=text+(runState.reason?' · '+safeReason(runState.reason):'');
+        signal.setAttribute('aria-label',signal.title);
+        start.disabled=busy||root.dataset.healthy==='false';
+        start.title='Review armed Table fields';start.setAttribute('aria-label','Review field indexing');
+        return;
       }
-      start.disabled=working||root.dataset.healthy==='false'||external;
+      start.disabled=working||root.dataset.healthy==='false'||(external&&!working);
       start.title=working?'Stop this run before starting another.':
         s.armed?'Review '+s.choices+' before indexing':'Arm a field to index. Show how to start.';
       start.setAttribute('aria-label','Review field indexing');
-      pause.hidden=resume.hidden=true;
-      stop.hidden=!working;stop.disabled=!working;
+      if(!external)pause.hidden=resume.hidden=true;
+      stop.hidden=!working&&!external;stop.disabled=!working&&!external;
       stop.title='Stop indexing and Live. Keep saved fields.';
       const issue=s.state==='error'||s.state==='blocked';
       toolbar.dataset.runState=s.state;

@@ -154,7 +154,7 @@ def main(args):
         (folder / "portable.marker").touch()
         profile = folder / "blocks-on-demand-data"
         (profile / "headers").mkdir(parents=True)
-        settings = dict(LIFE["OFFLINE"], network_disabled=False, headers_paused=False)
+        settings = dict(LIFE["OFFLINE"], network_disabled=False, headers_paused=False, core_disabled=True, core_mount_disabled=True, onboarded=True)
         (profile / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
         # Leave the latest header out. Peer catch-up must restore at least it.
         with headers.open("rb") as src, (profile / "headers" / "headers.bin").open("wb") as dst:

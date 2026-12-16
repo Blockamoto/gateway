@@ -37,14 +37,14 @@ window.GatewayBitcoinSheet=(()=>{
   const columns=Object.fromEntries(Object.entries(layout).map(([scope,{ids,raw,derived}])=>[scope,[...ids,...raw,...derived]]));
   // One header per block. Keep formula references and row identity at block
   // scope, even when presenting its six encoded fields in their own grid.
-  const headerKeys=['header_id','version','previous_hash','merkle_root','timestamp','bits','nonce','header_length','header_offset'];
+  const headerKeys=['version','previous_hash','merkle_root','timestamp','bits','nonce'];
   const grids={...columns,blocks:columns.blocks.filter(k=>!headerKeys.includes(k)),headers:headerKeys};
   const fieldGroups=['blocks','headers','transactions','inputs','outputs','witnesses','script'];
   const defaults=()=>new Set(Object.entries(layout).flatMap(([scope,group])=>group.derived.map(k=>scope+'.'+k)));
   const names={
     difficulty_period:'Difficulty period',halving_era:'Halving era',subsidy_sats:'Subsidy (sats)',
     token_index:'Token',token_bytes:'Token bytes',is_push:'Push',error:'Error',height:'Height',transaction_count:'TX count',previous_hash:'Previous hash',merkle_root:'Merkle root',
-    header_id:'Header ID',header_offset:'Header offset',header_length:'Header bytes',count_offset:'Count offset',count_length:'Count bytes',
+    header_offset:'Header offset',header_length:'Header bytes',count_offset:'Count offset',count_length:'Count bytes',
     block_hash:'Block hash',tx_index:'TX index',txid:'TX ID',wtxid:'Witness TX ID',
     input_index:'Input',output_index:'Output',item_index:'Witness item',input_count:'Inputs',output_count:'Outputs',
     length:'Bytes',has_witness:'Witness',prev_txid:'Previous TX ID',prev_vout:'Previous output',item_count:'Witness items',
@@ -55,6 +55,20 @@ window.GatewayBitcoinSheet=(()=>{
   const textFields=new Set(['token_bytes','is_push','error','previous_hash','merkle_root','block_hash','txid','wtxid','prev_txid','script_pubkey','script_sig','data','has_witness','coinbase','script_candidate']);
   const display=k=>names[k]||k[0].toUpperCase()+k.slice(1).replaceAll('_',' ');
   const number=n=>n.toLocaleString('en-US');
+  // Offsets count result rows. Only a continuous height-ordered page can
+  // use the block coordinates themselves as its range.
+  function pageCaption(kind,rows,start,total,sort,order,query){
+    if(!rows.length)return {name:titles[kind],summary:'No matches'};
+    const first=rows[0].height,last=rows[rows.length-1].height;
+    if(kind==='blocks'&&sort==='height'&&order==='asc'&&
+      Object.keys(query).every(k=>k==='from'||k==='to')&&
+      Number.isSafeInteger(first)&&first>=0&&rows.every((row,i)=>row.height===first+i)){
+      const range=first===last?number(first):number(first)+'–'+number(last);
+      return {name:first===last?'Block':'Blocks',summary:range+' · '+number(total)+' total'};
+    }
+    return {name:kind==='blocks'?'Rows':titles[kind],
+      summary:number(start+1)+'–'+number(start+rows.length)+' of '+number(total)};
+  }
   const pageSize=30;
 
   // The panel scrolls vertically, but each grid has its own horizontal scroller.
@@ -120,7 +134,10 @@ window.GatewayBitcoinSheet=(()=>{
       if(!signal.aborted&&failedPage!==null)load(failedPage);
     });
     retry.hidden=true;
-    pager.append(el('strong',name),status,reset,retry,prev,next);
+    const pageTitle=el('strong',name);
+    const rerank=button('Reapply sort / filters','Reapply sort and filters across all blocks',()=>load(offset));
+    rerank.hidden=true;
+    pager.append(pageTitle,status,rerank,reset,retry,prev,next);
     footer.append(pager);
     const wrap=el('div',undefined,'sheet-scroll');
     const table=el('table',undefined,'sheet-grid');table.setAttribute('aria-label',name);
@@ -232,7 +249,7 @@ window.GatewayBitcoinSheet=(()=>{
     }
     function updateHeadings(cells){
       for(const th of cells){
-        const k=th.dataset.field==='header_id'?'height':th.dataset.field,active=hasFilter(k);
+        const k=th.dataset.field,active=hasFilter(k);
         th.toggleAttribute('data-filtered',active);
         const trigger=th.querySelector('.sheet-filter');
         trigger.title=active?'Filter '+display(k)+' (active)':'Filter '+display(k);
@@ -248,7 +265,7 @@ window.GatewayBitcoinSheet=(()=>{
     function heading(k,row){
       const th=el('th');th.scope='col';th.dataset.field=k;
       const def=formulas?.definition?.(kind,k);
-      const sortKey=k==='header_id'?'height':k;
+      const sortKey=k;
       const b=button(def?'':display(k),'Sort '+name+' by '+display(k),()=>{
         sortColumn(sortKey,sort===sortKey&&order==='asc'?'desc':'asc');
       });
@@ -285,7 +302,7 @@ window.GatewayBitcoinSheet=(()=>{
     const formulaSlot=keys.findIndex(k=>layout[kind].derived.includes(k));
     let formulaVersion,formulaHeaders=[],calculation=new AbortController(),suspended=false;
     function bindColumns(table,scope,signal,native,custom,sized,fit){
-      return window.GatewayTableColumns?.attach({table,scope,signal,locked:[grids[scope][0]],
+      return window.GatewayTableColumns?.attach({table,scope,signal,locked:scope==='headers'?[]:[grids[scope][0]],
         hidden:hiddenFields,changed:columnsChanged,
         columns(){
           const byKey=native.map(th=>({key:th.dataset.field,label:display(th.dataset.field),th}));
@@ -298,6 +315,8 @@ window.GatewayBitcoinSheet=(()=>{
     const arrangement=bindColumns(table,kind,signal,headers,()=>formulaHeaders,sizedHeaders,fitColumns);
     function suspend(){
       suspended=true;calculation.abort();indexTabs?.suspend();
+      refreshPending=false;
+      if(flight?.quiet)flight.abort();
     }
     if(blocks){
       doc.addEventListener('visibilitychange',()=>{if(doc.hidden)suspend();},{signal});
@@ -401,6 +420,7 @@ window.GatewayBitcoinSheet=(()=>{
       section.dataset.sheetKind='headers';
       const scroll=el('div',undefined,'sheet-scroll');
       const grid=el('table',undefined,'sheet-grid');
+      grid.classList.add('sheet-scroll-first','sheet-header-values');
       grid.setAttribute('aria-label','Header');
       const row=grid.createTHead().insertRow(),items=grid.createTBody(),line=items.insertRow();
       const cells=headerKeys.map(k=>heading(k,row));
@@ -431,7 +451,7 @@ window.GatewayBitcoinSheet=(()=>{
         line.replaceChildren();
         for(const k of headerKeys){
           const cell=line.insertCell(),proof=checked?.[k];
-          let val=k==='header_id'?String(value.height)+'.header':value[k];
+          let val=value[k];
           if(proof){
             cell.dataset.bitcoinFormula=k;cell.dataset.formulaCheck=proof.check;
             if(proof.check==='match'&&proof.value!==null)val=proof.value;
@@ -599,8 +619,10 @@ window.GatewayBitcoinSheet=(()=>{
             blockViews.set(identity,view);
           }
           view.update=dataPatch=>{
+            const focused=doc.activeElement===toggle;
             Object.assign(data,dataPatch);
             paintCells();
+            if(focused)toggle.focus({preventScroll:true});
             view.headerGrid?.update(data);
             calculate([{line,data}]);
             arrangement?.syncRow(line);
@@ -770,7 +792,7 @@ window.GatewayBitcoinSheet=(()=>{
       reflectControls();
       const ticket=++serial,begin=performance.now();
       flight?.abort();flight=new AbortController();
-      const local=flight;
+      const local=flight;local.quiet=quiet;
       const abort=()=>local.abort();
       signal.addEventListener('abort',abort,{once:true});
       const restore=target=>{
@@ -780,43 +802,88 @@ window.GatewayBitcoinSheet=(()=>{
       if(!quiet){
         calculation.abort();
         prev.disabled=next.disabled=true;retry.hidden=true;failedPage=null;
-        status.textContent='Loading…';
+        rerank.hidden=true;status.textContent='Loading…';
       }
-      const params=new URLSearchParams({...coords,...query,offset:start,limit:pageSize,sort,order});
+      // Non-height sorts and metadata filters may scan the entire chain.
+      // Revalidate just the current identities until the user asks to rerank.
+      const pinned=quiet&&blocks&&(sort!==primary||Object.keys(query).some(k=>k!=='from'&&k!=='to'));
+      if(pinned){
+        rerank.hidden=false;
+        if(!displayed.length||failedPage!==null){
+          status.textContent='Reapply to check for new matches.';
+          signal.removeEventListener('abort',abort);flight=null;return;
+        }
+      }
+      const params=new URLSearchParams(pinned?{heights:displayed.map(r=>r.height).join(',')}:
+        {...coords,...query,offset:start,limit:pageSize,sort,order});
       if(!blocks)params.set('view',kind);
       if(formulas)params.set('formula_data','1');
       try{
         const data=await request((blocks?'/api/v1/table/blocks?':'/api/v1/table/block?')+params,undefined,local.signal);
-        if(signal.aborted||ticket!==serial)return;
+        if(local.signal.aborted||ticket!==serial||quiet&&(refreshPending||doc.hidden||suspended||sheet.closest('[hidden]')))return;
         if(!blocks&&(data.height!==coords.height||data.block_hash!==coords.block_hash))throw Error('The selected block changed. Refresh the table.');
         if(!blocks&&data.state!=='ready')throw Error('Block bytes unavailable. Select Retry to check again.');
         if(!Array.isArray(data.rows)||!Number.isSafeInteger(data.total)||data.total<0)throw Error('Invalid Table response.');
+        if(pinned){
+          const byHeight=new Map(data.rows.map(row=>[row.height,row]));
+          const current=displayed.map(row=>byHeight.get(row.height));
+          if(current.some((row,i)=>!row||row.block_hash!==displayed[i].block_hash)){
+            displayed=[];render([]);body.hidden=true;
+            status.textContent='Chain changed. Reapply to check the new blocks.';
+            prev.disabled=next.disabled=true;
+            return;
+          }
+          data.rows=current;data.total=lastTotal;
+          status.textContent='Visible rows updated. Reapply for all matches and order.';
+        }
         formulas?.bindPage?.(kind,data);
         // The last page can disappear between clicking Next and reading the result.
         if(start>0&&start>=data.total){
           const last=Math.max(0,Math.floor((data.total-1)/pageSize)*pageSize);
           return load(last,quiet,origin);
         }
-        const samePage=quiet&&!body.hidden&&start===offset&&data.rows.length===displayed.length&&
+        const samePage=quiet&&blocks&&!body.hidden&&start===offset&&data.rows.length===displayed.length&&
           data.rows.every((row,i)=>row.block_hash===displayed[i].block_hash&&row.height===displayed[i].height);
         if(samePage){
           // Keep expanded transaction grids, input focus and scroll position intact.
           for(const [i,row] of data.rows.entries()){
             const old=displayed[i],patch={};
             for(const key of [...columns[kind],'body_source',...(formulas?.sourceKeys?.(kind)||[])]){
-              if(row[key]===undefined&&opened.has(row.block_hash))continue;
               if(old[key]!==row[key])patch[key]=row[key];
             }
-            if(Object.keys(patch).length)blockViews.get(row.block_hash).update(patch);
+            if(Object.keys(patch).length){
+              const view=blockViews.get(row.block_hash);
+              if(old.transaction_count!=null&&row.transaction_count==null)view.unavailable?.();
+              view.update(patch);
+            }
           }
-          if(lastTotal===data.total)return;
+          if(lastTotal===data.total&&failedPage===null)return;
         }else{
+          const top=panel?.scrollTop,left=wrap.scrollLeft,focus=doc.activeElement;
+          const focused=focus?.closest?.('tr[data-identity]');
+          const disclosure=focus?.classList.contains('index-browser-disclosure');
+          if(quiet&&blocks)for(const row of data.rows){
+            const old=targets.get(row.height)?.data;
+            if(old?.transaction_count!=null&&row.transaction_count==null)blockViews.get(row.block_hash)?.unavailable?.();
+          }
           offset=start;displayed=data.rows;render(displayed);
+          if(quiet){
+            if(focus?.isConnected&&doc.activeElement===doc.body)focus.focus({preventScroll:true});
+            else if(focused&&doc.activeElement===doc.body){
+              const line=targets.get(Number(focused.dataset.position))?.line;
+              if(line?.dataset.identity===focused.dataset.identity)
+                (disclosure?line.querySelector('.index-browser-disclosure'):line)?.focus({preventScroll:true});
+            }
+            wrap.scrollLeft=left;
+            if(panel)panel.scrollTop=top;
+          }
         }
         lastTotal=data.total;
         reflectControls();
         const total=data.total,shown=data.rows.length;
-        let summary=shown?number(start+1)+'–'+number(start+shown)+' of '+number(total):'No matches';
+        const caption=pageCaption(kind,data.rows,start,total,sort,order,query);
+        if(blocks)pageTitle.textContent=caption.name;
+        let summary=caption.summary;
         if(!total&&kind==='script'&&!data.unfiltered_total&&!Object.keys(query).length)summary='Empty script';
         if(!total&&kind==='witnesses'&&!data.unfiltered_total&&!Object.keys(query).length)summary='Checked input · zero witness items.';
         const time=el('span');
@@ -832,7 +899,10 @@ window.GatewayBitcoinSheet=(()=>{
         }
       }catch(err){
         if(local.signal.aborted||ticket!==serial)return;
-        if(!quiet){
+        if(quiet){
+          status.textContent='Live update unavailable. The displayed rows may be stale.';
+          failedPage=start;retry.hidden=false;
+        }else{
           status.textContent=err.message;body.hidden=true;
           // Hidden nested reads must not recover block bytes behind an error.
           if(!blocks)for(const key of opened.keys())dropExpansion(key);
@@ -885,5 +955,5 @@ window.GatewayBitcoinSheet=(()=>{
     }
     return sheet.gatewaySheet;
   }
-  return {mount,blocator,columns,names,titles,display,layout,grids,fieldGroups,defaults};
+  return {mount,pageCaption,blocator,columns,names,titles,display,layout,grids,fieldGroups,defaults};
 })();

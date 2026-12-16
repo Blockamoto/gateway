@@ -17,7 +17,7 @@ const customSource='My hash = REVERSE_BYTES(HASH256(header_hex))';
 // Raw fields can follow the wire format within the second group.
 const layout={
   blocks:[['height','block_hash'],['transaction_count']],
-  headers:[['header_id'],['version','previous_hash','merkle_root','timestamp','bits','nonce']],
+  headers:[[],['version','previous_hash','merkle_root','timestamp','bits','nonce']],
   transactions:[['tx_index','txid'],['version','marker','flag','input_count','output_count','locktime']],
   inputs:[['input_index'],['prev_txid','prev_vout','sequence','script_sig','item_count']],
   outputs:[['output_index'],['value_sats','script_pubkey']],
@@ -63,7 +63,6 @@ async function check(browser,origin,width){
       const keys=Array.from(node.tHead.rows[0].cells,th=>{
         if(th.dataset.formula)return th.dataset.formula;
         const label=th.querySelector('button[aria-label^="Sort "]')?.getAttribute('aria-label');
-        if(scope==='headers'&&th.cellIndex===0&&label==='Sort Blocks by Header ID')return th.dataset.field;
         return sheet.grids[scope].find(k=>label==='Sort '+sheet.titles[scope==='headers'?'blocks':scope]+' by '+sheet.display(k));
       });
       return {scope,keys};
@@ -143,7 +142,7 @@ async function check(browser,origin,width){
     await checkHashes(false);
     const all=await exportRecipe();
     const formulas=all.recipe.formulas;
-    assert.equal(formulas.length,45,'All Bitcoin formulas must be included exactly once');
+    assert.equal(formulas.length,44,'All Bitcoin formulas must be included exactly once');
     const transactionOffset=formulas.find(f=>f.scope==='transactions'&&f.source.startsWith('Transaction offset = '));
     assert.match(transactionOffset?.source,/SUM_BEFORE\(length\)/,'Export the original-order sum with the transaction formula');
     assert.deepEqual(formulas.filter(f=>f.source.endsWith(' = POSITION()')).map(f=>f.scope).sort(),

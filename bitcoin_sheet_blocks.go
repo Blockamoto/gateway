@@ -10,12 +10,16 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 )
 
 type sheetBlocksQuery struct {
+	visible                 []int64
+	verifiedHeaders         *int64
 	from, to, offset, limit int64
 	tableSelection
 }
@@ -65,6 +69,24 @@ func parseSheetBlocks(r *http.Request) (sheetBlocksQuery, error) {
 			return q, fmt.Errorf("one %s required", name)
 		}
 		switch name {
+		case "heights":
+			for k := range values {
+				if k != "heights" && k != "formula_data" {
+					return q, fmt.Errorf("explicit heights cannot include sorting or filters")
+				}
+			}
+			if len(v[0]) > 330 {
+				return q, fmt.Errorf("choose at most 30 visible heights")
+			}
+			seen := map[int64]bool{}
+			for _, token := range strings.Split(v[0], ",") {
+				h, e := strconv.ParseUint(token, 10, 31)
+				if e != nil || seen[int64(h)] || len(q.visible) >= 30 {
+					return q, fmt.Errorf("choose up to 30 distinct nonnegative heights")
+				}
+				seen[int64(h)] = true
+				q.visible = append(q.visible, int64(h))
+			}
 		case "formula_data":
 			if err := q.setFormulaData(v[0]); err != nil {
 				return q, err
@@ -183,6 +205,18 @@ func (a *app) sheetBlocksPage(ctx context.Context, q sheetBlocksQuery) (sheetBlo
 		return page, err
 	}
 	defer v.close()
+	var proof tableHeaderProof
+	if v.headers != nil {
+		info, e := v.headers.Stat()
+		if e != nil {
+			return page, e
+		}
+		proof, e = a.tableHeaderProofLocked(ctx, v.headers, info)
+		if e != nil {
+			return page, e
+		}
+		q.verifiedHeaders = &proof.count
+	}
 	page.Tip = v.count - 1
 	q.to = min(q.to, page.Tip)
 	if q.from > q.to || impossible {
@@ -191,7 +225,16 @@ func (a *app) sheetBlocksPage(ctx context.Context, q sheetBlocksQuery) (sheetBlo
 	page.Total = q.to - q.from + 1
 	var heights []int64
 	local := a.sheetLocalMetadata(ctx)
-	if scan {
+	// An idle refresh of an ordered or filtered grid only needs its visible
+	// identities. Never repeat the global permutation to refresh the cells.
+	if len(q.visible) > 0 {
+		for _, h := range q.visible {
+			if h <= page.Tip {
+				heights = append(heights, h)
+			}
+		}
+		page.Total = int64(len(heights))
+	} else if scan {
 		if metadata {
 			heights, err = local.selectHeights(ctx, v, q)
 			q.desc = false // Missing values stay last in both directions.
@@ -204,6 +247,22 @@ func (a *app) sheetBlocksPage(ctx context.Context, q sheetBlocksQuery) (sheetBlo
 		page.Total = int64(len(heights))
 	}
 	end := min(q.offset+q.limit, page.Total)
+	// Ordinary pages are contiguous even in descending order. Sparse
+	// overrides and permutations still read exactly one record per height.
+	var window []byte
+	var first int64
+	if !scan && len(q.visible) == 0 && end > q.offset {
+		first = q.from + q.offset
+		if q.desc {
+			first = q.from + page.Total - end
+		}
+		if n := min(end-q.offset, v.headerCount-first); n > 0 {
+			window = make([]byte, n*80)
+			if _, err = v.headers.ReadAt(window, first*80); err != nil {
+				return sheetBlocksPage{}, err
+			}
+		}
+	}
 	for i := q.offset; i < end; i++ {
 		if err := ctx.Err(); err != nil {
 			return page, err
@@ -213,12 +272,20 @@ func (a *app) sheetBlocksPage(ctx context.Context, q sheetBlocksQuery) (sheetBlo
 			pos = page.Total - 1 - i
 		}
 		h := q.from + pos
-		if scan {
+		if scan || len(q.visible) > 0 {
 			h = heights[pos]
 		}
-		target, err := v.at(h)
-		if err != nil {
-			return page, err
+		var target blockTarget
+		if off := (h - first) * 80; off >= 0 && off+80 <= int64(len(window)) {
+			header := window[off : off+80]
+			target.ExpectedHeader = header
+			target.HashRaw = hash256(header)
+			target.HashDisplay = reverseHex(target.HashRaw[:])
+		} else {
+			target, err = v.at(h)
+			if err != nil {
+				return page, err
+			}
 		}
 		row := sheetBlockRow{Height: h, Hash: target.HashDisplay, HeaderLength: 80,
 			Period: h / 2016, Era: h / 210000, Subsidy: subsidyAtHeight(h)}
@@ -233,6 +300,12 @@ func (a *app) sheetBlocksPage(ctx context.Context, q sheetBlocksQuery) (sheetBlo
 				row.Source = local.sources[h]
 			}
 		}
+		if h < v.headerCount {
+			hdr = target.ExpectedHeader
+			if h >= proof.count {
+				hdr = nil
+			}
+		}
 		if len(hdr) == 80 {
 			row.SheetHeader = decodeSheetHeader(hdr)
 			if q.formulaData {
@@ -240,6 +313,12 @@ func (a *app) sheetBlocksPage(ctx context.Context, q sheetBlocksQuery) (sheetBlo
 			}
 		}
 		page.Rows = append(page.Rows, row)
+	}
+	if v.headers != nil {
+		current, e := os.Stat(a.headersPath)
+		if e != nil || !proof.matches(current) {
+			return sheetBlocksPage{}, fmt.Errorf("headers changed while reading the page")
+		}
 	}
 	if err := local.saved.confirm(); err != nil {
 		return sheetBlocksPage{}, err

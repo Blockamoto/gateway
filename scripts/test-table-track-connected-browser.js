@@ -106,26 +106,17 @@ async function check(browser){
     assert(await apply.isEnabled(),await editor.innerText());
     await hit(apply);await editor.waitFor({state:'hidden'});
   };
-  const peers=el('tf-track-peers');
+  const source=panel.locator('.tf-peer-review');
   async function review(){
-    await hit(play);await panel.waitFor();
+    await hit(play);await panel.waitFor();assert.equal(await panel.locator('input[type=checkbox]').count(),0);
     assert(await start.isEnabled(),await panel.innerText());
   }
   async function cancel(){
     await hit(panel.getByRole('button',{name:'Cancel'}));await panel.waitFor({state:'hidden'});
   }
   async function smallReview(){
-    // A peer can disconnect between the bootstrap check and Play. In that
-    // case Gateway must leave downloads unchecked until a new review.
-    const until=Date.now()+45000;
-    do{
-      await review();
-      if(await peers.isChecked())return;
-      assert.match(await panel.innerText(),/No peers connected/i);
-      assert(await peers.isEnabled());await cancel();
-      while(Date.now()<until&&(await endpoint('network')).connected<1)await page.waitForTimeout(500);
-    }while(Date.now()<until);
-    throw Error('Bitcoin peers disconnected before the range could be reviewed');
+    await review();
+    assert.match(await source.innerText(),/Bitcoin peers for missing blocks/);
   }
   async function begin(){
     await hit(start);await panel.waitFor({state:'hidden'});
@@ -264,28 +255,15 @@ async function check(browser){
     await value.waitFor();
     assert.equal((await status()).armed,0);
     if(moving)return await windows();
-    // Headers need no block downloads. Large selections must opt in.
+    // Headers need no block downloads. Large selections show the configured source.
     const header=track('blocks.block_hash');
     await action(header,'arm');await review();
-    assert(!await peers.isVisible());await cancel();await action(header,'arm');
+    assert(!await source.isVisible());await cancel();await action(header,'arm');
     await action(value,'arm');await review();
-    assert(await peers.isVisible()&&await peers.isEnabled(),await panel.innerText());
-    assert(!await peers.isChecked());await cancel();
+    assert.match(await source.innerText(),/Bitcoin peers for missing blocks/);
+    await cancel();
     await setRange(globalRange,target,target);await smallReview();
-    assert(await peers.isChecked(),await panel.innerText());
     assert.deepEqual(writes,[],'Nothing is saved until Start');
-    if(stage==='save'){
-      await hit(peers);
-      assert(!await peers.isChecked());await begin();
-      await wait(['blocked']);
-      assert.deepEqual(await coverage(value),[]);
-      assert.equal(await downloaded(),0,'Local-only review must not request a body');
-      assert(writes.some(w=>w.action==='advance')&&writes.every(w=>w.peers===undefined));
-      await smallReview();
-      const issue=panel.locator('.tf-review-fields small[data-issue=true]');
-      assert.match(await issue.innerText(),new RegExp(target.toLocaleString('en-US').replaceAll(',','[,]?')),'Missing block must be visible before retry');
-      assert(await peers.isChecked(),await panel.innerText());
-    }
     await approved('ready');
     assert.deepEqual(await coverage(value),[{from:target,to:target}]);
     assert.deepEqual(await coverage(script),[]);
@@ -308,7 +286,7 @@ async function check(browser){
     await action(value,'arm');
     await action(script,'arm');await action(script,'live');
     await setRange(globalRange,target,null);await smallReview();
-    assert(await peers.isChecked(),await panel.innerText());
+    assert.match(await source.innerText(),/Bitcoin peers for missing blocks/);
     assert.match(await panel.innerText(),/catch-up and Live/);
     const following=await approved('following');
     assert(following.following);

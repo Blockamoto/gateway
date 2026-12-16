@@ -7,8 +7,6 @@ from __future__ import annotations
 import argparse, hashlib, json, struct
 from pathlib import Path
 
-# Match the production files embedded by build-release.py, not preview tooling.
-PRODUCTION_COMPANION_FILES = ('content.js', 'IDENTITY.txt', 'manifest.json', 'popup.html', 'popup.js', 'README.txt', 'search.js', 'service-worker.js', 'test.js')
 
 def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -97,7 +95,7 @@ def main() -> None:
         w,h,colors,reserved,planes,bits,size,at=struct.unpack_from('<BBBBHHII',ico,6+16*i)
         images[i+1]=ico[at:at+size]
     results=[]
-    for name,expected_subsystem in [('GatewayClient.exe',3),('GatewayOnDemand.exe',2),('GatewayNativeHost.exe',3),('GatewayUpdateHelper.exe',2),(installer_name,2)]:
+    for name,expected_subsystem in [('GatewayClient.exe',3),('GatewayOnDemand.exe',2),('GatewayUpdateHelper.exe',2),(installer_name,2)]:
         raw=(args.build/name).read_bytes();pe=inspect_pe(raw);leaves=pe.pop('leaves')
         assert pe['subsystem']==expected_subsystem,(name,'subsystem')
         for identifier,payload in images.items():assert leaves[(3,identifier,1033)]==payload,(name,identifier,'icon mismatch')
@@ -110,7 +108,7 @@ def main() -> None:
         results.append({'file':name,'bytes':len(raw),'sha256':sha(raw),**pe,'version_info':metadata,'icon_images':7,'icon_group':101,'icon_pixels_equal_checked_in_assets':True})
     installer=(args.build/installer_name).read_bytes()
     exact=[]
-    for name in ('GatewayClient.exe','GatewayOnDemand.exe','GatewayNativeHost.exe','GatewayUpdateHelper.exe'):
+    for name in ('GatewayClient.exe','GatewayOnDemand.exe','GatewayUpdateHelper.exe'):
         payload=(args.build/name).read_bytes();position=installer.find(payload)
         assert position>=0,(name,'installer mismatch')
         exact.append({'file':name,'sha256':sha(payload),'installer_byte_offset':position,'exact_match':True})
@@ -126,11 +124,9 @@ def main() -> None:
         assert notice and position >= 0, (name, 'installer license or notice mismatch')
         exact.append({'file':name,'sha256':sha(notice),'installer_byte_offset':position,'exact_match':True})
     companion=[]
-    for name in PRODUCTION_COMPANION_FILES:
-        path=root/'browser-companion'/name
-        payload=path.read_bytes();position=installer.find(payload)
-        assert position>=0,(path.name,'companion mismatch')
-        companion.append({'file':path.name,'sha256':sha(payload),'exact_match':True})
+    assert not (args.build/'GatewayNativeHost.exe').exists()
+    assert not (args.build/'browser-companion').exists()
+    assert (root/'browser-companion/manifest.json').read_bytes() not in installer
     linux=(args.build/'gateway-client').read_bytes();assert linux[:4]==b'\x7fELF'
     linux_helper=(args.build/'gateway-update-helper').read_bytes();assert linux_helper[:4]==b'\x7fELF'
     baseline=(args.build/'bootstrap/hashes-mainnet.bin').read_bytes()
@@ -151,5 +147,5 @@ def main() -> None:
             'linux_helper':{'file':'gateway-update-helper','bytes':len(linux_helper),'sha256':sha(linux_helper),'format':'ELF'},
             'block_hashes':hashes,'windows_runtime_tested':False,'authenticode_signed':False}
     args.out.parent.mkdir(parents=True,exist_ok=True);args.out.write_text(json.dumps(result,indent=2)+'\n')
-    print('PASS: five Windows PE icon and version resources, exact installer executable/compatibility/companion payloads; client and helper ELF present.')
+    print('PASS: four Windows PE icon and version resources, exact installer executable/compatibility payloads; client and helper ELF present.')
 if __name__=='__main__':main()

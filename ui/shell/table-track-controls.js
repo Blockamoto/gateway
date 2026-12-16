@@ -124,11 +124,9 @@
     hint.setAttribute('role','status');
     const detailed=node('details'),requirements=node('p');
     detailed.append(node('summary','Data required'),requirements);
-    const network=node('div',null,'tf-peer-review'),peerLabel=node('label');
-    const usePeers=node('input'),peerNote=node('p'),storage=node('p',null,'tf-raw-warning');
-    usePeers.type='checkbox';usePeers.id='tf-track-peers';
-    peerLabel.append(usePeers,node('span','Use Bitcoin peers for missing blocks'));
-    network.append(peerLabel,peerNote);
+    const network=node('div',null,'tf-peer-review'),peerNote=node('p'),storage=node('p',null,'tf-raw-warning');
+    let configuredPeers=false;
+    network.append(peerNote);
     const rows=new Map();
     let opening=false;
     async function checkPeers(){
@@ -137,7 +135,7 @@
           signal:AbortSignal.timeout(2500)});
         if(!answer.ok)return null;
         const data=await answer.json();
-        return {enabled:data.enabled===true,count:Number.isSafeInteger(data.connected)?data.connected:0};
+        return {enabled:data.enabled===true&&data.table_peer_source===true,mode:data.enabled?data.provider_mode:null,count:Number.isSafeInteger(data.connected)?data.connected:0};
       }catch{return null;}
     }
     function peerOptions(info,requiresBody,raw,dependent){
@@ -146,30 +144,20 @@
       const needs=dependent.length===1?' requires ':' require ';
       storage.textContent=(raw?'The Raw blocks track saves complete block bytes on this device. ':'')+
         (dependent.length?dependent.join(', ')+needs+(raw?'those bytes too.':'saving complete block bytes on this device.'):'');
-      usePeers.checked=false;
+      configuredPeers=false;
       if(network.hidden)return;
       const following=enabled().some(f=>jobs.state(f.id).live&&!rows.get(f.id).proposal.cap);
       const sizes=[...rows.values()].filter(r=>r.body).map(r=>effective(r.proposal));
       const total=win.GatewayIndexTimeline.normalizeRanges(sizes).reduce((n,p)=>n+p.to-p.from+1,0);
-      usePeers.disabled=!info?.enabled;
-      if(usePeers.disabled){
-        peerNote.textContent=info?'Peers are disabled. A missing block pauses that field.':
-          'Could not check the connection. Only local data will be used.';
-        return;
-      }
-      // History can begin earlier than Global In. Require explicit network
-      // permission even for short backfills, as well as for larger runs.
-      // Never change the checkbox asynchronously while a review is open.
-      usePeers.checked=info.count>0&&total>0&&total<=32&&
-        ![...rows].some(([id,row])=>row.body&&jobs.state(id).historyFrom!=null);
-      const describe=()=>{
-        const link=info.count?number(info.count)+(info.count===1?' peer connected. ':' peers connected. '):'No peers connected yet. ';
-        peerNote.textContent=link+(usePeers.checked?
-          'Gateway checks local data first, then requests missing blocks'+(following?' during catch-up and Live.':'.')+
-            (total>32?' The selected ranges cover '+number(total)+' blocks. Downloads may be large.':''):
-          'A missing local block pauses that field.'+(total>32?' This selection covers '+number(total)+' blocks.':''));
-      };
-      describe();usePeers.onchange=describe;
+      configuredPeers=info?.enabled===true;
+      const size=number(total)+(total===1?' block. ':' blocks. ');
+      const source=!info?'Source unavailable. Local data only. ':info.mode==='core-assisted'?'Local data and Bitcoin Core. ':
+        info.mode==='mounted-storage'?'Local data and mounted Core files. ':'Local data only. ';
+      peerNote.textContent=size+(configuredPeers?
+        'Local data first, then Bitcoin peers for missing blocks'+(following?' during catch-up and Live. ':'. ')+
+        (info.count?number(info.count)+(info.count===1?' peer connected. ':' peers connected. '):'No peers connected yet. ')+
+        (total>32?'Downloads may be large.':''):
+        source+'A missing block pauses that field.');
     }
     const actions=node('div',null,'tf-move-actions');
     const dismiss=button(null,'Cancel',()=>box.close());
@@ -335,7 +323,7 @@
     form.onsubmit=event=>{
       event.preventDefault();
       if(confirm.hidden||!validate())return;
-      const request={ranges:selected(),allow_peers:!network.hidden&&!usePeers.disabled&&usePeers.checked};
+      const request={ranges:selected(),allow_peers:!network.hidden&&configuredPeers};
       box.close();
       jobs.start(request).catch(e=>layout.notice(e.message));
     };
@@ -382,6 +370,10 @@
           !valid.length?'Arm a field before enabling Live · '+limit:verb+' '+track.label+
             (arm?' · Start is separate':' · '+limit+' · Only a local Through stops Live'+
               (history?' · Excludes fields that need history':''));
+        if(arm&&valid.length&&valid.every(s=>s.armLocked)){
+          control.disabled=true;
+          control.title='Stop or finish the current run before changing Raw Blocks.';
+        }
         if(arm&&!track.group&&available[0]?.secondary?.length)
           control.title+=' · Secondary indexes · '+available[0].secondary.join(', ');
         control.setAttribute('aria-label',(arm?'Arm ':'Live ')+track.label);
@@ -403,11 +395,30 @@
       if(status)track.row.dataset.job=status.state;
       else delete track.row.dataset.job;
     }
+    // The inspector may be closed, so place failed receipts directly in
+    // the visible workspace. Keep the first error until dismissal or retry.
+    const failure=node('aside',null,'tf-index-error'),reason=node('span');
+    failure.hidden=true;
+    reason.setAttribute('role','alert');
+    failure.append(reason,button(null,'Review range',()=>review()),
+      button(null,'Dismiss',()=>{failure.hidden=true;}));
+    doc.body.append(failure);
+    let lastError;
     function update(){
       ranges.update();live.validate();
       // Keep taking samples with the dialog closed. Opening status should
       // never discard the current rate or count time spent paused.
       const s=jobs.status(),plan=box.open?describeRows():null;
+      if(s.state==='error'&&s.message){
+        if(lastError!==s.message){
+          reason.textContent=s.message;
+          failure.hidden=false;
+          lastError=s.message;
+        }
+      }else{
+        failure.hidden=true;
+        lastError=null;
+      }
       meter?.paint({scan:s.busy?s.scan:null,visible:box.open&&rows.size>0,plan:inspect?
         {complete:!s.busy}:plan});
       if(!box.open)return;

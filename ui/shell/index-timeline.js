@@ -16,6 +16,16 @@ window.GatewayIndexTimeline = (() => {
     }
     return result;
   }
+  // These two stores can retain the same body. Count verified heights once.
+  // A consumer checkpoint alone cannot establish which bodies are present.
+  function storedBodies(view,checked=[]){
+    const retained=view?.scope==='gateway_retained_raw'&&['complete','partial','rebuilding'].includes(view.state);
+    const daemon=retained&&Array.isArray(view.ranges)?normalizeRanges(view.ranges):[];
+    const total=count(normalizeRanges([...daemon,...checked]));
+    if(retained&&view.complete===true&&view.state==='complete'&&count(daemon)===view.total_blocks)
+      return format(total);
+    return total?'at least '+format(total):'unknown';
+  }
   function subtractRanges(ranges, gaps) {
     const cuts = normalizeRanges(gaps), out = []; let first = 0;
     for (const r of normalizeRanges(ranges)) {
@@ -546,6 +556,13 @@ window.GatewayIndexTimeline = (() => {
       if(node.textContent===label)return;
       node.textContent=label;node.title=title;node.setAttribute('aria-label',title);
     }
+    let lastPath;
+    function revealSelection(){
+      if(selectedCrumb.parentNode && (!breadcrumbs.matches(':focus-within') || doc.activeElement===selectedCrumb))
+        breadcrumbs.scrollLeft=breadcrumbs.scrollWidth;
+    }
+    const pathObserver=doc.defaultView.ResizeObserver?new doc.defaultView.ResizeObserver(revealSelection):null;
+    pathObserver?.observe(breadcrumbs);
     function paintHierarchy(){
       const p=frame(),position=p?p.focused:playhead;
       markCurrent(chainCrumb,!p);
@@ -566,6 +583,11 @@ window.GatewayIndexTimeline = (() => {
         if(!selectedCrumb.parentNode)breadcrumbs.append(selectedCrumb);
       }else selectedCrumb.remove();
       root.dataset.hierarchy=p?.kind||'chain';root.dataset.hierarchyDepth=String(hierarchy.length);
+      const path=breadcrumbs.textContent;
+      if(lastPath!==path){
+        lastPath=path;
+        revealSelection();
+      }
       const note=hierarchyBusy?'Loading selected parent…':hierarchyError||(p?(p.kind==='output'?'Output-local sat offsets':height(p.count)?format(p.count)+' '+(p.kind==='block'?'ordered transactions':'ordered outputs'):'Child count unavailable'):'Zoom into a block to explore its contents');
       if(hierarchyNote.textContent!==note)hierarchyNote.textContent=note;
     }
@@ -962,6 +984,7 @@ window.GatewayIndexTimeline = (() => {
         if(snapshot.timeline?.observed_at)rows.push(['Coverage observed',snapshot.timeline.observed_at]);
         if(observation?.mode==='progress')rows.push(['Coverage detail snapshot',Number.isFinite(observation.details_age_milliseconds)?(observation.details_age_milliseconds/1000).toFixed(1)+' seconds old'+(observation.details_refreshing?' · refreshing':''):'Age unavailable']);
         rows.push(['Local header tip',format(snapshot.timeline?.tip_height)]);
+        if(height(snapshot.timeline?.target_height))rows.push(['Peer estimate (unverified)',format(snapshot.timeline.target_height)]);
         setMeta(rows);
       }else{
         const blockTrack=(snapshot.definitions||[]).find(def=>def.id==='blocks');
@@ -999,7 +1022,14 @@ window.GatewayIndexTimeline = (() => {
       ruler.setAttribute('aria-valuemin','0');ruler.setAttribute('aria-valuemax',String(navExtent()));ruler.setAttribute('aria-valuenow',String(position??v.from));ruler.setAttribute('aria-valuetext',position===null?'Choose a position':positionLabel(position));
       drawPositionLane(compactScrubber);
       if(position!==null&&position>=v.from&&position<=v.to){const marker=el('span',undefined,'timeline-playhead-marker');marker.dataset.height=String(position);marker.title='Playhead · '+positionLabel(position);marker.style.left=((position-v.from+.5)/span*100)+'%';marker.setAttribute('aria-hidden','true');ruler.append(marker);}
-      const tip=snapshot.timeline?.tip_height;viewportLabel.textContent=format(v.from)+'–'+format(v.to)+' · '+(p?format(span)+' positions':blockCount(span))+(fit&&!p?' · Fit chain':' · Focused view');
+      const tip=snapshot.timeline?.tip_height,target=snapshot.timeline?.target_height;
+      const estimated=height(target)&&target>tip;
+      const bodies=snapshot.timeline?.tracks?.find(t=>t.id==='blocks')?.retained_coverage;
+      const saved=healthy?storedBodies(bodies,tableControls?.verifiedBodies?.()):'unknown';
+      const checked=snapshot.header_fields?.through??tip;
+      const summary='Checked header tip '+(height(checked)?format(checked):'unavailable')+' · Stored bodies '+saved+(estimated?' · Peer estimate '+format(target)+' (unverified)':'');
+      fullButton.title='Full chain · '+summary;
+      viewportLabel.textContent=format(v.from)+'–'+format(v.to)+' · '+(p?format(span)+' positions':blockCount(span))+(fit&&!p?' · Fit chain':' · Focused view')+(p?'':' · '+summary);
       fitButton.setAttribute('aria-pressed',String(fit&&!p));
       const prior=previousView();
       previousButton.disabled=!prior;
@@ -1021,6 +1051,7 @@ window.GatewayIndexTimeline = (() => {
       if(changed||lostTip||verificationChanged)tableFields?.chainChanged();
       snapshot=value;
       tableControls?.tip(nextHeight,tip);
+      tableControls?.storedBlocks?.(value.timeline?.tracks?.find(t=>t.id==='blocks')?.retained_coverage);
       refreshRunCoverage();dimensions();root.dataset.healthy=String(healthy);draw();transport?.update(snapshot);
     }
     async function change(control,checked) {
@@ -1029,7 +1060,7 @@ window.GatewayIndexTimeline = (() => {
     }
     const Resize=doc.defaultView?.ResizeObserver;if(Resize){const observer=new Resize(()=>{if(!drawing){drawing=true;doc.defaultView.requestAnimationFrame(()=>{drawing=false;draw();});}});observer.observe(ruler);observer.observe(trackViewport);}
     const Mutation=doc.defaultView?.MutationObserver;if(Mutation)new Mutation(()=>draw()).observe(doc.documentElement,{attributes:true,attributeFilter:['data-theme']});
-    setCollapsed(new URLSearchParams(doc.defaultView.location.search).get('showBase')!=='1',false);
+    setCollapsed(false,false);
     const result={getCombinedCoverage,getSelectedTracks:()=>[...selectedTracks],requestSelectedDeletion,cancelPendingNavigation,acceptResource,syncResource,zoomIntoFocus,returnParent,setCollapsed,redraw,
       skipNotch,getSkipState,createHandleRange,getHierarchy:()=>hierarchy.map(p=>({kind:p.kind,height:p.height,txIndex:p.txIndex,outputIndex:p.outputIndex,count:p.count,view:{...p.view},focused:p.focused})),render,health:(ok,{render:paint=true}={})=>{healthy=ok;if(paint)render();},
       select:id=>{if(id&&!definitionFor(id))return;const changed=selected!==id;selected=id;skipContext=id;if(!selectingLabels){selectedTracks.clear();if(id)selectedTracks.add(id);trackSelectionAnchor=id||null;}selection=id?{id,kind:'track'}:null;if(changed)advanced.open=false;render();},
@@ -1066,6 +1097,7 @@ window.GatewayIndexTimeline = (() => {
             'I and O set the global boundaries at the playhead. Drag a boundary to move it or right-click to clear it. '+
             'Use + or − to zoom, Previous view to return, and Full chain to see every block. Move up or down a level with the arrow keys.';
           controls.tip(snapshot.timeline?.tip_height,snapshot.timeline?.tip_hash);
+          controls.storedBlocks?.(snapshot.timeline?.tracks?.find(t=>t.id==='blocks')?.retained_coverage);
           pickRecipe.hidden=registryStatus.hidden=true;
           createRecipe.textContent='Open Table';
           for(const [cls,text] of [['saved','Verified'],['potential','Saved · recheck'],['partial','Some fields or blocks'],['requested','Requested']]){
@@ -1121,5 +1153,5 @@ window.GatewayIndexTimeline = (() => {
     }
     return result;
   }
-  return {normalizeRanges,subtractRanges,combineCoverage,bodyEvidence,coveragePartitionRows,previewBoundary,toggleBlock,selectBlock,selectionMarkers,nearestMarker,clampView,coverageBins,trackModel,indexBounds,established,rulerStep,rulerNotch,rulerMarks,mount};
+  return {normalizeRanges,storedBodies,subtractRanges,combineCoverage,bodyEvidence,coveragePartitionRows,previewBoundary,toggleBlock,selectBlock,selectionMarkers,nearestMarker,clampView,coverageBins,trackModel,indexBounds,established,rulerStep,rulerNotch,rulerMarks,mount};
 })();

@@ -11,15 +11,6 @@ import subprocess
 from urllib.parse import quote, unquote, urlsplit
 import zipfile
 
-# Match build-release.py and the companion files accepted by released helpers.
-PRODUCTION_COMPANION_FILES = ('content.js', 'IDENTITY.txt', 'manifest.json', 'popup.html', 'popup.js', 'README.txt', 'search.js', 'service-worker.js', 'test.js')
-
-
-def copy_production_companion(source, destination):
-    destination.mkdir()
-    for name in PRODUCTION_COMPANION_FILES:
-        shutil.copy2(source/name, destination/name)
-
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -81,7 +72,7 @@ def main():
     document_sources = {document: acceptance if document == 'RELEASE-ACCEPTANCE.json' else root / 'docs' / document for document in documents}
     bundled_sources = {source.resolve(): document for document, source in document_sources.items()}
     artifacts = []
-    for platform, binaries in [('windows-amd64', ['GatewayClient.exe', 'GatewayOnDemand.exe', 'GatewayNativeHost.exe', 'GatewayUpdateHelper.exe']), ('linux-amd64', ['gateway-client', 'gateway-update-helper'])]:
+    for platform, binaries in [('windows-amd64', ['GatewayClient.exe', 'GatewayOnDemand.exe', 'GatewayUpdateHelper.exe']), ('linux-amd64', ['gateway-client', 'gateway-update-helper'])]:
         name = f'gateway-client-v{version}-{platform}'
         folder = out / name
         if folder.exists():
@@ -92,7 +83,6 @@ def main():
         if platform.startswith('windows'):
             for launcher in ['TestStandalone.cmd', 'TestFreshStandalone.cmd']:
                 shutil.copy2(root / launcher, folder / launcher)
-            copy_production_companion(root / 'browser-companion', folder / 'browser-companion')
             (folder / 'portable.marker').write_text('Gateway portable profile.\n')
         for document, source in document_sources.items():
             if source.suffix == '.md':
@@ -167,8 +157,7 @@ route may require a genesis prefix. Bitmap chains are disabled. Earlier
 definitions and saved evidence remain available; old checkpoints are not
 silently migrated.
 Ordinary Bitcoin peer header and block access remains available.
-Read TESTING-{version}.md for the QA checklist, including browser registration
-and typing .bitcoin resource addresses in your browser's address bar.
+Read TESTING-{version}.md for the startup and indexing checklist.
 
 STATUS.md and RELEASE-ACCEPTANCE.json list completed checks and testing limits.
 STATUS.md also records publication status and the currently hosted release.
@@ -176,7 +165,7 @@ Windows binaries are not Authenticode signed. Publisher-signed update metadata
 is verified separately using the public key bundled with this release.
 Only checks recorded for this release describe its acceptance. Review the known
 limits before testing; results from other builds do not establish this build's
-installation, browser integration or antivirus acceptance.
+installation or antivirus acceptance.
 Windows tray actions run natively inside Gateway. Optional Windows DNS setup
 still requires approval and changes only Gateway-owned routing rules.
 SOURCE-REVISION.txt identifies

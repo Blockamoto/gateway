@@ -289,9 +289,6 @@ func userInstall(exe string, startup bool, god bool) error {
 		return fmt.Errorf("Windows integration is only available on Windows")
 	}
 	cleanupLegacyIntegration(exe)
-	if err := registerNativeHost(exe); err != nil {
-		return err
-	}
 	if startup {
 		if err := setRunOnStartup(exe, true); err != nil {
 			return err

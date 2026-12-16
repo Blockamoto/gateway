@@ -442,6 +442,109 @@ async function recoveryChecks(){
   again.destroy();
 }
 async function main(){
+  {
+    const f=fixture(),j=f.jobs,id='source.block',win=f.doc.defaultView,prior=win.fetch,received=[];
+    j.sync(GatewayTableSources.tracks);
+    j.rawTrack({epoch:'1',armed:true,locked:false});
+    j.storedRaw([span(0,1)]);
+    win.fetch=(url,opts)=>{
+      if(url!=='/api/v1/table/raw-track/retain')return prior(url,opts);
+      const b=JSON.parse(opts.body);
+      received.push(b.height);
+      assert.equal(b.block_hash,at(b.height));
+      assert.equal(b.allow_peers,false);
+      return {ok:true,json:async()=>({...b,retained:true})};
+    };
+    await j.start({ranges:[requestRange(id,0,3)]});
+    assert.deepEqual(received,[2,3],j.status().message);
+    assert.equal(j.status().state,'ready',j.status().message);
+    assert.deepEqual(j.state(id).coverage,[span(0,3)]);
+    assert.equal(f.long.length,0);
+    j.storedRaw([]);
+    assert.deepEqual(j.state(id).coverage,[]);
+    j.destroy();
+  }
+  {
+    const f=fixture(),j=f.jobs,id='source.block';
+    j.sync(GatewayTableSources.tracks);
+    j.arm(id,true);
+    await j.start({ranges:[requestRange(id,0,3)]});
+    assert.deepEqual(j.state(id).coverage,[span(0,3)],j.status().message);
+    Object.assign(f.long[0],{state:'resume',checked_segments:0,verified_through:-1});
+    f.verifyBatch=32;
+    const cold=f.open(),before=f.posts.length;
+    cold.sync(GatewayTableSources.tracks);
+    let overlapping;
+    f.beforePost=async body=>{
+      if(body.action==='resume'){
+        overlapping=cold.refresh();
+        await new Promise(resolve=>setTimeout(resolve,25));
+      }
+    };
+    await cold.refresh();
+    assert(overlapping);
+    await overlapping;
+    assert.deepEqual(cold.state(id).coverage,[span(0,3)],JSON.stringify([cold.status(),f.posts.slice(before)]));
+    assert.deepEqual(f.posts.slice(before).map(p=>[p.action,p.max_chunks,p.allow_peers]),[['resume',32,undefined]]);
+    Object.assign(f.long[0],{state:'resume',checked_segments:1,verified_through:1});
+    await cold.refresh();
+    assert.deepEqual(cold.state(id).coverage,[span(0,1)]);
+    assert.equal(f.posts.length,before+1);
+    f.long[0].state='stale';
+    await cold.refresh();
+    assert.deepEqual(cold.state(id).coverage,[]);
+    cold.destroy();
+  }
+  {
+    const f=fixture(),j=f.jobs,win=f.doc.defaultView;
+    const headers=GatewayBitcoinSheet.grids.headers.map(key=>({...bitcoin('blocks',key),group:'headers'}));
+    assert.deepEqual(headers.map(r=>r.key),['version','previous_hash','merkle_root','timestamp','bits','nonce']);
+    j.sync([...headers,hash]);
+    const policy=n=>({enabled:true,through:n,block_hash:at(n)});
+    await j.tip(3,at(3));j.headerFields({...policy(3),paused:true,offline:true});
+    for(const r of headers)assert.deepEqual(j.state(r.id).coverage,[span(0,3)]);
+    await j.tip(6,at(6));j.headerFields(policy(6));
+    for(const r of headers)assert.deepEqual(j.state(r.id).coverage,[span(0,6)]);
+    assert.equal(j.status().busy,false);
+    assert.equal(f.values.length,0);
+    assert.deepEqual(j.state(hash.id).coverage,[]);
+    j.stop();await j.tip(7,at(7));j.headerFields(policy(7));
+    assert.deepEqual(j.state(headers[0].id).coverage,[span(0,7)]);
+    j.headerFields({...policy(7),block_hash:at(4)});
+    assert.deepEqual(j.state(headers[0].id).coverage,[]);
+    j.headerFields(policy(2));
+    assert.deepEqual(j.state(headers[0].id).coverage,[span(0,2)]);
+    j.headerFields(null);
+    assert.deepEqual(j.state(headers[0].id).coverage,[]);
+    assert.equal(f.posts.length,0);
+    j.destroy();
+  }
+
+  // home.gateway is an HTTP name, so Web Crypto is absent in both realms.
+  // Cross-check Gateway's own fallback, including a subarray with an offset.
+  const cryptoDescriptor=Object.getOwnPropertyDescriptor(globalThis,'crypto');
+  Object.defineProperty(globalThis,'crypto',{value:{},configurable:true});
+  try{
+    for(const n of [0,1,55,56,63,64,65,80,16385]){
+      const bytes=Buffer.alloc(n+3,0x41).subarray(3);
+      assert.equal(await GatewayExpressions.sha256Bytes(bytes),sha(bytes));
+    }
+    const header_hex='01000000'+'00'.repeat(32)+
+      '3ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a29ab5f49ffff001d1dac2b7c';
+    const block_hash=digest(digest(Buffer.from(header_hex,'hex'))).reverse().toString('hex');
+    assert.equal(block_hash,'000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f');
+    const f=fixture([{...headers[0],header_hex,block_hash,timestamp:1231006505}]),j=f.jobs;
+    const id=bitcoin('blocks','block_hash');
+    j.sync([id]);j.arm(id.id,true);
+    await j.tip(0,block_hash);await j.start(span(0,0));
+    assert.equal(j.status().state,'ready',j.status().message);
+    assert.deepEqual(j.state(id.id).coverage,[span(0,0)]);
+    assert.deepEqual(f.values[0].tables.blocks.parents,[{start:0,height:0,block_hash}]);
+    j.destroy();
+  }finally{
+    Object.defineProperty(globalThis,'crypto',cryptoDescriptor);
+  }
+
   await recoveryChecks();
   await secondaryChecks();
   {

@@ -103,7 +103,7 @@ window.GatewayTableFields=(()=>{
         for(const [i,key] of keys.entries()){
           const box=make('input'),id=kind+'.'+key;
           box.dataset.field=id;
-          box.type='checkbox';box.checked=!hiddenFields.has(id);box.disabled=i===0;
+          box.type='checkbox';box.checked=!hiddenFields.has(id);box.disabled=group!=='headers'&&i===0;
           const item=label(display(key),box);item.prepend(box);
           item.dataset.choice=(title+' '+display(key)+' '+key).toLowerCase();
           const def=formulas?.definition(kind,key);
@@ -193,7 +193,7 @@ window.GatewayTableFields=(()=>{
       });
     }
     async function request(url,body,signal){
-      const options={signal,credentials:'same-origin'};
+      const options={signal,credentials:'same-origin',cache:'no-store'};
       if(body!==undefined)Object.assign(options,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
       const response=await fetch(url,options);
       const data=await response.json().catch(()=>({}));
@@ -349,6 +349,14 @@ window.GatewayTableFields=(()=>{
         },
         close(){
           if(loadingBlock){controller.abort();controller=null;loadingBlock=false;}
+        },
+        unavailable(){
+          // Keep the disclosure and Header intact. Only a user action may
+          // fetch bytes again after the local body has disappeared.
+          if(!controller)return;
+          controller.abort();controller=null;loadingBlock=false;current=blockRow;
+          tree.replaceChildren();feedback.hidden=false;
+          feedback.replaceChildren(make('span','Block bytes no longer available locally. '),button('Retry',openBlock));
         },
         dispose(){controller?.abort();view.headerGrid?.dispose();}
       };

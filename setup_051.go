@@ -175,6 +175,17 @@ func (a *app) saveSetupRawRange(enabled bool, revision uint64, fullHistory bool)
 	return nil
 }
 
+// Setup only offers the startup toggle. Do not block every setup write
+// on unrelated browser, protocol or PowerShell DNS checks.
+func setupStartupStatus(exe string) systemIntegrationStatus {
+	st := systemIntegrationStatus{Supported: runtime.GOOS == "windows"}
+	if st.Supported {
+		out, ok := regQueryValue(`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, "GatewayClient")
+		st.RunOnStartup = ok && strings.Contains(strings.ToLower(out), strings.ToLower(filepath.Base(gatewayLauncherPath(exe))))
+	}
+	return st
+}
+
 func (a *app) setupSnapshot() map[string]any {
 	a.setupMu.Lock()
 	progress := a.readSetup()
@@ -193,7 +204,7 @@ func (a *app) setupSnapshot() map[string]any {
 		network = a.network.snapshot()
 	}
 	network["enabled"] = !settings.NetworkDisabled
-	browser := a.browserStatus()
+
 	pending := []string{}
 	if network["connected"].(int) == 0 {
 		pending = append(pending, "Bitcoin peer connection")
@@ -201,19 +212,18 @@ func (a *app) setupSnapshot() map[string]any {
 	if network["gateway_connected"].(int) == 0 {
 		pending = append(pending, "Compatible Gateway peer discovery")
 	}
-	if !browser.NativeActive {
-		pending = append(pending, "Browser approval and authenticated native connection")
-	}
-	if progress.NavigationAt.IsZero() {
-		pending = append(pending, "Companion navigation test")
-	}
-	previewRoutingNote := ""
-	if portablePreviewBuild != "" {
-		previewRoutingNote = portablePreviewRoutingReason
-	}
-	retention := setupRetentionFor(a.indexRunSnapshot())
+	run := a.indexRunSnapshot()
+	retention := setupRetentionFor(run)
 	if progress.FirstRecipe != nil {
-		retention.Enabled = progress.FirstRecipe.Blocks
+		if run.Configured && run.Error == "" {
+			// Present the current Timeline selection without rewriting old setup records.
+			progress.FirstRecipe.Blocks = retention.Enabled
+			if !retention.Enabled {
+				progress.FirstRecipe.FullHistory = false
+			}
+		} else {
+			retention.Enabled = progress.FirstRecipe.Blocks
+		}
 	}
 	var available *uint64
 	if root, err := gatewayIndexRoot(a.dataDir); err == nil {
@@ -221,7 +231,7 @@ func (a *app) setupSnapshot() map[string]any {
 			available = &n
 		}
 	}
-	return map[string]any{"index_free_bytes": available, "retention": retention, "portable_preview": portablePreviewBuild != "", "browser_routing_note": previewRoutingNote, "progress": progress, "mode": mode, "version": appVersion, "data_directory": a.dataDir, "index_directory": gatewayIndexSelection(a.dataDir), "show_automatically": shouldShowSetup(settings.Onboarded, progress.Completed), "settings": settings.public(), "core": inspectCore(settings), "core_store": a.coreStoreStatusView(), "mounted_preparation": mountedPreparationInfo(settings), "browser": browser, "native_host_registered": a.nativeHostReady(progress.Browser), "system": a.systemStatus(), "headers": a.getStatus(), "network": network, "pending": pending, "note": "Completing setup records your choices. Connectivity, browser approval and data readiness remain separate live states."}
+	return map[string]any{"index_free_bytes": available, "retention": retention, "portable_preview": portablePreviewBuild != "", "progress": progress, "mode": mode, "version": appVersion, "data_directory": a.dataDir, "index_directory": gatewayIndexSelection(a.dataDir), "show_automatically": shouldShowSetup(settings.Onboarded, progress.Completed), "settings": settings.public(), "core": inspectCore(settings), "core_store": a.coreStoreStatusView(), "mounted_preparation": mountedPreparationInfo(settings), "system": setupStartupStatus(exe), "headers": a.getStatus(), "network": network, "pending": pending, "note": "Completing setup records your choices. Connectivity and data readiness remain separate live states."}
 }
 
 // Caller holds setupMu until both completion records agree. Keep the exact
@@ -263,6 +273,7 @@ func (a *app) handleSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var q struct {
+		Activate            bool                `json:"activate"`
 		FirstRecipe         *firstRecipeOptions `json:"first_recipe"`
 		Action              string              `json:"action"`
 		Stage               *int                `json:"stage"`
@@ -289,26 +300,6 @@ func (a *app) handleSetup(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := a.saveSetupRetention(*q.Enabled, *q.Revision); err != nil {
 			jsonError(w, http.StatusConflict, err)
-			return
-		}
-	case "browser-routing":
-		if !q.Consent || q.Enabled == nil {
-			jsonError(w, 400, fmt.Errorf("explicit browser routing consent and enabled choice required"))
-			return
-		}
-		result := a.configureBrowserRouting(*q.Enabled)
-		out := a.setupSnapshot()
-		out["integration_result"] = result
-		writeJSON(w, out)
-		return
-	case "register-native":
-		if !q.Consent {
-			jsonError(w, 400, fmt.Errorf("explicit integration consent required"))
-			return
-		}
-		exe, _ := os.Executable()
-		if e := registerNativeHost(exe); e != nil {
-			jsonError(w, 400, e)
 			return
 		}
 	case "pause-mounted":
@@ -354,6 +345,16 @@ func (a *app) handleSetup(w http.ResponseWriter, r *http.Request) {
 			s.Profile = q.Profile
 		}
 		if q.FirstRecipe != nil {
+			if q.Activate && q.FirstRecipe.Blocks {
+				a.settingsMu.RLock()
+				blocked := a.settings.NetworkDisabled || a.settings.HeadersPaused && !a.settings.AwaitingFirstRecipe
+				a.settingsMu.RUnlock()
+				if blocked {
+					a.setupMu.Unlock()
+					jsonError(w, 409, fmt.Errorf("enable networking and resume headers before starting Raw blocks"))
+					return
+				}
+			}
 			if err := a.configureBaseRecipe(r.Context(), &s, *q.FirstRecipe, false); err != nil {
 				a.setupMu.Unlock()
 				jsonError(w, 409, err)
@@ -372,11 +373,20 @@ func (a *app) handleSetup(w http.ResponseWriter, r *http.Request) {
 			s.IntegrationReviewed = true
 		}
 		s.Updated = time.Now().UTC()
+		a.settingsMu.RLock()
+		initial := q.Action == "complete" && a.settings.AwaitingFirstRecipe && !a.settings.NetworkDisabled && s.FirstRecipe != nil
+		a.settingsMu.RUnlock()
 		e := a.saveSetupProgress(s, q.Action == "complete")
 		a.setupMu.Unlock()
 		if e != nil {
 			jsonError(w, 500, e)
 			return
+		}
+		if initial || (q.Activate && q.Action == "save" && q.FirstRecipe != nil) {
+			if err := a.enterBaseRecipe(r.Context(), s, q.Activate); err != nil {
+				jsonError(w, 409, fmt.Errorf("Setup saved. Could not start the Base recipe: %w. Review Timeline and press Play", err))
+				return
+			}
 		}
 	default:
 		jsonError(w, 400, fmt.Errorf("unsupported setup action"))

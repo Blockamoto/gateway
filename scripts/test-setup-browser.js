@@ -126,9 +126,9 @@ async function run(){
   assert(await size(2)>small*1.3);
   await page.mouse.move(1,1);
   assert.equal(mutations.length,0,'hover never commits a choice');
-  await page.getByRole('button',{name:'Switch to Bitcoin Core'}).click();assert.equal(await page.locator('.rail-slot:not([hidden])').count(),6);
+  await page.getByRole('button',{name:'Switch to Bitcoin Core'}).click();assert.equal(await page.locator('.rail-slot:not([hidden])').count(),5);
   await page.getByRole('button',{name:'Switch to Gateway'}).click();
-  assert.equal(await page.locator('.rail-slot:not([hidden])').count(),6);
+  assert.equal(await page.locator('.rail-slot:not([hidden])').count(),5);
   assert.equal(await page.locator('#source-route').count(),0);
   assert.equal(retention.enabled,false);
   await id('close').click();assert.equal(progress.completed,false);assert.equal(mutations.length,0,'cancel does not change setup');
@@ -163,6 +163,11 @@ async function run(){
   await id('blocks').click({timeout:1800});
   assert.equal(await id('blocks').isChecked(),true);
   assert.equal(await id('headers').isChecked(),false);
+  for(const stage of ['3','5','2']){
+    await page.locator('.rail-pick[data-stage="'+stage+'"]').click({timeout:1500});
+    assert.equal(await active(),stage,'Navigation is immediate even during a delayed save');
+    assert.equal(await id('step').textContent(),'Saving…');
+  }
   const sourceEdit=(await sourceSave).postDataJSON();
   settings={...settings,storage_cap_mb:384,privacy_mode:false,network_disabled:true,bitcoin_peers:['127.0.0.1:18444']};
   release();await page.waitForFunction(()=>document.querySelector('#gateway-setup').getAttribute('aria-busy')==='false');
@@ -261,69 +266,18 @@ async function run(){
   await hoverMotion(id('startup'),'#setup-startup .sun');
   assert.equal(await id('startup').isChecked(),false,'fresh installed mode must not imply startup consent');
   await id('startup').click();
-  await next();await id('companion').waitFor();
-  assert.equal(await page.locator('.centred').getAttribute('data-slot'),'4');
+  await next();await id('enter').waitFor();
+  assert.equal(await page.locator('.centred').getAttribute('data-slot'),'5');
   assert.match(await id('error').innerText(),/still enter Gateway/);
   assert.equal(await id('startup').getAttribute('aria-checked'),'false');
-  assert.equal(await id('routing').isVisible(),false);
-  await id('companion').click();
-  await page.evaluate(()=>{
-   const selection=getSelection();
-   selection.selectAllChildren(document.getElementById('setup-routing-state'));
-   window.registrationSelection=selection.toString();
-   window.readinessEdits=0;
-   window.readinessObserver=new MutationObserver(items=>{readinessEdits+=items.length});
-   readinessObserver.observe(document.getElementById('companion-options'),{childList:true,characterData:true,subtree:true});
-  });
-  const mutationCount=mutations.length;measurePolling=true;const pollDeadline=Date.now()+20000;while((pollTimes.network.length<4||pollTimes.readiness.length<4)&&Date.now()<pollDeadline)await page.waitForTimeout(100);measurePolling=false;assert.equal(pollTimes.network.length>=4&&pollTimes.readiness.length>=4,true,'four consecutive readiness polls observed');assert.equal(mutations.length,mutationCount,'readiness polling is read-only');
-  const pollIntervals=Object.fromEntries(Object.entries(pollTimes).map(([name,times])=>[name,times.slice(1,4).map((time,i)=>Math.round(time-times[i]))]));if(out)fs.writeFileSync(path.join(out,'poll-cadence.json'),JSON.stringify({scope:'Real Chromium request timestamps; isolated instantaneous API fixtures; no Windows integration or block throughput measured',configured_delay_ms:2500,intervals_ms:pollIntervals},null,2));console.log('Setup polling intervals ms: '+JSON.stringify(pollIntervals));
-  const unchanged=await page.evaluate(()=>{
-   readinessObserver.disconnect();
-   const selected=!!registrationSelection&&getSelection().toString()===registrationSelection;
-   getSelection().removeAllRanges();
-   return {edits:readinessEdits,selected};
-  });
-  console.log('Unchanged readiness text',unchanged);
-  assert.deepEqual(unchanged,{edits:0,selected:true});
-  // Hold a readiness response from before the routing change until both writes finish.
-  await page.evaluate(()=>{
-   const fetch=window.fetch;
-   window.fetch=async(url,options)=>{
-    if(url!=='/api/v1/setup'||options?.method==='POST')return fetch(url,options);
-    window.fetch=fetch;
-    const response=await fetch(url,options);
-    await new Promise(resolve=>window.releaseReadiness=resolve);
-    return response;
-   };
-   document.getElementById('setup-check-browser').click();
-  });
-  await page.waitForFunction(()=>!!window.releaseReadiness);
-  await page.locator('#setup-routing').click();await page.getByText('Gateway browser namespaces: Administrator cancelled',{exact:true}).waitFor();assert.equal(await page.locator('#setup-next').isDisabled(),true,'partial failure requires retry or deliberate partial acceptance');
-  await page.locator('#setup-routing').click();await page.getByText('Gateway browser namespaces: saved',{exact:true}).waitFor();assert.equal(await page.locator('#setup-next').isDisabled(),false);
-  await page.evaluate(async()=>{
-   window.releaseReadiness();
-   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-  });
-  assert.match(await id('routing-state').textContent(),/namespaces are registered/,'A pre-save check reverted newer routing status');
-  const routingCalls=mutations.filter(x=>x.body?.action==='browser-routing');assert.equal(routingCalls.length,2);assert(routingCalls.every(x=>x.body.consent===true&&x.body.enabled===true));
-  await page.locator('.setup-access-step summary').filter({hasText:/Install the browser/}).click();
-  await page.locator('#setup-browser').selectOption('edge');await page.locator('#setup-profile').fill('Profile 2');
-  await page.locator('#setup-open-browser').click();await page.locator('#setup-error').getByText(/edge:\/\/extensions\/ manually/).waitFor();assert.equal(await page.locator('#gateway-setup').isVisible(),true);
-  launchFailure=false;await page.evaluate(()=>{window.copiedExtensions='';Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{window.copiedExtensions=value}}})});
-  await page.locator('#setup-open-browser').click();await page.locator('#setup-browser-launch').getByText(/Extensions address copied/).waitFor();assert.equal(await page.evaluate(()=>window.copiedExtensions),'edge://extensions/');
-  await page.evaluate(()=>{navigator.clipboard.writeText=async()=>{throw Error('Clipboard denied')}});await page.locator('#setup-open-browser').click();await page.locator('#setup-browser-launch').getByText(/Copy the displayed extensions address/).waitFor();
-  await page.locator('.setup-access-step summary').filter({hasText:/Open Gateway from/}).click();native=true;await page.locator('#setup-browser-state').getByText(/Authenticated native exchange observed/).waitFor();
-  await page.setViewportSize({width:390,height:844});assert.equal(await page.locator('#gateway-setup').evaluate(el=>getComputedStyle(el).overflow),'hidden');assert.equal(await page.locator('#setup-body').evaluate(el=>getComputedStyle(el).overflowY),'auto');assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);if(out)await page.screenshot({path:path.join(out,'setup-browser-narrow.png'),fullPage:true});
-  assert.equal(retention.enabled,true);assert.equal(retention.revision,1);
-  await next();await id('enter').waitFor();if(out)await page.screenshot({path:path.join(out,'setup-arch.png')});await page.locator('#setup-enter').click();await page.locator('#gateway-setup').waitFor({state:'hidden'});assert.equal(progress.completed,true);assert.equal(progress.profile,'Profile 2');assert.equal(settings.privacy_mode,true);assert.equal(settings.serve_data,false);assert.equal(system.run_on_startup,false);
+  assert.equal(await id('companion').count(),0);if(out)await page.screenshot({path:path.join(out,'setup-arch.png')});await page.locator('#setup-enter').click();await page.locator('#gateway-setup').waitFor({state:'hidden'});assert.equal(progress.completed,true);assert.equal(progress.profile,'Default');assert.equal(settings.privacy_mode,true);assert.equal(settings.serve_data,false);assert.equal(system.run_on_startup,false);
   const beforeSkip=mutations.length;
   progress={...progress,completed:false,flow_stage:2,stage:5};settings.onboarded=false;retention.locked=true;
   await page.reload();await page.locator('#setup-blocks').waitFor();assert.equal(await page.locator('#setup-blocks').isDisabled(),true);
   assert.equal(await page.locator('#setup-blocks').isChecked(),true);
-  await next();await id('startup').waitFor();await next();await id('companion').waitFor();
-  await page.reload();await id('companion').waitFor();
-  assert.equal(await page.locator('#setup-companion').getAttribute('aria-expanded'),'false');
-  await next();await page.locator('#setup-enter').press('Enter');await page.locator('#gateway-setup').waitFor({state:'hidden'});
+  await next();await id('startup').waitFor();await next();await id('enter').waitFor();
+  await page.reload();await id('enter').waitFor();
+  await page.locator('#setup-enter').press('Enter');await page.locator('#gateway-setup').waitFor({state:'hidden'});
   assert.equal(progress.completed,true);assert.equal(mutations.slice(beforeSkip).some(x=>x.body?.action==='browser-routing'||x.path.includes('/browser/')||x.body?.action==='retention'),false);
   settings.bitcoin_serving_locked=false;
   settings.serve_data=true; // Pre-existing opt-in for the independent Settings test.
@@ -353,7 +307,7 @@ async function run(){
   const sections=panel.locator('.settings-sections button[data-settings-section]');
   const section=key=>panel.locator(`.settings-sections button[data-settings-section="${key}"]`);
   assert.deepEqual(await sections.evaluateAll(buttons=>buttons.map(b=>b.dataset.settingsSection)),
-   ['providers','storage','recipe','startup','browser','appearance','updates']);
+   ['providers','storage','recipe','startup','appearance','updates']);
   assert(await panel.locator('#network-disabled').isVisible());
   assert(await panel.locator('#sync-headers').isChecked(),'Explicit header sync stays enabled in the carousel');
   assert(await panel.locator('#cache-cap').isHidden());
@@ -489,61 +443,9 @@ async function run(){
   }
   await section('providers').click();
   assert.equal(await panel.locator('#network-disabled').isEnabled(),true,'The serving lock does not lock outbound connections');
-  await section('browser').click();
-  const openBrowser=panel.getByRole('button',{name:'Set up browser access',exact:true});
-  const beforeOpen=mutations.length;
-  let releaseFailedOpen;
-  failOpen=new Promise(resolve=>{releaseFailedOpen=resolve});
-  await openBrowser.focus();
-  const beforeReads=panelReads.length;
-  await openBrowser.press('Enter');
-  await openBrowser.press('Enter');
-  releaseFailedOpen();
-  const openError=panel.getByRole('alert').filter({hasText:'Unavailable <fixture>'});
-  await openError.waitFor({timeout:4000});
-  assert.equal(await panel.locator('#gateway-setup').isVisible(),false);
-  assert.equal(await openError.locator('fixture').count(),0);
-  assert(await openBrowser.evaluate(button=>button===document.activeElement));
-  assert.equal(mutations.length,beforeOpen);
-  assert.equal(panelReads.length,beforeReads+1,'Repeated Enter must share the pending request');
-  await openBrowser.press('Enter');
-  await panel.locator('#companion-options').waitFor();
-  assert.equal(await openError.count(),0);
-  assert.equal(panelReads.length,beforeReads+2,'Direct browser entry must reuse the opening Setup response');
-  assert.equal(await panel.locator('#setup-companion').getAttribute('aria-expanded'),'true');
-  const checkBrowser=panel.locator('#setup-check-browser');
-  await checkBrowser.evaluate(async button=>{
-   const original=window.fetch;
-   window.fetch=(url,options)=>{
-    if(url!=='/api/v1/setup'||options?.method==='POST')return original(url,options);
-    window.fetch=original;
-    return new Promise((_,reject)=>window.failOldCheck=()=>reject(Error('Old session')));
-   };
-   window.pendingCheck=button.onclick();
-   if(!window.failOldCheck)throw Error('Could not hold a setup readiness response');
-  });
-  await page.keyboard.press('Escape');
-  await panel.locator('#gateway-setup').waitFor({state:'hidden'});
-  assert(await openBrowser.evaluate(button=>button===document.activeElement));
-  portable=true;
-  await openBrowser.click();
-  await panel.locator('#companion-options').waitFor();
-  await checkBrowser.evaluate(async()=>{window.failOldCheck();await window.pendingCheck});
-  assert.doesNotMatch(await panel.locator('#setup-browser-state').textContent(),/Old session/);
-  const beforePoll=panelReads.length;
-  await page.waitForTimeout(3100);
-  assert(panelReads.length>beforePoll&&panelReads.every(path=>path==='/api/v1/setup'),'Embedded Setup still checks browser readiness');
-  assert(await panel.locator('#setup-routing').isDisabled());
-  assert(await panel.locator('#setup-disable-routing').isHidden());
-  assert.match(await panel.locator('#setup-routing-state').textContent(),/TESTING-PREVIEW/);
-  assert.match(await panel.locator('#setup-browser-state').textContent(),/separate Companion instructions/);
-  assert.equal(mutations.length,beforeOpen,'Reopening Setup must never enable or disable installed routing');
-  await panel.locator('#setup-close').click();
-  const afterClose=panelReads.length;
-  await page.waitForTimeout(2750);
-  assert.equal(panelReads.length,afterClose,'Closed Setup must stop its readiness checks');
+  assert.equal(await panel.locator('#settings-browser').count(),0);
   assert.deepEqual(mutations.filter(x=>x.path==='/api/v1/system/startup').map(x=>x.body),[{enabled:true}],'Only the explicit sign-in request should run, with no automatic retries');assert.deepEqual(errors,[]);
-  console.log('Gateway setup browser: PASS (adaptive setup and settings carousels, folder selection, pedestal rotation, hover magnification, immediate switching during save and cube retention preview, arch, legacy progress, Core-only reuse, explicit routing consent, browser-specific partial failure/retry, read-only polling, launch copy/fallback, independent Bitcoin serving, private switches, preserved choices, cancellation/save failure, reduced motion, narrow scroll containment, direct entry).');
+  console.log('Gateway setup PASS (setup, settings, delayed saves, cancellation and release options)');
  }finally{await browser.close();await new Promise(r=>server.close(r))}
 }
 run().catch(e=>{console.error(e);process.exitCode=1});

@@ -206,6 +206,7 @@ func Discover(local, install string) []Profile {
 		rows = append(rows, Profile{root, kind, source})
 	}
 	if local != "" {
+		add(filepath.Join(local, "Gateway", "Gateway Data"), "profile", "installed data")
 		add(filepath.Join(local, "Gateway", "data"), "profile", "installed data")
 		add(filepath.Join(local, "BlocksOnDemand", "data"), "profile", "recognized legacy data")
 		add(filepath.Join(local, "GatewayClient", "data"), "profile", "recognized legacy data")
@@ -236,6 +237,7 @@ func Discover(local, install string) []Profile {
 			add(path, "profile", "QA profile (optional)")
 		}
 	}
+	add(filepath.Join(install, "Gateway Data"), "profile", "portable data")
 	add(filepath.Join(install, "blocks-on-demand-data"), "profile", "installation-local legacy/portable data")
 	// Archives referenced by genuine profiles are separately selected, never
 	// inferred from a disk-wide scan or erased together with provider data.
@@ -550,9 +552,9 @@ func Stop(root string) error {
 // A requested fresh uninstall must not silently ignore an old, ambiguous data
 // store at a known installed location. We cannot claim it or erase it blindly.
 func UnrecognizedDefaultData(local, install string) []string {
-	paths := []string{filepath.Join(install, "blocks-on-demand-data")}
+	paths := []string{filepath.Join(install, "Gateway Data"), filepath.Join(install, "blocks-on-demand-data")}
 	if local != "" {
-		paths = append(paths, filepath.Join(local, "Gateway", "data"), filepath.Join(local, "BlocksOnDemand", "data"), filepath.Join(local, "GatewayClient", "data"))
+		paths = append(paths, filepath.Join(local, "Gateway", "Gateway Data"), filepath.Join(local, "Gateway", "data"), filepath.Join(local, "BlocksOnDemand", "data"), filepath.Join(local, "GatewayClient", "data"))
 	}
 	out := []string{}
 	for _, path := range paths {

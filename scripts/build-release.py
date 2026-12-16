@@ -9,15 +9,6 @@ from urllib.parse import urlsplit
 
 from hash_snapshot import capture, FILES as HASH_FILES
 
-# Keep the production payload compatible with already released updater helpers.
-# Preview registration tools and identities remain available in source only.
-PRODUCTION_COMPANION_FILES = ('content.js', 'IDENTITY.txt', 'manifest.json', 'popup.html', 'popup.js', 'README.txt', 'search.js', 'service-worker.js', 'test.js')
-
-def copy_production_companion(source: Path, destination: Path) -> None:
-    destination.mkdir()
-    for name in PRODUCTION_COMPANION_FILES:
-        shutil.copy2(source/name, destination/name)
-
 def public_object(pairs):
     value = {}
     for key, item in pairs:
@@ -124,10 +115,9 @@ def main() -> None:
     (out/'release-bootstrap.json').write_text(json.dumps({'block_hashes':hash_metadata,'update_channels_supplied':bool(args.update_channels),'validation':verification.strip()},indent=2)+'\n')
     build(root/'packaging/update-helper', 'windows', 'GatewayUpdateHelper.exe', True)
     build(root/'packaging/gateway-launcher', 'windows', 'GatewayOnDemand.exe', True)
-    build(root/'packaging/native-host', 'windows', 'GatewayNativeHost.exe')
     with tempfile.TemporaryDirectory(prefix='gateway-installer-', dir=work) as installer_work:
         temp = Path(installer_work); payload = temp/'payload'; payload.mkdir()
-        for name in ('GatewayClient.exe', 'GatewayOnDemand.exe', 'GatewayNativeHost.exe', 'GatewayUpdateHelper.exe'):
+        for name in ('GatewayClient.exe', 'GatewayOnDemand.exe', 'GatewayUpdateHelper.exe'):
             shutil.copy2(out/name, payload/name)
         shutil.copy2(root/'COMPATIBILITY.json', payload/'COMPATIBILITY.json')
         for notice in ('LICENSE', 'THIRD-PARTY-NOTICES.txt', 'GO-LICENSE.txt'):
@@ -136,8 +126,8 @@ def main() -> None:
         (payload/'bootstrap').mkdir()
         for name in HASH_FILES:
             shutil.copy2(bootstrap/name, payload/'bootstrap'/name)
-        copy_production_companion(root/'browser-companion', payload/'browser-companion')
-        (temp/'main.go').write_text((root/'packaging/windows-installer/main.go.txt').read_text(encoding='utf-8').replace('__GATEWAY_VERSION__', version), encoding='utf-8')
+        installer = (root/'packaging/windows-installer/main.go.txt').read_text(encoding='utf-8').replace('__GATEWAY_VERSION__', version)
+        (temp/'main.go').write_text(installer, encoding='utf-8')
         shutil.copytree(root/'internal', temp/'internal')
         shutil.copy2(root/'packaging/windows-installer/gateway_windows_amd64.syso',temp/'gateway_windows_amd64.syso')
         build(temp, 'windows', f'gateway-client-v{version}-installer.exe', True)

@@ -107,9 +107,9 @@ func (h *tableSegmentHead) validRefs(refs []tableSegmentRef) bool {
 }
 func (p tableStorePin) segmentsDir() string {
 	if p.live {
-		return filepath.Join(p.path, "recipe-workbench", tableFieldDirectory, tableLiveDirectory)
+		return filepath.Join(p.path, p.namespace, tableFieldDirectory, tableLiveDirectory)
 	}
-	return filepath.Join(p.path, "recipe-workbench", tableFieldDirectory, tableSegmentDirectory)
+	return filepath.Join(p.path, p.namespace, tableFieldDirectory, tableSegmentDirectory)
 }
 func (p tableStorePin) segmentHeadPath(id string) string {
 	return filepath.Join(p.segmentsDir(), id+".head")
@@ -299,7 +299,12 @@ func (h *tableSegmentHead) openChunkRef(ctx context.Context, p tableStorePin, r 
 	if revision != r.Hash || int64(n) != r.Bytes {
 		return nil, r, errTableSegmentDamage
 	}
-	s, err := loadBitcoinFieldSnapshot(ctx, f, revision, n)
+	var s *bitcoinFieldSet
+	if n == headerViewSize && h.Live != "" {
+		s, err = p.openHeaderViewLocked(ctx, f, r, h.Plan.Fields)
+	} else {
+		s, err = loadBitcoinFieldSnapshot(ctx, f, revision, n)
+	}
 	if err != nil {
 		return nil, r, err
 	}

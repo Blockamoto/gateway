@@ -56,7 +56,20 @@ func cloneIndexJob(j indexJob) indexJob {
 	return j
 }
 
+type headerFieldStatus struct {
+	Through int64  `json:"through"`
+	Hash    string `json:"block_hash,omitempty"`
+	Issue   string `json:"issue,omitempty"`
+	Enabled bool   `json:"enabled"`
+	Paused  bool   `json:"paused"`
+	Offline bool   `json:"offline"`
+	Epoch   string `json:"epoch"`
+}
+
 type indexStatusView struct {
+	TableRevision       string                    `json:"table_revision"`
+	RawTrack            rawTrackStatus            `json:"raw_track"`
+	HeaderFields        headerFieldStatus         `json:"header_fields"`
 	ParcelPrerequisites parcelPrerequisiteView079 `json:"-"`
 	Observation         *indexStatusObservation   `json:"observation,omitempty"`
 	BitmapCapabilities  bitmapCapabilitiesView    `json:"-"`
@@ -150,6 +163,7 @@ func (a *app) indexStatus() indexStatusView {
 	blocks := a.observeIndexHead("blocks")
 	out := indexStatusView{Definitions: indexDefinitions(), Providers: a.indexProvidersWithBlocks(blocks), Instances: []indexInstance{}, Live: []indexLiveView{}, Job: a.indexJobSnapshot()}
 	out.Run = a.indexRunSnapshot()
+	out.RawTrack = rawTrackFor(out.Run)
 	if state, err := readBlocksBodyMigration(a.dataDir); err != nil {
 		out.Errors = append(out.Errors, "Blocks migration: "+err.Error())
 	} else {

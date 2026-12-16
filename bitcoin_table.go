@@ -89,7 +89,10 @@ func (a *app) tableOpenBlock(ctx context.Context, target blockTarget, fetch bool
 			body.view.Verification.P2PChecksum = checksum
 			body.view.Verification.ConsensusValidated = target.ConsensusAuthority
 		} else if fetch {
-			body, err = a.acquireWorkbenchSourceBlock(ctx, target)
+			body, err = a.openSavedBitcoinTableBlock(ctx, target, new(nativeTableHint))
+			if errors.Is(err, errTableMissing) {
+				body, err = a.acquireWorkbenchSourceBlock(ctx, target)
+			}
 		} else {
 			body = workbenchSourceBlock{}
 			body.view, body.storage, err = a.bRetainedBlock(ctx, target)
@@ -114,6 +117,11 @@ func (a *app) tableOpenBlock(ctx context.Context, target blockTarget, fetch bool
 	}
 	if err := a.checkWorkbenchSelectedTarget(ctx, target); err != nil {
 		return workbenchSourceBlock{}, err
+	}
+	// Keep Table-backed views bound to their source. Do not let the temporary
+	// cache survive withdrawal or damage of the inspected Table range.
+	if strings.HasPrefix(body.storage, "table-") {
+		return body, nil
 	}
 	if fetch && body.storage != "gateway-raw-segment-v3" {
 		guarded := context.WithValue(ctx, indexRunPublicationKey{}, func() error { return a.checkWorkbenchSelectedTarget(ctx, target) })

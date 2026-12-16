@@ -8,7 +8,7 @@
   const label=d=>fmt(d.from)+(d.from===d.to?'':'–'+fmt(d.to));
   const check=(ok,msg)=>{if(!ok)throw Error(msg);};
   const encoded=data=>new TextEncoder().encode(JSON.stringify(data));
-  const sha=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+  const sha=bytes=>host.GatewayExpressions.sha256Bytes(bytes);
   async function api(options){
     const res=await fetch(endpoint,{credentials:'same-origin',cache:'no-store',...options});
     const data=await res.json();

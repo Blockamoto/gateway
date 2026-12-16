@@ -16,9 +16,9 @@
     return current;
   }
   function load(){return update()}
-  async function save(value){
+  async function save(value,activate=false){
     if(!value||!(value.hashes||value.headers||value.blocks))throw Error('Choose the Bitcoin data to keep in the Base recipe.');
-    await update({action:'save',first_recipe:value});
+    await update({action:'save',first_recipe:value,...(activate?{activate:true}:{})});
     const workspace=win.document.getElementById('indexes-module')?.contentWindow;
     if(workspace){
       workspace.postMessage({type:'gateway:reload-first-recipe'},win.location.origin);

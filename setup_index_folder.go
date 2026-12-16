@@ -15,9 +15,8 @@ import (
 	"./internal/updateapply"
 )
 
-// Saved Table fields, collection packs and the Block/Range DEX pools follow this setting.
-// Recipe definitions, the worker's temporary previews and the node's chain
-// state remain in the owned profile. Separate profiles never share a writer.
+// Table data follows the selected index folder. Chain state remains in the
+// owned profile. Separate profiles never share a writer.
 var gatewayIndexFolderMu sync.RWMutex
 
 type gatewayIndexChoice struct {
@@ -26,11 +25,14 @@ type gatewayIndexChoice struct {
 }
 
 func indexChoiceFile(profile string) string {
-	return filepath.Join(profile, "alchemy-index-location.json")
+	return filepath.Join(profile, "timeline-index-location.json")
 }
 
 func readIndexChoice(profile string) (gatewayIndexChoice, error) {
 	raw, err := recipeStoreReadBounded(indexChoiceFile(profile), 32<<10)
+	if errors.Is(err, os.ErrNotExist) {
+		raw, err = recipeStoreReadBounded(filepath.Join(profile, "alchemy-index-location.json"), 32<<10)
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return gatewayIndexChoice{Directory: profile}, nil
 	}
@@ -98,24 +100,26 @@ func setGatewayIndexFolder(profile, selected string) (string, error) {
 	if selected == gatewayIndexSelection(profile) {
 		return selected, nil
 	}
-	for _, name := range []string{
-		"track-results-v1", "block-dex-v1", "range-dex-v1",
-		filepath.Join(tableFieldDirectory, tableBlockHashFile),
-		filepath.Join(tableFieldDirectory, bitcoinFieldFile),
-		filepath.Join(tableFieldDirectory, tableRunsDirectory),
-		filepath.Join(tableFieldDirectory, tableSegmentDirectory),
-		filepath.Join(tableFieldDirectory, tableLiveDirectory),
-		filepath.Join(tableFieldDirectory, secondaryDirectory),
-	} {
-		path := filepath.Join(current, "recipe-workbench", name)
-		if err = updateapply.CheckPath(path); err != nil {
-			return "", err
-		}
-		if _, err = os.Lstat(path); err == nil {
-			return "", fmt.Errorf("this profile already has indexed data. Keep its current folder to retain access")
-		}
-		if !errors.Is(err, os.ErrNotExist) {
-			return "", err
+	for _, namespace := range []string{timelineNamespace, legacyTableNamespace} {
+		for _, name := range []string{
+			"track-results-v1", "block-dex-v1", "range-dex-v1",
+			filepath.Join(tableFieldDirectory, tableBlockHashFile),
+			filepath.Join(tableFieldDirectory, bitcoinFieldFile),
+			filepath.Join(tableFieldDirectory, tableRunsDirectory),
+			filepath.Join(tableFieldDirectory, tableSegmentDirectory),
+			filepath.Join(tableFieldDirectory, tableLiveDirectory),
+			filepath.Join(tableFieldDirectory, secondaryDirectory),
+		} {
+			path := filepath.Join(current, namespace, name)
+			if err = updateapply.CheckPath(path); err != nil {
+				return "", err
+			}
+			if _, err = os.Lstat(path); err == nil {
+				return "", fmt.Errorf("this profile already has indexed data. Keep its current folder to retain access")
+			}
+			if !errors.Is(err, os.ErrNotExist) {
+				return "", err
+			}
 		}
 	}
 	choice := gatewayIndexChoice{Directory: selected}

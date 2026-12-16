@@ -94,7 +94,7 @@ body.indexes-workspace .page-heading h1{font-size:18px;line-height:1.3;letter-sp
 body.indexes-workspace .page-heading button{min-height:30px;height:30px;padding:4px 10px;font-size:11px}
 body.indexes-workspace .workspace-context{flex:none;align-items:center;min-height:25px;gap:6px 16px;padding:0 2px 8px;font-size:10px;line-height:1.5}
 body.indexes-workspace #message{margin:0 0 12px;padding:9px 12px;border-radius:5px;font-size:12px;line-height:1.5}
-body.indexes-workspace .index-timeline{--track-label:260px;--timeline-track-height:86px;display:grid;grid-template-rows:minmax(0,1fr) 10px minmax(0,var(--timeline-panel-height,56%));flex:1;min-height:0;margin:0;overflow:hidden}
+body.indexes-workspace .index-timeline{--track-label:260px;--timeline-track-height:86px;display:grid;grid-template-rows:minmax(0,1fr) 10px minmax(0,var(--timeline-panel-height,33%));flex:1;min-height:0;margin:0;overflow:hidden}
 .index-timeline>.timeline-inspector{min-width:0;min-height:0;height:100%;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:16px 20px;margin:0;border-radius:8px;box-shadow:none;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 .timeline-inspector-top{gap:16px}.timeline-inspector-top .eyebrow{font-size:8px;letter-spacing:1.2px}.timeline-inspector-top h2{font-size:21px;margin:5px 0 7px}.timeline-description{font-size:12px;line-height:1.5}
 .timeline-selection-meta{gap:24px;padding:12px 0}.timeline-stat{gap:3px}.timeline-stat span{font-size:10px}.timeline-stat strong{font-size:14px}
@@ -504,8 +504,8 @@ body.indexes-workspace .index-timeline,.index-timeline{--track-label:260px;--tim
 .timeline-start-ack{display:block;margin:12px 0}
 
 /* Workspace tools occupy the upper work area; resource views keep their split. */
-.index-timeline:is([data-active-pane=recipe],[data-active-pane=alchemy],[data-active-pane=indexes],[data-active-pane=peers],[data-active-pane=settings]) .timeline-upper-workspace{grid-template-columns:minmax(0,1fr)}
-.index-timeline:is([data-active-pane=recipe],[data-active-pane=alchemy],[data-active-pane=indexes],[data-active-pane=peers],[data-active-pane=settings]) :is(#workspace-viewport,#workspace-viewport-divider){display:none!important}
+.index-timeline:is([data-active-pane=recipe],[data-active-pane=indexes],[data-active-pane=peers],[data-active-pane=settings]) .timeline-upper-workspace{grid-template-columns:minmax(0,1fr)}
+.index-timeline:is([data-active-pane=recipe],[data-active-pane=indexes],[data-active-pane=peers],[data-active-pane=settings]) :is(#workspace-viewport,#workspace-viewport-divider){display:none!important}
 .timeline-inspector[data-active-pane=recipe]>.recipe-editor{flex:1;min-height:0;overflow:hidden;padding:0;scrollbar-gutter:auto}
 .timeline-pane-heading{display:flex;flex:none;align-items:flex-start;min-width:0;border-bottom:1px solid var(--line);background:var(--bg)}
 .timeline-pane-heading>.timeline-pane-tabs{flex:1;min-width:0;flex-wrap:nowrap;overflow-x:auto;padding:2px 6px 0;border-bottom:0;min-height:38px;scrollbar-width:thin}

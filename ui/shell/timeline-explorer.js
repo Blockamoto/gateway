@@ -5,7 +5,7 @@ window.GatewayTimelineExplorer = (() => {
   const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const number = n => typeof n === 'number' ? n.toLocaleString('en-GB') : String(n ?? 'Unknown');
   const short = value => typeof value === 'string' && value.length > 26 ? value.slice(0,14) + '…' + value.slice(-10) : String(value ?? '');
-  const sourceName = value => ({bitcoin:'Bitcoin peer',bod:'Gateway peer',cache:'Gateway cache',core:'Bitcoin Core RPC',core_mount:'Mounted Bitcoin files',archive:'Gateway archive'}[value] || value || 'Not recorded');
+  const sourceName = value => ({bitcoin:'Bitcoin peer',bod:'Gateway peer',cache:'Gateway cache',core:'Bitcoin Core RPC',core_mount:'Mounted Bitcoin files',archive:'Gateway archive',index_retained:'Saved Raw Blocks','table-block':'Saved Table block','table-segment-block':'Saved Table block','table-fields':'Saved Table fields','table-segment-fields':'Saved Table fields'}[value] || value || 'Not recorded');
   const bytes = n => !n ? '0 B' : n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KiB' : (n / 1048576).toFixed(1) + ' MiB';
   const pairs = rows => '<dl class="kv">' + rows.map(([label,value]) => '<dt>' + esc(label) + '</dt><dd>' + esc(value ?? 'Unknown') + '</dd>').join('') + '</dl>';
 

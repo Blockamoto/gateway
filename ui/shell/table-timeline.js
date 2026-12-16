@@ -64,7 +64,16 @@
         row.querySelector('.tf-track-drag')?.focus({preventScroll:true});
       }
     });
-    let epoch=0,combined;
+    let epoch=0,combined,rawRanges=[],rawRevision;
+    function storedBlocks(view){
+      const revision=JSON.stringify([view?.revision,view?.state,view?.observed_blocks]);
+      if(rawRevision===revision)return;
+      rawRevision=revision;
+      rawRanges=view?.scope==='gateway_retained_raw'&&['complete','partial','rebuilding'].includes(view.state)&&Array.isArray(view.ranges)?
+        win.GatewayIndexTimeline.normalizeRanges(view.ranges):[];
+      jobs?.storedRaw?.(rawRanges);
+      paint();
+    }
     const jobs=win.GatewayTableTrackJobs?.create({doc,workbook,change:paint,refresh});
     const controls=win.GatewayTableTrackControls.create({
       doc,button,node,jobs,layout,titles,columns:()=>columns,paint
@@ -267,6 +276,7 @@
       // Keep file retention independent of Arm all on the Blocks group.
       for(const source of positions.rows('sources'))addField(content,source,0);
       addGroup(content,'blocks',0);
+      for(const source of positions.rows('sources-after'))addField(content,source,0);
       for(const cat of categories)if(!cat.parent)addCategory(content,cat,0);
       for(const [id,branch] of branches){
         const ids=[...branch.items.querySelectorAll('[data-track-id]')].map(n=>n.dataset.trackId);
@@ -314,7 +324,11 @@
         definition.epoch=epoch;
         definition.status=state.message;
         let ranges=state?.coverage||[];
-        if(f.member&&matching.length){
+        if(f.id==='source.block'&&rawRanges.length){
+          ranges=win.GatewayIndexTimeline.normalizeRanges([...ranges,...rawRanges]);
+          definition.status='Raw blocks retained by Gateway. Open a block to verify its complete bytes.';
+        }
+        if(f.group!=='headers'&&f.member&&matching.length){
           // A whole-book run can include rows before a formula's starting
           // block. Those rows have no value for this particular field.
           const start=state.historyFrom;
@@ -383,7 +397,11 @@
       definition:target=>definitions.get(target.closest?.('.presentation-row')),
       combined:ids=>ids?combine(ids.map(id=>id.replace(/^table\./,''))):combined||combine([]),
       lookup:id=>lanes.find(l=>l.definition.id===id)?.definition,
-      tip:controls.tip,stats:controls.stats,review:controls.review,stop:controls.stop
+      // Use the job's checked raw spans before lane overlays, never planned
+      // intervals, header coverage or unverified saved receipts.
+      refreshSources:()=>jobs?.refresh(),
+      verifiedBodies:()=>jobs?.state('source.block').coverage,
+      storedBlocks,rawTrack:jobs?.rawTrack,headerFields:jobs?.headerFields,tip:controls.tip,stats:controls.stats,review:controls.review,stop:controls.stop
     });
     return {draw,show,update,reveal,markedRange,viewRange,refresh:()=>jobs?.refresh(),replayed:revision=>jobs?.replayed(revision)};
   }

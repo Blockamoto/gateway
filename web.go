@@ -265,6 +265,8 @@ func (a *app) applySettingsRequest(w http.ResponseWriter, r *http.Request, paylo
 		jsonError(w, 400, err)
 		return
 	}
+	s.AutoHeaderFields = old.AutoHeaderFields
+	s.AwaitingFirstRecipe = old.AwaitingFirstRecipe && old.HeadersPaused == s.HeadersPaused
 	if !s.NetworkDisabled {
 		s.NetworkDisabledByCore = false
 	}

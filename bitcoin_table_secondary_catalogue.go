@@ -520,7 +520,7 @@ func (m secondaryManifest) removeCatalogueFiles(pin tableStorePin, hashes []stri
 	if len(hashes) == 0 {
 		return nil
 	}
-	if err := pin.check(); err != nil {
+	if err := pin.writable(); err != nil {
 		return err
 	}
 	dir := m.shardDir(pin)

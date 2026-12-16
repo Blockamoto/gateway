@@ -143,7 +143,7 @@ func (s *tableSegments) appendLive(ctx context.Context, req tableSegmentRequest)
 	if part == nil {
 		return nil, 409, errors.New(blocked)
 	}
-	data, err := part.encodeSegment()
+	data, err := part.encodeLiveSegment()
 	if err != nil {
 		return nil, 500, err
 	}

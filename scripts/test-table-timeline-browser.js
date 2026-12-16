@@ -147,7 +147,7 @@ async function check(browser,width){
       outputs:'transactions',witnesses:'inputs',script:'transactions'});
     await open('blocks');await branch('headers');
     await row('headers').waitFor();
-    assert.equal(await row('headers').locator('td').first().innerText(),'0.header');
+    assert.equal(await row('headers').locator('td').first().innerText(),'1');
     assert(!reads.some(url=>url.startsWith('/api/v1/table/block?')||url.endsWith('/table/block/fetch')),'Header or Timeline requested a block body');
     await branch('transactions');await open('transactions');
     await branch('inputs');await open('inputs');await branch('witnesses');
@@ -174,7 +174,8 @@ async function check(browser,width){
     assert(await track('witnesses.data').isHidden(),'Reopening a parent should retain child disclosure state');
     await expand('inputs');
     await expand('headers',false);
-    assert(await track('blocks.header_id').isHidden());
+    assert.equal(await track('blocks.header_id').count(),0);
+    assert(await track('blocks.version').isHidden());
     assert(await track('transactions.txid').isVisible());
     assert.equal(await toggle('transactions').textContent(),'Transactions');
     for(const [id,label] of [['blocks.transaction_count','TX count'],['transactions.tx_index','TX index'],
@@ -189,8 +190,8 @@ async function check(browser,width){
       'witnesses.data':false,'script.opcode':false,'outputs.script_length':true};
     await fields(changed);
     await fields(Object.fromEntries(Object.entries(changed).map(([key,value])=>[key,!value])));
-    await preset('Show all Bitcoin columns',69);
-    await preset('Restore defaults',34);
+    await preset('Show all Bitcoin columns',68);
+    await preset('Restore defaults',33);
     await newField('blocks');
     await field('insert').selectOption('@block_hash');
     const builtin=await field('expression').inputValue();
@@ -199,7 +200,7 @@ async function check(browser,width){
     await mirror();
     await click(field('recipe'));await click(field('add-bitcoin'));
     await field('recipe-editor').waitFor({state:'hidden'});
-    assert.equal(await field('fields').locator('option').count(),46,'45 Bitcoin formulas and the field prompt');
+    assert.equal(await field('fields').locator('option').count(),45,'44 Bitcoin formulas and the field prompt');
     await mirror();
     await newField('outputs');
     await field('expression').fill(formula);await field('expression').press('Enter');

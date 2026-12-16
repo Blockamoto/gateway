@@ -17,7 +17,8 @@ const hidden=cols.hydrate(sheet.defaults());
 for(const [scope,keys] of Object.entries(sheet.grids)){
   assert.equal(cols.fields(scope,keys,hidden)[0],keys[0]);
   cols.setField(hidden,scope,keys[0],true);
-  assert(!hidden.has(cols.track(scope,keys[0])));
+  assert.equal(hidden.has(cols.track(scope,keys[0])),scope==='headers');
+  if(scope==='headers')cols.setField(hidden,scope,keys[0],false);
 }
 const source=Object.freeze(['output_index','value_sats','script_pubkey','formula:Double','length']);
 const calculated=Object.freeze({scope:'outputs',name:'Double',source:'2 * value_sats'});
@@ -58,6 +59,6 @@ cols.move(group,['inspect','value','tx_index'],'tx_index','value',['inspect']);
 assert.deepEqual(cols.visible(group,['value','height','tx_index']),['height','tx_index','value']);
 assert.deepEqual(cols.visible('secondary:another',['value','height','tx_index']),['value','height','tx_index']);
 window.localStorage.setItem=()=>{throw Error('No quota');};
-cols.move('headers',sheet.grids.headers,'timestamp','version',['header_id']);
-assert.equal(cols.fields('headers',sheet.grids.headers,hidden)[1],'timestamp');
+cols.move('headers',sheet.grids.headers,'timestamp','version',[]);
+assert.equal(cols.fields('headers',sheet.grids.headers,hidden)[0],'timestamp');
 console.log('Table columns passed. Per-level order, hidden columns, formulas, export, Timeline and independent tabs.');

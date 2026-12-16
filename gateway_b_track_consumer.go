@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"encoding/hex"
+
 	"encoding/json"
 	"fmt"
 )
@@ -37,153 +37,8 @@ func (a *app) evaluateBTrack(ctx context.Context, e bTrackEntry, b blockView) (j
 	return a.evaluateBTrackFrom(ctx, e, b, bTrackPrior{})
 }
 
-func (a *app) evaluateBTrackFrom(ctx context.Context, e bTrackEntry, b blockView, prior bTrackPrior) (json.RawMessage, error) {
-	if !e.canRun() {
-		return nil, fmt.Errorf("recipe revision requires a different Workbench interpreter")
-	}
-	if src := bCollectionSourceOf(e.Recipe); src != nil {
-		return a.evaluateCollection(ctx, e, src, b.Height, b.Hash, prior)
-	}
-	if b.verifiedHeader != nil && b.VerificationState == "selected_header_only" && b.Verification.HeaderChainMatch {
-		return e.headerResult(b)
-	}
-	evidence := "gateway-selected-header"
-	if !b.Verification.HeaderChainMatch {
-		if hash, ok := a.shippedHashAt(b.Height); !ok || hash != b.Hash || b.VerificationState != shippedHashAuthority {
-			return nil, fmt.Errorf("Workbench track requires an expected block hash")
-		}
-		evidence = shippedHashEvidence
-	}
-	if !integrityVerified(b) || uint64(len(b.Transactions)) != b.TransactionCount {
-		return nil, fmt.Errorf("Workbench track requires a complete selected, verified block")
-	}
-	raw, proof, err := exactVerifiedBlockPayload(b)
-	if err != nil {
-		return nil, err
-	}
-	// A mixed run may supply a whole verified block to a header recipe.
-	if tableMobileBuild != "" && e.Interpreter == bTrackInterpreter() && b.Verification.HeaderChainMatch {
-		if e.Recipe == baseRecipeText(false) {
-			b.verifiedHeader = raw[:80]
-			return e.projectHeader(b, len(b.Transactions))
-		}
-		if e.Recipe == baseRecipeText(true) {
-			fields := make(map[string]json.RawMessage, len(e.Schema))
-			for key := range e.Schema {
-				fields[key] = json.RawMessage("null")
-			}
-			for key, v := range map[string]any{"height": b.Height, "from_height": b.Height, "block_hash": b.Hash, "bottle": "raw_block", "value": hex.EncodeToString(raw), "group": "block"} {
-				fields[key], _ = json.Marshal(v)
-			}
-			result, err := json.Marshal(bTrackResult{Height: b.Height, Hash: b.Hash, Index: e.ID, Revision: e.Revision, Kind: e.Kind, Schema: e.Schema, Transactions: []bTrackTransaction{}, TransactionCount: len(b.Transactions), Rows: []bTrackRow{{Fields: fields}}})
-			if len(result) > bTrackResultMaxBytes {
-				return nil, fmt.Errorf("Workbench result exceeds per-block result budget")
-			}
-			return result, err
-		}
-	}
-	anchor := map[string]any{"kind": "gateway", "network": "mainnet", "evidence": evidence, "height": b.Height, "block_hash": b.Hash, "size": len(raw), "sha256": hex.EncodeToString(proof.SHA[:])}
-	request := map[string]any{"recipe": e.Recipe, "raw": raw, "anchor": anchor}
-	if e.State != nil && b.Height != e.State.Origin {
-		if b.Height < e.State.Origin || len(raw) < 80 || reverseHex(raw[4:36]) != prior.Hash || !recipeStoreHashValid(prior.Unit) || prior.Values == nil {
-			return nil, fmt.Errorf("state requires the checkpoint of this block's selected predecessor")
-		}
-		request["previous"] = prior.Values
-	}
-	var tree *ordinalTree
-	if e.State != nil && e.State.Keyed {
-		if b.Height != e.State.Origin && prior.Root == "" {
-			return nil, fmt.Errorf("missing keyed predecessor")
-		}
-		store, err := openBTrackStore(a.dataDir, e.ID, e.Revision)
-		if err != nil {
-			return nil, err
-		}
-		tree, err = store.keyedTree(ctx, prior.Root)
-		if err != nil {
-			return nil, err
-		}
-	}
-	var reply struct {
-		bTrackResult
-		Changes map[string]json.RawMessage `json:"key_changes"`
-	}
-	if err = a.bTrackCallWithTree(ctx, "run", request, &reply, tree); err != nil {
-		return nil, err
-	}
-	result := reply.bTrackResult
-	if tree != nil && result.Checkpoint != nil {
-		result.Checkpoint.Root, err = applyTrackKeys(tree, reply.Changes)
-		if err != nil {
-			return nil, err
-		}
-	} else if len(reply.Changes) > 0 {
-		return nil, fmt.Errorf("unexpected Workbench state changes")
-	}
-	if err = e.checkState(result.Checkpoint); err != nil {
-		return nil, err
-	}
-	if result.Checkpoint != nil {
-		result.Checkpoint.ParentHash, result.Checkpoint.ParentUnit = prior.Hash, prior.Unit
-	}
-	if result.Kind != e.Kind || indexDigest(result.Schema) != indexDigest(e.Schema) || result.Rows == nil {
-		return nil, fmt.Errorf("Workbench returned an incompatible result schema")
-	}
-	result.Height, result.Hash, result.Index, result.Revision = b.Height, b.Hash, e.ID, e.Revision
-	if uint64(len(result.Transactions)) != proof.Transactions {
-		return nil, fmt.Errorf("incomplete serialized transaction inventory")
-	}
-	for i, t := range result.Transactions {
-		if t.Index != i || !validHash(t.ID) || t.Inputs < 1 || t.Outputs < 1 {
-			return nil, fmt.Errorf("invalid serialized transaction inventory")
-		}
-	}
-	referenced := make([]bool, len(result.Transactions))
-	for _, r := range result.Rows {
-		if r.Input != nil && r.Output != nil || r.Tx == nil && (r.Input != nil || r.Output != nil) || r.Item != nil && r.Input == nil {
-			return nil, fmt.Errorf("invalid source coordinate")
-		}
-		if r.Tx != nil {
-			if *r.Tx < 0 || *r.Tx >= len(result.Transactions) {
-				return nil, fmt.Errorf("transaction coordinate outside verified block")
-			}
-			tx := result.Transactions[*r.Tx]
-			referenced[*r.Tx] = true
-			if r.Input != nil && (*r.Input < 0 || *r.Input >= tx.Inputs) || r.Output != nil && (*r.Output < 0 || *r.Output >= tx.Outputs) {
-				return nil, fmt.Errorf("input/output coordinate outside verified transaction")
-			}
-			if r.Item != nil && (*r.Item < 0 || *r.Item >= len(b.Transactions[*r.Tx].Inputs[*r.Input].Witness)) {
-				return nil, fmt.Errorf("witness item outside verified input")
-			}
-		}
-		if len(r.Fields) != len(e.Schema) {
-			return nil, fmt.Errorf("incomplete result row")
-		}
-		for k := range e.Schema {
-			if _, ok := r.Fields[k]; !ok {
-				return nil, fmt.Errorf("missing result field %q", k)
-			}
-		}
-	}
-	if e.Interpreter == priorTableInterpreter {
-		for i := range result.Rows {
-			result.Rows[i].Item = nil
-		}
-		return json.Marshal(result)
-	}
-	// Keep the original block positions for sparse results. Other transactions
-	// can be unfolded again from the block and need no entry in this pack.
-	all := result.Transactions
-	result.Transactions = all[:0]
-	for i, tx := range all {
-		if referenced[i] {
-			result.Transactions = append(result.Transactions, tx)
-		}
-	}
-	if len(result.Transactions) != len(all) {
-		result.TransactionCount = len(all)
-	}
-	return json.Marshal(result)
+func (a *app) evaluateBTrackFrom(_ context.Context, _ bTrackEntry, _ blockView, _ bTrackPrior) (json.RawMessage, error) {
+	return nil, fmt.Errorf("archived definitions are read-only")
 }
 
 type bTrackConsumer struct {

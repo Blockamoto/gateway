@@ -28,7 +28,7 @@ The **Block range** at the top of a global table limits the rows you see. The br
 4. Start with header sync. Allow it to reach the highest block you intend to test. Record the checked tip height and hash, peer estimate, last retained block and the fields already saved. Treat those as four separate observations.
 5. Export existing child definitions using **Tables → Export JSON** and export the workbook and index definitions before changing profiles. A recipe export contains rules, not a copy of block history. Keep the profile and its browser origin together. A new hostname, port, profile or cleared site storage can hide a saved recipe.
 6. For a bounded job use **Live off**. Look at every armed group and local range, including Raw Blocks. A local bracket overrides Global. Choose **Use global** on tracks that should inherit. Both endpoints are inclusive. For the first run, type `0` and `170` without thousands separators.
-7. Keep the computer awake and powered, the drive connected, Gateway open and Table available. A fixed run can continue in a background tab. Hiding a tab pauses a job following the tip or keeping a rolling window, including other fields in that job. Closing the tab stops further work. Keep the running tab visible for the weekend.
+7. Keep the computer awake, the drive connected and Gateway open. If the review says the job continues with the browser closed, you can close Chrome. Reopen Timeline to check progress or pause the run. If the review says to keep the page open, leave that tab visible. With Raw Blocks already following the tip, arm another field and press **Play** to review its own range. **Stop fields only** lets Raw Blocks continue.
 
 ## The four control ranges
 

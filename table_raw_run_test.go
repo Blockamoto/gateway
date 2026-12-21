@@ -23,7 +23,7 @@ func rawRunRequest(t *testing.T, a *app, from, to int64) rawRangeRequest {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return rawRangeRequest{rawTrackFor(a.indexRunSnapshot()).Epoch, from, to, first.HashDisplay, last.HashDisplay, false, true}
+	return rawRangeRequest{Epoch: rawTrackFor(a.indexRunSnapshot()).Epoch, From: from, To: to, FromHash: first.HashDisplay, ToHash: last.HashDisplay, AllowPeers: true}
 }
 func rawRangePost(t *testing.T, a *app, path string, body any, code int) rawRangeRun {
 	t.Helper()

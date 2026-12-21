@@ -78,6 +78,10 @@ func (a *app) retainRawWindow(ctx context.Context, from, to int64, guard func() 
 // The optional gap event is informational. Only saved can advance the
 // ordered checkpoint or release an index that needs the entire range.
 func (a *app) retainRawProgress(ctx context.Context, from, to int64, guard func() error, saved func(int64, string) error, gap func(int64, int) error) error {
+	return a.retainRawSource(ctx, from, to, true, guard, saved, gap)
+}
+
+func (a *app) retainRawSource(ctx context.Context, from, to int64, allowPeers bool, guard func() error, saved func(int64, string) error, gap func(int64, int) error) error {
 	if from < 0 || to < from || to > 2147483647 || guard == nil || saved == nil {
 		return fmt.Errorf("invalid Raw Blocks window")
 	}
@@ -187,7 +191,7 @@ func (a *app) retainRawProgress(ctx context.Context, from, to int64, guard func(
 			if err = check(); err != nil {
 				return err
 			}
-			if !a.rawWindowPeers() {
+			if !allowPeers || !a.rawWindowPeers() {
 				return errRawWaitingPeers
 			}
 			if window == nil {

@@ -1,0 +1,11 @@
+# RC8 follow-up — bring 0.7.9 indexes into Table
+
+Requested 21 December 2026 for the RC8 iteration after Live Jobs. This is a planning note. The Live Jobs update does not convert existing profiles.
+
+Build one migration tool that inventories and converts every index available in Gateway 0.7.9 through Bitmap Parcels into the current Table engine. Bring across usable saved data as well as definitions, coverage and lookups. Expose custom logic as ordinary editable Functions, formulas and child tables controlled from Timeline. Keep the verified header and raw block stores as native sources.
+
+- Review the existing [import command](080-MIGRATION-CLI.md), [catalogue audit](080-INDEX-MIGRATION.md) and [0.7.9 release scope](RELEASE-NOTES-v0.7.9.md). Reuse safe readers and verification where appropriate. Earlier experimental destinations and their runtime dependencies are retired.
+- Account for headers and block hashes, retained Raw Blocks, transaction locators, TXIO links and independent value and script layers, UTXOs, address history and balances, sat ranges and movements, Inscriptions including reveal lookups, Bitmap Districts and validated Parcels. Inventory variants, dynamic profiles, optional enrichment, lookup-only and read-only generations separately.
+- Preserve original positions, chain anchors, source identities, coverage gaps and verified empty ranges. Keep proposed claims, unresolved proofs and validated results distinct. Check Parcel eligibility, District winners, parent provenance and replay order. Document any fields or lookups that require reconstruction from verified source data.
+- Start with a read-only inventory, a space estimate and explicit per-index outcomes. Stage apart from the original profile. Verify rows, reverse lookups, coverage and integrity against the originals, including interruptions, restart and rollback. Never silently skip a family or claim full coverage from partial evidence. Keep originals usable until a separately confirmed cutover.
+- Demonstrate parity with real historical samples and a generic custom table. Report every gap in the current engine before proposing additional capabilities. No dedicated protocol-specific index or legacy execution path.

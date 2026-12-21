@@ -23,6 +23,9 @@ type rawRangeRequest struct {
 	ToHash     string `json:"to_hash"`
 	Follow     bool   `json:"follow"`
 	AllowPeers bool   `json:"allow_peers"`
+	// Explicit opt-in. Omission keeps the wire format of existing peer jobs,
+	// and an empty or ambiguous source can never authorize a download.
+	LocalOnly bool `json:"local_only,omitempty"`
 }
 type rawRangeRun struct {
 	rawRangeRequest
@@ -54,6 +57,7 @@ func (c *rawRangeController) snapshot() rawRangeRun {
 	return c.run
 }
 func (a *app) setRawProgress(out *indexStatusView) {
+	out.FieldRun = a.fieldRun.snapshot()
 	out.RawTrack = rawTrackFor(out.Run)
 	out.RawRun = nil
 	if r := a.rawRange.snapshot(); r.State != "" && (r.locked() || r.Epoch == out.RawTrack.Epoch || r.ID == "") {
@@ -72,7 +76,7 @@ func storeRawIntent(root string, r rawRangeRun) error {
 }
 
 func (q rawRangeRequest) valid() bool {
-	return q.AllowPeers && q.Epoch != "" && q.From >= 0 && q.To >= q.From && q.To <= 2147483647 && q.To-q.From < 1048576 && validHash(q.FromHash) && validHash(q.ToHash)
+	return q.AllowPeers != q.LocalOnly && q.Epoch != "" && q.From >= 0 && q.To >= q.From && q.To <= 2147483647 && q.To-q.From < 1048576 && validHash(q.FromHash) && validHash(q.ToHash)
 }
 
 func (a *app) checkRawRange(q rawRangeRequest) error {
@@ -137,7 +141,7 @@ func (a *app) handleRawRange(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !q.valid() {
-			jsonError(w, 400, fmt.Errorf("select a checked Raw Blocks range and confirm peer access"))
+			jsonError(w, 400, fmt.Errorf("select a checked Raw Blocks range and confirm its source"))
 			return
 		}
 		if _, busy := rawBatchOwners.Load(a); busy || c.snapshot().locked() {
@@ -428,7 +432,7 @@ func (a *app) workRawRange(ctx context.Context, r rawRangeRun) error {
 			return nil
 		}
 		next := first
-		err = a.retainRawProgress(ctx, first, through, guard, func(height int64, hash string) error {
+		err = a.retainRawSource(ctx, first, through, r.AllowPeers, guard, func(height int64, hash string) error {
 			if height != next || !validHash(hash) {
 				return fmt.Errorf("unexpected Raw Blocks receipt at %d", height)
 			}
@@ -453,7 +457,11 @@ func (a *app) workRawRange(ctx context.Context, r rawRangeRun) error {
 		if !errors.Is(err, errRawWaitingPeers) {
 			return err
 		}
-		if err = progress("waiting", fmt.Sprintf("Waiting for Bitcoin peers at block %d. Retrying automatically.", next), next-1, end); err != nil {
+		msg := fmt.Sprintf("Waiting for Bitcoin peers at block %d. Retrying automatically.", next)
+		if r.LocalOnly {
+			msg = fmt.Sprintf("Waiting for local block %d. Peer downloads are off for this run.", next)
+		}
+		if err = progress("waiting", msg, next-1, end); err != nil {
 			return err
 		}
 		if err = sleep(delay); err != nil {

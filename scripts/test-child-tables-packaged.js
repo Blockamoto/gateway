@@ -18,6 +18,13 @@ fs.writeFileSync(dir+'/setup.json',JSON.stringify({schema:2,completed:true,stage
 const wait=n=>new Promise(r=>setTimeout(r,n));
 let base,browser,page,ws,proc,snapshot;
 const api=async k=>(await fetch(base+'/api/v1/'+k)).json();
+// A background job publishes from inside Gateway, even if the user page
+// has closed. Check the stored revision instead of capturing a browser POST.
+async function storedValues(item){
+ const data=await api('table/calculations?id='+item.id+'&revision='+item.revision);
+ assert.equal(data.revision,item.revision);assert.equal(data.state,'ready');
+ return data.values;
+}
 const errors=[],posts=[];
 const f=id=>ws.locator('#tf-'+id),entry=id=>f('index-tab-'+id),track=id=>ws.locator('[data-track-id="'+id+'"]');
 const toggle=name=>ws.locator('[data-track-group="'+name+'"] .tf-branch-toggle').first();
@@ -53,7 +60,8 @@ async function generic(){
  await ws.locator('.tf-range-apply').click();await ws.locator('.tf-track-start').click();
  await ws.locator('.tf-confirm-start').click();
  await ws.locator('[data-track-id="'+id+'"][data-job="ready"]').waitFor({state:'attached',timeout:dense?150000:30000});
- const result=snapshot.tables.blocks;
+ const first=(await api('table/calculations')).runs.sort((a,b)=>a.from-b.from)[0];
+ const result=(await storedValues(first)).tables.blocks;
  if(dense){
   const {runs}=await api('table/calculations');
   assert.deepEqual(runs.map(r=>[r.from,r.to,r.state]).sort(),[[0,1,'ready'],[2,2,'ready']]);
@@ -123,7 +131,7 @@ async function run(cold){
  console.log('Checked saved recipe and source',cold,receipt.values_hash,spans[0].fields);
  if(cold)assert(!posts.some(x=>x.includes('/calculations')));
  else {
-   const result=snapshot.tables.witnesses;
+   const result=(await storedValues(receipt)).tables.witnesses;
    assert.equal(result.layout,'columns');
    const keys=Object.keys(result.fields).filter(k=>!['input_index','item_index','occurrence','transaction_ordinal'].includes(k));
    assert.deepEqual(keys.sort(),single?['Inscription ID']:['Body bytes','Inscription ID','Script offset']);

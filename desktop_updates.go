@@ -1129,6 +1129,7 @@ func (a *app) acknowledgeUpdateStartup() {
 }
 
 func (a *app) shutdownForUpdate() error {
+	a.closeFieldRun()
 	// Admission is closed under updater.mu before these waits begin. Existing
 	// handlers finish their accepted writes. Cancel source/lookup work first so
 	// a legacy locator repair cannot hold the API barrier for its whole history.

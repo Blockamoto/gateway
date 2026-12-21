@@ -22,6 +22,7 @@ import (
 
 type app struct {
 	rawRange               rawRangeController
+	fieldRun               fieldRunController
 	mobileDNS              *mobileResolver
 	shippedHashes          []byte // immutable before workers start
 	tableBlockCache        tableBlockCache
@@ -442,6 +443,7 @@ func main() {
 	fmt.Println()
 
 	a.restoreRawRange()
+	a.restoreFieldRun()
 	a.resumeSyncIfNeeded()
 	go func() {
 		time.Sleep(350 * time.Millisecond)

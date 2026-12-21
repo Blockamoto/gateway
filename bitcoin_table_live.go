@@ -51,6 +51,9 @@ func tableLiveNext(previous string, ref tableSegmentRef) string {
 // Called before collecting data and again at publication. The saved head
 // always ends on the last complete height, even after an interrupted fetch.
 func (s *tableSegments) liveHeadLocked(ctx context.Context, pin tableStorePin, plan tableSegmentPlan, req tableSegmentRequest) (tableSegmentHead, int, error) {
+	if err := checkFieldPin(ctx, pin); err != nil {
+		return tableSegmentHead{}, 409, err
+	}
 	id := plan.liveID()
 	if req.Keep > 0 {
 		id = plan.windowID(req.Owner, req.Keep)

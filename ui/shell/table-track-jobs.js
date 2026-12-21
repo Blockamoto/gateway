@@ -179,7 +179,7 @@
     return covered;
   }
 
-  function create({doc,workbook,change=()=>{},refresh:published=()=>{}}){
+  function create({doc,workbook,change=()=>{},refresh:published=()=>{},service=null}){
     const win=doc.defaultView,rows=new Map(),verified=new Map();
     const tail=host.GatewayTableTrackLive;
     let liveData,ordinaryCount=0;
@@ -241,6 +241,7 @@
       }
       for(const r of rows.values())if(!ids.has(r.id))remove(r);
       if(rawPolicy)setArm('source.block',rawPolicy.armed);
+      if(remote)syncRemote(remote);
     }
     function remove(r){
       if(active(r)||r.watch)interrupt(r,'Field changed. Arm it again.');
@@ -266,11 +267,66 @@
       }
       if(!job.selected.size)job.ctrl.abort();
     }
-    // Only Raw Blocks shares arming with the native profile. Other fields
-    // remain local drafts. Never let a poll overwrite an in-flight choice.
-    let rawPolicy,saveRaw,rawPending=false;
-    function rawTrack(policy,save,run){
-      if(rawPending||typeof policy?.armed!=='boolean')return;
+    // Drafts are local. Admitted field selections and their controls belong
+    // to Gateway; attaching a second view never admits or restarts a job.
+    let rawPolicy,saveRaw,rawPending=false,remote,remotePending=false,remoteError='',rawCurrent;
+    const managed=()=>!!remote?.id&&['indexing','waiting','following','paused'].includes(remote.state);
+    const pendingRows=()=>enabled().filter(r=>!r.nativeRun&&!r.remote);
+    const eligible=r=>!!remote&&(!r.book||remote.engine&&!!r.primaryFingerprint)&&!!r.needs;
+    function syncRemote(view){
+      if(!view||!Number.isSafeInteger(view.sequence)||typeof view.id!=='string')return;
+      // The transport invalidates stale reads on each control. The sequence
+      // can restart at one while a browser remains open across a relaunch.
+      const previous=remote;
+      remote=view;
+      const owned=managed();
+      const tasks=new Map((view.tracks||[]).map(t=>[t.id,t]));
+      let changed=false;
+      for(const r of rows.values()){
+        const t=tasks.get(r.id);
+        if(t?.formula&&t.definition===r.primaryFingerprint&&t.proof&&r.replay?.proof!==t.proof){
+          r.replay={proof:t.proof,from:t.first,to:t.through};
+          r.cache=null;changed=true;
+        }
+        if(!t||!owned||t.state==='error'||t.state==='complete'){
+          if(r.remote){
+            r.remote=null;
+            r.state=t?.state==='complete'?'ready':t?.state==='error'||view.state==='error'?'error':'stopped';
+            r.message=view.message||t?.message||'';changed=true;
+          }
+          continue;
+        }
+        if(!r.needs||!!r.book!==!!t.formula||r.book&&r.primaryFingerprint!==t.definition||
+            !r.child&&(r.fields.length!==t.fields?.length||!r.fields.every(k=>t.fields.includes(k))))continue;
+        if(r.remote?.through!==t.through||r.remote?.state!==t.state)changed=true;
+        Object.assign(r,{remote:t,armed:true,live:t.follow||!!t.keep,keep:t.keep||0,
+          from:t.first,to:t.target,owner:t.owner||null,allowPeers:t.allow_peers,cap:!t.follow,
+          state:view.state==='paused'?'paused':t.state,message:view.state==='paused'?view.message:t.message});
+      }
+      if(previous&&previous.id!==view.id||changed){
+        if(!owned&&previous?.id&&!job)report={state:view.state==='complete'?'ready':view.state,message:view.message||'Field indexing finished.'};
+        if(!dead&&!job)void refresh();
+      }
+    }
+    function remoteInfo(){
+      const tracked=remote.tracks||[],paused=remote.state==='paused';
+      const active=tracked.filter(t=>!['complete','error'].includes(t.state));
+      const next=active.filter(t=>t.state!=='following').sort((a,b)=>a.through-b.through)[0]||active[0];
+      const name=rows.get(next?.id)?.name||next?.id||'Table';
+      const count=active.filter(t=>t.state==='following').length;
+      const position=next?.through>=next?.first?' through '+fmt(next.through):' from '+fmt(next?.first||0);
+      const checking=/^(Rechecking|Checking saved)/.test(next?.message||'');
+      const line=checking?name+' · '+next.message:next?.state==='following'?name+' following'+position:name+position;
+      const raw=rawCurrent?.id&&['running','waiting','paused'].includes(rawCurrent.state)?
+        'Raw blocks '+rawCurrent.state+(rawCurrent.through>=rawCurrent.from?' through '+fmt(rawCurrent.through):''):'';
+      return {managed:true,paused,admitting:remotePending,canAdd:!remotePending&&!paused&&pendingRows().length>0,
+        state:remoteError?'error':remote.state,checking,busy:!paused&&remote.state!=='following',following:remote.state==='following',
+        through:next?.through,completed:next?Math.max(0,next.through-next.first+1):0,total:next?next.target-next.first+1:0,
+        message:[remoteError,raw,remote.message,line,count>0&&active.length>1?count+' following':'','Gateway continues with the browser closed.'].filter(Boolean).join(' · ')};
+    }
+    function rawTrack(policy,save,run,view){
+      if(rawPending||remotePending||typeof policy?.armed!=='boolean')return;
+      rawCurrent=run;
       rawPolicy=policy;saveRaw=save;
       setArm('source.block',policy.armed);
       const r=rows.get('source.block');
@@ -284,7 +340,53 @@
           r.message=run?.message||'';r.nativeRun=null;
         }
       }
+      syncRemote(view);
       notify();
+    }
+    async function remoteRequest(body){
+      if(remotePending)return;
+      remotePending=true;remoteError='';notify();
+      let reply;
+      try{
+        reply=await send('field-run',AbortSignal.timeout(95000),{...body,previous:remote.id});
+        check(reply?.field_run?.id,'Check the active Table run before retrying.');
+        syncRemote(reply.field_run);
+        if(reply.raw_run?.id){
+          rawCurrent=reply.raw_run;
+          if(['running','waiting','paused'].includes(rawCurrent.state)&&rows.has('source.block'))
+            rows.get('source.block').nativeRun=rawCurrent.id;
+        }
+      }catch(e){
+        remoteError=reason(e);
+        say('error',remoteError);
+      }finally{
+        remotePending=false;
+        if(win.CustomEvent)doc.dispatchEvent(new win.CustomEvent('gateway:raw-run',{detail:reply?.raw_run?.id?reply.raw_run:null}));
+        notify();
+      }
+    }
+    function control(action,withRaw=true,track){
+      if(!managed()||remotePending)return;
+      const raw_id=withRaw&&['running','waiting','paused'].includes(rawCurrent?.state)&&
+        (action==='cancel'||action==='pause'&&rawCurrent.state!=='paused'||action==='resume'&&rawCurrent.state==='paused')?rawCurrent.id:undefined;
+      return remoteRequest({action,raw_id,track});
+    }
+    async function startManaged(selected){
+      const tracks=[],books={};
+      let raw;
+      for(const [r,t] of selected){
+        const item={from:t.from,to:t.to,from_hash:t.first,to_hash:t.last,follow:t.follow,allow_peers:t.allowPeers};
+        if(r.id==='source.block'&&!t.keep)raw={...item,local_only:!t.allowPeers,epoch:rawPolicy.epoch};
+        else{
+          if(r.book){
+            Object.assign(item,{origin:t.origin,formula:r.book.data.fingerprint,definition:r.primaryFingerprint});
+            books[r.id]=JSON.stringify({data:r.book.data,base:r.childBook?.data,scope:r.scope,key:r.key,
+              name:r.name,group:r.group,secondary:r.secondary,originHash:t.originHash});
+          }
+          tracks.push({...item,id:r.id,fields:r.fields,keep:t.keep,owner:t.owner||undefined,secondary:r.secondary.length>0});
+        }
+      }
+      await remoteRequest({action:'start',tracks,books,raw,raw_id:!raw&&rows.get('source.block')?.nativeRun||undefined});
     }
     async function changeRaw(armed){
       if(rawPending||rawPolicy.locked)return say('error','Stop or finish the current run before changing Raw Blocks.');
@@ -298,6 +400,7 @@
       finally{rawPending=false;notify();}
     }
     function arm(id,on){
+      if(rows.get(id)?.remote||remotePending)return;
       if(id==='source.block'&&rawPolicy&&rows.get(id)?.armed!==!!on)return changeRaw(!!on);
       setArm(id,on);
     }
@@ -312,6 +415,7 @@
     }
     function live(id,on,keep=0){
       const r=rows.get(id);
+      if(r?.remote||remotePending)return;
       if(id==='source.block'&&(rawPending||r?.nativeRun))return say('error','Stop Raw Blocks before changing Live.');
       if(!r?.armed||r.live===!!on&&(!on||r.keep===keep))return;
       if(on){
@@ -345,10 +449,21 @@
     }
     // Most updates are progress messages. A repaint does not require a fresh
     // pass over every declaration and coverage interval in the catalogue.
+    const proofFor=items=>items.length?host.GatewayExpressions.packageDigest(
+      items.map(item=>identity(item)+':'+item.revision).sort()):'';
+    function receiptProof(id,from,to){
+      const r=rows.get(id);
+      return r?.book?proofFor(inventory(r).items.filter(item=>item.to>=from&&item.from<=to)):'';
+    }
     function inventory(r){
       if(r.cache?.sources===sources&&r.cache.runs===runs)return r.cache;
       const matched=!r.needs?[]:r.book?savedRuns(r):sources.filter(s=>supports(r,s));
       const saved=merge(r.book?matched:matched.flatMap(s=>spans(r,s)));
+      if(r.book&&r.replay){
+        const candidates=matched.filter(item=>item.to>=r.replay.from&&item.from<=r.replay.to);
+        if(proofFor(candidates)===r.replay.proof)
+          for(const item of candidates)verified.set(identity(item),item.revision);
+      }
       const items=r.book?matched.filter(item=>verified.get(identity(item))===item.revision):matched;
       const checked=r.book?merge(items):saved;
       const extent=merge(matched);
@@ -371,9 +486,9 @@
       const missing=height(from)&&height(to)?gaps(checked,from,to):[];
       const through=missing.length?missing[0].from-1:to;
       const total=r.from==null?0:r.to-r.from+1;
-      return {id,armLocked:id==='source.block'&&(rawPending||rawPolicy?.locked),liveLocked:!!r.nativeRun,armed:r.armed,live:r.live,keep:r.keep,historyFrom:r.historyFrom??null,historyLimit:r.historyLimit??null,streaming:!!r.streaming,
+      return {id,managed:!!(r.remote||r.nativeRun),background:eligible(r),armLocked:!!r.remote||id==='source.block'&&(rawPending||rawPolicy?.locked),liveLocked:!!(r.nativeRun||r.remote),armed:r.armed,live:r.live,keep:r.keep,historyFrom:r.historyFrom??null,historyLimit:r.historyLimit??null,streaming:!!r.streaming,
         secondary:r.secondary.map(d=>d.name),secondaryToken:r.secondaryToken,secondaryIssue:r.secondaryIssue,
-        fixedInputs:!!r.pins?.length,following:caughtUp(r)&&!active(r),busy:active(r),available:!!r.needs,
+        fixedInputs:!!r.pins?.length,following:r.state==='following'||caughtUp(r)&&!active(r),busy:active(r)||!!r.remote&&r.state==='indexing',available:!!r.needs,
         from:r.from??null,to:r.to??null,cap:!!r.cap,allowPeers:!!r.allowPeers,total,
         completed:total?total-missing.reduce((n,s)=>n+s.to-s.from+1,0):0,
         state:r.state,message:r.message,fields:r.fields.slice(),coverage:checked,saved,gaps:missing,
@@ -389,7 +504,9 @@
         liveIssue:liveData?.issue,remainingLiveSources:liveData&&!liveData.issue?tail.limit-liveData.ids.size:null,
         remainingLiveResults:liveData&&!liveData.issue?tail.receipts-(runs.length-ordinaryCount):null,
         completed:progress.reduce((n,s)=>n+s.completed,0),total:progress.reduce((n,s)=>n+s.total,0),
-        live:armed.filter(r=>r.live).length,through:shared?Math.min(...progress.map(s=>s.through)):null};
+        live:armed.filter(r=>r.live).length,through:shared?Math.min(...progress.map(s=>s.through)):null,
+        canAdd:!job&&!remotePending&&pendingRows().length>0,
+        ...(managed()&&!job&&!watching().length?remoteInfo():{}),admitting:remotePending};
     }
 
     // Keep all Raw owns peer acquisition only within its reviewed interval.
@@ -413,7 +530,8 @@
       // Permission is scoped to this reviewed run. Creation, lookups and
       // cold checks remain local even when a later append can use peers.
       const acquisition=path==='segments'&&body.action==='advance'||path==='live'&&body.action==='append';
-      if(acquisition&&job.current?.allowPeers&&permitted(job.cursor)&&job.current.fields.some(k=>k!=='header'))
+      const archive=acquisition&&service&&await service.archive(job.cursor,signal);
+      if(acquisition&&!archive&&job.current?.allowPeers&&permitted(job.cursor)&&job.current.fields.some(k=>k!=='header'))
         body={...body,allow_peers:true};
       const signature={...body,fields:body.fields?.slice().sort()};
       // Two arms may request the same Live series with different ends. An
@@ -1094,13 +1212,13 @@
     // or missing entries must never inherit permission from another track.
     function selection(options){
       check(options&&typeof options==='object','Review one range for each armed field.');
-      const armed=enabled(),selected=new Map();
+      const armed=pendingRows(),selected=new Map();
       const cap=options.cap===undefined?false:options.cap;
       const list=options.ranges===undefined?armed.map(r=>({...options,id:r.id,cap})):options.ranges;
       check(Array.isArray(list)&&list.length===armed.length,'Review one range for each armed field.');
       for(const item of list){
         const r=rows.get(item?.id);
-        check(r?.armed&&!selected.has(r),'Review one range for each armed field.');
+        check(r?.armed&&!r.remote&&!r.nativeRun&&!selected.has(r),'Review one range for each armed field.');
         if(r.id==='source.block')check(!rawPending&&!rawPolicy?.locked,
           'Wait for the Raw Blocks selection or active run to finish.');
         check(item.secondaryToken===undefined||item.secondaryToken===r.secondaryToken,changedLookup);
@@ -1125,6 +1243,7 @@
           origin:from,originHash:from_hash,backfill,backfill_hash,follow:!cap&&r.live,allowPeers:options.allow_peers===true});
       }
       projectChildren(selected);
+      if(service)for(const [row,target] of selected)service.check(row,target);
       return selected;
     }
     // One columnar result per compatible range. The worker evaluates
@@ -1176,8 +1295,8 @@
       check(ordinaryCount+required.size<=limits.results,'This run needs '+required.size+' available calculation slots. '+
         (limits.results-ordinaryCount)+' remain. Review saved results in Index.');
     }
-    // Hand the reviewed range over once. Browser-side mixed, rolling and
-    // local-only jobs still use the normal Table scheduler and source rules.
+    // Hand the reviewed archive range over once. Source permissions are
+    // explicit, even when a local-only run later sees networking enabled.
     async function startRaw(batch,r,target,policy,signal){
       await recheckOverlaps(r,target.from,target.to,signal);
       signal.throwIfAborted();
@@ -1193,7 +1312,8 @@
         // repeat an uncertain admission or leave it running after explicit Stop.
         const request=AbortSignal.timeout(30000);
         const result=await send('raw-track/run',request,{epoch:policy.epoch,from:target.from,to:target.to,
-          from_hash:target.first,to_hash:target.last,follow:target.follow,allow_peers:true});
+          from_hash:target.first,to_hash:target.last,follow:target.follow,allow_peers:target.allowPeers,
+          ...(!target.allowPeers?{local_only:true}:{})});
         check(result?.id&&result.from===target.from&&(target.follow||result.to===target.to)&&
           !!result.follow===target.follow,'Unexpected Raw Blocks run. Check progress.');
         run=result;
@@ -1263,9 +1383,14 @@
         signal.throwIfAborted();
         await catalogue(signal);
         await preflight(selected,following,signal);
+        if(!following&&remote&&[...selected.keys()].some(r=>r.id!=='source.block'||r.owner)&&
+            [...selected.keys()].every(r=>eligible(r)&&(r.id!=='source.block'||r.owner||policy))){
+          await startManaged(selected);
+          return;
+        }
         if(!following&&selected.size===1&&policy){
           const [[r,target]]=selected;
-          if(r.id==='source.block'&&target.allowPeers&&!target.owner&&!r.secondary.length){
+          if(r.id==='source.block'&&(target.allowPeers||remote)&&!target.owner&&!r.secondary.length){
             await startRaw(batch,r,target,policy,signal);
             return;
           }
@@ -1418,7 +1543,7 @@
       }
     }
     async function followTip(){
-      while(!dead&&!job&&!doc.hidden&&watching().length&&height(tipNow?.height)){
+      while(!dead&&!job&&(!doc.hidden||remote||service)&&watching().length&&height(tipNow?.height)){
         const pending=new Map();
         for(const r of watching())if(!caughtUp(r))
           pending.set(r,{from:r.to+1,to:tipNow.height,to_hash:tipNow.hash,cap:false,follow:true,keep:r.keep,owner:r.owner});
@@ -1438,8 +1563,8 @@
       notify();
     }
     async function start(options={}){
-      if(dead||job||watching().length)return;
-      if(doc.hidden)return say('stopped','Open this tab before starting a run.');
+      if(dead||job||watching().length||remotePending||managed()&&remote.state==='paused')return;
+      if(doc.hidden&&!service)return say('stopped','Open this tab before starting a run.');
       if(!enabled().length)return say('error','Arm a field first.');
       let selected;
       try{selected=selection(options);}
@@ -1448,6 +1573,7 @@
       await followTip();
     }
     function stop(message='Indexing stopped. Completed chunks are kept.',explicit=true){
+      if(!arguments.length&&!job&&!watching().length&&managed())return control('cancel');
       if(job&&explicit)job.cancelRaw=true;
       if(job)void releaseShare(job);
       if(!job&&!watching().length)return;
@@ -1465,15 +1591,18 @@
         reader?.abort();reader=null;
         sources=[];runs=[];nativeBodies=[];verified.clear();
         workbook.historyDisplay?.clear();
-        stop('The selected chain changed. Check the range before starting again.');
+        stop('The selected chain changed. Check the range before starting again.',false);
         recheck();notify();return;
       }
       return followTip();
     }
     const leave=()=>stop('Indexing paused. Press Start to verify and continue.',false);
-    // A reviewed finite laptop scan continues in a background tab. Live
-    // follow still pauses when hidden. Closing the page always stops both.
-    const hide=()=>{if(doc.hidden&&(!job||job.live.size||watching().length))leave();};
+    // Older servers needed the tab to manage Live. On current servers
+    // visibility is never a command, including across a process restart.
+    const hide=()=>{
+      if(!doc.hidden)void followTip();
+      else if(!remote&&!service&&(!job||job.live.size||watching().length))leave();
+    };
     doc.addEventListener('visibilitychange',hide);
     win.addEventListener('pagehide',leave);
     function destroy(){
@@ -1487,7 +1616,7 @@
       verified.get(identity(item))===revision&&sources.some(source=>bound(item,source)));
     // Timeline has a single source lane even if every header column is hidden.
     const headerView=()=>({coverage:headerRange,mode:headerMode});
-    return {sync,rawTrack,storedRaw,arm,live,start,stop,headerFields,headerView,state,status,tip,refresh,destroy,replayed};
+    return {sync,rawTrack,storedRaw,arm,live,start,stop,control,headerFields,headerView,state,status,tip,refresh,destroy,replayed,receiptProof};
   }
   host.GatewayTableTrackJobs={create,childSlice,historyIssue,historyLiveIssue,isolate,matchesRecipe,matchesHistory};
 })(typeof window==='undefined'?globalThis:window);

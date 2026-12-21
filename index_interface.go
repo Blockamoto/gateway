@@ -30,6 +30,8 @@ func (a *app) registerIndexRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/table/block-hashes", a.handleTableBlockHashes)
 	mux.HandleFunc("/api/v1/table/bitcoin-fields", a.handleBitcoinFields)
 	service := newTableSegments(a)
+	a.fieldRun.service = service
+	mux.HandleFunc("/api/v1/table/field-run", a.handleFieldRun)
 	mux.HandleFunc("/api/v1/table/raw-track/release", service.releaseShared)
 	mux.HandleFunc(tableRunsRoute, service.handleRuns)
 	mux.HandleFunc(tableSpaceRoute, service.handleTableSpace)

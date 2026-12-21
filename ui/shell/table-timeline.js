@@ -516,7 +516,7 @@
       // intervals, header coverage or unverified saved receipts.
       refreshSources:()=>jobs?.refresh(),
       verifiedBodies:()=>jobs?.state('source.block').coverage,
-      storedBlocks,rawTrack:jobs?.rawTrack,headerFields:jobs?.headerFields,tip:controls.tip,stats:controls.stats,review:controls.review,stop:controls.stop
+      storedBlocks,rawTrack:jobs?.rawTrack,headerFields:jobs?.headerFields,tip:controls.tip,stats:controls.stats,review:controls.review,stop:controls.stop,control:controls.control
     });
     return {draw,show,update,reveal,markedRange,viewRange,refresh:()=>jobs?.refresh(),replayed:revision=>jobs?.replayed(revision)};
   }

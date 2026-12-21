@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"./internal/updateapply"
 )
@@ -337,6 +338,7 @@ func (a *app) collectSegment(ctx context.Context, h tableSegmentHead, limit, max
 	}
 	s := &bitcoinFieldSet{meta: newBitcoinFieldMeta(from, to, h.Plan.Fields)}
 	blocked := ""
+	work, background := ctx.Value(fieldWorkKey{}).(fieldWorkBoundary)
 	for height := from; height <= to; height++ {
 		prior := *s
 		err := a.appendBitcoinHeight(ctx, s, height, headers, nil, peers)
@@ -354,7 +356,7 @@ func (a *app) collectSegment(ctx context.Context, h tableSegmentHead, limit, max
 			}
 		} else if err != nil {
 			return nil, "", err
-		} else if peers.full() {
+		} else if peers.full() || background && time.Now().After(work.deadline) {
 			s.meta.To = height
 			break
 		} else {

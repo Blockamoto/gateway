@@ -153,9 +153,9 @@ window.GatewayIndexTransport = (() => {
     let consumers=new Map(),marks={in:null,out:null},lastPoint=null,hasResource=false,snapshot={},runState=null,initialized=false,dirty=false,busy=false,review=null,feedback='',handles=true,saveVersion=0,savedVersion=0,saveTail=Promise.resolve(),dead=false,lastPlan=null,lastMarksSignature='',startPrompt=null;const admissionTargets=new Map(),admissionFeedback=new Map();
     const fieldControls=()=>timeline.tableControls?.();
     const start=iconButton('play','Start indexing','Review start boundaries and requirements for the selected tracks. A marked Out remains a hard limit.',()=>fieldControls()?fieldControls().review():act('play')),
-      pause=iconButton('pause','Pause indexing','Pause the active indexing run after its current safe transition.',()=>act('pause')),
-      resume=iconButton('play','Resume indexing','Resume the saved indexing run with its admitted range and Live choices unchanged.',()=>act('resume')),
-      stop=iconButton('stop','Stop indexing','Cancel the run while retaining committed data.',()=>{const controls=fieldControls();const s=controls?.stats();if(s?.busy||s?.following)controls.stop();else act('cancel');});
+      pause=iconButton('pause','Pause indexing','Pause the active indexing run after its current safe transition.',()=>fieldControls()?.stats().managed?fieldControls().control('pause'):act('pause')),
+      resume=iconButton('play','Resume indexing','Resume the saved indexing run with its admitted range and Live choices unchanged.',()=>fieldControls()?.stats().managed?fieldControls().control('resume'):act('resume')),
+      stop=iconButton('stop','Stop indexing','Cancel the run while retaining committed data.',()=>{const controls=fieldControls();const s=controls?.stats();if(s?.busy||s?.following||s?.managed)controls.stop();else act('cancel');});
     start.id='timeline-run-start';pause.id='timeline-run-pause';resume.id='timeline-run-resume';stop.id='timeline-run-stop';actions.append(start,pause,resume,stop);
     for(const [type,amount,symbol,title]of [['skip',-1,'skipPrevious','Previous ruler notch'],['step',-1,'previous','Previous item'],['step',1,'next','Next item'],['skip',1,'skipNext','Next ruler notch']]){const b=iconButton(symbol,title,title,()=>type==='skip'?timeline.skipNotch?.(amount):timeline.step(amount));b.dataset[type]=String(amount);navigation.append(b);}
     const parentButton=iconButton('up','Return to parent','Zoom out to the parent level or full chain (Up / Escape).',()=>timeline.ascend()),exploreButton=iconButton('down','Explore focused item','Zoom in on the focused item (Down / Enter).',()=>timeline.zoomIntoFocus());navigation.append(parentButton,exploreButton);
@@ -209,7 +209,7 @@ window.GatewayIndexTransport = (() => {
     let runStatusPending=false;
     function flushRunStatus(){if(runStatusPending&&!runPanel.hidden)renderRunStatus();}
     win.addEventListener('gateway:workspace-tab',flushRunStatus);
-    function showStatus(){if(fieldControls()&&!['running','waiting','pausing','queued','paused'].includes(runState?.state))return fieldControls().review();doc.dispatchEvent(new win.CustomEvent('gateway:timeline-run-status'));runPanel.hidden=false;flushRunStatus();}
+    function showStatus(){if(fieldControls()&&(fieldControls().stats().managed||!['running','waiting','pausing','queued','paused'].includes(runState?.state)))return fieldControls().review(true);doc.dispatchEvent(new win.CustomEvent('gateway:timeline-run-status'));runPanel.hidden=false;flushRunStatus();}
     function applyDocument(value){if(integer(value?.revision)&&integer(snapshot.run?.revision)&&value.revision<snapshot.run.revision)return;if(value&&Object.hasOwn(value,'prepared')){snapshot={...snapshot,run:value};runState=value.run||null;}}
     function queueSave(joinIDs=[]){const version=++saveVersion,active=()=>runState?.id&&['running','waiting','pausing','paused','queued'].includes(runState.state);for(const id of joinIDs){admissionTargets.delete(owner(id));if(active())admissionFeedback.set(owner(id),{state:'staged',reason:'This change is staged for a later reviewed Start. The current run keeps its admitted scope.'});else admissionFeedback.delete(owner(id));}saveTail=saveTail.catch(()=>{}).then(async()=>{if(dead||version!==saveVersion)return;if(active()){if(!dead)update(snapshot);return;}let body;try{body=request();}catch{return;}try{
       const prepared=await api('run/prepare',body);applyDocument(prepared);admissionTargets.clear();admissionFeedback.clear();savedVersion=version;if(version===saveVersion)dirty=false;
@@ -371,7 +371,7 @@ window.GatewayIndexTransport = (() => {
       const controller=fieldControls();
       if(!controller)return;
       const external=['running','waiting','pausing','queued','paused'].includes(runState?.state);
-      const s=controller.stats(),working=s.busy||s.following;
+      const s=controller.stats(),working=s.busy||s.following||s.managed||s.admitting;
       start.classList.add('tf-track-start');stop.classList.add('tf-track-stop');
       if(external&&!working){
         // Table field calculations are independent of the native base run.
@@ -387,15 +387,21 @@ window.GatewayIndexTransport = (() => {
         if(signal.parentElement!==actions)actions.append(signal);
         signal.hidden=false;signal.title=text+(!runState.raw&&runState.reason?' · '+safeReason(runState.reason):'');
         signal.setAttribute('aria-label',signal.title);
-        start.disabled=busy||runState.raw===true||root.dataset.healthy==='false';
-        start.title=runState.raw?'Stop or finish Raw Blocks before starting another run.':'Review armed Table fields';start.setAttribute('aria-label','Review field indexing');
+        start.disabled=busy||runState.raw===true&&!s.canAdd||root.dataset.healthy==='false';
+        start.title=runState.raw&&!s.canAdd?'Arm another field to review it while Raw Blocks continues.':'Review armed Table fields';start.setAttribute('aria-label','Review field indexing');
         return;
       }
-      start.disabled=working||root.dataset.healthy==='false'||(external&&!working);
-      start.title=working?'Stop this run before starting another.':
+      start.disabled=busy||working&&!s.canAdd||root.dataset.healthy==='false'||(external&&!working);
+      start.title=s.managed?(s.canAdd?'Review newly armed fields. Active tracks continue.':'Arm another field to add it to this run.'):working?'Stop this run before starting another.':
         s.armed?'Review '+s.choices+' before indexing':'Arm a field to index. Show how to start.';
       start.setAttribute('aria-label','Review field indexing');
       if(!external)pause.hidden=resume.hidden=true;
+      if(s.managed){
+        pause.hidden=s.paused;resume.hidden=!s.paused;
+        pause.disabled=resume.disabled=!!s.admitting;
+        pause.title='Pause background indexing, including active Raw blocks.';
+        resume.title='Resume the approved background ranges.';
+      }
       stop.hidden=!working&&!external;stop.disabled=!working&&!external;
       stop.title='Stop indexing and Live. Keep saved fields.';
       const raw=snapshot.raw_run;

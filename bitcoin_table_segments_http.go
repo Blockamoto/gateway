@@ -110,6 +110,9 @@ func (s *tableSegments) create(ctx context.Context, req tableSegmentRequest) (ta
 	if err != nil {
 		return status, 503, err
 	}
+	if err = checkFieldPin(ctx, pin); err != nil {
+		return status, 409, err
+	}
 	first, err := s.app.blockHashTargetLocked(*req.From)
 	if err != nil || !first.LocalHeader {
 		return status, 409, fmt.Errorf("the first selected header is unavailable")
@@ -520,6 +523,12 @@ func (s *tableSegments) advance(ctx context.Context, req tableSegmentRequest) (a
 	s.app.headerChainMu.RLock()
 	gatewayIndexFolderMu.RLock()
 	pin, h, code, err := s.currentLocked(req)
+	if err == nil {
+		err = checkFieldPin(ctx, pin)
+		if err != nil {
+			code = 409
+		}
+	}
 	if err == nil {
 		// Avoid even the first peer request when there is no room to
 		// publish. The exact size is checked again at each file write.

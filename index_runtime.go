@@ -67,6 +67,7 @@ type headerFieldStatus struct {
 }
 
 type indexStatusView struct {
+	FieldRun            *fieldRunView             `json:"field_run,omitempty"`
 	RawRun              *rawRangeRun              `json:"raw_run,omitempty"`
 	TableRevision       string                    `json:"table_revision"`
 	RawTrack            rawTrackStatus            `json:"raw_track"`

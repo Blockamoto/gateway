@@ -123,6 +123,7 @@ func (a *app) handleRuntimeQuit(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) quitRuntime() {
+	a.closeFieldRun()
 	a.closeRawRange()
 	if a.network != nil {
 		a.network.stop()

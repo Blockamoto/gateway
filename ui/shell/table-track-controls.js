@@ -4,7 +4,7 @@
 (function(win){
   const number=n=>n.toLocaleString('en-US');
   const height=n=>Number.isSafeInteger(n)&&n>=0&&n<=2147483647;
-  const running=s=>s.busy||s.following;
+  const running=s=>s.busy||s.following||s.managed||s.admitting;
   const active=(state,key)=>key==='arm'?state.armed:state.live;
   const keepText=n=>n?'Latest '+number(n)+(n===1?' block':' blocks'):'Keep all';
   function liveSettings({doc,node,button,layout,jobs,ranges,tip,apply}){
@@ -164,7 +164,8 @@
     const confirm=button(null,'Start',null,null,'tf-confirm-start');
     confirm.type='submit';
     const stop=button(null,'Stop indexing',()=>jobs.stop(),null,'tf-review-stop');
-    actions.append(dismiss,stop,confirm);
+    const fieldsOnly=button(null,'Stop fields only',()=>jobs.control('cancel',false),'Leave Raw blocks running','tf-review-fields-stop');
+    actions.append(dismiss,fieldsOnly,stop,confirm);
     const meter=win.GatewayTableScanProgress?.meter({doc,node,id:'tf-track-meter'});
     form.append(heading,description);
     if(meter){
@@ -173,7 +174,7 @@
     }
     form.append(list,network,storage,detailed,hint,actions);
     box.append(form);doc.body.append(box);
-    const enabled=()=>columns().filter(f=>jobs.state(f.id).armed);
+    const enabled=()=>columns().filter(f=>{const r=jobs.state(f.id);return r.armed&&(inspect||!r.managed);});
     const proposal=(id,end,digest)=>{
       const state=jobs.state(id);
       return {...ranges.proposal(id,end,digest,state.live),keep:state.live?state.keep||0:0,
@@ -190,10 +191,10 @@
       }));
       const text=!previous&&(running(s)||['blocked','error','stopped','ready'].includes(s.state))?s.message:'';
       const choices=s.armed?number(s.armed)+' armed'+(s.live?' · '+number(s.live)+' Live':''):'';
-      const label=s.state==='blocked'&&!s.secondaryIssue?'Check gaps':s.state==='error'||s.secondaryIssue?'Check index':
+      const label=s.paused?'Paused':s.state==='waiting'?'Waiting':s.checking?'Checking saved data':s.state==='blocked'&&!s.secondaryIssue?'Check gaps':s.state==='error'||s.secondaryIssue?'Check index':
         s.following?'Following':s.busy?'Indexing':text&&s.state==='ready'?'Verified':
         s.state==='stopped'?'Stopped':choices;
-      const detail=s.busy&&s.total?' · '+Math.floor(100*s.completed/s.total)+'%':
+      const detail=s.busy&&s.total&&!s.checking?' · '+Math.floor(100*s.completed/s.total)+'%':
         label&&s.through!=null&&(s.following||label==='Verified')?' · '+number(s.through):'';
       const phase=s.busy&&s.scan?meter?.label():'';
       const estimate=s.busy&&s.scan?meter?.summary():'';
@@ -250,7 +251,8 @@
       const remaining=needed.length&&headers?win.GatewayIndexTimeline.normalizeRanges(needed).reduce((s,p)=>s+p.to-p.from+1,0):0;
       return {headers,remaining,complete:!needed.length};
     }
-    const tabHint='Keep this tab open. Hiding it pauses runs that follow the tip or keep a rolling window.';
+    const tabHint='This calculation uses the Table worker. Keep this page open until it finishes.';
+    const backgroundHint='Gateway continues with the browser closed. Reopen the Timeline to check progress, pause or stop.';
     function validate(){
       if(!box.open||inspect)return false;
       const s=stats(),marks=layout.markedRange(),requests=selected();
@@ -271,18 +273,20 @@
       const distinct=new Set(requests.map(p=>[effective(p).from,p.to,p.cap].join('/')));
       hint.textContent=error||s.choices+(distinct.size>1?' · '+number(distinct.size)+' ranges':'');
       hint.dataset.error=String(!!error);
-      confirm.disabled=running(s)||!!error;
+      confirm.disabled=running(s)&&!s.canAdd||!!error||!requests.length;
       return !confirm.disabled;
     }
-    async function review(){
+    async function review(statusOnly=false){
       if(box.open||opening)return;
       const needsBody=()=>enabled().some(f=>jobs.state(f.id).fields.some(k=>k!=='header'));
       opening=true;
-      const info=!running(stats())&&needsBody()?await checkPeers():null;
+      const initial=stats();
+      inspect=running(initial)&&(statusOnly===true||!initial.canAdd);
+      const info=!inspect&&needsBody()?await checkPeers():null;
       opening=false;
       if(box.open||doc.hidden)return;
       const s=stats(),chosen=enabled();
-      inspect=running(s);reviewTip=tip;reviewHash=tipHash;revision=signature();
+      reviewTip=tip;reviewHash=tipHash;revision=signature();
       heading.textContent=inspect?'Indexing status':'Index fields';
       description.textContent=inspect?s.summary:chosen.some(f=>jobs.state(f.id).historyFrom!=null)?
         'History fields start at their required first block, even when Global In is later. Check each range before starting. A gap pauses that field.':chosen.length?
@@ -300,6 +304,10 @@
         if(f.sourceKey==='block')raw=true;
         else if(state.fields.includes('block'))dependent.push(name);
         row.append(node('span',name),badge,range,detail);
+        if(inspect&&state.managed&&f.id!=='source.block'){
+          const remove=button(null,'Stop field',()=>jobs.control('remove',false,f.id),'Stop '+name+' and keep its saved range','tf-field-end');
+          row.append(remove);
+        }
         if(state.secondary?.length){
           lookups+=state.secondary.length;
           row.append(node('small',(state.secondary.length===1?'Secondary index · ':'Secondary indexes · ')+
@@ -312,14 +320,19 @@
       if(!inspect&&chosen.some(f=>f.child))description.textContent+=' Child tables save the selected fields and row positions. Other formula inputs are evaluated as needed.';
       if(lookups&&!inspect)description.textContent+=' Start also indexes each matching saved source in full, using only local data.';
       list.hidden=!chosen.length;
+      const bg=chosen.every(f=>jobs.state(f.id).background);
+      if(!inspect&&chosen.length){
+        if(columns().some(f=>jobs.state(f.id).managed))description.textContent+=' Already running tracks keep their approved ranges.';
+        description.textContent+=' '+(bg?backgroundHint:tabHint);
+      }
       requirements.textContent=[...sources].map(key=>key.replaceAll('_',' ')).join(', ')+
         '. Shared inputs may also fill related tracks. Only selected calculations run. '+
-        (raw&&chosen.length===1&&configuredPeers&&!jobs.state('source.block').keep?
-          'Gateway continues this run when you close the tab. Pause or Stop it on the Timeline.':tabHint);
+        (bg?backgroundHint:tabHint);
       detailed.hidden=!chosen.length||inspect;detailed.open=false;
       hint.hidden=!chosen.length;
       confirm.hidden=!chosen.length||inspect;
       stop.hidden=!inspect;
+      fieldsOnly.hidden=!inspect||!s.managed||!jobs.state('source.block').managed;
       dismiss.textContent=confirm.hidden?'Close':'Cancel';
       box.showModal();update();
       dismiss.focus();
@@ -417,7 +430,7 @@
               (history?' · Excludes fields that need history':''));
         if(valid.length&&valid.every(s=>arm?s.armLocked:s.liveLocked)){
           control.disabled=true;
-          control.title='Stop or finish the current run before changing Raw Blocks.';
+          control.title='Use indexing status to stop this track before changing it.';
         }
         if(arm&&!track.group&&available[0]?.secondary?.length)
           control.title+=' · Secondary indexes · '+available[0].secondary.join(', ');
@@ -470,11 +483,12 @@
       if(inspect){
         description.textContent=[s.armed&&number(s.armed)+' armed',s.message].filter(Boolean).join(' · ');
         stop.disabled=stop.hidden=!running(s);
-        hint.textContent=running(s)?'Stopping keeps completed blocks. '+tabHint:
+        fieldsOnly.disabled=!s.managed||s.admitting;
+        hint.textContent=running(s)?'Stopping keeps completed blocks. '+(s.managed?backgroundHint:tabHint):
           'Close this window to review a new range.';
       }else validate();
     }
-    return {make,sync,stats,review,update,ranges,stop:()=>jobs.stop(),isBatch:()=>redrawing,
+    return {make,sync,stats,review,update,ranges,stop:()=>jobs.stop(),control:(...args)=>jobs.control(...args),isBatch:()=>redrawing,
       tip(n,hash){
         if(tip===n&&tipHash===hash)return;
         tip=n;tipHash=hash;jobs.tip(n,hash);update();

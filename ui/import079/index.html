@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gateway · Table Migrator</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/wizard.css">
+<script defer src="/wizard.js"></script>
+</head>
+<body>
+<header><div class="rail">
+ <div class="brand"><svg viewBox="0 0 32 32" width="29" height="29" aria-hidden="true"><rect x="3" y="2" width="26" height="28" rx="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 5Q17 12 24 13Q17 14 16 21Q15 14 8 13Q15 12 16 5M8 23H24V25H8Z" fill="currentColor"/></svg>Gateway</div>
+ <span class="tag"><span aria-hidden="true">●</span> Local only</span>
+ <button type="button" id="quit" class="quiet">Exit</button>
+</div></header>
+<main>
+ <div class="intro">
+  <p class="eyebrow">Gateway 0.7.9 &nbsp; → &nbsp; RC8</p>
+  <h1>Bring your indexes into Table</h1>
+  <p>Review a stopped profile, then build a separate offline copy. The original files stay in place.</p>
+ </div>
+ <div class="layout">
+ <div class="primary">
+ <section class="card folders">
+   <div class="title"><h2>Choose folders</h2><span class="small">Step 1</span></div>
+   <form id="form">
+    <label for="source">Old Gateway data folder</label>
+    <div class="pick"><input id="source" required placeholder="Folder containing headers and indexes" spellcheck="false" autocomplete="off"><button type="button" id="sourcePick">Browse…</button></div>
+    <p class="hint">Close the old 0.7.9 client before inspecting its files.</p>
+    <label for="dest">New import folder</label>
+    <div class="pick"><input id="dest" required placeholder="A new folder on a local drive" spellcheck="false" autocomplete="off"><button id="destPick" type="button">Browse…</button></div>
+    <div class="hint" id="destinationHint">Browse chooses the parent. You can edit the suggested folder name.</div>
+    <label class="check"><input type="checkbox" id="existing"> Resume or compare an existing import</label>
+    <div class="toolbar"><button class="gold" id="inspect" type="submit">Inspect folders</button><span class="small">Read-only review</span></div>
+   </form>
+ </section>
+ <section class="card" id="review" hidden>
+   <div class="title"><h2 id="reviewTitle">Review the source</h2><span class="small" id="step">Step 2</span></div>
+   <div id="totals"></div>
+   <p class="hint" id="gaps"></p>
+   <div id="disk"></div>
+   <details id="inventory"><summary>Index inventory</summary><div id="families"></div></details>
+   <details id="results" hidden><summary>Converted tables</summary><div id="tables"></div></details>
+   <div id="notes"></div>
+   <p id="copyHint" class="hint">Verified blocks supply native fields. Saved observations keep their original scope. Unresolved evidence stays pending.</p>
+   <p id="savedPath" hidden></p>
+   <div class="toolbar" id="actions">
+    <button id="stage" class="gold">Create Table copy</button><button id="resume" hidden>Resume</button>
+    <button id="compare" hidden>Compare with source</button><button id="open" class="gold" hidden>Open offline copy</button>
+   </div>
+ </section>
+ </div>
+ <aside>
+  <section class="card activity">
+   <div class="title"><h2 id="headline">Ready to inspect</h2></div>
+   <div role="status" aria-live="polite">
+    <p id="status">No profiles are open in the migrator.</p>
+    <progress id="progress" hidden></progress><p id="count" class="small"></p>
+   </div>
+   <button id="cancel" hidden>Stop safely</button>
+   <div id="error" role="alert" hidden></div>
+  </section>
+  <section class="guide">
+   <h3>What carries over</h3>
+   <p>Checked headers and retained block bytes go into Gateway storage. Available transaction and witness fields use native Table ranges.</p>
+   <p>Older balances, sat ranges, inscriptions and Bitmap outcomes open under <strong>Table → Tables → Browse imported tables</strong>.</p>
+   <p>Live settings, private keys, scripts that run code and browser preferences stay behind. You can review the current editable Inscriptions recipe before saving it.</p>
+  </section>
+ </aside>
+ </div>
+</main>
+<footer>Gateway Table Migrator · Offline conversion · Keep the original until you have compared the copy.</footer>
+</body>
+</html>

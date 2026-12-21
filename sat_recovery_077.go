@@ -104,6 +104,10 @@ func satRotateSavepoints077(old []satSavepoint077, cp indexCheckpoint) []satSave
 	return out
 }
 func (s *indexStore) validateSatSavepoints077(ctx context.Context) error {
+	return s.validateSatSavepointData077(ctx, s.readBatch)
+}
+
+func (s *indexStore) validateSatSavepointData077(ctx context.Context, read func(string) (indexBatch, error)) error {
 	if s.checkpoint == nil {
 		return nil
 	}
@@ -128,7 +132,7 @@ func (s *indexStore) validateSatSavepoints077(ctx context.Context) error {
 				return fmt.Errorf("%w: too many savepoints", ErrSatStateCorrupt)
 			}
 		}
-		b, err := s.readBatch(p.Commitment)
+		b, err := read(p.Commitment)
 		if err != nil {
 			return fmt.Errorf("%w: savepoint record (%v)", ErrSatStateCorrupt, err)
 		}

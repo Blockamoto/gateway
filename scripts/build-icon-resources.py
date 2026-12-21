@@ -78,7 +78,8 @@ def resource_object(icon: bytes, version: str, filename: str, description: str) 
     return header+section+data+b''.join(relocs)+symbol+struct.pack('<I',4)
 
 def main():
-    ap=argparse.ArgumentParser();ap.add_argument('--out',type=Path);args=ap.parse_args()
+    ap=argparse.ArgumentParser();ap.add_argument('--out',type=Path);ap.add_argument('--table-migrator',action='store_true');args=ap.parse_args()
+    if args.table_migrator and not args.out:ap.error('Choose a separate migrator output')
     root=Path(__file__).resolve().parents[1]
     version=(root/'VERSION.txt').read_text().strip()
     targets=[(root/'gateway_windows_amd64.syso','GatewayClient.exe','Gateway Client'),
@@ -87,6 +88,7 @@ def main():
              (root/'packaging/update-helper/gateway_windows_amd64.syso','GatewayUpdateHelper.exe','Gateway update installer'),
              (root/'packaging/windows-installer/gateway_windows_amd64.syso',f'gateway-client-v{version}-installer.exe','Gateway Setup')]
     if args.out:targets=[(args.out,'GatewayClient.exe','Gateway Client')]
+    if args.table_migrator:targets=[(args.out,'GatewayTableMigrator.exe','Gateway Table Migrator')]
     icon=(root/'ui/shell/gateway.ico').read_bytes()
     for path,filename,description in targets:
         path.parent.mkdir(parents=True,exist_ok=True)

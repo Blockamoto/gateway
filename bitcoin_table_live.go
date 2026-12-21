@@ -173,6 +173,11 @@ func (s *tableSegments) appendLive(ctx context.Context, req tableSegmentRequest)
 	}
 	id := h.id()
 	mark := s.checks[id]
+	proof := s.beginLiveAppend(pin, &h, mark)
+	if proof != nil {
+		defer proof.watch.close()
+		pin.observeTemp = proof.record
+	}
 	if h.Window != nil {
 		if err = s.appendWindow(ctx, pin, &h, &mark, part, data); err != nil {
 			return nil, 503, err
@@ -190,7 +195,12 @@ func (s *tableSegments) appendLive(ctx context.Context, req tableSegmentRequest)
 	}
 	// Force a fresh check of the written bucket even on a delayed event
 	// or an already present object left by an interrupted publication.
-	s.invalidateLiveBucket(&mark, ref.Hash, len(h.Tail) == 0)
+	pin.observeTemp = nil
+	if proof != nil && proof.confirm(ctx, &h, ref, data) {
+		mark.seal = proof.after
+	} else {
+		s.invalidateLiveBucket(&mark, ref.Hash, len(h.Tail) == 0)
+	}
 	mark.note(ref, part)
 	mark.revision, mark.through, mark.bytes, mark.checked = h.Checksum, h.Through, h.Bytes, h.segments()
 	mark.blocked = blocked

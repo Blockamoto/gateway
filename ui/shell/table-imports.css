@@ -1,0 +1,32 @@
+.ti-import-launch,.ti-import-head,.ti-import-bar,.ti-import-foot{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
+.ti-import-launch{padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:color-mix(in srgb,var(--accent) 5%,var(--panel))}
+.ti-import-check:not([hidden]){display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ti-import-check span{flex:1 1 150px;overflow-wrap:anywhere}
+.ti-import-launch span,.ti-import-check span,.ti-import-badge{color:var(--muted);font-size:12px}
+#tf-imported{width:min(1176px,calc(100vw - 28px));height:min(790px,calc(100dvh - 32px));max-height:calc(100dvh - 32px)}
+#tf-imported[open]{display:flex;flex-direction:column;gap:10px;min-width:0}
+#tf-imported .ti-import-head>button,#tf-imported .ti-import-foot>span{margin-left:auto}
+#tf-imported .ti-import-foot>span{margin:0 auto 0 0;overflow-wrap:anywhere}
+#tf-imported .ti-import-bar :is(select,input,button){min-width:0;width:auto;max-width:100%;min-height:34px}
+#tf-imported .ti-import-bar select{flex:0 1 176px}
+#tf-imported #tf-imported-select{flex:1 1 240px}
+#tf-imported .ti-import-bar input{flex:2 1 165px}
+#tf-imported .tf-description{margin:0;max-height:none;overflow-wrap:anywhere}
+#tf-imported details{max-height:22vh;overflow:auto}
+#tf-imported .ti-import-view{flex:1 0 136px;overflow:auto;border:1px solid var(--line);border-radius:8px;overscroll-behavior:contain}
+#tf-imported table{border-spacing:0;font-variant-numeric:tabular-nums;white-space:nowrap;width:max-content;min-width:100%;font-size:12px}
+#tf-imported :is(td,th){text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);border-inline-end:1px solid var(--line)}
+#tf-imported th{background:var(--panel);color:var(--muted);position:sticky;left:0;z-index:1}
+#tf-imported thead th{left:auto;top:0;z-index:2}
+#tf-imported thead th:first-child{left:0;z-index:3}
+#tf-imported tbody tr:hover{background:color-mix(in srgb,var(--accent) 7%,var(--panel))}
+#tf-imported td>button{font:inherit;color:var(--accent);border:0;padding:0;min-height:0;background:transparent}
+#tf-imported .ti-import-null{color:var(--muted)}
+#tf-imported-cell{width:min(820px,calc(100vw - 32px))}
+#tf-imported-cell pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:58dvh;overflow:auto;user-select:text}
+@media(max-width:620px){
+ #tf-imported[open]{padding:12px;gap:7px}
+ #tf-imported .ti-import-bar{display:grid;grid-template-columns:minmax(0,1fr) auto auto}
+ #tf-imported .ti-import-bar select{grid-column:1/-1}
+ #tf-imported .ti-import-launch span{width:100%}
+}

@@ -98,7 +98,9 @@ def main() -> None:
         w,h,colors,reserved,planes,bits,size,at=struct.unpack_from('<BBBBHHII',ico,6+16*i)
         images[i+1]=ico[at:at+size]
     results=[]
-    for name,expected_subsystem in [('GatewayClient.exe',3),('GatewayOnDemand.exe',2),('GatewayUpdateHelper.exe',2),(installer_name,2)]:
+    targets=[('GatewayClient.exe',3),('GatewayOnDemand.exe',2),('GatewayUpdateHelper.exe',2),(installer_name,2)]
+    if (args.build/'GatewayTableMigrator.exe').exists():targets.append(('GatewayTableMigrator.exe',2))
+    for name,expected_subsystem in targets:
         raw=(args.build/name).read_bytes();pe=inspect_pe(raw);leaves=pe.pop('leaves')
         assert pe['subsystem']==expected_subsystem,(name,'subsystem')
         for identifier,payload in images.items():assert leaves[(3,identifier,1033)]==payload,(name,identifier,'icon mismatch')
@@ -153,5 +155,5 @@ def main() -> None:
             'linux_helper':{'file':'gateway-update-helper','bytes':len(linux_helper),'sha256':sha(linux_helper),'format':'ELF'},
             'block_hashes':hashes,'windows_runtime_tested':False,'authenticode_signed':False}
     args.out.parent.mkdir(parents=True,exist_ok=True);args.out.write_text(json.dumps(result,indent=2)+'\n')
-    print('PASS: four Windows PE icon and version resources, exact installer executable/compatibility payloads; client and helper ELF present.')
+    print(f'PASS: {len(results)} Windows PE icon and version resources, exact installer executable and compatibility payloads, client and helper ELF present.')
 if __name__=='__main__':main()

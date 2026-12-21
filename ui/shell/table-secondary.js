@@ -4,7 +4,8 @@
 (function(host){
   const endpoint='/api/v1/table/secondary';
   const kinds=new Map([['bitcoin','Bitcoin data'],['segments','Long run'],['live','Live data'],
-    ['calculation','Calculation'],['live-calculation','Live calculation'],['hashes','Block hashes']]);
+    ['calculation','Calculation'],['live-calculation','Live calculation'],['hashes','Block hashes'],
+    ['table-import','Imported table']]);
   const types=new Map([['integer','Integer'],['text','Text'],['boolean','Boolean']]);
   const fmt=n=>n.toLocaleString('en-US');
   const count=n=>Number.isSafeInteger(n)&&n>=0;

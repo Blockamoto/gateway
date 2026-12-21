@@ -248,6 +248,11 @@ func (s *utxoStore) reload(ctx context.Context) error {
 			return nil
 		}
 	}
+	return s.readUTXOHeadData(ctx)
+}
+
+// Read-only receipt validation shared with offline profile conversion.
+func (s *utxoStore) readUTXOHeadData(ctx context.Context) error {
 	var h utxoHead
 	e := utxoReadJSON(ctx, filepath.Join(s.dir, "head.json"), 256<<10, &h)
 	if os.IsNotExist(e) {

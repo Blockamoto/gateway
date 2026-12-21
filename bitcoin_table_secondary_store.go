@@ -107,7 +107,7 @@ func (m secondaryManifest) valid(src secondarySource, id string) bool {
 		if m.Version != 1 {
 			return false
 		}
-	} else if m.Version != 2 || (src.Kind != "segments" && src.Kind != "live") || len(m.Pieces) >= tableSegmentPageSize ||
+	} else if m.Version != 2 || (src.Kind != "segments" && src.Kind != "live" && src.Kind != import079Kind) || len(m.Pieces) >= tableSegmentPageSize ||
 		m.pieceCount() > tableSegmentPageSize*tableSegmentMaxPages || !m.Directory.valid() ||
 		!m.Paused && m.Directory.RepairBase != "" {
 		return false

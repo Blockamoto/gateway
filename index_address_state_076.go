@@ -280,6 +280,11 @@ func readAddressStateContext(ctx context.Context, root string) (*addressStateChe
 	if err := recipeAddressStateCheckNative(); err != nil {
 		return nil, err
 	}
+	return readAddressStateData(ctx, root)
+}
+
+// Validate stored data independently of any writable generation.
+func readAddressStateData(ctx context.Context, root string) (*addressStateCheckpoint, error) {
 	dir := addressStateDirectory(root)
 	if err := updateapply.CheckPath(dir); err != nil {
 		return nil, err

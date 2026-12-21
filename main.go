@@ -141,8 +141,16 @@ type app struct {
 }
 
 func main() {
+	if import079Entry == "wizard" && (len(os.Args) == 1 || len(os.Args) == 2 && os.Args[1] == "-no-open") {
+		fatalIf(runTableImport(append([]string{"wizard"}, os.Args[1:]...), os.Stdout))
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "table-import" {
+		fatalIf(runTableImport(os.Args[2:], os.Stdout))
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "migrate-079" {
-		fatalIf(runMigration079(os.Args[2:], os.Stdout))
+		fatalIf(fmt.Errorf("the earlier migration command is retired. To review a stopped profile use table-import wizard. Existing migration folders must remain separate"))
 		return
 	}
 	verifyBootstrap := flag.Bool("verify-release-bootstrap", false, "check the packaged hash snapshot and update provisioning without opening a profile")

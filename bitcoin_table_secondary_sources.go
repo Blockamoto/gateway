@@ -25,7 +25,7 @@ func (src secondarySource) valid() bool {
 	switch src.Kind {
 	case "bitcoin", "hashes":
 		return src.ID == ""
-	case "segments", "live", "calculation", "live-calculation":
+	case "segments", "live", "calculation", "live-calculation", import079Kind:
 		return recipeStoreHashValid(src.ID)
 	}
 	return false
@@ -120,6 +120,11 @@ func (s *tableSegments) secondarySources(ctx context.Context) (any, error) {
 	} else {
 		issues = append(issues, "Live data")
 	}
+	if opts, e := s.importOptions(ctx); e != nil {
+		issues = append(issues, "Imported tables")
+	} else {
+		list = append(list, opts...)
+	}
 	for _, name := range issues {
 		include("bitcoin", "", "", 0, -1, name, "unavailable")
 	}
@@ -175,6 +180,8 @@ func (a *app) secondaryHashesLocked(ctx context.Context, src secondarySource) (s
 
 func (s *tableSegments) secondaryOpenLocked(ctx context.Context, pin tableStorePin, src secondarySource) (secondaryData, error) {
 	switch src.Kind {
+	case import079Kind:
+		return s.app.openImportedLocked(ctx, pin, src)
 	case "bitcoin", "segments", "live":
 		return s.secondaryBitcoinLocked(ctx, pin, src)
 	case "hashes":

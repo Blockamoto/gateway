@@ -74,6 +74,9 @@ type tableStorePin struct {
 	info      os.FileInfo
 	live      bool
 	space     func(string) (uint64, error)
+	// An append may bridge a directory guard across its own atomic writes.
+	// This observer never authorizes a write or changes its destination.
+	observeTemp func(path, name string)
 }
 
 const tableStoreHeadroom = 1 << 20
@@ -198,6 +201,9 @@ func (p tableStorePin) publish(ctx context.Context, path string, size int64, wri
 	}
 	defer destination.Close()
 	name := ".gateway-" + rand.Text() + ".tmp"
+	if p.observeTemp != nil {
+		p.observeTemp(path, name)
+	}
 	file, err := destination.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err

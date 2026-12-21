@@ -12,11 +12,11 @@ from hash_snapshot import capture, FILES as HASH_FILES
 from installer_guides import guide_names
 
 @contextmanager
-def installer_workspace(work: Path):
+def installer_workspace(work: Path, *, migrator: bool=False):
     # With relative imports Go records the main package path even under
     # -trimpath. A random staging name changes the installer on every rebuild.
     work = work.resolve(strict=True)
-    temp = work / 'gateway-installer'
+    temp = work / ('gateway-table-migrator' if migrator else 'gateway-installer')
     try:
         temp.mkdir(mode=0o700)
     except FileExistsError:
@@ -65,6 +65,7 @@ def validate_release_build_info(info: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--table-migrator',action='store_true',help='also build the standalone Windows Table migration wizard')
     parser.add_argument('--headers-baseline', type=Path, help='explicit mainnet headers.bin input; validated by the built runtime before delivery')
     parser.add_argument('--without-header-baseline', action='store_true', help='build without a block hash snapshot (default)')
     parser.add_argument('--update-channels', type=Path, help='independently approved public channel descriptor; contains no secrets')
@@ -118,7 +119,9 @@ def main() -> None:
         env = dict(base, GOOS=target)
         overlay_args = ['-overlay', str(overlay)] if cwd == root else []
         flags = '-s -w' + (' -H windowsgui' if gui else '')
-        if cwd == root and args.headers_baseline:
+        if name == 'GatewayTableMigrator.exe':
+            flags += ' -X main.import079Entry=wizard'
+        if (cwd == root or name == 'GatewayTableMigrator.exe') and args.headers_baseline:
             flags += ' -X main.releaseHashSnapshotSHA256=' + hash_metadata['sha256']
         subprocess.run(['go', 'build', *overlay_args, '-trimpath', '-ldflags', flags,
                         '-o', str(out/name), '.'], cwd=cwd, env=env, check=True)
@@ -128,6 +131,21 @@ def main() -> None:
     build(root, 'linux', 'gateway-client')
     build(root/'packaging/update-helper', 'linux', 'gateway-update-helper')
     build(root, 'windows', 'GatewayClient.exe')
+    if args.table_migrator:
+        # The linker reads .syso resources from disk even with a Go overlay.
+        # Use the exact same compilation inputs in a separate build directory
+        # so concurrent client builds always retain their own Windows identity.
+        with installer_workspace(work, migrator=True) as temp:
+            env = dict(base, GOOS='windows')
+            inputs = json.loads(subprocess.check_output(['go','list','-json','.'],cwd=root,env=env))
+            for name in sorted(set(inputs['GoFiles'] + inputs.get('SFiles',[]) + inputs['EmbedFiles'])):
+                output = temp/name
+                output.parent.mkdir(parents=True,exist_ok=True)
+                shutil.copyfile(replacements.get(str(root/name),root/name),output)
+            shutil.copytree(root/'internal',temp/'internal')
+            resource = temp/'gateway_windows_amd64.syso'
+            subprocess.run([sys.executable,str(root/'scripts/build-icon-resources.py'),'--table-migrator','--out',str(resource)],check=True)
+            build(temp, 'windows', 'GatewayTableMigrator.exe', True)
     native = out/('GatewayClient.exe' if sys.platform == 'win32' else 'gateway-client')
     verify_args = ['-verify-hash-source', str(args.headers_baseline.resolve())] if args.headers_baseline else ['-verify-release-bootstrap']
     verification = subprocess.check_output([str(native), *verify_args], text=True)

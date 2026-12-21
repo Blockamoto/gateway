@@ -159,6 +159,10 @@ func openAddressHistoryStoreContext(ctx context.Context, root string) (*addressH
 	if err := recipeAddressHistoryCheckNative(); err != nil {
 		return nil, err
 	}
+	return readAddressHistoryData(ctx, root)
+}
+
+func readAddressHistoryData(ctx context.Context, root string) (*addressHistoryStore, error) {
 	s := &addressHistoryStore{root: root, dir: filepath.Join(root, "indexes", "address-history"), head: addressHistoryHead{Schema: addressHistorySchema, Height: -1, LastHeight: -1, Coverage: []heightInterval{}}}
 	var pointer struct {
 		Commitment string `json:"commitment"`

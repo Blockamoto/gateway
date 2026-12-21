@@ -88,6 +88,33 @@ func fieldRestart(t *testing.T, a *app) {
 	}
 	a.restoreFieldRun()
 }
+func TestFieldRunLiveRecheckAfterCommit(t *testing.T) {
+	a, _, b, h := tablePeerFixture(t)
+	m := fieldTest(t, a)
+	a.fieldRun.service.verifyBudget = 1
+	fieldHeaders(t, a, h, 4)
+	fieldTestBlocks(t, a, b, 1, 2, 3, 4)
+	x := fieldSelect(t, a, "blocks.transaction_count", 1, 4, true)
+	fieldPost(t, m, fieldRunRequest{Action: "start", Tracks: []fieldRunTrack{x}}, 200)
+	follow := func(at int64) func(*fieldRunView) bool {
+		return func(v *fieldRunView) bool { return v.State == "following" && v.Tracks[0].Through == at }
+	}
+	old := fieldWait(t, a, follow(4))
+	for i := int64(1); i <= 4; i++ {
+		v, err := a.blockHashTarget(i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.Remove(filepath.Join(a.dataDir, "indexes", "sources", v.HashDisplay+".block")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	installTableBody(t, a, b[5])
+	fieldHeaders(t, a, h, 5)
+	if got := fieldWait(t, a, follow(5)); got.ID != old.ID {
+		t.Fatal("live run changed during bounded recheck")
+	}
+}
 func TestFieldRunColdResumeAndControls(t *testing.T) {
 	a, _, b, h := tablePeerFixture(t)
 	m := fieldTest(t, a)

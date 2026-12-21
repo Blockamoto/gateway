@@ -617,6 +617,13 @@ func (f *fieldRunner) step(ctx context.Context, c fieldCandidate) error {
 	if status.State == "blocked" && status.BlockedReason == "peer" {
 		return fmt.Errorf("Missing local block %d. %s", c.at, status.Message)
 	}
+	// A committed append may invalidate more watched data than can be
+	// checked in a single request. Use the ordinary bounded recheck on
+	// the next turn. Never count Through as verified or refetch the span.
+	if status.State == "resume" && status.Checked < status.Segments &&
+		status.Through >= c.at && status.Through <= c.end && status.From == from && status.Live == c.live {
+		return nil
+	}
 	if status.VerifiedThrough < c.at || status.VerifiedThrough > c.end {
 		return fmt.Errorf("check the saved field at block %d. %s", c.at, status.Message)
 	}

@@ -204,6 +204,8 @@
     actions.append(discard,button('table-check','Check formulas',()=>submit('check')),
       button('table-save','Save table',()=>submit('save'),null,'tf-primary'));
     const browser=indexTabs&&win.GatewayGlobalTables?.browser({doc,model:indexTabs,close:()=>box.close()});
+    const imported=win.GatewayImportedTables?.mount({doc,box,loadExample});
+    if(imported)controls.append(imported.entry);
     if(browser)controls.append(browser.root,node('strong','Child table editor','tf-global-editor-heading'));
     controls.append(bar,meta,label('Rows per parent · count expression',count),
       node('p','Return zero to skip a parent. Give each field a name followed by = and a formula.','tf-description'),ref,
@@ -220,7 +222,7 @@
       if(!box.open){
         const target=found||saved.find(t=>t.name===selected)||saved[0];
         if(!initial||!dirty()||found&&found.name!==selected&&replace())load(target,!!target);
-        browser?.refresh();box.showModal();
+        imported?.refresh();browser?.refresh();box.showModal();
       }
       if(requested||!browser)name.focus();
       else{controls.scrollTop=0;browser.root.querySelector('select').focus({preventScroll:true});}

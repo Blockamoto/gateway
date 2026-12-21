@@ -6,6 +6,26 @@ import (
 	"slices"
 )
 
+// These readers are private to a single import pass. The long-lived server
+// has its own watches. On Windows even an open notification on a descendant
+// directory can prevent the completed profile from being renamed.
+func import079CloseWatches(s *tableSegments) {
+	for _, seal := range []*segmentSeal{&s.watches, &s.liveWatches} {
+		if seal.data != nil {
+			seal.data.close()
+		}
+		if seal.headers != nil {
+			seal.headers.close()
+		}
+		for _, w := range seal.live {
+			if w != nil {
+				w.close()
+			}
+		}
+		*seal = segmentSeal{}
+	}
+}
+
 type import079Segment struct {
 	ID       string   `json:"id"`
 	Revision string   `json:"revision"`
@@ -43,6 +63,7 @@ func import079Fields(mask uint16) []string {
 // body. Disjoint partial rows remain queryable in their original scopes.
 func (j *import079Job) convertFields() error {
 	s := newTableSegments(j.app)
+	defer import079CloseWatches(s)
 	for i := 0; i < len(j.flags); {
 		fields := import079Fields(j.flags[i])
 		if fields == nil {
@@ -321,6 +342,7 @@ func (j *import079Job) verifyLookup(src secondarySource, table, field string, in
 }
 func import079VerifySources(ctx context.Context, a *app, st import079Segment) error {
 	service := newTableSegments(a)
+	defer import079CloseWatches(service)
 	var checked int
 	n := tableResumeMaxChunks
 	for {

@@ -500,7 +500,7 @@ func (j *import079Job) run() error {
 			return err
 		}
 		if err = os.Rename(j.root, final); err != nil {
-			return err
+			return fmt.Errorf("could not publish the Table profile. Close any files open in the pending folder, check folder permissions, then choose Resume with the same folders: %w", err)
 		}
 		j.report.Status = "staged"
 	} else {

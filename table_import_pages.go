@@ -54,6 +54,7 @@ func import079CheckPrefix(ctx context.Context, path string, size int64, digest s
 }
 func (j *import079Job) indexImportedKeys() error {
 	s := newTableSegments(j.app)
+	defer import079CloseWatches(s)
 	for _, t := range j.manifest.Tables {
 		if t.Rows == 0 {
 			continue

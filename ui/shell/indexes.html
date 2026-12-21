@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="gateway-table-profile" content="__TABLE_PROFILE__">
 <script nonce="__INDEX_NONCE__">
 if(window===window.top){
  const query=new URLSearchParams(location.search);
@@ -81,6 +82,11 @@ main{max-width:1440px;margin:auto;padding:32px;min-width:0}.embedded main{paddin
 <script src="/shell/table-track-live.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/table-track-layout.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/table-field-stream.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/table-child-tracks.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/table-inscriptions-example.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/table-children.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/table-global.js" nonce="__INDEX_NONCE__"></script>
+<script src="/shell/table-saved.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/table-track-jobs.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/table-timeline.js" nonce="__INDEX_NONCE__"></script>
 <script src="/shell/table-index.js" nonce="__INDEX_NONCE__"></script>
@@ -126,7 +132,7 @@ function message(text, error = false, source = 'action') {
 async function api(action, body, requestOptions={}) {
   if (body !== undefined && action !== 'plan') statusRevision++;
   const options = body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)};
-  const response = await fetch('/api/v1/index/' + action, {...options,...requestOptions});
+  const response = await fetch(action==='raw-track/control'?'/api/v1/table/'+action:'/api/v1/index/'+action, {...options,...requestOptions});
   // Preserve exact saved integer fields beyond JavaScript's safe numeric range.
   const result=action.startsWith('browser?')?JSON.parse(await response.text(),(key,value,context)=>
     typeof value==='number'&&Number.isInteger(value)&&!Number.isSafeInteger(value)&&context?.source?context.source:value):await response.json();
@@ -160,6 +166,14 @@ function selectIndex(id,view,activate=true){
   resources?.showIndexDelete(id,definitions.find(item=>item.id===id)?.name||id);
   if(activate)explorer?.setTab('inspector');
 }
+document.addEventListener('gateway:raw-run',event=>{
+  statusRevision++;
+  if(event.detail&&status){
+    status={...status,raw_run:event.detail};
+    timeline.render(status);
+  }
+  refresh();
+});
 async function saveRawTrack(selection){
   try{
     const response=await fetch('/api/v1/table/raw-track',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -190,7 +204,7 @@ async function refresh({progressOnly=false}={}) {
       const healthy=!(status.errors || []).some(x => String(x).startsWith('live:'));
       const recovering=$('index-timeline').dataset.healthy==='false';
       timeline.health(healthy,{render:false}); timeline.render(status);
-      timeline.tableControls()?.rawTrack?.(result.raw_track,saveRawTrack);
+      timeline.tableControls()?.rawTrack?.(result.raw_track,saveRawTrack,result.raw_run);
       timeline.tableControls()?.headerFields?.(healthy&&workspaceVisible?result.header_fields:null);
       if(healthy&&visibleWorkspace()){
         const retained=result.timeline?.tracks?.find(t=>t.id==='blocks')?.retained_coverage;
@@ -225,13 +239,13 @@ async function refresh({progressOnly=false}={}) {
 }
 function observeTerminalWork(before,after,progressOnly){
  const active=new Set(['running','waiting','pausing','queued']),terminal=new Set(['complete','completed','complete_with_errors','failed','error','paused','cancelled','canceled','stopped','rebuild_required','yielded']);
- const records=value=>[...(value?.run?.run?.id?[['run:'+value.run.run.id,value.run.run]]:[]),...[value?.job,...(value?.jobs||[])].filter(job=>job?.id).map(job=>['job:'+job.id,job])],previous=new Map(records(before));let refreshDetails=false;
+ const records=value=>[...(value?.raw_run?.id?[['raw:'+value.raw_run.id,value.raw_run]]:[]),...(value?.run?.run?.id?[['run:'+value.run.run.id,value.run.run]]:[]),...[value?.job,...(value?.jobs||[])].filter(job=>job?.id).map(job=>['job:'+job.id,job])],previous=new Map(records(before));let refreshDetails=false;
  for(const[key,record]of new Map(records(after))){if(active.has(record.state)){terminalObservations.delete(key);continue;}if(!terminal.has(record.state))continue;const fingerprint=JSON.stringify([record.state,record.height,record.block_hash,record.commitment,record.updated,(record.consumers||[]).map(consumer=>[consumer.index,consumer.height,consumer.block_hash,consumer.commitment])]);if(active.has(previous.get(key)?.state)&&terminalObservations.get(key)!==fingerprint){terminalObservations.set(key,fingerprint);if(progressOnly)refreshDetails=true;}}
  while(terminalObservations.size>128)terminalObservations.delete(terminalObservations.keys().next().value);
  return refreshDetails;
 }
 function cancelProgressPoll(){if(progressTimer!==null){clearTimeout(progressTimer);progressTimer=null;}}
-function progressPollDelay(){return status?.header_fields?.enabled&&!status.header_fields.paused&&!status.header_fields.offline?1000:[status?.run?.run,status?.job,...(status?.jobs||[])].some(job=>['running','waiting','pausing'].includes(job?.state))?1000:5000;}
+function progressPollDelay(){return status?.header_fields?.enabled&&!status.header_fields.paused&&!status.header_fields.offline?1000:[status?.raw_run,status?.run?.run,status?.job,...(status?.jobs||[])].some(job=>['running','waiting','pausing'].includes(job?.state))?1000:5000;}
 function scheduleProgressPoll(){cancelProgressPoll();if(pageSuspended||!workspaceVisible||document.hidden)return;progressTimer=setTimeout(()=>{progressTimer=null;if(workspaceVisible&&!document.hidden)refresh({progressOnly:true});},progressPollDelay());}
 let movingEntity=false,workspaceReady=false,pageSuspended=false,pendingAddress=null,pendingIndex=null,workspaceVisible=true,lastResourceAddress=null,initialNavigationSuperseded=false;
 let workspaceHostNavigationId=(()=>{const raw=new URLSearchParams(location.search).get('navigationId');if(raw===null)return null;const value=Number(raw);return Number.isSafeInteger(value)?value:null;})();

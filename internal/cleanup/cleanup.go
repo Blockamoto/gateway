@@ -5,6 +5,7 @@ package cleanup
 import (
 	"../appdir"
 
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -119,11 +120,75 @@ func Mark(root, kind string) error {
 		}
 	}
 	b, _ := json.Marshal(ownership{"Gateway Client", root, kind})
-	p := filepath.Join(root, Marker)
-	if st, e := os.Lstat(p); e == nil && (!st.Mode().IsRegular() || isReparse(p)) {
-		return fmt.Errorf("unsafe ownership marker")
+	return writeMetadata(filepath.Join(root, Marker), b)
+}
+
+// Keep the actual directory open through publication or cleanup. The
+// profile registry and the profile each have their own directory boundary.
+func pinDirectory(path string) (*os.Root, error) {
+	if err := checkAncestors(path); err != nil {
+		return nil, err
 	}
-	return os.WriteFile(p, b, 0600)
+	dir, err := os.OpenRoot(path)
+	if err != nil {
+		return nil, err
+	}
+	actual, err := dir.Stat(".")
+	if err == nil {
+		var current fs.FileInfo
+		current, err = os.Lstat(path)
+		if err == nil && (!current.IsDir() || !os.SameFile(actual, current)) {
+			err = fmt.Errorf("directory changed: %s", path)
+		}
+	}
+	if err == nil {
+		err = checkAncestors(path)
+	}
+	if err != nil {
+		dir.Close()
+		return nil, err
+	}
+	return dir, nil
+}
+
+// A regular file can have additional names outside the profile. Publish a
+// fresh file under this name without ever truncating the existing object.
+func writeMetadata(path string, data []byte) error {
+	dir, err := pinDirectory(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	name := filepath.Base(path)
+	if err := checkAncestors(path); err != nil {
+		return err
+	}
+	if st, err := dir.Lstat(name); err == nil {
+		if !st.Mode().IsRegular() {
+			return fmt.Errorf("unsafe metadata: %s", path)
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	tmp := ".gateway-metadata-" + rand.Text()
+	f, err := dir.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	defer dir.Remove(tmp)
+	if _, err = f.Write(data); err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	if err := checkAncestors(path); err != nil {
+		return err
+	}
+	return dir.Rename(tmp, name)
 }
 func readMetadata(path string) ([]byte, error) {
 	if e := checkAncestors(path); e != nil {
@@ -184,14 +249,21 @@ func Register(local, root, kind string) error {
 		return e
 	}
 	b, _ := json.Marshal(Profile{root, kind, "registered by installed Gateway"})
-	if e = checkAncestors(registryPath(local, root)); e != nil {
-		return e
-	}
-	return os.WriteFile(registryPath(local, root), b, 0600)
+	return writeMetadata(registryPath(local, root), b)
 }
 func Unregister(local, root string) {
-	if local != "" {
-		_ = os.Remove(registryPath(local, root))
+	if local == "" {
+		return
+	}
+	path := registryPath(local, root)
+	dir, err := pinDirectory(filepath.Dir(path))
+	if err != nil {
+		return
+	}
+	defer dir.Close()
+	name := filepath.Base(path)
+	if st, err := dir.Lstat(name); err == nil && st.Mode().IsRegular() && checkAncestors(path) == nil {
+		_ = dir.Remove(name)
 	}
 }
 func Discover(local, install string) []Profile {
@@ -277,7 +349,7 @@ func ProtectedPaths(root string) []string {
 }
 
 var rootFiles = map[string]bool{
-	"settings.json": true, "appearance.json": true, "compatibility.json": true, "setup.json": true, "runtime.json": true,
+	"settings.json": true, "appearance.json": true, "browser-origin.json": true, "compatibility.json": true, "setup.json": true, "runtime.json": true,
 	"bitcoin-peers.json": true, "bitcoin-peers-v2.json": true, "cache-index.json": true, "coverage.json": true, "sync-state.json": true,
 	"core-block-locator-v1.bin": true, "core-block-mount-v1.json": true, "headers.bin": true,
 	"discovery-ledger-v1.wal": true, ".discovery-checkpoint.tmp": true, "windows-tray-v1.ps1": true,
@@ -436,13 +508,24 @@ func Execute(p Plan, lock *Lock) Result {
 		r.Errors = append(r.Errors, "exclusive profile lock required")
 		return r
 	}
-	if _, e := safeRoot(p.Root); e != nil {
+	root, e := safeRoot(p.Root)
+	if e != nil {
 		r.Errors = append(r.Errors, e.Error())
 		return r
 	}
+	dir, e := pinDirectory(root)
+	if e != nil {
+		r.Errors = append(r.Errors, e.Error())
+		return r
+	}
+	defer dir.Close()
 	// Validate the entire confirmation before deleting anything. Configuration
 	// may define protected mounts, so a late change must abort the whole plan.
 	for _, item := range p.Items {
+		if filepath.Clean(item.Path) != item.Path || samePath(root, item.Path) || !within(root, item.Path) {
+			r.Errors = append(r.Errors, "file outside the cleanup root: "+item.Path)
+			continue
+		}
 		if e := unchanged(item); e != nil {
 			r.Errors = append(r.Errors, e.Error())
 		}
@@ -461,7 +544,12 @@ func Execute(p Plan, lock *Lock) Result {
 			r.Errors = append(r.Errors, e.Error())
 			continue
 		}
-		st, e := os.Lstat(item.Path)
+		relative, e := filepath.Rel(root, item.Path)
+		if e != nil {
+			r.Errors = append(r.Errors, e.Error())
+			continue
+		}
+		st, e := dir.Lstat(relative)
 		if os.IsNotExist(e) {
 			continue
 		}
@@ -473,7 +561,7 @@ func Execute(p Plan, lock *Lock) Result {
 			r.Errors = append(r.Errors, "file changed after preview: "+item.Path)
 			continue
 		}
-		if e = os.Remove(item.Path); e != nil {
+		if e = dir.Remove(relative); e != nil {
 			r.Errors = append(r.Errors, e.Error())
 			continue
 		}
@@ -493,8 +581,12 @@ func Execute(p Plan, lock *Lock) Result {
 	}
 	sort.Slice(ordered, func(i, j int) bool { return len(ordered[i]) > len(ordered[j]) })
 	for _, d := range ordered {
-		if checkAncestors(d) == nil {
-			_ = os.Remove(d)
+		relative, err := filepath.Rel(root, d)
+		if err != nil || checkAncestors(d) != nil {
+			continue
+		}
+		if st, err := dir.Lstat(relative); err == nil && st.IsDir() {
+			_ = dir.Remove(relative)
 		}
 	}
 	return r

@@ -72,6 +72,56 @@ func (p *byteParser) varIntRaw() (uint64, []byte, error) {
 	return v, p.b[start:p.off], err
 }
 
+// A witness is a CompactSize vector of byte strings. Even an empty element
+// takes a length byte. Script stack limits are not wire format limits.
+// Check the complete encoding before allocating an item directory. A caller
+// that only needs the stripped transaction never constructs that directory.
+func (p *byteParser) witnessStack(laterInputs int, keep bool) ([]string, error) {
+	// Leave a count byte for each subsequent input, then the locktime.
+	if laterInputs < 0 || p.remaining() < 5 || laterInputs > p.remaining()-5 {
+		return nil, io.ErrUnexpectedEOF
+	}
+	end := len(p.b) - 4 - laterInputs
+	w := byteParser{b: p.b[p.off:end]}
+	n, _, err := w.varIntRaw()
+	if err != nil {
+		return nil, err
+	}
+	if n > uint64(w.remaining()) || n > maxMessageSize {
+		return nil, fmt.Errorf("witness item count exceeds available bytes")
+	}
+	scan := w
+	if err := scan.witnessItems(int(n), nil); err != nil {
+		return nil, err
+	}
+	var items []string
+	if keep {
+		items = make([]string, int(n))
+		if err := w.witnessItems(int(n), items); err != nil {
+			return nil, err
+		}
+	}
+	p.off += scan.off
+	return items, nil
+}
+
+func (p *byteParser) witnessItems(count int, dst []string) error {
+	for i := 0; i < count; i++ {
+		size, _, err := p.varIntRaw()
+		if err != nil {
+			return err
+		}
+		if size > uint64(p.remaining()) {
+			return io.ErrUnexpectedEOF
+		}
+		if dst != nil && size != 0 {
+			dst[i] = hex.EncodeToString(p.b[p.off : p.off+int(size)])
+		}
+		p.off += int(size)
+	}
+	return nil
+}
+
 type blockTarget struct {
 	Height             int64
 	HashDisplay        string
@@ -563,11 +613,22 @@ func parseBlockDetailed(height int64, hashDisplay string, expectedHeader, payloa
 }
 
 func parseBlockAtTarget(target blockTarget, payload []byte, source string, fromCache bool) (result blockView, resultErr error) {
+	return parseBlockWithDetails(target, payload, source, fromCache, true)
+}
+
+// The raw window consumes only a verified body and its receipt. Preserve the
+// same wire parser and all validation, including coinbase scripts and witness.
+// The compact result stays private to retention. Table and explorer reads
+// always materialize the full display view from the original bytes.
+func parseBlockWithDetails(target blockTarget, payload []byte, source string, fromCache, details bool) (result blockView, resultErr error) {
 	height, hashDisplay, expectedHeader := target.Height, target.HashDisplay, target.ExpectedHeader
 	started := time.Now()
 	defer func() { result.sourceTiming.decodeNanoseconds = time.Since(started).Nanoseconds() }()
 	if len(payload) < 81 {
 		return blockView{}, fmt.Errorf("short block")
+	}
+	if len(payload) > maxMessageSize {
+		return blockView{}, fmt.Errorf("block weight exceeds limit")
 	}
 	h := payload[:80]
 	localHeaderMatch := len(expectedHeader) == 80
@@ -597,7 +658,7 @@ func parseBlockAtTarget(target blockTarget, payload []byte, source string, fromC
 	inputCount, outputCount, segwitCount := 0, 0, 0
 	var totalOutput uint64
 	for i := uint64(0); i < txCount; i++ {
-		tx, err := parseTransaction(p, int(i))
+		tx, err := parseTransactionWithDetails(p, int(i), details || i == 0)
 		if err != nil {
 			return blockView{}, fmt.Errorf("transaction %d: %w", i, err)
 		}
@@ -614,7 +675,7 @@ func parseBlockAtTarget(target blockTarget, payload []byte, source string, fromC
 	if p.off != len(payload) {
 		return blockView{}, fmt.Errorf("decoded %d bytes but block contains %d bytes", p.off, len(payload))
 	}
-	merkle := merkleRoot(hashes)
+	merkle, mutated := merkleTree(hashes)
 	computedMerkle := reverseHex(merkle[:])
 	headerMerkle := reverseHex(h[36:68])
 	weight := strippedBytes*3 + len(payload)
@@ -623,7 +684,7 @@ func parseBlockAtTarget(target blockTarget, payload []byte, source string, fromC
 	if !merkleOK {
 		return blockView{}, fmt.Errorf("transaction Merkle root mismatch: block rejected")
 	}
-	if merkleMutated(hashes) {
+	if mutated {
 		return blockView{}, fmt.Errorf("mutated transaction Merkle tree: block rejected")
 	}
 	if !txs[0].Coinbase {
@@ -665,12 +726,19 @@ func parseBlockAtTarget(target blockTarget, payload []byte, source string, fromC
 		state = "header_anchored"
 		note = "Block hash, proof-of-work, local header-chain position and transaction Merkle root are verified. This does not by itself mean every Bitcoin consensus rule has been executed locally."
 	}
-	txs = annotateCoordinates(height, txs)
+	if details {
+		txs = annotateCoordinates(height, txs)
+	}
+	proof := newVerifiedBlockBytes(height, strings.ToLower(hashDisplay), txCount, payload)
+	proof.headerMatched = localHeaderMatch
+	proof.shippedHashMatched = target.ChainAuthority == shippedHashAuthority
+	proof.strippedBytes = strippedBytes
+	proof.original = proof.verifiedBlockIdentity
 
 	return blockView{
 		CoinbaseMessage:  coinbaseMessageForTransactions(txs),
 		verifiedRaw:      append([]byte(nil), payload...),
-		verifiedRawProof: newVerifiedBlockBytes(height, strings.ToLower(hashDisplay), txCount, payload),
+		verifiedRawProof: proof,
 		Coordinate: func() string {
 			if height >= 0 {
 				return strconv.FormatInt(height, 10)
@@ -716,6 +784,10 @@ func parseBlockAtTarget(target blockTarget, payload []byte, source string, fromC
 }
 
 func parseTransaction(p *byteParser, index int) (transactionView, error) {
+	return parseTransactionWithDetails(p, index, true)
+}
+
+func parseTransactionWithDetails(p *byteParser, index int, details bool) (transactionView, error) {
 	start := p.off
 	versionBytes, err := p.read(4)
 	if err != nil {
@@ -743,7 +815,11 @@ func parseTransaction(p *byteParser, index int) (transactionView, error) {
 		return transactionView{}, fmt.Errorf("implausible input count")
 	}
 	stripped.Write(vinRaw)
-	inputs := make([]inputView, 0, vinCount)
+	var inputs []inputView
+	if details {
+		inputs = make([]inputView, 0, vinCount)
+	}
+	isCoinbase := false
 	for i := uint64(0); i < vinCount; i++ {
 		inStart := p.off
 		prevHash, err := p.read(32)
@@ -773,6 +849,12 @@ func parseTransaction(p *byteParser, index int) (transactionView, error) {
 		sequence := binary.LittleEndian.Uint32(seqBytes)
 		stripped.Write(p.b[inStart:p.off])
 		coinbase := isZero(prevHash) && vout == 0xffffffff
+		if vinCount == 1 {
+			isCoinbase = coinbase
+		}
+		if !details {
+			continue
+		}
 		iv := inputView{N: int(i), ScriptSig: hex.EncodeToString(script), Sequence: sequence, Coinbase: coinbase,
 			wireOffset: inStart, scriptOffset: p.off - 4 - len(script)}
 		if !coinbase {
@@ -790,7 +872,10 @@ func parseTransaction(p *byteParser, index int) (transactionView, error) {
 		return transactionView{}, fmt.Errorf("implausible output count")
 	}
 	stripped.Write(voutRaw)
-	outputs := make([]outputView, 0, voutCount)
+	var outputs []outputView
+	if details {
+		outputs = make([]outputView, 0, voutCount)
+	}
 	var outputSats uint64
 	for i := uint64(0); i < voutCount; i++ {
 		outStart := p.off
@@ -810,13 +895,15 @@ func parseTransaction(p *byteParser, index int) (transactionView, error) {
 			return transactionView{}, err
 		}
 		stripped.Write(p.b[outStart:p.off])
-		typ, address := describeScript(script)
-		var destination string
-		if typ == "p2pk" {
-			_, destination = describeDestinationScript(script)
+		if details {
+			typ, address := describeScript(script)
+			var destination string
+			if typ == "p2pk" {
+				_, destination = describeDestinationScript(script)
+			}
+			outputs = append(outputs, outputView{N: int(i), ValueSats: value, ScriptPubKey: hex.EncodeToString(script), Type: typ, Address: address, Destination: destination,
+				wireOffset: outStart, scriptOffset: p.off - len(script)})
 		}
-		outputs = append(outputs, outputView{N: int(i), ValueSats: value, ScriptPubKey: hex.EncodeToString(script), Type: typ, Address: address, Destination: destination,
-			wireOffset: outStart, scriptOffset: p.off - len(script)})
 		if value > 2100000000000000 || outputSats > 2100000000000000-value {
 			return transactionView{}, fmt.Errorf("output value outside Bitcoin money range")
 		}
@@ -824,38 +911,19 @@ func parseTransaction(p *byteParser, index int) (transactionView, error) {
 	}
 
 	if segwit {
-		for i := range inputs {
-			inputs[i].witnessOffset = p.off
-			items, _, err := p.varIntRaw()
+		nonempty := false
+		for i := 0; i < int(vinCount); i++ {
+			pos := p.off
+			w, err := p.witnessStack(int(vinCount)-i-1, details)
 			if err != nil {
 				return transactionView{}, err
 			}
-			if items > 100000 {
-				return transactionView{}, fmt.Errorf("implausible witness item count")
-			}
-			w := make([]string, 0, items)
-			for j := uint64(0); j < items; j++ {
-				itemLen, _, err := p.varIntRaw()
-				if err != nil {
-					return transactionView{}, err
-				}
-				if itemLen > uint64(p.remaining()) {
-					return transactionView{}, io.ErrUnexpectedEOF
-				}
-				item, err := p.read(int(itemLen))
-				if err != nil {
-					return transactionView{}, err
-				}
-				w = append(w, hex.EncodeToString(item))
-			}
-			inputs[i].Witness = w
-		}
-	}
-	if segwit {
-		nonempty := false
-		for _, in := range inputs {
-			if len(in.Witness) > 0 {
-				nonempty = true
+			// witnessStack validated a canonical CompactSize. Zero has
+			// exactly one representation, including on the no-copy path.
+			nonempty = nonempty || p.b[pos] != 0
+			if details {
+				inputs[i].witnessOffset = pos
+				inputs[i].Witness = w
 			}
 		}
 		if !nonempty {
@@ -877,7 +945,7 @@ func parseTransaction(p *byteParser, index int) (transactionView, error) {
 		wtxHash = hash256(rawTx)
 	}
 	weight := len(strippedTx)*3 + len(rawTx)
-	coinbase := len(inputs) == 1 && inputs[0].Coinbase
+
 	return transactionView{
 		wireOffset:   start,
 		Index:        index,
@@ -886,13 +954,13 @@ func parseTransaction(p *byteParser, index int) (transactionView, error) {
 		Version:      version,
 		LockTime:     lockTime,
 		Segwit:       segwit,
-		Coinbase:     coinbase,
+		Coinbase:     isCoinbase,
 		Size:         len(rawTx),
 		StrippedSize: len(strippedTx),
 		Weight:       weight,
 		VSize:        (weight + 3) / 4,
-		InputCount:   len(inputs),
-		OutputCount:  len(outputs),
+		InputCount:   int(vinCount),
+		OutputCount:  int(voutCount),
 		OutputSats:   outputSats,
 		Inputs:       inputs,
 		Outputs:      outputs,
@@ -901,24 +969,36 @@ func parseTransaction(p *byteParser, index int) (transactionView, error) {
 }
 
 func merkleRoot(hashes [][32]byte) [32]byte {
+	root, _ := merkleTree(hashes)
+	return root
+}
+
+// Check for equal siblings while computing the transaction tree. A duplicated
+// odd tail is padding, never a second real sibling. Keep caller-owned hashes
+// intact and compact the working copy in place at each successive level.
+func merkleTree(hashes [][32]byte) ([32]byte, bool) {
 	if len(hashes) == 0 {
-		return [32]byte{}
+		return [32]byte{}, false
 	}
 	level := append([][32]byte(nil), hashes...)
+	mutated := false
 	for len(level) > 1 {
-		if len(level)%2 == 1 {
-			level = append(level, level[len(level)-1])
-		}
-		next := make([][32]byte, 0, len(level)/2)
 		for i := 0; i < len(level); i += 2 {
-			buf := make([]byte, 64)
-			copy(buf[:32], level[i][:])
-			copy(buf[32:], level[i+1][:])
-			next = append(next, hash256(buf))
+			right := i
+			if i+1 < len(level) {
+				right = i + 1
+				if level[i] == level[right] {
+					mutated = true
+				}
+			}
+			var pair [64]byte
+			copy(pair[:32], level[i][:])
+			copy(pair[32:], level[right][:])
+			level[i/2] = hash256(pair[:])
 		}
-		level = next
+		level = level[:(len(level)+1)/2]
 	}
-	return level[0]
+	return level[0], mutated
 }
 
 func isZero(b []byte) bool {

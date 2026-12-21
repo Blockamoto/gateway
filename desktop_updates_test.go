@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"./internal/testlink"
 	"./internal/updateapply"
 	"./internal/updates"
 )
@@ -399,9 +400,7 @@ func Test064DesktopRefusesLinkedProfileUpdatePaths(t *testing.T) {
 	outside := filepath.Join(root, "outside")
 	os.MkdirAll(profile, 0700)
 	os.MkdirAll(outside, 0700)
-	if e := os.Symlink(outside, filepath.Join(profile, "updates")); e != nil {
-		t.Skipf("symlink creation unavailable: %v", e)
-	}
+	testlink.Make(t, outside, filepath.Join(profile, "updates"))
 	f := desktopUpdateFixture064(t)
 	u := newDesktopUpdater(profile, filepath.Join(root, "GatewayClient.exe"), "0.6.3", nil, func() bool { return true }, nil)
 	if e := u.configure("https://updates.example.org", f.key.PublicKey, false); e == nil {

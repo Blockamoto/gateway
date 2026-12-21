@@ -188,7 +188,7 @@ func (a *app) indexDeleteReviewLocked(ctx context.Context, id string, rangeScope
 	if err = a.loadIndexQueueLocked(); err != nil {
 		return r, err
 	}
-	if a.indexCancel != nil {
+	if a.indexCancel != nil || a.rawRange.snapshot().locked() {
 		r.Blockers = append(r.Blockers, "Pause or stop the active indexing run before deleting a saved index.")
 	}
 	stamps := []indexDeletePathStamp{}

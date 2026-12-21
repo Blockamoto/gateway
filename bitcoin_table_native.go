@@ -300,6 +300,11 @@ func (h *tableSegmentHead) findHeight(pin tableStorePin, height int64) (int, err
 // Only handleTableBlock calls this after an ordinary local miss. Neither
 // tableOpenBlock, its shared MRU nor an explicit /fetch is modified.
 func (a *app) openSavedBitcoinTableBlock(ctx context.Context, target blockTarget, selected *nativeTableHint) (workbenchSourceBlock, error) {
+	return a.openTableBlockScoped(ctx, target, selected, false)
+}
+
+// A rolling window can expire. It cannot satisfy a permanent Raw request.
+func (a *app) openTableBlockScoped(ctx context.Context, target blockTarget, selected *nativeTableHint, permanent bool) (workbenchSourceBlock, error) {
 	var empty workbenchSourceBlock
 	if a.dataDir == "" || len(target.ExpectedHeader) != 80 {
 		return empty, errTableMissing
@@ -344,7 +349,7 @@ func (a *app) openSavedBitcoinTableBlock(ctx context.Context, target blockTarget
 				return empty, err
 			}
 			head, err := pin.readHead(id)
-			if err != nil || !head.Plan.Fields.nativeCandidate() || target.Height < head.Plan.From || target.Height > head.Through {
+			if err != nil || permanent && head.Window != nil || !head.Plan.Fields.nativeCandidate() || target.Height < head.Plan.From || target.Height > head.Through {
 				continue
 			}
 			body, err := a.savedSegmentNativeLocked(ctx, pin, &head, target)

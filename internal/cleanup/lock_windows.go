@@ -59,7 +59,9 @@ func isReparse(path string) bool {
 		return true
 	}
 	a, e := syscall.GetFileAttributes(p)
-	return e == nil && a&0x400 != 0
+	// Callers already observed this entry. If it changed or its attributes
+	// can no longer be read, it is unsafe for cleanup.
+	return e != nil || a&syscall.FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 func processAlive(pid int) bool {
 	if pid <= 0 {

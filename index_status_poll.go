@@ -133,7 +133,7 @@ func statusObservation(mode string, at time.Time, refreshing bool) *indexStatusO
 func (a *app) refreshIndexStatusProgress(out *indexStatusView) string {
 	var progressErrors []string
 	out.Run = a.indexRunSnapshot()
-	out.RawTrack = rawTrackFor(out.Run)
+	a.setRawProgress(out)
 	if out.Run.Error != "" {
 		progressErrors = append(progressErrors, "run: "+out.Run.Error)
 	}

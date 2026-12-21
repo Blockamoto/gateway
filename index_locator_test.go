@@ -9,6 +9,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"./internal/testlink"
+	"./internal/updateapply"
 )
 
 func locatorShardFixture064(t *testing.T) (*indexStore, string, []byte) {
@@ -191,8 +194,9 @@ func TestIndexLocatorLinkCannotMutateExternalFile(t *testing.T) {
 	if err = os.WriteFile(external, sentinel, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.Symlink(external, path); err != nil {
-		t.Skip("OS does not permit symlink fixture:", err)
+	testlink.Make(t, external, path)
+	if updateapply.CheckPath(path) == nil {
+		t.Fatal("linked locator file allowed")
 	}
 	raw, _ := encodeIndexLocator(indexLocatorRecord{TxID: key, Commit: strings.Repeat("b", 64), Height: 0})
 	indexLocatorMu.Lock()

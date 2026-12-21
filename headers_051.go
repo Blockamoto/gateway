@@ -16,21 +16,68 @@ import (
 	"time"
 )
 
+// A peer may be many thousands of blocks behind the selected chain. A
+// byte-identical response is useful as one extra locator on that connection.
+// Never use the peer's advertised height for this, as a chain anchor, to
+// select a block provider, or as evidence of a higher-work branch.
+type headerOverlapPoint struct {
+	height int64
+	hash   [32]byte
+}
+
 func makeChainLocator(path string) ([]byte, map[[32]byte]int64, error) {
+	return makeChainLocatorWithOverlap(path, headerOverlapPoint{}, headerOverlapPoint{})
+}
+
+// While walking a common prefix, behave like a locator built from a
+// candidate file ending at cursor. At the start of the next exchange, keep
+// the normal tip-first locator and add the last match in descending order
+// only if the selected file still contains exactly that hash at that height.
+func makeChainLocatorWithOverlap(path string, cursor, hint headerOverlapPoint) ([]byte, map[[32]byte]int64, error) {
 	st, e := os.Stat(path)
 	if e != nil {
 		return nil, nil, e
 	}
+	if st.Size() < 80 || st.Size()%80 != 0 || !st.Mode().IsRegular() {
+		return nil, nil, fmt.Errorf("incomplete header file for chain locator")
+	}
 	last := st.Size()/80 - 1
+	if cursor.height > 0 {
+		if cursor.height > last {
+			return nil, nil, fmt.Errorf("selected header prefix changed during comparison")
+		}
+		last = cursor.height
+		hint = headerOverlapPoint{}
+	}
+	if hint.height >= last {
+		hint = headerOverlapPoint{}
+	}
 	positions := map[[32]byte]int64{}
 	hashes := [][32]byte{}
 	step := int64(1)
 	for h := last; h >= 0; {
+		if hint.height > h {
+			matched, err := readHeaderAt(path, hint.height)
+			if err != nil {
+				return nil, nil, err
+			}
+			if hash256(matched) == hint.hash {
+				positions[hint.hash] = hint.height
+				hashes = append(hashes, hint.hash)
+			}
+			hint = headerOverlapPoint{}
+		}
+		if hint.height == h {
+			hint = headerOverlapPoint{}
+		}
 		raw, e := readHeaderAt(path, h)
 		if e != nil {
 			return nil, nil, e
 		}
 		hash := hash256(raw)
+		if cursor.height > 0 && h == cursor.height && hash != cursor.hash {
+			return nil, nil, fmt.Errorf("selected header prefix changed during comparison")
+		}
 		positions[hash] = h
 		hashes = append(hashes, hash)
 		if h == 0 {
@@ -115,6 +162,74 @@ func verifyConnectedHeaderWithReader(read func(int64) ([]byte, error), height in
 	return nil
 }
 
+// Only an entire matching batch may avoid staging a candidate. Read a
+// bounded view of the existing header file including one retarget period.
+// Check every byte and the same proof of work, linkage, time and difficulty
+// rules as append. Any different or extending page takes the normal path.
+func (a *app) matchSelectedHeaders(ctx context.Context, count, parent int64, headers [][]byte) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if parent < 0 || parent >= count || len(headers) == 0 || len(headers) > 2000 || count > (1<<63-1)/80 {
+		return false, fmt.Errorf("invalid header comparison range")
+	}
+	if int64(len(headers)) > count-1-parent {
+		return false, nil
+	}
+	a.headerChainMu.RLock()
+	defer a.headerChainMu.RUnlock()
+	file, err := os.Open(a.headersPath)
+	if err != nil {
+		return false, err
+	}
+	defer file.Close()
+	st, err := file.Stat()
+	if err != nil {
+		return false, err
+	}
+	if !st.Mode().IsRegular() || st.Size() != count*80 {
+		return false, fmt.Errorf("selected header file changed before comparison")
+	}
+	from := max(int64(0), parent+1-2016)
+	end := parent + int64(len(headers)) + 1
+	selected := make([]byte, 80*(end-from))
+	if _, err = file.ReadAt(selected, from*80); err != nil {
+		return false, err
+	}
+	read := func(h int64) ([]byte, error) {
+		if h < from || h >= end {
+			return nil, fmt.Errorf("header dependency outside comparison window")
+		}
+		offset := (h - from) * 80
+		return selected[offset : offset+80], nil
+	}
+	for i, header := range headers {
+		b, e := read(parent + 1 + int64(i))
+		if e != nil {
+			return false, e
+		}
+		if !bytes.Equal(b, header) {
+			return false, nil
+		}
+	}
+	for i, header := range headers {
+		if err = ctx.Err(); err != nil {
+			return false, err
+		}
+		if err = verifyConnectedHeaderWithReader(read, parent+1+int64(i), header); err != nil {
+			return false, err
+		}
+	}
+	current, err := os.Stat(a.headersPath)
+	if err != nil {
+		return false, err
+	}
+	if !os.SameFile(st, current) || st.Size() != current.Size() || !st.ModTime().Equal(current.ModTime()) {
+		return false, fmt.Errorf("selected header file changed during comparison")
+	}
+	return true, ctx.Err()
+}
+
 // The canonical file is never truncated to an unproven fork. A competing branch
 // is linked and checked in a separate file, then compared by accumulated work.
 func (a *app) syncIndependentHeaders(ctx context.Context) error {
@@ -136,6 +251,7 @@ func (a *app) syncIndependentHeaders(ctx context.Context) error {
 	canonical := a.headersPath
 	working := canonical
 	forkStart := int64(-1)
+	var cursor headerOverlapPoint
 	candidatePath := canonical + ".candidate"
 	defer os.Remove(candidatePath)
 	defer os.Remove(headerAppendMarkerPath051(candidatePath))
@@ -145,7 +261,11 @@ func (a *app) syncIndependentHeaders(ctx context.Context) error {
 		if e := ctx.Err(); e != nil {
 			return e
 		}
-		req, locators, e := makeChainLocator(working)
+		var hint headerOverlapPoint
+		if working == canonical {
+			hint = s.headerOverlap
+		}
+		req, locators, e := makeChainLocatorWithOverlap(working, cursor, hint)
 		if e != nil {
 			return e
 		}
@@ -163,6 +283,9 @@ func (a *app) syncIndependentHeaders(ctx context.Context) error {
 		if len(headers) == 0 {
 			state := "current"
 			note := "Caught up with this Bitcoin peer; its advertised target is only an estimate."
+			if cursor.height > 0 {
+				note = "This peer supplied only headers already on the selected chain."
+			}
 			if working != canonical {
 				state = "waiting"
 				note = "Competing checked headers have not exceeded the selected chain's work."
@@ -177,6 +300,9 @@ func (a *app) syncIndependentHeaders(ctx context.Context) error {
 			s.close("Headers do not follow the supplied chain locator")
 			return fmt.Errorf("headers do not connect to a supplied locator")
 		}
+		if cursor.height > 0 && (height != cursor.height || parent != cursor.hash) {
+			return fmt.Errorf("peer changed branch during a candidate check")
+		}
 		info, e := os.Stat(working)
 		if e != nil {
 			return e
@@ -185,6 +311,17 @@ func (a *app) syncIndependentHeaders(ctx context.Context) error {
 		if height != count-1 {
 			if working != canonical {
 				return fmt.Errorf("peer changed branch during a candidate check")
+			}
+			same, err := a.matchSelectedHeaders(ctx, count, height, headers)
+			if err != nil {
+				return err
+			}
+			if same {
+				cursor = headerOverlapPoint{height: height + int64(len(headers)), hash: hash256(headers[len(headers)-1])}
+				s.headerOverlap = cursor
+				// Do not promote the height or publish coverage. Continue from the
+				// verified match, so a later page can still reveal a genuine fork.
+				continue
 			}
 			forkStart = height + 1
 			source, e := os.Open(canonical)
@@ -208,6 +345,7 @@ func (a *app) syncIndependentHeaders(ctx context.Context) error {
 			working = candidatePath
 			count = height + 1
 		}
+		cursor = headerOverlapPoint{}
 		count, e = a.appendCheckedHeaders(ctx, working, count, headers)
 		if e != nil {
 			s.close(e.Error())

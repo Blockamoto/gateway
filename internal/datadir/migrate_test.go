@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"../cleanup"
+	"../testlink"
 )
 
 func moveFixture(t *testing.T) (install, local, source, target string) {
@@ -93,9 +94,7 @@ func Test068MoveBlocksBusyAndUnrecognizedProfiles(t *testing.T) {
 					t.Fatal(e)
 				}
 			case "linked":
-				if e := os.Symlink(filepath.Join(source, "headers"), filepath.Join(source, "link")); e != nil {
-					t.Skip(e)
-				}
+				testlink.Make(t, filepath.Join(source, "headers"), filepath.Join(source, "link"))
 			case "pending-update":
 				mustWrite(t, filepath.Join(source, "updates", "stage.json"), []byte(`{"apply_plan_path":"missing"}`))
 			case "two-sources":

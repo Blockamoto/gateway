@@ -239,6 +239,7 @@ window.GatewayBitcoinSheet=(()=>{
           panel.scrollTop+=rect.top-bounds.top-inset;
       }
       if(openChild)return target.open();
+      return target.line;
     }
     const fieldsFor=k=>k===primary?['from','to']:['min.'+k,'max.'+k,'q.'+k,'eq.'+k];
     function hasFilter(k){return fieldsFor(k).some(f=>Object.hasOwn(query,f));}
@@ -492,6 +493,13 @@ window.GatewayBitcoinSheet=(()=>{
         sorts.append(action);
       }
       menu.append(heading,sorts);
+      if(formulas?.indexTabs&&window.GatewayGlobalTables){
+        const level=blocks&&headerKeys.includes(k)?'headers':kind;
+        const browse=button('Open as table','Open '+display(k)+' across indexed blocks',()=>{
+          close();window.GatewayGlobalTables.choose(doc,level,kind+'.'+k);
+        });
+        browse.className='tf-open-field';menu.append(browse);
+      }
       function control(label,accessible,type,value){
         const group=el('label',label);
         const n=el(type==='select'?'select':'input');
@@ -686,14 +694,16 @@ window.GatewayBitcoinSheet=(()=>{
         function open(){
           if(!opened.has(identity)){
             const child=view?.panel||el('div',undefined,'sheet-expanded');
-            const entry={child,controller:view?null:new AbortController()};
+            const entry={child,controller:new AbortController()};
+            const local=AbortSignal.any([signal,entry.controller.signal]);
             opened.set(identity,entry);inner.append(child);
             toggle.setAttribute('aria-expanded','true');
             if(view){
               if(view.header&&!view.headerGrid)view.headerGrid=headerGrid(view.header,data);
               entry.ready=view.open();
             }
-            else expand(child,data,AbortSignal.any([signal,entry.controller.signal]));
+            else if(kind!=='script')expand(child,data,local);
+            window.GatewayTableChildren?.attach(child,kind,data,coords,ancestors,local);
           }
           const {child,ready}=opened.get(identity);
           for(const n of child.querySelectorAll('.btc-sheet'))n.gatewaySheet?.applyFields();
@@ -739,7 +749,7 @@ window.GatewayBitcoinSheet=(()=>{
             }
             const content=el('div',undefined,'sheet-value');
             if(k===primary){
-              if(kind!=='script')content.append(toggle);
+              if(kind!=='script'||window.GatewayTableChildren?.books().some(b=>b.data.recipe.child.parent==='script'))content.append(toggle);
               const coordinate=['blocks','transactions','inputs','outputs'].includes(kind);
               content.append(el('span',coordinate?blocator({...coords,...data}):number(pos)));
             }
@@ -918,6 +928,9 @@ window.GatewayBitcoinSheet=(()=>{
       }
     }
     if(initialHeight!==undefined)query.from=String(initialHeight);
+    if(kind==='script')doc.addEventListener('gateway:tables-changed',()=>{
+      if(!signal.aborted&&displayed.length)render(displayed);
+    },{signal});
     ready=load(0);
     sheet.dataset.sheetKind=kind;
     // The editor asks exactly one open grid to reveal a saved field. Wait
@@ -950,7 +963,7 @@ window.GatewayBitcoinSheet=(()=>{
     signal.addEventListener('abort',()=>flash?.(),{once:true});
     sheet.gatewaySheet={refresh,reveal,revealColumn,applyFields,suspend};
     if(blocks&&formulas?.indexTabs&&window.GatewayTableIndexTabs){
-      indexTabs=window.GatewayTableIndexTabs.mount({doc,parent,sheet,pager,footer,formulas,signal,resume});
+      indexTabs=window.GatewayTableIndexTabs.mount({doc,parent,sheet,pager,footer,formulas,signal,resume,restore:initialHeight===undefined});
       sheet.gatewaySheet.indexTabs=indexTabs;
     }
     return sheet.gatewaySheet;

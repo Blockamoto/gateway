@@ -301,7 +301,9 @@
     assert(Number.isSafeInteger(sourceFrom)&&sourceFrom>=0&&sourceFrom<=from,'Invalid saved source boundary.');
     const state={mode,recipe,book,revision,pins,sourceFrom,from,to,next:from,tables:{},count:0,size:0,summary:{}};
     if(mode==='fields'){
-      const plan=host.GatewayExpressions.compile({...book,columns});
+      assert(!stream||!book.child,'Child results require regular field windows.');
+      const plan=book.child?host.GatewayExpressions.childPlan(book.child,columns,book.external):
+        host.GatewayExpressions.compile({...book,columns});
       assert(expected===plan.fingerprint,'Recipe changed before execution.');
       assert(plan.fields.length>0,'Add a formula to the recipe first.');
       if(!stream){
@@ -309,6 +311,12 @@
         assert(!problem,problem);
       }
       state.plan=plan;
+      if(book.child){
+        // No matches is still a completed scan with typed, empty columns.
+        const table=state.tables[book.child.parent]=new Vectors();
+        for(const key of ['occurrence','transaction_ordinal',...plan.fields.map(f=>f.name)])table.values.set(key,[]);
+        for(const {name,scope} of plan.fields)state.summary[scope+'.'+name]={known:0,empty:0,unknown:0};
+      }
       state.children=plan.fields.flatMap(f=>f.children);
       if(host.GatewayExpressions.historyFrom(plan.fields)!=null)state.history={};
       if(stream){
@@ -320,7 +328,7 @@
         state.needsWitness=plan.fields.some(f=>f.references.includes('parent_tx.wtxid')||
           f.scope==='transactions'&&(f.source===witness?.source||f.references.includes('wtxid')));
       }
-      state.columns=columns;
+      state.columns=plan.book?.columns||columns;
       state.hash=host.GatewayExpressions.compile({columns:{},formulas:[{scope:'transactions',source:'digest = REVERSE_BYTES(HASH256(raw_hex))'}]});
     }else if(mode==='state'){
       const problem=rangeIssue(mode,null,0,to);
@@ -400,11 +408,72 @@
       return {total,rows};
     }
   }
+  // Only scanner-owned capacity errors can cause an automatic retry.
+  // The failing block has not been committed. Re-run its complete prefix.
+  function capacity(state,message,height){
+    const error=Error(message);
+    if(state?.book?.child)error.childCapacity={height};
+    throw error;
+  }
   function add(name,row,state=job){
     const table=state.tables[name]??=[];
     if(table instanceof Vectors)table.push(row,state);
     else{state.size+=text(row).length;table.push(row);}
-    assert(++state.count<=resultLimits.rows&&state.size<=resultLimits.bytes,'Calculation is too large for this preview. Select fewer fields or a smaller range.');
+    if(++state.count>resultLimits.rows||state.size>resultLimits.bytes)capacity(state,'Calculation is too large for this preview. Select fewer fields or a smaller range.',state.next);
+  }
+  // One cursor per block (or preview). Preserve transaction ordinals across
+  // parent batches, including empty stacks and zero-count rows.
+  async function expand(plan,frames,parents,cursor,execute,emit){
+    const {book,counts,counter,values}=plan,scope=book.config.child.parent;
+    const evaluate=(config,engine,rows)=>config.external.length?execute({book:config,scope,rows}):
+      rows.map(({data,refs,...ctx})=>engine.evaluate(scope,data,{...ctx,resolve:k=>refs?.[k]}));
+    const inputs=new Set(values.fields.flatMap(f=>f.references));
+    let children=[],coordinates=[];
+    async function flush(){
+      if(!children.length)return;
+      const results=await evaluate(book.config,values,children);
+      results.forEach((result,i)=>emit(coordinates[i],result));
+      children=[];coordinates=[];
+    }
+    const sizes=await evaluate(counter,counts,frames);
+    for(const [i,parent] of parents.entries()){
+      const n=sizes[i]['Child count'];
+      assert(n!=null,'Child count unavailable. Check the parent data and count expression.');
+      if(cursor.scan&&typeof n==='bigint'&&n>BigInt(cursor.remaining))
+        capacity(job,'Child count exceeds the remaining row limit.',job.next);
+      assert(typeof n==='bigint'&&n>=0n&&n<=BigInt(cursor.remaining),
+        'Child count must be a nonnegative integer within the remaining row limit.');
+      cursor.remaining-=Number(n);
+      if(cursor.seen&&(parent.tx_index!==cursor.tx||parent.height!==cursor.height))cursor.ordinal=0;
+      cursor.seen=true;cursor.tx=parent.tx_index;cursor.height=parent.height;
+      if(!n)continue;
+      const data=Object.fromEntries(Object.entries(frames[i].data).filter(([key])=>inputs.has(key)));
+      for(let occurrence=0;occurrence<Number(n);occurrence++){
+        const extra={occurrence,transaction_ordinal:cursor.ordinal++};
+        coordinates.push({parent,extra});
+        children.push({...frames[i],data:{...data,...extra}});
+        if(children.length===100)await flush();
+      }
+    }
+    await flush();
+  }
+  async function childPreview({recipe,columns,rows,transactionOrdinal=0},external,execute){
+    assert(Array.isArray(rows)&&rows.length<=4096&&Number.isSafeInteger(transactionOrdinal)&&
+      transactionOrdinal>=0&&transactionOrdinal<=Number.MAX_SAFE_INTEGER-4096,'Invalid child preview range.');
+    const plan=host.GatewayExpressions.childPlan(recipe,columns,external);
+    const cursor={ordinal:transactionOrdinal,remaining:4096},output=[];
+    let size=0;
+    for(let i=0;i<rows.length;i+=100){
+      const batch=rows.slice(i,i+100);
+      await expand(plan,batch,batch.map(r=>r.data),cursor,execute,({parent,extra},values)=>{
+        const row={...identity(parent),...extra};
+        for(const {name} of plan.fields)row[name]=values[name];
+        size+=text(row).length*2;
+        assert(size<=resultLimits.bytes,'Preview too large. Choose fewer parent rows.');
+        output.push(row);
+      });
+    }
+    return {book:plan.book,rows:output};
   }
   async function runFormulas(block,parts,execute){
     const {book,columns,plan,hash}=job,fields=fill(block,parts);
@@ -426,7 +495,7 @@
     for(const scope of levels){
       const defs=plan.fields.filter(f=>f.scope===scope);
       if(!defs.length)continue;
-      const list=fields[scope];
+      const list=fields[scope],cursor={ordinal:0,remaining:resultLimits.rows-job.count,scan:true};
       if(!job.stream||scope==='blocks')job.tables[scope]??=new Vectors();
       const keys=new Set(defs.flatMap(f=>f.references)),sources=columns[scope].filter(k=>keys.has(k));
       for(let i=0;i<list.length;i+=100){
@@ -443,6 +512,19 @@
             ...(scope==='blocks'&&history?{history,blockHash:block.block_hash,previousHash:block.previous_hash}:{}),
             data:Object.fromEntries(sources.map(k=>[k,row[k]??null]))};
         });
+        if(book.child){
+          await expand(plan,rows,elements,cursor,execute,({parent,extra},values)=>{
+            const result={...identity(parent),...extra};
+            for(const {name} of defs){
+              assert(!Object.hasOwn(result,name),'Rename conflicting child field '+name+'.');
+              result[name]=values[name];
+              const entry=job.summary[scope+'.'+name]??={known:0,empty:0,unknown:0};
+              entry[values[name]==null?'unknown':'known']++;
+            }
+            add(scope,result);
+          });
+          continue;
+        }
         const computed=book.external.length?await execute({book,scope,rows,cellErrors:false}):
           rows.map(({data,refs,...context})=>plan.evaluate(scope,data,{...context,resolve:k=>refs[k]}));
         if(scope==='transactions'&&children.length)summaries.push(...computed);
@@ -625,7 +707,7 @@
     assert(job?.complete&&!job.partial,'Resolve the missing history before saving results.');
     const values={tables:job.tables,head:job.head,summary:job.summary};
     const bytes=new TextEncoder().encode(JSON.stringify(values,(_,v)=>typeof v==='bigint'?{$integer:v.toString()}:v));
-    assert(bytes.length<=55*1024*1024,'Select a shorter result range to save.');
+    if(bytes.length>55*1024*1024)capacity(job,'Select a shorter result range to save.',null);
     return bytes;
   }
   async function request(data,execute){
@@ -645,5 +727,5 @@
       default:throw Error('Unknown scan request.');
     }
   }
-  host.GatewayTableScan={request};
+  host.GatewayTableScan={request,childPreview};
 })(typeof window==='undefined'?globalThis:window);

@@ -171,7 +171,7 @@
 
 /* The field index is a profile-level result, distinct from browser drafts. */
 #workspace-table-panel .tf-tools #tf-index{font-weight:600}
-#tf-index[data-index-state=ready]::before,.tf-track[data-state=ready] .tf-track-manage::before{
+#tf-index[data-index-state=ready]::before,.tf-track .tf-track-manage[data-index-state=ready]::before{
   content:"";display:inline-block;width:6px;height:6px;border-radius:100%;background:var(--timeline-saved);margin-right:5px;vertical-align:2px
 }
 #tf-index-dialog{width:min(625px,calc(100vw - 24px));grid-template-columns:minmax(0,1fr);font-variant-numeric:tabular-nums}
@@ -360,4 +360,55 @@
   #tf-library-clear{margin:0}
   #tf-library .tf-actions button{padding:5px 8px;min-height:35px}
   .tf-lib-list{max-height:clamp(80px,calc(100dvh - 390px),460px)}
+}
+
+/* Editable child tables and the lazy preview inside an expanded parent. */
+#tf-tables-dialog{width:min(760px,calc(100vw - 24px));grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto auto}
+#tf-tables-dialog fieldset{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0;min-height:0;border:0;padding:3px 6px 6px 3px;margin:0;overflow:auto}
+#tf-tables-dialog :is(input,textarea,select):not([hidden]){width:100%}
+#tf-tables-dialog .tf-child-meta{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#tf-tables-dialog label{display:grid;gap:5px;font-weight:600;font-size:12px;line-height:1.5;min-width:0}
+.tf-child-bar{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+#tf-tables-dialog .tf-child-bar select{flex:1 1 155px}
+.tf-child-bar strong,#tf-table-delete{margin-right:auto}
+.tf-child-list{display:grid;gap:7px;min-width:0}
+#tf-tables-dialog .tf-child-fields{padding-block:5px;background:var(--panel);position:sticky;top:-3px;z-index:1}
+#tf-tables-dialog #tf-table-field-filter{width:auto;min-width:0;max-width:100%;flex:0 1 188px}
+#tf-tables-dialog .tf-child-input[hidden]{display:none}
+#tf-tables-dialog .tf-child-input{scroll-margin-top:58px}
+@media(max-width:480px){
+  #tf-tables-dialog #tf-table-field-filter{order:1;flex-basis:100%}
+  #tf-tables-dialog .tf-child-input{scroll-margin-top:110px}
+}
+.tf-child-input{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:6px}
+#tf-tables-dialog .tf-child-input textarea{min-height:46px;padding:6px 9px;line-height:1.45}
+#tf-tables-dialog details>.tf-child-bar{margin:8px 0}
+#tf-tables-dialog details textarea{min-height:115px}
+#tf-tables-dialog #tf-table-delete{color:var(--bad)}
+#tf-tables-dialog .tf-status{min-height:0}
+#tf-tables-dialog .tf-help p{overflow-wrap:anywhere}
+#tf-global-browser{
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr) auto;align-items:end;gap:8px;
+  background:color-mix(in srgb,var(--accent) 5%,var(--panel));border:1px solid var(--line);
+  padding:12px;border-radius:8px
+}
+#tf-global-browser strong{grid-column:1/-1;color:var(--accent);font-size:14px}
+#tf-global-browser :is(button,select){min-height:34px;text-overflow:ellipsis}
+#tf-tables-dialog .tf-global-editor-heading{margin-top:4px;font-size:14px}
+.sheet-filter-menu .tf-open-field{width:100%;color:var(--accent)}
+@media(max-width:520px){
+  #tf-global-browser{grid-template-columns:minmax(0,1fr) auto;padding:8px}
+  #tf-global-browser label:first-of-type{grid-column:1/-1}
+}
+.tf-child-rows,.tf-child-content{min-width:0;max-width:100%}
+.tf-child-content{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:8px;color:var(--text)}
+.tf-child-content .tf-child-bar span{margin-right:auto;font-size:12px;color:var(--muted)}
+.tf-child-scroll{overflow:auto;max-height:46vh;max-width:100%}
+.tf-child-grid{width:max-content;min-width:100%;border-collapse:separate;border-spacing:0;color:var(--text);font:12px/1.5 ui-monospace,Consolas,monospace}
+.tf-child-grid :is(th,td){border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:6px 9px;text-align:left;max-width:320px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+.tf-child-grid th{position:sticky;top:0;background:var(--panel);color:var(--muted);font-weight:600}
+.tf-child-grid [aria-current] td{background:color-mix(in srgb,var(--accent) 12%,var(--panel))}
+@media(max-width:470px){
+  #workspace-table-panel .tf-tools{flex-wrap:wrap}
+  #tf-tables-dialog .tf-child-meta{grid-template-columns:minmax(0,1fr)}
 }

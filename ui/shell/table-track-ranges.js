@@ -45,6 +45,62 @@
       }else band(context,bin.x,y,Math.max(1,bin.width),h);
     }
   }
+  // Resolve the frontmost colour before drawing. Translucent layers painted
+  // over one another would no longer match their individual field swatches.
+  // Work in physical pixels, bounded by the canvas even at full-chain zoom.
+  function paintLayers(ctx,width,h,dpr,view,layers,completed,dark){
+    const span=view.to-view.from+1;
+    if(span<1)return;
+    const front=new Int32Array(width),solid=new Int32Array(width);
+    function project(ranges,slot){
+      for(const {from,to} of ranges){
+        if(to<view.from)continue;
+        if(from>view.to)break;
+        const left=(Math.max(from,view.from)-view.from)*width/span;
+        const right=(Math.min(to,view.to)-view.from+1)*width/span;
+        const a=span<=width?Math.round(left):Math.ceil(left);
+        const b=span<=width?Math.round(right):Math.floor(right);
+        if(!slot){
+          // Never bridge a subpixel hole in the completion stripe.
+          if(b>a)ctx.fillRect(a/dpr,h-3,(b-a)/dpr,2);
+          continue;
+        }
+        if(b>a){front.fill(slot,a,b);solid.fill(slot,a,b);}
+        // A partly covered column gets a split band. Its centre shows the
+        // nearest fully covered layer below, or a gap if there is none.
+        if(span>width){
+          if(left<a)front[a-1]=-slot;
+          if(right>b)front[b]=-slot;
+        }
+      }
+    }
+    layers.forEach((layer,i)=>project(layer.ranges,i+1));
+    const alpha=ctx.globalAlpha,y=1,size=Math.max(1,h-5);
+    ctx.globalAlpha=alpha*.8;
+    for(let x=0;x<width;){
+      const slot=front[x],under=solid[x];
+      let end=x+1;
+      while(end<width&&front[end]===slot&&solid[end]===under)++end;
+      const left=x/dpr,w=(end-x)/dpr;
+      if(slot>0){
+        ctx.fillStyle=layers[slot-1].color;
+        ctx.fillRect(left,y,w,size);
+      }else if(slot<0){
+        const edge=Math.floor(size/3);
+        ctx.fillStyle=layers[-slot-1].color;
+        ctx.fillRect(left,y,w,edge);
+        ctx.fillRect(left,y+size-edge,w,edge);
+        if(under){
+          ctx.fillStyle=layers[under-1].color;
+          ctx.fillRect(left,y+edge,w,size-2*edge);
+        }
+      }
+      x=end;
+    }
+    ctx.globalAlpha=alpha;
+    ctx.fillStyle=dark?'#5ed694':'#157342';
+    project(completed,0);
+  }
   // Keep the configured start intact. Only the preview and the permission
   // estimate use the moving window, which includes its final block.
   function effective({from,to,keep}){
@@ -75,7 +131,7 @@
     const dpr=Math.min(2,win.devicePixelRatio||1);
     const dark=['dark','observatory'].includes(canvas.ownerDocument.documentElement.dataset.theme);
     const requested=requestWindow(marks,d,tip),sub=block!=null;
-    const key=[view.from,view.to,block?.kind,block?.height,healthy,dark,dpr,w,h,requested?.from,requested?.to,d.epoch].join('/');
+    const key=[view.from,view.to,block?.kind,block?.height,healthy,dark,dpr,w,h,requested?.from,requested?.to,d.color,d.epoch].join('/');
     if(cache.get(canvas)===key)return;
     cache.set(canvas,key);
     const {normalizeRanges,subtractRanges}=win.GatewayIndexTimeline;
@@ -93,6 +149,8 @@
     canvas.dataset.potential='[]';
     canvas.dataset.coverage=JSON.stringify(sub?[]:spans);
     canvas.dataset.saved=JSON.stringify(sub?[]:unverified);
+    const shown=sub?{from:block.height,to:block.height}:view;
+    const layered=Array.isArray(d.layers);
     const description=[d.name];
     if(d.access)description.push(d.access);
     if(sub){
@@ -101,10 +159,11 @@
       const partial=d.partial?.some(contains);
       canvas.dataset.containingHeight=String(block.height);
       canvas.dataset.local=String(local);
-      description.push('Containing block '+fmt(block.height),local?'verified':partial?'some fields only':
+      description.push('Containing block '+fmt(block.height));
+      if(!layered)description.push(local?'verified':partial?'some fields only':
         unverified.some(contains)?'saved, needs recheck':'no verified range');
-      if(local||partial||unverified.some(contains)){
-        ctx.fillStyle=local?savedColor(dark):partial?mixedColor(dark):dark?'#40615b':'#b7cbc6';
+      if(!layered&&(local||partial||unverified.some(contains))){
+        ctx.fillStyle=local?(d.color||savedColor(dark)):partial?mixedColor(dark):dark?'#40615b':'#b7cbc6';
         band(ctx,0,0,w,h);
       }
     }else{
@@ -115,16 +174,32 @@
         paint(ctx,w,y,size,view,unverified,color,color);
         description.push('Saved, replay to verify '+describe(unverified));
       }
-      if(d.partial?.length){
+      if(!layered&&d.partial?.length){
         paint(ctx,w,y,size,view,d.partial,mixedColor(dark),mixedColor(dark));
         description.push('Some fields '+describe(d.partial));
       }
-      if(spans.length){
-        paint(ctx,w,y,size,view,spans,savedColor(dark),mixedColor(dark));
+      if(!layered&&spans.length){
+        paint(ctx,w,y,size,view,spans,d.color||savedColor(dark),d.color||mixedColor(dark));
         description.push('Verified '+describe(spans));
-      }else if(!unverified.length&&!d.partial?.length)description.push('No verified range');
+      }else if(!layered&&!unverified.length&&!d.partial?.length)description.push('No verified range');
     }
-    const shown=sub?{from:block.height,to:block.height}:view;
+    if(layered){
+      const completed=d.completed||[];
+      canvas.dataset.completed=JSON.stringify(sub?[]:completed);
+      paintLayers(ctx,canvas.width,h,dpr,shown,d.layers,completed,dark);
+      const visible=d.layers.filter(layer=>layer.ranges.some(r=>r.from<=shown.to&&r.to>=shown.from));
+      if(visible.length){
+        const names=visible.slice(-4).reverse().map(layer=>layer.name);
+        description.push('Layers in view · '+names.join(', ')+(visible.length>4?' and '+(visible.length-4)+' more':''));
+      }else description.push('No verified layers in view');
+      if(d.layers.some(layer=>layer.armed)){
+        description.push(sub?(completed.some(r=>r.from<=block.height&&r.to>=block.height)?
+          'All armed tracks complete':'Armed tracks incomplete'):
+          completed.length?'All armed tracks complete · '+describe(completed):'No range shared by all armed tracks');
+      }
+    }else delete canvas.dataset.completed;
+    // Draw beneath range marks and leave the completion stripe continuous.
+    win.GatewayIndexTimeline.positionDividers(ctx,view,canvas.dataset.axis,canvas.width,layered?h-4:h,dpr,dark);
     if(requested&&requested.to>=shown.from&&requested.from<=shown.to){
       const len=shown.to-shown.from+1;
       const x=(Math.max(requested.from,shown.from)-shown.from)/len*w;
@@ -138,7 +213,10 @@
     if(d.mixed||d.mixedKeep)description.push('Different ranges · expand to see each field');
     if(d.status)description.push(d.status);
     if(!sub&&(spans.length||d.partial?.length))description.push('Shift-click to jump to a saved boundary');
-    canvas.title=description.join(' · ');canvas.setAttribute('aria-label',canvas.title);
+    const label=description.join(' · ');
+    canvas.setAttribute('aria-label',label);
+    if(d.layers?.length)canvas.removeAttribute('title');
+    else canvas.title=label;
   }
   function compact(canvas,ctx,w,h,dark,view,combined){
     const line=Math.max(2,Math.floor(h/8));

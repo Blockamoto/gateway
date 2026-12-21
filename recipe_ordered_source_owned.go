@@ -19,7 +19,7 @@ func recipeOrderedSourceFromBlock(ctx context.Context, block blockView) (*recipe
 		return nil, err
 	}
 	owned := append([]byte(nil), raw...)
-	checked, err := recipeVerifiedParse(ctx, block.Height, block.Hash, owned)
+	checked, err := recipeVerifiedParseTarget(ctx, block.recheckTarget(owned), owned)
 	if err != nil {
 		return nil, err
 	}

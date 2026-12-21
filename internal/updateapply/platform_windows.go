@@ -13,7 +13,8 @@ func isReparse(path string) bool {
 		return true
 	}
 	a, e := syscall.GetFileAttributes(p)
-	return e == nil && a&0x400 != 0
+	// An entry just observed by Lstat must have readable attributes.
+	return e != nil || a&syscall.FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 func processAlive(pid int) bool {
 	if pid <= 0 {

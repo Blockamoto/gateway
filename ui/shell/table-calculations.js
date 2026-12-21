@@ -85,12 +85,12 @@
       const id=++next;
       return new Promise((resolve,reject)=>{
         const timer=setTimeout(()=>{finish(null,'This calculation took too long. Use a shorter range.');stop();},60000);
-        function finish(value,msg){
+        function finish(value,msg,childCapacity){
           clearTimeout(timer);pending=null;
-          if(msg)reject(Error(msg));else resolve(value);
+          if(msg)reject(Object.assign(Error(msg),{childCapacity}));else resolve(value);
         }
         pending={reject:err=>finish(null,err.message)};
-        worker.onmessage=({data})=>{if(data.id===id)finish(data.result,data.error);};
+        worker.onmessage=({data})=>{if(data.id===id)finish(data.result,data.error,data.childCapacity);};
         worker.onerror=()=>finish(null,'The calculation worker stopped. Check your selection and try again.');
         try{worker.postMessage({...data,action:'scan:'+action,id});}
         catch(e){finish(null,e.message);}

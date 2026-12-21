@@ -317,12 +317,19 @@ window.GatewayIndexTransport = (() => {
     }
     const playback=[start,pause,resume,stop];
     let pendingFocus=null;
+    function rawTransport(run){
+      if(!run?.id||!['running','waiting','paused'].includes(run.state))return null;
+      const block={index:'blocks',armed:true,live:!!run.follow,state:run.state,reason:run.message};
+      if(integer(run.through)&&run.through>=run.from)block.height=run.through;
+      return {run:{id:run.id,raw:true,state:run.state,reason:run.message,consumers:[block],
+        target_height:run.follow?Math.max(run.to,run.checked_tip||0):run.to,request:{in:run.from,out:run.follow?null:run.to,consumers:[block]}}};
+    }
     function update(value=getSnapshot?.()||snapshot){
       // Disabling a focused control while waiting for a reply blurs it to the body.
       const focused=doc.activeElement;
       if(playback.includes(focused))pendingFocus=focused;
       else if(focused!==doc.body)pendingFocus=null;
-      const previous=snapshot.run;snapshot=value||{};if(integer(previous?.revision)&&integer(snapshot.run?.revision)&&previous.revision>snapshot.run.revision)snapshot={...snapshot,run:previous};const transport=snapshot.run;runState=transport?.run||null;
+      const previous=snapshot.run;snapshot=value||{};if(integer(previous?.revision)&&integer(snapshot.run?.revision)&&previous.revision>snapshot.run.revision)snapshot={...snapshot,run:previous};const transport=rawTransport(snapshot.raw_run)||snapshot.run;runState=transport?.run||null;
       if(!fieldControls()&&!initialized&&transport?.prepared){for(const c of transport.prepared.consumers||[])if(c.recipe)consumers.set(c.index,{...c});if(!marks.in&&integer(transport.prepared.in))marks.in=point({height:transport.prepared.in,kind:'block'});if(!marks.out&&integer(transport.prepared.out))marks.out=point({height:transport.prepared.out,kind:'block'});initialized=true;}
 
       const running=['running','waiting','pausing','queued'].includes(runState?.state),paused=runState?.state==='paused';
@@ -351,7 +358,13 @@ window.GatewayIndexTransport = (() => {
       const host=runPanel.querySelector('#timeline-run-details'),focused=host.contains(doc.activeElement)?doc.activeElement.dataset.inspectIndex:null,scroller=host.closest('.timeline-inspector-panel')||host.closest('.timeline-inspector'),oldScroll=scroller?.scrollTop||0,reviewBox=host.cloneNode(false);reviewBox.replaceChildren();const request=runState?.request,active=['running','waiting','pausing','paused','queued'].includes(runState?.state);const observation=snapshot.observation;if(observation?.mode==='progress'){const age=Number.isFinite(observation.details_age_milliseconds)?(observation.details_age_milliseconds/1000).toFixed(1)+' seconds old':'of unknown age';reviewBox.append(el('p','Coverage detail snapshot: '+age+(observation.details_refreshing?' · refreshing':'')+'. Run progress is refreshed separately.','small timeline-coverage-observation'));}reviewBox.append(el('p',feedback||snapshot.run?.error||(runState?'Run '+runState.state.replaceAll('_',' '):'Select tracks, then press Play to review the start.'),'timeline-run-feedback'));if(request){reviewBox.append(el('p','Current run: '+(request.in??'saved / required start')+'–'+(request.out??runState.target_height??'available tip')+(request.out!==null&&request.out!==undefined?' · Hard Out':'')+'. Changes are staged for a later reviewed Start; the active scope remains unchanged.','small'));const projected=project(marks);if(projected.in!==request.in||projected.out!==request.out)reviewBox.append(el('p','Changed In/Out marks apply to a new run. Stop before starting a different range or backfill.','small muted'));}
       const ids=new Set([...(runState?.consumers||[]).map(p=>p.index),...[...consumers.values()].filter(c=>c.armed).map(c=>c.index),...admissionFeedback.keys()].filter(knownTrack));for(const id of ids){const view=consumerStatus(id),p=runState?.consumers?.find(p=>p.index===id),row=el('article',undefined,'timeline-run-consumer');row.dataset.index=id;row.append(el('strong',name(id)),el('p',view.label+(view.reason?' · '+safeReason(view.reason):''),'small'));const policy=rangePolicy((snapshot.definitions||[]).find(d=>d.id===id),p||lastPlan?.consumers?.find(c=>c.index===id));if(policy){const explanation=el('p',policy.text,'small timeline-range-requirement');explanation.dataset.rangeMode=policy.mode;row.append(explanation);}if(integer(p?.effective_from))row.append(el('p',(p.admission_state==='blocked'?'Required boundary':p.admission_state==='pending'?'Joins':runState?.phase||'Active')+' from block '+p.effective_from+(integer(p.to)?' through '+p.to:'')+'. Earlier coverage is unchanged.','small muted'));const staged=stagedProgressText(p);if(staged)row.append(el('p',staged,'small timeline-staged-progress'));const inspectButton=button('Inspect requirements','Inspect '+name(id),()=>inspect?.(id));inspectButton.dataset.inspectIndex=id;row.append(inspectButton);for(const dep of (p?.dependencies||[]).filter(dep=>knownTrack(dep.index))){const line=el('p',name(dep.index)+' · '+(dep.state||'unknown')+' · '+(safeReason(dep.reason)||''),'small');if(dep.index)line.append(button('Inspect','Inspect '+name(dep.index),()=>inspect?.(dep.index)));row.append(line);}reviewBox.append(row);}
       for(const c of (lastPlan?.consumers||[]).filter(c=>knownTrack(c.index))){if(!c.reason&&!c.dependencies?.length)continue;const row=el('section',undefined,'timeline-run-requirements');row.append(el('strong',name(c.index)),el('p',safeReason(c.reason)||c.state||'Requirements','small'));const policy=rangePolicy((snapshot.definitions||[]).find(d=>d.id===c.index),c);if(policy)row.append(el('p',policy.text,'small timeline-range-requirement'));for(const dep of (c.dependencies||[]).filter(dep=>knownTrack(dep.index))){const line=el('p',name(dep.index)+' · '+(dep.state||'unknown')+' · '+(safeReason(dep.reason)||''),'small');if(dep.index)line.append(button('Inspect','Inspect '+name(dep.index),()=>inspect?.(dep.index)));row.append(line);}reviewBox.append(row);}if(!ids.size&&!lastPlan)reviewBox.append(el('p','Arming while idle selects work. Changes made during an active run are staged for a later reviewed Start; the admitted run is unchanged. Nothing backfills automatically.','small muted'));if(!host.isEqualNode(reviewBox)){host.replaceChildren(...reviewBox.childNodes);if(scroller)scroller.scrollTop=oldScroll;if(focused)host.querySelector('[data-inspect-index="'+focused+'"]')?.focus({preventScroll:true});}}
-    async function act(action){if(busy||startPrompt)return;busy=true;feedback='';lastPlan=null;let attemptedBody=null,reviewedPlan=null;if(action==='cancel'){admissionTargets.clear();admissionFeedback.clear();}showStatus();update(snapshot);try{if(action==='play'){await saveTail;const body=request();attemptedBody=body;if(!body.consumers.some(c=>c.armed))throw Error('Select at least one index before starting.');{const version=saveVersion,revision=snapshot.run?.revision,guard=()=>startScopeMatches(body,version,revision);feedback='Checking requirements for review…';renderRunStatus();reviewedPlan=await api('run/plan',body);if(!guard()){reviewedPlan=null;throw Error('Selection or navigation changed. Press Play to review again.');}lastPlan=reviewedPlan;feedback='';if(genesisRequired(body,reviewedPlan)){const genesisPlan=reviewedPlan;reviewedPlan=null;await executeReviewed(body,genesisPlan,guard);}}}else{if(!runState?.id)throw Error('There is no saved coordinated run to control.');if(action==='resume'&&runState.hidden_processing_unavailable)throw Error('This run contains tracks that are unavailable.');const value=await api('run/control',{action,id:runState.id});applyDocument(value);await refresh?.();}}catch(error){feedback=safeReason(error.message);lastPlan=error.details?.plan||error.details;if(action==='play'){const affected=lastPlan?.consumers?.filter(c=>c.state!=='ready')||attemptedBody?.consumers.filter(c=>c.armed)||[];for(const c of affected)admissionFeedback.set(c.index,{state:error.status>=500?'failed':'blocked',reason:c.reason||error.message});}}finally{busy=false;update(snapshot);if(reviewedPlan&&attemptedBody)openStartReview(attemptedBody,reviewedPlan);}}
+    async function act(action){if(busy||startPrompt)return;busy=true;feedback='';lastPlan=null;let attemptedBody=null,reviewedPlan=null;if(action==='cancel'){admissionTargets.clear();admissionFeedback.clear();}showStatus();update(snapshot);try{if(action==='play'){await saveTail;const body=request();attemptedBody=body;if(!body.consumers.some(c=>c.armed))throw Error('Select at least one index before starting.');{const version=saveVersion,revision=snapshot.run?.revision,guard=()=>startScopeMatches(body,version,revision);feedback='Checking requirements for review…';renderRunStatus();reviewedPlan=await api('run/plan',body);if(!guard()){reviewedPlan=null;throw Error('Selection or navigation changed. Press Play to review again.');}lastPlan=reviewedPlan;feedback='';if(genesisRequired(body,reviewedPlan)){const genesisPlan=reviewedPlan;reviewedPlan=null;await executeReviewed(body,genesisPlan,guard);}}}else{if(!runState?.id)throw Error('There is no saved coordinated run to control.');if(action==='resume'&&runState.hidden_processing_unavailable)throw Error('This run contains tracks that are unavailable.');const {raw,id}=runState;
+        if(raw){
+          const value=await api('raw-track/control',{action,id},{signal:AbortSignal.timeout(30000)});
+          if(value?.id!==id)throw Error('Raw Blocks changed. Check progress again.');
+          update({...snapshot,raw_run:value});
+        }else applyDocument(await api('run/control',{action,id}));
+        await refresh?.();}}catch(error){feedback=safeReason(error.message);lastPlan=error.details?.plan||error.details;if(action==='play'){const affected=lastPlan?.consumers?.filter(c=>c.state!=='ready')||attemptedBody?.consumers.filter(c=>c.armed)||[];for(const c of affected)admissionFeedback.set(c.index,{state:error.status>=500?'failed':'blocked',reason:c.reason||error.message});}}finally{busy=false;update(snapshot);if(reviewedPlan&&attemptedBody)openStartReview(attemptedBody,reviewedPlan);}}
     function positionOf(p,nav,edge){if(!p)return null;const parent=nav.parent;if(!parent)return p.height;if(p.height!==parent.height)return null;if(parent.kind==='block')return p.txIndex??(edge==='out'?nav.maximum:0);if(p.txIndex!==parent.txIndex)return null;if(parent.kind==='transaction')return p.outputIndex??(edge==='out'?nav.maximum:0);if(p.outputIndex!==parent.outputIndex)return null;return p.satOffset??(edge==='out'?nav.maximum:0);}
     const fieldLabel=el('span','','tf-run-label');
     function paintFields(){
@@ -366,15 +379,16 @@ window.GatewayIndexTransport = (() => {
         const current=runState.consumers?.find(c=>c.index==='blocks')||runState.consumers?.[0];
         const label=current?.index==='blocks'?'Raw blocks':name(current?.index||'Index');
         const progress=integer(current?.height)?' through '+current.height.toLocaleString('en-GB'):'';
-        const text=label+progress+' · '+runState.state;
+        const note=runState.raw&&runState.reason&&!/^Saved Raw Blocks through block /.test(runState.reason)?' · '+safeReason(runState.reason):'';
+        const text=label+progress+' · '+runState.state+note;
         setText(fieldLabel,text);
         signal.classList.add('tf-run-status');
         if(!signal.contains(fieldLabel))signal.append(fieldLabel);
         if(signal.parentElement!==actions)actions.append(signal);
-        signal.hidden=false;signal.title=text+(runState.reason?' · '+safeReason(runState.reason):'');
+        signal.hidden=false;signal.title=text+(!runState.raw&&runState.reason?' · '+safeReason(runState.reason):'');
         signal.setAttribute('aria-label',signal.title);
-        start.disabled=busy||root.dataset.healthy==='false';
-        start.title='Review armed Table fields';start.setAttribute('aria-label','Review field indexing');
+        start.disabled=busy||runState.raw===true||root.dataset.healthy==='false';
+        start.title=runState.raw?'Stop or finish Raw Blocks before starting another run.':'Review armed Table fields';start.setAttribute('aria-label','Review field indexing');
         return;
       }
       start.disabled=working||root.dataset.healthy==='false'||(external&&!working);
@@ -384,6 +398,17 @@ window.GatewayIndexTransport = (() => {
       if(!external)pause.hidden=resume.hidden=true;
       stop.hidden=!working&&!external;stop.disabled=!working&&!external;
       stop.title='Stop indexing and Live. Keep saved fields.';
+      const raw=snapshot.raw_run;
+      if(!working&&raw?.id&&['complete','cancelled','error'].includes(raw.state)&&
+        (!s.text||s.text===raw.message||s.state==='armed'||s.state==='idle'||s.state==='indexing')){
+        const text='Raw blocks · '+raw.state+(raw.message?' · '+safeReason(raw.message):'');
+        toolbar.dataset.runState=raw.state;signal.dataset.error=String(raw.state==='error');
+        if(!signal.contains(fieldLabel))signal.append(fieldLabel);
+        if(signal.parentElement!==actions)actions.append(signal);
+        setText(fieldLabel,text);signal.hidden=false;signal.title=text;
+        signal.setAttribute('aria-label',text);setText(state,text);
+        return;
+      }
       const issue=s.state==='error'||s.state==='blocked';
       toolbar.dataset.runState=s.state;
       signal.dataset.error=String(issue);

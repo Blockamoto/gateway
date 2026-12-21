@@ -59,56 +59,106 @@ func TestBitcoinTableOriginalPositions(t *testing.T) {
 		t.Fatal(out)
 	}
 
+	// Assert the sparse query against the active reader after removing the
+	// body, without requiring archived interpreters to execute a new recipe.
+	const height = 908657
+	tx := block.Transactions[2]
+	output := tx.Outputs[1]
+	script := hex.EncodeToString(raw[start : start+n])
+	if headers := os.Getenv("GATEWAY_TABLE_TEST_HEADERS"); headers != "" {
+		a, _ := tableBodyFixture(t, 0)
+		testBitcoinHeaders(t, a, headers, height)
+		installTableBody(t, a, raw)
+		fields := []string{"header", "transactions", "outputs", "value_sats", "script_pubkey"}
+		saved := bitcoinFieldsCall(t, indexInterfaceHandler(a), "", bitcoinSaveJSON(height, height, fields, ""), 200)
+		reader := withoutNativeSources(t, a, height)
+		source := secondarySource{Kind: "bitcoin", Revision: saved.Revision}
+		page := callGlobalTable(t, indexInterfaceHandler(reader), globalRequest{
+			Group: "outputs", Limit: 1,
+			Sources: []globalBinding{globalNative(source, "outputs", "position:tx_index", "output_index", "value_sats", "script_pubkey")},
+			Fields:  []string{"outputs.value_sats", "outputs.script_pubkey"},
+			Where:   []globalCondition{globalExact("position:tx_index", "integer", "2"), globalExact("outputs.output_index", "integer", "1")},
+		}, 200)
+		if page.Total != 1 || len(page.Rows) != 1 {
+			t.Fatal("missing sparse output", page.Total)
+		}
+		row := page.Rows[0]
+		if row.Position["tx_index"] != float64(2) || row.Position["output_index"] != float64(1) || row.Position["txid"] != tx.TxID ||
+			len(row.Values) != 2 || row.Values["outputs.value_sats"] != float64(output.ValueSats) || row.Values["outputs.script_pubkey"] != script {
+			t.Fatal("wrong projected output", row)
+		}
+	}
+
+	// Old results used either a dense inventory or sparse TX positions. Both
+	// remain readable and must round-trip byte for byte without an executor.
 	a, _ := transactionRunFixture(t)
-	closeWorker := a.registerBRecipeRoutes(http.NewServeMux())
-	defer closeWorker()
-	projection, err := a.saveBTrack(context.Background(), bTrackEntry{ID: "one-original-output", Title: "One output", Recipe: "blocks\ntransactions\nwhere tx_index 2\noutputs\nwhere output_index 1\nselect value_sats script_pubkey"}, "")
-	if err != nil {
-		t.Fatal(err)
+	ctx := context.Background()
+	if len(block.Transactions) != 3113 || tx.Index != 2 || output.N != 1 {
+		t.Fatal("unexpected mainnet fixture")
 	}
-	data, err := a.evaluateBTrack(context.Background(), projection, block)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var result bTrackResult
-	if err = json.Unmarshal(data, &result); err != nil {
-		t.Fatal(err)
-	}
-	if result.TransactionCount != 3113 || len(result.Transactions) != 1 || result.Transactions[0].Index != 2 || result.Transactions[0].ID != block.Transactions[2].TxID || len(result.Rows) != 1 || *result.Rows[0].Output != 1 || len(result.Rows[0].Fields) != 2 {
-		t.Fatal("unexpected sparse result", string(data))
-	}
-	// Existing saved revisions must still emit their original pack format on
-	// replay. Changing a committed unit's bytes would prevent its repair.
-	projection.Interpreter = sparseTableInterpreter
-	projection.Revision = bTrackRevision(projection)
-	if !projection.canRun() {
-		t.Fatal("pre-block_fields recipe should remain runnable")
-	}
-	sparseData, err := a.evaluateBTrack(context.Background(), projection, block)
-	result.Revision = projection.Revision
-	expectedSparse, marshalErr := json.Marshal(result)
-	if err != nil || marshalErr != nil || string(sparseData) != string(expectedSparse) {
-		t.Fatal("pre-block_fields result changed", err)
-	}
-	projection.Interpreter = priorTableInterpreter
-	projection.Revision = bTrackRevision(projection)
-	if !projection.canRun() {
-		t.Fatal("previous release cannot resume its saved recipe")
-	}
-	oldData, err := a.evaluateBTrack(context.Background(), projection, block)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var old bTrackResult
-	if err = json.Unmarshal(oldData, &old); err != nil || old.TransactionCount != 0 || len(old.Transactions) != 3113 || len(old.Rows) != 1 {
-		t.Fatal("legacy transaction inventory changed", err)
+	for _, interpreter := range []string{bTrackInterpreter(), sparseTableInterpreter, priorTableInterpreter} {
+		projection := bTrackEntry{ID: "one-original-output", Title: "One output", Kind: "outputs",
+			Recipe: "blocks\ntransactions\nwhere tx_index 2\noutputs\nwhere output_index 1\nselect value_sats script_pubkey",
+			Schema: map[string]string{"value_sats": "uint", "script_pubkey": "hex"}, Interpreter: interpreter, Runnable: true}
+		projection.SemanticHash = indexDigest(projection.Recipe)
+		projection.Revision = bTrackRevision(projection)
+		if projection.canRun() {
+			t.Fatal("archived interpreter still enabled")
+		}
+		if _, err := a.evaluateBTrack(ctx, projection, block); err == nil {
+			t.Fatal("archived interpreter executed")
+		}
+		result := bTrackResult{Height: height, Hash: block.Hash, Index: projection.ID, Revision: projection.Revision, Kind: projection.Kind,
+			Schema: projection.Schema, TransactionCount: 3113, Rows: []bTrackRow{{Tx: &tx.Index, Output: &output.N,
+				Fields: map[string]json.RawMessage{"value_sats": json.RawMessage(strconv.FormatUint(output.ValueSats, 10)), "script_pubkey": json.RawMessage(strconv.Quote(script))}}}}
+		if interpreter == priorTableInterpreter {
+			result.TransactionCount = 0
+		}
+		for _, tr := range block.Transactions {
+			if result.TransactionCount == 0 || tr.Index == 2 {
+				result.Transactions = append(result.Transactions, bTrackTransaction{Index: tr.Index, ID: tr.TxID, Inputs: tr.InputCount, Outputs: tr.OutputCount})
+			}
+		}
+		expected, err := json.Marshal(result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		store, err := openBTrackStore(a.dataDir, projection.ID, projection.Revision)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unit, err := store.Publish(ctx, height, block.Hash, expected, bStoreTestGuard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, got, found, err := store.Read(ctx, height, block.Hash)
+		if err != nil || !found || unit != got || string(data) != string(expected) {
+			t.Fatal("changed archived result", interpreter, err)
+		}
+		var decoded bTrackResult
+		if err = json.Unmarshal(data, &decoded); err != nil || len(decoded.Rows) != 1 || len(decoded.Rows[0].Fields) != 2 {
+			t.Fatal("invalid archived output", err)
+		}
+		if interpreter == priorTableInterpreter {
+			if decoded.TransactionCount != 0 || len(decoded.Transactions) != 3113 || decoded.Transactions[2].ID != tx.TxID {
+				t.Fatal("legacy transaction inventory changed")
+			}
+		} else if decoded.TransactionCount != 3113 || len(decoded.Transactions) != 1 || decoded.Transactions[0].Index != 2 || decoded.Transactions[0].ID != tx.TxID {
+			t.Fatal("sparse transaction inventory changed")
+		}
+		match, err := bLookupRowIdentity(decoded, 0)
+		if err != nil || match.TxIndex == nil || *match.TxIndex != 2 || match.OutputIndex == nil || *match.OutputIndex != 1 {
+			t.Fatal("lost original output position", match, err)
+		}
 	}
 }
 
 func TestBitcoinTableCoverageWithoutBodies(t *testing.T) {
-	a, blocks := transactionRunFixture(t)
-	closeWorker := a.registerBRecipeRoutes(http.NewServeMux())
-	defer closeWorker()
+	// The reader has a Genesis header but no body. Seed archived receipts
+	// directly from the public fixture, without running a retired recipe.
+	a := offlineGenesisHeaderApp(t)
+	genesis, _ := recipeConsumerGenesis(t)
+	tx := genesis.Transactions[0]
 	ctx := context.Background()
 	for _, example := range []struct {
 		id, selector string
@@ -116,12 +166,19 @@ func TestBitcoinTableCoverageWithoutBodies(t *testing.T) {
 	}{
 		{"table-value", "", true}, {"table-empty", "where output_index 18\n", true}, {"table-unchecked", "", false},
 	} {
-		entry, err := a.saveBTrack(ctx, bTrackEntry{ID: example.id, Title: example.id, Recipe: "blocks\ntransactions\noutputs\n" + example.selector + "select value_sats"}, "")
-		if err != nil {
-			t.Fatal(err)
-		}
+		recipe := "blocks\ntransactions\noutputs\n" + example.selector + "select value_sats"
+		entry := archivedTableDefinition(t, a, bTrackEntry{ID: example.id, Title: example.id, Recipe: recipe,
+			Kind: "outputs", Schema: map[string]string{"value_sats": "uint"}})
 		if example.run {
-			payload, err := a.evaluateBTrack(ctx, entry, blocks[0])
+			result := bTrackResult{Hash: genesisHashDisplay, Index: entry.ID, Revision: entry.Revision,
+				Kind: entry.Kind, Schema: entry.Schema, TransactionCount: 1, Rows: []bTrackRow{}}
+			if example.selector == "" {
+				result.Transactions = []bTrackTransaction{{Index: tx.Index, ID: tx.TxID, Inputs: tx.InputCount, Outputs: tx.OutputCount}}
+				out := tx.Outputs[0]
+				result.Rows = append(result.Rows, bTrackRow{Tx: &tx.Index, Output: &out.N,
+					Fields: map[string]json.RawMessage{"value_sats": json.RawMessage(strconv.FormatUint(out.ValueSats, 10))}})
+			}
+			payload, err := json.Marshal(result)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -144,7 +201,7 @@ func TestBitcoinTableCoverageWithoutBodies(t *testing.T) {
 		}
 		Coverage []struct{ Index, State string }
 	}
-	if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &reply) != nil || len(reply.Rows) != 1 || reply.Rows[0].TxID != blocks[0].Transactions[0].TxID || reply.Rows[0].Fields["value_sats"] != 5000000000 {
+	if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &reply) != nil || len(reply.Rows) != 1 || reply.Rows[0].TxID != tx.TxID || reply.Rows[0].Fields["value_sats"] != 5000000000 {
 		t.Fatal(res.Code, res.Body.String())
 	}
 	states := map[string]string{}
@@ -192,17 +249,48 @@ func TestTableNestedTemporaryBlockAfterAnotherOpen(t *testing.T) {
 	}
 }
 
-func publishTableRecipe(t *testing.T, recipe string) (http.Handler, bTrackEntry, string) {
+// Install an authenticated historical head and its matching revision in the
+// test profile. The original runnable bit must never enable execution today.
+func archivedTableDefinition(t *testing.T, a *app, entry bTrackEntry) bTrackEntry {
 	t.Helper()
-	a, blocks := transactionRunFixture(t)
-	closeWorker := a.registerBRecipeRoutes(http.NewServeMux())
-	t.Cleanup(closeWorker)
-	ctx := context.Background()
-	entry, err := a.saveBTrack(ctx, bTrackEntry{ID: "table-bottles", Title: "Stored bottles", Recipe: recipe}, "")
-	if err != nil {
+	entry.Interpreter, entry.SemanticHash, entry.Runnable = bTrackInterpreter(), indexDigest(entry.Recipe), true
+	entry.Revision = bTrackRevision(entry)
+	dir := bTrackDefinitionDir(a.dataDir, entry.ID)
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	payload, err := a.evaluateBTrack(ctx, entry, blocks[0])
+	for _, name := range []string{"head", entry.Revision} {
+		if err := atomicWriteJSON(filepath.Join(dir, name+".json"), entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := a.saveBTrack(context.Background(), entry, entry.Revision); err == nil || entry.canRun() {
+		t.Fatal("archived definition must remain read-only")
+	}
+	return entry
+}
+
+// The rows are frozen outputs from Genesis. Use the real authenticated pack
+// and the reader's normal HTTP path, without a body or a recipe executor.
+func archivedGenesisRows(t *testing.T, recipe, kind, rows string) (http.Handler, bTrackEntry, string) {
+	t.Helper()
+	a := offlineGenesisHeaderApp(t)
+	schema := map[string]string{"token_index": "uint"}
+	if kind == "alchemy" {
+		schema = map[string]string{"bottle": "text", "group": "text", "value": "scalar",
+			"tx_index": "uint", "output_index": "uint?", "token_index": "uint?"}
+	}
+	entry := archivedTableDefinition(t, a, bTrackEntry{ID: "table-bottles", Title: "Stored bottles",
+		Recipe: recipe, Kind: kind, Schema: schema})
+	genesis, _ := recipeConsumerGenesis(t)
+	tx := genesis.Transactions[0]
+	result := bTrackResult{Hash: genesisHashDisplay, Index: entry.ID, Revision: entry.Revision,
+		Kind: entry.Kind, Schema: entry.Schema, TransactionCount: 1,
+		Transactions: []bTrackTransaction{{Index: tx.Index, ID: tx.TxID, Inputs: tx.InputCount, Outputs: tx.OutputCount}}}
+	if err := json.Unmarshal([]byte(rows), &result.Rows); err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(result)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +298,7 @@ func publishTableRecipe(t *testing.T, recipe string) (http.Handler, bTrackEntry,
 	if err != nil {
 		t.Fatal(err)
 	}
-	unit, err := store.Publish(ctx, 0, genesisHashDisplay, payload, bStoreTestGuard)
+	unit, err := store.Publish(context.Background(), 0, genesisHashDisplay, payload, bStoreTestGuard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +306,8 @@ func publishTableRecipe(t *testing.T, recipe string) (http.Handler, bTrackEntry,
 }
 
 func TestTableSavedCounterIsNotATokenPosition(t *testing.T) {
-	h, entry, _ := publishTableRecipe(t, "blocks\ntransactions\noutputs\nnumber by tx_index from 1 as token_index\nselect token_index")
+	h, entry, _ := archivedGenesisRows(t, "blocks\ntransactions\noutputs\nnumber by tx_index from 1 as token_index\nselect token_index", "outputs",
+		`[{"tx_index":0,"output_index":0,"fields":{"token_index":1}}]`)
 	for _, filter := range []string{"", "&collection=token_index"} {
 		res := indexInterfaceCall(h, "GET", "/api/v1/table/saved?height=0&recipe="+entry.ID+filter, "")
 		var reply struct {
@@ -239,7 +328,11 @@ func TestTableSavedCounterIsNotATokenPosition(t *testing.T) {
 }
 
 func TestTableCollectionFiltersBeforePaging(t *testing.T) {
-	h, entry, unit := publishTableRecipe(t, "blocks\ningredient value_sats\ncollect sats\ningredient output_opcode\ncollect tokens")
+	h, entry, unit := archivedGenesisRows(t, "blocks\ningredient value_sats\ncollect sats\ningredient output_opcode\ncollect tokens", "alchemy", `[
+		{"tx_index":0,"output_index":0,"fields":{"bottle":"sats","group":"output","value":5000000000,"tx_index":0,"output_index":0,"token_index":null}},
+		{"tx_index":0,"output_index":0,"fields":{"bottle":"tokens","group":"output_opcode","value":65,"tx_index":0,"output_index":0,"token_index":0}},
+		{"tx_index":0,"output_index":0,"fields":{"bottle":"tokens","group":"output_opcode","value":172,"tx_index":0,"output_index":0,"token_index":1}}
+	]`)
 	for _, tc := range []struct {
 		key                     string
 		offset, expected, total int

@@ -119,20 +119,37 @@ func rawBodyCatalogRow(ctx context.Context, root string, target blockTarget) (ra
 	if !st.Mode().IsRegular() || st.Size() > 32<<20 {
 		return zero, false, fmt.Errorf("Raw hash-catalog shard exceeds its bounded read budget")
 	}
-	// Reverse scan only this bounded block-hash shard. Incomplete crash tails
-	// are ignored, never interpreted as published body membership.
-	for off := st.Size()/rawSegmentMapBytes*rawSegmentMapBytes - rawSegmentMapBytes; off >= 0; off -= rawSegmentMapBytes {
+	// A fresh height usually misses the entire shard. Read whole rows in
+	// reverse batches and skip unrelated hashes before decoding. Only the
+	// normal checksum, identity and pruning checks can accept a candidate.
+	want, e := displayHashRaw(target.HashDisplay)
+	if e != nil {
+		return zero, false, e
+	}
+	end := st.Size() / rawSegmentMapBytes * rawSegmentMapBytes // ignore a torn tail
+	var buf [64 << 10]byte
+	for end > 0 {
 		if e = ctx.Err(); e != nil {
 			return zero, false, e
 		}
-		b := make([]byte, rawSegmentMapBytes)
-		if _, e = f.ReadAt(b, off); e != nil {
+		start := max(int64(0), end-int64(len(buf)))
+		chunk := buf[:end-start]
+		if _, e = f.ReadAt(chunk, start); e != nil {
 			return zero, false, e
 		}
-		r, ok := decodeRawBodyCatalog(b)
-		if row, found, er := check(r, ok); found || er != nil {
-			return row, found, er
+		for off := len(chunk) - rawSegmentMapBytes; off >= 0; off -= rawSegmentMapBytes {
+			if e = ctx.Err(); e != nil {
+				return zero, false, e
+			}
+			b := chunk[off : off+rawSegmentMapBytes]
+			if !bytes.Equal(b[12:44], want[:]) {
+				continue
+			}
+			if row, found, er := check(decodeRawBodyCatalog(b)); found || er != nil {
+				return row, found, er
+			}
 		}
+		end = start
 	}
 	return zero, false, nil
 }

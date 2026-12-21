@@ -142,7 +142,10 @@ func TestTableSavedBlocksBounds(t *testing.T) {
 }
 
 func TestTableSavedVisibleTransactions(t *testing.T) {
-	h, e, unit := publishTableRecipe(t, "blocks\ningredient decoded_tx\ncollect versions field tx_version\ncollect amounts field value_sats")
+	h, e, unit := archivedGenesisRows(t, "blocks\ningredient decoded_tx\ncollect versions field tx_version\ncollect amounts field value_sats", "alchemy", `[
+		{"tx_index":0,"fields":{"bottle":"versions","group":"tx","value":1,"tx_index":0,"output_index":null,"token_index":null}},
+		{"tx_index":0,"output_index":0,"fields":{"bottle":"amounts","group":"output","value":5000000000,"tx_index":0,"output_index":0,"token_index":null}}
+	]`)
 	base := "/api/v1/table/saved?height=0&recipe=" + e.ID + "&collection="
 	for _, tc := range []struct {
 		query string

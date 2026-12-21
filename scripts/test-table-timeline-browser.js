@@ -26,6 +26,13 @@ async function check(browser,width){
   const context=await browser.newContext({baseURL:base.origin,viewport:{width,height:840},
     hasTouch:touch,isMobile:touch,serviceWorkers:'block',reducedMotion:'reduce'});
   const page=await context.newPage(),errors=[],reads=[],writes=[];
+  // Old six-field disclosure settings must not open the new source or be
+  // rewritten just by opening the workbook.
+  const oldDisclosure=JSON.stringify(['blocks','headers']);
+  await page.addInitScript(value=>{
+    const key='gateway.table.track-disclosure.v1';
+    if(!localStorage.getItem(key))localStorage.setItem(key,value);
+  },oldDisclosure);
   let layout={revision:0,nodes:[]};
   page.on('pageerror',error=>errors.push(error.message));
   page.setDefaultTimeout(expectedPID>0?30000:12000);
@@ -91,19 +98,36 @@ async function check(browser,width){
         .filter(c=>!c.hidden).map(c=>({key:c.dataset.field,formula:c.dataset.formula}))));
       assert(fields?.length,group+' table must be mounted');
       for(const other of others)assert.deepEqual(other,fields,'All '+group+' tables share their fields');
-      const prefix=group==='headers'?'blocks':group;
+      if(group==='headers')continue;
+      const prefix=group;
       for(const {key,formula} of fields){
         const id=formula?'custom:'+prefix+':'+formula.toLowerCase():prefix+'.'+key;
-        expected.push([group,id]);
+        expected.push([['blocks.height','blocks.block_hash'].includes(id)?'headers':group,id]);
       }
     }
     const source=tracks.locator('[data-track-id="source.block"][data-source-field="block"]');
     assert.equal(await source.count(),1);
     assert.equal(await source.locator('.tf-track-name').textContent(),'Raw blocks');
     assert.equal(await source.locator('canvas:visible').count(),1);
+    const headers=track('source.header');
+    assert.equal(await headers.count(),1);
+    assert.equal(await headers.locator('.tf-branch-toggle').textContent(),'Headers');
+    assert.equal(await headers.locator('canvas:visible').count(),1);
+    assert.equal(await headers.evaluate(n=>n.closest('[data-track-children]').dataset.trackChildren),'blocks');
+    assert.equal(await source.evaluate(n=>n.previousElementSibling?.dataset.trackChildren),'headers');
+    assert.equal(await tracks.locator('[data-track-group="blocks"] canvas:visible').count(),1);
+    assert.equal(await headers.locator('.tf-arm,.tf-live,.tf-range').count(),0);
+    const identities=tracks.locator('[data-track-children="headers"] [data-track-id]');
+    assert.deepEqual(await identities.evaluateAll(rows=>rows.map(n=>n.dataset.trackId)),['blocks.height','blocks.block_hash']);
+    assert.equal(await identities.locator('.tf-arm,.tf-live,.tf-range,.tf-track-drag').count(),0);
+    const checked=await headers.locator('canvas').getAttribute('data-coverage');
+    for(const id of ['blocks.height','blocks.block_hash'])
+      assert.equal(await track(id).locator('canvas').getAttribute('data-coverage'),checked);
+    for(const key of ['version','previous_hash','merkle_root','timestamp','bits','nonce'])
+      assert.equal(await track('blocks.'+key).count(),0);
     const actual=await tracks.locator('[data-track-id]:not([data-source-field]):visible').evaluateAll(nodes=>
       nodes.map(n=>[n.closest('[data-track-children]')?.dataset.trackChildren,n.dataset.trackId]));
-    assert.deepEqual(actual,expected,'Default tracks must mirror the section and order of every visible Table column');
+    assert.deepEqual(actual,expected,'Non-header field tracks must mirror their visible Table columns');
     const repeated=await tracks.locator('[data-track-id]').evaluateAll(nodes=>{
       const ids=nodes.map(n=>n.dataset.trackId);
       return ids.filter((id,i)=>ids.indexOf(id)!==i);
@@ -136,18 +160,73 @@ async function check(browser,width){
     await mirror();
     assert.equal((await ids()).length,count,name);
   }
+  async function branchGuides(){
+    const info=await tracks.evaluate(host=>{
+      const line=(node,part)=>{
+        const css=getComputedStyle(node,part);
+        if(css.content==='none'||css.content==='normal')return null;
+        return {x:parseFloat(css.left),width:parseFloat(css.borderLeftWidth),pointer:css.pointerEvents};
+      };
+      return Object.fromEntries([...host.querySelectorAll('[data-track-group]')].map(row=>{
+        const label=row.querySelector('.tf-branch-toggle'),heading=label.parentNode;
+        const children=row.nextElementSibling;
+        return [row.dataset.trackGroup,{
+          x:label.querySelector('.tf-branch-text').getBoundingClientRect().left,
+          path:label.title.split(' · ')[0],description:label.getAttribute('aria-description'),
+          lane:row.querySelector('.presentation-lane').getBoundingClientRect().left,
+          join:line(row,'::before'),stem:line(heading,'::after'),continuation:line(children,'::after')
+        }];
+      }));
+    });
+    assert.equal(info.blocks.join,null,'Root has no parent connector');
+    assert.equal(info.witnesses.path,'Blocks › Transactions › Inputs › Witness items');
+    assert.equal(info.witnesses.description,'Under Blocks › Transactions › Inputs');
+    assert.equal(info.outputs.path,'Blocks › Transactions › Outputs');
+    assert.equal(info.script.path,'Blocks › Transactions › Script tokens');
+    for(const [child,parent] of [['headers','blocks'],['transactions','blocks'],['inputs','transactions'],
+        ['outputs','transactions'],['script','transactions'],['witnesses','inputs']]){
+      const a=info[child],b=info[parent];
+      assert(a.x-b.x>=7,'Nested category must be visibly indented: '+child);
+      assert.equal(a.lane,b.lane,'Nesting must not shift coverage');
+      assert.equal(a.join.pointer,'none');
+      assert(a.join.width>0);
+      assert.equal(a.join.x,b.stem.x,'Join must meet the parent stem: '+child);
+    }
+    assert.equal(info.inputs.continuation.x,info.transactions.stem.x);
+    assert.equal(info.outputs.continuation.x,info.transactions.stem.x);
+    assert.equal(info.script.continuation,null,'Stop at the last sibling');
+    assert.equal(info.witnesses.continuation,null);
+  }
   async function hierarchy(){
     await row('blocks').waitFor();
-    await scrubber.waitFor();
+    await track('source.header').waitFor();
+    assert.equal(await tracks.evaluate(()=>localStorage.getItem('gateway.table.track-disclosure.v1')),oldDisclosure);
+    assert.equal(await toggle('headers').getAttribute('aria-expanded'),'false');
+    assert(await track('blocks.height').isHidden());
+    assert(await track('blocks.block_hash').isHidden());
+    assert.equal(await tracks.locator('.tf-arm[aria-pressed=true]').count(),0);
     await expandAll();
     await dividerGrips();
     const parents=await tracks.locator('[data-track-group]').evaluateAll(nodes=>Object.fromEntries(
       nodes.map(n=>[n.dataset.trackGroup,n.closest('[data-track-children]')?.dataset.trackChildren||null])));
     assert.deepEqual(parents,{blocks:null,headers:'blocks',transactions:'blocks',inputs:'transactions',
       outputs:'transactions',witnesses:'inputs',script:'transactions'});
+    await branchGuides();
+    const blocksLane=tracks.locator('[data-track-group="blocks"] canvas');
+    if(!touch){
+      await center(blocksLane);
+      await blocksLane.hover();
+      const tip=ws.locator('.timeline-tooltip[data-height]:visible');
+      await tip.locator('[data-layer="source.header"]').waitFor();
+      await tip.locator('[data-layer="source.block"]').waitFor();
+      await toggle('blocks').hover();
+      await tip.waitFor({state:'hidden'});
+    }
     await open('blocks');await branch('headers');
     await row('headers').waitFor();
     assert.equal(await row('headers').locator('td').first().innerText(),'1');
+    assert.deepEqual(await grid('headers').evaluate(t=>[...t.tHead.rows[0].cells].filter(c=>!c.hidden).map(c=>c.dataset.field)),
+      ['version','previous_hash','merkle_root','timestamp','bits','nonce']);
     assert(!reads.some(url=>url.startsWith('/api/v1/table/block?')||url.endsWith('/table/block/fetch')),'Header or Timeline requested a block body');
     await branch('transactions');await open('transactions');
     await branch('inputs');await open('inputs');await branch('witnesses');
@@ -164,16 +243,21 @@ async function check(browser,width){
     assert.equal(point,'0.0.0.bitcoin','Opening a Table output focuses the Timeline on that output');
     const before=reads.length;
     await expand('inputs',false);
+    assert.equal(await toggle('inputs').evaluate(n=>getComputedStyle(n.parentNode,'::after').content),'none');
     assert(await track('witnesses.data').isHidden());
     assert(await track('outputs.value_sats').isVisible());
     await expand('transactions',false);
     assert(await track('outputs.value_sats').isHidden());
-    assert(await track('blocks.timestamp').isVisible());
+    assert(await track('source.header').isVisible());
     await expand('transactions');
     assert(await track('outputs.value_sats').isVisible());
     assert(await track('witnesses.data').isHidden(),'Reopening a parent should retain child disclosure state');
     await expand('inputs');
-    await expand('headers',false);
+    await expand('blocks',false);
+    assert(await track('source.header').isHidden());
+    assert(await track('source.block').isHidden());
+    assert(await tracks.locator('[data-track-group="blocks"] canvas').isVisible());
+    await expand('blocks');
     assert.equal(await track('blocks.header_id').count(),0);
     assert(await track('blocks.version').isHidden());
     assert(await track('transactions.txid').isVisible());
@@ -185,13 +269,13 @@ async function check(browser,width){
       const th=grid(scope).locator(':scope > thead th[data-field="'+key+'"]').first();
       assert.equal(await th.locator('.sheet-fx,.sheet-sort').first().textContent(),label);
     }
-    await expand('headers');await mirror();
+    await mirror();
     const changed={'blocks.version':false,'transactions.wtxid':true,'blocks.header_length':true,
       'witnesses.data':false,'script.opcode':false,'outputs.script_length':true};
     await fields(changed);
     await fields(Object.fromEntries(Object.entries(changed).map(([key,value])=>[key,!value])));
-    await preset('Show all Bitcoin columns',68);
-    await preset('Restore defaults',33);
+    await preset('Show all Bitcoin columns',62);
+    await preset('Restore defaults',27);
     await newField('blocks');
     await field('insert').selectOption('@block_hash');
     const builtin=await field('expression').inputValue();
@@ -217,10 +301,10 @@ async function check(browser,width){
     assert.equal(await field('expression').inputValue(),formula);
     const draft='Running sats = value_sats +';
     await field('expression').fill(draft);
-    await hitTrack(track('blocks.timestamp').locator('.tf-track-name'));
+    await hitTrack(track('source.header').locator('.tf-headers-view'));
     assert.equal(await field('expression').inputValue(),draft,'Inspecting a track discarded an unfinished formula');
     await field('expression').press('Escape');
-    const workbook=await tracks.evaluate(()=>localStorage.getItem('gateway.table.workbook.v1'));
+    const workbook=await tracks.evaluate(()=>localStorage.getItem('gateway.table.workbook.v1'+(window.GatewayChildTracks?.namespace||'')));
     await field('expression').fill('Balance = value_sats + 1');await field('expression').press('Enter');
     await click(field('rename'));
     await track('custom:outputs:balance').waitFor();
@@ -481,9 +565,23 @@ async function check(browser,width){
     const value='outputs.value_sats',script='outputs.script_pubkey';
     await ws.locator('#timeline-divider').press('End');
     const original=await ids();
+    const color=id=>track(id).evaluate(row=>row.style.getPropertyValue('--tf-color').toUpperCase());
+    const defaultColor=await color(custom);
+    assert.match(defaultColor,/^#[0-9A-F]{6}$/);
+    assert.notEqual(await color('source.header'),await color('source.block'));
+    const picker=ws.locator('.tf-color-editor[open]');
+    await hitTrack(track(custom).locator('.tf-track-color'));
+    assert.equal(new Set(await picker.locator('[data-color]').evaluateAll(
+      nodes=>nodes.map(n=>getComputedStyle(n).backgroundColor))).size,6);
+    await click(picker.locator('[data-color="#DD75A4"]'));
+    await click(picker.locator('.tf-color-apply'));
+    assert.equal(await color(custom),'#DD75A4');
+    assert.equal(await track(custom).locator('.tf-arm').getAttribute('aria-pressed'),'false');
     const fold=field('fold-tracks');
     await click(fold);
     assert.deepEqual(await ids(),[],'Collapse all should hide every field');
+    assert(await track('source.header').isHidden());
+    assert(await track('source.block').isHidden());
     assert.equal(await fold.getAttribute('aria-label'),'Expand all sections');
     await click(fold);
     assert.deepEqual(await ids(),original,'Expand all should restore every nested field');
@@ -511,6 +609,7 @@ async function check(browser,width){
     assert.equal(await track(custom).getAttribute('data-scope'),'outputs');
     await moveTrack(amounts.row,toggle(reports.group),.5);
     await tracks.locator('[data-track-children="'+reports.group+'"] [data-track-group="'+amounts.group+'"]').waitFor();
+    assert.match(await toggle(amounts.group).getAttribute('title'),/^Reports › Amounts · /);
     assert.equal(layout.revision,3,'Only two category additions and one move should update the profile');
     await expand(reports.group,false);
     assert(await track(custom).isHidden());
@@ -525,6 +624,11 @@ async function check(browser,width){
     await page.reload({waitUntil:'domcontentloaded'});
     await row('blocks').waitFor();await expandAll();
     await amounts.row.waitFor();await track(custom).waitFor();
+    assert.equal(await toggle(amounts.group).getAttribute('aria-description'),'Under Reports');
+    assert.equal(await color(custom),'#DD75A4','Colour must follow the field through a move and a reload');
+    await hitTrack(track(custom).locator('.tf-track-color'));
+    await click(picker.locator('.tf-color-reset'));
+    assert.equal(await color(custom),defaultColor);
     const afterReload=reads.length;
     assert.deepEqual(await marks(),[12,23]);
     assert.equal(await tracks.locator('.tf-arm[aria-pressed=true], .tf-live[aria-pressed=true]').count(),0,

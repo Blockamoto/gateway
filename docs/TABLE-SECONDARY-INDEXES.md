@@ -1,5 +1,7 @@
 # Secondary indexes in Table
 
+For a cross-range view of a level or field, see [Global tables](GLOBAL-TABLES.md). You can build a lookup in **Coverage & lookups**. A named tab takes precedence over an automatic lookup for the same field.
+
 Use **＋** on the left of the page controls to create an index tab. Pick the level and the field, name the tab, and choose whether to **Build automatically when this field is indexed**. You can do this in an empty recipe. The tab stays on **Waiting for data** until a compatible source is available.
 
 - Switch between **Table** and your named tabs at the bottom of the grid. Returning to Table preserves the open rows, filters and page. In an index, use **Table** beside a match to inspect the original row.

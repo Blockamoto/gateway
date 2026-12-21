@@ -214,6 +214,9 @@ func (h *tableSegmentHead) livePrefixes(ctx context.Context, pin tableStorePin, 
 }
 
 func (s *tableSegments) readLiveRun(ctx context.Context, query string) (any, int, error) {
+	return s.readLiveRunMode(ctx, query, true)
+}
+func (s *tableSegments) readLiveRunMode(ctx context.Context, query string, values bool) (any, int, error) {
 	params, err := url.ParseQuery(query)
 	if err != nil || len(params) != 2 || len(params["id"]) != 1 || len(params["revision"]) != 1 ||
 		!recipeStoreHashValid(params.Get("id")) || !recipeStoreHashValid(params.Get("revision")) {
@@ -225,12 +228,15 @@ func (s *tableSegments) readLiveRun(ctx context.Context, query string) (any, int
 	case <-ctx.Done():
 		return nil, 503, ctx.Err()
 	}
-	return s.readLive(ctx, params.Get("id"), params.Get("revision"))
+	return s.readLiveMode(ctx, params.Get("id"), params.Get("revision"), values)
 }
 
 // All Live operations hold the segment slot. A directory scan and result
 // validation consume no chain lock until the caller needs current status.
 func (s *tableSegments) readLive(ctx context.Context, id, revision string) (any, int, error) {
+	return s.readLiveMode(ctx, id, revision, true)
+}
+func (s *tableSegments) readLiveMode(ctx context.Context, id, revision string, values bool) (any, int, error) {
 	gatewayIndexFolderMu.RLock()
 	pin, err := s.app.pinTableStoreLocked()
 	gatewayIndexFolderMu.RUnlock()
@@ -252,7 +258,7 @@ func (s *tableSegments) readLive(ctx context.Context, id, revision string) (any,
 		if err := ctx.Err(); err != nil {
 			return nil, 503, err
 		}
-		row, err := readTableRun(pin.liveRunsDir(), key, id != "")
+		row, err := readTableRun(pin.liveRunsDir(), key, values && id != "")
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, 404, fmt.Errorf("the Live calculation is missing")
 		}

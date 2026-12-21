@@ -96,7 +96,29 @@
     const detail=id==='block-height'?'Heights mapped to block hashes by the selected local header chain.':id==='headers'?'Headers present in the observed selected local chain. This measures local header coverage, not network synchronization or transaction validation.':id==='blocks'?'Retained Gateway Raw blocks within the observed selected local chain. Other providers and temporary cache contents are excluded.':'Saved whole-block ranges within the observed selected local chain. Gaps are excluded; this is not network catch-up progress.';
     return measured(label,from,to,completed,'recorded',observed('Recorded snapshot'),detail);
   }
+  // Timeline Keep all has its own reviewed range. Its raw catalog may be
+  // ahead of a cancelled setup record or contain holes above the cursor.
+  function rawProgress(def,snapshot,raw){
+    const states={running:'Running',waiting:'Waiting for peers',paused:'Paused',cancelled:'Stopped',complete:'Completed',error:'Check Raw Blocks'};
+    const terminal=['cancelled','complete','error'].includes(raw.state);
+    const label=terminal?'Last run':raw.follow?'Live window':'Run window';
+    const status=states[raw.state],detail=raw.message||'Saved Raw Blocks within the reviewed range.';
+    const from=raw.from,to=raw.follow?Math.max(raw.to,raw.checked_tip??raw.to):raw.to;
+    if(!status||!height(from)||!height(to)||from>to||!hash(raw.from_hash)||!hash(raw.to_hash))
+      return unknown(label,'unknown','Check range','The reviewed Raw Blocks range is unavailable.');
+    if(raw.state==='error')return unknown(label,'error',status,detail);
+    const inventory=coverage(def,snapshot);
+    const track=snapshot.timeline?.tracks?.find(t=>t.id==='blocks');
+    if(!inventory.known||to>inventory.to||
+       (snapshot.timeline.tip_height===raw.to&&snapshot.timeline.tip_hash!==raw.to_hash))
+      return unknown(label,raw.state,status,detail+' Checking retained coverage.');
+    const rows=ranges(track.retained_coverage.ranges);
+    const count=countCovered(rows,[],from,to);
+    return measured(label,from,to,count,raw.state,status,
+      detail+' Counts verified retained blocks in this range. Pending downloads are excluded.');
+  }
   function runProgress(def,snapshot){
+    if(def.id==='blocks'&&snapshot.raw_run?.id)return rawProgress(def,snapshot,snapshot.raw_run);
     const document=snapshot.run,record=document?.run;
     if(!document||document.error)return unknown('Run window','unknown','Run status unavailable','No successful current run observation is available.');
     const consumers=record?.consumers;

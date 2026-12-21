@@ -37,6 +37,7 @@ async function run(){
     }
     if(body?.action==='browser-routing'){routingAttempt++;system={...system,god_protocol:true,bitcoin_domain_rule:routingAttempt>1};return reply({...snapshot(),integration_result:{complete:routingAttempt>1,steps:[{id:'edge',name:'Edge native host',success:true},{id:'namespaces',name:'Gateway browser namespaces',success:routingAttempt>1,error:routingAttempt===1?'Administrator cancelled':''}]}})}
     if(body?.action==='retention')throw Error('Setup unexpectedly requested a standalone raw track');
+    if((body?.first_recipe||body?.action==='complete')&&body.revision!==retention.revision)return reply({error:'Timeline changed. Reopen setup or settings to refresh your Base recipe'},409);
     if(recipeFailure&&body?.first_recipe)return reply({error:'Recipe unavailable'},500);
     if(body?.first_recipe&&body.first_recipe.blocks!==retention.enabled)retention={...retention,enabled:body.first_recipe.blocks,revision:retention.revision+1};
     if(body?.action==='save'){progress={...progress,...body};delete progress.action}
@@ -444,6 +445,37 @@ async function run(){
   await section('providers').click();
   assert.equal(await panel.locator('#network-disabled').isEnabled(),true,'The serving lock does not lock outbound connections');
   assert.equal(await panel.locator('#settings-browser').count(),0);
+  // A second workspace changes marks while the original selection is on screen.
+  // A new estimate or a stage transition must not adopt that newer revision.
+  retention.locked=false;
+  await section('recipe').click();
+  const base=panel.locator('#base-choice'),apply=panel.locator('#base-apply');
+  await panel.locator('#base-choice:enabled').waitFor();
+  assert.equal(await base.inputValue(),'blocks');
+  retention={...retention,revision:retention.revision+1};
+  await base.selectOption('headers');
+  await apply.click();
+  await panel.locator('#base-result').filter({hasText:'Timeline changed'}).waitFor();
+  assert.equal(retention.enabled,true,'A stale Settings choice overwrote the current Timeline');
+  await section('providers').click();
+  await section('recipe').click();
+  await panel.locator('#base-choice:enabled:has(option[value="blocks"]:checked)').waitFor();
+  await base.selectOption('headers');
+  await apply.click();
+  await panel.locator('#base-result').filter({hasText:'Saved.'}).waitFor();
+  assert.equal(retention.enabled,false);
+  progress={schema:2,stage:0,flow_stage:0,completed:false,browser:'edge',profile:'Default'};
+  settings.onboarded=false;
+  await page.reload();
+  await id('pedestal').waitFor();
+  retention={...retention,revision:retention.revision+1};
+  await page.locator('.rail-pick[data-stage="2"]').click();
+  await page.locator('#gateway-setup[aria-busy="false"] .centred[data-slot="2"]').waitFor({state:'attached'});
+  await id('blocks').click();
+  await next();
+  await id('error').getByText(/Timeline changed/).waitFor();
+  assert.equal(retention.enabled,false,'A stale guided setup choice overwrote the current Timeline');
+  assert.equal(progress.completed,false);
   assert.deepEqual(mutations.filter(x=>x.path==='/api/v1/system/startup').map(x=>x.body),[{enabled:true}],'Only the explicit sign-in request should run, with no automatic retries');assert.deepEqual(errors,[]);
   console.log('Gateway setup PASS (setup, settings, delayed saves, cancellation and release options)');
  }finally{await browser.close();await new Promise(r=>server.close(r))}

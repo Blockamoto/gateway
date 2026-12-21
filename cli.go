@@ -30,7 +30,6 @@ Usage:
   gateway-client compatibility           Show schema and wire format versions
   gateway-client ui                      Open the UI explicitly
   gateway-client system                  Inspect Windows integration
-  gateway-client browser                 Inspect browser companion setup
   gateway-client browser-validate <name>  Validate a Gateway browser address
 
 Indexes:
@@ -41,7 +40,8 @@ Indexes:
   gateway-client index live <index-id> <enable|pause|resume|disable> [--retention ephemeral|cache|retain]
   gateway-client index pause              Pause after the current source request
 
-Block Hashes supplies the packaged height map. Headers and Raw Blocks can be retained independently.
+Open Table > Tables in the UI to browse fields across saved block ranges.
+Headers and Raw Blocks can be retained independently.
 A transaction ID alone may need a block hint when its block is not locally indexed.
 
 Aliases:

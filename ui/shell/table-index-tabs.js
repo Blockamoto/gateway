@@ -5,7 +5,8 @@
 (function(host){
   const count=n=>Number.isSafeInteger(n)&&n>=0;
   const fmt=n=>n.toLocaleString('en-US');
-  const groupName=group=>group==='headers'?'Header':host.GatewayBitcoinSheet.titles[group]||group;
+  const groupName=group=>group?.startsWith('child:')?
+    host.GatewayChildTracks?.catalogue().find(f=>f.group===group)?.child.name||'Child table':group==='headers'?'Header':host.GatewayBitcoinSheet.titles[group]||group;
   const readable=s=>s&&!s.deferred&&(s.state==='ready'||s.state==='partial');
   const pin=s=>s&&JSON.stringify([s.kind,s.id,s.revision]);
   const blocks=(a,b)=>a===b?'Block '+fmt(a):'Blocks '+fmt(a)+'–'+fmt(b);
@@ -44,7 +45,7 @@
     }
     return out;
   }
-  function mount({doc,parent,sheet,pager,footer,formulas,signal,resume}){
+  function mount({doc,parent,sheet,pager,footer,formulas,signal,resume,restore=true}){
     const model=formulas.indexTabs,service=host.GatewayTableSecondary;
     const panel=parent.closest('#indexed-fields-panel')||parent;
     const el=(tag,text,cls)=>{
@@ -140,7 +141,9 @@
     const view=host.GatewayTableResultView?.create({doc,grid,anchor:gridWrap,prefix:'tf-index-tab-export-',
       order,mode:match,type,low,high,configure,search:()=>find(undefined,false),notify,signal});
     const tabMap=new Map(),memory=new Map();
-    const active=()=>selected&&!paused&&!signal.aborted;
+    const saved=host.GatewaySavedTables?.mount({doc,parent,footer,signal,display,open,main,redraw:drawTabs,selected:()=>selected,restore,model,position});
+    const savedName=()=>saved?.titleFor(selected);
+    const active=()=>selected&&!savedName()&&!paused&&!signal.aborted;
     function revealTab(focus=false){
       const tab=tabMap.get(selected);if(!tab)return;
       if(focus)tab.focus({preventScroll:true});
@@ -154,12 +157,12 @@
       for(const [key,tab] of tabMap){
         tab.setAttribute('aria-selected',String(key===selected));tab.tabIndex=key===selected?0:-1;
       }
-      if(selected)page.setAttribute('aria-labelledby',tabMap.get(selected).id);
+      if(selected)(savedName()?saved.page:page).setAttribute('aria-labelledby',tabMap.get(selected).id);
       revealTab(focus);
     }
     function drawTabs(){
       definitions=model.list();
-      const entries=[{id:'',name:'Table'},...definitions];
+      const entries=[{id:'',name:'Table'},...(saved?.entries()||[]),...definitions];
       const keys=new Set(entries.map(x=>x.id));
       for(const [key,tab] of tabMap)if(!keys.has(key)){tab.remove();tabMap.delete(key);memory.delete(key);}
       for(const [n,def] of entries.entries()){
@@ -168,7 +171,10 @@
         if(!tab){
           tab=button('',()=>open(key),key?'tab-'+(++sequence):'main');
           tab.setAttribute('role','tab');
-          if(key){
+          if(def.saved){
+            tab.dataset.tableName=def.name;tab.setAttribute('aria-controls',saved.page.id);
+            tab.ondblclick=()=>saved.edit(def.id);
+          }else if(key){
             tab.dataset.indexId=key;tab.setAttribute('aria-controls',page.id);
             tab.ondblclick=()=>editor(current());
           }else{
@@ -178,19 +184,21 @@
           tabMap.set(key,tab);
         }
         tab.textContent=def.name;
-        tab.title=key?def.name+' · '+groupName(def.group)+' / '+def.label:'Table';
+        tab.title=def.saved?'Saved table · '+def.name:key?def.name+' · '+groupName(def.group)+' / '+def.label:'Table';
         if(tabs.children[n]!==tab)tabs.insertBefore(tab,tabs.children[n]||null);
       }
       if(selected&&!keys.has(selected))main();
       showSelection();
-      if(selected)describeTab();
+      if(selected&&!savedName())describeTab();
     }
     tabs.onkeydown=e=>{
-      if(e.key==='F2'&&selected){e.preventDefault();editor(current());return;}
+      if(e.key==='F2'&&selected){e.preventDefault();if(savedName())saved.edit(selected);else editor(current());return;}
       const n=tabs.children.length,i=[...tabs.children].indexOf(e.target);
       const dest={ArrowRight:(i+1)%n,ArrowLeft:(i+n-1)%n,Home:0,End:n-1};
       if(!Object.hasOwn(dest,e.key))return;
-      e.preventDefault();open(tabs.children[dest[e.key]].dataset.indexId||'',true);
+      e.preventDefault();
+      const tab=tabs.children[dest[e.key]];
+      open([...tabMap].find(([,item])=>item===tab)?.[0]||'',true);
     };
     function remember(){
       if(!selected||!readable(chosen))return;
@@ -208,7 +216,7 @@
     }
     function main(focus=false){
       if(!selected)return;
-      if(current())remember();reset();
+      if(current())remember();reset();saved?.hide();saved?.clear();
       selected='';chosen=null;sources=[];
       page.hidden=true;sheet.hidden=pager.hidden=false;footer.removeAttribute('data-secondary');
       resume?.();
@@ -220,15 +228,26 @@
       }
       showSelection(focus);
     }
+    // A focused child column joins the tab list only after the local
+    // Functions worker has checked its recipe. Respect an earlier user pick.
+    let pendingRestore=restore;
+    function restoreTab(){
+      if(pendingRestore&&!selected)saved?.restore();
+    }
     function open(key,focus=false){
+      pendingRestore=false;
       if(!key){main(focus);return;}
       if(signal.aborted||!tabMap.has(key)||key===selected)return;
       if(!selected){
         scroll={top:panel.scrollTop,offsets:Array.from(sheet.querySelectorAll('.sheet-scroll'),w=>[w,w.scrollLeft])};
         sheet.hidden=pager.hidden=true;page.hidden=false;footer.setAttribute('data-secondary','');
       }else remember();
+      reset();saved?.hide();
       selected=key;chosen=null;sources=[];panel.scrollTop=0;
-      showSelection(focus);describeTab();load();
+      page.hidden=!!savedName();
+      showSelection(focus);
+      if(savedName()){saved.show(key);return;}
+      saved?.clear();describeTab();load();
     }
     function describeTab(){
       const def=current();name.textContent=def.name;
@@ -434,6 +453,61 @@
         more.append(full);full.select();
       };
     }
+    // A retained field source may deliberately omit the complete parent
+    // block. Read just the selected saved row, pinned to the search result.
+    async function inspectChild(item,definition,version){
+      if(dialog?.open||!active()||version!==rowsVersion)return;
+      const source=chosen,location=item.location;
+      const box=dialog=id(el('dialog',null,'tf-dialog ti-child'),'child-row');
+      const heading=el('div',null,'tf-top');
+      const title=id(el('h2',definition.child.name),'child-title');
+      box.setAttribute('aria-labelledby',title.id);
+      heading.append(title,label(button('×',()=>box.close(),null,'tf-close'),'Close'));
+      const status=el('p','Checking the saved source…','tf-description');
+      status.setAttribute('role','status');box.append(heading,status);
+      const ctl=new AbortController();
+      box.onclose=()=>{ctl.abort();box.remove();if(dialog===box)dialog=null;};
+      doc.body.append(box);box.showModal();
+      try{
+        const query=new URLSearchParams({id:source.id,revision:source.revision,table:source.table,row:item.row});
+        const path=source.kind==='live-calculation'?'live/calculations':'calculations';
+        const res=await host.fetch('/api/v1/table/'+path+'?'+query,{cache:'no-store',credentials:'same-origin',
+          signal:AbortSignal.any([signal,ctl.signal,AbortSignal.timeout(30000)])});
+        const result=await res.json(),values=result.values;
+        if(!box.open)return;
+        if(!res.ok)throw Error(result.error||'Check the original saved range and retry.');
+        if(version!==rowsVersion||source!==chosen||result.id!==source.id||result.revision!==source.revision||
+            result.table!==source.table||result.row!==item.row||!values||
+            Object.entries(location).some(([key,value])=>values[key]!==value))
+          throw Error('This lookup changed. Refresh the index and search again.');
+        const coords=[['height','Block'],['tx_index','TX'],['input_index','Input'],['output_index','Output'],
+          ['item_index','Witness'],['token_index','Token'],['occurrence','Occurrence']];
+        status.textContent=coords.filter(([key])=>location[key]!=null).map(([key,title])=>title+' '+fmt(location[key])).join(' · ');
+        const table=el('table'),body=table.createTBody();
+        const show=(key,value)=>{
+          const row=body.insertRow(),name=el('th',key);
+          name.scope='row';row.append(name);
+          display(row.insertCell(),value?.$integer??value);
+        };
+        for(const field of definition.childField.childBook.fields)if(Object.hasOwn(values,field.name))show(field.name,values[field.name]);
+        for(const key of ['txid','block_hash'])if(location[key])show(key==='txid'?'Transaction ID':'Block hash',location[key]);
+        const notice=el('p',source.verified?'Replayed in this session.':'Saved result · not replayed in this session.','tf-description');
+        const jump=button('Show in Table',async()=>{
+          if(version!==rowsVersion||chosen!==source){notice.textContent='Refresh this index before opening the parent.';return;}
+          const key=selected;
+          box.close();main(true);
+          try{
+            if(await host.GatewayTableChildren.locate({...location,table:definition.child.name},{localOnly:true}))return;
+          }catch{ /* a stale or partial parent must never trigger a download */ }
+          if(!signal.aborted&&!selected){
+            open(key);
+            notify('Parent rows are unavailable locally. The saved child remains accessible through this index.',true);
+          }
+        },'child-parent','tf-primary');
+        const actions=el('div',null,'tf-actions');actions.append(jump,button('Close',()=>box.close()));
+        box.append(table,notice,actions);
+      }catch(e){if(box.open)status.textContent=e.message;}
+    }
     function render({rows,mode,total,missing}){
       const used=mode==='index'?'Used index':'Scanned saved rows';
       grid.dataset.mode=mode;
@@ -461,12 +535,15 @@
         if(inspect){
           const cell=row.insertCell();
           if(jump){
-            const open=button('Table',()=>{
+            const child=current()?.child&&count(location.occurrence);
+            const open=button(child?'Row':'Table',()=>{
               if(!active()||version!==rowsVersion||!row.isConnected)return;
+              if(child){inspectChild(item,current(),version);return;}
               main(true);model.reveal(jump);
             });
-            open.title='Show this position in Table';
-            open.setAttribute('aria-label','Show block '+fmt(jump.height)+' in Table');
+            open.title=child?'Open this saved child row':'Show this position in Table';
+            open.setAttribute('aria-label',child?'Open occurrence '+location.occurrence+' in '+current().child.name:
+              'Show block '+fmt(jump.height)+' in Table');
             cell.append(open);
           }
         }
@@ -496,7 +573,7 @@
       const all=[...model.fields()],used=new Set(model.list().map(d=>d.track));
       const names=new Set(['table',...model.list().map(d=>d.name.toLowerCase())]);
       if(existing&&!all.some(f=>f.track===existing.track))all.push(existing);
-      const groups=host.GatewayBitcoinSheet.fieldGroups.filter(group=>all.some(f=>f.group===group));
+      const groups=[...new Set([...host.GatewayBitcoinSheet.fieldGroups,...all.map(f=>f.group)])].filter(group=>all.some(f=>f.group===group));
       const level=pick('tab-level','Table level',groups.map(group=>[group,groupName(group)]));
       const field=pick('tab-field','Field');
       const pair=el('div',null,'ti-pair');
@@ -547,7 +624,7 @@
           const disabled=used.has(f.track)&&existing?.track!==f.track;
           const option=new Option(f.label+(disabled?' · already indexed':''),f.track);
           option.disabled=disabled;
-          (f.track.startsWith('custom:')?calculated:bitcoin).append(option);
+          (f.child||f.track.startsWith('custom:')?calculated:bitcoin).append(option);
         }
         for(const group of [bitcoin,calculated])if(group.children.length)field.append(group);
         field.value=existing?.track||fields.find(f=>!used.has(f.track))?.track||'';
@@ -593,16 +670,18 @@
 
     function suspend(){
       if(paused)return;
-      paused=true;remember();reset();dialog?.close();
+      paused=true;remember();reset();saved?.stop();dialog?.close();
     }
     function refresh(){
-      if(!paused||signal.aborted)return;
-      paused=false;drawTabs();
-      if(selected)load();
+      if(signal.aborted)return;
+      if(!paused){if(savedName())saved.refresh();return;}
+      paused=false;drawTabs();restoreTab();
+      if(savedName())saved.refresh();else if(selected)load();
     }
     model.subscribe(kind=>{
       if(signal.aborted||paused)return;
-      if(kind!=='data')drawTabs();
+      if(kind!=='data'){drawTabs();restoreTab();}
+      if(savedName()){saved.refresh();return;}
       if(!selected||task?.name==='build')return;
       reset();notify('Checking updated data…');
       refreshTimer=setTimeout(load,250);controls();
@@ -613,7 +692,7 @@
       resize.disconnect();
       reset();dialog?.close();dialog?.remove();memory.clear();tabMap.clear();
     },{once:true});
-    drawTabs();clearRows();
+    drawTabs();clearRows();saved?.restore();
     return {main,open,suspend,refresh};
   }
   host.GatewayTableIndexTabs={mount};

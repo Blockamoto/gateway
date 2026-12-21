@@ -124,6 +124,10 @@ function inspect(fn,library,points){
         const method=callee.property.name;
         if(callee.object.type==='Identifier'&&callee.object.name==='Math'){
           if(!math.has(method))error('Math.'+method+' is unavailable.');
+        }else if(callee.object.type==='Identifier'&&callee.object.name==='String'){
+          // The pure inverse of codePointAt. Keep the receiver and arity
+          // explicit so the generic method list stays unchanged.
+          if(method!=='fromCodePoint'||n.arguments.length!==1)error('Use String.fromCodePoint with one argument.');
         }else{
           if(!methods.has(method))error('Unavailable method '+method+'.');
           visit(callee.object);
@@ -393,16 +397,22 @@ self.onmessage=async({data:request})=>{
   const {id}=request;
   try{
     let result;
-    if(request.action?.startsWith('scan:')){
+    if(request.action?.startsWith('scan:')||request.action==='childPreview'){
       if(!self.GatewayTableScan)importScripts('/shell/table-derived.js','/shell/table-state.js','/shell/table-scan.js');
       if(request.action==='scan:start'&&request.mode==='match'&&!self.GatewayTableMatch)importScripts('/shell/table-match.js');
-      result=await self.GatewayTableScan.request(request,evaluate);
+      if(request.action==='childPreview'){
+        result=await self.GatewayTableScan.childPreview(request,validate(request.recipe?.functions??[]),evaluate);
+      }else{
+        if(request.action==='scan:start'&&request.book?.child)
+          request.book.external=validate(request.book.child.functions??[]);
+        result=await self.GatewayTableScan.request(request,evaluate);
+      }
     }else if(request.action==='unbundle')result=unbundle(request);
     else if(request.action==='validate')result=validate(request.sources);
     else if(request.action==='evaluate')result=await evaluate(request);
     else fail('Unknown Table worker action.');
     self.postMessage({id,result});
   }catch(error){
-    self.postMessage({id,error:String(error?.message||error).slice(0,400)});
+    self.postMessage({id,error:String(error?.message||error).slice(0,400),childCapacity:error?.childCapacity});
   }
 };

@@ -1376,7 +1376,67 @@ host.GatewayExpressions=(()=>{
     if(!text||text.length>120000)fail('Expected a state recipe up to 120,000 characters');
     return statePlan(JSON.parse(text)).revision;
   }
-  return Object.freeze({compile,legacyIdentity,bundledIdentity,formerlyBundled,builtins,summable,blockNumbers,access,historyFrom,originText,transactionValues,inspectBuiltin,requestPositions,batchMilliseconds,
+  // Count runs once per parent. Only evaluate fields after expansion.
+  function childPlan(recipe,columns,external=[]){
+    const {name,parent:scope,count,fields,functions=[]}=recipe||{};
+    if(typeof name!=='string'||!name.trim()||name.length>80||!scopes.has(scope)||!Array.isArray(columns?.[scope])||
+       typeof count!=='string'||!count.trim()||!Array.isArray(fields)||!fields.length||
+       fields.some(f=>typeof f!=='string')||!Array.isArray(functions)||functions.length!==external.length||
+       functions.some((src,i)=>typeof src!=='string'||src!==external[i].source))
+      fail('Choose a child table name, parent, count, fields and validated functions.');
+    const child={name:name.trim(),parent:scope,count,fields:[...fields],functions:[...functions]};
+    const coordinates=['height','block_hash'];
+    if(scope!=='blocks')coordinates.push('tx_index','txid');
+    if(scope==='witnesses'||scope==='script')coordinates.push('input_index');
+    if(scope==='script')coordinates.push('output_index','item_index');
+    const base=[...new Set([...columns[scope],...coordinates])].filter(k=>!['occurrence','transaction_ordinal'].includes(k));
+    const augmented={...columns,[scope]:[...base,'occurrence','transaction_ordinal']};
+    const config={functions:[],external,formulas:fields.map(source=>({scope,source})),child};
+    const counter={functions:[],external,formulas:[{scope,source:'Child count = '+count}]};
+    const counts=compile({...counter,columns}),full=compile({...config,columns:augmented});
+    const valid=new Set(base);
+    if(scope!=='blocks')for(const key of columns.blocks||[])valid.add('parent_block.'+key);
+    if(!['blocks','transactions'].includes(scope))for(const key of columns.transactions||[])valid.add('parent_tx.'+key);
+    function check(field){
+      if(field.historyFrom!=null||field.children.length)fail('Use row expressions in child tables.');
+      for(const key of field.references)if(!valid.has(key))fail('Unknown field '+key+' in '+field.name+'.');
+    }
+    check(counts.fields[0]);
+    valid.add('occurrence');valid.add('transaction_ordinal');
+    for(const field of full.fields){
+      const key=canonical(field.name);
+      if(['height','block_hash','tx_index','txid','input_index','output_index','item_index','token_index'].includes(key))
+        fail('Rename conflicting child field '+field.name+'.');
+      valid.add(key);
+    }
+    full.fields.forEach(check);
+    // Keep the full recipe identity. Only evaluate the dependency closure of
+    // the requested fields, and store only its public output columns.
+    let values=full,selected=full.fields;
+    if(recipe.project!==undefined){
+      const {project}=recipe;
+      if(!Array.isArray(project)||!project.length||project.length>fields.length||
+         new Set(project).size!==project.length)fail('Choose distinct child fields for the projection.');
+      selected=project.map(name=>full.fields.find(f=>f.name===name));
+      if(selected.some(f=>!f))fail('Unknown child projection field.');
+      child.project=[...project];
+      const byName=new Map(full.fields.map(f=>[canonical(f.name),f]));
+      const needed=new Set(selected);
+      for(const f of needed)for(const ref of f.references)if(byName.has(ref))needed.add(byName.get(ref));
+      config.formulas=config.formulas.filter((_,i)=>needed.has(full.fields[i]));
+      values=compile({...config,columns:augmented});
+    }
+    const combined=selected.map((field,i)=>i?field:{...field,references:[...new Set([
+      ...values.fields.flatMap(f=>f.references),...counts.fields[0].references])]});
+    const fingerprint=digest(['table-child-v1',child,counts.fingerprint,full.fingerprint]);
+    const data={format:'gateway.table/1',runtime:'quickjs-wasm-0.32.0/table-js-1',expressions:'table-expression-v1',
+      recipe:{name:child.name,functions:child.functions,formulas:config.formulas,child},fingerprint,
+      dependencies:values.functions.map(({name,sourceHash,fingerprint})=>({name,sourceHash,fingerprint}))};
+    const book={fields:combined,config,columns:augmented,data};
+    return {book,fields:combined,fingerprint,counts,values,counter};
+  }
+  const childBook=(recipe,columns,external)=>childPlan(recipe,columns,external).book;
+  return Object.freeze({compile,childBook,childPlan,legacyIdentity,bundledIdentity,formerlyBundled,builtins,summable,blockNumbers,access,historyFrom,originText,transactionValues,inspectBuiltin,requestPositions,batchMilliseconds,
     ruleText,sha256Bytes,packageDigest,recipeRevision,statePlan,stateRevision,resultLimits,rangeIssue,scalar});
 })();
 })(typeof window==='undefined'?globalThis:window);

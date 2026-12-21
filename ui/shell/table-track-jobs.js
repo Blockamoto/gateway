@@ -10,6 +10,22 @@
   // Mirror tableSegmentMaxHeads and tableRunMaxFiles. Check before creating a
   // new source for a result that cannot be published. Server CAS still wins.
   const limits={sources:64,results:128};
+  // Retry only independent, new finite results. Never subdivide an existing
+  // receipt, a rolling window or a calculation with running state.
+  async function childSlice(from,to,signal,attempt){
+    while(true){
+      signal.throwIfAborted();
+      try{await attempt(to);return to;}
+      catch(e){
+        signal.throwIfAborted();
+        if(!e.childCapacity)throw e;
+        const at=e.childCapacity.height;
+        if(at!==null&&(!height(at)||at<from||at>to))throw e;
+        if(from===to||at===from)throw blocked('Block '+fmt(from)+' exceeds the child result capacity. Select fewer fields or revise the count.');
+        to=at===null?from+Math.floor((to-from)/2):at-1;
+      }
+    }
+  }
   const reason=e=>String(e?.message||e).slice(0,400);
   const historyLiveIssue='Live and rolling windows need a verified history checkpoint. Use a fixed range for this field.';
   function historyIssue(row,{from,to}){
@@ -44,6 +60,10 @@
   // Compile only the selected formula and its transitive dependencies. Never
   // execute a recipe read from a profile, or an unrelated field in this book.
   function isolate(field,book){
+    if(field.child){
+      check(field.childBook?.data.fingerprint===field.fingerprint,'The child table changed. Review it again.');
+      return host.GatewayChildTracks.project(field.childBook,field.project??[field.name]);
+    }
     const {columns,config,data}=book;
     const native=field.key&&host.GatewayBitcoinFormulas.find(field.scope,field.key);
     if(field.key&&!native){
@@ -130,7 +150,7 @@
     const perBlock=refs.some(f=>f.scope==='transactions')?2:1;
     const streaming=!!host.GatewayTableFieldStream&&historyFrom!=null&&primary?.scope==='blocks';
     return {book:isolated,streaming,packageText:isolated&&JSON.stringify(isolated.data),fields,pins,historyFrom,
-      primaryFingerprint:primary?.fingerprint,
+      primaryFingerprint:field.child?field.fingerprint:primary?.fingerprint,
       historyLimit:historyFrom==null?null:streaming?1048576:Math.floor(host.GatewayExpressions.resultLimits.rows/perBlock),
       needs:available=>[...needs(available,refs),...scripts]};
   }
@@ -166,7 +186,7 @@
     let sources=[],runs=[],heads=new Set(),reader,job,tipNow,dead=false;
     // Native Header columns are views over the verified file, independent
     // of armed fields, the browser lifecycle and manual saved calculations.
-    let headerRange=[],headerAnchor='';
+    let headerRange=[],headerAnchor='',headerMode='';
     const headerColumn=r=>r.group==='headers'&&r.scope==='blocks'&&r.key&&r.id==='blocks.'+r.key;
     let report={state:'idle',message:'',from:null,to:null};
     const all=()=>[...rows.values()];
@@ -197,6 +217,7 @@
         if(!job&&!watching().length)report={...report,state:'idle',message:''};
       }
       r.secondary=next;r.secondaryToken=token;r.secondaryIssue='';r.secondaryCheck=null;
+      if(r.headerIdentity&&!next.length&&r.armed)setArm(r.id,false);
     }
     function sync(fields){
       const ids=new Set(),model=secondary();
@@ -205,7 +226,7 @@
         const {id,scope,key,source,fingerprint}=field;
         if(ids.has(id))continue;
         ids.add(id);
-        const signature=JSON.stringify([scope,key,source,fingerprint]);
+        const signature=JSON.stringify([scope,key,source,fingerprint,!!field.headerIdentity]);
         const prior=rows.get(id);
         if(prior?.signature===signature){prior.group=field.group;updateLookups(prior,model);continue;}
         if(prior)remove(prior);
@@ -228,17 +249,41 @@
     function cancel(r){
       r.watch=null;
       if(!active(r))return;
-      job.selected.delete(r);
-      if(job.current===r)job.task?.abort();
+      // A projected result is one immutable receipt. If a member leaves
+      // while the shared pass is running, a sibling must not submit the old
+      // column set. Other fields outside that receipt can still finish.
+      for(const member of r.projection||[r]){
+        if(!active(member))continue;
+        member.watch=null;
+        job.selected.delete(member);
+        job.live.delete(member);
+        if(job.current===member)job.task?.abort();
+        if(member!==r){
+          const message='Child table fields changed. Review the remaining columns and start again.';
+          member.state='stopped';member.message=message;job.interrupted=member;
+          report={...report,state:'stopped',message};
+        }
+      }
       if(!job.selected.size)job.ctrl.abort();
     }
     // Only Raw Blocks shares arming with the native profile. Other fields
     // remain local drafts. Never let a poll overwrite an in-flight choice.
     let rawPolicy,saveRaw,rawPending=false;
-    function rawTrack(policy,save){
+    function rawTrack(policy,save,run){
       if(rawPending||typeof policy?.armed!=='boolean')return;
       rawPolicy=policy;saveRaw=save;
       setArm('source.block',policy.armed);
+      const r=rows.get('source.block');
+      if(r&&!policy.armed)r.nativeRun=null;
+      if(r&&policy.armed&&!active(r)&&!r.watch){
+        if(run&&['running','waiting','paused'].includes(run.state)){
+          Object.assign(r,{from:run.from,to:run.follow?Math.max(run.to,run.checked_tip||0):run.to,owner:null,live:run.follow,keep:0,
+            state:run.state==='running'?'indexing':run.state,message:run.message||'',nativeRun:run.id});
+        }else if(r.nativeRun){
+          r.state=run?.state==='complete'?'ready':run?.state==='error'?'error':'stopped';
+          r.message=run?.message||'';r.nativeRun=null;
+        }
+      }
       notify();
     }
     async function changeRaw(armed){
@@ -258,7 +303,7 @@
     }
     function setArm(id,on){
       const r=rows.get(id);
-      if(!r||!r.needs||r.armed===!!on)return;
+      if(!r||!r.needs||r.armed===!!on||on&&r.headerIdentity&&!r.secondary.length)return;
       r.armed=!!on;
       if(!on){r.live=false;r.keep=0;cancel(r);r.owner=undefined;r.cache=null;r.secondaryCheck=null;r.secondaryIssue='';}
       r.state=on?'armed':'idle';r.message='';
@@ -267,6 +312,7 @@
     }
     function live(id,on,keep=0){
       const r=rows.get(id);
+      if(id==='source.block'&&(rawPending||r?.nativeRun))return say('error','Stop Raw Blocks before changing Live.');
       if(!r?.armed||r.live===!!on&&(!on||r.keep===keep))return;
       if(on){
         check(r.historyFrom==null,historyLiveIssue);
@@ -289,9 +335,10 @@
     const bound=(item,source)=>source.live?tail.matches(item,source,job?.prefixes):
       !item.live&&source.id===item.source_id&&source.revision===item.source_revision;
     const identity=item=>(item.live?'live/':'saved/')+item.id;
+    const sameCalculation=(item,r)=>(r.child?host.GatewayChildTracks.matches(item,r):matchesRecipe(item,r.book,r.packageText))&&
+      matchesHistory(item,r.book,r.historyFrom);
     function savedRuns(r){
-      return runs.filter(item=>item?.state==='ready'&&matchesRecipe(item,r.book,r.packageText)&&
-        matchesHistory(item,r.book,r.historyFrom)&&
+      return runs.filter(item=>item?.state==='ready'&&sameCalculation(item,r)&&
         height(item.from)&&height(item.to)&&item.to>=item.from&&hash(item.id)&&hash(item.revision)&&
         hash(item.values_hash)&&hash(item.block_hash)&&sources.some(s=>bound(item,s)&&
           spans(r,s).some(p=>p.from<=item.from&&p.to>=item.to)));
@@ -311,19 +358,20 @@
     function storedRaw(ranges){
       nativeBodies=merge([...ranges]);
     }
-    const coverage=r=>headerColumn(r)&&!r.secondary.length&&!r.owner?headerRange:r.id==='source.block'&&!r.owner?
+    const directHeader=r=>headerColumn(r)&&!r.secondary.length&&!r.owner;
+    const coverage=r=>directHeader(r)?headerRange:r.id==='source.block'&&!r.owner?
       merge([...inventory(r).checked,...nativeBodies]):inventory(r).checked;
     function state(id){
       const r=rows.get(id);
       if(!r)return {id,armed:false,live:false,following:false,busy:false,available:false,state:'unavailable',
         from:null,to:null,cap:false,completed:0,total:0,
         message:'This field is no longer available.',through:null,fields:[],coverage:[],gaps:[],saved:[]};
-      const native=headerColumn(r),info=inventory(r),checked=native?headerRange:coverage(r),saved=native?[]:info.saved;
+      const native=headerColumn(r),info=native?null:inventory(r),checked=native?headerRange:coverage(r),saved=native?[]:info.saved;
       const from=r.from??(native?checked[0]?.from:info.from),to=r.to??(native?checked[0]?.to:info.to);
       const missing=height(from)&&height(to)?gaps(checked,from,to):[];
       const through=missing.length?missing[0].from-1:to;
       const total=r.from==null?0:r.to-r.from+1;
-      return {id,armLocked:id==='source.block'&&(rawPending||rawPolicy?.locked),armed:r.armed,live:r.live,keep:r.keep,historyFrom:r.historyFrom??null,historyLimit:r.historyLimit??null,streaming:!!r.streaming,
+      return {id,armLocked:id==='source.block'&&(rawPending||rawPolicy?.locked),liveLocked:!!r.nativeRun,armed:r.armed,live:r.live,keep:r.keep,historyFrom:r.historyFrom??null,historyLimit:r.historyLimit??null,streaming:!!r.streaming,
         secondary:r.secondary.map(d=>d.name),secondaryToken:r.secondaryToken,secondaryIssue:r.secondaryIssue,
         fixedInputs:!!r.pins?.length,following:caughtUp(r)&&!active(r),busy:active(r),available:!!r.needs,
         from:r.from??null,to:r.to??null,cap:!!r.cap,allowPeers:!!r.allowPeers,total,
@@ -344,6 +392,20 @@
         live:armed.filter(r=>r.live).length,through:shared?Math.min(...progress.map(s=>s.through)):null};
     }
 
+    // Keep all Raw owns peer acquisition only within its reviewed interval.
+    // Other fields may read those blocks locally even if Raw hit a gap.
+    function rawBounds(){
+      return job.raw&&job.selected.has(job.raw)?job.selected.get(job.raw):null;
+    }
+    function cursorEnd(from){
+      const raw=rawBounds();
+      const limit=raw&&from<=raw.to?(from<raw.from?raw.from-1:raw.to):Infinity;
+      return Math.min(job.roundEnd,limit);
+    }
+    function permitted(cursor){
+      const raw=rawBounds();
+      return !raw||cursor<raw.from||cursor>raw.to;
+    }
     async function request(path,signal,body){
       // Independent fields can share the same inputs. A rejected or lost
       // append must not be retried by another field in this Start.
@@ -351,7 +413,7 @@
       // Permission is scoped to this reviewed run. Creation, lookups and
       // cold checks remain local even when a later append can use peers.
       const acquisition=path==='segments'&&body.action==='advance'||path==='live'&&body.action==='append';
-      if(acquisition&&job.current?.allowPeers&&job.current.fields.some(k=>k!=='header'))
+      if(acquisition&&job.current?.allowPeers&&permitted(job.cursor)&&job.current.fields.some(k=>k!=='header'))
         body={...body,allow_peers:true};
       const signature={...body,fields:body.fields?.slice().sort()};
       // Two arms may request the same Live series with different ends. An
@@ -360,7 +422,14 @@
       // The rule digest, source and previous version identify this save.
       // Avoid holding a second serialized copy of a multi-megabyte checkpoint.
       if(path==='field-checkpoints')delete signature.point;
+      // A new cache ID cannot turn an uncertain commit into a safe retry.
+      if(acquisition)delete signature.max_blocks;
       const key=path+JSON.stringify(signature);
+      if(acquisition&&body.allow_peers&&job.sharing&&job.share&&
+          job.cursor>=job.share.share_from&&job.cursor<=job.share.share_to){
+        body={...body,...job.share};
+        job.usedShare=true;
+      }
       const failed=job.failed;
       if(failed.has(key))throw failed.get(key);
       try{return await send(path,signal,body);}
@@ -369,7 +438,7 @@
     let lastAppend=-Infinity;
     async function send(path,signal,body){
       signal.throwIfAborted();
-      const options={cache:'no-store',credentials:'same-origin',signal:AbortSignal.any([signal,AbortSignal.timeout(95000)])};
+      const options={cache:'no-store',credentials:'same-origin',signal:path==='raw-track/retain'&&body?.allow_peers?signal:AbortSignal.any([signal,AbortSignal.timeout(95000)])};
       if(body){
         // A commit may already be durable when Stop is pressed. Let this
         // response settle, then re-read the catalogue. Stop may also cancel
@@ -437,7 +506,7 @@
       checkedColdRaw=true;
       // An overlapping status refresh may supersede the reader while the
       // local verification is in flight. Share this one bounded check.
-      coldPending=Promise.resolve().then(()=>send('segments',AbortSignal.timeout(95000),{action:'resume',id:cold.id,previous:cold.revision,max_chunks:32}))
+      coldPending=Promise.resolve().then(()=>send('segments',AbortSignal.timeout(95000),{action:'verify',id:cold.id,previous:cold.revision,max_chunks:32}))
         .catch(()=>{}).finally(()=>{coldPending=null;});
       await coldPending;
       signal.throwIfAborted();
@@ -496,18 +565,22 @@
         signal.addEventListener('abort',cancel,{once:true});
       });
     }
-    async function recheckSource(r,source,signal){
+    async function recheckSource(r,source,signal,through=source.through,readOnly=false){
       // A cold source can serve either kind of run. Recheck only its existing
       // immutable chunks. Never advance an unrelated range or recollect bodies.
       let s=source;
-      while(s.state==='resume'){
-        const body={action:'resume',id:s.id,previous:s.revision,max_chunks:32};
+      while(s.state==='resume'&&(through===s.through||s.verified_through<through)){
+        // A selected prefix can end partway through this archive. Verification
+        // advances by whole local chunks. Do not read the rest of a long file
+        // for an ordinary field that only needs those first blocks.
+        const max=through===s.through?32:Math.min(32,through-s.verified_through);
+        const body={action:readOnly?'verify':'resume',id:s.id,previous:s.revision,max_chunks:max};
         const next=host.GatewayTableSegments.validate(await request(s.live?'live':'segments',signal,body));
         check(next.id===s.id&&!!next.live===!!s.live&&next.revision===s.revision&&
           next.keep===s.keep&&next.owner===s.owner&&
           next.from===s.from&&next.to===s.to&&next.from_hash===s.from_hash&&next.to_hash===s.to_hash&&
           next.fields.join()===s.fields.join()&&next.segments===s.segments&&next.through===s.through&&
-          next.checked_segments>s.checked_segments&&next.checked_segments<=s.checked_segments+32&&
+          next.checked_segments>s.checked_segments&&next.checked_segments<=s.checked_segments+max&&
           next.checked_segments<=s.segments&&next.bytes===s.bytes&&next.verified_through>s.verified_through&&
           ['resume','ready','active','blocked'].includes(next.state),
           next.message||'Unable to recheck the saved source. Reopen the saved range.');
@@ -519,14 +592,37 @@
       // source revision is unchanged. Reload before replaying any output.
       await catalogue(signal);
       const current=sources.find(v=>v.id===s.id&&v.revision===s.revision);
-      check(current&&current.state===s.state&&current.verified_through===s.through,
+      check(current&&current.state===s.state&&current.verified_through===s.verified_through&&current.verified_through>=through,
         'The saved source changed during verification. Check this range again.');
       return current;
+    }
+    async function recheckOverlaps(r,from,to,signal){
+      // A cold span can sit in the middle of a wider gap. Verify it before
+      // planning any acquisition so the gap cannot swallow the saved bytes.
+      // Only a matching full-source lookup needs the unselected suffix.
+      for(const prior of sources){
+        if(prior.state!=='resume'||prior.from>to||prior.through<from||!supports(r,prior))continue;
+        const s=sources.find(a=>a.id===prior.id&&a.revision===prior.revision);
+        if(s?.state!=='resume')continue;
+        const end=r.secondary.length?s.through:Math.min(s.through,to);
+        if(s.verified_through>=end||!r.secondary.length&&
+            !gaps(coverage(r),from,to).some(p=>p.from<=end&&p.to>=s.from))continue;
+        await recheckSource(r,s,signal,end,r.id==='source.block'||end<s.through);
+      }
+    }
+    // A round ends at a durable boundary. Leave segment heads and result
+    // definitions at their original extents, so another pass can resume them.
+    const yieldRound=Symbol('next height round');
+    function checkpoint(next){
+      if(next>job.roundEnd){
+        job.next=next;
+        throw yieldRound;
+      }
     }
     async function retain(r,from,to,signal,prior){
       if(prior&&job.blocked.has(prior.id))throw job.blocked.get(prior.id);
       if(!prior&&heads.size>=limits.sources)
-        throw blocked('This profile already has 64 saved long ranges. Use an existing range. Saved data is unchanged.');
+        throw blocked((r.child?'Stopped before block '+fmt(from)+'. ':'')+'This profile already has 64 saved long ranges. Use an existing range. Saved data is unchanged.');
       const fields=r.fields,first=await anchor(from,from===r.from?r.first:null,signal);
       const last=await anchor(to,to===r.to?r.last:null,signal);
       const post=async body=>{
@@ -548,7 +644,11 @@
       while(s.state!=='ready'){
         if(s.state==='resume'){s=await recheckSource(r,s,signal);continue;}
         check(s.state==='active'||s.state==='blocked','Recheck the saved range before continuing.');
-        const next=await post({action:'advance',id:s.id,previous:s.revision});
+        checkpoint(s.through+1);
+        job.cursor=s.through+1;
+        const limit=cursorEnd(job.cursor)-s.through;
+        const next=await post({action:'advance',id:s.id,previous:s.revision,
+          ...(limit<512?{max_blocks:limit}:{})});
         const moved=next.revision!==s.revision&&next.segments===s.segments+1&&next.through>s.through;
         const stopped=next.state==='blocked'&&next.revision===s.revision&&next.segments===s.segments&&
           next.through===s.through&&next.bytes===s.bytes;
@@ -558,13 +658,13 @@
         if(next.state==='blocked'){
           // Only a definite peer failure with a known committed prefix can
           // retry. Network errors on the management POST remain ambiguous.
-          if(r.allowPeers&&next.blocked_reason==='peer'&&retries<delays.length){
+          if(r.allowPeers&&permitted(job.cursor)&&r.fields.some(k=>k!=='header')&&next.blocked_reason==='peer'&&retries<delays.length){
             const seconds=delays[retries++];
             progress(r,'Waiting for a Bitcoin peer at block '+fmt(next.next)+'. Retry in '+seconds+' s.',job.scan);
             await peerDelay(seconds,signal);
             continue;
           }
-          const error=blocked(next.message||'Missing local block '+fmt(next.next)+'.');
+          const error=blocked((r.child?'Stopped at input block '+fmt(next.next)+'. ':'')+(next.message||'Missing local block '+fmt(next.next)+'.'));
           job.blocked.set(next.id,error);throw error;
         }
       }
@@ -586,8 +686,10 @@
       }
       if(r.book&&runs.length-ordinaryCount>=tail.receipts)
         throw blocked('This profile already has 4,096 Live results. Set Out for a finite run.');
-      const s=await tail.append({request,signal,anchor,source:prior,fields:r.fields,from,to,
-        first:from===r.from?r.first:null,last:to===r.to?r.last:null});
+      checkpoint(from);job.cursor=from;
+      const end=Math.min(to,cursorEnd(from));
+      const s=await tail.append({request,signal,anchor,source:prior,fields:r.fields,from,to:end,
+        first:from===r.from?r.first:null,last:end===r.to?r.last:null});
       liveData.ids.add(s.id);
       if(prior){
         // During this batch, only confirmed, contiguous appends can carry an
@@ -604,7 +706,7 @@
       // Isolate per-height receipts even if two policies use identical code.
       if(r.owner)return r.owner+'@'+from;
       const suffix=' · '+range(from,to);
-      return Array.from(r.name).slice(0,80-suffix.length).join('')+suffix;
+      return Array.from(r.child?.name??r.name).slice(0,80-suffix.length).join('')+suffix;
     }
     async function resultTarget(r,from,to,live,part){
       const name=part?host.GatewayTableFieldStream.name({...part,from,to}):resultName(r,from,to);
@@ -635,7 +737,11 @@
           const header={previous:'',source_revision:revision,from,to,block_hash:out.head.block_hash,definition,
             ...(sourceId?{source_id:sourceId}:{})};
           const payload=new Blob([JSON.stringify(header).slice(0,-1),',"values":',bytes,'}'],{type:'application/json'});
-          item=await request(source.live?'live/calculations':'calculations',signal,payload);
+          try{item=await request(source.live?'live/calculations':'calculations',signal,payload);}
+          catch(e){
+            if(!r.child||signal.aborted)throw e;
+            throw Error('Could not confirm saved rows starting at block '+fmt(from)+'. '+reason(e));
+          }
           if(!source.live)ordinaryCount++;
           runs=[...runs,item];
         }
@@ -643,6 +749,8 @@
           bound(item,source)&&(existing||item.source_revision===revision)&&item.from===from&&item.to===to&&
           item.block_hash===out.head.block_hash,'The saved calculation differs. Review it in Index before continuing.');
         verified.set(identity(item),item.revision);r.cache=null;
+        if(r.child)for(const other of rows.values())
+          if(other.child&&other.childBook===r.childBook)other.cache=null;
         if(r.historyFrom!=null)await job.preview?.capture({runner,out,source,from,to,recipe:r.book,track:r,item});
       }finally{
         signal.removeEventListener('abort',stop);
@@ -690,6 +798,7 @@
           throw blocked('The Live calculation catalogue is full. No existing data was replaced.');
         }
         const expected=at===to?target.last:at===target.from?target.first:null;
+        job.cursor=at;
         source=await tail.advanceWindow({request,signal,anchor,source,fields:r.fields,at,expected,owner,keep});
         if(source.state==='resume')source=await recheckSource(r,source,signal);
         liveData.ids.add(source.id);
@@ -749,7 +858,20 @@
       for(const missing of gaps(coverage(r),from,to)){
         for(let n=missing.from;n<=missing.to;n++){
           signal.throwIfAborted();
+          checkpoint(n);
           const digest=await anchor(n,n===r.to?r.last:null,signal);
+          if(r.allowPeers){
+            const end=Math.min(n+31,missing.to,job.roundEnd);
+            const last=end===n?digest:await anchor(end,end===r.to?r.last:null,signal);
+            const result=await send('raw-track/retain',signal,{epoch:policy.epoch,from:n,to:end,
+              from_hash:digest,to_hash:last,allow_peers:true});
+            check(result.retained===true&&result.from===n&&result.to===end&&
+              result.from_hash===digest&&result.to_hash===last,'Raw Blocks receipt did not match the checked range.');
+            storedRaw([...nativeBodies,{from:n,to:end}]);
+            progress(r,'Saved through block '+fmt(end)+'.');
+            n=end;
+            continue;
+          }
           const result=await send('raw-track/retain',signal,{epoch:policy.epoch,height:n,block_hash:digest,allow_peers:r.allowPeers});
           check(result.retained===true&&result.height===n&&result.block_hash===digest,'Raw Blocks receipt did not match the checked header.');
           storedRaw([...nativeBodies,{from:n,to:n}]);
@@ -758,12 +880,21 @@
       }
     }
     async function index(r,{from,to,pins},signal){
+      // These columns already live in the checked header file. A delayed
+      // status poll must never turn a header gap into a second saved copy.
+      if(directHeader(r)){
+        if(gaps(headerRange,from,to).length)
+          throw blocked('Waiting for header verification through block '+fmt(to)+'. Check the verified range and start again.');
+        await anchor(to,r.last,signal);
+        return;
+      }
+      if(!r.book)await recheckOverlaps(r,from,to,signal);
       if(r.id==='source.block'&&rawPolicy&&!r.owner)return retainRaw(r,from,to,signal);
       // Reuse complete slices including short snapshots. Fill the first
       // missing interval only for independent blocks. Running fields need
       // one pinned source plus a checked checkpoint or contiguous replay.
       const history=r.historyFrom!=null,project=projecting(r,from,to);
-      const canRecheck=(s,a)=>s.state==='resume'&&s.from<=a&&(history?s.through>=to:s.through>=a&&s.through<=to)&&
+      const canRecheck=(s,a)=>s.state==='resume'&&(!project||!s.live)&&s.from<=a&&(history?s.through>=to:s.through>=a)&&
         (!r.book||s.through===s.to)&&supports(r,s)&&
         pins.every(p=>supports(p,s)&&s.from<=p.at&&p.at<=s.through);
       while(true){
@@ -771,6 +902,7 @@
         const missing=gaps(coverage(r),from,to)[0];
         if(!missing)break;
         const a=history?from:missing.from;
+        checkpoint(a);
         let b=history?to:missing.to,source,prior;
         if(r.book){
           const available=sources.filter(s=>(!project||s.id&&!s.live)&&pins.every(p=>spans(p,s).some(v=>v.from<=p.at&&p.at<=v.to)))
@@ -783,6 +915,10 @@
         if(!source){
           const cold=sources.find(s=>canRecheck(s,a));
           if(cold){await recheckSource(r,cold,signal);continue;}
+          // Leave later saved inputs intact even when verification hasn't
+          // reached them yet. History and fixed inputs need a single source.
+          if(r.book&&!history&&!pins.length)
+            for(const s of sources)if(s.from>a&&s.from<=b&&canRecheck(s,s.from))b=s.from-1;
           if(job.live.has(r))prior=tail.prior(sources,r.fields,r.from,a);
           for(const pin of pins)check(pin.at>=(prior?.from??a)&&pin.at<=b,
             'First save a source that also contains fixed block '+pin.at+'.');
@@ -827,29 +963,46 @@
           break;
         }
         if(r.book&&source){
-          const priorRun=savedRuns(r).find(v=>v.from===a&&v.to<=b&&(!history||v.to===to)&&
-            v.definition.name===resultName(r,a,v.to));
+          const slice=v=>v?.from===a&&v.to<=b&&(!history||v.to===to)&&
+            v.definition?.name===resultName(r,a,v.to);
+          const priorRun=savedRuns(r).find(slice);
           if(priorRun){
             source=sources.find(s=>bound(priorRun,s));b=priorRun.to;
+          }else{
+            // An overlapping ready input can hide a cold saved calculation.
+            // Verify the original first, including Live receipts whose
+            // current revision is only established by that local check.
+            const cold=sources.find(s=>canRecheck(s,a)&&runs.some(v=>slice(v)&&
+              v.source_id===s.id&&!!v.live===!!s.live&&v.to<=s.through&&
+              (s.live||v.source_revision===s.revision)&&sameCalculation(v,r)));
+            if(cold){await recheckSource(r,cold,signal);continue;}
           }
         }
         const end=r.book&&!history?Math.min(b,a+host.GatewayExpressions.resultLimits.rows-1):b;
         check(!history||a===r.historyFrom&&end===to,'Review the full history before indexing this field.');
-        const target=r.book&&await resultTarget(r,a,end,source?.live);
+        const finiteChild=r.child&&!history&&!job.live.has(r)&&!source?.live;
+        const locateTarget=async last=>{
+          try{return await resultTarget(r,a,last,source?.live);}
+          catch(e){if(finiteChild&&e.gap)throw blocked('Stopped before block '+fmt(a)+'. '+reason(e));throw e;}
+        };
+        const target=r.book&&await locateTarget(end);
         if(target?.existing){
           const item=target.existing;
           source=sources.find(s=>bound(item,s));
-          // A second complete source can hide the cold source that actually
-          // backs this result. Verify the original before replaying it.
-          if(history&&source&&canRecheck(source,a)){await recheckSource(r,source,signal);continue;}
           check(item.state==='ready'&&source&&spans(r,source).some(p=>p.from<=a&&p.to>=end),
             'The saved calculation changed. Review it in Index before continuing.');
         }
         if(!source)source=await retain(r,prior?.from??a,b,signal,prior);
-        if(r.book){
-          await calculate(r,source,a,end,target,signal);
-        }
-        check(!gaps(coverage(r),a,end).length,'The saved result is no longer available. Recheck before continuing.');
+        let savedEnd=end;
+        if(finiteChild&&!target.existing){
+          savedEnd=await childSlice(a,end,signal,async last=>{
+            const slice=last===end?target:await locateTarget(last);
+            check(!slice.existing,'A saved slice already exists. Recheck the original calculation.');
+            if(last!==end)progress(r,'Saving a smaller range through block '+fmt(last)+'…');
+            await calculate(r,source,a,last,slice,signal);
+          });
+        }else if(r.book)await calculate(r,source,a,end,target,signal);
+        check(!gaps(coverage(r),a,savedEnd).length,'The saved result is no longer available. Recheck before continuing.');
         if(job.blocked.has(source.id))throw job.blocked.get(source.id);
       }
       await anchor(to,r.last,signal);
@@ -894,7 +1047,8 @@
       check(rows.get(r.id)===r&&JSON.stringify(lookups(r,model))===r.secondaryToken,changedLookup);
       if(r.secondary.length){
         check(typeof model?.build==='function','Secondary indexes are unavailable. Reopen Table before starting.');
-        if(!r.key)check(workbook().fields.some(f=>f.scope===r.scope&&f.source===r.source&&
+        if(r.child)check(host.GatewayChildTracks.catalogue().some(f=>f.id===r.id&&f.fingerprint===r.primaryFingerprint),changedLookup);
+        else if(!r.key)check(workbook().fields.some(f=>f.scope===r.scope&&f.source===r.source&&
           f.fingerprint===r.primaryFingerprint),'The primary formula changed. Review the field before starting again.');
       }
       return model;
@@ -947,6 +1101,8 @@
       for(const item of list){
         const r=rows.get(item?.id);
         check(r?.armed&&!selected.has(r),'Review one range for each armed field.');
+        if(r.id==='source.block')check(!rawPending&&!rawPolicy?.locked,
+          'Wait for the Raw Blocks selection or active run to finish.');
         check(item.secondaryToken===undefined||item.secondaryToken===r.secondaryToken,changedLookup);
         checkLookups(r);
         const {from,to,from_hash,to_hash,cap,backfill,backfill_hash}=item;
@@ -968,7 +1124,24 @@
         selected.set(r,{from:first,to,from_hash:first===from?from_hash:null,to_hash,cap,keep,owner,
           origin:from,originHash:from_hash,backfill,backfill_hash,follow:!cap&&r.live,allowPeers:options.allow_peers===true});
       }
+      projectChildren(selected);
       return selected;
+    }
+    // One columnar result per compatible range. The worker evaluates
+    // helper fields, but only selected outputs and row keys enter storage.
+    function projectChildren(selected){
+      const groups=new Map();
+      for(const [r,target] of selected)if(r.child){
+        const key=JSON.stringify([r.group,target]);
+        if(!groups.has(key))groups.set(key,[]);
+        groups.get(key).push(r);
+      }
+      for(const group of groups.values()){
+        const project=group.map(r=>r.name);
+        for(const r of group){
+          Object.assign(r,plan({...r,project},null),{cache:null,projection:group});
+        }
+      }
     }
     // Verify all distinct boundaries before any write, including the prior
     // checked ends when several Live fields catch up from different heights.
@@ -1003,6 +1176,63 @@
       check(ordinaryCount+required.size<=limits.results,'This run needs '+required.size+' available calculation slots. '+
         (limits.results-ordinaryCount)+' remain. Review saved results in Index.');
     }
+    // Hand the reviewed range over once. Browser-side mixed, rolling and
+    // local-only jobs still use the normal Table scheduler and source rules.
+    async function startRaw(batch,r,target,policy,signal){
+      await recheckOverlaps(r,target.from,target.to,signal);
+      signal.throwIfAborted();
+      check(!rawPending&&rawPolicy?.armed&&!rawPolicy.locked&&policy.epoch===rawPolicy.epoch,
+        'Raw Blocks changed. Review the range again.');
+      rawPending=true;
+      const publish=run=>{
+        if(win.CustomEvent)doc.dispatchEvent(new win.CustomEvent('gateway:raw-run',{detail:run}));
+      };
+      let run;
+      try{
+        // Once submitted, learn the run ID even if Stop was pressed. Never
+        // repeat an uncertain admission or leave it running after explicit Stop.
+        const request=AbortSignal.timeout(30000);
+        const result=await send('raw-track/run',request,{epoch:policy.epoch,from:target.from,to:target.to,
+          from_hash:target.first,to_hash:target.last,follow:target.follow,allow_peers:true});
+        check(result?.id&&result.from===target.from&&(target.follow||result.to===target.to)&&
+          !!result.follow===target.follow,'Unexpected Raw Blocks run. Check progress.');
+        run=result;
+        if(batch.cancelRaw&&['running','waiting','paused'].includes(run.state))
+          run=await send('raw-track/control',AbortSignal.timeout(30000),{action:'cancel',id:run.id});
+        const locked=['running','waiting','paused'].includes(run.state);
+        rawPolicy={...policy,locked};
+        r.nativeRun=locked?run.id:null;
+        r.first=target.first;r.last=target.last;
+        r.state=locked?run.state==='running'?'indexing':run.state:
+          run.state==='complete'?'ready':run.state==='error'?'error':'stopped';
+        r.message=run.message||'Raw Blocks · '+run.state;
+        report={...report,state:r.state,message:r.message};
+      }finally{
+        rawPending=false;
+        publish(run);
+      }
+    }
+    // This token only scopes temporary peer bytes. It never grants
+    // retention or permission to contact peers. Only one window per job.
+    function openShare(first,last){
+      const bytes=host.crypto.getRandomValues(new Uint8Array(16));
+      const share_id=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
+      return {share_id,share_from:first,share_to:last};
+    }
+    async function releaseShare(batch){
+      if(!batch.share)return;
+      const {share_id}=batch.share;
+      batch.share=null;
+      if(!batch.usedShare)return;
+      batch.usedShare=false;
+      // Independent of the cancelled job signal, including during pagehide.
+      // A failed cleanup is bounded by server eviction, never a receipt.
+      try{
+        await win.fetch('/api/v1/table/raw-track/release',{method:'POST',cache:'no-store',
+          credentials:'same-origin',keepalive:true,headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({share_id}),signal:AbortSignal.timeout(3000)});
+      }catch{}
+    }
     async function run(selected,following){
       reader?.abort();reader=null;
       const ctrl=new AbortController(),signal=ctrl.signal;
@@ -1014,6 +1244,7 @@
         if(!following)r.secondaryCheck=null;
         r.secondaryIssue='';r.state='indexing';r.message='Checking the selected range…';
       }
+      const policy=rawPolicy;
       const batch=job={ctrl,selected,following,live,blocked:new Map(),failed:new Map(),prefixes:new Map()};
       if(!following&&[...selected.keys()].some(r=>r.historyFrom!=null))
         batch.preview=workbook.historyDisplay?.begin(workbook());
@@ -1023,10 +1254,73 @@
       notify();
       let issue,success=[];
       try{
+        // Hiding, disarming or turning Live off for one field changes which
+        // child columns may be saved when the next block arrives.
+        if(following)projectChildren(selected);
+        // The opening verification can outlive its cancelled catalogue read.
+        // Wait for it before taking the first cursor for an explicit run.
+        if(coldPending)await coldPending;
+        signal.throwIfAborted();
         await catalogue(signal);
         await preflight(selected,following,signal);
+        if(!following&&selected.size===1&&policy){
+          const [[r,target]]=selected;
+          if(r.id==='source.block'&&target.allowPeers&&!target.owner&&!r.secondary.length){
+            await startRaw(batch,r,target,policy,signal);
+            return;
+          }
+        }
+        // Recheck cold source spans before ranking. Never trust a saved
+        // calculation without replay, or advance a cold input to rank it.
+        const work=[];
+        const rawRow=rows.get('source.block');
+        if(policy&&selected.has(rawRow)&&!selected.get(rawRow).owner)batch.raw=rawRow;
         for(const [r,target] of selected){
           signal.throwIfAborted();
+          if(selected.size>1&&!r.book&&!r.owner&&!directHeader(r)){
+            batch.current=r;batch.task=new AbortController();
+            const local=AbortSignal.any([signal,batch.task.signal]);
+            try{await recheckOverlaps(r,target.from,target.to,local);}
+            catch(e){
+              if(local.aborted)continue;
+              r.watch=null;r.state=e.gap?'blocked':'error';r.message=reason(e);issue??=r;
+              continue;
+            }
+          }
+          const compatible=r.historyFrom==null&&!target.owner&&!target.pins.length&&!r.secondary.length;
+          const raw=r.id==='source.block'&&!target.owner;
+          const shareable=compatible&&!raw&&r.allowPeers&&r.fields.some(k=>k!=='header');
+          work.push({r,target,next:target.from,order:work.length,compatible,raw,shareable});
+        }
+        // Re-rank after each durable chunk. A lagging track catches up to
+        // the next cursor, then ties rotate at most 32 blocks at a time.
+        // Existing segment commits and saved formula receipts are indivisible.
+        while(work.length){
+          signal.throwIfAborted();
+          for(const item of work){
+            const {r,target,next}=item;
+            item.first=Math.max(next,gaps(coverage(r),target.from,target.to)[0]?.from??Infinity);
+          }
+          // Finish an already-started slice first at equal heights so
+          // another track can reuse its newly checked inputs.
+          work.sort((a,b)=>a.first-b.first||Number(b.raw)-Number(a.raw)||Number(b.next>b.target.from)-Number(a.next>a.target.from)||a.order-b.order);
+          const participants=work.filter(v=>v.shareable&&selected.has(v.r)&&Number.isFinite(v.first));
+          if(batch.share&&!participants.some(v=>v.first<=batch.share.share_to))await releaseShare(batch);
+          signal.throwIfAborted();
+          const item=work.shift(),{r,target,first,compatible}=item;
+          if(!selected.has(r))continue;
+          if(!batch.share&&item.shareable&&participants.length>1&&
+              participants[1].first<=Math.min(first+15,target.to)){
+            const last=Math.min(first+15,Math.max(...participants.map(v=>v.target.to)));
+            batch.share=openShare(first,last);
+          }
+          batch.sharing=item.shareable&&!!batch.share&&first<=batch.share.share_to;
+          const ahead=work.find(v=>v.first>first&&selected.has(v.r))?.first??Infinity;
+          batch.roundEnd=compatible&&Number.isFinite(work[0]?.first)?Math.min(first+31,ahead-1):Infinity;
+          const rawAhead=work.find(v=>v.r===batch.raw&&selected.has(v.r));
+          if(rawAhead&&rawAhead.first>first&&!target.owner&&r.allowPeers)
+            batch.roundEnd=Math.min(batch.roundEnd,rawAhead.first-1);
+          if(batch.sharing)batch.roundEnd=Math.min(batch.roundEnd,batch.share.share_to);
           batch.current=r;batch.task=new AbortController();
           const local=AbortSignal.any([signal,batch.task.signal]);
           try{
@@ -1041,9 +1335,15 @@
             success.push(r);
           }catch(e){
             if(local.aborted)continue;
+            if(e===yieldRound){
+              item.next=batch.next;
+              work.push(item);
+              continue;
+            }
             r.watch=null;r.state=e.gap?'blocked':'error';r.message=reason(e);issue??=r;
           }
         }
+        await releaseShare(batch);
         // Keep the precise revisions used by the primary pass. A catalogue
         // refresh cannot substitute another writer's replacement source.
         const plans=new Map();
@@ -1110,6 +1410,7 @@
           report={...report,state:'error',message:reason(e)};
         }else if(report.state==='indexing')report={...report,state:'stopped',message:'Indexing stopped.'};
       }finally{
+        await releaseShare(batch);
         job=null;
         if(batch.dirty&&!dead)published();
         if(!dead&&(batch.reload||signal.aborted||report.state==='error'))await refresh();
@@ -1130,8 +1431,9 @@
       const ok=policy?.enabled===true&&height(policy.through)&&hash(policy.block_hash)&&
         (!tipNow||policy.through<tipNow.height||policy.through===tipNow.height&&(!tipNow.hash||policy.block_hash===tipNow.hash));
       const anchor=ok?policy.through+':'+policy.block_hash:'';
-      if(headerAnchor===anchor)return;
-      headerAnchor=anchor;
+      const mode=policy?.paused?'Paused':policy?.offline?'Offline':'';
+      if(headerAnchor===anchor&&headerMode===mode)return;
+      headerAnchor=anchor;headerMode=mode;
       headerRange=ok?[{from:0,to:policy.through}]:[];
       notify();
     }
@@ -1145,7 +1447,9 @@
       await run(selected,false);
       await followTip();
     }
-    function stop(message='Indexing stopped. Completed chunks are kept.'){
+    function stop(message='Indexing stopped. Completed chunks are kept.',explicit=true){
+      if(job&&explicit)job.cancelRaw=true;
+      if(job)void releaseShare(job);
       if(!job&&!watching().length)return;
       for(const r of rows.values())if(active(r)||r.watch){r.watch=null;r.state='stopped';r.message=message;}
       job?.ctrl.abort();say('stopped',message);
@@ -1166,14 +1470,14 @@
       }
       return followTip();
     }
-    const leave=()=>stop('Indexing paused. Press Start to verify and continue.');
+    const leave=()=>stop('Indexing paused. Press Start to verify and continue.',false);
     // A reviewed finite laptop scan continues in a background tab. Live
     // follow still pauses when hidden. Closing the page always stops both.
     const hide=()=>{if(doc.hidden&&(!job||job.live.size||watching().length))leave();};
     doc.addEventListener('visibilitychange',hide);
     win.addEventListener('pagehide',leave);
     function destroy(){
-      dead=true;stop();reader?.abort();
+      dead=true;stop(undefined,false);reader?.abort();
       doc.removeEventListener('visibilitychange',hide);
       win.removeEventListener('pagehide',leave);
     }
@@ -1181,7 +1485,9 @@
     // receipt was verified and is still attached to the saved source.
     const replayed=revision=>runs.some(item=>item?.state==='ready'&&item.revision===revision&&
       verified.get(identity(item))===revision&&sources.some(source=>bound(item,source)));
-    return {sync,rawTrack,storedRaw,arm,live,start,stop,headerFields,state,status,tip,refresh,destroy,replayed};
+    // Timeline has a single source lane even if every header column is hidden.
+    const headerView=()=>({coverage:headerRange,mode:headerMode});
+    return {sync,rawTrack,storedRaw,arm,live,start,stop,headerFields,headerView,state,status,tip,refresh,destroy,replayed};
   }
-  host.GatewayTableTrackJobs={create,historyIssue,historyLiveIssue,isolate,matchesRecipe,matchesHistory};
+  host.GatewayTableTrackJobs={create,childSlice,historyIssue,historyLiveIssue,isolate,matchesRecipe,matchesHistory};
 })(typeof window==='undefined'?globalThis:window);

@@ -406,17 +406,29 @@ func Test051SetupResumeAndIncompleteCompletionPreservePrivacy(t *testing.T) {
 		t.Fatal(done.Body.String())
 	}
 	var result struct {
-		Pending  []string                 `json:"pending"`
-		Progress setupProgress            `json:"progress"`
-		Browser  browserIntegrationStatus `json:"browser"`
+		Pending  []string        `json:"pending"`
+		Progress setupProgress   `json:"progress"`
+		Browser  json.RawMessage `json:"browser"`
+		Network  struct {
+			Enabled          *bool `json:"enabled"`
+			Connected        *int  `json:"connected"`
+			GatewayConnected *int  `json:"gateway_connected"`
+		} `json:"network"`
 	}
 	if e := json.Unmarshal(done.Body.Bytes(), &result); e != nil {
 		t.Fatal(e)
 	}
-	if !result.Progress.Completed || len(result.Pending) < 3 || result.Browser.NativeActive {
-		t.Fatal("finishing incomplete setup falsely completed network/browser readiness")
+	if !result.Progress.Completed || result.Progress.Stage != 6 || result.Progress.FlowStage != 2 || !a.settings.Onboarded {
+		t.Fatalf("setup did not finish: %+v", result.Progress)
 	}
-	if a.settings.SatlineUsePeers || a.settings.SatlineServePublished || !a.settings.PrivacyMode || a.settings.ShareCache {
+	if len(result.Pending) != 2 || result.Pending[0] != "Bitcoin peer connection" || result.Pending[1] != "Compatible Gateway peer discovery" || result.Browser != nil {
+		t.Fatalf("expected only the two unresolved peer checks, got %v, browser %s", result.Pending, result.Browser)
+	}
+	n := result.Network
+	if n.Enabled == nil || *n.Enabled || n.Connected == nil || *n.Connected != 0 || n.GatewayConnected == nil || *n.GatewayConnected != 0 {
+		t.Fatal("offline setup falsely reported network readiness")
+	}
+	if !a.settings.NetworkDisabled || a.settings.SatlineUsePeers || a.settings.SatlineServePublished || !a.settings.PrivacyMode || a.settings.ShareCache {
 		t.Fatal("setup completion altered privacy")
 	}
 	fresh := &app{dataDir: a.dataDir}

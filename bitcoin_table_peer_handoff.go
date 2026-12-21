@@ -23,23 +23,25 @@ type tablePeerPayload struct {
 }
 
 type tablePeerOwner struct {
-	path, settings string
-	folder         os.FileInfo
+	path, settings, namespace string
+	folder                    os.FileInfo
 }
 
 func (o tablePeerOwner) same(other tablePeerOwner) bool {
-	return o.path == other.path && o.settings == other.settings && o.folder != nil && other.folder != nil && os.SameFile(o.folder, other.folder)
+	return o.path == other.path && o.namespace == other.namespace && o.settings == other.settings && o.folder != nil && other.folder != nil && os.SameFile(o.folder, other.folder)
 }
 
 func tablePeersOwner(pin tableStorePin) tablePeerOwner {
-	return tablePeerOwner{pin.path, pin.app.blockSourceSettingsKey(), pin.info}
+	return tablePeerOwner{pin.path, pin.app.blockSourceSettingsKey(), pin.namespace, pin.info}
 }
 
 type tablePeerHandoff struct {
-	mu     sync.Mutex
-	owner  tablePeerOwner
-	recent [tablePeerMaxBlocks]tablePeerPayload
-	timer  *time.Timer
+	rounds      map[string]*tableSharedRound
+	sharedTimer *time.Timer
+	mu          sync.Mutex
+	owner       tablePeerOwner
+	recent      [tablePeerMaxBlocks]tablePeerPayload
+	timer       *time.Timer
 }
 
 func (r *tablePeerHandoff) lookup(owner tablePeerOwner, target blockTarget) []byte {
@@ -85,6 +87,7 @@ func (s *tableSegments) peerBudget(pin tableStorePin, h tableSegmentHead, maxBlo
 	r.mu.Lock()
 	if !r.owner.same(owner) {
 		clear(r.recent[:])
+		clear(r.rounds)
 		r.owner = owner
 	}
 	r.mu.Unlock()
@@ -121,7 +124,17 @@ func (p *tablePeerBudget) published(ctx context.Context, pin tableStorePin, stat
 	}
 	now := time.Now()
 	for _, body := range p.pending {
-		if body.height > status.Through || !now.Before(body.until) {
+		if body.height > status.Through {
+			continue
+		}
+		if p.sharedActive() {
+			if r.rounds[p.shareID] == p.round && now.Before(p.round.until) && body.height >= p.round.from && body.height <= p.round.to {
+				p.round.bodies[body.height] = body
+				p.round.until = now.Add(tableSharedLifetime)
+			}
+			continue
+		}
+		if !now.Before(body.until) {
 			continue
 		}
 		copy(r.recent[1:], r.recent[:len(r.recent)-1])

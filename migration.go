@@ -104,7 +104,7 @@ func (a *app) archivePut(raw []byte, v blockView) error {
 		return fmt.Errorf("private or unclassified block knowledge cannot enter the shared archive")
 	}
 	// Parse the supplied bytes again: a caller cannot attach a receipt for other bytes.
-	checked, e := parseBlockDetailed(v.Height, v.Hash, nil, raw, "migration-readback", false)
+	checked, e := parseBlockAtTarget(v.recheckTarget(raw), raw, "migration-readback", false)
 	if e != nil || !integrityVerified(checked) {
 		return fmt.Errorf("archive block integrity: %v", e)
 	}

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"./internal/testlink"
 )
 
 func Test050ArchiveCommitAndTamperDetection(t *testing.T) {
@@ -37,9 +39,7 @@ func Test050ArchivePathCannotEnterCoreThroughSymlink(t *testing.T) {
 	core := t.TempDir()
 	base := t.TempDir()
 	alias := filepath.Join(base, "alias")
-	if e := os.Symlink(core, alias); e != nil {
-		t.Skip(e)
-	}
+	testlink.Make(t, core, alias)
 	if e := archiveRootAllowed(filepath.Join(alias, "not-created", "archive"), core, ""); e == nil {
 		t.Fatal("archive can enter Core through a symlink ancestor")
 	}

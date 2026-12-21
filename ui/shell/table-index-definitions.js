@@ -14,6 +14,26 @@
     scope==='blocks'?'header':scope==='script'?'operations':scope;
   const changed='The selected field or source changed. Refresh this index tab.';
   const dataChanged='The index settings changed. Review the field and start again.';
+  const defaults=new Map([
+    ['blocks','blocks.block_hash'],['headers','blocks.timestamp'],['transactions','transactions.txid'],
+    ['inputs','inputs.prev_txid'],['outputs','outputs.value_sats'],['witnesses','witnesses.data_length'],['script','script.opcode']
+  ]);
+  const automaticGroups=new Set(['transactions','inputs','outputs']);
+  const positions=['height','block_hash','tx_index','txid','input_index','output_index','item_index','token_index'];
+  function parentColumns(group,scope){
+    if(!defaults.has(group)||group==='blocks')return [];
+    const keys=['height','block_hash'];
+    if(!['headers','transactions'].includes(group))keys.push('tx_index','txid');
+    if(['witnesses','script'].includes(group))keys.push('input_index');
+    if(group==='script')keys.push('output_index','item_index');
+    return keys.map(field=>({group,scope,field,track:'position:'+field,label:host.GatewayBitcoinSheet.display(field),position:true}));
+  }
+  function globalKey(group,items){
+    if(defaults.has(group))return defaults.get(group);
+    if(!group?.startsWith('child:'))return null;
+    const columns=items.filter(f=>f.group===group);
+    return (columns.find(f=>/^id$/i.test(f.field))||columns.find(f=>/ id$/i.test(f.field)))?.track??null;
+  }
 
   function clean(rows){
     check(Array.isArray(rows)&&rows.length<=256,'Use up to 256 secondary index tabs.');
@@ -46,12 +66,15 @@
         items.push({track,scope,group,field:f.name,label:f.name,historyFrom:f.historyFrom??null,hidden:hidden.has(track)});
       }
     }
+    for(const f of host.GatewayChildTracks?.catalogue()||[]){
+      items.push({track:f.id,scope:f.scope,group:f.group,field:f.name,label:f.name,historyFrom:null,child:f.child,childField:f});
+    }
     return items;
   }
   function validate(rows,fields){
     if(!rows?.length)return;
     const tracks=new Set(catalogue(fields).map(f=>f.track));
-    for(const d of rows)check(tracks.has(d.track),
+    for(const d of rows)check(tracks.has(d.track)||/^child:[^:]+:[^:]+$/.test(d.track),
       'Index tab “'+d.name+'” needs its original field. Remove the tab before removing or renaming that field.');
   }
 
@@ -68,7 +91,7 @@
   }
   const call=(data,signal)=>request('secondary',data,signal);
 
-  function create({read,workbook,hidden,commit,reveal,verified=()=>false}){
+  function create({read,workbook,hidden,commit,reveal,verified=()=>false,workChanged=()=>{}}){
     const listeners=new Set(),native=new Map(),auth=new WeakMap();
     const fields=()=>catalogue(read().engine.fields,hidden);
     const rows=()=>read().book.indexes||[];
@@ -83,7 +106,44 @@
     function list(){
       if(!rows().length)return [];
       const all=new Map(fields().map(f=>[f.track,f]));
-      return rows().map(({name,track,enabled})=>({...all.get(track),id:track,name,automatic:enabled}));
+      return rows().map(({name,track,enabled})=>({...all.get(track),track,id:track,name,automatic:enabled}))
+        .filter(d=>d.scope);
+    }
+    // Timeline previews only include lookups on tracks the user selects.
+    // Keep implicit choices out of portable recipes and non-Timeline saves.
+    // Explicit index tabs, including manual ones, always own their track.
+    const preferenceKey='gateway.table.lookup-defaults.v1'+(host.GatewayChildTracks?.namespace||'');
+    function disabledDefaults(){
+      try{
+        const data=JSON.parse(host.localStorage?.getItem(preferenceKey));
+        if(Array.isArray(data))return new Set(data.filter(v=>typeof v==='string'));
+      }catch{}
+      return new Set();
+    }
+    let disabled=disabledDefaults();
+    const preferred=group=>globalKey(group,defaults.has(group)?[]:fields());
+    function globalAutomatic(group){
+      if(!automaticGroups.has(group)&&!group?.startsWith('child:'))return null;
+      const track=preferred(group);
+      if(!track||rows().some(r=>r.track===track))return null;
+      return !disabled.has(track);
+    }
+    function updateDefaults(value){
+      disabled=value;
+      identity=undefined;
+      workChanged();
+      fire('definitions');
+    }
+    function setGlobalAutomatic(group,enabled){
+      if(globalAutomatic(group)==null)return null;
+      check(typeof enabled==='boolean','Choose whether to build this lookup on Timeline.');
+      const value=host.localStorage?disabledDefaults():new Set(disabled);
+      const track=preferred(group);
+      if(enabled)value.delete(track);else value.add(track);
+      host.localStorage?.setItem(preferenceKey,JSON.stringify([...value]));
+      updateDefaults(value);
+      channel?.postMessage(preferenceKey);
+      return enabled;
     }
     function store(entries){
       const cleanRows=clean(entries);
@@ -105,12 +165,16 @@
 
     // Use the same field identity and isolated formula graph as Timeline.
     // The human-readable tab title is never a key into a calculation.
-    function bind(d){
+    function bind(d,full){
+      if(d.childField){
+        const definition={name:d.name,track:d.track,enabled:d.automatic,fingerprint:d.childField.fingerprint};
+        return {d,custom:true,definition,field:d.childField,label:d.field};
+      }
       const custom=d.track.startsWith('custom:');
       const def=custom?read().engine.fields.find(f=>key(f)===d.track):host.GatewayBitcoinFormulas.find(d.scope,d.field);
       check(!custom||def,changed);
       if(!custom&&def&&!native.has(d.track))
-        native.set(d.track,host.GatewayExpressions.compile({columns:workbook().columns,formulas:[def]}).fields[0]);
+        native.set(d.track,host.GatewayExpressions.compile({columns:(full||workbook()).columns,formulas:[def]}).fields[0]);
       const runtime=custom?def:native.get(d.track);
       const definition={name:d.name,track:d.track,enabled:d.automatic,...(runtime?{fingerprint:runtime.fingerprint}:{})};
       return {d,custom,definition,field:custom?def:{scope:d.scope,key:d.field},label:runtime?.name};
@@ -130,11 +194,13 @@
       if(bound.custom||!rawKinds.has(s.kind))return false;
       return s.kind!=='hashes'||bound.d.scope==='blocks'&&['height','block_hash'].includes(bound.d.field);
     }
-    function match(bound,receipt){
-      if(!bound.label||!receipt||receipt.state!=='ready')return false;
+    function matchesDefinition(bound,receipt,full){
+      if(!bound.label||!receipt)return false;
+      if(bound.d.child)return host.GatewayChildTracks.matches(receipt,bound.field);
       const jobs=host.GatewayTableTrackJobs;
       if(!bound.books){
-        const full=workbook(),isolated=jobs.isolate(bound.field,full);
+        full??=workbook();
+        const isolated=jobs.isolate(bound.field,full);
         // A full-book receipt is usable only when this exact field was active.
         const exact=full.fields.some(f=>f.scope===bound.d.scope&&f.name===bound.label&&
           f.fingerprint===bound.definition.fingerprint);
@@ -144,6 +210,7 @@
         (jobs.matchesHistory?jobs.matchesHistory(receipt,b,bound.d.historyFrom):
           bound.d.historyFrom==null||receipt.from<=bound.d.historyFrom&&receipt.to>=bound.d.historyFrom));
     }
+    const match=(bound,receipt)=>receipt?.state==='ready'&&matchesDefinition(bound,receipt);
     function remember(bound,s){
       auth.set(s,{definition:bound.definition,pin:pin(s),from:s.from,to:s.to,table:s.table,field:s.field});
       return s;
@@ -161,7 +228,8 @@
       if(!Array.isArray(available))return null;
       // Vectors reuse original position keys instead of repeating a second
       // column. Other formula names are preserved verbatim, including spaces.
-      const name=calculated(s.kind)&&available.includes(bound.label)?bound.label:field;
+      const position=!bound.custom&&positions.includes(field)&&available.includes(field);
+      const name=calculated(s.kind)&&!position&&available.includes(bound.label)?bound.label:field;
       if(!available.includes(name))return null;
       const index=(data.indexes||[]).find(x=>x.table===table&&x.field===name)||null;
       if(index)check(index.etag&&['ready','stale','updating','damaged'].includes(index.state),changed);
@@ -188,6 +256,24 @@
     }
     async function describe(id,signal){
       const bound=active(id);
+      // After restart the sealed chunks are still present, but their in-memory
+      // verification marks are gone. Check one bounded batch of this tab's
+      // exact source. Never advance a run, allow peers or create a new receipt.
+      if(bound.d.child){
+        const saved=await receipts('calculation',signal);
+        const cold=[...saved.values()].filter(r=>r.state==='unavailable'&&r.source_id&&
+          host.GatewayChildTracks.matches(r,bound.field));
+        if(cold.length){
+          const {runs}=await request('segments',null,signal);
+          const source=runs?.find(s=>s.state==='resume'&&s.through===s.to&&
+            cold.some(r=>r.source_id===s.id&&r.source_revision===s.revision));
+          if(source){
+            confirm(bound);
+            const checked=await request('segments',{action:'verify',id:source.id,previous:source.revision,max_chunks:32},signal);
+            check(checked.id===source.id&&checked.revision===source.revision,changed);
+          }
+        }
+      }
       const result=await call({action:'sources'},signal);
       check(Array.isArray(result.sources),'Unable to read saved sources.');
       const pending=[],notes=new Set(),runs=new Map();
@@ -236,6 +322,159 @@
       return await describeOne(bound,s,signal)||{...s,deferred:false,state:'unavailable',
         message:'This saved range contains no rows for the selected field.'};
     }
+
+    // Discover each immutable source once per sheet, sharing its checked
+    // description among all fields. Only local definitions may bind a
+    // calculation. Row coordinates are usable after that check, even when
+    // the corresponding formula was not armed as a separate track.
+    async function globalPlan(group,signal,tell,buildTrack,bounds={}){
+      const from=bounds?.from??0,to=bounds?.to??0xffffffff;
+      check(valid(from)&&valid(to)&&from<=to&&to<=0xffffffff,'Choose an ordered range of block heights.');
+      const owner=read(),items=fields().filter(f=>f.group===group);
+      check(items.length,'Choose an existing table level.');
+      const child=!!items[0].child,scope=items[0].scope,full=workbook();
+      const version=child&&host.GatewayChildTracks.revision();
+      function ensure(){
+        signal?.throwIfAborted();
+        const state=read();
+        check(state.book===owner.book&&state.engine===owner.engine&&
+          (!child||version===host.GatewayChildTracks.revision()),dataChanged);
+      }
+      const columns=[...items,...parentColumns(group,scope)].map(f=>({...f,lookup:{available:0,ready:0,damaged:0}}));
+      if(buildTrack!==undefined)check(columns.some(d=>d.track===buildTrack),changed);
+      const bindings=columns.map(d=>d.position?{d,definition:{track:d.track}}:bind(d,full));
+      const sources=[],notes=new Set(),builds=[];
+      const warn=e=>{ensure();notes.add(String(e?.message||changed).slice(0,320));};
+      const list=async()=>{
+        const data=await call({action:'sources'},signal);
+        ensure();
+        check(Array.isArray(data.sources),'Unable to read saved sources.');
+        // Missing or damaged ranges may lack bounds. Keep their warning.
+        return data.sources.filter(s=>!valid(s.from)||!valid(s.to)||s.from>s.to||s.from<=to&&s.to>=from);
+      };
+      let inventory=await list();
+      // A cold client has lost its verified chunk cursor. Verify only a
+      // bounded number of local chunks. The read-only action also leaves
+      // interrupted rolling releases and secondary manifests untouched.
+      const unrelated=new Set();
+      let batches=0,relist=false;
+      for(const path of ['segments','live']){
+        const cold=inventory.filter(s=>s.kind===path&&s.state==='resume');
+        if(!cold.length)continue;
+        try{
+          const data=await request(path,null,signal);
+          const selected=path==='segments'?data.runs:data.sources;
+          const table=tableFor(scope,path);
+          for(const source of selected){
+            if(!cold.some(c=>c.id===source.id&&c.revision===source.revision))continue;
+            if(!source.fields.includes(table)){
+              unrelated.add(JSON.stringify([path,source.id,source.revision]));
+              continue;
+            }
+            // A parallel view may have finished verifying this same pin
+            // between the catalogue and status reads.
+            if(source.state!=='resume'){relist=true;continue;}
+            let next=source;
+            while(next.state==='resume'&&batches<32){
+              ensure();
+              tell?.('Checking local chunks for blocks '+source.from+'–'+source.to+'…');
+              ++batches;
+              try{
+                const step=await request(path,{action:'verify',id:source.id,previous:source.revision,max_chunks:32},signal);
+                check(step.id===source.id&&step.revision===source.revision,changed);
+                if(step.checked_segments<=next.checked_segments)break;
+                next=step;
+              }catch(e){warn(e);break;}
+            }
+          }
+        }catch(e){warn(e);}
+      }
+      if(batches||relist)inventory=await list();
+      const runs=new Map(),seen=new Set();
+      for(const s of inventory){
+        ensure();
+        const isRun=calculated(s.kind);
+        if(!isRun&&(child||!rawKinds.has(s.kind)||s.kind==='hashes'&&group!=='blocks'))continue;
+        const id=JSON.stringify([s.kind,s.id,s.revision]);
+        if(seen.has(id)||unrelated.has(id))continue;
+        seen.add(id);
+        try{
+          let eligible=bindings;
+          if(isRun){
+            if(!bindings.some(b=>b.label))continue;
+            if(!runs.has(s.kind))runs.set(s.kind,receipts(s.kind,signal));
+            const r=(await runs.get(s.kind)).get(s.id);
+            check(r&&r.id===s.id&&r.revision===s.revision&&r.from===s.from&&r.to===s.to,changed);
+            if((r.state==='damaged'||s.state==='damaged')&&!r.definition){
+              notes.add('A saved calculation is damaged. Check its source in Index.');
+              continue;
+            }
+            if(!!r.definition?.recipe?.recipe?.child!==child)continue;
+            // An unrelated cold calculation should not be reported as a
+            // gap in this table. A matching definition still needs a ready
+            // receipt bound to this exact revision before it can contribute.
+            eligible=bindings.filter(b=>matchesDefinition(b,r,full));
+            if(!eligible.length)continue;
+            if(usable(s))check(r.state==='ready',changed);
+            if(!child)for(const b of bindings)if(!b.custom&&positions.includes(b.d.field)&&!eligible.includes(b))eligible.push(b);
+          }else eligible=bindings.filter(b=>compatible(b,s));
+          if(!usable(s)){
+            if(s.state==='resume')notes.add('Some sources still need checking. Refresh or recheck them in Long runs.');
+            else if(s.state!=='active')notes.add('Some saved ranges are unavailable. Check their status in Index.');
+            continue;
+          }
+          if(!eligible.length)continue;
+          ensure();
+          const source=pin(s),table=tableFor(scope,s.kind);
+          const data=await call({action:'describe',source},signal);
+          ensure();
+          const projected=eligible.map(b=>[b,project(b,s,data)]).filter(([,p])=>p);
+          if(!projected.length)continue;
+          const out=[];
+          for(const [bound,p] of projected){
+            const {track:key,lookup}=bound.d;
+            out.push({key,field:p.field});++lookup.available;
+            if(p.index?.state==='ready')++lookup.ready;
+            if(p.index?.state==='damaged'){
+              ++lookup.damaged;
+              notes.add('A lookup is damaged. Review it in Index before rebuilding.');
+            }
+            if(key===buildTrack)builds.push({bound,p});
+            if(p.partial&&p.target_to>s.to)notes.add('Some long runs are incomplete. Only checked blocks are shown.');
+          }
+          sources.push({source,table,columns:out});
+        }catch(e){warn(e);}
+      }
+      ensure();
+      const available=columns.filter(d=>!d.position||d.lookup.available||group==='headers');
+      return {fields:available,sources,warnings:[...notes],builds,ensure};
+    }
+    async function globalSources(group,signal,tell,bounds={}){
+      const {fields,sources,warnings}=await globalPlan(group,signal,tell,undefined,bounds);
+      return {fields,sources,warnings};
+    }
+    async function buildGlobal(group,track,signal,tell,bounds={}){
+      check(typeof track==='string'&&track,changed);
+      const {builds,ensure,warnings}=await globalPlan(group,signal,tell,track,bounds);
+      let built=0,ready=0,damaged=0;
+      try{
+        for(const [i,{bound,p}] of builds.entries()){
+          ensure();checkSource(bound,p);
+          if(p.index?.state==='ready'){++ready;continue;}
+          if(p.index?.state==='damaged'){++damaged;continue;}
+          const update=text=>tell?.('Source '+(i+1)+' of '+builds.length+' · '+text);
+          update('Building lookup…');
+          try{
+            await buildParts(bound,p,signal,update,false,ensure);
+            ++built;++ready;
+          }catch(e){
+            ensure();
+            warnings.push(String(e?.message||changed).slice(0,320));
+          }
+        }
+      }finally{if(built)broadcast();}
+      return {built,ready,damaged,warnings:[...new Set(warnings)]};
+    }
     async function filter(id,s,query,signal){
       const bound=active(id);
       checkSource(bound,s);
@@ -249,13 +488,13 @@
       return data;
     }
 
-    async function buildParts(bound,s,signal,progress,repair=false){
+    async function buildParts(bound,s,signal,progress,repair=false,ensure=()=>confirm(bound)){
       let part=s;
       check(usable(s)&&!s.deferred&&s.table&&s.field,changed);
       check((part.index?.state==='damaged')===repair,
         'A damaged index needs confirmation. Open its tab to review and rebuild it.');
       while(part.index?.state!=='ready'){
-        signal?.throwIfAborted();confirm(bound);
+        signal?.throwIfAborted();ensure();
         const previous=part.index?.etag||'';
         if(part.index?.total_parts)progress?.('Indexed '+part.index.parts+' of '+part.index.total_parts+' parts…');
         const data=await call({action:'build',source:pin(s),table:s.table,field:s.field,previous,...(repair?{repair:true}:{})},signal);
@@ -266,7 +505,7 @@
         check(part?.index&&(part.index.state==='ready'||part.index.state==='updating'&&part.index.etag!==previous),
           'The build stopped. Refresh this tab to check the last saved part.');
       }
-      confirm(bound);
+      ensure();
       return part;
     }
     async function build(id,s,signal,progress,{repair=false}={}){
@@ -291,13 +530,23 @@
       // Timeline publishes once after checking its final source revisions.
       return buildParts(bound,item,signal,progress);
     }
-    let identity,bindings=[],byId=new Map();
+    let identity,childRevision,bindings=[],byId=new Map();
     function definitions(){
       // Timeline repaints often during a save. The immutable book is replaced
       // when a field or tab changes, while visibility never changes its key.
       const {book}=read();
-      if(identity!==book){
+      const revision=host.GatewayChildTracks?.revision();
+      if(identity!==book||revision!==childRevision){
+        childRevision=revision;
         byId=new Map(list().map(d=>[d.id,bind(d)]));
+        const items=fields(),groups=new Set(automaticGroups);
+        for(const f of items)if(f.child)groups.add(f.group);
+        for(const group of groups){
+          const track=globalKey(group,items);
+          if(!track||byId.has(track)||disabled.has(track))continue;
+          const f=items.find(f=>f.track===track);
+          if(f)byId.set(track,bind({...f,id:track,name:'Global · '+f.label,automatic:true}));
+        }
         bindings=Array.from(byId.values(),item=>Object.freeze(item.definition));
         identity=book;
       }
@@ -310,7 +559,8 @@
     // The primary commit has already succeeded. Secondary work is optional
     // and a stopped or failed build must never offer to repeat that commit.
     function onSave(){
-      const requested=definitions().filter(d=>d.enabled);
+      const explicit=new Set(rows().map(d=>d.track));
+      const requested=definitions().filter(d=>d.enabled&&explicit.has(d.track));
       if(!requested.length)return async()=>{changedRows();return '';};
       return async(kind,row,signal,progress)=>{
         const messages=[];
@@ -343,10 +593,14 @@
       };
     }
     const channel=host.BroadcastChannel&&host.document?new host.BroadcastChannel('gateway.table.secondary.v1'):null;
-    if(channel)channel.onmessage=()=>fire('data');
+    if(channel)channel.onmessage=e=>{
+      if(e.data===preferenceKey)updateDefaults(disabledDefaults());
+      else fire('data');
+    };
     const broadcast=()=>channel?.postMessage('changed');
     const changedRows=()=>{fire('data');broadcast();};
     return {list,fields,save,remove,describe,resolve,filter,build,reveal,subscribe,secondary,onSave,
+      globalKey:preferred,globalAutomatic,setGlobalAutomatic,globalSources,buildGlobal,
       installed:()=>fire('definitions'),changed:()=>fire('data'),changedRows};
   }
   host.GatewayTableIndexDefinitions={clean,validate,create};

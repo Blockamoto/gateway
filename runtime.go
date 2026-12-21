@@ -54,7 +54,11 @@ func runtimeAlive(x runtimeInfo) bool {
 		return false
 	}
 	defer resp.Body.Close()
-	return resp.StatusCode == http.StatusOK
+	var ping struct {
+		OK  bool
+		PID int
+	}
+	return x.PID > 0 && resp.StatusCode == http.StatusOK && json.NewDecoder(resp.Body).Decode(&ping) == nil && ping.OK && ping.PID == x.PID
 }
 
 func browserResolveURL(baseURL, target string) string {
@@ -119,6 +123,7 @@ func (a *app) handleRuntimeQuit(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) quitRuntime() {
+	a.closeRawRange()
 	if a.network != nil {
 		a.network.stop()
 	}

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -128,13 +127,75 @@ func rawSegmentFramePresent(root string, r rawSegmentInventoryRow) bool {
 	}
 	defer f.Close()
 	st, e := f.Stat()
-	if e != nil || !st.Mode().IsRegular() || st.Size() < r.Location.Offset+rawSegmentFrameBytes+r.Bytes {
+	return e == nil && st.Mode().IsRegular() && rawFrameInFile(f, st.Size(), r)
+}
+
+func rawFrameInFile(f *os.File, size int64, r rawSegmentInventoryRow) bool {
+	if r.Location.Offset < 0 || r.Bytes < 81 || r.Bytes > rawSegmentBlockBytes || r.Location.Offset > size-rawSegmentFrameBytes-r.Bytes {
 		return false
 	}
-	frame := make([]byte, rawSegmentFrameBytes)
-	_, e = io.ReadFull(io.NewSectionReader(f, r.Location.Offset, rawSegmentFrameBytes), frame)
+	var frame [rawSegmentFrameBytes]byte
+	_, e := f.ReadAt(frame[:], r.Location.Offset)
 	storedHeight := int64(binary.LittleEndian.Uint64(frame[12:]))
 	return e == nil && bytes.Equal(frame[:8], rawSegmentMagic[:]) && (storedHeight == r.Height || storedHeight == -1) && reverseHex(frame[20:]) == r.Hash && int64(binary.LittleEndian.Uint32(frame[8:])) == r.Bytes
+}
+
+// One page, one open segment at a time. The caller holds rawSegmentMu for
+// this bounded scan. Verify the path and open identity at both ends of the
+// read, then discard the handle before releasing the lock. Never retain a
+// cross-page cache of file handles or positive results.
+type rawFramePage struct {
+	path string
+	file *os.File
+	info os.FileInfo
+}
+
+func (p *rawFramePage) finish() error {
+	if p.file == nil {
+		return nil
+	}
+	f := p.file
+	p.file = nil
+	defer f.Close()
+	if err := updateapply.CheckPath(p.path); err != nil {
+		return err
+	}
+	now, err := os.Lstat(p.path)
+	if err != nil {
+		return err
+	}
+	if !now.Mode().IsRegular() || !os.SameFile(p.info, now) || p.info.Size() != now.Size() || !p.info.ModTime().Equal(now.ModTime()) {
+		return fmt.Errorf("Raw segment changed during inventory")
+	}
+	return nil
+}
+func (p *rawFramePage) present(root string, r rawSegmentInventoryRow) (bool, error) {
+	path := rawSegmentPath(root, r.Location.File)
+	if p.file == nil || path != p.path {
+		if err := p.finish(); err != nil {
+			return false, err
+		}
+		if err := updateapply.CheckPath(path); err != nil {
+			return false, err
+		}
+		f, err := os.Open(path)
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		st, err := f.Stat()
+		if err != nil || !st.Mode().IsRegular() {
+			f.Close()
+			if err != nil {
+				return false, err
+			}
+			return false, fmt.Errorf("invalid Raw segment file")
+		}
+		p.file, p.info, p.path = f, st, path
+	}
+	return rawFrameInFile(p.file, p.info.Size(), r), nil
 }
 
 // Scheduling hint only. A positive result defers to the real local verifier;

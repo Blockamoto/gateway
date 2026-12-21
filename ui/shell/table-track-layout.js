@@ -3,6 +3,34 @@
 // so column placement travels with that browser and never becomes a recipe.
 (function(win){
   const preference='gateway.table.track-order.v1';
+  const colorPreference='gateway.table.track-colors.v1';
+  const validColor=value=>typeof value==='string'&&/^#[0-9a-f]{6}$/i.test(value);
+  function readColors(){
+    const colors=new Map();
+    try{
+      const entries=JSON.parse(win.localStorage.getItem(colorPreference));
+      if(Array.isArray(entries))for(const entry of entries){
+        if(Array.isArray(entry)&&typeof entry[0]==='string'&&validColor(entry[1]))
+          colors.set(entry[0],entry[1].toUpperCase());
+      }
+    }catch{}
+    return colors;
+  }
+  // A field keeps its colour across moves, visibility changes and reopens.
+  // Reserve the green part of the hue wheel for the completion stripe.
+  function automaticColor(id){
+    if(id==='source.header')return '#8498B4';
+    if(id==='source.block')return '#4C9FE7';
+    let hash=2166136261;
+    for(let i=0;i<id.length;i++)hash=Math.imul(hash^id.charCodeAt(i),16777619);
+    const hue=((hash>>>0)/4294967296*280+166)%360,light=.54+((hash>>>16)%140)/1000;
+    const component=n=>{
+      const k=(n+hue/30)%12;
+      const c=light-.64*(1-light)*Math.max(-1,Math.min(k-3,9-k,1));
+      return Math.round(c*255).toString(16).padStart(2,'0');
+    };
+    return ('#'+component(0)+component(8)+component(4)).toUpperCase();
+  }
   const category=id=>'category:'+id;
   const collate=(ids,order)=>{
     const rank=new Map(order.map((id,i)=>[id,i]));
@@ -24,7 +52,7 @@
     }
     return result;
   }
-  function create({doc,host,node,button,titles,commitCategory,redraw,reveal,notice}){
+  function create({doc,host,node,button,titles,commitCategory,redraw,reveal,notice,onColor}){
     let order=read(),fields=new Map(),groups=new Map(),categories=new Map();
     let active=null,posting=false;
     const scroller=host.parentElement;
@@ -32,6 +60,51 @@
     announcer.setAttribute('role','status');announcer.setAttribute('aria-live','polite');
     scroller.after(announcer);
     const say=message=>{announcer.textContent=message;};
+    let overrides=readColors();
+    const color=id=>overrides.get(id)||automaticColor(id);
+    const colors=ids=>new Map(ids.map(id=>[id,color(id)]));
+    const picker=node('dialog',null,'tf-color-editor'),colorTitle=node('h2');
+    colorTitle.id='tf-color-title';picker.setAttribute('aria-labelledby',colorTitle.id);
+    const palette=node('div',null,'tf-color-palette'),custom=node('label','Custom colour');
+    const input=node('input'),sample=node('code');
+    input.type='color';input.setAttribute('aria-label','Custom colour');
+    custom.append(sample,input);
+    function preview(value){
+      input.value=value;
+      sample.textContent=value.toUpperCase();
+      for(const choice of palette.children)
+        choice.setAttribute('aria-pressed',String(choice.dataset.color===sample.textContent));
+    }
+    input.oninput=()=>preview(input.value);
+    for(const [name,value] of Object.entries({Blue:'#4C9FE7',Violet:'#A684EF',Rose:'#DD75A4',
+      Coral:'#E37869',Amber:'#DBA141',Teal:'#36B5AD'})){
+      const choice=button(null,'',()=>preview(value),name);
+      choice.dataset.color=value;
+      choice.style.setProperty('--tf-color',value);
+      palette.append(choice);
+    }
+    let editing;
+    function saveColor(value){
+      if(!picker.open||value!==null&&!validColor(value))return;
+      if(value===null)overrides.delete(editing);
+      else overrides.set(editing,value.toUpperCase());
+      try{win.localStorage.setItem(colorPreference,JSON.stringify([...overrides]));}
+      catch{notice('Colour changes are temporary. Browser storage is unavailable.');}
+      picker.close();onColor?.();
+      say('Timeline colour '+(value===null?'reset to automatic.':'changed.'));
+    }
+    const colorActions=node('div',null,'tf-move-actions');
+    colorActions.append(button(null,'Automatic',()=>saveColor(null),null,'tf-color-reset'),
+      button(null,'Cancel',()=>picker.close()),button(null,'Apply',()=>saveColor(input.value),null,'tf-color-apply'));
+    picker.append(colorTitle,palette,custom,colorActions);doc.body.append(picker);
+    function swatch(id,name){
+      const control=button(null,'',()=>{
+        editing=id;colorTitle.textContent='Track colour · '+name;
+        preview(color(id));picker.showModal();
+      },'Change colour for '+name,'tf-track-color');
+      control.setAttribute('aria-haspopup','dialog');
+      return control;
+    }
     function arrange(columns,nodes){
       if(active)endDrag();
       categories=new Map(nodes.map(n=>[category(n.id),n]));
@@ -48,7 +121,7 @@
       }
       for(const [id,values] of groups)collate(values,order.get(id)||[]);
     }
-    const title=id=>id==='sources-after'?'Below Blocks':categories.get(id)?.name||titles[id];
+    const title=id=>id==='sources-after'?'End of Blocks':id==='sources'?'After Headers':categories.get(id)?.name||titles[id];
     function commit(id,group,before=null,after=false){
       const source=fields.get(id),target=fields.get(before);
       if(!source||before===id||!(group===source.f.group||categories.has(group)||id==='source.block'&&group==='sources-after')||
@@ -127,7 +200,7 @@
       function add(value,name){
         const opt=node('option',name);opt.value=value;choices.append(opt);
       }
-      if(id==='source.block'){add(home,'Above Blocks');add('sources-after','Below Blocks');}
+      if(id==='source.block'){add(home,'Blocks · after Headers');add('sources-after','Blocks · after all fields');}
       else add(home,cat?'Top level':titles[home]+' · original group');
       for(const [target,n] of categories){
         if(cat&&!canNest(id,n.id))continue;
@@ -268,10 +341,11 @@
       return handle;
     }
     win.addEventListener('storage',event=>{
+      if(event.key===colorPreference||event.key===null){overrides=readColors();onColor?.();}
       if(event.key!==preference)return;
       order=read();redraw();
     });
-    return {arrange,grip,rows:group=>groups.get(group)||[]};
+    return {arrange,grip,colors,swatch,rows:group=>groups.get(group)||[]};
   }
   win.GatewayTableTrackLayout={create};
 })(window);

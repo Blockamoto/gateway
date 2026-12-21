@@ -20,6 +20,8 @@ const (
 )
 
 type tablePeerBudget struct {
+	round         *tableSharedRound
+	shareID       string
 	blocks, bytes int
 	issue         string
 	retry         bool
@@ -37,6 +39,9 @@ func (p *tablePeerBudget) full() bool {
 // changed target are hard errors. A peer gap can preserve a valid prefix.
 func (p *tablePeerBudget) open(ctx context.Context, a *app, target blockTarget) (workbenchSourceBlock, error) {
 	var none workbenchSourceBlock
+	if p.sharedActive() && (target.Height < p.round.from || target.Height > p.round.to) {
+		return none, fmt.Errorf("block outside the approved Table sharing range")
+	}
 	if p.full() || !target.LocalHeader || len(target.ExpectedHeader) != 80 ||
 		hash256(target.ExpectedHeader) != target.HashRaw || target.HashDisplay != reverseHex(target.HashRaw[:]) {
 		return none, fmt.Errorf("invalid Table peer request")
@@ -66,7 +71,10 @@ func (p *tablePeerBudget) open(ctx context.Context, a *app, target blockTarget) 
 	if p.owner.settings != a.blockSourceSettingsKey() {
 		return none, fmt.Errorf("the source settings changed. Review and start again")
 	}
-	cached := p.source.lookup(p.owner, target)
+	cached := p.cachedShared(target)
+	if !p.sharedActive() {
+		cached = p.source.lookup(p.owner, target)
+	}
 	var view blockView
 	var peer string
 	var err error
@@ -109,7 +117,11 @@ func (p *tablePeerBudget) open(ctx context.Context, a *app, target blockTarget) 
 		return none, err
 	}
 	if cached == nil {
-		p.pending = append(p.pending, tablePeerPayload{target.HashRaw, target.Height, bytes.Clone(raw), time.Now().Add(tablePeerLifetime)})
+		if p.spaceForCopy(len(raw)) {
+			p.pending = append(p.pending, tablePeerPayload{target.HashRaw, target.Height, bytes.Clone(raw), time.Now().Add(tablePeerLifetime)})
+		} else if p.sharedActive() {
+			return none, fmt.Errorf("temporary Table sharing storage is full. Finish another range first")
+		}
 	}
 	view.Verification.P2PChecksum = cached == nil
 	view.Verification.ConsensusValidated = target.ConsensusAuthority

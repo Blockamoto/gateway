@@ -13,7 +13,7 @@ fs.writeFileSync(dir+'/settings.json',JSON.stringify({onboarded:true,network_dis
 fs.writeFileSync(dir+'/setup.json',JSON.stringify({schema:2,completed:true,stage:6}));
 const sha=b=>crypto.createHash('sha256').update(b).digest();
 const hash=n=>sha(sha(data.subarray(n*80,n*80+80))).reverse().toString('hex');
-const native=['native','second','source'].includes(mode),folder=dir+'/timeline/table-fields-v1/segments';
+const native=['native','second','source','recovery'].includes(mode),folder=dir+'/timeline/table-fields-v1/segments';
 if(native||mode==='crumbs'){
  mkdir(dir+'/indexes/sources');
  // The isolated four-block QA segment contains the original contiguous wire
@@ -160,20 +160,58 @@ const api=async(k,body)=>{
    }
   }
   const requests=[];
-  writer.on('request',r=>{if(r.url().endsWith('/raw-track/retain'))requests.push(r.postDataJSON())});
-  if(mode==='source')await writer.route('**/api/v1/network',r=>r.fulfill({json:{enabled:true,table_peer_source:true,connected:0}}));
+  writer.on('request',r=>{if(/\/raw-track\/(run|retain)$/.test(r.url()))requests.push(r.postDataJSON())});
+  if(mode==='source'||mode==='recovery')await writer.route('**/api/v1/network',r=>r.fulfill({json:{enabled:true,table_peer_source:true,connected:0}}));
   await controls.locator('#tf-global-range').click();
-  await controls.locator('#tf-track-from').fill('0');await controls.locator('#tf-track-to').fill('3');
+  await controls.locator('#tf-track-from').fill('0');await controls.locator('#tf-track-to').fill(mode==='recovery'?'4':'3');
   await controls.locator('.tf-range-apply').click();await controls.locator('.tf-track-start').click();
   await dialog.waitFor();
-  assert.match(await dialog.locator('.tf-peer-review').innerText(),mode==='source'?/4 blocks.*Bitcoin peers for missing blocks/:/4 blocks.*Local data only/);
+  assert.match(await dialog.locator('.tf-peer-review').innerText(),mode==='recovery'?/5 blocks.*Bitcoin peers for missing blocks/:mode==='source'?/4 blocks.*Bitcoin peers for missing blocks/:/4 blocks.*Local data only/);
   assert.equal(requests.length,0);
   assert.equal(await dialog.locator('input[type=checkbox]').count(),0);
   await controls.locator('.tf-confirm-start').click();
   await check(4);
-  assert.deepEqual(requests.map(r=>r.height),[0,1,2,3]);
+  if(mode==='recovery'){
+    const btn=id=>controls.locator('#timeline-run-'+id);
+    const status=async state=>{
+      for(let n=0;n<100;n++){
+        const s=(await api('index/progress')).raw_run;
+        if(s?.state===state&&s.through===3)return s;
+        await wait(100);
+      }
+      throw Error('Expected Raw Blocks '+state);
+    };
+    const original=await status('waiting');
+    await btn('pause').waitFor();
+    assert.match(original.message,/peers at block 4/);
+    await writer.goto(base+'/?resolve=indexes.gateway');
+    const metric=controls.locator('[data-index-progress="blocks"] [data-progress-kind="run"]');
+    await metric.locator('.index-progress-status').filter({hasText:'Waiting for peers'}).waitFor();
+    assert.match(await metric.locator('.index-progress-counts').innerText(),/4 of 5 blocks/);
+    await btn('pause').click();await status('paused');
+    await writer.reload();
+    await btn('resume').waitFor();
+    await metric.locator('.index-progress-status').filter({hasText:'Paused'}).waitFor();
+    assert.equal((await status('paused')).id,original.id);
+    await btn('resume').click();await status('waiting');
+    await btn('stop').click();await status('cancelled');
+    await btn('stop').waitFor({state:'hidden'});
+    // The transport opens its Run status inspector. Reopen Overview to check
+    // the independently rendered retained count and terminal observation.
+    await writer.goto(base+'/?resolve=indexes.gateway');
+    await metric.locator('.index-progress-status').filter({hasText:'Stopped'}).waitFor();
+    assert.equal(requests.length,1);
+    assert.equal((await api('index/raw-coverage')).total_blocks,4);
+    assert.deepEqual(errors,[]);assert.deepEqual(fetches,[]);
+    console.log('PASS offline verified through block 3. Waiting at 4, paused, reloaded, resumed, stopped.');
+    return;
+  }
+  if(mode==='source'){
+    assert.equal(requests.length,1);
+    assert.deepEqual(requests[0],{epoch:requests[0].epoch,from:0,to:3,from_hash:hash(0),to_hash:hash(3),allow_peers:true,follow:false});
+  }else assert.deepEqual(requests.map(r=>r.height),[0,1,2,3]);
   assert(requests.every(r=>r.allow_peers===(mode==='source')));
-  console.log('Reviewed source passed to four bounded requests, allow_peers',requests[0].allow_peers);
+  console.log('Reviewed source passed to bounded retention, allow_peers',requests[0].allow_peers);
   assert.equal((await api('table/segments')).runs.length,0);
   assert.equal((await api('index/raw-coverage')).total_blocks,4);
   fs.renameSync(dir+'/indexes/sources',dir+'/qa-originals');

@@ -221,6 +221,10 @@ func (s *bitcoinFieldSet) checkProjection(ctx context.Context) error {
 				wire += 2
 			}
 			if f.has("inputs") {
+				// Even if witness bytes were not selected, the counts must fit
+				// in this transaction. Exclude marker and flag, then charge each
+				// count prefix and at least one length byte per item across inputs.
+				witnessBudget := int64(t.Length) - int64(t.Stripped) - 2
 				for k := uint32(0); k < t.InputCount; k++ {
 					if int(pos[1]) >= len(s.inputs) {
 						return errBitcoinSnapshot
@@ -228,9 +232,15 @@ func (s *bitcoinFieldSet) checkProjection(ctx context.Context) error {
 					in := s.inputs[pos[1]]
 					if in.Tx != pos[0] || in.Index != k || in.Offset != wire || uint64(in.Offset)+uint64(in.Length) > uint64(next) ||
 						in.Script.Offset != in.Offset+36+bitcoinPrefixLength(in.Script.Size) || in.Length != 40+bitcoinPrefixLength(in.Script.Size)+in.Script.Size ||
-						(in.Prev == [32]byte{} && in.Vout == 0xffffffff) != (j == 0) || in.Items > 100000 || t.Stripped == t.Length && in.Items != 0 ||
+						(in.Prev == [32]byte{} && in.Vout == 0xffffffff) != (j == 0) || t.Stripped == t.Length && in.Items != 0 ||
 						!script(in.Script, bitcoinOpInput, pos[1], in.Offset, in.Length, f.has("script_sig")) {
 						return errBitcoinSnapshot
+					}
+					if t.Stripped < t.Length {
+						witnessBudget -= int64(bitcoinPrefixLength(in.Items)) + int64(in.Items)
+						if witnessBudget < 0 {
+							return errBitcoinSnapshot
+						}
 					}
 					wire += in.Length
 					pos[1]++

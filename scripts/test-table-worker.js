@@ -49,6 +49,7 @@ async function main(){
     assert.deepEqual((await evaluate(checked.result,'SCALE(TIMES2(21000000000000000000000000))')).result,
       [{Test:'420000000000000000.00000000'}]);
     for(const [body,expected] of [
+      ['return String.fromCodePoint(0x1f600);','😀'],['return String.fromCodePoint(Number(n)+60);','A'],
       ['return n===5n;',true],['return n===2n;',false],['return null;',null],
       ['return String(n).padStart(3,"0");','005'],['return Number(n);',5n],
       ['let total=0n; for(let i=0n;i<n;i++){total+=i;} return total;',10n]
@@ -56,6 +57,10 @@ async function main(){
       const external=[{source:'function Fn(n){'+body+'}'}];
       const response=await evaluate(external,'FN(height)');
       assert.ifError(response.error);assert.deepEqual(response.result,[{Test:expected}]);
+    }
+    for(const expr of ['String.fromCodePoint()', 'String.fromCodePoint(65,66)', 'String.fromCharCode(65)', 'n.fromCodePoint(65)']){
+      const rejected=await validate(['function Letter(n){return '+expr+';}']);
+      assert(rejected.error,expr);
     }
     require('../ui/shell/table-expressions.js');
     const cases=require('./table-function-cases.js');

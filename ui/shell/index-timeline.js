@@ -182,6 +182,19 @@ window.GatewayIndexTimeline = (() => {
   }
   const trackColors={headers:['#517965','#96c9ad'],blocks:['#548496','#91bdcf']};
   const trackColor=(id,dark)=> (trackColors[id]||trackColors.blocks)[dark?1:0];
+  // Match the compact scrubber's equal position cells. The grid is purely
+  // visual: inside a block, progress still belongs to the containing block.
+  // Work is bounded by screen width, even for a full-chain viewport.
+  function positionDividers(ctx,view,axis,pixels,h,dpr,dark){
+    const span=view.to-view.from+1;
+    if((axis!=='blocks'&&axis!=='transactions')||span<2||pixels<span*8*dpr||h<=0)return;
+    const stroke=Math.max(1,Math.round(dpr));
+    ctx.fillStyle=dark?'#f0f6ff45':'#1a324b42';
+    for(let i=1;i<span;i++){
+      const left=Math.round(i*pixels/span-stroke/2);
+      ctx.fillRect(left/dpr,0,stroke/dpr,h);
+    }
+  }
   function established(definition,snapshot) {
     const id=definition.id;
     if(id==='headers'||id==='block-height')return true;
@@ -445,7 +458,7 @@ window.GatewayIndexTimeline = (() => {
     const help=el('details',undefined,'timeline-help');help.append(el('summary','Navigation help'));
     const instructions=el('p','Arm the indexes you want, choose Live on tracks that should follow new blocks, set a shared In and Out, then press Play to review the start boundaries and each track’s requirements before starting. Requirements and run status appear in the top-left panel. Changes while running are staged for a later reviewed Start; the active scope remains unchanged. A marked Out is a hard cap for every track. Click a lane or enter a resource in the address bar to move the playhead; I sets In and O sets Out. Shift + click track labels selects a sibling range of tracks; Delete opens their exact deletion scope. Hold Shift over a track to preview its origin or saved end; Shift + click moves the playhead there. Drag either range handle to move it; right-click clears it. Delete clears a focused handle only when no tracks are selected. Left / Right steps one item, Shift + Left / Right jumps to the previous / next ruler notch at the current zoom, Home / End moves to the current parent bounds, and Up / Down returns to the parent or explores the focused item. Enter also explores; Escape returns to the parent. Navigation never starts indexing. Vertical wheel scrolling moves through tracks; when collapsed, it scrolls the visible details. Ctrl / Command + wheel or trackpad/touch pinch over the time area zooms at the pointer. Horizontal trackpad scrolling or Shift + wheel pans. Alt + wheel over expanded lanes resizes tracks. The label column always scrolls vertically. Hold Space and drag to pan in both directions. + / − zooms. Previous view restores the last visible range. Full chain shows every block. Both keep the playhead and marks.','timeline-instructions');instructions.id='timeline-instructions';help.append(instructions);
     const coverageDetails=el('details',undefined,'timeline-exact'),coverageSummary=el('summary','Exact coverage'),coverageList=el('div',undefined,'timeline-exact-list');coverageDetails.append(coverageSummary,coverageList);
-    const tooltip=el('div',undefined,'timeline-tooltip');tooltip.hidden=true;tooltip.setAttribute('role','status');
+    const tooltip=el('div',undefined,'timeline-tooltip');tooltip.hidden=true;tooltip.setAttribute('role','tooltip');
     help.firstChild.textContent='?';help.firstChild.setAttribute('aria-label','Timeline navigation help');help.firstChild.title='Timeline navigation help';controlBar.append(help);inspector.append(coverageDetails);
     instructions.tabIndex=0;instructions.setAttribute('role','region');instructions.setAttribute('aria-label','Timeline navigation instructions');
     function positionHelp(){if(!help.open)return;const rect=help.firstChild.getBoundingClientRect(),margin=12,width=Math.min(380,winWidth()-margin*2),above=rect.top-margin-6,below=doc.defaultView.innerHeight-rect.bottom-margin-6,up=above>=below;instructions.style.width=width+'px';instructions.style.maxHeight=Math.max(40,Math.min(360,up?above:below))+'px';instructions.style.left=Math.max(margin,Math.min(rect.right-width,winWidth()-width-margin))+'px';instructions.style.top=(up?Math.max(margin,rect.top-instructions.getBoundingClientRect().height-6):rect.bottom+6)+'px';}
@@ -703,6 +716,7 @@ window.GatewayIndexTimeline = (() => {
       ctx.fillStyle=dark?'#a5f2df':'#16483d';ctx.fillText(text,w/2,h/2,width-8);ctx.restore();
     }
     function drawParentSummary(canvas,d){drawRecipeProgress(canvas,d);const projection=laneProjection(d),{model:m,view:v}=projection,w=Math.max(1,canvas.getBoundingClientRect().width),h=Math.max(.25,canvas.getBoundingClientRect().height),dpr=Math.min(2,doc.defaultView.devicePixelRatio||1),dark=['dark','observatory'].includes(doc.documentElement.dataset.theme),span=v.to-v.from+1;canvas.width=Math.max(1,Math.round(w*dpr));canvas.height=Math.max(1,Math.round(h*dpr));canvas.dataset.kind=projection.kind;canvas.dataset.axis=laneAxis();canvas.dataset.parentKind=frame()?.kind||'chain';canvas.dataset.from=String(v.from);canvas.dataset.to=String(v.to);canvas.dataset.coverage=JSON.stringify(projection.coverage);canvas.dataset.potential=JSON.stringify(projection.potential);delete canvas.dataset.containingHeight;delete canvas.dataset.local;const context=canvas.getContext('2d');if(!context)return;context.scale(dpr,dpr);context.globalAlpha=healthy?1:.45;const ghost=dark?'#26332f':'#e9ebe3';let description=d.name+' · '+blockCount(m.total)+(d.coverage_truncated?' shown · partial saved coverage':' saved');if(projection.kind==='blocks'){context.fillStyle=ghost;for(const range of projection.potential)context.fillRect((range.from-v.from)/span*w,0,(range.to-range.from+1)/span*w,h);if(!m.locked)for(const bin of coverageBins(projection.coverage,v,w)){context.fillStyle=bin.count===bin.total?trackColor(d.id,dark):(dark?'#dcb97c':'#86682d');context.fillRect(bin.x,0,Math.max(.8,bin.width),h);if(bin.count<bin.total){context.clearRect(bin.x,h*.4,Math.max(.8,bin.width),Math.max(.3,h*.2));}}description+='; block-height axis '+labelRange(v)+(projection.potential.length?'; pale potential is not saved coverage':'');}else if(projection.kind==='containing-block'){canvas.dataset.containingHeight=String(projection.height);canvas.dataset.local=String(projection.local);context.fillStyle=projection.local?trackColor(d.id,dark):ghost;context.fillRect(0,0,w,h);description='Containing block '+format(projection.height)+' · '+d.name+(projection.local?' saved locally':' not established locally');}else if(projection.kind==='positions'){context.fillStyle=dark?'#375044':'#d6ddd2';context.fillRect(0,0,w,h);const focused=frame()?.focused;if(height(focused)&&focused>=v.from&&focused<=v.to){context.fillStyle=dark?'#80baff':'#235fa1';context.fillRect((focused-v.from)/span*w,0,Math.max(1,w/span),h);}description=d.name+' · '+positionLabel(v.from)+' to '+positionLabel(v.to)+'; position axis, not block coverage';}else{context.fillStyle=ghost;context.fillRect(0,0,w,h);context.globalAlpha=.35;context.fillStyle=dark?'#71847a':'#a9b2a3';for(let x=0;x<w;x+=7)context.fillRect(x,0,1,h);description=d.name+' · no track projection at this '+(frame()?.kind||'unknown')+' depth';}
+    if(projection.kind!=='unsupported')positionDividers(context,v,canvas.dataset.axis,canvas.width,h,dpr,dark);
     const progress=projection.kind==='blocks'?recipePosition(d):null;
     scanBubbles(canvas,v,progress);
     if(projection.kind==='blocks'){
@@ -714,29 +728,22 @@ window.GatewayIndexTimeline = (() => {
     }else delete canvas.dataset.scanHeight;
     canvas.title=description+(m.staged?'. '+m.staged.note:'');canvas.setAttribute('aria-label',canvas.title);}
     function drawHoverPlayhead(){
+      tooltip.hidden=true;
       if(!hoverPoint||trackArea.hidden||root.dataset.timelineCollapsed==='true'){hoverOverlay.hidden=true;return;}
       const v=navView(),raw=heightAt(hoverPoint.x),position=!frame()&&shiftHeld?Math.min(navExtent(),previewBoundary(hoverPoint.definition,snapshot,raw)):raw;
       const axis=ruler.getBoundingClientRect(),area=trackArea.getBoundingClientRect();
       if(axis.width<=0){hoverOverlay.hidden=true;return;}
       const visible=clamp(position,v.from,v.to);
       hoverOverlay.hidden=false;hoverOverlay.style.left=(axis.left-area.left)+'px';hoverOverlay.style.width=axis.width+'px';hoverLine.style.left=((visible-v.from+.5)/(v.to-v.from+1)*100)+'%';hoverLine.dataset.position=String(position);hoverLine.dataset.boundary=String(shiftHeld&&!frame());
+      // A transaction, output or sat position belongs to its containing block.
+      if(healthy&&!drag&&!pinch&&!spaceHeld&&hoverPoint.definition?.layers?.length)
+        showLayerCoverage(hoverPoint,frame()?.height??position);
     }
     function drawSharedPlayhead(){const p=frame(),v=navView(),position=p?p.focused:playhead;if(trackArea.hidden||root.dataset.timelineCollapsed==='true'||!height(position)||position<v.from||position>v.to){playheadOverlay.hidden=true;drawHoverPlayhead();return;}const axis=ruler.getBoundingClientRect(),area=trackArea.getBoundingClientRect();if(axis.width<=0){playheadOverlay.hidden=true;drawHoverPlayhead();return;}playheadOverlay.hidden=false;playheadOverlay.style.left=(axis.left-area.left)+'px';playheadOverlay.style.width=axis.width+'px';playheadLine.style.left=((position-v.from+.5)/(v.to-v.from+1)*100)+'%';playheadLine.dataset.position=String(position);playheadLine.dataset.axis=laneAxis();playheadLine.dataset.parentKind=p?.kind||'chain';playheadLine.dataset.from=String(v.from);playheadLine.dataset.to=String(v.to);drawHoverPlayhead();}
 
     function paintTrackSelection(){for(const[id,e]of entries){e.row.dataset.trackSelected=String(selectedTracks.has(id));e.head.setAttribute('aria-pressed',String(selectedTracks.has(id)));}root.dataset.selectedTrackCount=String(selectedTracks.size);}
     function requestSelectedDeletion(){const ids=[...new Set([...selectedTracks].map(id=>definitionFor(id)?.owner||id))];if(!ids.length)return false;doc.dispatchEvent(new doc.defaultView.CustomEvent('gateway:timeline-delete-selection',{detail:{indices:ids}}));return true;}
     doc.addEventListener('keydown',event=>{if(event.defaultPrevented||event.isComposing||event.repeat||event.ctrlKey||event.metaKey||event.altKey)return;const target=event.target;if(!root.contains(target)||target.closest?.('.index-help-trigger,.index-help-popover,input,textarea,select,[contenteditable]:not([contenteditable="false"]),dialog,[role="dialog"],[role="menu"]')||[...doc.querySelectorAll('dialog[open],.timeline-help[open],[role="menu"],[role="dialog"]')].some(node=>!node.hidden&&node.getClientRects().length))return;if(event.key==='Delete'&&requestSelectedDeletion()){event.preventDefault();event.stopImmediatePropagation();}else if(event.key==='Escape'&&selectedTracks.size>1){selectedTracks.clear();trackSelectionAnchor=null;paintTrackSelection();}},true);
-    function projectHit(e,event) {
-      const rect=e.canvas.getBoundingClientRect(),width=Math.max(1,rect.width),span=view.to-view.from+1,px=Math.max(0,Math.min(width-.001,event.clientX-rect.left));
-      const h=Math.min(view.to,view.from+Math.floor(px/width*span)),m=trackModel(e.d,snapshot);
-      if(span<=64)return {id:e.d.id,kind:'block',from:h,to:h};
-      const binSize=Math.max(1,Math.ceil(span/width)),start=Math.max(view.from,h-binSize+1),end=Math.min(view.to,h+binSize-1);
-      const nearby=m.coverage.filter(r=>r.from<=end&&r.to>=start);
-      if(nearby.length===1&&nearby[0].from<=h&&nearby[0].to>=h)return {id:e.d.id,kind:'range',...nearby[0]};
-      if(nearby.length)return {id:e.d.id,kind:'range',from:start,to:end};
-      const gap=subtractRanges([{from:0,to:extent}],m.coverage).find(r=>r.from<=h&&r.to>=h);
-      return {id:e.d.id,kind:'range',...(gap||{from:h,to:h})};
-    }
     function heightAt(clientX){const rect=ruler.getBoundingClientRect(),v=navView(),span=v.to-v.from+1;return Math.min(v.to,v.from+Math.floor(clamp((clientX-rect.left)/Math.max(1,rect.width),0,1)*span));}
     function selectedRanges(id=selected){return transport?transport.getGlobalRanges():[];}
     function prepareRange(r){advanced.open=true;buildRange?.(definitionFor(selected)?.owner||selected,r.from,r.to);}
@@ -747,7 +754,56 @@ window.GatewayIndexTimeline = (() => {
     function activateLane(e){if(!e)return;if(view.to-view.from<64){const n=Math.floor((view.from+view.to)/2);choose({id:e.d.id,kind:'block',from:n,to:n});focusBlock(n,true);}else selectLane(e.d.id,e.d.buildable?'build':'providers');}
     function chooseSet(id,ranges,anchor){if(!id)return;const rs=normalizeRanges(ranges);if(transport){if(rs.length>1){notify?.('Use one shared In/Out interval; separate track ranges are reserved for a future update.',true);return;}if(rs.length)transport.setGlobalRange(rs[0].from,rs[0].to);return;}indexSelections.set(id,{ranges:rs,anchor:height(anchor)?anchor:null});}
     function choose(value){if(!value.id)return;chooseSet(value.id,[{from:value.from,to:value.to}],value.from);}
-    function showTooltip(e,event){if(frame()){tooltip.hidden=true;return;}const s=projectHit(e,event),m=trackModel(e.d,snapshot),present=count(intersect(m.coverage,s));tooltip.textContent=m.locked?'Locked · '+(e.d.lock_reason||'Available in a later release'):s.kind==='block'?'Block '+format(s.from)+' · '+(present?'available locally':m.complete?'not stored locally':'not established locally'):'Blocks '+labelRange(s)+' · '+format(present)+' available';const rect=editor.getBoundingClientRect();tooltip.style.left=Math.max(8,Math.min(rect.width-280,event.clientX-rect.left+12))+'px';tooltip.style.top=Math.max(8,event.clientY-rect.top-42)+'px';tooltip.hidden=false;}
+    // Look up the exact height in normalized ranges, never a screen pixel's
+    // aggregate or a track's requested range. This also preserves interior gaps.
+    function showLayerCoverage({x,y,definition:d},block){
+      const lane=doc.elementFromPoint(x,y)?.closest('.presentation-lane');
+      if(!lane||hoverDefinition(lane)!==d)return;
+      const covered=(ranges=[])=>{
+        let lo=0,hi=ranges.length;
+        while(lo<hi){
+          const mid=Math.floor((lo+hi)/2);
+          if(ranges[mid].to<block)lo=mid+1;else hi=mid;
+        }
+        return lo<ranges.length&&ranges[lo].from<=block;
+      };
+      const {innerWidth,innerHeight}=doc.defaultView;
+      const {top,bottom}=lane.getBoundingClientRect(),room=Math.max(top,innerHeight-bottom);
+      const limit=clamp(Math.floor((room-84)/18),0,6);
+      const buckets=[[],[],[],[],[]];
+      let armed=0,missing=0,present=0;
+      for(const layer of d.layers){
+        const source=layer.id==='source.header'||layer.id==='source.block';
+        const saved=covered(layer.ranges);
+        if(saved)present++;
+        if(layer.armed){armed++;if(!saved)missing++;}
+        const list=buckets[source?0:layer.armed?(saved?2:1):(saved?3:4)];
+        if(list.length<limit)list.push({layer,saved});
+      }
+      const complete=armed&&!missing&&covered(d.completed);
+      const summary=!armed?'No armed tracks':complete?'All armed tracks complete':format(armed-missing)+' of '+format(armed)+' armed tracks ready';
+      const header=el('div',undefined,'timeline-layer-head');
+      header.append(el('strong','Block '+format(block)),el('span',summary));
+      tooltip.replaceChildren(header);
+      tooltip.dataset.height=String(block);
+      const rows=buckets.flat().slice(0,limit);
+      for(const {layer,saved} of rows){
+        const row=el('div',undefined,'timeline-layer-row');
+        row.dataset.layer=layer.id;row.dataset.covered=String(saved);
+        row.style.setProperty('--layer-color',layer.color);
+        const state=!saved?'No coverage':layer.id==='source.header'?'Checked':layer.id==='source.block'?'Retained':'Indexed';
+        row.append(el('span',layer.name),el('small',(layer.armed?'Armed · ':'')+state));
+        tooltip.append(row);
+        if(saved)present--;
+      }
+      const rest=d.layers.length-rows.length;
+      if(rest)tooltip.append(el('div',format(rest)+' more · '+format(present)+' covered · '+format(rest-present)+' without coverage','timeline-layer-more'));
+      tooltip.hidden=false;
+      const box=tooltip.getBoundingClientRect();
+      if(box.height+14>room){tooltip.hidden=true;return;}
+      tooltip.style.left=clamp(x+12,8,innerWidth-box.width-8)+'px';
+      tooltip.style.top=(top>=box.height+14?top-box.height-6:bottom+6)+'px';
+    }
     const intersect=(ranges,r)=>ranges.filter(x=>x.from<=r.to&&x.to>=r.from).map(x=>({from:Math.max(r.from,x.from),to:Math.min(r.to,x.to)}));
     function zoom(factor,anchor=.5,gesture){dimensions();const v=navView(),span=v.to-v.from+1,total=navExtent()+1;if(span===1&&factor<1){descend();return;}if(frame()&&factor>1&&span===total){returnParent(hierarchy.length-2);redraw();return;}const target=Math.max(1,Math.min(total,Math.round(span*factor))),center=v.from+span*anchor;setNavView({from:Math.max(0,Math.round(center-target*anchor)),to:Math.max(0,Math.round(center-target*anchor))+target-1},gesture);redraw();}
     function getSkipState(direction){
@@ -827,12 +883,12 @@ window.GatewayIndexTimeline = (() => {
     }
     trackArea.addEventListener('pointermove',event=>{
       if(event.pointerType==='touch'||drag||pinch||spaceHeld||nativeControl(event.target)||!event.target.closest?.('.presentation-lane')){hoverPoint=null;drawHoverPlayhead();return;}
-      hoverPoint={x:event.clientX,definition:hoverDefinition(event.target,event.clientY)};shiftHeld=event.shiftKey;drawHoverPlayhead();
+      hoverPoint={x:event.clientX,y:event.clientY,definition:hoverDefinition(event.target)};shiftHeld=event.shiftKey;drawHoverPlayhead();
     });
     trackArea.addEventListener('pointerleave',()=>{hoverPoint=null;drawHoverPlayhead();});
     doc.addEventListener('keydown',event=>{
       if(event.key==='Shift'){shiftHeld=true;drawHoverPlayhead();}
-      if(event.key==='Escape'){spaceHeld=false;spaceDragged=true;endDrag();pinch=null;pointers.clear();delete root.dataset.hand;return;}
+      if(event.key==='Escape'){spaceHeld=false;spaceDragged=true;endDrag();pinch=null;pointers.clear();delete root.dataset.hand;hoverPoint=null;drawHoverPlayhead();return;}
       if(event.code!=='Space'||nativeControl(event.target)&&event.target!==ruler&&event.target!==compactScrubber||!(editor.contains(event.target)||hovering&&(event.target===doc.body||event.target===doc.documentElement)))return;event.preventDefault();if(!event.repeat){spaceHeld=true;spaceDragged=false;root.dataset.hand='true';tooltip.hidden=true;}
     });
     doc.addEventListener('keyup',event=>{if(event.key==='Shift'){shiftHeld=false;drawHoverPlayhead();}if(event.code!=='Space'||!spaceHeld)return;event.preventDefault();const use=!spaceDragged&&!drag?.moved;spaceHeld=false;endDrag();delete root.dataset.hand;if(use&&event.target?.matches('.timeline-lane'))activateLane(entries.get(event.target.dataset.index));});
@@ -1092,7 +1148,9 @@ window.GatewayIndexTimeline = (() => {
         connectControls:controls=>{
           tableControls=controls;
           instructions.textContent='Set the global range on the ruler or use the range button beside a field to override it. '+
-            'Arm a field with the circle and use Play to review your selection. A blank end lets Live follow new blocks after catch-up while the tab stays visible. '+
+            'The Blocks circle controls Raw blocks. Use the menu beside a category name to select its fields. Play reviews your selection. '+
+            'Choose a track colour by its symbol. Shorter layers appear in front. Green below a group means all armed tracks are covered. '+
+            'A blank end lets Live follow new blocks after catch-up while the tab stays visible. '+
             'Drag a grip to move a field or tap it for placement options. Shift-click a lane to jump to a saved boundary. '+
             'I and O set the global boundaries at the playhead. Drag a boundary to move it or right-click to clear it. '+
             'Use + or − to zoom, Previous view to return, and Full chain to see every block. Move up or down a level with the arrow keys.';
@@ -1100,8 +1158,12 @@ window.GatewayIndexTimeline = (() => {
           controls.storedBlocks?.(snapshot.timeline?.tracks?.find(t=>t.id==='blocks')?.retained_coverage);
           pickRecipe.hidden=registryStatus.hidden=true;
           createRecipe.textContent='Open Table';
-          for(const [cls,text] of [['saved','Verified'],['potential','Saved · recheck'],['partial','Some fields or blocks'],['requested','Requested']]){
+          for(const [cls,text] of [['saved','All armed'],['potential','Saved · recheck'],['partial','Partial'],['requested','Requested']]){
             const swatch=legend.querySelector('.timeline-swatch.'+cls);
+            if(cls==='saved'&&swatch){
+              swatch.style.background=['dark','observatory'].includes(doc.documentElement.dataset.theme)?'#5ed694':'#157342';
+              swatch.parentElement.title='Green line below a category · all armed tracks covered';
+            }
             if(swatch?.nextElementSibling)swatch.nextElementSibling.textContent=text;
           }
           transport?.update(snapshot);
@@ -1153,5 +1215,5 @@ window.GatewayIndexTimeline = (() => {
     }
     return result;
   }
-  return {normalizeRanges,storedBodies,subtractRanges,combineCoverage,bodyEvidence,coveragePartitionRows,previewBoundary,toggleBlock,selectBlock,selectionMarkers,nearestMarker,clampView,coverageBins,trackModel,indexBounds,established,rulerStep,rulerNotch,rulerMarks,mount};
+  return {normalizeRanges,storedBodies,subtractRanges,combineCoverage,bodyEvidence,coveragePartitionRows,previewBoundary,toggleBlock,selectBlock,selectionMarkers,nearestMarker,clampView,coverageBins,trackModel,indexBounds,established,rulerStep,rulerNotch,rulerMarks,positionDividers,mount};
 })();

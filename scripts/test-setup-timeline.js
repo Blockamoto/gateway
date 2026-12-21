@@ -95,7 +95,8 @@ async function run(){
       }
       if(stored&&p==='/api/v1/table/segments'){
         if(!post)return json({runs:[saved]});
-        assert.deepEqual(body,{action:'resume',id:saved.id,previous:saved.revision,max_chunks:32});
+        // Reopening saved coverage may check chunks, never advance the run.
+        assert.deepEqual(body,{action:'verify',id:saved.id,previous:saved.revision,max_chunks:32});
         Object.assign(saved,{state:'ready',verified_through:3,checked_segments:1});
         return json(saved);
       }
@@ -143,11 +144,20 @@ async function run(){
     if(raw){
       const frame=page.frameLocator('#indexes-module'),row=frame.locator('[data-track-id="source.block"]');
       const arm=row.locator('.tf-arm');
+      const blocksRow=frame.locator('[data-track-group="blocks"]'),shortcut=blocksRow.locator('.tf-arm');
       const verify=async (top,armed)=>{
         await frame.locator('[data-track-id="source.block"][data-armed="'+armed+'"]').waitFor({state:'attached'});
         assert.equal(await row.count(),1);
         assert.equal(await arm.evaluate(el=>el.checked),armed);
-        assert.equal(await row.evaluate(el=>!!(el.compareDocumentPosition(el.ownerDocument.querySelector('[data-track-group="blocks"]'))&4)),top);
+        assert.equal(await shortcut.evaluate(el=>el.checked),armed);
+        assert.equal(await shortcut.isDisabled(),await arm.isDisabled());
+        const position=await row.evaluate(el=>{
+          const parent=el.closest('[data-track-children]');
+          return [parent.dataset.trackChildren,el.previousElementSibling?.dataset.trackChildren==='headers'&&
+            el.previousElementSibling.previousElementSibling?.dataset.trackId==='source.header',
+            parent.lastElementChild===el];
+        });
+        assert.deepEqual(position,['blocks',top,!top]);
         assert.equal(await frame.locator('.presentation-row[data-index="blocks"]').count(),0);
         assert.equal(recipes.length,0);
       };
@@ -198,10 +208,19 @@ async function run(){
         return;
       }
       await verify(true,blocks);
+      const fieldArm=frame.locator('[data-track-id="transactions.txid"] .tf-arm');
+      const menu=frame.locator('.tf-branch-menu[open]');
+      for(const [action,on] of [['Arm fields below',true],['Disarm fields below',false]]){
+        await blocksRow.locator('.tf-branch-actions').click();
+        await menu.getByRole('button',{name:action,exact:true}).click();
+        assert.equal(await fieldArm.evaluate(n=>n.checked),on);
+        await verify(true,blocks);
+      }
       await row.locator('.tf-track-drag').press('Alt+ArrowDown');
       await verify(false,blocks);
-      await arm.click();
+      await shortcut.click();
       await verify(false,!blocks);
+      assert.equal(await fieldArm.evaluate(n=>n.checked),false);
       await page.reload();
       await verify(false,!blocks);
       assert(await arm.isDisabled());

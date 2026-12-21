@@ -639,6 +639,9 @@ func (a *app) prepareIndexRun(req indexRunRequest) (indexRunDocument, error) {
 	if err = a.loadIndexRunLocked(); err != nil {
 		return indexRunDocument{}, err
 	}
+	if a.rawRange.snapshot().locked() {
+		return indexRunDocument{}, fmt.Errorf("stop the current Raw Blocks run first")
+	}
 	prior := cloneIndexRunDocument(a.indexRunState)
 	a.indexRunState.Configured = true
 	a.indexRunState.Prepared = req
@@ -1322,7 +1325,7 @@ func (a *app) startIndexRunWithAdmissionBoundary(ctx context.Context, req indexR
 	}
 	a.indexMu.Lock()
 	defer a.indexMu.Unlock()
-	if a.indexCancel != nil {
+	if a.indexCancel != nil || a.rawRange.snapshot().locked() {
 		return indexRunDocument{}, fmt.Errorf("another index writer is active; pause it before starting the prepared run")
 	}
 	a.indexRunMu.Lock()
@@ -1481,7 +1484,7 @@ func (a *app) resumeIndexRun(ctx context.Context, r *indexRunRecord) (indexRunDo
 	defer a.indexLiveControlMu.Unlock()
 	a.indexMu.Lock()
 	defer a.indexMu.Unlock()
-	if a.indexCancel != nil {
+	if a.indexCancel != nil || a.rawRange.snapshot().locked() {
 		return indexRunDocument{}, fmt.Errorf("another index writer is active")
 	}
 	a.indexRunMu.Lock()

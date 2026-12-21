@@ -87,6 +87,9 @@ func (service *tableSegments) saveTableRun(ctx context.Context, s tableRunSummar
 }
 
 func (service *tableSegments) readTableRuns(ctx context.Context, query string) (any, int, error) {
+	return service.readTableRunsMode(ctx, query, true)
+}
+func (service *tableSegments) readTableRunsMode(ctx context.Context, query string, values bool) (any, int, error) {
 	a := service.app
 	id, revision := "", ""
 	if query != "" {
@@ -117,7 +120,7 @@ func (service *tableSegments) readTableRuns(ctx context.Context, query string) (
 		if err = ctx.Err(); err != nil {
 			return nil, 503, err
 		}
-		row, e := readTableRun(dir, key, id != "")
+		row, e := readTableRun(dir, key, values && id != "")
 		if errors.Is(e, os.ErrNotExist) {
 			return nil, 404, fmt.Errorf("the saved calculation is missing")
 		}
@@ -204,12 +207,20 @@ func (service *tableSegments) handleRuns(w http.ResponseWriter, r *http.Request)
 	var err error
 	switch r.Method {
 	case http.MethodGet:
+		read := service.readTableRuns
 		if live {
-			response, status, err = service.readLiveRun(ctx, r.URL.RawQuery)
-		} else {
-			response, status, err = service.readTableRuns(ctx, r.URL.RawQuery)
+			read = service.readLiveRun
 		}
+		response, status, err = readCalculationSelection(ctx, r.URL.RawQuery, read)
 	case http.MethodPost:
+		if !live && r.URL.RawQuery == "child=page" {
+			control := http.NewResponseController(w)
+			if deadline, ok := ctx.Deadline(); ok && control.SetReadDeadline(deadline) == nil {
+				defer control.SetReadDeadline(time.Time{})
+			}
+			response, status, err = service.childPage(ctx, r)
+			break
+		}
 		if r.URL.RawQuery != "" {
 			jsonError(w, 400, fmt.Errorf("a calculation save takes no query parameters"))
 			return

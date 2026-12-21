@@ -194,4 +194,19 @@ check('recipe Genesis counts once and guards revisions, optional semantics and i
   c.height=0;c.next_required_height=0;assert.equal(current().known,false);
   c.next_required_height=1;f.observation.run_chain_current=false;assert.equal(current().known,false);
 });
+check('Timeline Raw Blocks takes precedence over cancelled setup and counts only verified spans',()=>{
+  const f=fixture(),d={id:'blocks'};
+  f.run.run.state='cancelled';f.run.run.consumers[0].index='blocks';
+  const inventory={scope:'gateway_retained_raw',complete:true,state:'complete',ranges:[{from:0,to:104},{from:108,to:109}],total_blocks:107};
+  f.timeline.tracks=[{id:'blocks',potential_from:0,retained_coverage:inventory}];
+  f.raw_run={id:'reviewed',state:'running',from:100,to:109,from_hash:A,to_hash:C,through:104};
+  const now=()=>describe(d,f).run;
+  assert.deepEqual([now().statusLabel,now().completed,now().total],['Running',7,10]);
+  f.raw_run.state='waiting';assert.equal(now().statusLabel,'Waiting for peers');
+  f.raw_run.state='paused';assert.equal(now().statusLabel,'Paused');
+  f.raw_run.state='running';f.raw_run.follow=true;f.raw_run.checked_tip=199;
+  assert.equal(now().total,100);
+  inventory.complete=false;assert.equal(now().known,false);
+  inventory.complete=true;f.raw_run.to=199;assert.equal(now().known,false);
+});
 console.log(checks+' progress semantic checks passed.');

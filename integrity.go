@@ -15,24 +15,8 @@ func integrityVerified(v blockView) bool {
 	return v.Verification.VerifierVersion == blockVerifierVersion && v.Verification.HeaderHash && v.Verification.ProofOfWork && v.Verification.MerkleRoot && v.Verification.TransactionsParsed && (!v.Verification.WitnessPresent || v.Verification.WitnessCommitment)
 }
 func merkleMutated(h [][32]byte) bool {
-	level := append([][32]byte(nil), h...)
-	for len(level) > 1 {
-		for i := 0; i+1 < len(level); i += 2 {
-			if level[i] == level[i+1] {
-				return true
-			}
-		}
-		if len(level)%2 == 1 {
-			level = append(level, level[len(level)-1])
-		}
-		next := make([][32]byte, len(level)/2)
-		for i := range next {
-			b := append(append([]byte{}, level[2*i][:]...), level[2*i+1][:]...)
-			next[i] = hash256(b)
-		}
-		level = next
-	}
-	return false
+	_, mutated := merkleTree(h)
+	return mutated
 }
 
 // BIP141: coinbase wtxid is zero; the highest-index matching commitment wins.

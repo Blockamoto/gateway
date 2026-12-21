@@ -2,13 +2,13 @@ package cleanup
 
 import (
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
+	"slices"
 	"strings"
-	"syscall"
 	"testing"
+
+	"../testlink"
 )
 
 func write(t *testing.T, p, text string) {
@@ -27,16 +27,6 @@ func marked(t *testing.T) string {
 		t.Fatal(e)
 	}
 	return r
-}
-
-func symlinkFixture054(t *testing.T, target, link string) {
-	t.Helper()
-	if err := os.Symlink(target, link); err != nil {
-		if runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1314)) {
-			t.Skip("Windows symbolic-link privilege unavailable")
-		}
-		t.Fatal(err)
-	}
 }
 
 func TestIndexStoragePreviewPreservesProtectedData(t *testing.T) {
@@ -67,6 +57,9 @@ func Test054PurgeKeepsExternalAndUserFiles(t *testing.T) {
 	external := t.TempDir()
 	wallet := filepath.Join(external, "wallet.dat")
 	write(t, wallet, "DO NOT TOUCH")
+	// A name that would be eligible for deletion under headers, unlike wallet.dat.
+	provider := filepath.Join(external, "headers.bin")
+	write(t, provider, "external data")
 	settings, _ := json.Marshal(map[string]string{"bitcoin_data_dir": external, "rpc_password": "test-secret"})
 	write(t, filepath.Join(root, "settings.json"), string(settings))
 	for _, name := range []string{"bitcoin-peers.json", "bitcoin-peers-v2.json", "discovery-ledger-v1.wal", "headers/headers.bin", "graph/spends.bin", "satline/jobs/job.json", "ord/content/item", "blocks/raw/block.block", "core-block-locator-v1.bin", "setup.json"} {
@@ -76,7 +69,7 @@ func Test054PurgeKeepsExternalAndUserFiles(t *testing.T) {
 	write(t, filepath.Join(root, "satline/exports/report.json"), "export")
 	write(t, filepath.Join(root, "graph/wallet.dat"), "wallet sentinel")
 	link := filepath.Join(root, "headers/external-core")
-	t.Run("linked_provider", func(t *testing.T) { symlinkFixture054(t, external, link) })
+	t.Run("linked_provider", func(t *testing.T) { testlink.Make(t, external, link) })
 	lock, e := Acquire(root)
 	if e != nil {
 		t.Fatal(e)
@@ -85,6 +78,9 @@ func Test054PurgeKeepsExternalAndUserFiles(t *testing.T) {
 	plan, e := Preview(root, "profile", nil)
 	if e != nil {
 		t.Fatal(e)
+	}
+	if !slices.Contains(plan.Excluded, link) {
+		t.Fatal("cleanup preview did not exclude the linked provider")
 	}
 	// Preview is read only.
 	if _, e := os.Stat(filepath.Join(root, "headers/headers.bin")); e != nil {
@@ -101,6 +97,9 @@ func Test054PurgeKeepsExternalAndUserFiles(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(wallet); string(b) != "DO NOT TOUCH" {
 		t.Fatal("external sentinel modified")
+	}
+	if b, err := os.ReadFile(provider); err != nil || string(b) != "external data" {
+		t.Fatal("linked provider modified", err)
 	}
 	for _, p := range []string{"settings.json", "bitcoin-peers.json", "bitcoin-peers-v2.json", "discovery-ledger-v1.wal", "headers/headers.bin", "ord/content/item"} {
 		if _, e := os.Stat(filepath.Join(root, p)); !os.IsNotExist(e) {
@@ -123,7 +122,7 @@ func Test054PurgeRejectsOverlapAndRoot(t *testing.T) {
 	outside := t.TempDir()
 	link := filepath.Join(outside, "linked-profile")
 	t.Run("linked_root", func(t *testing.T) {
-		symlinkFixture054(t, root, link)
+		testlink.Make(t, root, link)
 		if _, e := Preview(link, "profile", nil); e == nil {
 			t.Fatal("linked root accepted")
 		}
@@ -310,9 +309,27 @@ func Test054MetadataLinksCannotGrantOwnership(t *testing.T) {
 	external := marked(t)
 	other := t.TempDir()
 	t.Run("linked_metadata", func(t *testing.T) {
-		symlinkFixture054(t, filepath.Join(external, Marker), filepath.Join(other, Marker))
+		// Put a *matching* ownership record outside the profile. Rejection
+		// must be due to the link, not a mismatched root in the metadata.
+		source := filepath.Join(external, "outside.json")
+		b, err := json.Marshal(ownership{"Gateway Client", other, "profile"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(t, source, string(b))
+		link := filepath.Join(other, Marker)
+		testlink.Make(t, source, link)
+		if err = checkAncestors(link); err == nil || OwnsProfile(other) {
+			t.Fatal("linked marker accepted")
+		}
 		if _, e := Preview(other, "profile", nil); e == nil {
 			t.Fatal("linked ownership accepted")
+		}
+		if err = Mark(other, "profile"); err == nil {
+			t.Fatal("rewrote linked ownership")
+		}
+		if got, err := os.ReadFile(source); err != nil || string(got) != string(b) {
+			t.Fatal("external ownership record changed", err)
 		}
 	})
 	write(t, filepath.Join(external, "wallet.dat"), "external wallet added later")

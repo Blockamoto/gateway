@@ -161,18 +161,30 @@ window.GatewayTableFields=(()=>{
       return {kind,height,block_hash,txIndex,inputIndex,outputIndex,itemIndex,tokenIndex,
         transactionCount:data.transaction_count,outputCount:data.output_count};
     }
+    // A secondary result can be inspected without granting permission to
+    // retain or fetch a block. Keep that constraint through nested reads.
+    let localNavigation=0;
     async function follow(value){
-      const ticket=++followSerial,valid=()=>ticket===followSerial&&!session?.signal.aborted&&!root.hidden;
+      if(!value?.localOnly)return revealPosition(value);
+      ++localNavigation;
+      try{return await revealPosition(value);}
+      finally{--localNavigation;}
+    }
+    async function revealPosition(value){
+      const ticket=++followSerial,valid=()=>!value?.signal?.aborted&&ticket===followSerial&&!session?.signal.aborted&&!root.hidden;
       if(!valid()||!count(value?.height))return;
       const path=[['blocks',value.height],['transactions',value.txIndex],['inputs',value.inputIndex],
         ['outputs',value.outputIndex],['witnesses',value.itemIndex],['script',value.tokenIndex]].filter(([,n])=>count(n));
       let grid=sheet;
       for(const [i,[kind,pos]] of path.entries()){
         if(!grid||!valid())break;
-        const child=await grid.reveal(pos,i<path.length-1,valid,i===0?value.metadata?.block_hash||value.block_hash:undefined);
+        const child=await grid.reveal(pos,!!value.childTable||value.headers===true||i<path.length-1,valid,i===0?value.metadata?.block_hash||value.block_hash:undefined);
         if(!child||!valid())break;
         const target=path[i+1]?.[0];
-        if(!target)break;
+        if(!target){
+          if(value.headers===true)await child.querySelector(':scope > .sheet-branch[data-branch="headers"]')?.gatewayOpen();
+          return child;
+        }
         const branch=child.querySelector(':scope > .sheet-branch[data-branch="'+target+'"]');
         if(branch)await branch.gatewayOpen();
         if(!valid())break;
@@ -180,6 +192,7 @@ window.GatewayTableFields=(()=>{
         grid=next?.gatewaySheet;
       }
     }
+    window.GatewayTableChildren?.connect(follow);
     function activate(initialHeight){
       if(session&&initialHeight===undefined)return refreshTable();
       session?.abort();
@@ -214,8 +227,12 @@ window.GatewayTableFields=(()=>{
           if(!pending)pending=Promise.resolve(load?.()).finally(()=>{pending=null;});
           return pending;
         }
-        section.addEventListener('toggle',ensure);
-        section.gatewayOpen=()=>{section.open=true;return ensure();};
+        let programmatic=false;
+        section.addEventListener('toggle',()=>{
+          if(!programmatic)ensure();
+          programmatic=false;
+        });
+        section.gatewayOpen=()=>{if(!section.open){programmatic=true;section.open=true;}return ensure();};
         return section;
       }
       const header=branch(panel,'headers','Header',()=>view.headerGrid?.applyFields());
@@ -243,7 +260,7 @@ window.GatewayTableFields=(()=>{
         signal.throwIfAborted();
         check(data);
         // Skip automatic fetches for a collapsed block. Let the sheet offer a retry.
-        if(data.state!=='missing_body'||!panel.isConnected)return data;
+        if(localNavigation||data.state!=='missing_body'||!panel.isConnected)return data;
         if(recovery===previous&&!alreadyLoading){
           const flight={done:false};
           recovery=flight;
@@ -315,7 +332,7 @@ window.GatewayTableFields=(()=>{
             if(data.height!==height||!hash(data.block_hash)||data.block_hash!==block_hash)
               throw Error('The selected block changed. Refresh the table.');
           };
-          const retain=await sparsePolicy?.();
+          const local=localNavigation>0,retain=!local&&await sparsePolicy?.();
           if(signal.aborted)return;
           let data;
           if(!retain){
@@ -323,7 +340,7 @@ window.GatewayTableFields=(()=>{
             if(signal.aborted)return;
             check(data);
           }
-          if(retain||data.state==='missing_body'){
+          if(!local&&(retain||data.state==='missing_body')){
             data=await request(url+'/fetch',{height,block_hash,...(formulas?{formula_data:true}:{})},signal);
             if(signal.aborted)return;
             check(data);
@@ -344,7 +361,7 @@ window.GatewayTableFields=(()=>{
         async open(){
           if(!transactions.open)return;
           if(!controller)return openBlock();
-          if(loadingBlock||current.storage==='gateway-raw-segment-v3')return;
+          if(localNavigation||loadingBlock||current.storage==='gateway-raw-segment-v3')return;
           if(await sparsePolicy?.()&&panel.isConnected&&!loadingBlock)return openBlock();
         },
         close(){

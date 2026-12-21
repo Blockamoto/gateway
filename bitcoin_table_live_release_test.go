@@ -12,6 +12,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"./internal/testlink"
+	"./internal/updateapply"
 )
 
 // Interrupt between the head publication and cleanup, then restart without
@@ -67,6 +70,10 @@ func TestTableLiveWindowInterruptedRelease(t *testing.T) {
 			if pending.State != "resume" || pending.From != 1 || pending.To != 1 || pending.ID != row.ID {
 				t.Fatal(pending)
 			}
+			liveCall(t, cold, pending.step("verify"), 409)
+			if liveList(t, cold).Sources[0].State != "resume" {
+				t.Fatal("read-only verification consumed a pending Live release")
+			}
 			expired := []string{filepath.Join(p.liveRunsDir(), receipt.ID+".bin"), p.segmentBlobPath(ref.Hash)}
 			for i, path := range expired {
 				if _, err = os.Stat(path); (i < removed) != os.IsNotExist(err) {
@@ -95,7 +102,7 @@ func TestTableLiveWindowInterruptedRelease(t *testing.T) {
 }
 
 func TestTableLiveWindowRefusesAmbiguousOwnership(t *testing.T) {
-	for _, issue := range []string{"damaged manifest", "ambiguous name", "invalid receipt", "foreign receipt", "invalid digest", "bad anchor", "symlink"} {
+	for _, issue := range []string{"damaged manifest", "ambiguous name", "invalid receipt", "foreign receipt", "invalid digest", "bad anchor", "linked receipt", "linked receipt parent"} {
 		t.Run(issue, func(t *testing.T) {
 			a, headers := tableBodyFixture(t, 2)
 			h := indexInterfaceHandler(a)
@@ -145,13 +152,37 @@ func TestTableLiveWindowRefusesAmbiguousOwnership(t *testing.T) {
 				if err = os.WriteFile(a.headersPath, headers[:80], 0600); err != nil {
 					t.Fatal(err)
 				}
-			case "symlink":
+			case "linked receipt", "linked receipt parent":
+				path := calculation
+				if issue == "linked receipt parent" {
+					path = p.liveRunsDir()
+				}
 				outside := filepath.Join(t.TempDir(), "saved")
-				if err = os.Rename(calculation, outside); err != nil {
+				if err = os.Rename(path, outside); err != nil {
 					t.Fatal(err)
 				}
-				if err = os.Symlink(outside, calculation); err != nil {
-					t.Skip("cannot create a symlink on this host", err)
+				testlink.Make(t, outside, path)
+				if err = updateapply.CheckPath(calculation); err == nil {
+					t.Fatal("linked receipt path accepted")
+				}
+				if path != calculation {
+					outside = filepath.Join(outside, filepath.Base(calculation))
+				}
+				original, err := os.ReadFile(outside)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if got, e := os.ReadFile(outside); e != nil || !bytes.Equal(got, original) {
+						t.Error("linked receipt target changed", e)
+					}
+				})
+				if recipeStoreHash(original) != receipt.Revision {
+					t.Fatal("fixture no longer has the correct receipt digest")
+				}
+				file := tableWindowFile{id: receipt.ID, digest: receipt.Revision, receipt: true}
+				if err = p.releaseWindowFile(context.Background(), file); err == nil {
+					t.Fatal("direct unlink accepted a linked receipt")
 				}
 			}
 			if filename != "" {
@@ -168,7 +199,7 @@ func TestTableLiveWindowRefusesAmbiguousOwnership(t *testing.T) {
 				t.Fatal("bad evidence advanced the window", err)
 			}
 			for _, path := range []string{block, calculation} {
-				if _, err = os.Stat(path); err != nil {
+				if _, err = os.Lstat(path); err != nil {
 					t.Fatal("deleted user data", path, err)
 				}
 			}

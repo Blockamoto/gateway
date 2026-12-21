@@ -73,21 +73,21 @@ A function declared with `"use prefix"` receives one value at a time. At the cho
 
 The block and its header start at zero. Input and output starts use the parent transaction’s position, version width, optional witness marker and flag, and the encoded counts. Outputs also use the byte size of all serialized inputs. Witness and instruction offsets use the parser’s stack and script starts as anchors. Table retains those anchors and the original byte positions for navigation and comparison.
 
-### What the 69 columns represent
+### What the 68 columns represent
 
 | Level | Identifiers | Bitcoin data | Further measurements and calculations |
 | --- | --- | --- | --- |
 | Block | Height, hash | Transaction count | Block start and length, count offset and length, difficulty period, halving era, subsidy |
-| Header | Header ID | Version, previous block hash, Merkle root, timestamp, bits, nonce | Header start and length |
+| Header | Inherited from the block | Version, previous block hash, Merkle root, timestamp, bits, nonce | Header start and length |
 | Transaction | Index, transaction ID | Version, marker, flag, input and output counts, locktime | Total and stripped bytes, weight, witness flag, witness transaction ID, coinbase check, byte start |
 | Input | Index | Previous outpoint, script bytes, sequence, witness count | Input bytes, script start and length, byte start |
 | Output | Index | Amount and locking script | Output bytes, script start and length, byte start |
 | Witness | Item index | Stack count and payload | Item bytes, payload start and length, possible script, byte start |
 | Script token | Instruction index | Instruction and extracted payload | Opcode number, instruction bytes, data push flag, parse error, byte start, payload start and length |
 
-Header ID uses `Header ID = CONCAT(POSITION(), ".header")` in the block scope. For example, `170.header` identifies the header within block 170 on the selected chain. The block hash distinguishes competing blocks at a height.
+Each block has one header. Its six fields use the block's height and hash. The hash distinguishes competing blocks at a height.
 
-The 45 formulas evaluate the loaded rows. Running sums also include earlier siblings outside the page. Table compares the results with Gateway’s Bitcoin parser. A disagreement flags the cell and leaves the original navigation and sort keys intact. The position formulas expose the parser’s source order and do not independently verify it. Block length uses a measured end position in the local source. This shares a measurement with the parser. It cannot be inferred from the header alone.
+The 44 formulas evaluate the loaded rows. Running sums also include earlier siblings outside the page. Table compares the results with Gateway’s Bitcoin parser. A disagreement flags the cell and leaves the original navigation and sort keys intact. The position formulas expose the parser’s source order and do not independently verify it. Block length uses a measured end position in the local source. This shares a measurement with the parser. It cannot be inferred from the header alone.
 
 Open a block to load its body before checking body-dependent values. A hash-only record can still display its existing hash when there are no header bytes to recompute it. Missing values never certify a match. A witness candidate checks only stack shape, including a possible annex. It does not prove the spending conditions.
 

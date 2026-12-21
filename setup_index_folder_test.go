@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -72,13 +71,9 @@ func TestDisconnectedIndexFolderKeepsRecipeDefinitions(t *testing.T) {
 		t.Fatal("unexpected test container")
 	}
 	a := &app{dataDir: profile}
-	closeWorker := a.registerBRecipeRoutes(http.NewServeMux())
-	defer closeWorker()
 	ctx := context.Background()
-	entry, err := a.saveBTrack(ctx, bTrackEntry{ID: "saved-output", Title: "Saved output", Recipe: "blocks\ntransactions\noutputs\nselect value_sats"}, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	entry := archivedTableDefinition(t, a, bTrackEntry{ID: "saved-output", Title: "Saved output",
+		Recipe: "blocks\ntransactions\noutputs\nselect value_sats", Kind: "outputs", Schema: map[string]string{"value_sats": "uint"}})
 	check := func(offline bool) {
 		t.Helper()
 		restarted := &app{dataDir: profile}
@@ -103,6 +98,9 @@ func TestDisconnectedIndexFolderKeepsRecipeDefinitions(t *testing.T) {
 		}
 		if got.ID != entry.ID || got.Revision != entry.Revision || got.Recipe != entry.Recipe || got.Coverage == nil || len(got.Coverage) != 0 || (got.CoverageError != "") != offline {
 			t.Fatalf("incorrect listing: %+v", got)
+		}
+		if got.Runnable {
+			t.Fatal("archived definition advertised as runnable")
 		}
 	}
 	check(false)

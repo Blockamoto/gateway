@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"../cleanup"
+	"../testlink"
 	"../updates"
 )
 
@@ -237,8 +238,9 @@ func TestPrepareRejectsTamperingWrongPlatformDowngradeAndSchemaChange(t *testing
 				os.Remove(filepath.Join(f.data, cleanup.Marker))
 			case "link":
 				link := filepath.Join(f.data, "updates", "staged", "linked.zip")
-				if e := os.Symlink(f.archive, link); e != nil {
-					t.Skipf("symlink unavailable: %v", e)
+				testlink.Make(t, f.archive, link)
+				if CheckPath(link) == nil {
+					t.Fatal("linked archive allowed in staging")
 				}
 				options.PackagePath = link
 			case "foreign-stage":

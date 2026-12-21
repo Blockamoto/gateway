@@ -75,6 +75,10 @@ func (c *tableBlockCache) temporaryBase(target blockTarget) (blockView, bool) {
 var errTableMissing = errors.New("block body has not been opened")
 
 func (a *app) tableOpenBlock(ctx context.Context, target blockTarget, fetch bool) (workbenchSourceBlock, error) {
+	return a.tableOpenWithRetained(ctx, target, fetch, a.bRetainedBlock)
+}
+
+func (a *app) tableOpenWithRetained(ctx context.Context, target blockTarget, fetch bool, retained func(context.Context, blockTarget) (blockView, string, error)) (workbenchSourceBlock, error) {
 	cache := &a.tableBlockCache
 	body := cache.lookup(target)
 	if body.view.Hash == "" || body.view.Verification.HeaderChainMatch != (len(target.ExpectedHeader) == 80) ||
@@ -95,7 +99,7 @@ func (a *app) tableOpenBlock(ctx context.Context, target blockTarget, fetch bool
 			}
 		} else {
 			body = workbenchSourceBlock{}
-			body.view, body.storage, err = a.bRetainedBlock(ctx, target)
+			body.view, body.storage, err = retained(ctx, target)
 			if body.storage == "" && err == nil {
 				hit, localErr := a.localStorageBlockProvidersContext(ctx, target, false)
 				if localErr != nil {

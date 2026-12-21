@@ -49,7 +49,21 @@ let browser,page,values,fail=true;
   if(await x.getAttribute('aria-expanded')!=='true')await hit(x);
  }
  assert.equal(await tl.locator('[data-track-id="blocks.header_id"]').count(),0);
- const field=tl.locator('[data-track-id="blocks.block_hash"]');
+ const sha=b=>require('node:crypto').createHash('sha256').update(b).digest();
+ const expected=[0,1,2,3].map(i=>sha(sha(prefix.subarray(i*80,i*80+80))).reverse().toString('hex'));
+ for(const id of ['blocks.height','blocks.block_hash']){
+   const field=tl.locator('[data-track-id="'+id+'"]');
+   assert.equal(await field.locator('.tf-arm').count(),0);
+   assert.deepEqual(JSON.parse(await field.locator('canvas').getAttribute('data-coverage')),[{from:0,to:3}]);
+ }
+ // Exercise ordinary user formulas and the previous conflict/retry path
+ // independently of automatic header coverage.
+ await hit(ws.locator('#tf-field-menu'));await hit(ws.locator('#tf-new'));
+ await ws.locator('#tf-scope').selectOption('blocks');
+ const formula=ws.locator('#tf-expression');
+ await formula.fill('Verification hash = REVERSE_BYTES(HASH256(header_hex))');
+ await formula.press('Enter');
+ const field=tl.locator('[data-track-id="custom:blocks:verification hash"]');
  await hit(field.locator('.tf-arm'));
  await hit(ws.locator('#tf-global-range'));
  await ws.locator('#tf-track-from').fill('0');await ws.locator('#tf-track-to').fill('3');
@@ -58,9 +72,8 @@ let browser,page,values,fail=true;
  await banner.waitFor();assert.match(await banner.innerText(),/Test receipt conflict/);
  await hit(banner.getByText('Review range'));await hit(ws.locator('.tf-confirm-start'));
  for(let i=0;i<50&&!values;i++)await page.waitForTimeout(100);
- console.log('results',values?.tables?.blocks);
- const sha=b=>require('node:crypto').createHash('sha256').update(b).digest();
- assert.deepEqual(values.tables.blocks.parents.map(row=>row.block_hash),[0,1,2,3].map(i=>sha(sha(prefix.subarray(i*80,i*80+80))).reverse().toString('hex')));
+ assert.deepEqual(values.tables.blocks.parents.map(row=>row.block_hash),expected);
+ assert.deepEqual(values.tables.blocks.fields['Verification hash'],expected);
  await banner.waitFor({state:'hidden'});
  await tl.evaluate(()=>new Promise((resolve,reject)=>{const poll=()=>{if(!timeline.tableControls().stats().busy)return resolve(true);setTimeout(poll,50)};setTimeout(()=>reject(Error('Retry timed out')),4500);poll()}));
  const stats=await tl.evaluate(()=>timeline.tableControls().stats());

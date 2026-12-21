@@ -67,6 +67,7 @@ type headerFieldStatus struct {
 }
 
 type indexStatusView struct {
+	RawRun              *rawRangeRun              `json:"raw_run,omitempty"`
 	TableRevision       string                    `json:"table_revision"`
 	RawTrack            rawTrackStatus            `json:"raw_track"`
 	HeaderFields        headerFieldStatus         `json:"header_fields"`
@@ -163,7 +164,7 @@ func (a *app) indexStatus() indexStatusView {
 	blocks := a.observeIndexHead("blocks")
 	out := indexStatusView{Definitions: indexDefinitions(), Providers: a.indexProvidersWithBlocks(blocks), Instances: []indexInstance{}, Live: []indexLiveView{}, Job: a.indexJobSnapshot()}
 	out.Run = a.indexRunSnapshot()
-	out.RawTrack = rawTrackFor(out.Run)
+	a.setRawProgress(&out)
 	if state, err := readBlocksBodyMigration(a.dataDir); err != nil {
 		out.Errors = append(out.Errors, "Blocks migration: "+err.Error())
 	} else {
@@ -291,7 +292,7 @@ func (a *app) startIndexBuildID(req indexBuildRequest, live bool, id string) (in
 	a.indexMu.Lock()
 	defer a.indexMu.Unlock()
 	a.loadIndexJobLocked()
-	if a.indexCancel != nil {
+	if a.indexCancel != nil || a.rawRange.snapshot().locked() {
 		return cloneIndexJob(a.indexJob), fmt.Errorf("an index build is already active")
 	}
 	var s *indexStore

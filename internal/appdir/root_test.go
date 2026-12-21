@@ -4,14 +4,14 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"../testlink"
 )
 
 func TestPrivateFilesBoundary(t *testing.T) {
 	root := t.TempDir()
-	alias := filepath.Join(root, "0")
-	if err := os.Symlink(root, alias); err != nil {
-		t.Skip(err)
-	}
+	alias := filepath.Join(t.TempDir(), "0")
+	testlink.Make(t, root, alias)
 	files := filepath.Join(alias, "files")
 	if err := os.Mkdir(files, 0700); err != nil {
 		t.Fatal(err)
@@ -35,9 +35,7 @@ func TestPrivateFilesBoundary(t *testing.T) {
 		t.Fatal("wrong app boundary")
 	}
 	link := filepath.Join(files, "files")
-	if err = os.Symlink(files, link); err != nil {
-		t.Fatal(err)
-	}
+	testlink.Make(t, files, link)
 	linked, err := os.Lstat(link)
 	if err != nil || verified(link, linked, link) {
 		t.Fatal("linked app directory accepted", err)

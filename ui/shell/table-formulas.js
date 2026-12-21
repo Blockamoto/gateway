@@ -3,7 +3,7 @@
 // viewed is evaluated. The embedded worker is the only executor of user JS.
 window.GatewayTableFormulas=(()=>{
   const format='gateway.table/1',runtime='quickjs-wasm-0.32.0/table-js-1',expressions='table-expression-v1';
-  const storageKey='gateway.table.workbook.v1';
+  const storageKey='gateway.table.workbook.v1'+(window.GatewayChildTracks?.namespace||'');
   const fail=message=>{throw new Error(message)};
   const errorText=e=>String(e?.message||e).slice(0,500);
   const empty=()=>({name:'Untitled recipe',functions:[],formulas:[]});
@@ -1056,10 +1056,17 @@ window.GatewayTableFormulas=(()=>{
       const formulas=[...book.formulas,{scope,source}];
       return prepare({...book,formulas},data=>install(data,formulas.length-1));
     }
-    const workbook=data=>data?unpack(data,describeWorkbook):describeWorkbook({book,engine,external});
+    const workbook=data=>data?.recipe?.child?
+      run({action:'childPreview',recipe:data.recipe.child,columns,rows:[]}).then(({book})=>{
+        if(!sameIdentity(data,book.data)||data.format!==format||data.runtime!==runtime||data.expressions!==expressions)
+          fail('Child recipe revision changed.');
+        return book;
+      }):data?unpack(data,describeWorkbook):describeWorkbook({book,engine,external});
+    workbook.tables=()=>window.GatewayTableChildren?.list()||[];
     workbook.historyDisplay=historyDisplay;
     const indexTabs=definitions?.create({
       read:()=>({book,engine}),workbook,hidden:hiddenFields,
+      workChanged:()=>fieldIndex?.workChanged(),
       verified:revision=>fieldIndex?.verified(revision),
       reveal:position=>fieldIndex?.reveal(position),
       commit:indexes=>{
@@ -1098,9 +1105,14 @@ window.GatewayTableFormulas=(()=>{
           fieldList.addEventListener('change',dismiss,true);
           tools.append(controls);
         }else tools.append(start,fieldList);
+        const children=window.GatewayTableChildren?.mount({doc,node,id,button,dialog,menuButton,option,columns,titles,run,indexTabs,
+          functions:()=>book.functions,changed(){
+            fieldIndex?.workChanged();indexTabs?.installed();redraw();
+          }});
+        if(children)tools.append(children.trigger);
         tools.append(menuButton('recipe','Recipes',openRecipe,recipes));
         fieldIndex=window.GatewayTableIndex?.mount({doc,tools,node,button,id,dialog,expressions,runtime,columns,
-          source:catalogue.find('blocks','block_hash'),recipe:()=>({name:book.name,fields:engine.fields,fingerprint:engine.fingerprint,hidden:[...hiddenFields]}),
+          source:catalogue.find('blocks','block_hash'),recipe:()=>({name:book.name,fields:engine.fields,fingerprint:engine.fingerprint,hidden:[...hiddenFields],tables:workbook.tables()}),
           workbook,
           add:addIndexField,inspect:f=>inspect(f.scope,f.key,f.key?null:f.name,true),message});
         tools.append(stamp);

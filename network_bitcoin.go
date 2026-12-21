@@ -216,6 +216,13 @@ func (n *bitcoinNetwork) bitcoinOutboundCountLocked(includeDialing bool) int {
 	return count
 }
 
+// Address services are a dial hint only. Use the actual handshake, selected
+// header evidence and target height when assigning any block to a session.
+func archiveWitnessServices(services uint64) bool {
+	const required = nodeNetworkService | nodeWitnessService
+	return services&required == required
+}
+
 func (n *bitcoinNetwork) maintainBitcoin() {
 	n.app.refreshBitcoinServingAsync()
 	if n.ctx.Err() != nil {
@@ -251,7 +258,7 @@ func (n *bitcoinNetwork) maintainBitcoin() {
 	// quarantined header roles cannot permanently stall synchronization.
 	for _, session := range n.listSessions() {
 		n.mu.Lock()
-		replace := session.headerUnavailable && len(session.slot) == 0
+		replace := session.headerUnavailable && len(session.slot) == 0 && session.blockWork.active == 0
 		if replace {
 			session.retired = true
 		}
@@ -267,16 +274,30 @@ func (n *bitcoinNetwork) maintainBitcoin() {
 		n.bootstrapAt, n.bootstrapBusy = now, true
 		go n.bootstrap()
 	}
-	if n.bitcoinOutboundCountLocked(true) >= bitcoinConnectionLimit || now.Before(n.nextDial) {
-		n.mu.Unlock()
-		return
+	x, ok := n.reserveBitcoinDialLocked(now)
+	n.mu.Unlock()
+	if ok {
+		go n.dialBitcoinPeer(x)
 	}
+}
+
+// A single archival peer protects the last-slot reservation, but can leave
+// the entire historical download on one socket. Prefer archival witness
+// transports for every free automatic slot, keeping explicit endpoints,
+// address group diversity, pacing and backoff ahead of that preference.
+// Never disconnect healthy peers or reject recent-only fallback capacity.
+func (n *bitcoinNetwork) reserveBitcoinDialLocked(now time.Time) (bitcoinAddress, bool) {
+	if n.bitcoinOutboundCountLocked(true) >= bitcoinConnectionLimit || now.Before(n.nextDial) {
+		return bitcoinAddress{}, false
+	}
+	needArchive := n.needsArchivalPeerLocked()
+	reserve := needArchive && n.bitcoinOutboundCountLocked(false) >= bitcoinConnectionLimit-1
 	rows := make([]*bitcoinAddress, 0, len(n.addresses))
 	for _, row := range n.addresses {
 		if n.sessions[row.Address] != nil || n.dialing[row.Address].Address != "" || row.RetryAfter.After(now) {
 			continue
 		}
-		if needArchive && n.bitcoinOutboundCountLocked(false) >= bitcoinConnectionLimit-1 && row.Services&nodeNetworkService == 0 && row.Services&nodeNetworkLimitedService != 0 {
+		if reserve && row.Services&nodeNetworkService == 0 && row.Services&nodeNetworkLimitedService != 0 {
 			continue
 		}
 		rows = append(rows, row)
@@ -286,6 +307,9 @@ func (n *bitcoinNetwork) maintainBitcoin() {
 		am, bm := a.Source == "manual_bitcoin" || a.Source == "local_core_bitcoin", b.Source == "manual_bitcoin" || b.Source == "local_core_bitcoin"
 		if am != bm {
 			return am
+		}
+		if !am && archiveWitnessServices(a.Services) != archiveWitnessServices(b.Services) {
+			return archiveWitnessServices(a.Services)
 		}
 		if needArchive && (a.Services&nodeNetworkService != 0) != (b.Services&nodeNetworkService != 0) {
 			return a.Services&nodeNetworkService != 0
@@ -299,12 +323,11 @@ func (n *bitcoinNetwork) maintainBitcoin() {
 		return a.Address < b.Address
 	})
 	if len(rows) == 0 {
-		n.mu.Unlock()
-		return
+		return bitcoinAddress{}, false
 	}
-	chosen := rows[0]
 	// Prefer a distinct address group where available without rejecting explicit
 	// local peers or making the pool unusable on a small/private network.
+	chosen := rows[0]
 	for _, row := range rows {
 		if chosen.Source == "manual_bitcoin" || chosen.Source == "local_core_bitcoin" {
 			break
@@ -344,8 +367,7 @@ func (n *bitcoinNetwork) maintainBitcoin() {
 	}
 	n.dialing[x.Address] = networkPeerView{ID: x.Address, Address: x.Address, Source: x.Source, Owner: "Gateway", Direction: "outbound", Transport: "Bitcoin P2P v1", Role: role, State: "connecting", Protocols: []string{"Bitcoin P2P"}, Updated: now}
 	n.nextDial = now.Add(time.Second)
-	n.mu.Unlock()
-	go n.dialBitcoinPeer(x)
+	return x, true
 }
 
 func (n *bitcoinNetwork) dialBitcoinPeer(x bitcoinAddress) {
@@ -359,17 +381,15 @@ func (n *bitcoinNetwork) dialBitcoinPeer(x bitcoinAddress) {
 		n.failed(x.Address, err)
 		return
 	}
-	done := make(chan struct{})
-	go func() {
-		select {
-		case <-ctx.Done():
-			c.Close()
-		case <-done:
-		}
-	}()
+	// Stop the dial timeout before handing this socket to the long-lived
+	// pool. A goroutine selecting between handshake completion and deferred
+	// cancellation can observe both and close an already admitted session.
+	stopClose := context.AfterFunc(ctx, func() { c.Close() })
 	flags, height := n.app.localBitcoinAdvertisement()
 	p, err := handshakeOutboundState(c, x.Address, nil, flags, height)
-	close(done)
+	if !stopClose() && err == nil {
+		err = ctx.Err()
+	}
 	if err != nil {
 		c.Close()
 		n.failed(x.Address, err)
@@ -400,12 +420,16 @@ func (n *bitcoinNetwork) dialBitcoinPeer(x bitcoinAddress) {
 	v.TargetHeight, v.Connected, v.Updated = p.startHeight, n.now(), n.now()
 	s.view, s.addrAsked = v, true
 	n.sessions[x.Address] = s
+	downloads := n.blockDownloads
 	if row := n.addresses[x.Address]; row != nil {
 		row.LastSuccess, row.Services, row.Failures, row.LastError = n.now(), p.services, 0, ""
 	}
 	n.mu.Unlock()
 	go s.readLoop()
 	go s.serviceLoop()
+	if downloads != nil {
+		downloads.signal()
+	}
 	if v.Role != "bitcoin_block_transport" {
 		_ = s.send("getaddr", nil)
 	}

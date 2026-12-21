@@ -132,8 +132,11 @@ func (s *tableSegments) appendLive(ctx context.Context, req tableSegmentRequest)
 		return nil, code, err
 	}
 
-	peers := s.peerBudget(pin, h, bitcoinFieldMaxBlocks, req.AllowPeers)
-	part, blocked, err := s.app.collectSegment(ctx, h, s.budget, bitcoinFieldMaxBlocks, peers)
+	peers, maxBlocks, err := s.requestBudget(pin, h, bitcoinFieldMaxBlocks, req)
+	if err != nil {
+		return nil, 400, err
+	}
+	part, blocked, err := s.app.collectSegment(ctx, h, s.budget, maxBlocks, peers)
 	if errors.Is(err, errBitcoinFieldSize) {
 		return nil, 413, err
 	}

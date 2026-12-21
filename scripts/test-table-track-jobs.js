@@ -9,7 +9,7 @@ global.window=global;
 if(!globalThis.crypto)globalThis.crypto=require('node:crypto').webcrypto;
 for(const file of ['bitcoin-sheet','table-expressions','table-derived','table-scan','table-export','table-runs',
   'table-segments','table-sources','table-continuous','table-calculations','table-track-live','table-track-jobs',
-  'table-index-definitions'])
+  'table-index-definitions','table-child-tracks','table-timeline'])
   require('../ui/shell/'+file+'.js');
 
 const digest=x=>createHash('sha256').update(x).digest();
@@ -84,7 +84,7 @@ function fixture(blocks=headers,parts=[]){
     }
     const s=f.long.find(a=>a.id===body.id);
     assert.equal(s.revision,body.previous);
-    if(action==='resume'){
+    if(action==='resume'||action==='verify'){
       assert.equal(s.state,'resume');
       const step=Math.min(body.max_chunks||1,f.verifyBatch||1,s.segments-s.checked_segments);
       s.checked_segments+=step;
@@ -93,7 +93,7 @@ function fixture(blocks=headers,parts=[]){
     }else{
       assert.equal(action,'advance');
       if(f.conflict)return ok({error:'Saved progress changed'},409);
-      let end=Math.min(s.through+2,s.to);
+      let end=Math.min(s.through+Math.min(f.segmentSize||2,body.max_blocks||512),s.to,body.share_to??Infinity);
       const blocked=s.fields.length>1&&s.next<=f.gap&&end>=f.gap;
       if(blocked)end=f.gap-1;
       if(end>s.through){
@@ -117,7 +117,7 @@ function fixture(blocks=headers,parts=[]){
     if(f.conflict)return ok({error:'Saved progress changed'},409);
     const next=old?.next??from;
     assert(to>=next&&to-next<512);
-    let end=Math.min(next+f.chunk-1,to);
+    let end=Math.min(next+f.chunk-1,to,body.share_to??Infinity);
     const blocked=fields.length>1&&next<=f.gap&&end>=f.gap;
     if(blocked){
       if(next===f.gap)return ok({error:'Missing local block '+next+'.'},409);
@@ -148,8 +148,9 @@ function fixture(blocks=headers,parts=[]){
       if(path==='secondary')return ok(await f.secondaryAPI(body));
       f.posts.push({path,...body});
       await f.beforePost?.(body);
+      if(path==='raw-track/release')return ok({released:true});
       if(path==='segments')return segment(body);
-      if(path==='live')return body.action==='resume'?segment(body):append(body);
+      if(path==='live')return body.action==='append'?append(body):segment(body);
       assert(['calculations','live/calculations'].includes(path));
       assert.equal(body.previous,'','Must never replace a calculation');
       const {values,previous,...header}=body;
@@ -210,7 +211,7 @@ function fixture(blocks=headers,parts=[]){
     f.jobs?.destroy();
     const workbook=()=>f.book;
     workbook.secondary=()=>f.secondary;
-    const jobs=f.jobs=GatewayTableTrackJobs.create({doc,workbook,refresh:()=>f.updates++});
+    const jobs=f.jobs=GatewayTableTrackJobs.create({doc,workbook,change:()=>f.onChange?.(),refresh:()=>f.updates++});
     jobs.sync([time,amount,hash,input,op,custom(f.book),custom(f.book,3)]);
     return jobs;
   };
@@ -410,10 +411,202 @@ async function secondaryChecks(){
   }
 }
 
+async function projectionChecks(){
+  const book=GatewayExpressions.childBook({name:'Parts',parent:'blocks',count:'1',
+    fields:['ID = height','Extra = height + 10']},columns,[]);
+  global.GatewayTableChildren={books:()=>[book]};
+  const fields=GatewayChildTracks.catalogue(),[a,b]=fields;
+  for(const change of ['disarm','live off','hide']){
+    const f=fixture(),j=f.jobs,built=[];
+    f.secondary={
+      definitions:fields.map(t=>({track:t.id,name:t.name,enabled:true,fingerprint:t.fingerprint})),
+      async build({definition,receipt}){built.push([definition.track,receipt.definition.recipe.recipe.child.project]);}
+    };
+    j.sync(fields);
+    for(const field of fields){j.arm(field.id,true);j.live(field.id,true);}
+    await j.tip(1,at(1));await j.start(span(0,1));
+    assert.equal(j.status().state,'following',j.status().message);
+    assert.equal(f.runs.length,1);
+    assert.deepEqual(f.runs[0].definition.recipe.recipe.child.project,['ID','Extra']);
+    if(change==='hide')j.sync([a]);
+    else if(change==='live off')j.live(b.id,false);
+    else j.arm(b.id,false);
+    await j.tip(2,at(2));
+    assert.equal(j.status().state,'following',j.status().message);
+    assert.equal(f.runs.length,2);
+    assert.deepEqual(f.runs[1].definition.recipe.recipe.child.project,['ID'],change);
+    assert.deepEqual(j.state(a.id).coverage,[span(0,2)]);
+    assert(!j.state(b.id).following);
+    assert.deepEqual(built,[[a.id,['ID','Extra']],[b.id,['ID','Extra']],[a.id,['ID']]],change);
+    j.destroy();
+  }
+  for(const change of ['disarm','hide']){
+    const f=fixture(),j=f.jobs;
+    j.sync([...fields,amount]);
+    for(const field of [...fields,amount])j.arm(field.id,true);
+    f.beforePost=body=>{
+      if(body.action!=='advance')return;
+      f.beforePost=null;
+      if(change==='hide')j.sync([a,amount]);
+      else j.arm(b.id,false);
+    };
+    await j.start(span(0,1));
+    assert.equal(f.runs.length,0,'An interrupted column set cannot authorize a new calculation');
+    assert.equal(j.state(a.id).state,'stopped');
+    assert.equal(j.state(amount.id).state,'ready','The independent amount still finishes');
+    await j.start(span(0,1));
+    assert.equal(j.status().state,'ready',j.status().message);
+    assert.equal(f.runs.length,1);
+    assert.deepEqual(f.runs[0].definition.recipe.recipe.child.project,['ID']);
+    j.destroy();
+  }
+  delete global.GatewayTableChildren;
+}
+
 async function recoveryChecks(){
+  {
+    // Cancelling Raw Blocks saves to the profile. Starting before that
+    // decision settles must not send any writes on the old selection.
+    const f=fixture(),j=f.jobs,id='source.block';
+    j.sync([...GatewayTableSources.tracks,time]);j.arm(time.id,true);
+    let release;
+    j.rawTrack({epoch:'1',armed:true,locked:false},()=>new Promise(resolve=>{release=resolve;}));
+    const saving=j.arm(id,false);
+    await j.start(span(0,1));
+    assert.equal(j.status().state,'error');
+    assert.match(j.status().message,/Raw Blocks selection/);
+    assert.deepEqual(f.posts,[]);
+    release({epoch:'2',armed:false,locked:false});
+    await saving;
+    j.rawTrack({epoch:'3',armed:true,locked:true});
+    await j.start(span(0,1));assert.deepEqual(f.posts,[]);
+    j.rawTrack({epoch:'4',armed:false,locked:false});
+    await j.start(span(0,1));assert.equal(j.status().state,'ready');
+    j.destroy();
+  }
+  {
+    // An initial background recheck may still be in flight when Start
+    // is pressed. Only one checker should consume the saved prefix.
+    const f=fixture(),id='source.block';
+    f.jobs.sync(GatewayTableSources.tracks);f.jobs.arm(id,true);
+    await f.jobs.start(span(1,3));
+    Object.assign(f.long[0],{state:'resume',checked_segments:0,verified_through:0});
+    const cold=f.open(),before=f.posts.length;
+    cold.sync(GatewayTableSources.tracks);cold.rawTrack({epoch:'1',armed:true,locked:false});
+    f.verifyBatch=32;
+    let start;
+    f.beforePost=async body=>{
+      if(body.action==='verify'&&!start){
+        start=cold.start({ranges:[requestRange(id,1,3)]});
+        await new Promise(resolve=>setImmediate(resolve));
+      }
+    };
+    await cold.refresh();await start;
+    assert.equal(cold.status().state,'ready',cold.status().message);
+    assert.deepEqual(f.posts.slice(before).map(p=>p.action),['verify']);
+    cold.destroy();
+  }
+  {
+    // A cold Table archive may be wider than the selected range. The first
+    // automatic check is bounded, but a second Start must still use that
+    // archive before creating new native copies or asking for peer data.
+    const f=fixture(),id='source.block';
+    f.jobs.sync(GatewayTableSources.tracks);f.jobs.arm(id,true);
+    await f.jobs.start(span(2,139));
+    assert.equal(f.long[0].segments,69);
+    Object.assign(f.long[0],{state:'resume',checked_segments:0,verified_through:1});
+    const cold=f.open(),win=f.doc.defaultView,prior=win.fetch,retained=[];
+    cold.sync(GatewayTableSources.tracks);cold.rawTrack({epoch:'1',armed:true,locked:false});
+    f.verifyBatch=32;
+    win.fetch=(url,opts)=>{
+      if(url!=='/api/v1/table/raw-track/run')return prior(url,opts);
+      const b=JSON.parse(opts.body);
+      retained.push(b);
+      assert(f.long[0].verified_through>=70);
+      return {ok:true,json:async()=>({...b,id:'native',state:'running'})};
+    };
+    await cold.refresh();assert.deepEqual(cold.state(id).coverage,[span(2,65)]);
+    const before=f.posts.length;
+    await cold.start({allow_peers:true,ranges:[requestRange(id,1,70)]});
+    assert.deepEqual(retained,[{epoch:'1',from:1,to:70,from_hash:at(1),to_hash:at(70),follow:false,allow_peers:true}]);
+    assert.equal(cold.state(id).through,null,'Admission does not establish coverage');
+    cold.storedRaw([span(1,1)]);
+    assert.equal(cold.state(id).through,70);
+    assert(f.posts.length>before);
+    assert(f.posts.slice(before).every(p=>p.action==='verify'&&!p.allow_peers));
+    assert.equal(f.long.length,1);
+    assert(f.long[0].verified_through<139,'The local check should stop once the requested prefix is available');
+    cold.destroy();
+  }
+  {
+    // A cold saved field covering the requested range is usable offline.
+    // No new source or advance is needed just because the selection is shorter.
+    const f=fixture(),id=amount.id;
+    f.jobs.arm(id,true);await f.jobs.start(span(0,9));
+    Object.assign(f.long[0],{state:'resume',checked_segments:0,verified_through:-1});
+    const cold=f.open(),before=f.posts.length;
+    cold.arm(id,true);f.gap=3;
+    await cold.start({ranges:[requestRange(id,3,5)]});
+    assert.equal(cold.status().state,'ready',cold.status().message);
+    assert.equal(f.long.length,1);
+    assert(f.posts.slice(before).every(p=>['resume','verify'].includes(p.action)&&!p.allow_peers));
+    assert.equal(cold.state(id).through,5);
+    cold.destroy();
+  }
+  {
+    // A formula should also split around a cold later source. Evaluating
+    // the first gap must not create a second copy of the later blocks.
+    const f=fixture(),id=custom(f.book).id;
+    f.jobs.arm(time.id,true);await f.jobs.start(span(2,9));
+    Object.assign(f.long[0],{state:'resume',checked_segments:0,verified_through:1});
+    const cold=f.open();cold.arm(id,true);
+    await cold.start(span(1,5));
+    assert.equal(cold.status().state,'ready',cold.status().message);
+    assert.deepEqual(f.long.map(s=>span(s.from,s.to)),[span(2,9),span(1,1)]);
+    assert.deepEqual(f.runs.map(s=>span(s.from,s.to)),[span(1,1),span(2,5)]);
+    cold.destroy();
+  }
+  for(const live of [false,true]){
+    // Another checked source can cover the same blocks. Reopen the
+    // original receipt without replacing it or saving a second copy.
+    const f=fixture(),id=custom(f.book).id;
+    f.jobs.arm(id,true);
+    if(live)f.jobs.live(id,true);
+    await f.jobs.start(span(0,1));f.jobs.destroy();
+    Object.assign(f.long[0],{state:'resume',checked_segments:0,verified_through:-1});
+    f.short={network:'mainnet',state:'ready',revision:sha('overlap'),from:0,to:4,
+      fields:['header'],coverage:[span(0,4)],gaps:[]};
+    const before=f.posts.length,cold=f.open();cold.arm(id,true);
+    await cold.start(span(0,1));
+    assert.equal(cold.status().state,'ready',cold.status().message);
+    assert.deepEqual(f.posts.slice(before).map(p=>p.action),['resume']);
+    assert.equal(f.runs.length,1);
+    cold.destroy();
+  }
   // Simulate the three bounded waits, without sleeping in the offline suite.
   const before=global.setTimeout;
   try{
+    for(const leave of [false,true]){
+      const f=fixture(),j=f.jobs;
+      f.gap=1;f.reason='peer';
+      global.setTimeout=(fn,t,...args)=>{
+        if(t===2000)setImmediate(()=>leave?f.doc.defaultView.dispatchEvent(new Event('pagehide')):j.stop());
+        return before(fn,t,...args);
+      };
+      j.arm(amount.id,true);
+      await j.start({allow_peers:true,ranges:[requestRange(amount.id,0,2)]});
+      assert.equal(j.status().state,'stopped');
+      assert.equal(f.posts.filter(p=>p.action==='advance').length,1);
+      assert.deepEqual(j.state(amount.id).coverage,[span(0,0)]);
+      global.setTimeout=before;
+      f.gap=undefined;
+      const written=f.posts.length;
+      await j.start({allow_peers:false,ranges:[requestRange(amount.id,0,2)]});
+      assert.equal(j.status().state,'ready',j.status().message);
+      assert.equal(f.long.length,1);
+      assert.deepEqual(f.posts.slice(written).map(p=>[p.action,p.allow_peers]),[['advance',undefined]]);
+      j.destroy();
+    }
     for(const [choice,reason,returns,waits] of [[true,'peer',true,[2000]],[true,'peer',false,[2000,5000,15000]],
       [false,'peer',false,[]],[true,'space',false,[]],[true,'',false,[]]]){
       const f=fixture(),j=f.jobs,delays=[];
@@ -442,6 +635,147 @@ async function recoveryChecks(){
   again.destroy();
 }
 async function main(){
+  for(const failed of [false,true]){
+    // Raw owns only 5–10. A peer failure cannot cause another download
+    // through the ordinary field, but both surrounding intervals may use peers.
+    const f=fixture(),j=f.jobs,id='source.block',win=f.doc.defaultView,prior=win.fetch,events=[];
+    f.segmentSize=512;j.sync([amount,...GatewayTableSources.tracks]);
+    j.arm(amount.id,true);j.rawTrack({epoch:'1',armed:true,locked:false});
+    win.fetch=(url,opts)=>{
+      if(url.endsWith('/raw-track/retain')){
+        const b=JSON.parse(opts.body);events.push(['raw',b.from,b.to]);
+        return {ok:!failed,json:async()=>({...b,retained:!failed,error:'Disconnected'})};
+      }
+      if(url.endsWith('/segments')&&opts.body){
+        const b=JSON.parse(opts.body);
+        if(b.action==='advance')events.push(['field',f.long[0].next,!!b.allow_peers]);
+      }
+      return prior(url,opts);
+    };
+    await j.start({allow_peers:true,ranges:[requestRange(amount.id,0,20),requestRange(id,5,10)]});
+    assert.deepEqual(events,[['field',0,true],['raw',5,10],['field',5,false],['field',11,true]]);
+    assert.equal(j.state(amount.id).through,20);
+    assert.equal(j.state(id).through,failed?null:10);
+    j.destroy();
+  }
+
+  {
+    // An offset Live field joins a fixed field, finishes inside the third
+    // window and leaves a final, unshared tail. Origins and IDs stay stable.
+    const f=fixture(),j=f.jobs;
+    j.sync([amount,input]);j.arm(amount.id,true);j.arm(input.id,true);
+    j.live(input.id,true);f.chunk=512;f.segmentSize=512;
+    await j.start({allow_peers:true,ranges:[requestRange(amount.id,0,69),requestRange(input.id,5,38,false)]});
+    assert.equal(j.state(amount.id).through,69,j.status().message);
+    assert.equal(j.state(input.id).through,38,j.status().message);
+    assert.equal(f.long.length,2);
+    const rounds=new Map(),released=[];
+    for(const req of f.posts){
+      if(req.path==='raw-track/release'){
+        assert(rounds.has(req.share_id));released.push(req.share_id);
+      }else if(req.share_id){
+        assert.match(req.share_id,/^[0-9a-f]{32}$/);
+        assert(!released.includes(req.share_id));
+        assert.equal(req.allow_peers,true);
+        assert(['advance','append'].includes(req.action));
+        assert(req.share_to-req.share_from<16);
+        if(!rounds.has(req.share_id))rounds.set(req.share_id,[]);
+        rounds.get(req.share_id).push(req);
+      }
+    }
+    assert.deepEqual(released,[...rounds.keys()]);
+    assert.equal(rounds.size,3);
+    for(const [index,rows] of [...rounds.values()].entries()){
+      assert(rows.every(r=>r.share_from===index*16&&r.share_to===index*16+15));
+      assert.deepEqual([...new Set(rows.map(r=>r.action))].sort(),['advance','append']);
+    }
+    assert(!f.posts.some(p=>p.path==='raw-track/retain'||p.path==='raw-track/run'));
+    j.destroy();
+  }
+  for(const mode of ['stop','pagehide','error']){
+    const f=fixture(),j=f.jobs;
+    j.sync([amount,input]);j.arm(amount.id,true);j.arm(input.id,true);
+    f.beforePost=body=>{
+      if(!body.share_id||body.action!=='advance')return;
+      if(mode==='stop')j.stop();
+      if(mode==='pagehide')f.doc.defaultView.dispatchEvent(new Event('pagehide'));
+      if(mode==='error')throw Error('Disconnected');
+    };
+    await j.start({allow_peers:true,...span(1,20)});
+    const requests=f.posts.filter(p=>p.share_id&&p.action==='advance');
+    assert(requests.length);
+    assert.deepEqual(f.posts.filter(p=>p.path==='raw-track/release').map(p=>p.share_id),[requests[0].share_id]);
+    assert.notEqual(j.status().state,'ready');
+    j.destroy();
+  }
+
+  {
+    // Reopen a cold 0–9 output prefix. Raw has only 0–3 plus block 8.
+    // Neither track may run a long way ahead or create a head per round.
+    const f=fixture(),id='source.block',win=f.doc.defaultView,prior=win.fetch;
+    f.jobs.sync([amount]);f.jobs.arm(amount.id,true);
+    await f.jobs.start(span(0,9));
+    Object.assign(f.long[0],{state:'resume',checked_segments:0,verified_through:-1});
+    const j=f.open(),seen=[];
+    j.sync([...GatewayTableSources.tracks,amount]);
+    j.rawTrack({epoch:'1',armed:true,locked:false});j.arm(amount.id,true);
+    j.storedRaw([span(0,3),span(8,8)]);
+    win.fetch=(url,opts)=>{
+      if(url!=='/api/v1/table/raw-track/retain')return prior(url,opts);
+      const b=JSON.parse(opts.body);
+      assert.equal(b.allow_peers,true);
+      assert.equal(b.from_hash,at(b.from));assert.equal(b.to_hash,at(b.to));
+      seen.push([b.from,b.to,j.state(amount.id).through]);
+      return {ok:true,json:async()=>({...b,retained:true})};
+    };
+    await j.start({allow_peers:true,ranges:[requestRange(id,0,112),requestRange(amount.id,0,120)]});
+    assert.equal(j.status().state,'ready',j.status().message);
+    assert.deepEqual(seen.slice(0,2),[[4,7,9],[9,9,9]]);
+    assert(seen.length>=6);
+    assert(seen.every(([a,b,t])=>b-a<32&&Math.abs(b-t)<=32));
+    assert.equal(j.state(amount.id).through,120);
+    assert.equal(j.state(id).through,112);
+    assert.equal(f.long.length,2);
+    j.destroy();
+  }
+
+  for(const cap of [true,false]){
+    const f=fixture(),j=f.jobs,id='source.block',win=f.doc.defaultView,prior=win.fetch,requests=[];
+    j.sync(GatewayTableSources.tracks);j.rawTrack({epoch:'7',armed:true,locked:false});
+    j.live(id,true);
+    win.fetch=(url,opts)=>{
+      if(url!=='/api/v1/table/raw-track/run')return prior(url,opts);
+      const body=JSON.parse(opts.body);
+      requests.push(body);
+      return {ok:true,json:async()=>({...body,id:'saved',state:'waiting',message:'Waiting for peers'})};
+    };
+    const range=requestRange(id,1,5,cap);
+    await j.start({allow_peers:true,ranges:[{...range,to_hash:at(4)}]});
+    assert.equal(requests.length,0);
+    await j.start({allow_peers:true,ranges:[range]});
+    assert.equal(j.state(id).state,'waiting',j.status().message);
+    assert.equal(j.state(id).armLocked,true);
+    await j.start({allow_peers:true,ranges:[range]});
+    assert.deepEqual(requests,[{epoch:'7',from:1,to:5,from_hash:at(1),to_hash:at(5),follow:!cap,allow_peers:true}]);
+    j.destroy();
+  }
+  {
+    const f=fixture(),j=f.jobs,order=[];
+    j.sync([amount,input]);
+    j.arm(amount.id,true);
+    await j.start(span(0,4));
+    j.arm(amount.id,false);j.arm(input.id,true);
+    await j.start(span(0,1));await j.start(span(3,5));
+    j.arm(amount.id,true);
+    f.onChange=()=>{
+      for(const field of [amount,input])if(j.status().message.startsWith(field.name+' · Checking saved')&&!order.includes(field.id))order.push(field.id);
+    };
+    await j.start(span(0,6));
+    assert.deepEqual(order,[input.id,amount.id],j.status().message);
+    for(const field of [amount,input])assert.equal(j.state(field.id).through,6);
+    j.destroy();
+  }
+
   {
     const f=fixture(),j=f.jobs,id='source.block',win=f.doc.defaultView,prior=win.fetch,received=[];
     j.sync(GatewayTableSources.tracks);
@@ -476,7 +810,7 @@ async function main(){
     cold.sync(GatewayTableSources.tracks);
     let overlapping;
     f.beforePost=async body=>{
-      if(body.action==='resume'){
+      if(body.action==='verify'){
         overlapping=cold.refresh();
         await new Promise(resolve=>setTimeout(resolve,25));
       }
@@ -485,7 +819,7 @@ async function main(){
     assert(overlapping);
     await overlapping;
     assert.deepEqual(cold.state(id).coverage,[span(0,3)],JSON.stringify([cold.status(),f.posts.slice(before)]));
-    assert.deepEqual(f.posts.slice(before).map(p=>[p.action,p.max_chunks,p.allow_peers]),[['resume',32,undefined]]);
+    assert.deepEqual(f.posts.slice(before).map(p=>[p.action,p.max_chunks,p.allow_peers]),[['verify',32,undefined]]);
     Object.assign(f.long[0],{state:'resume',checked_segments:1,verified_through:1});
     await cold.refresh();
     assert.deepEqual(cold.state(id).coverage,[span(0,1)]);
@@ -494,6 +828,51 @@ async function main(){
     await cold.refresh();
     assert.deepEqual(cold.state(id).coverage,[]);
     cold.destroy();
+  }
+  {
+    // Exercise the actual Timeline catalogue. A hidden Table column or a
+    // same-named custom calculation cannot split or replace a source row.
+    const f=fixture(),j=f.jobs;
+    const book={hidden:['blocks.block_hash','blocks.version'],fields:[{scope:'blocks',name:'Block hash',source:'Block hash = 9'}]};
+    const columns=GatewayTableTimeline.catalogue(book);
+    const inherited=columns.filter(r=>r.headerIdentity);
+    assert.deepEqual(inherited.map(r=>r.id),['blocks.height','blocks.block_hash']);
+    assert(columns.some(r=>r.id==='custom:blocks:block hash'&&!r.headerIdentity));
+    assert(inherited.every(r=>r.scope==='blocks'&&r.group==='headers'));
+    j.sync(inherited);
+    const view=(to,hash=at(to))=>j.headerFields({enabled:true,through:to,block_hash:hash});
+    const verify=to=>{
+      for(const row of inherited){
+        assert.deepEqual(j.state(row.id).coverage,to==null?[]:[span(0,to)]);
+        assert.equal(j.state(row.id).armed,false);
+        assert.deepEqual(j.state(row.id).saved,[]);
+      }
+      assert.equal(j.status().armed,0);
+    };
+    verify(null);await j.tip(0,at(0));view(0);verify(0);
+    for(const row of inherited)j.arm(row.id,true);
+    await j.tip(6,at(6));view(6);verify(6);
+    await j.tip(6,at(3));verify(null);view(6);verify(null);
+    await j.tip(3,at(3));view(3);verify(3);
+    j.headerFields(null);verify(null);
+    assert.equal(f.posts.length,0);assert.equal(f.values.length,0);
+    j.destroy();
+  }
+  {
+    // An explicitly enabled secondary lookup can still be built. Its
+    // shorter result must never reduce or extend inherited coverage.
+    const f=fixture(),j=f.jobs;
+    const row=GatewayTableTimeline.catalogue({hidden:[],fields:[]}).find(r=>r.id===hash.id);
+    const calls=defineLookups(f,row);
+    await j.tip(5,at(5));j.headerFields({enabled:true,through:5,block_hash:at(5)});
+    j.arm(hash.id,true);await j.start(span(0,2));
+    assert.equal(j.status().state,'ready',j.status().message);
+    assert.equal(calls.length,1);
+    assert.deepEqual(j.state(hash.id).coverage,[span(0,5)]);
+    f.secondary.definitions=[];j.sync([row]);
+    assert.equal(j.state(hash.id).armed,false);
+    j.headerFields(null);assert.deepEqual(j.state(hash.id).coverage,[]);
+    j.destroy();
   }
   {
     const f=fixture(),j=f.jobs,win=f.doc.defaultView;
@@ -516,6 +895,17 @@ async function main(){
     assert.deepEqual(j.state(headers[0].id).coverage,[span(0,2)]);
     j.headerFields(null);
     assert.deepEqual(j.state(headers[0].id).coverage,[]);
+    assert.equal(f.posts.length,0);
+    j.headerFields(policy(2));
+    for(const header of headers)j.arm(header.id,true);
+    await j.start({...span(2,6),allow_peers:true});
+    assert.equal(j.status().state,'blocked',j.status().message);
+    assert.match(j.status().message,/header verification/i);
+    assert.equal(f.posts.length,0,'A pending native header must never trigger a duplicate header archive');
+    j.headerFields(policy(7));
+    await j.start(span(2,6));
+    assert.equal(j.status().state,'ready',j.status().message);
+    assert.equal(j.status().completed,6*5);
     assert.equal(f.posts.length,0);
     j.destroy();
   }
@@ -545,6 +935,7 @@ async function main(){
     Object.defineProperty(globalThis,'crypto',cryptoDescriptor);
   }
 
+  await projectionChecks();
   await recoveryChecks();
   await secondaryChecks();
   {

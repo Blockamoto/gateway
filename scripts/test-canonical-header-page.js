@@ -34,14 +34,16 @@ async function confirm(n){
  assert.equal(row.height,n);assert.equal(row.block_hash,digest);assert.equal(row.header_hex,raw.toString('hex'));
  assert.deepEqual(keys.map(k=>row[k]),[raw.readInt32LE(0),hex(raw.subarray(4,36)),hex(raw.subarray(36,68)),raw.readUInt32LE(68),raw.readUInt32LE(72),raw.readUInt32LE(76)]);
  const stage=page.frameLocator('#indexes-module').locator('#index-timeline');
+ const tracks=['source.header','blocks.height','blocks.block_hash'];
  let spans;
  for(let i=0;i<70;i++){
-  spans=await stage.evaluate((_,keys)=>keys.map(k=>timeline.tableControls()?.lookup('table.blocks.'+k)?.coverage),keys);
+  spans=await stage.evaluate((_,ids)=>ids.map(id=>timeline.tableControls()?.lookup('table.'+id)?.coverage),tracks);
   if(spans.every(s=>s?.length===1&&s[0].start_height===0&&s[0].end_height===n))break;
   await wait(200);
  }
- assert.deepEqual(spans,keys.map(()=>[{start_height:0,end_height:n}]));
- console.log('PASS six header values and Timeline rows through',n,digest);
+ assert.deepEqual(spans,tracks.map(()=>[{start_height:0,end_height:n}]));
+ for(const key of keys)assert.equal(await stage.locator('[data-track-id="blocks.'+key+'"]').count(),0);
+ console.log('PASS six Table header values and matching Headers, Height and Block hash coverage through',n,digest);
 }
 (async()=>{
  browser=await chromium.launch({channel:'chrome',headless:true});

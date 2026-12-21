@@ -24,8 +24,76 @@ import (
 	"unsafe"
 )
 
-//go:embed payload/GatewayClient.exe payload/GatewayOnDemand.exe payload/GatewayUpdateHelper.exe payload/COMPATIBILITY.json payload/TESTING-__GATEWAY_VERSION__.md payload/LICENSE payload/THIRD-PARTY-NOTICES.txt payload/GO-LICENSE.txt payload/bootstrap/*
+//go:embed payload/GatewayClient.exe payload/GatewayOnDemand.exe payload/GatewayUpdateHelper.exe payload/COMPATIBILITY.json payload/LICENSE payload/THIRD-PARTY-NOTICES.txt payload/GO-LICENSE.txt
+//go:embed payload/TESTING-__GATEWAY_VERSION__.md payload/INDEXING-GUIDE.md payload/GLOBAL-TABLES.md payload/CHILD-TABLES.md payload/TABLE-SECONDARY-INDEXES.md payload/TABLE-TIMELINE.md
+//go:embed payload/bootstrap/hashes-mainnet.bin payload/bootstrap/hashes-mainnet.json
 var payload embed.FS
+
+const uninstallerName = "Uninstall Gateway Client.exe"
+
+func packageFiles() []string {
+	return []string{
+		"GatewayClient.exe", "GatewayOnDemand.exe", "GatewayUpdateHelper.exe", "COMPATIBILITY.json",
+		"TESTING-__GATEWAY_VERSION__.md", "INDEXING-GUIDE.md", "GLOBAL-TABLES.md", "CHILD-TABLES.md",
+		"TABLE-SECONDARY-INDEXES.md", "TABLE-TIMELINE.md",
+		"LICENSE", "THIRD-PARTY-NOTICES.txt", "GO-LICENSE.txt",
+	}
+}
+
+func managedFiles() []string {
+	return append(packageFiles(), "installed.marker", "update-defaults.json")
+}
+
+func bootstrapFiles() []string {
+	return []string{filepath.Join("bootstrap", "hashes-mainnet.bin"), filepath.Join("bootstrap", "hashes-mainnet.json")}
+}
+
+// Check each existing parent before following a path into it. On Windows a
+// reparse point can redirect a write even if ModeSymlink isn't set.
+func checkDestination(path string, directory bool) error {
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	attr, ok := info.Sys().(*syscall.Win32FileAttributeData)
+	if !ok || attr.FileAttributes&syscall.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		return fmt.Errorf("choose a location without redirects or reparse points: %s", path)
+	}
+	if directory && !info.IsDir() {
+		return fmt.Errorf("expected a directory at %s", path)
+	}
+	if !directory && !info.Mode().IsRegular() {
+		return fmt.Errorf("cannot replace a directory or special file at %s", path)
+	}
+	return nil
+}
+
+func checkInstallDirectory(dir string) error {
+	if parent := filepath.Dir(dir); parent != dir {
+		if err := checkInstallDirectory(parent); err != nil {
+			return err
+		}
+	}
+	return checkDestination(dir, true)
+}
+
+func checkApplicationPaths(dir string, files []string) error {
+	if err := checkInstallDirectory(dir); err != nil {
+		return err
+	}
+	if err := checkDestination(filepath.Join(dir, "bootstrap"), true); err != nil {
+		return err
+	}
+	for _, name := range files {
+		if err := checkDestination(filepath.Join(dir, name), false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 const (
 	WS_OVERLAPPEDWINDOW = 0x00CF0000
@@ -171,17 +239,8 @@ func writePayload(installDir string) error {
 	if err := os.MkdirAll(bootstrapDir, 0755); err != nil {
 		return err
 	}
-	for _, name := range []string{"hashes-mainnet.bin", "hashes-mainnet.json"} {
-		b, err := payload.ReadFile("payload/bootstrap/" + name)
-		if err != nil {
-			return err
-		}
-		if err = os.WriteFile(filepath.Join(bootstrapDir, name), b, 0644); err != nil {
-			return err
-		}
-	}
-	for _, name := range []string{"GatewayClient.exe", "GatewayOnDemand.exe", "GatewayUpdateHelper.exe", "COMPATIBILITY.json", "TESTING-__GATEWAY_VERSION__.md", "LICENSE", "THIRD-PARTY-NOTICES.txt", "GO-LICENSE.txt"} {
-		b, err := payload.ReadFile("payload/" + name)
+	for _, name := range append(packageFiles(), bootstrapFiles()...) {
+		b, err := payload.ReadFile("payload/" + filepath.ToSlash(name))
 		if err != nil {
 			return err
 		}
@@ -452,6 +511,12 @@ func install(installDir string, startup, god, bitcoin, browserSetup, launch bool
 	if !filepath.IsAbs(installDir) || filepath.Clean(installDir) == filepath.VolumeName(installDir)+string(os.PathSeparator) {
 		return fmt.Errorf("choose an absolute application directory, not a drive root")
 	}
+	installDir = filepath.Clean(installDir)
+	files := append(managedFiles(), bootstrapFiles()...)
+	files = append(files, uninstallerName)
+	if err = checkApplicationPaths(installDir, files); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(installDir, 0755); err != nil {
 		return err
 	}
@@ -459,8 +524,25 @@ func install(installDir string, startup, god, bitcoin, browserSetup, launch bool
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(staging)
+	keepStaging := false
+	defer func() {
+		if !keepStaging {
+			_ = os.RemoveAll(staging)
+		}
+	}()
 	if err = writePayload(staging); err != nil {
+		return err
+	}
+	// A running or locked uninstaller must roll back the whole payload.
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	installerBytes, err := os.ReadFile(self)
+	if err != nil {
+		return err
+	}
+	if err = os.WriteFile(filepath.Join(staging, uninstallerName), installerBytes, 0755); err != nil {
 		return err
 	}
 	// Runtime validates this public-only choice again and applies it once under
@@ -483,47 +565,53 @@ func install(installDir string, startup, god, bitcoin, browserSetup, launch bool
 	}
 	// Stage each file before replacing it. Existing processes can refuse the rename;
 	// in that case keep their binary and ask the user to close Gateway and retry.
-	files := []string{"GatewayClient.exe", "GatewayOnDemand.exe", "GatewayUpdateHelper.exe", "COMPATIBILITY.json", "TESTING-__GATEWAY_VERSION__.md", "LICENSE", "THIRD-PARTY-NOTICES.txt", "GO-LICENSE.txt", "installed.marker", "update-defaults.json"}
-	files = append(files, filepath.Join("bootstrap", "hashes-mainnet.bin"), filepath.Join("bootstrap", "hashes-mainnet.json"))
 	type moved struct{ dst, backup string }
 	done := []moved{}
-	rollback := func() {
+	rollback := func(cause error) error {
+		var failures []string
 		for i := len(done) - 1; i >= 0; i-- {
-			_ = os.Remove(done[i].dst)
+			if e := os.Remove(done[i].dst); e != nil && !os.IsNotExist(e) {
+				failures = append(failures, e.Error())
+				continue
+			}
 			if done[i].backup != "" {
-				_ = os.Rename(done[i].backup, done[i].dst)
+				if e := os.Rename(done[i].backup, done[i].dst); e != nil {
+					failures = append(failures, e.Error())
+				}
 			}
 		}
+		if len(failures) != 0 {
+			keepStaging = true
+			return fmt.Errorf("%w. Some files could not be restored. Previous files remain in %s. %s", cause, staging, strings.Join(failures, ". "))
+		}
+		return cause
 	}
 	for _, name := range files {
 		dst := filepath.Join(installDir, name)
+		if err = checkInstallDirectory(filepath.Dir(dst)); err != nil {
+			return rollback(err)
+		}
 		if err = os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
-			rollback()
-			return err
+			return rollback(err)
 		}
 		backup := ""
-		if _, e := os.Stat(dst); e == nil {
+		if err = checkDestination(dst, false); err != nil {
+			return rollback(err)
+		}
+		if _, e := os.Lstat(dst); e == nil {
 			backup = filepath.Join(staging, fmt.Sprintf("previous-%d", len(done)))
 			if err = os.Rename(dst, backup); err != nil {
-				rollback()
-				return fmt.Errorf("close Gateway Client before upgrading, then retry: %w", err)
+				return rollback(fmt.Errorf("close Gateway Client before upgrading, then retry: %w", err))
 			}
+		} else if !os.IsNotExist(e) {
+			return rollback(e)
 		}
 		done = append(done, moved{dst, backup})
 		if err = os.Rename(filepath.Join(staging, name), dst); err != nil {
-			rollback()
-			return err
+			return rollback(err)
 		}
 	}
-	self, _ := os.Executable()
-	uninstaller := filepath.Join(installDir, "Uninstall Gateway Client.exe")
-	if b, e := os.ReadFile(self); e == nil {
-		if err = os.WriteFile(uninstaller, b, 0755); err != nil {
-			return err
-		}
-	} else {
-		return e
-	}
+	uninstaller := filepath.Join(installDir, uninstallerName)
 	client := filepath.Join(installDir, "GatewayClient.exe")
 	if err = createShortcut(filepath.Join(installDir, "GatewayOnDemand.exe")); err != nil {
 		warnShortcut("Gateway installation will continue, but its Start menu shortcut could not be created. You can open GatewayOnDemand.exe from the application directory.\n\n" + err.Error())
@@ -635,6 +723,10 @@ func uninstall(quiet, purge, confirmed bool, extra []string) error {
 		return e
 	}
 	installDir := filepath.Dir(self)
+	files := append(managedFiles(), "gateway-native-host.json")
+	if err := checkApplicationPaths(installDir, append(files, bootstrapFiles()...)); err != nil {
+		return err
+	}
 	selfFile, e := openUninstallerForRemoval(self)
 	if e != nil {
 		return fmt.Errorf("open uninstaller for removal: %w", e)
@@ -763,7 +855,7 @@ func uninstall(quiet, purge, confirmed bool, extra []string) error {
 	}
 	// Removing binaries before profile data prevents the installed launcher or
 	// companion from starting another writer during the destructive phase.
-	for _, name := range []string{"GatewayClient.exe", "GatewayOnDemand.exe", "GatewayUpdateHelper.exe", "COMPATIBILITY.json", "TESTING-__GATEWAY_VERSION__.md", "LICENSE", "THIRD-PARTY-NOTICES.txt", "GO-LICENSE.txt", "installed.marker", "update-defaults.json", "gateway-native-host.json"} {
+	for _, name := range files {
 		if e := os.Remove(filepath.Join(installDir, name)); e != nil && !os.IsNotExist(e) {
 			return fmt.Errorf("application file still in use; no data purge completed: %w", e)
 		}
@@ -783,8 +875,8 @@ func uninstall(quiet, purge, confirmed bool, extra []string) error {
 		_ = os.Remove(filepath.Join(plan.Root, cleanup.LockName))
 		_ = os.Remove(plan.Root)
 	}
-	for _, name := range []string{"hashes-mainnet.bin", "hashes-mainnet.json"} {
-		_ = os.Remove(filepath.Join(installDir, "bootstrap", name))
+	for _, name := range bootstrapFiles() {
+		_ = os.Remove(filepath.Join(installDir, name))
 	}
 	// Remove only an empty package directory; preserve any unrelated files.
 	_ = os.Remove(filepath.Join(installDir, "bootstrap"))

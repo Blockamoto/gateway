@@ -13,17 +13,17 @@
     const info=await r.json();
     if(!r.ok)throw Error(info.error||'Could not read the Base recipe.');
     if(ticket===serial)publish(info.progress?.first_recipe);
-    return current;
+    return info;
   }
-  function load(){return update()}
-  async function save(value,activate=false){
+  async function load(){await update();return current}
+  async function save(value,activate=false,revision){
     if(!value||!(value.hashes||value.headers||value.blocks))throw Error('Choose the Bitcoin data to keep in the Base recipe.');
-    await update({action:'save',first_recipe:value,...(activate?{activate:true}:{})});
+    const info=await update({action:'save',first_recipe:value,revision,...(activate?{activate:true}:{})});
     const workspace=win.document.getElementById('indexes-module')?.contentWindow;
     if(workspace){
       workspace.postMessage({type:'gateway:reload-first-recipe'},win.location.origin);
     }
-    return current;
+    return info;
   }
   win.addEventListener('message',e=>{
     if(e.origin!==win.location.origin)return;

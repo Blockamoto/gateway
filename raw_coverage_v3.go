@@ -606,6 +606,9 @@ func (a *app) rebuildRawCoverage(m *rawCoverageState) {
 	if tip < 0 {
 		return
 	}
+	// Only the disposable inventory cursor is coalesced. Every verified
+	// body, both catalogs, and a completed inventory keep their own fences.
+	pages := 0
 	for ctx.Err() == nil {
 		if !rawSegmentMu.TryLock() {
 			select {
@@ -648,7 +651,11 @@ func (a *app) rebuildRawCoverage(m *rawCoverageState) {
 			if len(m.d.Ranges) > 0 && !m.suppressUntilPublication {
 				m.persistSuppressed = false
 			}
-			e = m.saveLocked()
+			pages++
+			if done || pages >= 32 || m.saved.IsZero() || time.Since(m.saved) >= time.Second {
+				e = m.saveLocked()
+				pages = 0
+			}
 		}
 		if e != nil {
 			m.d.Complete = false
@@ -687,7 +694,8 @@ func (m *rawCoverageState) scanRawPageLocked(ctx context.Context) error {
 		return fmt.Errorf("invalid Raw height metadata")
 	}
 	base := h / rawSegmentMapRows * rawSegmentMapRows
-	stop := min(m.d.AnchorHeight+1, min(base+rawSegmentMapRows, h+512))
+	const pageSize = 512
+	stop := min(m.d.AnchorHeight+1, min(base+rawSegmentMapRows, h+pageSize))
 	offset := (h - base) * rawSegmentMapBytes
 	if offset >= st.Size() {
 		m.d.Cursor = base + rawSegmentMapRows
@@ -712,6 +720,20 @@ func (m *rawCoverageState) scanRawPageLocked(ctx context.Context) error {
 	}
 	defer hashes.close()
 	selectedReader := &timelineLocalReader{lookup: &hashes, count: hashes.count}
+	var page rawFramePage
+	defer page.finish()
+	// Do not expose part of a page on a cancellation, identity change or error.
+	var checked, present [pageSize]bool
+	// The writer and selected-header locks cover this whole page. Read up to
+	// 40 KiB of selected headers once, then hash each original 80-byte record.
+	// Retain the ordinary lookup for a mixed or shipped-hash boundary.
+	var headers []byte
+	if hashes.headers != nil && h >= 0 && h+n/rawSegmentMapBytes <= hashes.headerCount {
+		headers = make([]byte, (n/rawSegmentMapBytes)*80)
+		if _, err := hashes.headers.ReadAt(headers, h*80); err != nil {
+			return err
+		}
+	}
 	for i := int64(0); i < n/rawSegmentMapBytes; i++ {
 		if e = ctx.Err(); e != nil {
 			return e
@@ -728,12 +750,24 @@ func (m *rawCoverageState) scanRawPageLocked(ctx context.Context) error {
 		if row.Height != height {
 			return fmt.Errorf("Raw height metadata coordinate differs")
 		}
-		selectedHash, er := rawCoverageSelectedHash(selectedReader, height)
-		if er != nil {
-			return er
+		var selectedHash string
+		if headers != nil {
+			hash := hash256(headers[i*80 : i*80+80])
+			selectedHash = reverseHex(hash[:])
+		} else {
+			selectedHash, e = rawCoverageSelectedHash(selectedReader, height)
+			if e != nil {
+				return e
+			}
 		}
 		selected := selectedHash == row.Hash
-		present := selected && !pruned[row.Location] && rawSegmentFramePresent(m.root, row)
+		checked[i] = true
+		if selected && !pruned[row.Location] {
+			present[i], e = page.present(m.root, row)
+			if e != nil {
+				return e
+			}
+		}
 		if !selected || pruned[row.Location] {
 			// A later branch can replace the height projection while the
 			// authenticated hash catalog still owns the selected branch's body.
@@ -741,10 +775,23 @@ func (m *rawCoverageState) scanRawPageLocked(ctx context.Context) error {
 			if current, found, er := rawBodyCatalogRow(ctx, m.root, blockTarget{Height: height, HashDisplay: selectedHash}); er != nil && !errors.Is(er, errRawCatalogPruned) {
 				return er
 			} else if found {
-				present = rawSegmentFramePresent(m.root, current)
+				present[i], e = page.present(m.root, current)
+				if e != nil {
+					return e
+				}
 			}
 		}
-		m.d.Ranges = rawCoverageSet(m.d.Ranges, height, present)
+	}
+	if e = page.finish(); e != nil {
+		return e
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for i := int64(0); i < n/rawSegmentMapBytes; i++ {
+		if checked[i] {
+			m.d.Ranges = rawCoverageSet(m.d.Ranges, h+i, present[i])
+		}
 	}
 	m.d.Cursor = h + n/rawSegmentMapBytes
 	return nil

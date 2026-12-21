@@ -23,7 +23,7 @@ async function check(browser){
     const req=route.request();
     if(req.method()==='POST'&&req.url().includes('/api/v1/table/')){
       const payload=req.postDataJSON();
-      if(!['describe','sources','filter','resume','read','catalogue'].includes(payload?.action))
+      if(!['describe','sources','filter','verify','read','catalogue'].includes(payload?.action))
         writes.push({path:new URL(req.url()).pathname,action:payload?.action,field:payload?.field});
     }
     const u=new URL(route.request().url());

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"./internal/testlink"
 )
 
 func deleteFixtureFile(t *testing.T, root, rel, body string) string {
@@ -224,9 +226,7 @@ func TestIndexDeleteLinkedTreeCannotRemoveExternalOwner(t *testing.T) {
 	if e := os.MkdirAll(stage, 0700); e != nil {
 		t.Fatal(e)
 	}
-	if e := os.Symlink(outside, filepath.Join(stage, "escape")); e != nil {
-		t.Skipf("symlink creation unavailable: %v", e)
-	}
+	testlink.Make(t, outside, filepath.Join(stage, "escape"))
 	if e := indexDeleteRemoveTree(root, stage); e == nil {
 		t.Fatal("linked staged tree accepted")
 	}

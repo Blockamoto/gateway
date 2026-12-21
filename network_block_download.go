@@ -18,6 +18,11 @@ const (
 	coreBlocksPerPeer     = 16
 	coreBlockWindow       = 1024
 	coreBlockMessageBytes = 4_000_000
+	// The manager admits one new dial per second. Give it time to fill a
+	// ten-peer pool, within the existing 15–30 second Table request budget.
+	// This is only a cap on waiting for another transport, never a delay
+	// before using a connected peer or an extension of the caller's context.
+	blockConnectionWait = 12 * time.Second
 	// Unlike Core's block-file buffering, Gateway may discard every acquired
 	// body. Reserve the worst-case serialized size before dispatch, including
 	// completed out-of-order replies. Decoding happens only at consumption.
@@ -25,22 +30,25 @@ const (
 )
 
 type bitcoinBlockDownload struct {
-	target      blockTarget
-	done        chan struct{}
-	ctx         context.Context
-	cancel      context.CancelFunc
-	owners      map[uint64]bool
-	waiters     int
-	running     bool
-	finished    bool
-	reservation int64
-	tried       map[string]bool
-	session     *bitcoinSession
-	dispatched  time.Time
-	stalling    time.Time
-	raw         []byte
-	provider    string
-	err         error
+	target        blockTarget
+	done          chan struct{}
+	ctx           context.Context
+	cancel        context.CancelFunc
+	owners        map[uint64]bool // value marks a window requiring direct peer access
+	rawGapWaiters int             // durable successors waiting on this height at the forward limit
+	waiters       int
+	running       bool
+	finished      bool
+	reservation   int64
+	tried         map[string]bool
+	waitUntil     time.Time
+	direct        bool
+	session       *bitcoinSession
+	dispatched    time.Time
+	stalling      time.Time
+	raw           []byte
+	provider      string
+	err           error
 }
 
 type bitcoinBlockDownloads struct {
@@ -57,6 +65,8 @@ type bitcoinBlockDownloads struct {
 	bytes        uint64
 	transfer     time.Duration
 	stalls       uint64
+	rawReplies   [coreBlocksPerPeer]time.Time
+	rawCursor    int
 }
 
 type bitcoinBlockWindow struct {
@@ -116,17 +126,25 @@ func (d *bitcoinBlockDownloads) hasTargetEntry(t blockTarget) bool {
 		(len(j.target.ExpectedHeader) != 80 || len(t.ExpectedHeader) != 80 || bytes.Equal(j.target.ExpectedHeader, t.ExpectedHeader))
 }
 
+func (n *bitcoinNetwork) blockAccess() (enabled, direct bool) {
+	n.app.settingsMu.RLock()
+	defer n.app.settingsMu.RUnlock()
+	return !n.app.settings.NetworkDisabled, n.app.settings.tablePeerSource()
+}
+
 func (n *bitcoinNetwork) fetchTargetBlockContext(ctx context.Context, t blockTarget) ([]byte, string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, "", err
 	}
-	if !n.enabled() {
+	enabled, direct := n.blockAccess()
+	if !enabled {
 		return nil, "", fmt.Errorf("WAITING_FOR_PEERS: outbound networking is disabled")
 	}
 	d := n.blockDownloader()
 	d.mu.Lock()
 	j := d.jobs[t.HashRaw]
-	if (j == nil || !j.finished || j.err != nil) && !n.hasUntriedBlockProvider(nil, t) {
+	connectUntil := n.now().Add(blockConnectionWait)
+	if (j == nil || !j.finished || j.err != nil) && !n.canAcquireBlock(nil, t, connectUntil) {
 		d.mu.Unlock()
 		return nil, "", fmt.Errorf("WAITING_FOR_PEERS: no connected peer can supply this known block")
 	}
@@ -149,6 +167,10 @@ func (n *bitcoinNetwork) fetchTargetBlockContext(ctx context.Context, t blockTar
 	}
 	if !j.running && j.target.Height < 0 && t.Height >= 0 {
 		j.target.Height = t.Height
+	}
+	if j.waiters == 0 {
+		j.waitUntil = connectUntil
+		j.direct = direct
 	}
 	j.waiters++
 	d.mu.Unlock()
@@ -203,6 +225,10 @@ func (n *bitcoinNetwork) newBlockWindow(ctx context.Context) *bitcoinBlockWindow
 // request joins these same jobs, with priority over speculative acquisition.
 // Removing an owner cancels only work nobody else is awaiting.
 func (w *bitcoinBlockWindow) Update(targets []blockTarget) {
+	w.update(targets, false)
+}
+
+func (w *bitcoinBlockWindow) update(targets []blockTarget, directOnly bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.closed || w.ctx.Err() != nil {
@@ -218,7 +244,7 @@ func (w *bitcoinBlockWindow) Update(targets []blockTarget) {
 		wanted[t.HashRaw] = t
 	}
 	for key, j := range d.jobs {
-		if j.owners[w.id] {
+		if _, owns := j.owners[w.id]; owns {
 			if _, ok := wanted[key]; !ok {
 				delete(j.owners, w.id)
 				if len(j.owners) == 0 && j.waiters == 0 {
@@ -235,7 +261,7 @@ func (w *bitcoinBlockWindow) Update(targets []blockTarget) {
 			}
 			j = d.newJob(t)
 		}
-		j.owners[w.id] = true
+		j.owners[w.id] = directOnly
 	}
 	d.mu.Unlock()
 	d.signal()
@@ -282,8 +308,20 @@ func (d *bitcoinBlockDownloads) run() {
 	}
 }
 
+// Count only completed Raw replies in the last second. This bounded
+// aggregate is independent of peer identity, advertised speed and trust.
+func (d *bitcoinBlockDownloads) rawFlowLocked(now time.Time) int {
+	count := 0
+	for _, at := range d.rawReplies {
+		if !at.IsZero() && !at.After(now) && now.Sub(at) < time.Second {
+			count++
+		}
+	}
+	return count
+}
 func (d *bitcoinBlockDownloads) pump() {
-	if !d.n.enabled() {
+	enabled, direct := d.n.blockAccess()
+	if !enabled {
 		d.mu.Lock()
 		for _, j := range d.jobs {
 			j.cancel()
@@ -294,6 +332,7 @@ func (d *bitcoinBlockDownloads) pump() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	now := d.n.now()
+	recent := d.rawFlowLocked(now)
 	jobs := make([]*bitcoinBlockDownload, 0, len(d.jobs))
 	ready := 0
 	for _, j := range d.jobs {
@@ -310,7 +349,20 @@ func (d *bitcoinBlockDownloads) pump() {
 		return a.target.Height < b.target.Height
 	})
 	for _, j := range jobs {
+		if !direct && j.running && j.waiters == 0 && j.directWindowOnly() {
+			j.cancel()
+			continue
+		}
 		if j.finished || j.running || j.ctx.Err() != nil {
+			continue
+		}
+		// A change to a local source can leave networking enabled for
+		// other operations. Do not send an earlier direct request to a
+		// newly connected peer after its source selection has changed.
+		if !direct && (j.waiters > 0 && j.direct || j.directWindowOnly()) {
+			j.err = fmt.Errorf("the selected block source changed. Review and start again")
+			j.finished = true
+			close(j.done)
 			continue
 		}
 		if d.reserved+coreBlockMessageBytes > d.budget {
@@ -329,9 +381,19 @@ func (d *bitcoinBlockDownloads) pump() {
 				break
 			}
 		}
-		s := d.n.reserveBlockTarget(j.tried, j.target)
+		flow := -1
+		if j.waiters == 0 && j.directWindowOnly() {
+			flow = recent
+		}
+		s := d.n.reserveBlockSlot(j.tried, j.target, flow)
 		if s == nil {
-			if (len(j.tried) > 0 || len(d.n.listSessions()) > 0) && !d.n.hasUntriedBlockProvider(j.tried, j.target) {
+			var connectUntil time.Time
+			if j.waiters > 0 {
+				connectUntil = j.waitUntil
+			} else if len(j.tried) == 0 && !j.directWindowOnly() && len(d.n.listSessions()) == 0 {
+				continue // Speculative window with no connected transport yet.
+			}
+			if !d.n.canAcquireBlock(j.tried, j.target, connectUntil) {
 				j.err = fmt.Errorf("WAITING_FOR_PEERS: available peers did not supply the requested block")
 				j.finished = true
 				close(j.done)
@@ -372,7 +434,7 @@ func (d *bitcoinBlockDownloads) pump() {
 				continue
 			}
 		}
-		blocked := j.waiters > 0 && j.running && !j.dispatched.IsZero() && ready > 0 && (d.reserved+coreBlockMessageBytes > d.budget || !pending)
+		blocked := j.running && !j.dispatched.IsZero() && (j.rawGapWaiters > 0 || j.waiters > 0 && ready > 0 && (d.reserved+coreBlockMessageBytes > d.budget || !pending))
 		if !blocked {
 			j.stalling = time.Time{}
 			continue
@@ -441,6 +503,10 @@ func (d *bitcoinBlockDownloads) request(j *bitcoinBlockDownload, s *bitcoinSessi
 		j.reservation = int64(len(m.payload))
 		d.reserved += j.reservation
 		d.responses++
+		if j.directWindowOnly() {
+			d.rawReplies[d.rawCursor] = d.n.now()
+			d.rawCursor = (d.rawCursor + 1) % len(d.rawReplies)
+		}
 		d.bytes += uint64(len(m.payload))
 		d.transfer += elapsed
 		close(j.done)
@@ -506,6 +572,13 @@ func (s *bitcoinSession) requestBlock(ctx context.Context, t blockTarget, onDisp
 	case <-ctx.Done():
 		return message{}, ctx.Err()
 	case <-s.done:
+		// The read loop can receive the matching frame and then EOF before
+		// this goroutine runs. Keep that correlated reply for validation.
+		select {
+		case m := <-p.reply:
+			return m, nil
+		default:
+		}
 		return message{}, fmt.Errorf("peer disconnected")
 	case m := <-p.reply:
 		return m, nil

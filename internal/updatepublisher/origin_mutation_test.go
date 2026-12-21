@@ -1,6 +1,7 @@
 package updatepublisher
 
 import (
+	"../testlink"
 	"../updates"
 	"archive/zip"
 	"bytes"
@@ -108,9 +109,7 @@ func TestPublisherRejectsLinkedAncestorsForKeysAndDistribution(t *testing.T) {
 		t.Fatal(err)
 	}
 	link := filepath.Join(root, "linked")
-	if err := os.Symlink(target, link); err != nil {
-		t.Skip("symlink creation unavailable: " + err.Error())
-	}
+	testlink.Make(t, target, link)
 	if _, err := GenerateKey(filepath.Join(link, "private.json"), filepath.Join(root, "public.json")); err == nil {
 		t.Fatal("created private key through linked ancestor")
 	}

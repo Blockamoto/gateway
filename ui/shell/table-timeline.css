@@ -1,13 +1,25 @@
 /* Field tracks and sections use the same axis and scroll surface as the ruler. */
-.tf-tracks .presentation-row{--tf-indent:12px;--tf-step:calc(var(--tf-depth,0)*var(--tf-indent));font-size:11px;grid-template-rows:minmax(0,1fr)}
-.tf-tracks .presentation-heading{display:flex;align-items:center;box-sizing:border-box;gap:3px;padding:0 7px 0 calc(7px + var(--tf-step))}
+.tf-tracks{
+  --tf-indent:14px;--tf-inset:7px;--tf-axis:calc(var(--tf-inset) + 9px);
+  --tf-guide:color-mix(in srgb,var(--muted) 24%,var(--line));
+}
+.tf-tracks :is(.presentation-row,.tf-branch-items){
+  --tf-step:calc(min(var(--tf-depth,0),5)*var(--tf-indent));
+  --tf-rail:calc(var(--tf-axis) + var(--tf-step) - var(--tf-indent));
+}
+.tf-tracks .presentation-row{font-size:11px;grid-template-rows:minmax(0,1fr)}
+.tf-tracks .presentation-heading{display:flex;align-items:center;box-sizing:border-box;gap:3px;padding:0 7px 0 calc(var(--tf-inset) + var(--tf-step))}
 #index-timeline .tf-tracks .presentation-heading button{display:flex;align-items:center;margin:0;min-width:0;height:100%;padding:0 2px;font:inherit;text-align:left;background:transparent;border:0;border-radius:0;color:inherit}
 #index-timeline .tf-tracks .presentation-heading button:hover{color:var(--accent);text-decoration:none}
 .tf-tracks .presentation-heading button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .tf-tracks .presentation-heading small{font-size:10px;color:var(--muted);max-width:32%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tf-tracks .tf-track-manage{flex:0 1 auto}
 .tf-tracks .presentation-lane span{font-weight:400}
-#index-timeline .tf-tracks .tf-track:is([data-state=stale],[data-state=damaged]) .presentation-heading .tf-track-manage{color:var(--bad,#dc5645)}
+#index-timeline .tf-tracks .tf-track .presentation-heading .tf-track-manage:is([data-index-state=stale],[data-index-state=damaged]){color:var(--bad,#dc5645)}
+#index-timeline .tf-tracks .presentation-heading .tf-headers-view{
+  color:var(--muted);font-size:10px;font-weight:400;font-variant-numeric:tabular-nums;white-space:nowrap
+}
+#index-timeline .tf-tracks .tf-headers-view:hover{color:var(--accent)}
 #index-timeline .tf-tracks .presentation-heading .tf-track-name{display:block;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tf-tracks .tf-track-group{background:var(--bg);font-weight:600}
 .tf-tracks .tf-track-group .presentation-heading .tf-branch-toggle{flex:1;color:var(--text);gap:8px}
@@ -23,8 +35,42 @@
 .tf-tracks .tf-track-access{display:inline-flex;align-items:center;justify-content:center;flex:none;color:var(--muted)}
 .tf-tracks .tf-track-access svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 .tf-tracks [data-access=history] .tf-track-access{color:var(--accent)}
-.tf-tracks .tf-track .presentation-heading{position:relative}
-.tf-tracks .tf-track .presentation-heading::after{content:"";position:absolute;height:100%;width:1px;left:calc(3px + var(--tf-step));background:var(--line);pointer-events:none}
+#index-timeline .tf-tracks .presentation-heading .tf-track-color{
+  position:relative;flex:0 0 18px;justify-content:center;cursor:pointer;padding:0
+}
+.tf-track-color::before{
+  content:"";position:absolute;box-sizing:border-box;width:16px;height:18px;border-radius:4px;
+  background:color-mix(in srgb,var(--tf-color) 16%,transparent);border-bottom:3px solid var(--tf-color)
+}
+.tf-track-color:empty::before{width:12px;height:12px;background:var(--tf-color);border:1px solid var(--line)}
+.tf-track-color:is(:hover,:focus-visible)::before{outline:1px solid var(--text)}
+.tf-track-color .tf-track-access{position:relative;pointer-events:none;margin-bottom:3px}
+.tf-tracks > .tf-track .presentation-heading::after{content:"";position:absolute;height:100%;width:1px;left:3px;background:var(--line);pointer-events:none}
+
+/* Each branch has a heading row followed by its own container. Draw the
+   join on the child and carry the rail through expanded subtrees only
+   when another sibling follows. Keep every line outside the time axis. */
+.tf-tracks .tf-branch-items,.tf-tracks .tf-branch-items > .presentation-row{position:relative}
+.tf-tracks .tf-branch-items > .tf-track .presentation-heading{gap:2px}
+#index-timeline .tf-tracks .tf-branch-items .presentation-heading button.tf-track-drag{margin:0 -3px 0 -1px}
+.tf-tracks .tf-branch-items > .presentation-row::before,
+.tf-tracks .tf-branch-items > :is(.presentation-row,.tf-branch-items):has(~ .presentation-row)::after,
+.tf-tracks .tf-track-group:has(.tf-branch-toggle[aria-expanded=true]):has(+ .tf-branch-items:not(:empty)) .presentation-heading::after{
+  content:"";position:absolute;pointer-events:none;box-sizing:border-box;z-index:1;
+  left:var(--tf-rail);border-left:1px solid var(--tf-guide);top:0;bottom:0
+}
+.tf-tracks .tf-branch-items > .presentation-row::before{
+  bottom:auto;height:calc(50% + 1px);width:calc(var(--tf-indent) - 5px);
+  border-bottom:1px solid var(--tf-guide)
+}
+.tf-tracks .tf-branch-items > .tf-track-group::before{
+  border-color:color-mix(in srgb,var(--accent) 28%,var(--tf-guide))
+}
+.tf-tracks .tf-branch-items > .presentation-row:not(:has(~ .presentation-row))::before{border-bottom-left-radius:4px}
+.tf-tracks .tf-branch-items > .presentation-row:has(~ .presentation-row)::after{top:50%;bottom:-1px}
+.tf-tracks .tf-track-group:has(.tf-branch-toggle[aria-expanded=true]):has(+ .tf-branch-items:not(:empty)) .presentation-heading::after{
+  left:calc(var(--tf-axis) + var(--tf-step));top:calc(50% + 6px)
+}
 #index-timeline .tf-tracks .tf-track .presentation-heading .tf-track-manage{font-size:10px;height:auto;padding:1px 4px;color:var(--accent);border:1px solid var(--line);border-radius:4px;max-width:48%;overflow:hidden}
 .tf-tracks .tf-track[data-selected=true]{box-shadow:inset 2px 0 var(--accent);background:color-mix(in srgb,var(--accent) 7%,var(--panel))}
 .tf-tracks .tf-track:is(:hover,:focus-within){background:color-mix(in srgb,var(--text) 6%,var(--panel))}
@@ -32,9 +78,9 @@
 .tf-tracks .presentation-lane canvas{display:block;width:100%;height:clamp(2px,calc(var(--timeline-track-height,24px) - 9px),22px);min-width:0;border-radius:2px;background:color-mix(in srgb,var(--muted) 7%,transparent)}
 .tf-tracks .tf-branch-items[hidden]{display:none}
 @media(max-width:650px){
-  .tf-tracks .presentation-row{--tf-indent:8px}
-  .tf-tracks .presentation-heading{padding-left:calc(4px + var(--tf-step));padding-right:4px}
-  .tf-tracks .tf-track .presentation-heading::after{left:calc(1px + var(--tf-step))}
+  .tf-tracks{--tf-inset:4px}
+  .tf-tracks .presentation-heading{padding-right:4px}
+  .tf-tracks > .tf-track .presentation-heading::after{left:1px}
 }
 
 /* A uniform grip for both fields and categories. Keep the touch target
@@ -51,7 +97,6 @@
 #index-timeline .tf-tracks button.tf-track-drag:active{cursor:grabbing}
 #index-timeline .tf-tracks .tf-origin{color:var(--muted);max-width:25%;font-size:10px}
 #index-timeline .tf-tracks button.tf-category-edit{font-size:16px;line-height:1;display:inline-flex;justify-content:center;align-items:center;flex:0 0 24px}
-.tf-tracks .tf-track-group[data-track-category] .presentation-heading{padding-left:calc(6px + var(--tf-step))}
 .tf-tracks .tf-track-group .tf-branch-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tf-tracks[data-dragging]{cursor:grabbing;user-select:none}
 .tf-tracks [data-drag-source]{opacity:.45}
@@ -65,23 +110,43 @@
   white-space:nowrap;max-width:min(240px,85vw);text-overflow:ellipsis;overflow:hidden;box-shadow:0 5px 12px #0003
 }
 .tf-track-floating[data-allowed=false]{opacity:.7;border-color:var(--line)}
-.tf-track-move,.tf-track-confirm,.tf-range-editor,.tf-live-editor{
+.tf-track-move,.tf-track-confirm,.tf-range-editor,.tf-live-editor,.tf-color-editor{
   background:var(--panel);color:var(--text);padding:16px;border:1px solid var(--line);border-radius:8px;
   width:min(360px,92vw);max-height:90dvh;overflow:auto;box-sizing:border-box;box-shadow:0 12px 50px #0005
 }
-:is(.tf-track-move,.tf-track-confirm,.tf-range-editor,.tf-live-editor)::backdrop{background:#050a116e}
-:is(.tf-track-move,.tf-track-confirm,.tf-range-editor,.tf-live-editor) h2{font-weight:600;font-size:16px;line-height:1.3;margin:0 0 8px;overflow-wrap:anywhere}
+:is(.tf-track-move,.tf-track-confirm,.tf-range-editor,.tf-live-editor,.tf-color-editor)::backdrop{background:#050a116e}
+:is(.tf-track-move,.tf-track-confirm,.tf-range-editor,.tf-live-editor,.tf-color-editor) h2{font-weight:600;font-size:16px;line-height:1.3;margin:0 0 8px;overflow-wrap:anywhere}
 :is(.tf-track-move,.tf-track-confirm,.tf-range-editor,.tf-live-editor) p{font-size:12px;line-height:1.5;color:var(--muted);overflow-wrap:anywhere}
 .tf-track-move label{display:block;font-size:12px}
 .tf-track-move select{width:100%;display:block;margin:5px 0 12px}
-:is(.tf-track-move,.tf-track-confirm,.tf-range-editor,.tf-live-editor) :is(select,button,input){min-height:32px;padding:5px 9px;font-size:12px}
+:is(.tf-track-move,.tf-track-confirm,.tf-range-editor,.tf-live-editor,.tf-color-editor) :is(select,button,input){min-height:32px;padding:5px 9px;font-size:12px}
 .tf-track-move>button+button{margin-left:6px}
 .tf-move-actions{display:flex;gap:6px;justify-content:flex-end;margin-top:14px}
+.tf-branch-menu .tf-move-actions{flex-direction:column-reverse}
+#index-timeline .tf-tracks .presentation-heading button.tf-branch-actions{
+  flex:none;gap:2px;justify-content:center;min-width:25px;color:var(--muted);border-radius:4px
+}
+#index-timeline .tf-tracks .tf-branch-actions .tf-branch-count{max-width:none;padding:0}
+#index-timeline .tf-tracks .presentation-heading .tf-branch-actions:hover{color:var(--text);background:var(--line)}
+@media(max-width:460px){
+  #index-timeline .tf-tracks .tf-branch-actions{flex-direction:column;line-height:.85}
+  #index-timeline .tf-tracks .tf-track-group[data-track-category] .tf-branch-actions .tf-branch-count{display:none}
+}
 .tf-move-actions button:last-child{color:var(--bg);background:var(--accent);border-color:var(--accent);font-weight:600}
+.tf-color-editor{width:min(320px,92vw)}
+.tf-color-palette{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;margin:14px 0}
+.tf-color-editor .tf-color-palette button[data-color]{background:var(--tf-color)!important;border:1px solid var(--line);border-radius:5px}
+.tf-color-palette button:is([aria-pressed=true],:focus-visible){outline:2px solid var(--text);outline-offset:1px}
+.tf-color-editor label{display:flex;align-items:center;gap:8px;font-size:12px}
+.tf-color-editor code{margin-left:auto}
+.tf-color-editor input[type=color]{width:48px;padding:1px 3px;cursor:pointer}
+.tf-color-editor .tf-color-reset{margin-right:auto}
+.tf-color-editor .tf-move-actions{flex-wrap:wrap}
 @media(pointer:coarse){
   #index-timeline .tf-tracks button.tf-track-drag{flex-basis:28px}
   #index-timeline .tf-tracks button.tf-category-edit{flex-basis:32px}
-  :is(.tf-track-move,.tf-track-confirm,.tf-range-editor,.tf-live-editor) :is(select,button,input){min-height:39px}
+  #index-timeline .tf-tracks .presentation-heading .tf-track-color{flex-basis:24px}
+  :is(.tf-track-move,.tf-track-confirm,.tf-range-editor,.tf-live-editor,.tf-color-editor) :is(select,button,input){min-height:39px}
 }
 
 .tf-track-actions{display:flex;flex:0 0 auto;align-items:center;height:100%;gap:1px}
@@ -122,9 +187,9 @@
 .tf-tracks [data-track-id] .presentation-lane canvas{cursor:crosshair}
 @media(pointer:coarse),(max-width:650px){
   #index-timeline .tf-tracks .tf-track-actions .timeline-track-switch{width:30px;height:34px}
-  .tf-tracks .presentation-heading{gap:1px}
+  .tf-tracks .presentation-heading,.tf-tracks .tf-branch-items > .tf-track .presentation-heading{gap:1px}
   .tf-tracks .tf-track .tf-track-type{flex-basis:12px}
-  .tf-tracks .presentation-row{--tf-indent:5px}
+  .tf-tracks{--tf-indent:12px}
 }
 
 .tf-tracks .presentation-lane canvas[hidden]{display:none}
@@ -210,14 +275,23 @@
 }
 .tf-review-fields li strong:empty{display:none}
 @media(max-width:460px){
-  #index-timeline .tf-tracks .presentation-row{--tf-indent:3px}
-  #index-timeline .tf-tracks .presentation-heading{padding-left:calc(2px + var(--tf-step));padding-right:2px;gap:0}
-  #index-timeline .tf-tracks .tf-track-group[data-track-category] .presentation-heading{padding-left:calc(2px + var(--tf-step))}
+  #index-timeline .tf-tracks{--tf-inset:2px;--tf-indent:8px;--tf-axis:7px}
+  #index-timeline .tf-tracks .tf-branch-toggle[aria-expanded]::before{margin-left:0}
+  /* Center the grip on its tree column without shrinking its touch target. */
+  #index-timeline .tf-tracks .tf-branch-items .presentation-heading button.tf-track-drag{margin:0 -6px 0 -7px}
+  #index-timeline .tf-tracks .presentation-heading{padding-right:2px;gap:0}
   #index-timeline .tf-tracks .tf-track .tf-track-type{display:none}
   #index-timeline .tf-tracks .tf-track-access svg{width:11px;height:11px}
   #index-timeline .tf-tracks button.tf-track-drag{flex-basis:25px}
   #index-timeline .tf-tracks .tf-track .tf-origin{display:none}
   #index-timeline .tf-tracks .tf-track .presentation-heading .tf-track-manage{max-width:28%;padding:2px}
+  #index-timeline .tf-tracks .tf-track[data-inherited] .presentation-heading .tf-track-manage{max-width:44%;white-space:nowrap}
+}
+@media(max-width:355px){
+  #index-timeline .tf-tracks{--tf-indent:7px}
+  /* Leave room for a two-line field name beside the colour and Index
+     buttons. The shared width keeps ruler, lanes and scrollbar aligned. */
+  #index-timeline:not([data-timeline-collapsed=true]){--track-label:min(196px,62vw)}
 }
 @media(max-width:460px) and (pointer:coarse){
   #index-timeline .tf-tracks .tf-branch-text,#index-timeline .tf-tracks .presentation-heading .tf-track-name{

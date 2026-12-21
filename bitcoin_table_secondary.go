@@ -80,10 +80,17 @@ func (d secondaryData) coverage(table, field string) secondaryCoverage {
 type secondaryPart struct {
 	Revision string
 	Open     func(ctx context.Context, table, field string) (secondaryRows, error)
+	// For verified Bitcoin segments, the directory also supplies the exact
+	// contiguous block interval. This is independent of row counts and keys.
+	blocks bitcoinSpan
+	// Share just this checked chunk for a multi-column page. An ordinary
+	// single-field lookup never retains it after closing the column.
+	batch func(context.Context) (func(context.Context, string, string) (secondaryRows, error), error)
 }
 
 type secondaryRows struct {
 	Count  uint32
 	At     func(row uint32) (any, error)
 	Locate func(row uint32) (bitcoinRow, error)
+	order  func(uint32) (globalPosition, error)
 }

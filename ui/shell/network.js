@@ -6,7 +6,7 @@
  // Older profiles persist three coarse milestones. Keep the active instrument
  // within a milestone for this tab without changing the installer schema.
  const flowStages=[0,0,2,1,1,1];
- let core=false,recipe=null;
+ let core=false,recipe=null,recipeRevision;
  const mobile=JSON.parse($('gateway-bootstrap')?.textContent||'{}').mobile===true;
  const steps=()=>[0,1,2,3,5];
  const event=(type,detail)=>window.dispatchEvent(new CustomEvent(type,{detail}));
@@ -411,7 +411,8 @@
     ...(rpc?{rpc_port:Number($('setup-rpc').value)}:{})});
   }
   if(stage===2){
-   await window.GatewayFirstRecipe.save({...recipe});
+   const saved=await window.GatewayFirstRecipe.save({...recipe},false,recipeRevision);
+   recipeRevision=saved.retention.revision;
   }
   if(stage===3){
    const enabled=$('setup-startup').getAttribute('aria-checked')==='true';
@@ -450,6 +451,9 @@
   try{
    snapshot=initial||await api('/api/v1/setup');
    const s=snapshot.settings,p=snapshot.progress,blocks=!!snapshot.retention.enabled;
+   // Navigating between steps refreshes the snapshot, but the selection
+   // still belongs to the revision that supplied its original value.
+   recipeRevision=snapshot.retention.revision;
    core=(p.completed||s.onboarded||p.stage>0)?(!s.core_disabled||!s.core_mount_disabled):!!(snapshot.core?.connected||snapshot.core?.p2p_reachable||snapshot.mounted_preparation?.block_files_found);
    recipe={hashes:true,headers:true,blocks,fullHistory:blocks&&(!snapshot.retention.locked||!!p.first_recipe?.fullHistory)};
    stage=resume();
@@ -537,7 +541,7 @@
    if(stage!==5)return;
    if(!snapshot.progress.first_recipe)pendingFrom=Math.min(pendingFrom,2);
    await applyUntil(5);
-   snapshot=await api('/api/v1/setup',{action:'complete'});
+   snapshot=await api('/api/v1/setup',{action:'complete',revision:recipeRevision});
    try{sessionStorage.removeItem(resumeKey)}catch{}
    close(true);
   });

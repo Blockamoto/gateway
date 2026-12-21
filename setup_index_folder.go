@@ -161,7 +161,7 @@ func (a *app) handleIndexFolder(w http.ResponseWriter, r *http.Request) {
 	if !satlineBody(w, r, &in) {
 		return
 	}
-	if setupRetentionFor(a.indexRunSnapshot()).Locked {
+	if setupRetentionFor(a.indexRunSnapshot()).Locked || a.rawRange.snapshot().locked() {
 		jsonError(w, 409, fmt.Errorf("finish the current run before changing the index location"))
 		return
 	}

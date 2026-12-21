@@ -21,6 +21,9 @@ const (
 )
 
 type tableSegmentRequest struct {
+	ShareID    string   `json:"share_id,omitempty"`
+	ShareFrom  *int64   `json:"share_from,omitempty"`
+	ShareTo    *int64   `json:"share_to,omitempty"`
 	AllowPeers bool     `json:"allow_peers"`
 	Keep       int      `json:"keep,omitempty"`
 	Owner      string   `json:"owner,omitempty"`
@@ -74,15 +77,16 @@ type tableSegmentCheck struct {
 	blockedReason    string
 }
 type tableSegments struct {
-	watches      segmentSeal
-	liveWatches  segmentSeal
-	peerBodies   *tablePeerHandoff
-	app          *app
-	slot         chan struct{}
-	checks       map[string]tableSegmentCheck
-	budget       int
-	verifyBudget int64
-	space        func(string) (uint64, error)
+	childDirectory *childPageDirectory // serialized by tableRunSlot
+	watches        segmentSeal
+	liveWatches    segmentSeal
+	peerBodies     *tablePeerHandoff
+	app            *app
+	slot           chan struct{}
+	checks         map[string]tableSegmentCheck
+	budget         int
+	verifyBudget   int64
+	space          func(string) (uint64, error)
 }
 
 func newTableSegments(a *app) *tableSegments {
@@ -301,6 +305,12 @@ func (s *tableSegments) readSegment(ctx context.Context, query string, req *tabl
 	if previous != "" && h.revision() != previous {
 		return nil, 409, fmt.Errorf("saved progress changed. Reopen this range")
 	}
+	// Browsing may warm the local verification cursor. It must never
+	// finish an interrupted release or rebuild any secondary lookup.
+	verifyOnly := req != nil && req.Action == "verify"
+	if verifyOnly && h.Window != nil && h.Window.Pending != nil {
+		return nil, 409, fmt.Errorf("resume the interrupted Live window before reading this range")
+	}
 	if req == nil && chunk < 0 && !scan.pinned {
 		return s.progress(ctx, pin, &h), 200, nil
 	}
@@ -442,7 +452,7 @@ func (s *tableSegments) readSegment(ctx context.Context, query string, req *tabl
 	}
 	if req != nil {
 		status = s.progress(ctx, pin, &h)
-		if !pin.live && status.Checked == status.Segments {
+		if !verifyOnly && !pin.live && status.Checked == status.Segments {
 			s.refreshFiniteSecondaries(ctx, pin, &h, status)
 		}
 		return status, 200, nil
@@ -529,7 +539,10 @@ func (s *tableSegments) advance(ctx context.Context, req tableSegmentRequest) (a
 	if req.MaxBlocks != nil {
 		maxBlocks = *req.MaxBlocks
 	}
-	peers := s.peerBudget(pin, h, maxBlocks, req.AllowPeers)
+	peers, maxBlocks, err := s.requestBudget(pin, h, maxBlocks, req)
+	if err != nil {
+		return nil, 400, err
+	}
 	fields, reason, err := s.app.collectSegment(ctx, h, s.budget, maxBlocks, peers)
 	if errors.Is(err, errBitcoinFieldSize) {
 		return nil, 413, err
@@ -640,6 +653,15 @@ func (s *tableSegments) handle(w http.ResponseWriter, r *http.Request) {
 			delete(keys, "keep")
 			delete(keys, "owner")
 		}
+		if keys["share_id"] != nil || keys["share_from"] != nil || keys["share_to"] != nil {
+			if !req.validShare() {
+				jsonError(w, 400, fmt.Errorf("supply a 32-character lowercase hexadecimal sharing ID and up to 16 heights on a peer-enabled advance or Live append"))
+				return
+			}
+			delete(keys, "share_id")
+			delete(keys, "share_from")
+			delete(keys, "share_to")
+		}
 		if flag, ok := keys["allow_peers"]; ok {
 			if req.Action != "advance" && req.Action != "append" || string(flag) != "true" && string(flag) != "false" {
 				jsonError(w, 400, fmt.Errorf("allow_peers must be a boolean on advance or Live append"))
@@ -647,13 +669,13 @@ func (s *tableSegments) handle(w http.ResponseWriter, r *http.Request) {
 			}
 			delete(keys, "allow_peers")
 		}
-		if live && req.Action != "append" && req.Action != "resume" {
-			jsonError(w, 400, fmt.Errorf("choose append or resume"))
+		if live && req.Action != "append" && req.Action != "resume" && req.Action != "verify" {
+			jsonError(w, 400, fmt.Errorf("choose append, resume or verify"))
 			return
 		}
 		if keys["max_chunks"] != nil {
-			if req.Action != "resume" || req.MaxChunks == nil || *req.MaxChunks < 1 || *req.MaxChunks > tableResumeMaxChunks {
-				jsonError(w, 400, fmt.Errorf("only resume accepts max_chunks from 1 to %d", tableResumeMaxChunks))
+			if req.Action != "resume" && req.Action != "verify" || req.MaxChunks == nil || *req.MaxChunks < 1 || *req.MaxChunks > tableResumeMaxChunks {
+				jsonError(w, 400, fmt.Errorf("resume and verify accept max_chunks from 1 to %d", tableResumeMaxChunks))
 				return
 			}
 			delete(keys, "max_chunks")
@@ -671,7 +693,7 @@ func (s *tableSegments) handle(w http.ResponseWriter, r *http.Request) {
 				jsonError(w, 400, fmt.Errorf("create takes a range and fields"))
 				return
 			}
-		case "advance", "resume":
+		case "advance", "resume", "verify":
 			if keys["max_blocks"] != nil {
 				if req.Action != "advance" || req.MaxBlocks == nil || *req.MaxBlocks < 1 || *req.MaxBlocks > bitcoinFieldMaxBlocks {
 					jsonError(w, 400, fmt.Errorf("only advance accepts max_blocks from 1 to %d", bitcoinFieldMaxBlocks))
@@ -684,7 +706,7 @@ func (s *tableSegments) handle(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		default:
-			jsonError(w, 400, fmt.Errorf("choose create, resume or advance"))
+			jsonError(w, 400, fmt.Errorf("choose create, resume, verify or advance"))
 			return
 		}
 	} else if r.Method != http.MethodGet {
@@ -709,6 +731,8 @@ func (s *tableSegments) handle(w http.ResponseWriter, r *http.Request) {
 		output, code, err = s.create(ctx, req)
 	case "advance":
 		output, code, err = s.advance(ctx, req)
+	case "verify":
+		output, code, err = s.readSegment(ctx, "", &req, live)
 	case "resume":
 		output, code, err = s.readSegment(ctx, "", &req, live)
 		if status, ok := output.(tableSegmentStatus); err == nil && ok && status.Keep > 0 && status.State == "ready" {

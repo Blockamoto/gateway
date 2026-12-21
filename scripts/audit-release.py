@@ -6,6 +6,7 @@ This checks file structure, not execution or trust/signing on Windows.
 from __future__ import annotations
 import argparse, hashlib, json, struct
 from pathlib import Path
+from installer_guides import guide_names
 
 
 def sha(data: bytes) -> str:
@@ -84,6 +85,8 @@ def inspect_pe(data: bytes) -> dict:
             'leaves':leaves}
 
 def main() -> None:
+    if not __debug__:
+        raise SystemExit('Release audits require assertions. Run Python without optimization.')
     ap=argparse.ArgumentParser();ap.add_argument('--build',type=Path,required=True);ap.add_argument('--out',type=Path,required=True);args=ap.parse_args()
     root=Path(__file__).resolve().parents[1]
     version=(root/'VERSION.txt').read_text().strip()
@@ -115,10 +118,10 @@ def main() -> None:
     compatibility=(root/'COMPATIBILITY.json').read_bytes();position=installer.find(compatibility)
     assert position>=0,('COMPATIBILITY.json','installer metadata mismatch')
     exact.append({'file':'COMPATIBILITY.json','sha256':sha(compatibility),'installer_byte_offset':position,'exact_match':True})
-    guide_name = f'TESTING-{version}.md'
-    guide = (root/'docs'/guide_name).read_bytes(); position = installer.find(guide)
-    assert position >= 0, (guide_name, 'installer tester guide mismatch')
-    exact.append({'file':guide_name,'sha256':sha(guide),'installer_byte_offset':position,'exact_match':True})
+    for guide_name in guide_names(version):
+        guide = (root/'docs'/guide_name).read_bytes(); position = installer.find(guide)
+        assert guide and position >= 0, (guide_name, 'installer guide mismatch')
+        exact.append({'file':guide_name,'sha256':sha(guide),'installer_byte_offset':position,'exact_match':True})
     for name in ('LICENSE', 'THIRD-PARTY-NOTICES.txt', 'GO-LICENSE.txt'):
         notice = (root/name).read_bytes(); position = installer.find(notice)
         assert notice and position >= 0, (name, 'installer license or notice mismatch')
@@ -133,12 +136,15 @@ def main() -> None:
     baseline_metadata=(args.build/'bootstrap/hashes-mainnet.json').read_bytes()
     metadata=json.loads(baseline_metadata)
     assert len(baseline)%32==0 and metadata['count']==len(baseline)//32
+    assert metadata['schema']==1 and metadata['network']=='mainnet' and metadata['format']=='bitcoin-sha256d-wire-order-v1'
+    assert installer.find(baseline_metadata)>=0, 'Installer missing exact hash metadata'
     if baseline:
         assert metadata['sha256']==sha(baseline), 'Block hash snapshot digest mismatch'
         assert installer.find(baseline)>=0, 'Fresh installer missing exact block hash snapshot'
-        assert installer.find(baseline_metadata)>=0, 'Fresh installer missing hash metadata'
         for name in ('GatewayClient.exe','gateway-client'):
             assert (args.build/name).read_bytes().find(baseline)<0, (name,'snapshot must remain external')
+    else:
+        assert not metadata['sha256'] and not metadata['tip_hash'], 'Unexpected snapshot identity for an empty baseline'
     hashes={'bytes':len(baseline),'count':metadata['count'],'sha256':sha(baseline),
              'fresh_installer_payload_verified':bool(baseline),'external_to_client':bool(baseline)}
     result={'status':'PASS','kind':'Binary structure and exact payload audit. Not native Windows runtime verification.',

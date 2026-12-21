@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import runpy
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -19,6 +20,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 WINDOWS = ('GatewayClient.exe', 'GatewayOnDemand.exe', 'GatewayUpdateHelper.exe')
 NOTICES = ('LICENSE', 'THIRD-PARTY-NOTICES.txt', 'GO-LICENSE.txt')
+GUIDES = ('INDEXING-GUIDE.md', 'GLOBAL-TABLES.md', 'CHILD-TABLES.md', 'TABLE-SECONDARY-INDEXES.md', 'TABLE-TIMELINE.md')
 COMPANION = ('content.js', 'IDENTITY.txt', 'manifest.json', 'popup.html', 'popup.js', 'README.txt', 'search.js', 'service-worker.js', 'test.js')
 PREVIEW_COMPANION = ('PREVIEW-IDENTITY.json', 'Register-PreviewNativeHost.ps1', 'TESTING-PREVIEW.md', 'Test-PreviewCompanion.js', 'future-unreviewed.js')
 DOCS = ('RELEASE-NOTES-v0.6.4.md', 'UPDATES.md', 'UPDATE-REVIEW-0.6.4.md', 'INTEGRATION-0.6.4-INDEX-EXPLORER.md', 'GATEWAY-ROADMAP.md', 'INDEXING.md', 'INDEX-PEER.md', 'GATEWAY-BOOTSTRAP.md', 'STATUS.md', 'BITMAP-RESEARCH.md', 'RELEASE-ACCEPTANCE.json', 'ZERO-STATE-INDEX-ACCEPTANCE.json')
@@ -43,10 +45,13 @@ class PackagingTests(unittest.TestCase):
             (self.root / 'docs' / doc).write_text('fixture documentation\n')
         (self.root / 'docs/RELEASE-ACCEPTANCE.json').write_text('{"version":"0.6.4","fixture":true}')
         (self.root / 'docs/TESTING-0.6.4.md').write_bytes(b'QA fixture: install, explore, browser address entry.\n')
+        for guide in GUIDES:
+            (self.root / 'docs' / guide).write_text('QA fixture for ' + guide)
+        (self.root / 'docs/UNREVIEWED.md').write_text('Keep this out of the payload')
         for name in ('TestStandalone.cmd', 'TestFreshStandalone.cmd'):
             (self.root / name).write_text('fixture launcher\n')
         shutil.copy2(ROOT / 'packaging/windows-installer/main.go.txt', self.root / 'packaging/windows-installer/main.go.txt')
-        for script in ('build-release.py', 'package-release.py', 'audit-release.py','hash_snapshot.py'):
+        for script in ('build-release.py', 'package-release.py', 'audit-release.py', 'hash_snapshot.py', 'installer_guides.py'):
             shutil.copy2(ROOT / 'scripts' / script, self.root / 'scripts' / script)
 
     def tearDown(self):
@@ -54,6 +59,25 @@ class PackagingTests(unittest.TestCase):
 
     def namespace(self, script):
         return runpy.run_path(str(self.root / 'scripts' / script))
+
+    def test_checked_in_windows_resources_match_release(self):
+        # The release script regenerates these files. A direct Go build uses
+        # the checked-in objects, so compare before modifying the real tree.
+        generator = Path('scripts/build-icon-resources.py')
+        stage = self.root / 'resource-check'
+        for relative in (generator, Path('VERSION.txt'), Path('ui/shell/gateway.ico')):
+            (stage / relative).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / relative, stage / relative)
+        subprocess.run([sys.executable, str(stage / generator)], check=True, stdout=subprocess.PIPE)
+        objects = sorted(stage.rglob('gateway_windows_amd64.syso'))
+        self.assertEqual(len(objects), 5)
+        for generated in objects:
+            relative = generated.relative_to(stage)
+            with self.subTest(resource=str(relative)):
+                self.assertTrue(
+                    (ROOT / relative).read_bytes() == generated.read_bytes(),
+                    f'Regenerate {relative} with {generator}',
+                )
 
     def test_no_companion_copy_in_release(self):
         for script in ('build-release.py','package-release.py'):
@@ -100,6 +124,10 @@ class PackagingTests(unittest.TestCase):
                 self.assertEqual((Path(options['cwd'])/'gateway_windows_amd64.syso').read_bytes(),b'fixture-installer-resource-object')
                 self.assertEqual((payload / 'COMPATIBILITY.json').read_bytes(), self.compatibility)
                 self.assertEqual((payload / 'TESTING-0.6.4.md').read_bytes(), (self.root / 'docs/TESTING-0.6.4.md').read_bytes())
+                self.assertEqual({p.name for p in payload.glob('*.md')}, {'TESTING-0.6.4.md', *GUIDES})
+                for guide in GUIDES:
+                    self.assertEqual((payload / guide).read_bytes(), (self.root / 'docs' / guide).read_bytes())
+                    self.assertIn('payload/' + guide, (Path(options['cwd'])/'main.go').read_text())
                 for notice in NOTICES:
                     self.assertEqual((payload / notice).read_bytes(), (self.root / notice).read_bytes())
                     self.assertIn('payload/' + notice, (Path(options['cwd']) / 'main.go').read_text())
@@ -121,6 +149,27 @@ class PackagingTests(unittest.TestCase):
         self.assertEqual(len(calls), 6)
         replacements = json.loads((out/'bootstrap/overlay.json').read_text())['Replace']
         self.assertFalse(any('headers-mainnet' in name for name in replacements))
+
+    def test_stable_installer_build_path_preserves_existing_staging(self):
+        work = self.root / 'staging'
+        work.mkdir()
+        workspace = self.namespace('build-release.py')['installer_workspace']
+        with workspace(work) as initial:
+            sentinel = initial / 'private.txt'
+            sentinel.write_text('untouched')
+            with self.assertRaisesRegex(SystemExit, 'already exists'):
+                with workspace(work):
+                    self.fail('shared staging accepted')
+            self.assertEqual(sentinel.read_text(), 'untouched')
+        self.assertFalse(initial.exists())
+        with workspace(work) as second:
+            self.assertEqual(second, initial)
+            self.assertEqual(list(second.iterdir()), [])
+
+    def test_release_audit_refuses_optimized_python(self):
+        result = subprocess.run([sys.executable, '-O', str(self.root / 'scripts/audit-release.py')], capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('require assertions', result.stderr)
 
     def test_baseline_capture_rejects_incomplete_append(self):
         source = self.root/'headers.bin'

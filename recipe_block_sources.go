@@ -100,12 +100,35 @@ func recipeBlockBodySourceEvent(ctx context.Context, block blockView) (map[strin
 		}
 		owned = prepared.orderedSource
 	}
+	if owned == nil && block.verifiedRawProof != nil {
+		// A body event needs only the immutable bytes and scalar inventory.
+		// Check the owned copy against the original private parser receipt,
+		// including the historical rule context. Ignore mutable decoded
+		// transaction details and display totals, just as a reparse would.
+		proof := *block.verifiedRawProof
+		if proof.verifiedBlockIdentity != proof.original || proof.strippedBytes < 81 ||
+			proof.strippedBytes > proof.Bytes || proof.Bytes > rawSegmentBlockBytes ||
+			proof.Bytes != len(block.verifiedRaw) {
+			return nil, fmt.Errorf("verified raw block receipt changed")
+		}
+		block.verifiedRawProof = &proof
+		block.verifiedRaw = append([]byte(nil), block.verifiedRaw...)
+		if _, _, err := exactVerifiedBlockPayload(block); err != nil {
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return recipeOwnedBodyFields(block.verifiedRaw, &proof, proof.strippedBytes, 3*proof.strippedBytes+proof.Bytes), nil
+	}
 	if owned == nil {
+		// A decoded legacy view has no original receipt. Preserve its full,
+		// strict source validation without granting a new historical exception.
 		raw, _, err := exactVerifiedBlockPayload(block)
 		if err != nil {
 			return nil, err
 		}
-		checked, err := parseBlockDetailed(block.Height, block.Hash, nil, raw, "owned block body source", false)
+		checked, err := parseBlockAtTarget(block.recheckTarget(raw), raw, "owned block body source", false)
 		if err != nil || !integrityVerified(checked) {
 			return nil, fmt.Errorf("invalid body source: %v", err)
 		}
@@ -118,7 +141,21 @@ func recipeBlockBodySourceEvent(ctx context.Context, block blockView) (map[strin
 	if b.verifiedRawProof == nil || len(b.verifiedRaw) < 81 || b.TransactionCount == 0 || b.TransactionCount != uint64(len(b.Transactions)) || b.StrippedBytes < 0 || b.Weight < 0 {
 		return nil, fmt.Errorf("incomplete owned body source")
 	}
-	return map[string]recipeOrderedValue{"kind": rovText("block_body"), "block": rovText(b.Hash), "raw_header": rovBytes(b.verifiedRaw[:80]), "raw_block": {Kind: "bytes", Bytes: b.verifiedRaw}, "body_sha256": rovText(hex.EncodeToString(b.verifiedRawProof.SHA[:])), "transaction_count": rovUint(b.TransactionCount), "serialized_bytes": rovUint(uint64(len(b.verifiedRaw))), "stripped_bytes": rovUint(uint64(b.StrippedBytes)), "weight": rovUint(uint64(b.Weight))}, nil
+	return recipeOwnedBodyFields(b.verifiedRaw, b.verifiedRawProof, b.StrippedBytes, b.Weight), nil
+}
+
+func recipeOwnedBodyFields(raw []byte, proof *verifiedBlockBytes, stripped, weight int) map[string]recipeOrderedValue {
+	return map[string]recipeOrderedValue{
+		"kind":              rovText("block_body"),
+		"block":             rovText(proof.Hash),
+		"raw_header":        rovBytes(raw[:80]),
+		"raw_block":         {Kind: "bytes", Bytes: raw},
+		"body_sha256":       rovText(hex.EncodeToString(proof.SHA[:])),
+		"transaction_count": rovUint(proof.Transactions),
+		"serialized_bytes":  rovUint(uint64(len(raw))),
+		"stripped_bytes":    rovUint(uint64(stripped)),
+		"weight":            rovUint(uint64(weight)),
+	}
 }
 
 // These adapters establish byte identity, not selected-chain authority. Header

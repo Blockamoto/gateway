@@ -317,11 +317,12 @@ func (p tableStorePin) windowReleases(ctx context.Context, h *tableSegmentHead, 
 			return files, nil
 		}
 		return nil, problem
-	} else if !info.Mode().IsRegular() {
+	} else if !windowRegularFile(info) {
 		return nil, errTableSegmentDamage
 	}
-	prior := tableSegmentHead{Plan: h.Plan, Tail: []tableSegmentRef{drop.Ref}}
-	fields, _, err := prior.openChunk(ctx, p, 0)
+	// Keep the Live format when verifying a pending drop. A header-only
+	// reference commits to the canonical file instead of a materialized chunk.
+	fields, _, err := h.openChunkRef(ctx, p, drop.Ref)
 	if err != nil {
 		return nil, err
 	}
@@ -380,7 +381,7 @@ func (p tableStorePin) releaseWindowFile(ctx context.Context, file tableWindowFi
 		return err
 	}
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > limit {
+	if err != nil || !windowRegularFile(info) || info.Size() <= 0 || info.Size() > limit {
 		f.Close()
 		return errTableSegmentDamage
 	}
@@ -403,7 +404,7 @@ func (p tableStorePin) releaseWindowFile(ctx context.Context, file tableWindowFi
 	if opened, e := dir.Stat("."); e != nil || !os.SameFile(opened, parent) {
 		return fmt.Errorf("the rolling index subfolder was replaced")
 	}
-	if current, e := dir.Lstat(name); e != nil || !current.Mode().IsRegular() || !os.SameFile(current, info) {
+	if current, e := dir.Lstat(name); e != nil || !windowRegularFile(current) || !os.SameFile(current, info) {
 		return fmt.Errorf("the rolling index file was replaced")
 	}
 	if err = ctx.Err(); err != nil {

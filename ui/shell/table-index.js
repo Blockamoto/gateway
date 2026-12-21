@@ -246,8 +246,8 @@
       other?.lock(!!run);
       addField.hidden=active;
       addField.disabled=locked;
-      intro.textContent=active?'Save calculated values to this Gateway profile. The value is checked against each selected header.':
-        'This preview can index the standard Block hash formula. Add it to the current recipe to save a range.';
+      intro.textContent=active?'Checked headers already supply every block hash. Save an optional copy of the selected range in this profile.':
+        'Height and Block hash are available with checked headers. To save an extra copy of a hash range, add the standard Block hash formula to the current recipe.';
       form.hidden=hint.hidden=!active;
       hint.textContent=choice?count(choice.to-choice.from+1)+' headers · Up to 4,096 per run. No block bodies needed.':
         'Use whole heights from 0 upwards, in order, up to 4,096 blocks per run.';

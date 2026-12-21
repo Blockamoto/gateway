@@ -94,6 +94,10 @@ type workbenchSourceBlock struct {
 // Request only this hash through Gateway's bounded downloader. The caller
 // owns the selected-chain recheck and any decision to retain source data.
 func (a *app) acquireWorkbenchPeerBlock(ctx context.Context, target blockTarget) (blockView, string, error) {
+	return a.acquireCheckedPeerBlock(ctx, target, true)
+}
+
+func (a *app) acquireCheckedPeerBlock(ctx context.Context, target blockTarget, details bool) (blockView, string, error) {
 	if a.network == nil || !a.network.enabled() {
 		return blockView{}, "", fmt.Errorf("Bitcoin peer networking is unavailable")
 	}
@@ -101,7 +105,7 @@ func (a *app) acquireWorkbenchPeerBlock(ctx context.Context, target blockTarget)
 	if err != nil {
 		return blockView{}, peer, err
 	}
-	view, err := parseBlockAtTarget(target, raw, peer, false)
+	view, err := parseBlockWithDetails(target, raw, peer, false, details)
 	if err != nil {
 		a.network.rejectBlockPayload(target, peer, err)
 	}
@@ -259,6 +263,12 @@ func (a *app) bRetainedBlock(ctx context.Context, target blockTarget) (blockView
 		}
 		firstErr = err
 	}
+	return a.otherRetainedBlock(ctx, target, firstErr)
+}
+
+// The raw writer has already checked the current segment before falling
+// back to these providers. Preserve the original order and error priority.
+func (a *app) otherRetainedBlock(ctx context.Context, target blockTarget, firstErr error) (blockView, string, error) {
 	hash := target.HashDisplay
 	legacy, err := indexedRawBodyPath(a.dataDir, hash)
 	if err != nil {

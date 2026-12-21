@@ -3,11 +3,31 @@
 Requires Python 3 and Go 1.23+; dependencies are local and no network fetches are needed.
 """
 from __future__ import annotations
-import argparse, base64, hashlib, json, os, re, shutil, subprocess, sys, tempfile
+import argparse, base64, hashlib, json, os, re, shutil, subprocess, sys
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from hash_snapshot import capture, FILES as HASH_FILES
+from installer_guides import guide_names
+
+@contextmanager
+def installer_workspace(work: Path):
+    # With relative imports Go records the main package path even under
+    # -trimpath. A random staging name changes the installer on every rebuild.
+    work = work.resolve(strict=True)
+    temp = work / 'gateway-installer'
+    try:
+        temp.mkdir(mode=0o700)
+    except FileExistsError:
+        raise SystemExit(f'Installer staging already exists at {temp}. Choose a clean --work-dir.') from None
+    owner = temp.lstat()
+    try:
+        yield temp
+    finally:
+        if temp.resolve(strict=True) != temp or not os.path.samestat(owner, temp.lstat()):
+            raise SystemExit('Installer staging location changed. No files were removed.')
+        shutil.rmtree(temp)
 
 def public_object(pairs):
     value = {}
@@ -115,14 +135,15 @@ def main() -> None:
     (out/'release-bootstrap.json').write_text(json.dumps({'block_hashes':hash_metadata,'update_channels_supplied':bool(args.update_channels),'validation':verification.strip()},indent=2)+'\n')
     build(root/'packaging/update-helper', 'windows', 'GatewayUpdateHelper.exe', True)
     build(root/'packaging/gateway-launcher', 'windows', 'GatewayOnDemand.exe', True)
-    with tempfile.TemporaryDirectory(prefix='gateway-installer-', dir=work) as installer_work:
-        temp = Path(installer_work); payload = temp/'payload'; payload.mkdir()
+    with installer_workspace(work) as temp:
+        payload = temp/'payload'; payload.mkdir()
         for name in ('GatewayClient.exe', 'GatewayOnDemand.exe', 'GatewayUpdateHelper.exe'):
             shutil.copy2(out/name, payload/name)
         shutil.copy2(root/'COMPATIBILITY.json', payload/'COMPATIBILITY.json')
         for notice in ('LICENSE', 'THIRD-PARTY-NOTICES.txt', 'GO-LICENSE.txt'):
             shutil.copy2(root/notice, payload/notice)
-        shutil.copy2(root/'docs'/f'TESTING-{version}.md', payload/f'TESTING-{version}.md')
+        for guide in guide_names(version):
+            shutil.copy2(root/'docs'/guide, payload/guide)
         (payload/'bootstrap').mkdir()
         for name in HASH_FILES:
             shutil.copy2(bootstrap/name, payload/'bootstrap'/name)

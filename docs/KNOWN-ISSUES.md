@@ -1,5 +1,25 @@
 # Known issues and limits
 
+## Local Windows RC8 parallel download update
+
+### Raw Blocks recovery after Bitcoin peers reconnect
+
+Reported 18 December 2026 on Windows. A running Timeline job can stop with `WAITING_FOR_PEERS` if the network goes offline, peers are disabled, or no eligible peer supplies a block. After peers return, the warning can remain on screen and the run can stay idle, including after reopening Gateway. Users may have to press Play again.
+
+**Observed case.** The saved range ended at 454,393. With ten peers connected, Gateway showed the old warning for block 454,394 and had no requests in flight. A single retry through Gateway verified and saved that block. The original cause of the interruption is unconfirmed.
+
+**Expected recovery.** Remember that the run was waiting for peers. When peer access is enabled again and a suitable peer becomes available, automatically retry the first missing block within the approved range, including after reopening Gateway. Show the current waiting or retry state, clear the stale warning on success and continue without another Play click. Preserve saved progress and avoid duplicate downloads. Respect explicit Pause, Stop, offline and local-only choices. Keep validation failures separate from temporary peer failures.
+
+**Regression check.** Interrupt an active run by disabling peer access. Restore peers both in the same session and after relaunch. Verify automatic continuation in both cases, then repeat with an explicit Pause or Stop and confirm the run stays idle.
+
+**Local update.** A newly reviewed, standalone Raw Blocks run with Keep all and peer access now runs in Gateway. It checks the approved header boundaries and retained coverage before requesting missing blocks in parallel. Pending work retries on temporary peer failures and reopens with the same profile. Pause and Stop remain explicit. The older coordinated setup record and previous browser jobs do not grant a new download.
+
+Compatible mixed Table fields catch up from their own first gaps and advance in bounded rounds with Raw Blocks first wherever armed. Temporary peer payloads can be shared across a 16-height window and are released at its end. The shared pool allows 64,000,000 bytes across windows and expires abandoned entries after ten idle minutes. The separate downloader reserves up to 64 MiB. No cap was added to deliberate Keep all storage. The general cache limit does not prune retained Raw Blocks.
+
+**Scope.** Mixed and rolling jobs are still owned by the open browser page. Reopen their review after closing it. Stateful history, fixed dependencies, secondary construction, rolling windows and indivisible calculation receipts keep their own boundaries. A failure, a changed source, or withdrawal of temporary data may require another read. The six native Header fields remain in Table. Timeline shows one checked Headers row.
+
+## Earlier release notes and limits
+
 Gateway 0.7.1 is a public testing release. See [status](STATUS.md) for completed checks and hosted delivery acceptance.
 
 The working 0.7.2 inscription build is separate from those published downloads. Its content viewport and Lean/Full indexing require their own validation. Related transaction locator construction and Gateway peers remain gated; a conventional inscription ID or recursive reference may have no known block location. Positional content retrieval does not prove global numbering, ownership or parent-child provenance. See [the new test guide](TESTING-0.7.2.md).

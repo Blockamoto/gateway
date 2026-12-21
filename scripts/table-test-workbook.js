@@ -31,6 +31,7 @@ async function request(action, args) {
   worker.postMessage = message => { reply = structuredClone(message); };
   await worker.onmessage({ data: { id: ++id, action, ...args } });
   assert.equal(reply.id, id);
+  if(reply.childCapacity)throw Object.assign(Error(reply.error),{childCapacity:reply.childCapacity});
   assert.ifError(reply.error);
   return reply.result;
 }

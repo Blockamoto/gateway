@@ -109,6 +109,9 @@ func stripBlockWitness(block []byte) ([]byte, error) {
 	if len(block) < 81 {
 		return nil, fmt.Errorf("short block")
 	}
+	if len(block) > maxMessageSize {
+		return nil, fmt.Errorf("block weight exceeds limit")
+	}
 	p := &byteParser{b: block, off: 80}
 	txCount, txCountRaw, err := p.varIntRaw()
 	if err != nil {
@@ -192,24 +195,8 @@ func stripBlockWitness(block []byte) ([]byte, error) {
 
 		if segwit {
 			for j := uint64(0); j < vinCount; j++ {
-				items, _, err := p.varIntRaw()
-				if err != nil {
+				if _, err := p.witnessStack(int(vinCount-j-1), false); err != nil {
 					return nil, err
-				}
-				if items > 100000 {
-					return nil, fmt.Errorf("implausible witness item count")
-				}
-				for k := uint64(0); k < items; k++ {
-					itemLen, _, err := p.varIntRaw()
-					if err != nil {
-						return nil, err
-					}
-					if itemLen > uint64(p.remaining()) {
-						return nil, io.ErrUnexpectedEOF
-					}
-					if _, err := p.read(int(itemLen)); err != nil {
-						return nil, err
-					}
 				}
 			}
 		}

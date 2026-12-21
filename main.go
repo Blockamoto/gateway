@@ -21,6 +21,7 @@ import (
 )
 
 type app struct {
+	rawRange               rawRangeController
 	mobileDNS              *mobileResolver
 	shippedHashes          []byte // immutable before workers start
 	tableBlockCache        tableBlockCache
@@ -133,6 +134,7 @@ type app struct {
 	skinDir          string
 	skinName         string
 	runtimeURL       string
+	browserNamespace string
 	domainBridge     *domainBridge
 	browserCompanion browserCompanionState
 }
@@ -317,6 +319,22 @@ func main() {
 	} else {
 		a.skinDir, a.skinName = dir, name
 	}
+	// Reserve the browser origin before any network workers start. The data
+	// directory is already locked, so only this process can assign its port.
+	var ln net.Listener
+	if !cliOnly {
+		explicit := tableMobileBuild != ""
+		flag.Visit(func(f *flag.Flag) {
+			if f.Name == "http" {
+				explicit = true
+			}
+		})
+		ln, a.browserNamespace, err = listenProfileHTTP(dataDir, *httpAddr, explicit)
+		if err != nil && !explicit && !*noOpen && !*background {
+			showProfileOriginError(err)
+		}
+		fatalIf(err)
+	}
 	a.gatewayListen = strings.TrimSpace(*gatewayListenFlag)
 	a.source = newOverlayServer(a)
 	if !cliOnly {
@@ -349,8 +367,10 @@ func main() {
 	})
 
 	mobileStage("listener")
-	ln, err := net.Listen("tcp", *httpAddr)
-	fatalIf(err)
+	if ln == nil {
+		ln, err = net.Listen("tcp", *httpAddr)
+		fatalIf(err)
+	}
 	url := "http://" + ln.Addr().String()
 
 	mux := http.NewServeMux()
@@ -421,6 +441,7 @@ func main() {
 	fmt.Printf("Local API: v%d · skin API v%d · skin %s\n", localAPIVersion, skinAPIVersion, a.activeSkinName())
 	fmt.Println()
 
+	a.restoreRawRange()
 	a.resumeSyncIfNeeded()
 	go func() {
 		time.Sleep(350 * time.Millisecond)

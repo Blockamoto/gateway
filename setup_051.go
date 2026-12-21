@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -132,7 +133,7 @@ func (a *app) saveSetupRawRange(enabled bool, revision uint64, fullHistory bool)
 	}
 	prior := cloneIndexRunDocument(a.indexRunState)
 	view := setupRetentionFor(prior)
-	if view.Locked || view.Revision != revision {
+	if view.Locked || a.rawRange.snapshot().locked() || view.Revision != revision {
 		return fmt.Errorf("timeline changed or busy. Reopen setup to refresh your Raw Blocks choice")
 	}
 	if view.Enabled == enabled && prior.Configured && !fullHistory {
@@ -214,6 +215,7 @@ func (a *app) setupSnapshot() map[string]any {
 	}
 	run := a.indexRunSnapshot()
 	retention := setupRetentionFor(run)
+	retention.Locked = retention.Locked || a.rawRange.snapshot().locked()
 	if progress.FirstRecipe != nil {
 		if run.Configured && run.Error == "" {
 			// Present the current Timeline selection without rewriting old setup records.
@@ -234,15 +236,16 @@ func (a *app) setupSnapshot() map[string]any {
 	return map[string]any{"index_free_bytes": available, "retention": retention, "portable_preview": portablePreviewBuild != "", "progress": progress, "mode": mode, "version": appVersion, "data_directory": a.dataDir, "index_directory": gatewayIndexSelection(a.dataDir), "show_automatically": shouldShowSetup(settings.Onboarded, progress.Completed), "settings": settings.public(), "core": inspectCore(settings), "core_store": a.coreStoreStatusView(), "mounted_preparation": mountedPreparationInfo(settings), "system": setupStartupStatus(exe), "headers": a.getStatus(), "network": network, "pending": pending, "note": "Completing setup records your choices. Connectivity and data readiness remain separate live states."}
 }
 
-// Caller holds setupMu until both completion records agree. Keep the exact
-// prior document for rollback, including fields from newer Gateway versions.
-func (a *app) saveSetupProgress(progress setupProgress, complete bool) error {
+// Caller holds setupMu until progress and any paired write agree. Write
+// progress first so a failed setup save can never arm a new Timeline run.
+// Keep the exact prior document for rollback, including unknown fields.
+func (a *app) saveSetupProgress(progress setupProgress, commit func() error) error {
 	path := a.setupPath()
 	b, err := json.MarshalIndent(progress, "", "  ")
 	if err != nil {
 		return err
 	}
-	if !complete {
+	if commit == nil {
 		return atomicWriteBytes(path, b)
 	}
 	previous, readErr := os.ReadFile(path)
@@ -252,7 +255,7 @@ func (a *app) saveSetupProgress(progress setupProgress, complete bool) error {
 	if err = atomicWriteBytes(path, b); err != nil {
 		return err
 	}
-	if err = a.updateSettings(func(s *appSettings) { s.Onboarded = true }); err == nil {
+	if err = commit(); err == nil {
 		return nil
 	}
 	var rollback error
@@ -344,20 +347,13 @@ func (a *app) handleSetup(w http.ResponseWriter, r *http.Request) {
 			s.Browser = q.Browser
 			s.Profile = q.Profile
 		}
-		if q.FirstRecipe != nil {
-			if q.Activate && q.FirstRecipe.Blocks {
-				a.settingsMu.RLock()
-				blocked := a.settings.NetworkDisabled || a.settings.HeadersPaused && !a.settings.AwaitingFirstRecipe
-				a.settingsMu.RUnlock()
-				if blocked {
-					a.setupMu.Unlock()
-					jsonError(w, 409, fmt.Errorf("enable networking and resume headers before starting Raw blocks"))
-					return
-				}
-			}
-			if err := a.configureBaseRecipe(r.Context(), &s, *q.FirstRecipe, false); err != nil {
+		if q.FirstRecipe != nil && q.Activate && q.FirstRecipe.Blocks {
+			a.settingsMu.RLock()
+			blocked := a.settings.NetworkDisabled || a.settings.HeadersPaused && !a.settings.AwaitingFirstRecipe
+			a.settingsMu.RUnlock()
+			if blocked {
 				a.setupMu.Unlock()
-				jsonError(w, 409, err)
+				jsonError(w, 409, fmt.Errorf("enable networking and resume headers before starting Raw blocks"))
 				return
 			}
 		}
@@ -376,14 +372,37 @@ func (a *app) handleSetup(w http.ResponseWriter, r *http.Request) {
 		a.settingsMu.RLock()
 		initial := q.Action == "complete" && a.settings.AwaitingFirstRecipe && !a.settings.NetworkDisabled && s.FirstRecipe != nil
 		a.settingsMu.RUnlock()
-		e := a.saveSetupProgress(s, q.Action == "complete")
+		var e error
+		var admissionRevision uint64
+		switch {
+		case q.FirstRecipe != nil:
+			admissionRevision, e = a.configureBaseRecipe(r.Context(), &s, *q.FirstRecipe, q.Revision)
+		case q.Action == "complete":
+			if s.FirstRecipe != nil {
+				view := setupRetentionFor(a.indexRunSnapshot())
+				if q.Revision != nil && *q.Revision != view.Revision && !(view.Locked && view.Enabled == s.FirstRecipe.Blocks) {
+					e = errSetupTimelineChanged
+					break
+				}
+				admissionRevision = view.Revision
+			}
+			e = a.saveSetupProgress(s, func() error {
+				return a.updateSettings(func(s *appSettings) { s.Onboarded = true })
+			})
+		default:
+			e = a.saveSetupProgress(s, nil)
+		}
 		a.setupMu.Unlock()
 		if e != nil {
-			jsonError(w, 500, e)
+			code := http.StatusInternalServerError
+			if errors.Is(e, errSetupTimelineChanged) || errors.Is(e, errSetupTimelineLocked) {
+				code = http.StatusConflict
+			}
+			jsonError(w, code, e)
 			return
 		}
 		if initial || (q.Activate && q.Action == "save" && q.FirstRecipe != nil) {
-			if err := a.enterBaseRecipe(r.Context(), s, q.Activate); err != nil {
+			if err := a.enterBaseRecipe(r.Context(), s, q.Activate, admissionRevision); err != nil {
 				jsonError(w, 409, fmt.Errorf("Setup saved. Could not start the Base recipe: %w. Review Timeline and press Play", err))
 				return
 			}

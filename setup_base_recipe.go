@@ -2,17 +2,21 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+)
+
+var (
+	errSetupTimelineChanged = errors.New("Timeline changed. Reopen setup or settings to refresh your Base recipe")
+	errSetupTimelineLocked  = errors.New("finish the current run before changing the Base selection")
 )
 
 // Setup selects native consumers. It never writes track definitions, changes
 // another consumer's range, or resumes a user's paused admission.
-func (a *app) configureBaseRecipe(ctx context.Context, s *setupProgress, choice firstRecipeOptions, migration bool) error {
+// Caller holds setupMu. Keep indexRunMu through both durable writes.
+func (a *app) configureBaseRecipe(ctx context.Context, s *setupProgress, choice firstRecipeOptions, revision *uint64) (uint64, error) {
 	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if migration {
-		return nil
+		return 0, err
 	}
 	choice.Headers, choice.Hashes = true, true
 	id := "headers"
@@ -23,16 +27,28 @@ func (a *app) configureBaseRecipe(ctx context.Context, s *setupProgress, choice 
 	a.indexRunMu.Lock()
 	defer a.indexRunMu.Unlock()
 	if err := a.loadIndexRunLocked(); err != nil {
-		return err
+		return 0, err
 	}
 	prior := cloneIndexRunDocument(a.indexRunState)
 	retention := setupRetentionFor(prior)
-	if s.BaseRecipeID == id && s.FirstRecipe != nil && *s.FirstRecipe == choice && retention.Enabled == choice.Blocks {
-		return nil
+	unchanged := s.BaseRecipeID == id && s.FirstRecipe != nil && *s.FirstRecipe == choice && retention.Enabled == choice.Blocks
+	if retention.Locked || a.rawRange.snapshot().locked() {
+		// Live progress may have advanced the revision while this read-only
+		// choice was on screen. Leave the admitted run entirely alone.
+		if unchanged {
+			return prior.Revision, a.saveSetupProgress(*s, nil)
+		}
+		return 0, errSetupTimelineLocked
 	}
-	if retention.Locked {
-		return fmt.Errorf("finish the current run before changing the Base selection")
+	// Older setup clients can still initialize a fresh profile. A subsequent
+	// change requires the revision shown when the user made the choice.
+	if revision != nil && *revision != prior.Revision || revision == nil && prior.Configured && !unchanged {
+		return 0, errSetupTimelineChanged
 	}
+	if unchanged {
+		return prior.Revision, a.saveSetupProgress(*s, nil)
+	}
+	var commit func() error
 	req := cloneIndexRunDocument(prior).Prepared
 	if c, found := runSelection(req, "blocks"); choice.Blocks || (found && c.Armed) {
 		fresh := !prior.Configured && req.In == nil && req.Out == nil && len(req.Consumers) == 0
@@ -51,22 +67,26 @@ func (a *app) configureBaseRecipe(ctx context.Context, s *setupProgress, choice 
 		}
 		normalized, err := normalizeStoredIndexRunRequest(req)
 		if err != nil {
-			return err
+			return 0, err
 		}
-		a.indexRunState.Prepared = normalized
-		a.indexRunState.Configured = true
-		if err = a.persistIndexRunLocked(); err != nil {
-			a.indexRunState = prior
-			return err
+		commit = func() error {
+			a.indexRunState.Prepared = normalized
+			a.indexRunState.Configured = true
+			if err := a.persistIndexRunLocked(); err != nil {
+				a.indexRunState = prior
+				return err
+			}
+			return nil
 		}
 	}
 	s.BaseRecipeID, s.BaseRecipeRevision, s.FirstRecipe = id, "", &choice
-	return nil
+	err := a.saveSetupProgress(*s, commit)
+	return a.indexRunState.Revision, err
 }
 
 type setupAdmissionKey struct{}
 
-func (a *app) enterBaseRecipe(ctx context.Context, s setupProgress, explicit bool) error {
+func (a *app) enterBaseRecipe(ctx context.Context, s setupProgress, explicit bool, revision uint64) error {
 	a.settingsMu.RLock()
 	settings := a.settings
 	a.settingsMu.RUnlock()
@@ -78,6 +98,9 @@ func (a *app) enterBaseRecipe(ctx context.Context, s setupProgress, explicit boo
 		return nil
 	}
 	if s.FirstRecipe.Blocks {
+		if d.Revision != revision {
+			return errSetupTimelineChanged
+		}
 		if settings.NetworkDisabled || settings.HeadersPaused && !settings.AwaitingFirstRecipe {
 			return fmt.Errorf("enable networking and resume headers before starting Raw blocks")
 		}

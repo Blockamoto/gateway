@@ -255,10 +255,14 @@ async function check(browser){
     await value.waitFor();
     assert.equal((await status()).armed,0);
     if(moving)return await windows();
-    // Headers need no block downloads. Large selections show the configured source.
-    const header=track('blocks.block_hash');
-    await action(header,'arm');await review();
-    assert(!await source.isVisible());await cancel();await action(header,'arm');
+    // Height and hash are always covered by checked headers. They cannot
+    // start an independent download or change what Play will review.
+    await branch('headers');
+    for(const id of ['blocks.height','blocks.block_hash']){
+      assert.equal(await track(id).locator('.tf-arm,.tf-live,.tf-range').count(),0);
+      assert.deepEqual(await coverage(track(id)),await coverage(track('source.header')));
+    }
+    assert.equal((await status()).armed,0);
     await action(value,'arm');await review();
     assert.match(await source.innerText(),/Bitcoin peers for missing blocks/);
     await cancel();

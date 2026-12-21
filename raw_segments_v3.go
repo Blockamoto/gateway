@@ -29,18 +29,46 @@ var rawSegmentSnapshotMu sync.RWMutex
 var rawSegmentMagic = [8]byte{'G', 'W', 'R', 'A', 'W', '3', '\r', '\n'}
 
 type verifiedBlockBytes struct {
-	Hash         string
-	Height       int64
-	Transactions uint64
-	SHA          [32]byte
-	Header       [80]byte
-	Bytes        int
+	verifiedBlockIdentity
+	// Private, process-local parser receipt. Never deserialize a trusted
+	// summary from a catalog, block view, recipe or peer.
+	original verifiedBlockIdentity
+}
+
+type verifiedBlockIdentity struct {
+	headerMatched      bool
+	shippedHashMatched bool
+	strippedBytes      int
+	Hash               string
+	Height             int64
+	Transactions       uint64
+	SHA                [32]byte
+	Header             [80]byte
+	Bytes              int
 }
 
 func newVerifiedBlockBytes(height int64, hash string, count uint64, raw []byte) *verifiedBlockBytes {
-	p := &verifiedBlockBytes{Hash: hash, Height: height, Transactions: count, SHA: sha256.Sum256(raw), Bytes: len(raw)}
+	p := &verifiedBlockBytes{verifiedBlockIdentity: verifiedBlockIdentity{Hash: hash, Height: height, Transactions: count, SHA: sha256.Sum256(raw), Bytes: len(raw)}}
 	copy(p.Header[:], raw[:80])
 	return p
+}
+
+// Keep the historical rule context only for bytes tied to the original
+// private parser receipt. Never promote a caller-supplied height, decoded
+// verification flags or a header reconstructed from the body itself.
+func (v blockView) recheckTarget(raw []byte) blockTarget {
+	t := blockTarget{Height: v.Height, HashDisplay: v.Hash}
+	p := v.verifiedRawProof
+	if p == nil || p.Height != v.Height || p.Hash != v.Hash || p.Bytes != len(raw) || len(raw) < 81 || !bytes.Equal(raw[:80], p.Header[:]) || sha256.Sum256(raw) != p.SHA {
+		return t
+	}
+	if p.headerMatched {
+		t.ExpectedHeader = p.Header[:]
+	}
+	if p.shippedHashMatched {
+		t.ChainAuthority = shippedHashAuthority
+	}
+	return t
 }
 
 type rawSegmentLocation struct {

@@ -328,6 +328,13 @@ func (a *app) collectSegment(ctx context.Context, h tableSegmentHead, limit, max
 	if err != nil {
 		return nil, "", err
 	}
+	window, err := a.leadTableRound(ctx, peers, from, to, headers)
+	if err != nil {
+		return nil, "", err
+	}
+	if window != nil {
+		defer window.Close()
+	}
 	s := &bitcoinFieldSet{meta: newBitcoinFieldMeta(from, to, h.Plan.Fields)}
 	blocked := ""
 	for height := from; height <= to; height++ {

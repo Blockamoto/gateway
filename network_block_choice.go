@@ -43,6 +43,14 @@ func blockTargetEligible(s *bitcoinSession, t blockTarget) bool {
 	return t.Height >= 0 && tip >= t.Height && tip-t.Height < 286 && s.peer.services&nodeNetworkLimitedService != 0
 }
 func (n *bitcoinNetwork) reserveBlockTarget(tried map[string]bool, t blockTarget) *bitcoinSession {
+	return n.reserveBlockSlot(tried, t, -1)
+}
+
+// Give a broad Raw window a shallow initial queue on each transport.
+// If the pool is returning a wave of bodies per second, allow pipelining
+// to hide latency. A negative flow count means unrestricted foreground
+// or regular window demand. Never score or rank an individual peer.
+func (n *bitcoinNetwork) reserveBlockSlot(tried map[string]bool, t blockTarget, recent int) *bitcoinSession {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	rows := []*bitcoinSession{}
@@ -60,6 +68,9 @@ func (n *bitcoinNetwork) reserveBlockTarget(tried map[string]bool, t blockTarget
 	if len(rows) == 0 {
 		return nil
 	}
+	if recent >= 0 && len(rows) >= 4 && recent < len(rows) && rows[0].blockWork.active >= max(1, (coreBlocksPerPeer/2)/len(rows)) {
+		return nil
+	}
 	// Round-robin ties rather than ranking ping, last-success age, or throughput.
 	equal := 1
 	for equal < len(rows) && rows[equal].blockWork.active == rows[0].blockWork.active {
@@ -71,10 +82,34 @@ func (n *bitcoinNetwork) reserveBlockTarget(tried map[string]bool, t blockTarget
 	return s
 }
 func (n *bitcoinNetwork) hasUntriedBlockProvider(tried map[string]bool, t blockTarget) bool {
+	return n.canAcquireBlock(tried, t, time.Time{})
+}
+
+// A zero deadline asks only about connected, eligible peers. An explicit
+// read can also wait for the managed pool's existing work. Never start a
+// dial here, bypass a backoff or count a pending connection as eligible.
+func (n *bitcoinNetwork) canAcquireBlock(tried map[string]bool, t blockTarget, connectUntil time.Time) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	for _, s := range n.sessions {
 		if !tried[s.peer.addr] && !s.blockWork.missing[t.HashRaw] && blockTargetEligible(s, t) {
+			return true
+		}
+	}
+	if connectUntil.IsZero() || !n.poolStarted || n.ctx.Err() != nil || !n.now().Before(connectUntil) {
+		return false
+	}
+	if len(n.dialing) > 0 {
+		return true
+	}
+	if n.bitcoinOutboundCountLocked(false) >= bitcoinConnectionLimit || !n.nextDial.Before(connectUntil) {
+		return false
+	}
+	if n.bootstrapBusy || !n.noBootstrap && n.bootstrapAt.IsZero() && n.needsArchivalPeerLocked() {
+		return true
+	}
+	for addr, row := range n.addresses {
+		if !tried[addr] && n.sessions[addr] == nil && row.RetryAfter.Before(connectUntil) {
 			return true
 		}
 	}

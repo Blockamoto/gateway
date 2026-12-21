@@ -146,7 +146,7 @@
         (dependent.length?dependent.join(', ')+needs+(raw?'those bytes too.':'saving complete block bytes on this device.'):'');
       configuredPeers=false;
       if(network.hidden)return;
-      const following=enabled().some(f=>jobs.state(f.id).live&&!rows.get(f.id).proposal.cap);
+      const following=enabled().some(f=>rows.get(f.id).body&&jobs.state(f.id).live&&!rows.get(f.id).proposal.cap);
       const sizes=[...rows.values()].filter(r=>r.body).map(r=>effective(r.proposal));
       const total=win.GatewayIndexTimeline.normalizeRanges(sizes).reduce((n,p)=>n+p.to-p.from+1,0);
       configuredPeers=info?.enabled===true;
@@ -250,6 +250,7 @@
       const remaining=needed.length&&headers?win.GatewayIndexTimeline.normalizeRanges(needed).reduce((s,p)=>s+p.to-p.from+1,0):0;
       return {headers,remaining,complete:!needed.length};
     }
+    const tabHint='Keep this tab open. Hiding it pauses runs that follow the tip or keep a rolling window.';
     function validate(){
       if(!box.open||inspect)return false;
       const s=stats(),marks=layout.markedRange(),requests=selected();
@@ -261,6 +262,7 @@
       const stale=tip===reviewTip&&reviewHash&&tipHash!==reviewHash;
       const latest=tip!==reviewTip&&requests.some(p=>!p.cap);
       const error=!s.armed?'Arm at least one field.':revision!==signature()?'The selection changed. Reopen the review.':
+        requests.some(p=>jobs.state(p.id).armLocked)?'Wait for the Raw Blocks selection or active run to finish.':
         typed&&marks?.valid===false?marks.reason||'Clear or move the global marks.':
         !height(reviewTip)||!height(tip)?'Waiting for the selected chain. Reopen when it is ready.':
         history?rows.get(history.id).name+' · '+history.issue:
@@ -307,11 +309,13 @@
         for(const source of state.fields)sources.add(source);
       }
       peerOptions(info,needsBody(),raw,dependent);
+      if(!inspect&&chosen.some(f=>f.child))description.textContent+=' Child tables save the selected fields and row positions. Other formula inputs are evaluated as needed.';
       if(lookups&&!inspect)description.textContent+=' Start also indexes each matching saved source in full, using only local data.';
       list.hidden=!chosen.length;
       requirements.textContent=[...sources].map(key=>key.replaceAll('_',' ')).join(', ')+
         '. Shared inputs may also fill related tracks. Only selected calculations run. '+
-        'Keep this tab visible while indexing or following.';
+        (raw&&chosen.length===1&&configuredPeers&&!jobs.state('source.block').keep?
+          'Gateway continues this run when you close the tab. Pause or Stop it on the Timeline.':tabHint);
       detailed.hidden=!chosen.length||inspect;detailed.open=false;
       hint.hidden=!chosen.length;
       confirm.hidden=!chosen.length||inspect;
@@ -327,15 +331,53 @@
       box.close();
       jobs.start(request).catch(e=>layout.notice(e.message));
     };
+    // A category's field actions never change retention. Blocks has a
+    // dedicated shortcut to the one Raw blocks switch, even when collapsed.
+    const fieldMenu=node('dialog',null,'tf-track-move tf-branch-menu');
+    const menuTitle=node('h2'),menuNote=node('p'),buttons=node('div',null,'tf-move-actions');
+    menuTitle.id='tf-branch-actions-title';
+    fieldMenu.setAttribute('aria-labelledby',menuTitle.id);
+    let activeMenu;
+    fieldMenu.onclose=()=>{activeMenu=null;};
+    function setFields(on){
+      const branch=activeMenu;
+      fieldMenu.close();
+      if(!branch?.row.isConnected)return;
+      batch(branch.controlIds,id=>{
+        const state=jobs.state(id);
+        if(state.available&&!state.armLocked)jobs.arm(id,on);
+      });
+    }
+    const armFields=button(null,'Arm fields below',()=>setFields(true));
+    const disarmFields=button(null,'Disarm fields below',()=>setFields(false));
+    buttons.append(button(null,'Cancel',()=>fieldMenu.close()),disarmFields,armFields);
+    fieldMenu.append(menuTitle,menuNote,buttons);doc.body.append(fieldMenu);
+    function groupMenu(track){
+      const menu=button(null,null,()=>{
+        activeMenu=track;
+        const editable=track.controlIds.map(id=>jobs.state(id)).filter(s=>s.available&&!s.armLocked);
+        menuTitle.textContent=track.path||track.label;
+        menuNote.textContent=editable.filter(s=>s.armed).length+' of '+editable.length+
+          ' available fields armed. These actions leave Raw blocks and Headers unchanged. Play reviews your selection.';
+        armFields.disabled=editable.every(s=>s.armed);
+        disarmFields.disabled=!editable.some(s=>s.armed);
+        fieldMenu.showModal();
+      },'Field actions for '+track.label,'tf-branch-actions');
+      menu.setAttribute('aria-haspopup','dialog');
+      track.summary.replaceWith(menu);
+      menu.append(track.summary,node('span','⋯'));
+    }
     function make(track,label,ids,group=false){
       const actions=node('div',null,'tf-track-actions');
       track.controlIds=ids;track.label=label;
-      actions.append(ranges.make(track));
+      if(group&&track.summary&&ids.length)groupMenu(track);
+      if(ids.length)actions.append(ranges.make(track));
       for(const key of ['arm','live']){
+        if(!ids.length&&key!=='arm')continue;
         const action=key==='arm'?'Arm':'Live';
         const control=layout.switchButton(key,action+' '+label);
         control.classList.add('tf-'+key);
-        if(key==='arm')control.onchange=()=>batch(ids,id=>jobs.arm(id,control.checked));
+        if(key==='arm')control.onchange=()=>batch(track.armIds||ids,id=>jobs.arm(id,control.checked));
         else{
           // The switch reflects the committed draft while the dialog is open.
           control.setAttribute('aria-haspopup','dialog');control.setAttribute('aria-controls','tf-live-dialog');
@@ -350,10 +392,13 @@
     function sync(track,states){
       if(!track.controlIds)return;
       const members=track.controlIds.map(id=>states.get(id));
-      const available=members.filter(s=>s.available);
-      ranges.updateButton(track);
+      const armMembers=track.armIds?track.armIds.map(id=>states.get(id)):members;
+      if(track.range)ranges.updateButton(track);
       for(const key of ['arm','live']){
         const control=track[key],arm=key==='arm';
+        if(!control)continue;
+        const available=(arm?armMembers:members).filter(s=>s.available);
+        const label=arm&&track.armIds?'Raw blocks':track.label;
         const valid=arm?available:available.filter(s=>s.armed&&s.historyFrom==null);
         const history=!arm&&available.some(s=>s.historyFrom!=null);
         const selected=valid.filter(s=>active(s,key)).length;
@@ -367,16 +412,16 @@
         control.title=!available.length?members[0]?.message||'No fields in this group':
           history&&!valid.length&&(available.some(s=>s.armed)||available.every(s=>s.historyFrom!=null))?
             win.GatewayTableTrackJobs.historyLiveIssue:
-          !valid.length?'Arm a field before enabling Live · '+limit:verb+' '+track.label+
+          !valid.length?'Arm a field before enabling Live · '+limit:verb+' '+label+
             (arm?' · Start is separate':' · '+limit+' · Only a local Through stops Live'+
               (history?' · Excludes fields that need history':''));
-        if(arm&&valid.length&&valid.every(s=>s.armLocked)){
+        if(valid.length&&valid.every(s=>arm?s.armLocked:s.liveLocked)){
           control.disabled=true;
           control.title='Stop or finish the current run before changing Raw Blocks.';
         }
         if(arm&&!track.group&&available[0]?.secondary?.length)
           control.title+=' · Secondary indexes · '+available[0].secondary.join(', ');
-        control.setAttribute('aria-label',(arm?'Arm ':'Live ')+track.label);
+        control.setAttribute('aria-label',(arm?'Arm ':'Live ')+label);
         if(!arm){
           control.dataset.keep=n==null?'mixed':String(n);
           control.setAttribute('aria-description',control.title);
@@ -389,7 +434,7 @@
           }
         }
       }
-      track.row.dataset.armed=String(members.some(s=>s.armed));
+      track.row.dataset.armed=String(armMembers.some(s=>s.armed));
       const status=members.find(s=>s.state==='error'||s.state==='blocked')||members.find(s=>s.busy)||
         members.find(s=>s.following)||members.find(s=>s.armed);
       if(status)track.row.dataset.job=status.state;
@@ -409,7 +454,7 @@
       // Keep taking samples with the dialog closed. Opening status should
       // never discard the current rate or count time spent paused.
       const s=jobs.status(),plan=box.open?describeRows():null;
-      if(s.state==='error'&&s.message){
+      if((s.state==='error'||s.state==='blocked'&&!running(s))&&s.message){
         if(lastError!==s.message){
           reason.textContent=s.message;
           failure.hidden=false;
@@ -425,7 +470,7 @@
       if(inspect){
         description.textContent=[s.armed&&number(s.armed)+' armed',s.message].filter(Boolean).join(' · ');
         stop.disabled=stop.hidden=!running(s);
-        hint.textContent=running(s)?'Stopping keeps completed blocks. Hiding or closing this tab stops indexing.':
+        hint.textContent=running(s)?'Stopping keeps completed blocks. '+tabHint:
           'Close this window to review a new range.';
       }else validate();
     }

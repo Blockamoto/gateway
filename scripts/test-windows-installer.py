@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PAYLOAD_FILES = (
     'GatewayClient.exe', 'GatewayOnDemand.exe',
     'GatewayUpdateHelper.exe', 'COMPATIBILITY.json', 'TESTING-__GATEWAY_VERSION__.md',
+    'INDEXING-GUIDE.md', 'GLOBAL-TABLES.md', 'CHILD-TABLES.md', 'TABLE-SECONDARY-INDEXES.md', 'TABLE-TIMELINE.md',
     'LICENSE', 'THIRD-PARTY-NOTICES.txt', 'GO-LICENSE.txt',
     'bootstrap/hashes-mainnet.bin', 'bootstrap/hashes-mainnet.json',
 )
@@ -77,6 +78,7 @@ INSTALL_TESTS = r'''
 package main
 
 import (
+    "./internal/testlink"
     "bytes"
     "errors"
     "encoding/json"
@@ -92,6 +94,7 @@ import (
 
 var fixtureManaged = []string{
     "GatewayClient.exe", "GatewayOnDemand.exe",
+    "INDEXING-GUIDE.md", "GLOBAL-TABLES.md", "CHILD-TABLES.md", "TABLE-SECONDARY-INDEXES.md", "TABLE-TIMELINE.md",
     "GatewayUpdateHelper.exe", "COMPATIBILITY.json", "TESTING-__GATEWAY_VERSION__.md", "LICENSE", "THIRD-PARTY-NOTICES.txt", "GO-LICENSE.txt", "installed.marker", "update-defaults.json",
     filepath.Join("bootstrap", "hashes-mainnet.bin"),
     filepath.Join("bootstrap", "hashes-mainnet.json"),
@@ -180,7 +183,7 @@ func TestInstallerUpdateChoicesReachFirstLaunchPreference(t *testing.T) {
 }
 
 func TestInstallerLockedPayloadRollsBackEveryReplacedFile(t *testing.T) {
-    for _, name := range []string{"GatewayUpdateHelper.exe", "COMPATIBILITY.json", "GO-LICENSE.txt", "update-defaults.json", filepath.Join("bootstrap", "hashes-mainnet.bin"), filepath.Join("bootstrap", "hashes-mainnet.json")} {
+    for _, name := range []string{"GatewayUpdateHelper.exe", "COMPATIBILITY.json", "GLOBAL-TABLES.md", "GO-LICENSE.txt", "update-defaults.json", filepath.Join("bootstrap", "hashes-mainnet.bin"), filepath.Join("bootstrap", "hashes-mainnet.json")} {
         t.Run(name, func(t *testing.T) {
             root := fixtureInstallation(t)
             path, err := syscall.UTF16PtrFromString(filepath.Join(root, name))
@@ -201,6 +204,71 @@ func TestInstallerLockedPayloadRollsBackEveryReplacedFile(t *testing.T) {
             if _, err := os.Stat(filepath.Join(root, "Uninstall Gateway Client.exe")); !os.IsNotExist(err) {
                 t.Fatalf("replacement failure created uninstaller: %v", err)
             }
+        })
+    }
+}
+
+func TestInstallerLockedUninstallerKeepsExistingInstall(t *testing.T) {
+    root := fixtureInstallation(t)
+    name := "Uninstall Gateway Client.exe"
+    path := filepath.Join(root, name)
+    if err := os.WriteFile(path, []byte("old:"+name), 0600); err != nil { t.Fatal(err) }
+    ptr, err := syscall.UTF16PtrFromString(path)
+    if err != nil { t.Fatal(err) }
+    handle, err := syscall.CreateFile(ptr, syscall.GENERIC_READ, syscall.FILE_SHARE_READ, nil,
+        syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL, 0)
+    if err != nil { t.Fatal(err) }
+    err = install(root, false, false, false, false, false, "notify")
+    if closeErr := syscall.CloseHandle(handle); closeErr != nil { t.Fatal(closeErr) }
+    if err == nil { t.Fatal("locked uninstaller replacement unexpectedly succeeded") }
+    assertPreserved(t, root, append(append([]string{}, fixtureManaged...), name))
+}
+
+func TestInstallerPreservesConflictingDirectories(t *testing.T) {
+    for _, name := range []string{"LICENSE", "Uninstall Gateway Client.exe", filepath.Join("bootstrap", "hashes-mainnet.bin")} {
+        t.Run(name, func(t *testing.T) {
+            root := t.TempDir()
+            nested := filepath.Join(name, "keep.txt")
+            if err := os.MkdirAll(filepath.Join(root, name), 0755); err != nil { t.Fatal(err) }
+            if err := os.WriteFile(filepath.Join(root, nested), []byte("old:"+nested), 0600); err != nil { t.Fatal(err) }
+            if err := install(root, false, false, false, false, false, "notify"); err == nil {
+                t.Fatal("installer accepted a directory at a managed file path")
+            }
+            assertPreserved(t, root, []string{nested})
+            if _, err := os.Stat(filepath.Join(root, "GatewayClient.exe")); !os.IsNotExist(err) {
+                t.Fatal("installer left a partial build")
+            }
+        })
+    }
+}
+
+func TestInstallerRefusesRedirectedPaths(t *testing.T) {
+    for _, name := range []string{"root", "ancestor", "bootstrap", "LICENSE"} {
+        t.Run(name, func(t *testing.T) {
+            dir := t.TempDir()
+            root := filepath.Join(dir, "app")
+            original := t.TempDir()
+            link := root
+            switch name {
+            case "ancestor": root = filepath.Join(root, "nested")
+            case "bootstrap", "LICENSE":
+                if err := os.Mkdir(root, 0755); err != nil { t.Fatal(err) }
+                link = filepath.Join(root, name)
+            }
+            if name == "LICENSE" {
+                original = filepath.Join(original, "elsewhere.txt")
+                if err := os.WriteFile(original, []byte("unchanged"), 0600); err != nil { t.Fatal(err) }
+            }
+            testlink.Make(t, original, link)
+            if err := install(root, false, false, false, false, false, "notify"); err == nil {
+                t.Fatal("installer accepted a redirected destination")
+            }
+            if name == "LICENSE" {
+                if b, err := os.ReadFile(original); err != nil || string(b) != "unchanged" { t.Fatal("external file changed", err) }
+            } else if entries, err := os.ReadDir(original); err != nil || len(entries) != 0 {
+                t.Fatal("wrote through directory link", entries, err)
+            }
+            if _, err := os.Lstat(link); err != nil { t.Fatal("removed link", err) }
         })
     }
 }
@@ -431,6 +499,7 @@ class InstallerTests(unittest.TestCase):
         (folder / 'main.go').write_text(source, encoding='utf-8')
         shutil.copytree(ROOT / 'internal/appdir', folder / 'internal/appdir')
         shutil.copytree(ROOT / 'internal/cleanup', folder / 'internal/cleanup')
+        shutil.copytree(ROOT / 'internal/testlink', folder / 'internal/testlink')
         payload = folder / 'payload'
         payload.mkdir()
         for file in PAYLOAD_FILES:
@@ -500,6 +569,9 @@ class InstallerTests(unittest.TestCase):
         result = self.command([self.go, 'test', '-v', '.'], self.install)
         self.assertIn('TestInstallerCopiesHelperCompatibilityAndPreservesUserFiles', result.stdout)
         self.assertIn('TestInstallerLockedPayloadRollsBackEveryReplacedFile', result.stdout)
+        self.assertIn('TestInstallerLockedUninstallerKeepsExistingInstall', result.stdout)
+        self.assertIn('TestInstallerPreservesConflictingDirectories', result.stdout)
+        self.assertIn('TestInstallerRefusesRedirectedPaths', result.stdout)
         self.assertIn('TestNativeShortcutRoundTripAndRemoval', result.stdout)
         self.assertIn('TestNativeShortcutRejectsInvalidPathsAndReportsSaveErrors', result.stdout)
         self.assertIn('TestShortcutFailureDoesNotInterruptInstallOrRemoval', result.stdout)
@@ -523,6 +595,9 @@ class InstallerTests(unittest.TestCase):
         sentinel.write_text('keep profile')
         neighbor = app / 'unrelated.txt'
         neighbor.write_text('keep neighbor')
+        guides = [app / name for name in PAYLOAD_FILES if name.endswith('.md')]
+        for guide in guides:
+            guide.write_text('managed test guide')
         binary = app / 'Uninstall Gateway Client.exe'
         shutil.copyfile(self.cleanup_binary, binary)
         self.command([str(binary), '-uninstall', '-quiet'], self.cleanup_fixture, env)
@@ -530,6 +605,8 @@ class InstallerTests(unittest.TestCase):
         while binary.exists() and time.monotonic() < deadline:
             time.sleep(.1)
         self.assertFalse(binary.exists(), 'uninstaller executable remained after its process exited')
+        for guide in guides:
+            self.assertFalse(guide.exists(), f'installer guide retained {guide.name}')
         self.assertEqual(neighbor.read_text(), 'keep neighbor')
         self.assertEqual(sentinel.read_text(), 'keep profile')
 

@@ -185,15 +185,15 @@
    $('base-estimate').textContent=full?'Full history uses '+cost.blocks+'. Each block includes its header and transactions.':'Headers use '+cost.headers+'. Fetch transactions on demand.';
    $('base-estimate').textContent+=' '+window.GatewayFirstRecipe.storage(baseInfo,full);
  }
- base.onchange=()=>{estimate();readBase()};
+ base.onchange=estimate;
  async function readBase(){
   if(reading)return;
   reading=true;
+  base.disabled=apply.disabled=true;
   try{
    const info=await api('/api/v1/setup');if(!body.isConnected)return;
-   const initial=!baseInfo;
    baseInfo=info;
-   if(initial)base.value=(info.progress.first_recipe?.blocks??info.retention.enabled)?'blocks':'headers';
+   base.value=(info.progress.first_recipe?.blocks??info.retention.enabled)?'blocks':'headers';
    base.disabled=apply.disabled=!!info.retention.locked;
    $('base-result').textContent=info.retention.locked?'Finish the current run to change this recipe.':'';
    estimate();
@@ -203,12 +203,13 @@
  apply.onclick=async()=>{
   const full=base.value==='blocks';base.disabled=apply.disabled=true;
   try{
-   await window.GatewayFirstRecipe.save({headers:true,hashes:true,blocks:full,fullHistory:full},true);
+   baseInfo=await window.GatewayFirstRecipe.save({headers:true,hashes:true,blocks:full,fullHistory:full},true,baseInfo.retention.revision);
    if(!body.isConnected)return;
+   estimate();
    if(panelEmbedded)parent.postMessage({type:'gateway:base-recipe-ready'},location.origin);
    $('base-result').textContent=settings.network_disabled?'Saved. Enable outbound networking to sync.':settings.headers_paused?'Saved. Resume headers in Gateway status when ready.':'Saved. Open Timeline to follow indexing.';
   }catch(e){if(body.isConnected)$('base-result').textContent=e.message}
-  finally{base.disabled=apply.disabled=false}
+  finally{base.disabled=apply.disabled=!!baseInfo?.retention.locked}
  };
  $('settings-index-location').ontoggle=async e=>{
   if(!e.target.open||folder.value)return;

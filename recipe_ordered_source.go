@@ -65,6 +65,10 @@ func recipeVerifiedTree(ctx context.Context, dir, root string) *ordinalTree {
 }
 func recipeVerifiedIndexKey(n uint64) string { return fmt.Sprintf("%016x", n) }
 func recipeVerifiedParse(ctx context.Context, height int64, hash string, raw []byte) (blockView, error) {
+	return recipeVerifiedParseTarget(ctx, blockTarget{Height: height, HashDisplay: hash}, raw)
+}
+func recipeVerifiedParseTarget(ctx context.Context, target blockTarget, raw []byte) (blockView, error) {
+	height, hash := target.Height, target.HashDisplay
 	if ctx == nil {
 		return blockView{}, fmt.Errorf("missing source context")
 	}
@@ -74,7 +78,7 @@ func recipeVerifiedParse(ctx context.Context, height int64, hash string, raw []b
 	if height < 0 || !recipeStoreHashValid(hash) || len(raw) < 81 || len(raw) > rawSegmentBlockBytes {
 		return blockView{}, fmt.Errorf("invalid verified source identity")
 	}
-	block, e := parseBlockDetailed(height, hash, nil, raw, "ordered source verification", false)
+	block, e := parseBlockAtTarget(target, raw, "ordered source verification", false)
 	if e != nil || !integrityVerified(block) {
 		return blockView{}, fmt.Errorf("verified source block invalid: %v", e)
 	}

@@ -13,7 +13,8 @@ func TestSetupFirstRecipe(t *testing.T) {
 	var s setupProgress
 	ctx := context.Background()
 	for _, raw := range []bool{false, true, false, true} {
-		if err := a.configureBaseRecipe(ctx, &s, firstRecipeOptions{Headers: true, Blocks: raw}, false); err != nil {
+		rev := a.indexRunSnapshot().Revision
+		if _, err := a.configureBaseRecipe(ctx, &s, firstRecipeOptions{Headers: true, Blocks: raw}, &rev); err != nil {
 			t.Fatal(err)
 		}
 		if s.FirstRecipe.Blocks != raw || s.BaseRecipeRevision != "" || timelineRawBlocksOn(a.dataDir) != raw {
@@ -56,7 +57,7 @@ func TestSetupArchivedDefinitionReadOnly(t *testing.T) {
 		t.Fatal("rewrote archived definition")
 	}
 	var s setupProgress
-	if err = a.configureBaseRecipe(context.Background(), &s, firstRecipeOptions{Headers: true}, false); err != nil {
+	if _, err = a.configureBaseRecipe(context.Background(), &s, firstRecipeOptions{Headers: true}, nil); err != nil {
 		t.Fatal(err)
 	}
 	check, err := readBTrackFile(a.dataDir, e.ID, "")

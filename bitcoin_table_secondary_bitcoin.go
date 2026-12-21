@@ -59,12 +59,9 @@ func (s *tableSegments) secondarySegmentData(ctx context.Context, pin tableStore
 	// Share the checked head across closures. A large range needs just an
 	// ordinal per opener. openChunk rechecks both the reference page and
 	// the selected data file, even when a directory watch is warm.
-	open := func(ctx context.Context, chunk int, table, field string) (secondaryRows, error) {
+	open := func(ctx context.Context, chunk int) (*bitcoinFieldSet, error) {
 		if err := ctx.Err(); err != nil {
-			return secondaryRows{}, err
-		}
-		if !slices.Contains(columns[table], field) {
-			return secondaryRows{}, errSecondaryBitcoinField
+			return nil, err
 		}
 		set, _, err := head.openChunk(ctx, pin, chunk)
 		if err == nil {
@@ -74,9 +71,27 @@ func (s *tableSegments) secondarySegmentData(ctx context.Context, pin tableStore
 			if ctx.Err() == nil {
 				delete(s.checks, status.ID)
 			}
-			return secondaryRows{}, err
+			return nil, err
 		}
-		return set.secondaryBitcoinRows(ctx, table, field)
+		return set, nil
+	}
+	partFor := func(chunk int, ref tableSegmentRef) secondaryPart {
+		return secondaryPart{Revision: ref.Hash, blocks: bitcoinSpan{ref.From, ref.To}, Open: func(ctx context.Context, table, field string) (secondaryRows, error) {
+			if !slices.Contains(columns[table], field) {
+				return secondaryRows{}, errSecondaryBitcoinField
+			}
+			set, err := open(ctx, chunk)
+			if err != nil {
+				return secondaryRows{}, err
+			}
+			return set.secondaryBitcoinRows(ctx, table, field)
+		}, batch: func(ctx context.Context) (func(context.Context, string, string) (secondaryRows, error), error) {
+			set, err := open(ctx, chunk)
+			if err != nil {
+				return nil, err
+			}
+			return set.secondaryBitcoinRows, nil
+		}}
 	}
 	// Rolling windows are bounded and use a different release protocol.
 	// Only append-only heads have stable full-page digests. The status
@@ -95,9 +110,7 @@ func (s *tableSegments) secondarySegmentData(ctx context.Context, pin tableStore
 				delete(s.checks, status.ID)
 				return secondaryPart{}, err
 			}
-			return secondaryPart{Revision: ref.Hash, Open: func(ctx context.Context, table, field string) (secondaryRows, error) {
-				return open(ctx, chunk, table, field)
-			}}, nil
+			return partFor(chunk, ref), nil
 		}}
 		return data, nil
 	}
@@ -121,9 +134,7 @@ func (s *tableSegments) secondarySegmentData(ctx context.Context, pin tableStore
 			}
 			next, size = ref.To+1, size+ref.Bytes
 			chunk := len(data.Parts)
-			data.Parts = append(data.Parts, secondaryPart{Revision: ref.Hash, Open: func(ctx context.Context, table, field string) (secondaryRows, error) {
-				return open(ctx, chunk, table, field)
-			}})
+			data.Parts = append(data.Parts, partFor(chunk, ref))
 		}
 	}
 	if next != data.To+1 || size != head.Bytes {
@@ -271,7 +282,13 @@ func (s *bitcoinFieldSet) secondaryCoveredRows(ctx context.Context, table, field
 		}
 		return p.set.secondaryBitcoinRow(table, p.start+(row-p.from)), nil
 	}
-	return secondaryRows{Count: count, At: func(i uint32) (any, error) {
+	return secondaryRows{Count: count, order: func(i uint32) (globalPosition, error) {
+		r, err := lookup(i)
+		if err != nil {
+			return globalPosition{}, err
+		}
+		return r.globalPosition(), nil
+	}, At: func(i uint32) (any, error) {
 		r, err := lookup(i)
 		if err != nil {
 			return nil, err

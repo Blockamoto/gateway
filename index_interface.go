@@ -20,6 +20,8 @@ import (
 
 // Both local interfaces delegate state and work to the same index runtime.
 func (a *app) registerIndexRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("/api/v1/table/raw-track/run", a.handleRawRange)
+	mux.HandleFunc("/api/v1/table/raw-track/control", a.handleRawRange)
 	mux.HandleFunc("/api/v1/table/raw-track/retain", a.retainTableRaw)
 	mux.HandleFunc("/api/v1/table/raw-track", a.saveRawTrack)
 	mux.HandleFunc("/api/v1/table/header-fields/stop", a.stopAutomaticHeaderFields)
@@ -28,9 +30,11 @@ func (a *app) registerIndexRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/table/block-hashes", a.handleTableBlockHashes)
 	mux.HandleFunc("/api/v1/table/bitcoin-fields", a.handleBitcoinFields)
 	service := newTableSegments(a)
+	mux.HandleFunc("/api/v1/table/raw-track/release", service.releaseShared)
 	mux.HandleFunc(tableRunsRoute, service.handleRuns)
 	mux.HandleFunc(tableSpaceRoute, service.handleTableSpace)
 	mux.HandleFunc(tableSecondaryRoute, service.handleSecondary)
+	mux.HandleFunc(tableGlobalRoute, service.handleGlobal)
 	mux.HandleFunc(tableSegmentsRoute, service.handle)
 	mux.HandleFunc(tableLiveRoute, service.handle)
 	mux.HandleFunc(tableLiveRunsRoute, service.handleRuns)
@@ -90,6 +94,7 @@ func (a *app) handleIndexPage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'self' 'nonce-"+nonce+"'; connect-src 'self'; worker-src 'self'; img-src 'self' data:"+contentSource+"; media-src"+frameSource+"; frame-src 'self'"+contentSource+"; object-src 'none'; frame-ancestors "+ancestors+"; base-uri 'none'; form-action 'self'")
 	bootstrap, _ := json.Marshal(map[string]any{"content_origin": a.contentURL})
 	page := strings.ReplaceAll(string(body), "__INDEX_NONCE__", nonce)
+	page = strings.Replace(page, "__TABLE_PROFILE__", a.browserNamespace, 1)
 	page = strings.Replace(page, "__INDEX_BOOTSTRAP__", string(bootstrap), 1)
 	io.WriteString(w, page)
 }

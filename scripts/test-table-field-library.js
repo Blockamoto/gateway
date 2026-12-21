@@ -77,11 +77,13 @@ async function main() {
   }
   const original=await fresh(GatewayBitcoinFormulas.definitions);
   const all=lib.select(original,keys);
-  assert.equal(all.book.formulas.length,112);
+  assert.equal(original.book.formulas.length,44);
+  assert.equal(all.book.formulas.length,111);
   assert.deepEqual(all.book.functions,[]);
   const restored=await prepare(JSON.parse(JSON.stringify(all.book)));
   all.verify(restored.engine);
-  const own=Array.from({length:17},(_,i)=>({scope:'blocks',source:'Personal '+i+' = height + 1'}));
+  const free=128-all.book.formulas.length;
+  const own=Array.from({length:free+1},(_,i)=>({scope:'blocks',source:'Personal '+i+' = height + 1'}));
   const exact=await fresh(original.book.formulas.concat(own.slice(1)));
   assert.equal(lib.select(exact,keys).book.formulas.length,128);
   const full=await fresh(original.book.formulas.concat(own));

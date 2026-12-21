@@ -79,6 +79,7 @@ type bitcoinNetwork struct {
 	blockDownloads   *bitcoinBlockDownloads
 	nextDial         time.Time
 	clock            func() time.Time
+	poolStarted      bool // protected by mu
 	noBootstrap      bool
 	allowPrivate     bool
 }
@@ -89,6 +90,7 @@ type bitcoinSession struct {
 	inboundAddrAsked  bool             // protected by n.mu
 	serveQueue        chan message
 	retired           bool                 // protected by n.mu; shutdown is not a peer failure
+	headerOverlap     headerOverlapPoint   // guarded by app.headerSyncMu, connection-local getheaders hint only
 	headerUnavailable bool                 // protected by n.mu; uncorrelated headers timed out
 	bodBudget         sessionServiceBudget // used only by serviceLoop
 	satBudget         sessionServiceBudget // used only by serviceLoop
@@ -134,7 +136,16 @@ func (n *bitcoinNetwork) add(address, source string, services uint64) {
 func (n *bitcoinNetwork) learn(rows []advertisedPeer, supplier string) {
 	n.learnAddresses(rows, supplier)
 }
-func (n *bitcoinNetwork) start() { go n.run() }
+func (n *bitcoinNetwork) start() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.poolStarted || n.ctx.Err() != nil {
+		return
+	}
+	n.poolStarted = true
+	go n.run()
+}
+
 func (n *bitcoinNetwork) stop() {
 	n.cancel()
 	if n.app != nil {

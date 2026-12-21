@@ -43,7 +43,7 @@ async function check(browser){
     if(url.origin!==origin.origin)return route.abort();
     if(!['GET','HEAD'].includes(req.method())&&!['/api/v1/navigate','/api/v1/flow'].includes(url.pathname)){
       writes.push(url.pathname);
-      if(!['/api/v1/table/segments','/api/v1/table/calculations','/api/v1/table/live','/api/v1/table/live/calculations'].includes(url.pathname))
+      if(!['/api/v1/table/segments','/api/v1/table/calculations','/api/v1/table/live','/api/v1/table/live/calculations','/api/v1/table/secondary'].includes(url.pathname))
         return route.abort();
     }
     return route.continue();
@@ -191,24 +191,39 @@ async function check(browser){
       await select(169,170);
       const s=await wait(['blocked']);
       assert.match(s.message,/170|missing|unavailable/i);
+      const banner=ws.locator('.tf-index-error');
+      await banner.waitFor();
+      assert.match(await banner.innerText(),/170|missing|unavailable/i);
+      await hit(banner.getByRole('button',{name:'Dismiss'}));
+      await banner.waitFor({state:'hidden'});
+      assert.equal((await status()).state,'blocked');
       assert.equal(s.following,false);
       assert(!(await coverage(value)).some(x=>x.to>=170),'Missing block was painted as saved');
     }else{
       await formula();await action(running,'arm');
       assert.equal((await status()).armed,2);
+      // A local Through is the hard stop. Global Out alone allows Live
+      // catch-up followed by ongoing tip tracking.
+      await setRange(value.locator('.tf-range'),0,170);
       await select(0,170);
       const s=await wait(['ready']);
       assert.equal(s.following,false,'Hard Out overrides Live');
       const a=await coverage(value),b=await coverage(running);
       assert.deepEqual(a,[{from:0,to:170}]);assert.deepEqual(a,b);
-      const segments=(await endpoint('table/segments')).runs;
-      const results=(await endpoint('table/calculations')).runs;
-      assert(segments.some(r=>r.state==='ready'&&r.from===0&&r.to===170));
-      assert.equal(results.length,1);
-      assert.equal(results[0].state,'ready');
-      assert.equal(results[0].from,0);assert.equal(results[0].to,170);
-      if(stage==='recheck')assert(!writes.includes('/api/v1/table/calculations'),'Reverify without overwriting results');
+      // The Live gap left block 169 saved. Reuse it in place and save
+      // the two missing finite slices, including both endpoints exactly once.
+      const live=await endpoint('table/live');
+      const segments=[...(await endpoint('table/segments')).runs,...live.sources];
+      const results=[...(await endpoint('table/calculations')).runs,...live.runs];
+      for(const group of [segments,results]){
+        assert(group.every(r=>r.state==='ready'));
+        assert.deepEqual(group.map(r=>[r.from,r.to]).sort((x,y)=>x[0]-y[0]),[[0,168],[169,169],[170,170]]);
+      }
+      if(stage==='recheck')assert(!writes.some(p=>p.endsWith('/calculations')),'Reverify without overwriting results');
       await action(running,'arm');
+      await hit(value.locator('.tf-range'));await editor.waitFor();
+      await hit(editor.getByRole('button',{name:'Use global'}));
+      await editor.waitFor({state:'hidden'});
       await select(0,null);
       await wait(['following']);
       await stop.waitFor();await hit(stop);

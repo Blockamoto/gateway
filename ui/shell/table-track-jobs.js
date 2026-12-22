@@ -185,7 +185,7 @@
     // Expiring coverage must never substitute for data requested permanently.
     // At rest, show this track's own retained windows alongside fixed history.
     if(row.owner!==undefined&&(source.owner||null)!==row.owner)return false;
-    if(source.owner&&(!row.windowTag||!source.owner.startsWith(row.windowTag)))return false;
+    if(source.owner&&!(row.wire&&source.fields.includes('block')&&source.fields.includes(row.id))&&(!row.windowTag||!source.owner.startsWith(row.windowTag)))return false;
     return row.needs(source.fields).every(k=>source.fields.includes(k));
   }
   function spans(row,source){
@@ -412,6 +412,11 @@
           const fields=expand?[...r.fields,'expanded']:r.fields;
           tracks.push({...item,id:r.id,fields,keep:t.keep,owner:t.owner||undefined,secondary:r.secondary.length>0});
         }
+      }
+      const parent=tracks.find(t=>t.id==='source.block'&&t.keep);
+      if(parent){
+        for(const t of tracks)if(rows.get(t.id)?.wire&&t.keep===parent.keep&&t.follow===parent.follow&&
+            t.from===parent.from&&t.to===parent.to&&t.allow_peers===parent.allow_peers)t.owner=parent.owner;
       }
       await remoteRequest({action:'start',tracks,books,raw,raw_id:!raw&&rows.get('source.block')?.nativeRun||undefined});
     }

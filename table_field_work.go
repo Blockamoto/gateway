@@ -123,8 +123,8 @@ func (f *fieldRunner) readSources(ctx context.Context) ([]tableSegmentStatus, er
 				if t.Owner != "" && (h.Window == nil || h.Window.Owner != t.Owner) || t.Owner == "" && h.Window != nil {
 					continue
 				}
-				mask, _ := parseBitcoinFields(t.Fields)
-				if h.Plan.Fields&mask == mask || t.ID == "blocks.transaction_count" && h.Plan.Fields.has("block") {
+				mask := f.fieldMask(t.fieldRunTrack)
+				if h.Plan.Fields.provides(mask) {
 					used = true
 					break
 				}
@@ -184,6 +184,9 @@ func (f *fieldRunner) shortSpans(t fieldRunTrack, mask bitcoinFields) []bitcoinS
 	} else if t.ID == "blocks.transaction_count" && !mask.has("expanded") && got.has("block") {
 		mask, _ = parseBitcoinFields([]string{"header", "block"})
 	}
+	if !got.columnar() && mask.columnar() && got.provides(mask) {
+		mask = mask.readMask()
+	}
 	if got&mask != mask {
 		return nil
 	}
@@ -234,10 +237,46 @@ func fieldFirstGap(spans []bitcoinSpan, first, end int64) (int64, int64) {
 	return at, end
 }
 
+// The reviewed Blocks selection and its native rolling expansions have
+// one owner. Publish one reversible object per height. Derived results and
+// standalone extractions retain their own owner and progress.
+func (f *fieldRunner) fieldMask(t fieldRunTrack) bitcoinFields {
+	own, _ := parseBitcoinFields(t.Fields)
+	if t.Keep == 0 || t.Owner == "" || t.Formula != "" {
+		return own
+	}
+	var all bitcoinFields
+	for _, row := range f.view.Tracks {
+		if row.Owner != t.Owner {
+			continue
+		}
+		added, _ := parseBitcoinFields(row.Fields)
+		all |= added
+	}
+	if all.has("block") {
+		return all
+	}
+	return own
+}
+
+func (got bitcoinFields) provides(mask bitcoinFields) bool {
+	if got&mask == mask {
+		return true
+	}
+	if !mask.columnar() || got.columnar() || mask.has("expanded") || mask.has("block") {
+		return false
+	}
+	if mask == columnCountOnly {
+		return got.has("transactions") || got.has("block")
+	}
+	read := mask.readMask()
+	return got&read == read
+}
+
 func (f *fieldRunner) candidate(index int, list []tableSegmentStatus) (fieldCandidate, error) {
 	row := &f.view.Tracks[index]
 	t := row.fieldRunTrack
-	mask, _ := parseBitcoinFields(t.Fields)
+	mask := f.fieldMask(t)
 	end := t.To
 	if t.Follow {
 		end = max(end, f.tip)
@@ -259,7 +298,7 @@ func (f *fieldRunner) candidate(index int, list []tableSegmentStatus) (fieldCand
 		if mask.columnar() && got.has("expanded") != mask.has("expanded") {
 			continue
 		}
-		if got&mask != mask && !(t.ID == "blocks.transaction_count" && !mask.has("expanded") && (got.has("transactions") || got.has("block"))) {
+		if !got.provides(mask) {
 			continue
 		}
 		if t.Keep > 0 && (s.Keep != t.Keep || got != mask || s.Through > end) {

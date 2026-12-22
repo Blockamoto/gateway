@@ -401,7 +401,7 @@ func (a *app) appendBitcoinHeight(ctx context.Context, s *bitcoinFieldSet, h int
 				}
 			}
 		}
-		if errors.Is(err, errTableMissing) && peers != nil && peers.sharedActive() {
+		if errors.Is(err, errTableMissing) && (s.meta.Fields.columnar() || peers != nil && peers.sharedActive()) {
 			body, err = a.openSavedBitcoinTableBlock(ctx, target, new(nativeTableHint))
 		}
 		if errors.Is(err, errTableMissing) && peers != nil {

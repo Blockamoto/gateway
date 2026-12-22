@@ -31,6 +31,7 @@ func rc9Projection(t testing.TB, v blockView, fields ...string) *bitcoinFieldSet
 func rc9CheckColumns(t *testing.T, v blockView) {
 	t.Helper()
 	ctx := context.Background()
+	rc9JoinCheck(t, v)
 	full := bitcoinFields((1<<28)-1) &^ ((1 << columnBase) - 2)
 	for _, mask := range []bitcoinFields{columnCountOnly, columnMask("outputs.value_sats"), columnMask("inputs.script_sig") | columnMask("witnesses.data"), full} {
 		compact, err := expandedWire(v.verifiedRaw, mask, false)
@@ -293,6 +294,115 @@ func TestRC9BlockPartitions(t *testing.T) {
 		back, err := expandedWire(packed, f, true)
 		if err != nil || !bytes.Equal(back, raw) {
 			t.Fatal(field, err)
+		}
+	}
+}
+
+func TestRC9SharedRolling(t *testing.T) {
+	a, _, b, h := tablePeerFixture(t)
+	m := fieldTest(t, a)
+	fieldHeaders(t, a, h, 3)
+	fieldTestBlocks(t, a, b, 1, 2, 3)
+	var tracks []fieldRunTrack
+	for _, id := range []string{"source.block", "outputs.value_sats", "outputs.script_pubkey"} {
+		track := fieldSelect(t, a, id, 2, 3, true)
+		track.Owner = indexDigest("window full blocks")
+		track.Keep = 2
+		tracks = append(tracks, track)
+	}
+	fieldPost(t, m, fieldRunRequest{Action: "start", Tracks: tracks}, 200)
+	fieldWait(t, a, func(v *fieldRunView) bool { return v.State == "following" && v.Tracks[2].Through == 3 })
+	fieldHeaders(t, a, h, 5)
+	fieldTestBlocks(t, a, b, 4, 5)
+	fieldWait(t, a, func(v *fieldRunView) bool { return v.State == "following" && v.Tracks[2].Through == 5 })
+	p := windowPin(t, a)
+	ids, err := p.listHeads()
+	if err != nil || len(ids) != 1 {
+		t.Fatal("one window expected", ids, err)
+	}
+	head, err := p.readHead(ids[0])
+	if err != nil || head.Plan.From != 4 || head.Through != 5 || head.segments() != 2 {
+		t.Fatal(head, err)
+	}
+	for i := range 2 {
+		part, ref, err := head.openChunk(context.Background(), p, i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw := b[4+i]
+		if !bytes.Equal(raw, part.blobs[:len(raw)]) || ref.Bytes != int64(len(raw)+columnReceiptSize+4) || len(part.amounts) != 1 {
+			t.Fatal("duplicate or missing bytes", ref)
+		}
+	}
+}
+
+var rc9NativeGroups = [][]string{
+	{"transactions.version", "transactions.locktime", "transactions.marker"},
+	{"inputs.prev_txid", "inputs.prev_vout", "inputs.sequence"},
+	{"inputs.script_sig", "witnesses.data"},
+	{"outputs.value_sats"},
+	{"outputs.script_pubkey"},
+}
+
+func rc9JoinCheck(t testing.TB, v blockView) {
+	t.Helper()
+	target := columnTarget(v.Height, v.verifiedRaw[:80])
+	var j bitcoinColumnJoin
+	ctx := context.Background()
+	for _, group := range rc9NativeGroups {
+		if _, err := j.block(ctx, target); err != errTableMissing {
+			t.Fatalf("wrong partial result %s: %v", group, err)
+		}
+		src := rc9Projection(t, v, group...)
+		data, err := src.encodeColumns()
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := &bitcoinFieldSet{meta: src.meta, headers: []bitcoinHeaderRecord{{Header: src.headers[0].Header}}}
+		if err = r.decodeColumns(ctx, data[columnReceiptSize:]); err != nil {
+			t.Fatal(err)
+		}
+		if err = j.add(r, v.Height); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body, err := j.block(ctx, target)
+	if err != nil || !bytes.Equal(body.view.verifiedRaw, v.verifiedRaw) {
+		t.Fatalf("reconstruct %d: %v", v.Height, err)
+	}
+	mismatch := rc9Projection(t, v, "outputs.value_sats")
+	mismatch.amounts[0]++
+	if err = j.add(mismatch, v.Height); err == nil {
+		t.Fatal("conflicting rows")
+	}
+	j.data[13][0] ^= 1
+	if _, err = j.block(ctx, target); err == nil {
+		t.Fatal("corrupt amount verified")
+	}
+}
+
+func TestRC9JoinedRead(t *testing.T) {
+	a, _, b, _ := tablePeerFixture(t)
+	fieldTestBlocks(t, a, b, 1, 2, 3)
+	h := indexInterfaceHandler(a)
+	for i, group := range rc9NativeGroups {
+		status := createSegment(t, h, 1+i%2, 3, append([]string{"header"}, group...))
+		status = segmentCall(t, h, status.step("advance"), 200)
+		if status.State != "ready" {
+			t.Fatal(status)
+		}
+	}
+	for at := int64(1); at <= 3; at++ {
+		target, err := a.blockHashTarget(at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := a.openSavedBitcoinTableBlock(context.Background(), target, new(nativeTableHint))
+		if at == 1 && err == errTableMissing {
+			continue
+		}
+		if at == 1 || err != nil || result.storage != "table-segment-fields" || !bytes.Equal(result.view.verifiedRaw, b[at]) {
+			t.Fatal(at, err, result.storage)
 		}
 	}
 }

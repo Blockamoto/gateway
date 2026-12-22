@@ -338,6 +338,7 @@ func (a *app) openTableBlockScoped(ctx context.Context, target blockTarget, sele
 	if err != nil {
 		return empty, err
 	}
+	var columns []columnJoinSource
 	for _, live := range []bool{false, true} {
 		pin.live = live
 		ids, err := pin.listHeads()
@@ -349,7 +350,14 @@ func (a *app) openTableBlockScoped(ctx context.Context, target blockTarget, sele
 				return empty, err
 			}
 			head, err := pin.readHead(id)
-			if err != nil || permanent && head.Window != nil || !head.Plan.Fields.nativeCandidate() || target.Height < head.Plan.From || target.Height > head.Through {
+			if err != nil || permanent && head.Window != nil || target.Height < head.Plan.From || target.Height > head.Through {
+				continue
+			}
+			fields := head.Plan.Fields
+			if fields.columnar() && !fields.has("block") && !fields.has("expanded") && fields.wireFields().scope("transactions") {
+				columns = append(columns, columnJoinSource{pin, head})
+			}
+			if !fields.nativeCandidate() {
 				continue
 			}
 			body, err := a.savedSegmentNativeLocked(ctx, pin, &head, target)
@@ -361,6 +369,15 @@ func (a *app) openTableBlockScoped(ctx context.Context, target blockTarget, sele
 			}
 		}
 	}
+	if len(columns) > 0 {
+		body, err := a.joinTableBlockLocked(ctx, columns, target)
+		if err == nil {
+			return body, nil
+		}
+		if !errors.Is(err, errTableMissing) {
+			problem = err
+		}
+	}
 	if problem != nil {
 		return empty, fmt.Errorf("cannot verify saved Table Bitcoin data: %w", problem)
 	}
@@ -368,7 +385,14 @@ func (a *app) openTableBlockScoped(ctx context.Context, target blockTarget, sele
 }
 
 func (a *app) savedSegmentNativeLocked(ctx context.Context, pin tableStorePin, h *tableSegmentHead, target blockTarget) (workbenchSourceBlock, error) {
-	var empty workbenchSourceBlock
+	fields, err := a.segmentAtLocked(ctx, pin, h, target)
+	if err != nil {
+		return workbenchSourceBlock{}, err
+	}
+	return fields.nativeBlock(ctx, target, "table-segment")
+}
+func (a *app) segmentAtLocked(ctx context.Context, pin tableStorePin, h *tableSegmentHead, target blockTarget) (*bitcoinFieldSet, error) {
+	var empty *bitcoinFieldSet
 	for _, bound := range []struct {
 		height int64
 		hash   string
@@ -389,5 +413,5 @@ func (a *app) savedSegmentNativeLocked(ctx context.Context, pin tableStorePin, h
 	if _, err = fields.verifyLocked(ctx, a); err != nil {
 		return empty, err
 	}
-	return fields.nativeBlock(ctx, target, "table-segment")
+	return fields, nil
 }

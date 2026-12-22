@@ -141,6 +141,10 @@ func (s *bitcoinFieldSet) columnReceipt() []byte {
 }
 
 func (s *bitcoinFieldSet) encodeColumns() ([]byte, error) {
+	return s.writeColumns(nil)
+}
+
+func (s *bitcoinFieldSet) writeColumns(parts *columnParts) ([]byte, error) {
 	f := s.meta.Fields
 	if !bitcoinFieldBounds(s.meta.From, s.meta.To) || int64(len(s.headers)) != s.meta.To-s.meta.From+1 || !f.columnar() {
 		return nil, errTableSegmentDamage
@@ -149,6 +153,13 @@ func (s *bitcoinFieldSet) encodeColumns() ([]byte, error) {
 		return s.encodeFullColumns()
 	}
 	b := s.columnReceipt()
+	pos := len(b)
+	lane := func(i int) {
+		if parts != nil && len(b) > pos {
+			parts[i] = b[pos:len(b):len(b)]
+		}
+		pos = len(b)
+	}
 	u32 := func(n uint32) { b = binary.LittleEndian.AppendUint32(b, n) }
 	count := func(n uint32) { b = binary.AppendUvarint(b, uint64(n)) }
 	blob := func(r bitcoinScriptRecord) { count(r.Size); b = append(b, s.scriptBytes(r)...) }
@@ -158,6 +169,7 @@ func (s *bitcoinFieldSet) encodeColumns() ([]byte, error) {
 		}
 		u32(h.TxCount)
 	}
+	lane(0)
 	if !f.scope("transactions") {
 		return b, nil
 	}
@@ -168,21 +180,25 @@ func (s *bitcoinFieldSet) encodeColumns() ([]byte, error) {
 			count(t.InputCount)
 		}
 	}
+	lane(1)
 	if f.scope("outputs") || f.has("transactions.output_count") {
 		for _, t := range s.transactions {
 			count(t.OutputCount)
 		}
 	}
+	lane(2)
 	if f.scope("witnesses") || f.has("inputs.item_count") || f.has("witnesses.item_count") {
 		for _, in := range s.inputs {
 			count(in.Items)
 		}
 	}
+	lane(3)
 	if f.has("transactions.version") {
 		for _, t := range s.transactions {
 			u32(uint32(t.Version))
 		}
 	}
+	lane(4)
 	if f.has("transactions.marker") || f.has("transactions.flag") {
 		for i, t := range s.transactions {
 			if i%8 == 0 {
@@ -193,51 +209,61 @@ func (s *bitcoinFieldSet) encodeColumns() ([]byte, error) {
 			}
 		}
 	}
+	lane(5)
 	if f.has("transactions.locktime") {
 		for _, t := range s.transactions {
 			u32(t.Locktime)
 		}
 	}
+	lane(6)
 	if f.has("transactions.txid") {
 		for _, t := range s.transactions {
 			b = append(b, t.TxID[:]...)
 		}
 	}
+	lane(7)
 	if f.has("transactions.offset") {
 		for _, t := range s.transactions {
 			u32(t.Offset)
 		}
 	}
+	lane(8)
 	if f.has("inputs.prev_txid") {
 		for _, in := range s.inputs {
 			b = append(b, in.Prev[:]...)
 		}
 	}
+	lane(9)
 	if f.has("inputs.prev_vout") {
 		for _, in := range s.inputs {
 			u32(in.Vout)
 		}
 	}
+	lane(10)
 	if f.has("inputs.sequence") {
 		for _, in := range s.inputs {
 			u32(in.Sequence)
 		}
 	}
+	lane(11)
 	if f.has("inputs.script_sig") || f.scope("operations") {
 		for _, in := range s.inputs {
 			blob(in.Script)
 		}
 	}
+	lane(12)
 	if f.has("outputs.value_sats") {
 		for _, v := range s.amounts {
 			b = binary.LittleEndian.AppendUint64(b, v)
 		}
 	}
+	lane(13)
 	if f.has("outputs.script_pubkey") || f.scope("operations") {
 		for _, o := range s.outputs {
 			blob(o.Script)
 		}
 	}
+	lane(14)
 	if f.has("witnesses.data") || f.scope("operations") {
 		for _, w := range s.witnesses {
 			if f.scope("operations") {
@@ -246,6 +272,7 @@ func (s *bitcoinFieldSet) encodeColumns() ([]byte, error) {
 			blob(w.Item)
 		}
 	}
+	lane(15)
 	if len(b) > bitcoinFieldMaxBytes {
 		return nil, errBitcoinFieldSize
 	}

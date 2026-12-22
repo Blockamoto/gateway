@@ -212,7 +212,11 @@ func (a *app) fieldRunPin(tracks []fieldRunProgress, store string) (tableStorePi
 	}
 	defer v.close()
 	seen := map[string]bool{}
+	groups := map[string][]fieldRunTrack{}
 	for _, t := range tracks {
+		if t.Owner != "" {
+			groups[t.Owner] = append(groups[t.Owner], t.fieldRunTrack)
+		}
 		if err = t.valid(); err != nil {
 			return none, err
 		}
@@ -228,6 +232,29 @@ func (a *app) fieldRunPin(tracks []fieldRunProgress, store string) (tableStorePi
 			if e != nil || !x.LocalHeader || x.HashDisplay != p.hash {
 				return none, fmt.Errorf("the selected header changed at block %d. Review the range", p.n)
 			}
+		}
+	}
+	for _, g := range groups {
+		if len(g) < 2 {
+			continue
+		}
+		parent := false
+		base := g[0]
+		for _, r := range g {
+			if r.Keep != base.Keep || r.From != base.From || r.To != base.To || r.AllowPeers != base.AllowPeers || r.Follow != base.Follow || r.Formula != "" {
+				return none, fmt.Errorf("review the rolling fields together")
+			}
+			if r.ID == "source.block" {
+				parent = true
+				continue
+			}
+			m := columnMask(r.ID)
+			if m == 0 || m.has("transactions.offset") || m.has("transactions.txid") || m.scope("operations") {
+				return none, fmt.Errorf("only native expansions can share the rolling Blocks range")
+			}
+		}
+		if !parent {
+			return none, fmt.Errorf("select Blocks to share a rolling window")
 		}
 	}
 	gatewayIndexFolderMu.RLock()

@@ -202,3 +202,28 @@ func TestSheetBlocksSparseCatalog(t *testing.T) {
 		t.Fatal(p)
 	}
 }
+
+func TestRC9HeaderSelection(t *testing.T) {
+	a, _ := testAppWithGenesis(t)
+	h := indexInterfaceHandler(a)
+	full := sheetBlocksGET(t, h, "from=0&to=0&formula_data=1")
+	if len(full.Rows) != 1 || full.Rows[0].SheetBody == nil || full.Rows[0].Count != 1 {
+		t.Fatalf("missing body in ordinary sheet: %+v", full)
+	}
+	for _, query := range []string{"from=0&to=0", "eq.block_hash=" + genesisHashDisplay, "sort=block_hash&min.height=0"} {
+		data := sheetBlocksGET(t, h, query+"&headers_only=1&formula_data=1")
+		if len(data.Rows) != 1 {
+			t.Fatal(data)
+		}
+		r := data.Rows[0]
+		if r.Height != 0 || r.Hash != genesisHashDisplay || r.HeaderHex != genesisHeaderHex || r.SheetHeader == nil ||
+			r.SheetBody != nil || r.Source != "" || r.BodyEnd != 0 {
+			t.Fatalf("wrong anchor or accidental body dependency: %+v", r)
+		}
+	}
+	for _, q := range []string{"headers_only=0", "headers_only=1&headers_only=1", "headers_only=1&min.transaction_count=1", "headers_only=1&sort=length"} {
+		if w := indexInterfaceCall(h, "GET", "/api/v1/table/blocks?"+q, ""); w.Code != 400 {
+			t.Fatal(q, w.Code)
+		}
+	}
+}

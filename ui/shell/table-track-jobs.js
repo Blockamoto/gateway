@@ -836,7 +836,7 @@
       }finally{if(reader===ctl){reader=null;notify();}}
     }
     async function anchor(n,expected,signal){
-      const q=new URLSearchParams({from:n,to:n,sort:'height',order:'asc',limit:1});
+      const q=new URLSearchParams({from:n,to:n,sort:'height',order:'asc',limit:1,headers_only:1});
       const data=await request('blocks?'+q,signal);
       const row=data.rows?.[0];
       check(data.rows?.length===1&&row.height===n&&hash(row.block_hash),'Selected block '+fmt(n)+' is unavailable.');
@@ -852,7 +852,7 @@
       const pins=[];
       for(const pin of r.pins){
         if(hash(pin.at)&&!byHash.has(pin.at)){
-          const data=await request('blocks?eq.block_hash='+pin.at+'&limit=1',signal);
+          const data=await request('blocks?eq.block_hash='+pin.at+'&limit=1&headers_only=1',signal);
           check(data.rows?.length===1&&data.rows[0].block_hash===pin.at,'The fixed block is no longer on the selected chain.');
           byHash.set(pin.at,data.rows[0].height);
         }

@@ -168,7 +168,8 @@ async function check(browser,origin,width){
 (async()=>{
   const url=new URL(process.argv[2]);
   assert.equal(url.hostname,'127.0.0.1');
-  const browser=await chromium.launch({channel:process.env.GATEWAY_TEST_BROWSER||'msedge',headless:true});
+  const exe=process.env.GATEWAY_TEST_BROWSER||'msedge';
+  const browser=await chromium.launch(path.isAbsolute(exe)?{executablePath:exe}:{channel:exe});
   try{for(const width of [1360,390])await check(browser,url.origin,width);}
   finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

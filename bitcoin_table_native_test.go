@@ -237,14 +237,15 @@ func TestTableNativeWitness(t *testing.T) {
 	if headers == "" {
 		t.Skip("optional mainnet headers")
 	}
+	const height = 908657
 	raw, err := os.ReadFile("experiment-b/fixtures/908657.raw")
 	if os.IsNotExist(err) {
-		t.Skip("optional mainnet body")
-	}
-	if err != nil {
+		// Also accept the explicit read-only mainnet archive used by the
+		// column round-trip tests. Never write a fixture into the checkout.
+		raw = rc9ArchiveSample(t, height).verifiedRaw
+	} else if err != nil {
 		t.Fatal(err)
 	}
-	const height = 908657
 	digest := hash256(raw[:80])
 	original, err := parseBlockDetailed(height, reverseHex(digest[:]), raw[:80], raw, "source", false)
 	if err != nil {

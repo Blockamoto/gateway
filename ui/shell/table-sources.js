@@ -309,7 +309,7 @@
         if(anchors?.in_hash||anchors?.out_hash){
           for(const [height,anchor] of [[data.from,anchors.in_hash],[data.to,anchors.out_hash]]){
             if(!anchor)continue;
-            const response=await win.fetch('/api/v1/table/blocks?from='+height+'&to='+height+'&limit=1',{cache:'no-store',signal:AbortSignal.timeout(10000)});
+            const response=await win.fetch('/api/v1/table/blocks?from='+height+'&to='+height+'&limit=1&headers_only=1',{cache:'no-store',signal:AbortSignal.timeout(10000)});
             if(!response.ok||(await response.json()).rows?.[0]?.block_hash!==anchor)
               throw Error('A Timeline marker belongs to another chain. Reset the range.');
           }

@@ -19,6 +19,7 @@ import (
 
 type sheetBlocksQuery struct {
 	visible                 []int64
+	headersOnly             bool
 	verifiedHeaders         *int64
 	from, to, offset, limit int64
 	tableSelection
@@ -87,6 +88,11 @@ func parseSheetBlocks(r *http.Request) (sheetBlocksQuery, error) {
 				seen[int64(h)] = true
 				q.visible = append(q.visible, int64(h))
 			}
+		case "headers_only":
+			if v[0] != "1" {
+				return q, fmt.Errorf("headers_only must be 1")
+			}
+			q.headersOnly = true
 		case "formula_data":
 			if err := q.setFormulaData(v[0]); err != nil {
 				return q, err
@@ -134,6 +140,16 @@ func parseSheetBlocks(r *http.Request) (sheetBlocksQuery, error) {
 			f.text = strings.ToLower(f.text)
 		} else {
 			f.text = strings.TrimSpace(f.text)
+		}
+	}
+	if q.headersOnly {
+		if q.sort != "height" && q.sort != "block_hash" {
+			return q, fmt.Errorf("header selection supports sorting by height or block hash")
+		}
+		for _, f := range q.filters {
+			if f.field != "height" && f.field != "block_hash" {
+				return q, fmt.Errorf("header selection supports filtering by height or block hash")
+			}
 		}
 	}
 	if q.limit < 1 || q.limit > 200 {
@@ -224,7 +240,13 @@ func (a *app) sheetBlocksPage(ctx context.Context, q sheetBlocksQuery) (sheetBlo
 	}
 	page.Total = q.to - q.from + 1
 	var heights []int64
-	local := a.sheetLocalMetadata(ctx)
+	// A chain anchor depends only on the selected hashes and checked headers.
+	// Even obtaining body metadata can open a concurrently advancing column,
+	// pin a stale revision or consume the per-page scan budget.
+	local := &sheetLocal{app: a}
+	if !q.headersOnly {
+		local = a.sheetLocalMetadata(ctx)
+	}
 	// An idle refresh of an ordered or filtered grid only needs its visible
 	// identities. Never repeat the global permutation to refresh the cells.
 	if len(q.visible) > 0 {

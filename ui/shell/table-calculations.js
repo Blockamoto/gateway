@@ -276,7 +276,7 @@
     const selected=[];
     for(let h=base;h<=to;h+=200){
       const end=Math.min(to,h+199);
-      const blocks=await load('/api/v1/table/blocks?'+new URLSearchParams({from:h,to:end,limit:end-h+1,sort:'height',order:'asc'}),signal);
+      const blocks=await load('/api/v1/table/blocks?'+new URLSearchParams({from:h,to:end,limit:end-h+1,sort:'height',order:'asc',headers_only:1}),signal);
       assert(blocks.rows?.length===end-h+1,'Selected headers unavailable.');
       for(const row of blocks.rows){
         const i=selected.length;

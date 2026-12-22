@@ -189,6 +189,7 @@ function fixture(blocks=headers,parts=[]){
       return ok({sources,runs});
     }
     if(path==='blocks'){
+      assert.equal(q.get('headers_only'),'1','Chain selection must be independent of changing body columns');
       const rows=q.has('eq.block_hash')?blocks.filter(b=>b.block_hash===q.get('eq.block_hash')):
         blocks.slice(Number(q.get('from')),Number(q.get('to'))+1);
       if(f.fork===rows[0].height)rows[0]={...rows[0],block_hash:sha('fork')};

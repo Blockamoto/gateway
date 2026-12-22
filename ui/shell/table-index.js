@@ -47,7 +47,7 @@
       const rows=[];
       for(let start=from;start<=to;start+=200){
         const end=Math.min(start+199,to);
-        const params=new URLSearchParams({from:start,to:end,limit:end-start+1,sort:'height',order:'asc',formula_data:1});
+        const params=new URLSearchParams({from:start,to:end,limit:end-start+1,sort:'height',order:'asc',formula_data:1,headers_only:1});
         const page=await request('/api/v1/table/blocks?'+params,signal);
         if(!Array.isArray(page?.rows)||page.rows.length!==end-start+1)
           throw Error('Missing headers in '+range(start,end).toLowerCase()+'. Choose an available range or sync headers.');

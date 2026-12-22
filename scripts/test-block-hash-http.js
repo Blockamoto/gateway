@@ -103,8 +103,16 @@ let browser,page,values,fail=true;
  await tl.evaluate(()=>new Promise((resolve,reject)=>{const poll=()=>{const s=timeline.tableControls().stats();if(!s.busy&&s.state==='ready')return resolve(true);setTimeout(poll,50)};setTimeout(()=>reject(Error('Retry timed out')),15000);poll()}));
  const stats=await tl.evaluate(()=>timeline.tableControls().stats());
  console.log(stats.state,stats.message,'stale',await banner.isVisible());assert.equal(stats.state,'ready');
-})().catch(async e=>{console.error(e.message);if(page)for(const f of page.frames())console.log((await f.locator('body').innerText().catch(()=>'' )).slice(-380));process.exitCode=1}).finally(async()=>{await browser?.close();if(proc.exitCode===null&&proc.pid){
- const exit=new Promise(resolve=>proc.once('exit',resolve));
- proc.kill();await exit;
-}
-fs.rmSync(dir,{recursive:true,force:true,maxRetries:4});});
+})().catch(async e=>{console.error(e.message);if(page)for(const f of page.frames())console.log((await f.locator('body').innerText().catch(()=>'' )).slice(-380));process.exitCode=1}).finally(async()=>{
+ // Let pending Table reads finish before their proxy request context closes.
+ try{
+  await page?.context().unrouteAll({behavior:'wait'});
+ }finally{
+  await browser?.close();
+  if(proc.exitCode===null&&proc.pid){
+   const exit=new Promise(resolve=>proc.once('exit',resolve));
+   proc.kill();await exit;
+  }
+  fs.rmSync(dir,{recursive:true,force:true,maxRetries:4});
+ }
+});

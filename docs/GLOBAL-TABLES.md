@@ -1,4 +1,4 @@
-# Global tables in Gateway 0.8.0 RC8
+# Global tables in Gateway 0.8.0 RC9
 
 Open **Table → Tables → Browse indexed data**. Choose a row level and either **All fields** or a single column. Select **Open**. The new tab combines matching saved ranges. You can open a different level or field in another tab without closing the first one.
 
@@ -37,11 +37,11 @@ The six built-in header fields come directly from verified header records. Gatew
 
 ## Manage lookup indexes
 
-Each table can be browsed in original position order before you build a lookup. By default, when you arm a supported key, Timeline offers a secondary lookup for TX ID, Previous TX ID, output Value (sats) or a child field named **ID** or ending in ** ID**. An exact **ID** takes priority, then the first matching field. The review lists these lookups before the run. Existing explicit index tabs take priority over defaults, including a manual choice.
+Every global table can use original position order. Opening one creates a view over the available data. ID is a possible search key and carries no special permission to create an index.
 
-- In **Coverage & lookups**, change the automatic setting for future saves. It does not remove existing data.
+- Use **Coverage & lookups** to see the saved ranges. Missing values, unavailable fields and an empty search result have different meanings.
 - Select **Build lookup** for another saved column to index every matching source that overlaps the selected range. If a source extends past the range, the lookup covers that source. Indexes require extra disk space.
-- Use the **＋** beside the sheet tabs for a [named index](TABLE-SECONDARY-INDEXES.md) with its own automatic setting, value ordering and exports. This also works for child tables whose fields have no default key.
+- Use **＋** for a [named index](TABLE-SECONDARY-INDEXES.md). Set Live explicitly if you want future saves to maintain a lookup. Review the separate track under **Indexes** on Timeline.
 
 Opening a global view creates no second copy of the block or witness. A lookup stores keys and positions. If all you need is occasional access to a large script or payload, leave that column on direct reads.
 

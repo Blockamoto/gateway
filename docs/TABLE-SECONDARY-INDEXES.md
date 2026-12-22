@@ -1,18 +1,18 @@
-# Secondary indexes in Table
+# Indexes in Gateway 0.8.0 RC9
 
-For a cross-range view of a level or field, see [Global tables](GLOBAL-TABLES.md). You can build a lookup in **Coverage & lookups**. A named tab takes precedence over an automatic lookup for the same field.
+Every addressable level can use a [global view](GLOBAL-TABLES.md) to read compatible rows across ranges. You decide when to add a separate search lookup. Creating a field named ID or opening a view does not build one.
 
-Use **＋** on the left of the page controls to create an index tab. Pick the level and the field, name the tab, and choose whether to **Build automatically when this field is indexed**. You can do this in an empty recipe. The tab stays on **Waiting for data** until a compatible source is available.
+Use **＋** on the left of the page controls to create an index tab. Select a level and key field, then name the tab. Leave Live off for a manual build or choose **Live** for future saves. The tab can wait for compatible data. Timeline shows the definition under **Indexes**.
 
 - Switch between **Table** and your named tabs at the bottom of the grid. Returning to Table preserves the open rows, filters and page. In an index, use **Table** beside a match to inspect the original row.
-- For an automatic index, arm the field in Timeline. **Play** lists the indexes that will be built when you press **Start**. The lookup covers the complete saved source for that field, even when the track selects a narrower part of it. Saving a compatible field from the Index dialog can also build the lookup. No tab can start an indexing job, arm a hidden field or authorize downloads by itself.
-- For a manual index, choose the source and **Build index** when you want it. You can search the saved rows before building. Turning off automatic building controls creation on new sources. Existing lookups continue to follow changes to their source. **Edit index** changes the tab name or setting. Removing the tab leaves existing files and primary rows in place.
+- With Live on, select the source field in Timeline. Press **Play** to review the lookup work and **Start** to approve. An index covers each matching saved source as a unit. A source can extend beyond the marked range. Adding a tab grants no permission to download missing blocks.
+- With Live off, select **Build index** when you want it. If the source changes, the lookup can need a refresh. **Edit index** changes the name and Live policy. Removing the tab stops its automatic builds and keeps the saved data. To remove lookup files, use the range controls in **Indexes** or open the saved source in **Index**.
 - **Recipes → Export JSON** includes the tab names, selected fields and automatic settings. Import reviews them before replacing the open recipe. No block data, index contents, local file references, verified status, armed selections or peer permissions travel with the tabs. Adding or renaming a tab changes the portable package hash while preserving the formula fingerprints and any valid saved calculations.
 - A tab follows the original field. A calculated column called Block hash cannot replace the Bitcoin block hash. A formula result must match the active recipe or the exact field and its dependencies. Remove the tab before removing or renaming its underlying field.
 
 ## Try it before saving any data
 
-1. On Table, choose **＋ → Outputs → Value (sats)**. Name the tab **Amounts**, leave automatic building on, and save it.
+1. In Table choose **＋ → Outputs → Value (sats)**. Name the tab **Amounts**, select Live if you want new saves to update the lookup, and save.
 2. In Timeline, arm **Blocks → Transactions → Outputs → Value (sats)**. Select 0–170. Press **Play**. Look for **Secondary index · Amounts** before pressing **Start**.
 3. Open **Amounts**. If there are multiple saved sources, select blocks 0–170. Search **Equals** for `4000000000`. The match is block 170, transaction 1, output 1. Choose **Table** beside it to return to that position.
 4. Try **Equals** for `420` on the same source. With complete coverage, there are zero matches in these 171 blocks. On a partial source the answer covers only the displayed ranges.
@@ -69,7 +69,7 @@ The design follows the [IndexedDB index and primary key model](https://www.w3.or
 - An initial build reads the available local column. It never requests blocks, recalculates a workbook or reorders the source. Large sources publish progress in batches. A paused build can be resumed.
 - A scan examines the chosen field in primary order and keeps a bounded result page. An indexed query seeks into each sorted part, merges the best matches, and reopens the relevant primary rows to check the keys and produce the locations. Work still depends on the number of parts and the cost of source verification. A small fixed range or a saved calculation can still require reading and verifying its entire file.
 - Lookup files have a checksummed directory and independently checked pages. A damaged page fails when read. Rebuild the lookup to regenerate keys from the current source. The ordinary source checks in the [Timeline guide](TABLE-TIMELINE.md#reading-saved-results-after-a-restart) still apply. For large, append-only runs, Gateway saves a directory page for every 256 completed pieces and groups pages in sets of 64. Existing lookups remain readable. When reliable bounds are available, the search can skip pages outside the requested values. A broad search or sorting by another column may still need many primary rows. Narrow the selection if the request times out.
-- Each previously selected lookup updates after the primary save. The primary commit is authoritative. If a refresh cannot finish, older keys cannot answer the new query. Gateway scans the current data or asks you to recheck the source. A partial build never answers a complete lookup. A conflicting edit in another tab requires a refresh.
+- A Live lookup can be updated when the primary save succeeds. If the refresh is interrupted, older keys cannot answer a query against a new source revision. Gateway scans the available data or asks you to check the source. A conflicting edit in another window requires a refresh.
 - One encoded key can occupy up to 1 MiB and one part can hold up to 128 MiB of key bytes. Each source supports up to 1,024 lookups. Search pages contain up to 50 rows through the local endpoint and 10 in the editor. These limits are independent of the export limits.
 - Uniqueness constraints, multi-entry array keys, arbitrary compound keys and a single index spanning unrelated saved sources are outside this first version. A complete export in block order can still read the primary rows directly.
 

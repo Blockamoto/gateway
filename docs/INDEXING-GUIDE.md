@@ -1,10 +1,18 @@
-# Gateway 0.8.0 RC8 · Core indexing field guide
+# Gateway 0.8.0 RC9 · Core indexing field guide
 
-**Windows · Bitcoin mainnet · 16–21 December 2026**
+**Windows · Bitcoin mainnet**
 
-This guide covers all 11 index and service families available in Gateway 0.7.9, plus inscription metadata as a twelfth core requirement. It follows the data from a selected block header to a saved field, a state calculation or a registration decision. The final section covers optional protocols.
+This guide maps the 11 index and service families from Gateway 0.7.9 to the current Table tools. The exercises use public Bitcoin data. They describe how to inspect and build data in a new profile. Import of an earlier profile requires a separate migration review.
 
-**Recommended first run.** Verify the small control ranges below. Then leave one fixed, resumable job running. For the widest useful historical coverage, keep Headers syncing and backfill Raw Blocks from genesis in measured batches. For a quicker test of the new fields, run a bounded group of recent witness blocks instead. Full-chain UTXOs, complete sat tracking and validated Bitmap Parcel history have independent limits. A green header bar cannot certify those results.
+**Recommended first run.** Start with a small range and use the controls below to inspect the results. See [Timeline](TABLE-TIMELINE.md) for how Blocks, extraction, expansion and index retention work together.
+
+### Follow one field
+
+Suppose you want every output of block 170. Select **Outputs → Value (sats)** with the Blocks parent off. You have asked to retain amounts and their original row positions. Press **Play** and review the source. Open **Browse indexed data → Outputs** after the run. Sorting those three outputs preserves the original transaction and output numbers.
+
+Turn on **Blocks** before collecting a different range if you want the whole block. An expansion arranges selected native bytes in columns while retaining the rest. Stored count coverage follows the available blocks. An additional formula output uses its own column. Neither a display label nor an extra calculated column changes the Bitcoin byte order.
+
+To reuse an earlier result, keep its compatible formula in the active recipe and select the new field. Gateway checks the required row scope, saved coverage and definitions. Missing rows can require the original block. A receipt can detect changes to a saved file. For independent confirmation of its Bitcoin content, obtain the verified input and recompute the result.
 
 ## Choose the right control
 
@@ -22,13 +30,13 @@ The **Block range** at the top of a global table limits the rows you see. The br
 
 ## Prepare the Windows run
 
-1. Open the RC8 portable folder on D. Keep its executable, portable marker and data folder together. Use one normal Chrome profile for the test. Reopen the same executable and browser profile after a restart. The portable package starts without preloaded chain history.
+1. Open a fresh RC9 portable folder. Keep the executable and portable marker together. Use one Chrome profile and reopen the same executable and browser origin after a restart. The portable package starts without preloaded chain history.
 2. In Gateway **Settings → Storage**, check the index and retained-block locations. Confirm both resolve to the intended drive. Check the free space on that drive again just before starting. The executable’s location alone does not establish where data is saved.
 3. In connection settings select the source you intend to test. For a Gateway-only run use direct Bitcoin peers, with no mounted Bitcoin Core data or RPC source selected. Discovery remains available. Verify the selected source in the review. Offline tests can use only data already present.
 4. Start with header sync. Allow it to reach the highest block you intend to test. Record the checked tip height and hash, peer estimate, last retained block and the fields already saved. Treat those as four separate observations.
 5. Export existing child definitions using **Tables → Export JSON** and export the workbook and index definitions before changing profiles. A recipe export contains rules, not a copy of block history. Keep the profile and its browser origin together. A new hostname, port, profile or cleared site storage can hide a saved recipe.
-6. For a bounded job use **Live off**. Look at every armed group and local range, including Raw Blocks. A local bracket overrides Global. Choose **Use global** on tracks that should inherit. Both endpoints are inclusive. For the first run, type `0` and `170` without thousands separators.
-7. Keep the computer awake, the drive connected and Gateway open. If the review says the job continues with the browser closed, you can close Chrome. Reopen Timeline to check progress or pause the run. If the review says to keep the page open, leave that tab visible. With Raw Blocks already following the tip, arm another field and press **Play** to review its own range. **Stop fields only** lets Raw Blocks continue.
+6. For a bounded job leave **Live** off. Check Blocks and each selected range. Local brackets override Global. Choose **Use global** on tracks that should inherit the shared marks. Endpoints are inclusive. For the first run type 0 and 170 without thousands separators.
+7. Keep the drive connected and Gateway open. The review identifies jobs that continue with the browser closed. For those jobs reopen Timeline to check progress, pause or stop. With Blocks already following the tip, select another field for expansion. **Stop fields only** lets capture continue.
 
 ## The four control ranges
 
@@ -55,13 +63,13 @@ Use **Headers Only** for the lightest chain check. Both startup modes check head
 
 Open **Browse indexed data → Headers**. Check Genesis at height 0 and a recent header. Compare the last checked block hash with Table at that exact height, even if the peer estimate has just changed. A page of 30 consecutive heights from genesis spans 0 through 29.
 
-**Raw Blocks** retains complete block bytes. The track starts at the top in either setup. Arm it only when you intend to retain those bytes. Reopen a saved block offline and inspect transaction counts. Heights 0, 1, 2 and 3 should each have one transaction. Height 170 should have two. If a count is unavailable, inspect the source and field coverage first. Do not infer a count of zero.
+Arm the **Blocks** parent for full retention. Reopen a saved block offline and inspect **TX Count**. Heights 0, 1, 2 and 3 should each have one transaction. Height 170 should have two. If a count is unavailable, inspect source and coverage. An unknown count must stay unknown.
 
 Use **Fields → Field library → Blocks and transactions** for size, weight, virtual size, transaction counts and output sums. **Block output sats** at 170 should be 10,000,000,000. **Cumulative output sats** through 170 should be 860,000,000,000. These totals include transfers, so they differ from the value in the UTXO set.
 
 ## 3–4. Transaction locator, TXIO links, amounts and scripts
 
-Save transaction IDs, previous transaction IDs, previous output numbers, amounts and locking scripts. Add input scripts, witness bytes and script tokens where byte-level inspection matters. The **Outpoints and UTXO inputs** library supplies additional lookup keys and creation rules.
+Keep transaction IDs, previous transaction IDs, previous output numbers, amounts and locking scripts for the following exercise. Add input scripts, witness bytes or script tokens where byte-level inspection matters. Transaction numbers come from their original order. Offset is optional. Choose an explicit TX ID lookup under **Indexes** for fast ID searches.
 
 1. In **Browse indexed data → Outputs**, set the viewing range to block 9. Choose transaction 0, output 0. It pays 5,000,000,000 sats.
 2. Choose **Related… → Spending inputs**. Expect block 170, transaction 1, input 0. Follow **Referenced output** back to block 9. The join uses both the previous transaction ID and output number.
@@ -164,15 +172,11 @@ To check a claim, retain the following evidence together.
 
 The archived test verified 11 parent movements. The parent reference checked out, but the registration stayed **pending** because the evidence could not exclude an earlier winner. An ordinary match run cannot supply all the external funding, target and pre-block location evidence by itself. Save the pending result and identify the missing evidence. Do not promote it to registered ownership. This is a remaining gap against the validated 0.7.9 Parcel feature. See [Ordinals provenance](https://docs.ordinals.com/inscriptions/provenance.html).
 
-## 12. Metadata is part of the core run
+## Migration notes
 
-**Metadata hex** is the ordered concatenation of tag 5 values. **Content type hex** is the byte representation of tag 1. An inscription’s optional body is separate again. Keep the raw metadata so you can change your interpretation without changing the evidence.
+The Inscriptions recipe can retain native evidence such as tag bytes and the positions of envelopes. Keep any original interpretation rules when comparing older records. Protocol-specific examples outside the migration scope are set aside for later review. The function editor and custom tables remain available.
 
-1. Save the witness-based source for `835664`. Run the Inscriptions child table for that height and include **Inscription ID, Metadata hex, Tag pairs hex, Content type** and the transaction and occurrence positions.
-2. In **Index → Calculate**, choose that saved source and **Parsed records → Metadata**. Inspect the recipe’s CBOR reader, select the same block as both bounds and calculate. This uses Gateway’s existing parsed-record engine. It creates a separate result. It does not automatically add decoded columns to every Inscriptions tab.
-3. Expect three metadata records with positions `3437i0.835664`, `3587i0.835664` and `3973i0.835664`. All three have a name in this sample. The latter two have a first trait. Examine the decoded name, description, edition, first trait and first value. Some keys may be absent.
-4. Compare each row’s metadata bytes with its tag 5 values joined in order. The standard paths include `name`, `description`, `edition`, `attributes[0].trait_type` and `attributes[0].value`. Preserve integer text exactly. A missing key, malformed CBOR, an absent tag and an empty byte string are different observations.
-5. **Save result** and export JSON. To inspect another attribute, save a copy of the rules and change its reader path. Selecting a second path is useful for a spot check. Expanding arbitrary nested metadata into searchable rows and indexing every attribute still requires more work. A JSON inscription body uses a JSON reader on its body bytes, independently of CBOR.
+Inspect the originals in their own profile. Full body, lean position and lookup-only data carry different information. Missing District or parent evidence leaves a Parcel pending. Preserve pending and experimental results separately from validated results.
 
 ## Check searches and recovery before the long job
 
@@ -182,44 +186,6 @@ The archived test verified 11 parent movements. The parent reference checked out
 - Try **Pause after chunk** on a Long run. Reopen the same run, recheck its saved prefix and continue. In a supported state job use **Pause and save** or **Save restart point**. Use **Resume** with the same rules and chain. A changed source hash requires investigation.
 - Export a small range from the relevant source or result. For **Outputs** at 170, expect three rows in order with 5,000,000,000, 1,000,000,000 and 4,000,000,000 sats. Prefer JSON to preserve long IDs and exact amounts. Export can include rows outside the visible page or search, so check the range in Preview.
 
-## Leave one job running until Monday
+## After a restart
 
-**Recommended broad test.** After the control runs, leave header sync on. If Raw Blocks 0–170 are already retained, begin at 171. Otherwise start at the first gap. Set a local, finite end of `10000` for the first batch, disable Live and disarm unrelated fields. Under **Play**, confirm the only intended download, range and D-drive destination. Start the batch, check that the saved end advances, then pause and resume once while you are present. A job that hits its end should stop. There is no guarantee it will occupy the entire weekend.
-
-**For a longer run**, use the first batch to measure disk growth, errors and throughput, then set a larger explicit end you are comfortable storing. For a targeted witness test, pilot a small consecutive interval beginning at `792435` and compare bytes and time per block with the early-history pilot. Modern blocks can be much larger. Use the slowest observed rate and keep headroom for the OS, temporary writes, derived columns and lookups. A capacity warning or unexpectedly broad range is a reason to stop the review. Avoid arming every group with an open end.
-
-**Limits that affect the plan**
-
-| Stage | Decision |
-|---|---|
-| Bitcoin data | One replaceable selection, at most 512 heights and 64 MiB encoded. Use separate Long runs for reusable sources. |
-| Calculation | An ordinary run admits up to 512 blocks. Long runs can span more heights, but calculation memory and output limits still apply. |
-| Child fields | Independent finite jobs can split at complete block boundaries. A single oversized block cannot be split. Narrow the selected fields before retrying. |
-| UTXOs, balances, sat ranges | Keep the 0–170 control results. Do not stitch independent partial states together and call the result a complete chain snapshot. |
-| Saved work | Finite jobs have 64 source and 128 calculation slots per profile. Review existing work before creating many small jobs. |
-| Download failures | A finite field job can retry a missing peer response three times. If it stops, note the last verified block and first gap. Restore the source and resume from saved progress. |
-
-For a long-running **Cumulative output sats** test, use a separate pass beginning at 0. Keep the original start, fixed end and recipe when resuming. A running total needs its earlier contributions. Reopening a saved result and selecting **Replay** are different actions. Replay recomputes work.
-
-### Monday handover
-
-Record the build, profile, source and exact block hash for each result. Compare the last successful interval before and after restart. Include the selected field, first unexpected height, expected and observed values, and any error text. Keep the working data until the discrepancy is understood.
-
-| Check | Before leaving | Monday |
-|---|---|---|
-| Active executable, browser profile and D-drive paths | | |
-| Header height, hash and peer estimate | | |
-| Job, armed fields, Live setting and exact bounds | | |
-| Last verified height, missing intervals, free space | | |
-| Control counts, UTXO totals and sat split | | |
-| Inscription counts, duplicate IDs, tag coverage and metadata records | | |
-| Bitmap selected, rejected and pending evidence | | |
-| Lookups used, paused jobs and recovery after restart | | |
-
-## Optional protocols and later work
-
-After the core checks, **Calculate → Parsed records** also offers **BRC-20 messages**, **BRC-420 messages**, **BRC-420 deployments**, **BRC-420 references**, **BRC-2 messages**, **BRC-2 programs**, **BRC-2 withdrawals** and **SRC-20 messages**. For SRC-20 include outputs and locking scripts. A useful comparison is block 792435 with 394 BRC-20 messages across 31 tickers, and block 835664 with four multisig carrier matches. These are parsed records. Token validity, deployment rules, supply, holders and balances need ordered protocol-specific validation.
-
-Other existing calculations include counter ranges, distributing a count, marking outputs and following coloured outputs. Bitmap chain digests, experimental rulesets, complete Satline history, historical inscription numbering and automatic ownership attribution are outside the weekend acceptance criteria. Keep them separate from standard District and Parcel evidence.
-
-For more detail see [Global tables](GLOBAL-TABLES.md), [Child tables](CHILD-TABLES.md), [Timeline](TABLE-TIMELINE.md), [Secondary indexes](TABLE-SECONDARY-INDEXES.md) and [Release checks](TESTING-0.8.0.md).
+Compare saved ranges, the selected header hash and the final complete row of each requested field. Confirm that a stopped job stays stopped. A Live job can be ahead of one of its expanded columns. Check the oldest unfinished range before making retention changes. Keep full history if rebuilding from peers is impractical. Export the workbook, index definitions and custom child tables before moving to a different browser profile.

@@ -1,6 +1,18 @@
-# Indexing fields from the Table Timeline
+# Gateway 0.8.0 RC9 · Table Timeline
 
-The Timeline shows field coverage by original block height. Expanding individual transactions in the grid does not add tracks.
+Timeline shows the coverage of each field in its original block order. You can open a branch or inspect a row without creating a saved index.
+
+## Choose a storage mode
+
+| Choice | When another block arrives | What you can read later |
+|---|---|---|
+| Arm **Blocks** and enable Live | Gateway retains each complete block. Selected columns follow it. | The original block, even if a column is still catching up. |
+| Arm **Blocks** and choose a rolling depth | New blocks enter a moving range. A needed older block stays protected during processing. | The retained window and any separate history you chose to save. |
+| Leave **Blocks** off | Select each extraction and its Live policy individually. | The fields you saved, with sufficient row positions to place them under their parents. |
+
+With full retention, select a child's **expansion** control to organise native bytes in columns. An expanded block can be reconstructed from the columns and the remaining bytes in their original order. Calculations have their own results and never supply missing Bitcoin bytes. The arrow beside a group only shows or hides rows.
+
+**TX Count** follows stored full blocks. A compact count can also be retained independently. Within a known block the original transaction number comes from order. **Offset** is optional and can speed up direct access. An index on **TX ID** is a separate choice for locating an unknown transaction by its ID.
 
 ## Check header coverage
 
@@ -14,7 +26,7 @@ Zoom in until the vertical lines separate individual blocks. Inside one block th
 
 1. Check that Bitcoin peers are connected and header sync is on. Wait for the latest selected height. A saved header gives Gateway a block hash to check. Transaction data needs the body of that block.
 2. Pull the divider up using either grip. Expand **Blocks → Transactions → Outputs**. Use the bracket button on **Value (sats)**. Enter the same recent height for **From block** and **Through block**, then choose **Apply range**.
-3. Arm **Value (sats)** with the circle. Leave Live off. Press **Play** and check the selected fields, range and data required. **Cancel** leaves stored data alone.
+3. With **Blocks** off, arm **Value (sats)**. Leave Live off. Press **Play** and check the selected fields, range and data source. For full retention, arm **Blocks** first and select **Value (sats)** for expansion.
 4. Check the source shown in the review and choose **Start**. If you selected Bitcoin peers in Settings, Gateway uses them automatically for missing bodies. After verification the field shows a saved band. Zoom into this height to inspect a single block. **Previous view** and **Full chain** preserve the marks.
 5. With no earlier data at this height, **Locking script** still has no saved script. Its original output position may already be available. Arm that field separately to keep its values.
 
@@ -25,8 +37,8 @@ Zoom in until the vertical lines separate individual blocks. Inside one block th
 - **Arm** selects the fields to run. A partly filled group has a mix of selected and unselected fields. With Live off, **Global Out** is the end of the selected range. Turning **Live** on continues past Global Out to the current tip, then follows new blocks. A **local Through** is a hard stop for that field. Clear it or choose **Use global** to follow the tip.
 - **Play** opens a review. Only **Start** authorizes indexing. If the tip changes while reviewing an open end, reopen the review. If a block is missing, verified chunks remain. Check the first gap and start again.
 - When the review says Gateway continues with the browser closed, keep Gateway running. You can hide or close every tab. Reopen Timeline in the same profile to see progress, pause or stop. Restarting Gateway restores approved work and checks saved coverage. An explicit pause or stop stays in effect. A write already committed can remain.
-- With **Raw blocks** already following the tip, arm another field and choose **Play**. Check its range and source, then press **Start**. Caught-up Live tracks can process new blocks while the new field fills earlier gaps. **Stop fields only** leaves Raw blocks running. A previously stopped browser run needs one new review to continue from its verified data.
-- Other windows can observe the approved job. **Raw blocks** shares its Arm setting with the profile. Other unsubmitted selections belong to the tab. Changing a selection alone cannot modify the approved job.
+- With **Blocks** already following the tip, select another field for expansion and press **Play**. Review its range and source. **Stop fields only** leaves the full-block job running. Watch the separate colour bands to see when each field catches up.
+- Other windows can observe the approved job. The Blocks selection belongs to the profile. Review unsaved choices in the window where you made them.
 - On Windows x64, background calculations use the WebView2 Runtime and the same Table formulas and Functions. Reopen with the same Windows account and Gateway profile. Export your editable recipe separately. A saved job is not a workbook backup. If the review requires a browser, keep the tab open.
 - A shaded request is a selection. A saved range can still need a recheck. A verified band establishes which fields are available. Collapsed groups distinguish complete and partial coverage. Verifying a single block cannot establish its unspent balances.
 
@@ -36,10 +48,14 @@ The label beside a field describes what it needs to run. Shading shows what you 
 
 - **Block output sats** sums the transactions in one block. A complete block 170 contains 100 BTC in outputs.
 - **Cumulative output sats** at 170 is 8,600 BTC from Genesis. Include the coinbase and change once per output. Spending the same coins again adds their output values again. This measures output volume.
+- Re-arming a saved calculation can reuse the existing result without reacquiring discarded blocks. The definition, source revision, range, block anchor and saved digest must still match. **Saved** describes that evidence. It does not imply the inputs were available again.
+- To replay, open the saved result in **Calculate** and run it. The comparison reads compatible local columns or local block data. A match confirms the calculation on those inputs. Checking independently against Bitcoin still requires the original or reconstructed source bytes.
 - For a history field, the formula supplies the starting height. A later In mark cannot reset its meaning. The review explains which earlier blocks are required before authorizing a run. A gap leaves the cumulative result unknown. Fields still use the selected end height.
 - For a long running total, use a fixed Timeline range. **Calculate** remains available for individual result sets and independent replay. Rolling an accumulated field forward while pruning its inputs needs additional history protections.
 
-**Play** lists automatic [secondary indexes](TABLE-SECONDARY-INDEXES.md) under their armed fields. You can also define a named index with **＋** by the Table page controls. **Start** saves or checks each selected field and builds its lookups from matching local sources. A lookup can cover the full saved source even when you selected a smaller range. It does not authorize additional downloads. Cancelling review leaves both untouched. If the lookup fails, the primary rows stay saved. Repair or resume the index in its tab. Each saved source and Live window keeps its own coverage.
+**Indexes** has one track for each deliberate lookup. In Table, use **＋** to choose a key or **Coverage & lookups → Build lookup**. The [index guide](TABLE-SECONDARY-INDEXES.md) explains manual builds, Live and saved-source coverage. A global view needs no additional row copy. Naming a field ID has no effect on what is built.
+
+Review an index after an earlier run. **Saved keys** shows where the lookup can be built now. **Save field from local data first** identifies possible local inputs. **May need download** marks uncovered intervals. The review estimates availability. Gateway checks source revisions, formulas and row alignment before reuse. **Build locally** never asks peers for missing input.
 
 ## Run a long scan on Windows
 
@@ -57,12 +73,18 @@ This workflow exercises a development build. A successful header scan or a short
 
 ## Choose what to retain
 
-**Raw blocks** appears under **Blocks**, after **Headers** by default. It keeps the original serialized blocks for a range even when you have no other fields selected. **Bytes** measures a length. Arming only ordinary output amounts or locking scripts lets Gateway parse a fetched block without adding its full body to the saved field data. Some formulas use transaction bytes, including the witness ID. The review names those dependencies before Start. Turning the Raw blocks track off leaves existing saved data in place.
+Use **Blocks** to keep a complete range. A field's progress can lag behind that range. In extraction mode, verified blocks used only as temporary inputs can be released after the selected work is committed. Previously retained history stays in place until you explicitly remove it.
 
-1. Arm a field or group, open **Live**, and leave **Most recent blocks** blank to keep everything from the chosen start. Enter a whole number from 1 to 4,096 to keep that many heights, including the current tip. Changing the setting does not start a job.
+An index storage limit in folder setup and Settings applies to the same managed data. Leave it unset to use available space. Watch both free space and the estimate for unfinished columns. Gateway can slow or pause acquisition before the next safe write. Free space or increase a limit and review progress before resuming. Choosing full history never authorises pruning under pressure.
+
+1. Open **Live**. Leave **Most recent blocks** blank to retain the selected history, or enter a positive number of heights including the tip. The current selection still has a maximum run span. Rolling references are stored in pages.
 2. With **Global** set to 100–150 and the tip at 170, a field with Live off stops at 150. A field with Live and no limit saves 100–170 and follows. A field with Live set to 5 saves 166–170. If that last field has a **local** range of 140–150, it saves 146–150 and stops. A limit never takes the start earlier than your chosen From.
 3. In **Play**, check the range on each row and review the source for missing blocks. A tip change can invalidate the review. Press **Start** to approve. Gateway verifies existing coverage, checks the chain and updates each rolling field in original block order. The oldest block in that window can expire only as a replacement is saved.
-4. Stop the run to change a limit. A reload remembers the limit but leaves Live off. Choosing a different start, local end, formula or limit creates an independent window. Earlier windows, separately saved history, existing raw archives and other fields keep their own data. Reducing the number does not delete a previous selection. If a window has fallen behind by more than its length, review the new start before continuing.
+4. Stop the run to change its limit. A change of start, local end, formula or limit can create a separate window. Shortening the new selection does not remove another saved range.
+
+### Stop or remove data
+
+Disarming stops future work for that track. Choose **Keep** to leave saved data available. **Cancel** leaves your choice unchanged. A red removal action has a separate confirmation. Inspect the affected ranges and dependencies first. Returning an expanded field to the full block preserves the original data but costs a rebuild if you want that column again. Removing an extracted field may discard its only local copy. Use **Saved fields…** in Index to review fields already disarmed. Removing a lookup leaves its source rows intact.
 
 A window limits entries **by block height**. It cannot prove that an older output has been spent. Current UTXOs need a verified state and undo history. Formulas with fixed block references require **Keep all** until their historical inputs can be pinned separately. The [retention review](TABLE-RETENTION-DESIGN.md) explains the distinction.
 
@@ -80,13 +102,13 @@ The review applies to this run and any approved Live follow. Gateway checks the 
 
 The six built-in header fields read the verified header file directly. If verification has yet to reach the selected height, check the range and start again after header sync catches up. An explicit secondary index or rolling window can require its own saved input.
 
-The field worker fetches up to four missing blocks per request with a 16,000,000-byte payload budget. The permanent **Raw blocks** track retains one missing height per request. A long range can use many requests. A full-history selection can transfer and save substantial data. Up to four recently verified payloads can be reused in memory for up to one minute, within the same folder and source settings and with peer use authorized again. The selected header and payload are checked on reuse. Only requested fields and their required inputs are indexed. Fields needing the full block serialization display a storage warning.
+The field worker fetches up to four missing blocks per request with a 16,000,000-byte payload budget. The permanent **Blocks** parent retains one missing height per request. A long range can use many requests. A full-history selection can transfer and save substantial data. Up to four recently verified payloads can be reused in memory for up to one minute, within the same folder and source settings and with peer use authorized again. The selected header and payload are checked on reuse. Only requested fields and their required inputs are indexed. Fields needing the full block serialization display a storage warning.
 
 ## Limits and verification
 
 A selected range spans at most 1,048,576 heights. Local chunks cover up to 512 blocks or 64 MiB. A profile supports 64 finite source ranges, 128 ordinary calculation results and 64 Live source series. Live calculation storage has separate limits of 4,096 results, 16 MiB of definitions and 256 MiB of receipt data. A single Live series can grow across many blocks. Review the reported limit before starting more work.
 
-The [indexing guide](TABLE-INDEXING.md) covers saved ranges, calculations, export and the early spend. The [audit](TABLE-TIMELINE-AUDIT.md) lists the baseline issues. See [release checks](TABLE-RELEASE-CHECKS.md) for the limits of the evidence.
+See the [indexing guide](INDEXING-GUIDE.md) and the [Windows test guide](TESTING-0.8.0.md) for sample data, search and recovery exercises.
 
 ## Reading saved results after a restart
 
@@ -109,4 +131,4 @@ python -B scripts/test-table-track-connected.py --client PATH_TO_CLIENT --header
 python -B scripts/test-table-track-connected.py --client PATH_TO_CLIENT --headers PATH_TO_HEADERS_BIN --width 390 --follow-minutes 45
 ```
 
-Set `GATEWAY_TEST_BROWSER` to a browser executable if Playwright’s Chromium is unavailable. The window check saves separate limits for raw bytes, amounts and a custom formula. It verifies the automatic secondary indexes for amounts and the formula, then checks them after shutdown. The tab check starts without saved data and exercises recipe import, history requirements and searches on partial data. Add `--follow-minutes 45` to check all three on the next peer block. The last command waits up to 45 minutes for a real block after initial catch-up. A quiet mining interval can leave that check inconclusive. The default connected test still checks a missing body, explicit approval, verified amounts, Live scripts and restart. Run the [deterministic checks](TABLE-OFFLINE-TESTS.md) for outages, interrupted writes and competing headers as well.
+Set the GATEWAY_TEST_BROWSER environment variable to a browser executable if Playwright’s Chromium is unavailable. Use only a fresh profile for recovery or removal exercises.

@@ -26,6 +26,6 @@ Definitions live in this browser profile and origin. **Export JSON** saves the d
 
 **Refresh** checks for changed source revisions. Opening a tab can recheck local source chunks. For unavailable ranges, finish checking the sources in **Long runs** and refresh. Viewing a saved page does not independently replay the calculation.
 
-See [Global tables](GLOBAL-TABLES.md) to open a field as a table, inspect automatic lookup settings or follow a row to its related transactions, inputs and outputs.
+See [Global tables](GLOBAL-TABLES.md) to open a field as a table, inspect optional lookup coverage or follow a row to its related transactions, inputs and outputs.
 
 The browser remembers open tabs and the active saved table for the next default visit to Table. An explicit block destination takes priority. **Close tab** removes the tab without deleting its definition or saved results.

@@ -1,4 +1,4 @@
-"""Build a Windows RC9 candidate from the exact verified GitHub source tree.
+r"""Build a Windows RC9 candidate from the exact verified GitHub source tree.
 
 Run with Python 3.12+ on Windows in the RC9 Git checkout. Supply a new
 directory outside the checkout, home directory and GOPATH, for example

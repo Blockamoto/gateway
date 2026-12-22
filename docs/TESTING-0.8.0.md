@@ -1,6 +1,17 @@
-# Gateway 0.8.0 Windows test guide
+# Gateway 0.8.0 RC9 Windows test guide
 
-## RC8 global tables
+## First checks
+
+Use a fresh test profile. Leave old archives in their original folders. Check that the running version says **0.8.0 RC9**. The portable client needs its marker file to choose the adjacent Gateway Data folder. Older profile migration and a detailed UTXO review are scheduled separately.
+
+1. Leave Blocks off. Select only **TX Count** over 168–170. Confirm the review lists three heights, then check that the saved counts are 1, 1 and 2. There should be no extra transaction search index.
+2. Repeat with **Blocks** armed and expand **Outputs → Value (sats)**. With the parent Live, the field follows new blocks. Watch each track's own progress. Check the source for a full block and reopen it offline.
+3. In a separate small extraction, choose value and locking script. Use a formula to add 20 to each value in sats. Save only that result, then use it in another formula. Check the five outputs in original order over 168–170. Keep the same approved definitions for the second run.
+4. Open the global Outputs view. Add a lookup explicitly. Test **Build locally**, turn Live on and off, then remove that lookup. Recheck the five rows. A missing source range must stay missing.
+5. Close a branch. There should be no deletion prompt. Disarm a saved track, try **Cancel**, and verify the choice is unchanged. Repeat with **Keep**. Test confirmed removal only with disposable data.
+6. For rolling retention, try 5,000 recent blocks on a profile with enough history and storage. Review the estimate and cancel before Start if that cost is unacceptable. Check the index budget in Settings. Never fill a real drive to simulate low space.
+
+## Global tables
 
 1. Open **Table → Tables → Browse indexed data**. Choose **Headers**. Verify the latest height against the checked header progress. On an empty profile verify that Gateway explains how to collect data.
 2. Follow the [spend and inscription exercises](GLOBAL-TABLES.md) using saved ranges. Check the original row positions after reversing order and paging. Confirm **Show all rows** removes a relationship.
@@ -23,7 +34,7 @@ Extract the whole portable ZIP to a new folder. Run `GatewayClient.exe` and open
 
 ## Check Timeline persistence
 
-On first entry, look for one **Raw Blocks** row above the Blocks group. It starts unarmed for Headers Only and armed for Raw Blocks. Moving it changes the layout. Arming it stages a selection. Existing downloads keep their original selection until stopped. Reload the same browser origin to check your saved layout.
+On first entry look for the **Blocks** parent. Its arm switch selects full retention. With Blocks off, child fields have independent arm and Live controls. With Blocks on, selected expansions inherit Live. Check that opening a group does not change any of these choices. Reload the same browser origin to check the layout.
 
 Both setup modes read the six Header fields directly from the same verified 80-byte records. Coverage follows the verified prefix even while paused or offline. There is no second browser job. Existing manual saved sources remain readable. Reopening the profile rechecks the canonical headers. External changes can invalidate coverage.
 
@@ -41,7 +52,7 @@ Review a finite range before selecting Start. With direct Bitcoin peers selected
 
 Open Details for a retained height with networking disabled. Check the source, hash, transaction count and verification receipt. A block held only in a verified older Table segment should show Saved Table block. A manually retained native block should show Saved Raw Blocks.
 
-## RC6 child tables
+## Child tables
 
 Choose **Table → Tables**. Create a table under Blocks, Transactions, Inputs, Outputs, Witness items or Script tokens. Give it a name, a count expression and one formula per output field. Use **Functions for this table** to add JavaScript or copy visible workbook functions. A count of zero gives no rows. An unavailable count stops indexing. `occurrence` is the original zero-based position within the parent. `transaction_ordinal` counts across parents in their original transaction order.
 
@@ -50,8 +61,8 @@ Try a Blocks table called Parts. Enter `3` for the count and `Unit = height * 2 
 ### Inscriptions example
 
 1. In **Tables**, choose the Inscriptions example. Inspect the count, fields and Functions, then save. It uses witness stack structure, control-block length and prefix and the optional annex. The example has no previous-output proof of the spending program. It is a structural interpretation of witness bytes.
-2. In the sheet footer choose **+** to add an index tab. Select **Inscriptions → Inscription ID** and leave automatic indexing enabled.
-3. In Timeline expand **Blocks → Transactions → Inputs → Witness items → Inscriptions**. Arm Inscription ID and optionally Script offset and Body bytes. Unarm Raw Blocks if you want no raw retention. Set both Global ends to a single available block. Review the source and selected fields, then press Start. Large or open-ended ranges can initiate downloads.
+2. In the sheet footer choose **+** to add an index tab. Select **Inscriptions → Inscription ID** and explicitly enable Live for this test.
+3. In Timeline open **Blocks → Transactions → Inputs → Witness items → Inscriptions**. Select Inscription ID and optionally Script offset and Body bytes. For extraction, leave Blocks disarmed. Set both Global ends to a single available block. Review the source and selected fields, then press Start. Large or open-ended ranges can initiate downloads.
 4. After completion use the Inscription ID tab, choose **Equals** and **Text**, and search for the full reveal transaction ID followed by i and the transaction-wide ordinal. Choose **Row** to inspect the saved values. **Show in Table** requires the parent data to be locally available. Only the projected outputs and row positions are saved in the result. The editor retains the complete definition and source dependencies.
 5. For block 841922 the second envelope of transaction 2006 is `5955a1d5dc4492bbd68838df50447b0a010713c5d656536462b62441d964fa9bi1`. It occurs under input 0, witness item 1 and has a 365-byte body. The distribution contains no fixture or chain data.
 

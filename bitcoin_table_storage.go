@@ -205,6 +205,9 @@ func (a *app) saveBitcoinFields(ctx context.Context, in *bitcoinFieldRequest) (b
 		return out, 400, fmt.Errorf("unknown Bitcoin fields save mode")
 	}
 	fields, err := parseBitcoinFields(in.Fields)
+	if fields.columnar() {
+		return out, 400, fmt.Errorf("select individual columns on Timeline")
+	}
 	if err != nil {
 		return out, 400, err
 	}

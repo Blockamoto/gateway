@@ -130,6 +130,27 @@
       const fields=[...selected.fields];
       return {book:null,fields,pins:[],historyFrom:null,needs:()=>fields};
     }
+    if(field.key&&host.GatewayTableSegments?.isColumn?.(field.id)){
+      const fields=['header',field.id];
+      const wire=!['transactions.txid','transactions.offset'].includes(field.id)&&field.scope!=='script';
+      const needs=available=>{
+        if(available.includes(field.id))return fields;
+        if(field.id==='blocks.transaction_count'&&available.includes('block'))return ['header','block'];
+        // A complete pre-existing group may already contain this value.
+        // Use its checked, per-component coverage, including any holes.
+        if(available.includes('transactions')){
+          const old=['header','transactions'];
+          if(field.scope==='inputs'||field.scope==='witnesses')old.push('inputs');
+          if(field.scope==='outputs')old.push('outputs');
+          if(field.scope==='witnesses')old.push('witnesses');
+          if(['value_sats','script_pubkey','script_sig'].includes(field.key))old.push(field.key);
+          if(field.scope==='script')old.push('operations','inputs','outputs','script_sig','script_pubkey','witnesses');
+          return old;
+        }
+        return fields;
+      };
+      return {book:null,fields,pins:[],historyFrom:null,needs,wire,column:true};
+    }
     const isolated=isolate(field,book);
     const refs=isolated?.fields||[{scope:field.scope,references:[field.key]}];
     const pins=[];
@@ -300,7 +321,7 @@
           continue;
         }
         if(!r.needs||!!r.book!==!!t.formula||r.book&&r.primaryFingerprint!==t.definition||
-            !r.child&&(r.fields.length!==t.fields?.length||!r.fields.every(k=>t.fields.includes(k))))continue;
+            !r.child&&(r.fields.length!==t.fields?.filter(k=>k!=='expanded').length||!r.fields.every(k=>t.fields.includes(k))))continue;
         if(r.remote?.through!==t.through||r.remote?.state!==t.state)changed=true;
         Object.assign(r,{remote:t,armed:true,live:t.follow||!!t.keep,keep:t.keep||0,
           from:t.first,to:t.target,owner:t.owner||null,allowPeers:t.allow_peers,cap:!t.follow,
@@ -344,6 +365,7 @@
         }
       }
       syncRemote(view);
+      inheritLive();
       notify();
     }
     async function remoteRequest(body){
@@ -386,7 +408,9 @@
             books[r.id]=JSON.stringify({data:r.book.data,base:r.childBook?.data,scope:r.scope,key:r.key,
               name:r.name,group:r.group,secondary:r.secondary,originHash:t.originHash});
           }
-          tracks.push({...item,id:r.id,fields:r.fields,keep:t.keep,owner:t.owner||undefined,secondary:r.secondary.length>0});
+          const expand=r.wire&&!t.keep&&rows.get('source.block')?.armed;
+          const fields=expand?[...r.fields,'expanded']:r.fields;
+          tracks.push({...item,id:r.id,fields,keep:t.keep,owner:t.owner||undefined,secondary:r.secondary.length>0});
         }
       }
       await remoteRequest({action:'start',tracks,books,raw,raw_id:!raw&&rows.get('source.block')?.nativeRun||undefined});
@@ -407,11 +431,25 @@
       if(id==='source.block'&&rawPolicy&&rows.get(id)?.armed!==!!on)return changeRaw(!!on);
       setArm(id,on);
     }
+    // A child expansion has its own processing cursor, but it follows the
+    // parent's retention policy. Never rewrite an admitted job from a poll.
+    function inheritLive(){
+      const parent=rows.get('source.block');
+      if(!parent?.armed)return;
+      for(const child of rows.values()){
+        if(child===parent||child.headerIdentity||child.group==='headers'||!child.armed||
+           child.historyFrom!=null||child.remote||active(child)||child.watch)continue;
+        if(child.live!==parent.live||child.keep!==parent.keep){
+          child.live=parent.live;child.keep=parent.keep;child.cache=null;
+        }
+      }
+    }
     function setArm(id,on){
       const r=rows.get(id);
       if(!r||!r.needs||r.armed===!!on||on&&r.headerIdentity&&!r.secondary.length)return;
       r.armed=!!on;
       if(!on){r.live=false;r.keep=0;cancel(r);r.owner=undefined;r.cache=null;r.secondaryCheck=null;r.secondaryIssue='';}
+      inheritLive();
       r.state=on?'armed':'idle';r.message='';
       if(!watching().length&&report.state==='following')say('stopped','Following stopped. Saved fields are unchanged.');
       else notify();
@@ -424,9 +462,10 @@
       if(on){
         check(r.historyFrom==null,historyLiveIssue);
         check(!active(r)&&!r.watch,'Stop this track before changing how much it keeps.');
-        check(keep===0||tail?.keepValid(keep),'Keep all or choose 1 to 4,096 recent blocks.');
+        check(keep===0||tail?.keepValid(keep),'Keep all or enter a positive whole number of recent blocks.');
       }
       r.live=!!on;r.keep=on?keep:0;
+      inheritLive();
       if(!on){
         r.watch=null;
         if((job?.following||r.owner)&&active(r))cancel(r);
@@ -477,8 +516,16 @@
       nativeBodies=merge([...ranges]);
     }
     const directHeader=r=>headerColumn(r)&&!r.secondary.length&&!r.owner;
-    const coverage=r=>directHeader(r)?headerRange:r.id==='source.block'&&!r.owner?
-      merge([...inventory(r).checked,...nativeBodies]):inventory(r).checked;
+    const coverage=r=>{
+      if(directHeader(r))return headerRange;
+      const retained=inventory(r).checked;
+      if(r.id==='source.block'&&!r.owner)return merge([...retained,...nativeBodies]);
+      if(r.id==='blocks.transaction_count'){
+        const parent=rows.get('source.block');
+        return merge([...retained,...nativeBodies,...(parent?inventory(parent).checked:[])]);
+      }
+      return retained;
+    };
     function state(id){
       const r=rows.get(id);
       if(!r)return {id,armed:false,live:false,following:false,busy:false,available:false,state:'unavailable',
@@ -490,7 +537,7 @@
       const through=missing.length?missing[0].from-1:to;
       const total=r.from==null?0:r.to-r.from+1;
       return {id,managed:!!(r.remote||r.nativeRun),background:eligible(r),armLocked:!!r.remote||id==='source.block'&&(rawPending||rawPolicy?.locked),liveLocked:!!(r.nativeRun||r.remote),armed:r.armed,live:r.live,keep:r.keep,historyFrom:r.historyFrom??null,historyLimit:r.historyLimit??null,streaming:!!r.streaming,
-        secondary:r.secondary.map(d=>d.name),secondaryToken:r.secondaryToken,secondaryIssue:r.secondaryIssue,
+        column:!!r.column,wire:!!r.wire,retained:info?.checked||[],secondary:r.secondary.map(d=>d.name),secondaryToken:r.secondaryToken,secondaryIssue:r.secondaryIssue,
         fixedInputs:!!r.pins?.length,following:r.state==='following'||caughtUp(r)&&!active(r),busy:active(r)||!!r.remote&&r.state==='indexing',available:!!r.needs,
         from:r.from??null,to:r.to??null,cap:!!r.cap,allowPeers:!!r.allowPeers,total,
         completed:total?total-missing.reduce((n,s)=>n+s.to-s.from+1,0):0,
@@ -617,18 +664,27 @@
       }
     }
     // A cold Gateway process has no verification marks. Recheck at most one
-    // batch of immutable Raw Blocks chunks on open (also byte/time bounded
+    // batch of immutable block and field chunks on open (also byte/time bounded
     // by Gateway). No advance, peer permission, or rolling-window release.
     let checkedColdRaw=false,coldPending;
     async function checkColdRaw(signal){
       if(checkedColdRaw||!rows.has('source.block'))return;
-      const cold=sources.find(s=>s.id&&!s.live&&!s.owner&&s.state==='resume'&&s.fields.includes('block'));
-      if(!cold)return;
+      const cold=sources.filter(s=>s.id&&s.state==='resume'&&(s.fields.includes('block')||
+        s.fields.some(k=>host.GatewayTableSegments?.isColumn?.(k)))).slice(0,8);
+      if(!cold.length)return;
       checkedColdRaw=true;
       // An overlapping status refresh may supersede the reader while the
       // local verification is in flight. Share this one bounded check.
-      coldPending=Promise.resolve().then(()=>send('segments',AbortSignal.timeout(95000),{action:'verify',id:cold.id,previous:cold.revision,max_chunks:32}))
-        .catch(()=>{}).finally(()=>{coldPending=null;});
+      coldPending=Promise.resolve().then(async()=>{
+        let budget=32;
+        for(const row of cold){
+          if(dead||budget<1)break;
+          const max_chunks=cold.length===1?budget:Math.min(budget,Math.max(1,(row.segments||1)-(row.checked_segments||0)));
+          budget-=max_chunks;
+          await send(row.live?'live':'segments',AbortSignal.timeout(95000),
+            {action:'verify',id:row.id,previous:row.revision,max_chunks}).catch(()=>{});
+        }
+      }).finally(()=>{coldPending=null;});
       await coldPending;
       signal.throwIfAborted();
       // Trust only the current catalogue, including after a conflict or a

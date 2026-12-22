@@ -15,6 +15,9 @@ import (
 // The versioned schema fixes the order and width of all vectors. Prefixes
 // count bytes, so a bad count cannot amplify a file into a larger allocation.
 func (s *bitcoinFieldSet) encodeSegment() ([]byte, error) {
+	if s.meta.Fields.columnar() {
+		return s.encodeColumns()
+	}
 	size := s.size()
 	if size > bitcoinFieldMaxBytes {
 		return nil, errBitcoinFieldSize
@@ -62,7 +65,7 @@ func decodeBitcoinSegment(ctx context.Context, raw []byte) (*bitcoinFieldSet, er
 		return nil, errBitcoinVersion
 	}
 	fields, err := parseBitcoinFields(m.Fields.names())
-	if err != nil || fields != m.Fields || !bitcoinFieldBounds(m.From, m.To) {
+	if err != nil || fields != m.Fields || fields.columnar() || !bitcoinFieldBounds(m.From, m.To) {
 		return nil, errBitcoinSnapshot
 	}
 	body = body[n:]

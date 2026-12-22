@@ -159,34 +159,25 @@ func fieldStoreKey(pin tableStorePin) string {
 // Only original serialized columns use this path. A derived column, formula
 // or child table cannot silently turn into a job for its inputs.
 func fieldRunFields(id string) []string {
-	fields := []string{"header", "transactions"}
+	if mask := columnMask(id); mask != 0 {
+		return mask.names()
+	}
 	switch id {
 	case "blocks.version", "blocks.previous_hash", "blocks.merkle_root", "blocks.timestamp", "blocks.bits", "blocks.nonce":
 		return []string{"header"}
-	case "blocks.transaction_count", "transactions.version", "transactions.marker", "transactions.flag", "transactions.input_count", "transactions.output_count", "transactions.locktime":
-	case "inputs.prev_txid", "inputs.prev_vout", "inputs.sequence", "inputs.item_count":
-		fields = append(fields, "inputs")
-	case "inputs.script_sig":
-		fields = append(fields, "inputs", "script_sig")
-	case "outputs.script_pubkey":
-		fields = append(fields, "outputs", "script_pubkey")
-	case "outputs.value_sats":
-		fields = append(fields, "outputs", "value_sats")
-	case "witnesses.item_count", "witnesses.data":
-		fields = append(fields, "inputs", "witnesses")
-	case "script.token_bytes", "script.data":
-		fields = append(fields, "operations", "inputs", "outputs", "witnesses", "script_sig", "script_pubkey")
 	case "source.block":
 		return []string{"header", "block"}
 	default:
 		return nil
 	}
-	return fields
 }
 func (t fieldRunTrack) valid() error {
 	expected := fieldRunFields(t.ID)
 	got, err := parseBitcoinFields(t.Fields)
 	mask, _ := parseBitcoinFields(expected)
+	if got.has("expanded") && mask.columnar() && t.Keep == 0 && !got.has("block") && !got.has("transactions.txid") && !got.has("transactions.offset") && !got.scope("operations") {
+		mask |= 1 << 30
+	}
 	if t.Formula != "" {
 		if !fieldhost.Supported || len(expected) > 0 || len(t.ID) == 0 || len(t.ID) > 2048 || !recipeStoreHashValid(t.Formula) || !recipeStoreHashValid(t.Definition) || err != nil || !got.has("header") || t.Origin < 0 || t.Origin > t.From || t.Keep == 0 && t.Origin != t.From {
 			return fmt.Errorf("review the selected Table formula")

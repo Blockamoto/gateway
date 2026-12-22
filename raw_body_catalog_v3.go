@@ -292,7 +292,7 @@ func retainVerifiedRawBlock(ctx context.Context, root string, v blockView, guard
 				got := make([]byte, rawSegmentFrameBytes+len(raw))
 				_, er = f.ReadAt(got, receipt.Segment.Offset)
 				f.Close()
-				if er == nil && rawSegmentFrameMatches(got[:rawSegmentFrameBytes], target, receipt) && bytes.Equal(got[rawSegmentFrameBytes:], raw) {
+				if er == nil && rawSegmentFrameMatches(got[:rawSegmentFrameBytes], target, receipt) && sameLogicalRaw(got, raw) {
 					record := &bitcoinIndexBlock{BodySchema: 3, VerifierVersion: blockVerifierVersion, TransactionCount: proof.Transactions, RawBody: receipt}
 					if v.Height >= 0 {
 						if guard != nil {
@@ -331,4 +331,45 @@ func retainVerifiedRawBlock(ctx context.Context, root string, v blockView, guard
 	}
 	notifyParcelEvidence079(root, "retained-raw")
 	return record, nil
+}
+
+// rawCatalogCount reads just the verified archive's frame and count prefix.
+// The catalogue binds height, hash and count at ingestion. This checks
+// that binding and the body's extent, without claiming a fresh body audit.
+func rawCatalogCount(ctx context.Context, root string, target blockTarget) (uint32, uint32, error) {
+	rawSegmentSnapshotMu.RLock()
+	defer rawSegmentSnapshotMu.RUnlock()
+	row, ok, err := rawBodyCatalogRow(ctx, root, target)
+	if errors.Is(err, errRawCatalogPruned) {
+		return 0, 0, nil
+	}
+	if err != nil || !ok {
+		return 0, 0, err
+	}
+	path := rawSegmentPath(root, row.Location.File)
+	if err = updateapply.CheckPath(path); err != nil {
+		return 0, 0, err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer f.Close()
+	var b [rawSegmentFrameBytes + 89]byte
+	n := rawSegmentFrameBytes + min(89, int(row.Bytes))
+	if _, err = f.ReadAt(b[:n], row.Location.Offset); err != nil {
+		return 0, 0, err
+	}
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() < row.Location.Offset+rawSegmentFrameBytes+row.Bytes ||
+		!rawSegmentFrameMatches(b[:rawSegmentFrameBytes], target, &indexedRawBody{Bytes: int(row.Bytes)}) ||
+		!bytes.Equal(b[rawSegmentFrameBytes:rawSegmentFrameBytes+80], target.ExpectedHeader) {
+		return 0, 0, fmt.Errorf("block %d no longer matches its retained frame", target.Height)
+	}
+	reader := byteParser{b: b[rawSegmentFrameBytes+80 : n]}
+	count, _, err := reader.varIntRaw()
+	if err != nil || count != row.Count {
+		return 0, 0, fmt.Errorf("block %d transaction count differs from the verified receipt", target.Height)
+	}
+	return uint32(count), uint32(row.Bytes), ctx.Err()
 }

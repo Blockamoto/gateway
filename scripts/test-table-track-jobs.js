@@ -1569,9 +1569,10 @@ async function main(){
     for(const [track,keep] of [[raw,2],[total,3],[amount,1]]){
       j.arm(track.id,true);
       assert.throws(()=>j.live(track.id,true,-1));
-      assert.throws(()=>j.live(track.id,true,4097));
+      assert.throws(()=>j.live(track.id,true,2147483648));
+      assert(GatewayTableTrackLive.keepValid(4097));
       j.live(track.id,true,keep);
-      assert.equal(j.state(track.id).keep,keep);
+      assert.equal(j.state(track.id).keep,2);
     }
     const ranges=[raw,total,amount].map(t=>requestRange(t.id,0,10,false));
     await j.start({ranges:ranges.map(r=>({...r,keep:99}))});
@@ -1579,16 +1580,16 @@ async function main(){
     await j.start({ranges,allow_peers:true});
     assert.equal(j.status().state,'following',j.status().message);
     assert.deepEqual(j.state(raw.id).coverage,[span(9,10)]);
-    assert.deepEqual(j.state(amount.id).coverage,[span(10,10)]);
-    assert.deepEqual(j.state(id).coverage,[span(8,10)]);
-    assert.equal(f.runs.length,3);
+    assert.deepEqual(j.state(amount.id).coverage,[span(9,10)]);
+    assert.deepEqual(j.state(id).coverage,[span(9,10)]);
+    assert.equal(f.runs.length,2);
     assert.equal(new Set(f.long.filter(s=>s.keep).map(s=>s.owner)).size,3);
     await j.tip(12,at(12));
     assert.equal(j.status().state,'following',j.status().message);
     assert.deepEqual(j.state(raw.id).coverage,[span(11,12)]);
-    assert.deepEqual(j.state(amount.id).coverage,[span(12,12)]);
-    assert.deepEqual(j.state(id).coverage,[span(10,12)]);
-    assert.deepEqual(f.runs.map(r=>r.from),[10,11,12]);
+    assert.deepEqual(j.state(amount.id).coverage,[span(11,12)]);
+    assert.deepEqual(j.state(id).coverage,[span(11,12)]);
+    assert.deepEqual(f.runs.map(r=>r.from),[11,12]);
     assert.deepEqual(f.long.filter(s=>!s.live),fixed);
     assert(f.posts.filter(p=>p.action==='append').every(p=>p.from>=8&&p.to<=12));
     j.stop();
@@ -1598,18 +1599,18 @@ async function main(){
     assert.equal(reopen.status().armed,0);assert.equal(reopen.state(id).coverage.length,0);
     assert.deepEqual(reopen.state(raw.id).coverage,[span(11,12)]);
     assert.deepEqual(reopen.state(time.id).coverage,[span(8,10)],'A rolling receipt must not expand fixed coverage');
-    reopen.arm(id,true);reopen.live(id,true,3);
+    reopen.arm(id,true);reopen.live(id,true,2);
     await reopen.start({ranges:[requestRange(id,0,12,false)]});
     assert.equal(reopen.status().state,'following',reopen.status().message);
-    assert.deepEqual(reopen.state(id).coverage,[span(10,12)]);
+    assert.deepEqual(reopen.state(id).coverage,[span(11,12)]);
     assert.equal(f.posts.length,writes,'Recheck retained receipts without appending');
     reopen.stop();reopen.arm(id,false);
-    reopen.arm(amount.id,true);reopen.live(amount.id,true,1);
+    reopen.arm(amount.id,true);reopen.live(amount.id,true,2);
     f.gap=13;
     await reopen.start({ranges:[requestRange(amount.id,0,12,false)]});
     await reopen.tip(13,at(13));
     assert.equal(reopen.status().state,'blocked',reopen.status().message);
-    assert.deepEqual(reopen.state(amount.id).coverage,[span(12,12)],'A gap preserves the last complete window');
+    assert.deepEqual(reopen.state(amount.id).coverage,[span(11,12)],'A gap preserves the last complete window');
     reopen.destroy();
   }
   {

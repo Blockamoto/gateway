@@ -179,7 +179,9 @@ func (f *fieldRunner) shortSpans(t fieldRunTrack, mask bitcoinFields) []bitcoinS
 		return nil
 	}
 	got, _ := parseBitcoinFields(s.Fields)
-	if t.ID == "blocks.transaction_count" && !got.has("transactions") && got.has("block") {
+	if t.ID == "blocks.transaction_count" && !mask.has("expanded") && got.has("transactions") {
+		mask, _ = parseBitcoinFields([]string{"header", "transactions"})
+	} else if t.ID == "blocks.transaction_count" && !mask.has("expanded") && got.has("block") {
 		mask, _ = parseBitcoinFields([]string{"header", "block"})
 	}
 	if got&mask != mask {
@@ -254,7 +256,10 @@ func (f *fieldRunner) candidate(index int, list []tableSegmentStatus) (fieldCand
 			continue
 		}
 		got, _ := parseBitcoinFields(s.Fields)
-		if got&mask != mask && !(t.ID == "blocks.transaction_count" && got.has("block")) {
+		if mask.columnar() && got.has("expanded") != mask.has("expanded") {
+			continue
+		}
+		if got&mask != mask && !(t.ID == "blocks.transaction_count" && !mask.has("expanded") && (got.has("transactions") || got.has("block"))) {
 			continue
 		}
 		if t.Keep > 0 && (s.Keep != t.Keep || got != mask || s.Through > end) {
@@ -305,7 +310,7 @@ func (f *fieldRunner) candidate(index int, list []tableSegmentStatus) (fieldCand
 			c.end = min(c.end, s.From-1)
 		}
 		got, _ := parseBitcoinFields(s.Fields)
-		if got != mask {
+		if got != mask && (!mask.columnar() || !f.canExtendColumns(t, got)) {
 			continue
 		}
 		if t.Keep > 0 {
@@ -351,6 +356,22 @@ func (f *fieldRunner) candidate(index int, list []tableSegmentStatus) (fieldCand
 	return c, nil
 }
 
+// Extending a shared column source is permissible only while every
+// member is still selected for that same range and permission set.
+func (f *fieldRunner) canExtendColumns(target fieldRunTrack, got bitcoinFields) bool {
+	var selected bitcoinFields
+	for _, row := range f.view.Tracks {
+		t := row.fieldRunTrack
+		if t.Formula != "" || row.State == "error" || t.Keep != 0 || t.From != target.From || t.To != target.To || t.Follow != target.Follow || t.AllowPeers != target.AllowPeers {
+			continue
+		}
+		m, _ := parseBitcoinFields(t.Fields)
+		if m.columnar() && m.has("expanded") == got.has("expanded") {
+			selected |= m
+		}
+	}
+	return selected&got == got
+}
 func (f *fieldRunner) release(share fieldShare) {
 	if h := f.service.peerBodies; h != nil {
 		h.mu.Lock()
@@ -480,7 +501,17 @@ func (f *fieldRunner) choose(list []tableSegmentStatus) *fieldCandidate {
 	// A finite plan keeps its original end; only the size of its next step
 	// changes. Tied fields stay together. A later cursor never skips a gap.
 	canShare := false
+	first := f.view.Tracks[pick.index].fieldRunTrack
+	if pick.source != nil {
+		pick.need, _ = parseBitcoinFields(pick.source.Fields)
+	}
 	for _, other := range work[1:] {
+		// A fresh joint selection owns one set of row boundaries. A prior
+		// plan keeps its original identity until its last acknowledged chunk.
+		peer := f.view.Tracks[other.index].fieldRunTrack
+		if pick.source == nil && other.source == nil && other.cold == nil && other.lookup == nil && pick.at == other.at && pick.planEnd == other.planEnd && first.From == peer.From && first.To == peer.To && first.Follow == peer.Follow && first.Keep == 0 && peer.Keep == 0 && first.AllowPeers == peer.AllowPeers && pick.need.columnar() && other.need.columnar() && pick.need.has("expanded") == other.need.has("expanded") {
+			pick.need |= other.need
+		}
 		if other.at > pick.at {
 			pick.end = min(pick.end, other.at-1)
 		}
@@ -553,7 +584,7 @@ func (f *fieldRunner) step(ctx context.Context, c fieldCandidate) error {
 	} else {
 		to = finiteEnd
 	}
-	req := tableSegmentRequest{Fields: t.Fields, From: &from, To: &to, Keep: t.Keep, Owner: t.Owner, AllowPeers: c.peers}
+	req := tableSegmentRequest{Fields: c.need.names(), From: &from, To: &to, Keep: t.Keep, Owner: t.Owner, AllowPeers: c.peers}
 	for _, r := range f.shares {
 		if c.peers && c.at >= r.first && c.at <= r.last {
 			req.ShareID = r.id

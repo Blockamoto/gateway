@@ -189,7 +189,7 @@ func (s *tableSegments) status(pin tableStorePin, h *tableSegmentHead) tableSegm
 	mark, ok := s.checks[id]
 	if !ok || mark.revision != h.Checksum || !os.SameFile(mark.folder, pin.info) || !os.SameFile(stat, mark.headers) ||
 		stat.Size() < mark.headers.Size() || stat.Size() == mark.headers.Size() && !stat.ModTime().Equal(mark.headers.ModTime()) {
-		mark = tableSegmentCheck{revision: h.Checksum, through: p.From - 1, headers: stat, folder: pin.info}
+		mark = tableSegmentCheck{revision: h.Checksum, through: p.From - 1, headers: stat, folder: pin.info, trace: h.headerSeed()}
 		if pin.live {
 			mark.live = h.liveSeed()
 		}
@@ -411,7 +411,7 @@ func (s *tableSegments) readSegment(ctx context.Context, query string, req *tabl
 			}
 			if chunk < mark.checked {
 				mark.checked, mark.through, mark.bytes = 0, h.Plan.From-1, 0
-				mark.trace = [32]byte{}
+				mark.trace = h.headerSeed()
 				mark.seal = segmentSeal{}
 				if pin.live {
 					mark.live = h.liveSeed()
@@ -561,7 +561,12 @@ func (s *tableSegments) advance(ctx context.Context, req tableSegmentRequest) (a
 	}
 	var data []byte
 	if fields != nil {
-		data, err = fields.encodeSegment()
+		if fields.meta.Fields.has("expanded") {
+			if err = pin.reflowBlocks(ctx, fields.meta.From, fields.meta.To, fields.meta.Fields, false); err != nil {
+				return nil, 409, err
+			}
+		}
+		data, err = fields.encodeLiveSegment()
 		if err != nil {
 			return nil, 500, err
 		}

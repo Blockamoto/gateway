@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/hex"
@@ -76,15 +75,17 @@ func rawSegmentWholeDeletePaths(root string) ([]string, int64, int64, error) {
 		frame := make([]byte, rawSegmentFrameBytes)
 		_, e = f.ReadAt(frame, 0)
 		verified := false
-		if e == nil && bytes.Equal(frame[:8], rawSegmentMagic[:]) {
+		if e == nil && validRawFrame(frame[:]) {
 			n := int64(binary.LittleEndian.Uint32(frame[8:]))
 			height := int64(binary.LittleEndian.Uint64(frame[12:]))
 			hash := reverseHex(frame[20:])
 			if n >= 81 && n <= rawSegmentBlockBytes && n+rawSegmentFrameBytes <= st.Size() {
 				raw := make([]byte, n)
 				if _, er := f.ReadAt(raw, rawSegmentFrameBytes); er == nil {
-					v, er := parseBlockDetailed(height, hash, raw[:80], raw, "Raw segment whole-delete ownership verification", false)
-					verified = er == nil && integrityVerified(v)
+					if raw, er = logicalRaw(frame, raw); er == nil {
+						v, er := parseBlockDetailed(height, hash, raw[:80], raw, "Raw segment whole-delete ownership verification", false)
+						verified = er == nil && integrityVerified(v)
+					}
 				}
 			}
 		}

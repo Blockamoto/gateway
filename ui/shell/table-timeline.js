@@ -34,11 +34,14 @@
       const native=[];
       for(const key of sheet.grids[group]){
         const id=scope+'.'+key;
+        // The ordinal is the original position of the row. It stays
+        // accessible in Table without an independent retention job.
+        if(id==='transactions.tx_index')continue;
         // The two block identities are views of the selected header chain.
         // Their Table keys and formula scope stay unchanged. The six wire
         // fields stay in Table unless a saved lookup needs an explicit job.
         const headerIdentity=id==='blocks.height'||id==='blocks.block_hash';
-        if(!headerIdentity&&(hidden.has(id)||group==='headers'&&!lookups.some(d=>d.enabled&&d.track===id)))continue;
+        if(!headerIdentity&&id!=='transactions.offset'&&(hidden.has(id)||group==='headers'&&!lookups.some(d=>d.enabled&&d.track===id)))continue;
         const def=formulas.find(scope,key);
         const member=def&&book.fields.find(f=>f.scope===scope&&f.source===def.source);
         native.push({id,group:headerIdentity?'headers':group,scope,key,name:sheet.display(key),formula:!!def,member,headerIdentity});
@@ -49,6 +52,10 @@
         .map(f=>({...f,group,id:'custom:'+fieldKey(f),formula:true,member:f}));
       const firstDerived=native.findIndex(f=>sheet.layout[scope].derived.includes(f.key));
       native.splice(firstDerived<0?native.length:firstDerived,0,...custom);
+      if(group==='transactions'){
+        const i=native.findIndex(f=>f.id==='transactions.offset');
+        if(i>0)native.unshift(...native.splice(i,1));
+      }
       all.push(...native);
     }
     all.push(...(win.GatewayChildTracks?.catalogue()||[]));
@@ -340,7 +347,7 @@
       fields.clear();tracks.clear();branches.clear();lanes=[];
       // Leave old placement records intact, but keep the two inherited rows
       // attached to their source, even when a former field was moved.
-      positions.arrange(columns.filter(f=>f.group!=='headers'),categories);
+      positions.arrange(columns.filter(f=>f.group!=='headers'&&f.id!=='source.block'),categories);
       controls.ranges.sync(columns);
       addGroup(content,'blocks',0);
       for(const cat of categories)if(!cat.parent)addCategory(content,cat,0);
@@ -353,16 +360,20 @@
           // Keep source retention out of field batches, even if the Raw
           // row was moved into a custom category in an earlier version.
           const ids=children.filter(key=>key!=='source.header'&&key!=='source.block');
-          if(id==='blocks'&&tracks.has('source.block')){
+          if(id==='blocks'&&columns.some(f=>f.id==='source.block')){
             branch.armIds=['source.block'];
-            if(!children.includes('source.block'))children.push('source.block');
+            branch.fieldIds=ids;
+            branch.row.dataset.trackId='source.block';
+            branch.row.dataset.sourceField='block';
+            tracks.set('source.block',{row:branch.row,definition:{id:'table.source.block',name:'Full blocks',tableTrack:true,coverage:[]}});
+            children.push('source.block');
           }
-          if(ids.length||branch.armIds)controls.make(branch,branch.toggle.textContent,ids,true);
+          if(ids.length||branch.armIds)controls.make(branch,branch.toggle.textContent,branch.armIds||ids,true);
           else branch.controlIds=[];
           branch.layerIds=children;
           const hint=branch.lane.querySelector('span');
           if(hint){branch.toggle.title+=' · '+hint.textContent;hint.remove();}
-          attachLane(branch,'group.'+id,branch.toggle.textContent);
+          attachLane(branch,id==='blocks'?'source.block':'group.'+id,branch.toggle.textContent);
           branch.definition.group=true;
           disclose(id,expanded.has(id));
         }
@@ -439,6 +450,8 @@
         definition.running=state.busy||state.following?state:null;
         definition.epoch=epoch;
         definition.status=state.message;
+        if(f.id==='blocks.transaction_count'&&rawRanges.length)
+          definition.status='Available with full blocks. Extract to retain counts independently.';
         let ranges=state?.coverage||[];
         if(f.id==='source.block'&&rawRanges.length){
           ranges=win.GatewayIndexTimeline.normalizeRanges([...ranges,...rawRanges]);
@@ -459,6 +472,7 @@
       }
       for(const branch of branches.values()){
         if(!branch.definition||branch===headers)continue;
+        if(!branch.controlIds)continue;
         const summary=combine(branch.controlIds);
         const d=branch.definition;
         d.epoch=epoch;

@@ -1,20 +1,27 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 )
 
-// Keep the complete set of single-height references in one bounded head.
-// Sliding never edits immutable reference pages or leaves old pages behind.
-const tableWindowMax = 4096
+// A positive depth is limited by the height domain. Every page holds
+// only 256 references, regardless of how far back the user wants to keep.
+const tableWindowMax = 1<<31 - 1
 
 type tableLiveWindow struct {
-	Owner   string
-	Keep    int
-	Seed    string
-	Pending *tableWindowDrop `json:",omitempty"`
+	Owner      string
+	Skip       int    `json:",omitempty"`
+	PageBytes  int64  `json:",omitempty"`
+	PageProof  string `json:",omitempty"`
+	HeaderSeed string `json:",omitempty"`
+	Keep       int
+	Seed       string
+	Pending    *tableWindowDrop `json:",omitempty"`
 }
 
 // A durable release record for exactly the prior first height. It is
@@ -24,6 +31,7 @@ type tableWindowDrop struct {
 	Ref    tableSegmentRef
 	Anchor string
 	Before string
+	Page   string `json:",omitempty"`
 }
 
 func (r tableSegmentRequest) validWindow() bool {
@@ -46,16 +54,33 @@ func (h *tableSegmentHead) liveSeed() string {
 
 func (h *tableSegmentHead) validWindow() bool {
 	w := h.Window
-	if h.Live == "" || h.Tip != h.Plan.ToHash || h.Pages != nil || w.Keep < 1 || w.Keep > tableWindowMax ||
+	n := h.segments()
+	if h.Live == "" || h.Tip != h.Plan.ToHash || w.Keep < 1 || w.Keep > tableWindowMax ||
 		!recipeStoreHashValid(w.Owner) || !recipeStoreHashValid(w.Seed) ||
-		(h.Plan.From == 0 || len(h.Tail) < w.Keep) && w.Seed != h.id() ||
-		len(h.Tail) < 1 || len(h.Tail) > w.Keep || !h.validRefs(h.Tail) ||
-		h.Tail[0].From != h.Plan.From || h.Tail[len(h.Tail)-1].To != h.Through ||
-		h.Through-h.Plan.From+1 != int64(len(h.Tail)) {
+		(h.Plan.From == 0 || n < w.Keep) && w.Seed != h.id() ||
+		n < 1 || n > w.Keep || !h.validRefs(h.Tail) || w.Skip < 0 || w.Skip >= tableSegmentPageSize ||
+		h.Through-h.Plan.From+1 != int64(n) || w.HeaderSeed != "" && !recipeStoreHashValid(w.HeaderSeed) {
 		return false
 	}
+	if len(h.Tail) > 0 && (h.Tail[0].From != h.Plan.From+int64(n-len(h.Tail)) || h.Tail[len(h.Tail)-1].To != h.Through) {
+		return false
+	}
+	if len(h.Pages) == 0 {
+		if w.Skip != 0 || w.PageBytes != 0 || w.PageProof != "" {
+			return false
+		}
+	} else {
+		if w.PageBytes <= 0 || w.PageBytes > int64(n-len(h.Tail))*bitcoinFieldMaxBytes || !recipeStoreHashValid(w.PageProof) || int64(w.Skip) > h.Plan.From {
+			return false
+		}
+		for _, digest := range h.Pages {
+			if !recipeStoreHashValid(digest) {
+				return false
+			}
+		}
+	}
 	if d := w.Pending; d != nil {
-		if len(h.Tail) != w.Keep || d.Ref.From < 0 || d.Ref.Bytes <= 0 || d.Ref.Bytes > bitcoinFieldMaxBytes ||
+		if n != w.Keep || d.Page != "" && !recipeStoreHashValid(d.Page) || d.Ref.From < 0 || d.Ref.Bytes <= 0 || d.Ref.Bytes > bitcoinFieldMaxBytes ||
 			!recipeStoreHashValid(d.Ref.Hash) ||
 			d.Ref.From != d.Ref.To || d.Ref.To != h.Plan.From-1 ||
 			d.Ref.From == 0 && d.Before != h.id() ||
@@ -64,8 +89,11 @@ func (h *tableSegmentHead) validWindow() bool {
 			return false
 		}
 	}
-	var total int64
+	total := w.PageBytes
 	proof := w.Seed
+	if len(h.Pages) > 0 {
+		proof = w.PageProof
+	}
 	for _, ref := range h.Tail {
 		total += ref.Bytes
 		proof = tableLiveNext(proof, ref)
@@ -73,35 +101,62 @@ func (h *tableSegmentHead) validWindow() bool {
 	return total == h.Bytes && proof == h.Live
 }
 
-// Recompute the trace over the retained suffix using exactly the headers
-// that reproduce the checked old trace. Never drop a prefix on a stale fork.
-func (s *tableSegments) shiftWindowTrace(ctx context.Context, h *tableSegmentHead, mark *tableSegmentCheck) (string, error) {
-	v, err := s.app.openBlockHashesLocked()
+func (h *tableSegmentHead) headerSeed() (seed [32]byte) {
+	if h.Window != nil && h.Window.HeaderSeed != "" {
+		_, _ = hex.Decode(seed[:], []byte(h.Window.HeaderSeed))
+	}
+	return seed
+}
+
+// A checked append already covers the ordered prefix. Advance the seed by
+// exactly the checked, retiring height. A cold verification still recomputes
+// every remaining header, object digest, byte total and sequence proof.
+func (s *tableSegments) shiftWindowTrace(ctx context.Context, h *tableSegmentHead, mark *tableSegmentCheck, first tableSegmentRef) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if mark.live != h.Live || mark.checked != h.segments() || mark.through != h.Through || mark.bytes != h.Bytes || first.From != h.Plan.From {
+		return "", errTableSegmentDamage
+	}
+	headers, err := s.app.tableHeaderBatchLocked(first.From, first.From+1)
 	if err != nil {
 		return "", err
 	}
-	defer v.close()
-	headers := make([]byte, 80*(len(h.Tail)+1))
-	if _, err = v.headers.ReadAt(headers, h.Plan.From*80); err != nil {
-		return "", err
+	hash := hash256(headers[:80])
+	if reverseHex(hash[:]) != h.Plan.FromHash || !bytes.Equal(headers[84:116], hash[:]) {
+		return "", errTableSegmentDamage
 	}
-	var previous, suffix [32]byte
-	for i, ref := range h.Tail {
-		if err = ctx.Err(); err != nil {
-			return "", err
-		}
-		raw := headers[i*80 : (i+1)*80]
-		previous = segmentTrace(previous, ref, raw)
-		if i > 0 {
-			suffix = segmentTrace(suffix, ref, raw)
-		}
-	}
-	if previous != mark.trace || mark.live != h.Live {
-		return "", fmt.Errorf("the checked rolling source changed. Recheck before continuing")
-	}
-	mark.trace = suffix
+	seed := segmentTrace(h.headerSeed(), first, headers[:80])
+	h.Window.HeaderSeed = hex.EncodeToString(seed[:])
 	next := hash256(headers[80:160])
 	return reverseHex(next[:]), nil
+}
+
+// The first sealed page may be partially expired. The pages between the
+// leading cursor and the active tail are immutable and shared on disk.
+func (h *tableSegmentHead) sealWindow(ctx context.Context, p tableStorePin) error {
+	w := h.Window
+	for len(h.Tail) >= tableSegmentPageSize {
+		refs := h.Tail[:tableSegmentPageSize]
+		raw, _ := json.Marshal(refs)
+		digest, err := p.writeSegmentObject(ctx, raw)
+		if err != nil {
+			return err
+		}
+		if w.PageProof == "" {
+			w.PageProof = w.Seed
+		}
+		for _, ref := range refs {
+			w.PageProof = tableLiveNext(w.PageProof, ref)
+			w.PageBytes += ref.Bytes
+		}
+		h.Pages = append(h.Pages, digest)
+		h.Tail = h.Tail[tableSegmentPageSize:]
+		if len(h.Tail) == 0 {
+			h.Tail = nil
+		}
+	}
+	return nil
 }
 
 // Called under the writer, header and folder guards after verifying all of
@@ -118,24 +173,44 @@ func (s *tableSegments) appendWindow(ctx context.Context, pin tableStorePin, h *
 		return errTableSegmentDamage
 	}
 	w := h.Window
-	if len(h.Tail) == w.Keep {
-		firstHash, err := s.shiftWindowTrace(ctx, h, mark)
+	if h.segments() == w.Keep {
+		first, err := h.ref(pin, 0)
 		if err != nil {
 			return err
 		}
-		first := h.Tail[0]
+		firstHash, err := s.shiftWindowTrace(ctx, h, mark, first)
+		if err != nil {
+			return err
+		}
 		w.Pending = &tableWindowDrop{Ref: first, Anchor: h.Plan.FromHash, Before: w.Seed}
 		w.Seed = tableLiveNext(w.Seed, first)
 		h.Plan.From++
 		h.Plan.FromHash = firstHash
 		h.Bytes -= first.Bytes
-		h.Tail = h.Tail[1:]
+		if len(h.Pages) > 0 {
+			w.Skip++
+			w.PageBytes -= first.Bytes
+			if w.Skip == tableSegmentPageSize {
+				w.Pending.Page = h.Pages[0]
+				h.Pages = h.Pages[1:]
+				w.Skip = 0
+				if len(h.Pages) == 0 {
+					h.Pages = nil
+					w.PageProof = ""
+				}
+			}
+		} else {
+			h.Tail = h.Tail[1:]
+		}
 	}
 	ref := tableSegmentRef{part.meta.From, part.meta.To, recipeStoreHash(data), int64(len(data))}
 	h.Tail = append(h.Tail, ref)
 	h.Through, h.Tip = ref.To, h.Plan.ToHash
 	h.Bytes += ref.Bytes
 	h.Live = tableLiveNext(h.Live, ref)
+	if err := h.sealWindow(ctx, pin); err != nil {
+		return err
+	}
 	if w.Pending != nil {
 		// Fail before publication on damaged, ambiguous or unsafe ownership.
 		// Repeat the inventory after publication for recovery and new claims.

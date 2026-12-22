@@ -141,7 +141,7 @@ func (s *tableSegments) validateSegmentTraceLocked(ctx context.Context, pin tabl
 	if h.Plan.To >= v.headerCount {
 		return fmt.Errorf("missing selected headers")
 	}
-	var trace [32]byte
+	trace := h.headerSeed()
 	var checked int
 	var checkedBytes int64
 	buf := make([]byte, bitcoinFieldMaxBlocks*80)

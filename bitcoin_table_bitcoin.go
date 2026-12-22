@@ -24,17 +24,18 @@ const (
 )
 
 var bitcoinFieldNames = []string{"header", "block", "transactions", "inputs", "outputs", "value_sats", "script_pubkey", "script_sig", "witnesses", "operations"}
+var bitcoinMaskNames = append(slices.Clone(bitcoinFieldNames), bitcoinColumnNames...)
 
 type bitcoinFields uint32
 
 func (f bitcoinFields) has(name string) bool {
-	i := slices.Index(bitcoinFieldNames, name)
+	i := slices.Index(bitcoinMaskNames, name)
 	return i >= 0 && f&(1<<i) != 0
 }
 
 func (f bitcoinFields) names() []string {
 	var names []string
-	for _, name := range bitcoinFieldNames {
+	for _, name := range bitcoinMaskNames {
 		if f.has(name) {
 			names = append(names, name)
 		}
@@ -45,7 +46,7 @@ func (f bitcoinFields) names() []string {
 func parseBitcoinFields(names []string) (bitcoinFields, error) {
 	var fields bitcoinFields
 	for _, name := range names {
-		i := slices.Index(bitcoinFieldNames, name)
+		i := slices.Index(bitcoinMaskNames, name)
 		if i < 0 || fields.has(name) {
 			return 0, fmt.Errorf("unknown or repeated Bitcoin field %q", name)
 		}
@@ -62,7 +63,7 @@ func parseBitcoinFields(names []string) (bitcoinFields, error) {
 	if fields.has("operations") && !fields.has("script_sig") && !fields.has("script_pubkey") && !fields.has("witnesses") {
 		return 0, fmt.Errorf("operations requires a selected script or witness field")
 	}
-	return fields, nil
+	return fields, fields.validateColumns()
 }
 
 type bitcoinFieldMeta struct {
@@ -116,15 +117,16 @@ const (
 // The order directories retain *all* occurrences, including repeated IDs.
 // The outpoint lookup uses the encoded prevout, not transaction row order.
 type bitcoinFieldSet struct {
-	additional   bitcoinFields
-	segments     map[int64]*bitcoinFieldSet
-	meta         bitcoinFieldMeta
-	headers      []bitcoinHeaderRecord
-	transactions []bitcoinTxRecord
-	inputs       []bitcoinInputRecord
-	outputs      []bitcoinOutputRecord
-	amounts      []uint64
-	witnesses    []bitcoinWitnessRecord
+	columnDigests []byte
+	additional    bitcoinFields
+	segments      map[int64]*bitcoinFieldSet
+	meta          bitcoinFieldMeta
+	headers       []bitcoinHeaderRecord
+	transactions  []bitcoinTxRecord
+	inputs        []bitcoinInputRecord
+	outputs       []bitcoinOutputRecord
+	amounts       []uint64
+	witnesses     []bitcoinWitnessRecord
 	// Each operation is (source ordinal << 2 | kind, token index, script offset).
 	operations          []uint32
 	blobs               []byte
@@ -159,7 +161,7 @@ func (s *bitcoinFieldSet) script(ctx context.Context, b *blockView, offset, size
 		field.Blob = uint32(len(s.blobs))
 		s.blobs = append(s.blobs, raw...)
 	}
-	if s.meta.Fields.has("operations") {
+	if s.meta.Fields.scope("operations") {
 		for pos, token := 0, uint32(0); pos < len(raw); token++ {
 			if token%4096 == 0 {
 				if err := ctx.Err(); err != nil {
@@ -219,7 +221,7 @@ func bitcoinOutputEligible(height int64, script []byte) bool {
 }
 
 func (s *bitcoinFieldSet) addBody(ctx context.Context, b *blockView) error {
-	fields := s.meta.Fields
+	fields := s.meta.Fields.readMask()
 	slot := len(s.headers) - 1
 	h := &s.headers[slot]
 	if !integrityVerified(*b) || b.verifiedRawProof == nil || len(b.verifiedRaw) < 81 || !bytes.Equal(h.Header[:], b.verifiedRaw[:80]) || b.Height != s.meta.From+int64(slot) {
@@ -227,6 +229,10 @@ func (s *bitcoinFieldSet) addBody(ctx context.Context, b *blockView) error {
 	}
 	h.Length = uint32(len(b.verifiedRaw))
 	h.TxCount = uint32(len(b.Transactions))
+	if s.meta.Fields.has("expanded") {
+		sum := sha256.Sum256(b.verifiedRaw)
+		s.columnDigests = append(s.columnDigests, sum[:]...)
+	}
 	if fields.has("block") {
 		h.BodyStart = uint32(len(s.blobs))
 		s.blobs = append(s.blobs, b.verifiedRaw...)
@@ -369,9 +375,20 @@ func (a *app) appendBitcoinHeight(ctx context.Context, s *bitcoinFieldSet, h int
 	start := (h - s.meta.From) * 80
 	header := headers[start : start+80 : start+80]
 	s.headers = append(s.headers, bitcoinHeaderRecord{Header: [80]byte(header), Start: s.cursor()})
-	if s.meta.Fields.has("block") || s.meta.Fields.has("transactions") {
+	if s.meta.Fields.body() {
 		hash := hash256(header)
 		target := blockTarget{Height: h, HashDisplay: reverseHex(hash[:]), HashRaw: hash, ExpectedHeader: header, LocalHeader: true, LocatorPeer: "local headers", ChainAuthority: "bod_headers"}
+		if s.meta.Fields == columnCountOnly {
+			n, size, e := rawCatalogCount(ctx, a.dataDir, target)
+			if e != nil {
+				return e
+			}
+			if n > 0 {
+				rec := &s.headers[len(s.headers)-1]
+				rec.TxCount, rec.Length = n, size
+				return nil
+			}
+		}
 		body, err := a.tableOpenBlock(ctx, target, false)
 		if errors.Is(err, errTableMissing) && saved != nil && h >= saved.meta.From && h <= saved.meta.To {
 			prior, i := saved.at(h)
@@ -407,6 +424,9 @@ func (a *app) appendBitcoinHeight(ctx context.Context, s *bitcoinFieldSet, h int
 }
 
 func (s *bitcoinFieldSet) finishBitcoinFields() {
+	if s.meta.Fields.columnar() {
+		return
+	}
 	s.txOrder = bitcoinOrder(len(s.transactions), s.txLess)
 	s.inputOrder = bitcoinOrder(len(s.inputs), s.inputLess)
 }

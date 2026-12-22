@@ -76,7 +76,7 @@ func (r *tablePeerHandoff) expire() {
 }
 
 func (s *tableSegments) peerBudget(pin tableStorePin, h tableSegmentHead, maxBlocks int, allowed bool) *tablePeerBudget {
-	if !allowed || !h.Plan.Fields.has("transactions") && !h.Plan.Fields.has("block") {
+	if !allowed || !h.Plan.Fields.body() || h.Plan.Fields.has("expanded") {
 		return nil
 	}
 	if s.peerBodies == nil {

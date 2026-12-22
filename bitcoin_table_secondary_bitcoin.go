@@ -186,6 +186,9 @@ func (s *tableSegments) secondaryFixedBitcoinLocked(ctx context.Context, src sec
 // These are the native saved row keys. The raw block is a source of
 // metadata only. Never turn an unavailable count or amount into zero.
 func secondaryBitcoinColumns(f bitcoinFields, body bool) map[string][]string {
+	if f.columnar() {
+		return f.columnKeys()
+	}
 	fields := map[string][]string{"header": {"height", "block_hash", "header_hex", "version", "previous_hash", "merkle_root", "timestamp", "bits", "nonce"}}
 	if body {
 		fields["header"] = append(fields["header"], "length", "transaction_count")

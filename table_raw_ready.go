@@ -75,6 +75,18 @@ func (a *app) checkRawAhead(ctx context.Context, height int64, proof rawAheadRec
 	if _, err = f.ReadAt(frame[:], proof.loc.Offset); err != nil || !rawSegmentFrameMatches(frame[:], t, r) {
 		return fmt.Errorf("saved Raw Blocks frame changed at block %d", height)
 	}
+	if mask, _ := rawFrameMask(frame[:]); mask != 0 {
+		stored := make([]byte, int(row.Bytes))
+		if _, err = f.ReadAt(stored, proof.loc.Offset+rawSegmentFrameBytes); err != nil {
+			return err
+		}
+		logical, e := logicalRaw(frame[:], stored)
+		digest := sha256.Sum256(logical)
+		if e != nil || hex.EncodeToString(digest[:]) != proof.digest {
+			return fmt.Errorf("expanded block %d changed", height)
+		}
+		return ctx.Err()
+	}
 	sum := sha256.New()
 	n, err := io.CopyBuffer(sum, io.NewSectionReader(f, proof.loc.Offset+rawSegmentFrameBytes, row.Bytes), scratch)
 	if err != nil {

@@ -137,7 +137,7 @@ func rawFrameInFile(f *os.File, size int64, r rawSegmentInventoryRow) bool {
 	var frame [rawSegmentFrameBytes]byte
 	_, e := f.ReadAt(frame[:], r.Location.Offset)
 	storedHeight := int64(binary.LittleEndian.Uint64(frame[12:]))
-	return e == nil && bytes.Equal(frame[:8], rawSegmentMagic[:]) && (storedHeight == r.Height || storedHeight == -1) && reverseHex(frame[20:]) == r.Hash && int64(binary.LittleEndian.Uint32(frame[8:])) == r.Bytes
+	return e == nil && validRawFrame(frame[:]) && (storedHeight == r.Height || storedHeight == -1) && reverseHex(frame[20:]) == r.Hash && int64(binary.LittleEndian.Uint32(frame[8:])) == r.Bytes
 }
 
 // One page, one open segment at a time. The caller holds rawSegmentMu for

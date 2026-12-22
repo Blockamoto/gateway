@@ -185,12 +185,31 @@ func (p tableStorePin) windowShared(ctx context.Context, next *tableSegmentHead,
 				if head.Checksum != next.Checksum {
 					return false, errTableSegmentDamage
 				}
-			} else if head.Window.Pending != nil || head.Window.Seed != drop.Before ||
-				head.Tail[0] != drop.Ref || head.Plan.FromHash != drop.Anchor ||
-				next.Live != tableLiveNext(head.Live, next.Tail[len(next.Tail)-1]) {
-				return false, errTableSegmentDamage
+			} else {
+				first, e := head.ref(p, 0)
+				last, lastErr := next.ref(p, next.segments()-1)
+				if e != nil || lastErr != nil || head.Window.Pending != nil || head.Window.Seed != drop.Before ||
+					first != drop.Ref || head.Plan.FromHash != drop.Anchor ||
+					next.Live != tableLiveNext(head.Live, last) {
+					return false, errTableSegmentDamage
+				}
 			}
 			head = *next
+			// A checked series has one uniquely height-bound object per slot.
+			// A sealed prefix was verified before publication or cold recovery.
+			if len(head.Pages) > 0 {
+				for _, page := range head.Pages {
+					if page == drop.Ref.Hash || page == drop.Page {
+						return false, errTableSegmentDamage
+					}
+				}
+				for _, r := range head.Tail {
+					if r.Hash == drop.Ref.Hash {
+						return false, errTableSegmentDamage
+					}
+				}
+				continue
+			}
 		}
 		var total int64
 		height, proof := head.Plan.From, head.liveSeed()
@@ -205,7 +224,7 @@ func (p tableStorePin) windowShared(ctx context.Context, next *tableSegmentHead,
 			if i < len(head.Pages) {
 				// Ambiguous reference keys must never hide a second claim.
 				canonical, _ := json.Marshal(refs)
-				if recipeStoreHash(canonical) != head.Pages[i] {
+				if head.Window == nil && recipeStoreHash(canonical) != head.Pages[i] {
 					return false, errTableSegmentDamage
 				}
 				if head.Pages[i] == drop.Ref.Hash {
@@ -253,6 +272,15 @@ func (p tableStorePin) windowReleases(ctx context.Context, h *tableSegmentHead, 
 		return nil, fmt.Errorf("the previous rolling window anchor changed")
 	}
 	var files []tableWindowFile
+	if drop.Page != "" {
+		release, err := p.retiredWindowPage(ctx, h, committed)
+		if err != nil {
+			return nil, err
+		}
+		if release {
+			files = append(files, tableWindowFile{drop.Page, drop.Page, false})
+		}
+	}
 	receipts, err := windowCatalogue(ctx, p.liveRunsDir(), ".bin", tableLiveMaxRuns)
 	if err != nil {
 		return nil, err
@@ -270,12 +298,8 @@ func (p tableStorePin) windowReleases(ctx context.Context, h *tableSegmentHead, 
 	}
 	// A receipt may be calculated retrospectively against a later verified
 	// revision. Accept that proof only if its source included this height.
-	proof := h.Window.Seed
-	prefixes := map[string]int64{proof: drop.Ref.To}
-	for _, r := range h.Tail {
-		proof = tableLiveNext(proof, r)
-		prefixes[proof] = r.To
-	}
+	wanted := map[string]int64{}
+	through := map[string]int64{}
 	owner := h.id()
 	var total int64
 	for ids := receipts.ids; len(ids) > 0; {
@@ -292,8 +316,9 @@ func (p tableStorePin) windowReleases(ctx context.Context, h *tableSegmentHead, 
 			if row.SourceID != owner {
 				continue
 			}
-			through, ok := prefixes[row.SourceRevision]
-			if !ok || !h.Window.owns(row) || through < row.To || row.From < drop.Ref.From {
+			wanted[row.SourceRevision] = -1
+			through[row.SourceRevision] = max(row.To, through[row.SourceRevision])
+			if !h.Window.owns(row) || row.From < drop.Ref.From {
 				return nil, fmt.Errorf("unverified receipt for the rolling source")
 			}
 			if row.To == drop.Ref.To {
@@ -301,6 +326,19 @@ func (p tableStorePin) windowReleases(ctx context.Context, h *tableSegmentHead, 
 					return nil, errTableSegmentDamage
 				}
 				files = append(files, tableWindowFile{row.ID, row.Revision, true})
+			}
+		}
+	}
+	if len(wanted) > 0 {
+		if _, ok := wanted[h.Window.Seed]; ok {
+			wanted[h.Window.Seed] = drop.Ref.To
+		}
+		if err := h.livePrefixes(ctx, p, wanted); err != nil {
+			return nil, err
+		}
+		for digest, height := range through {
+			if wanted[digest] < height {
+				return nil, fmt.Errorf("unverified receipt for the rolling source")
 			}
 		}
 	}
@@ -414,4 +452,55 @@ func (p tableStorePin) releaseWindowFile(ctx context.Context, file tableWindowFi
 		return err
 	}
 	return syncDirectory(filepath.Dir(path))
+}
+
+// A sealed page is shared by any other series containing the same 256
+// references. Only the page ending at the verified drop can be retired.
+func (p tableStorePin) retiredWindowPage(ctx context.Context, h *tableSegmentHead, committed bool) (bool, error) {
+	d := h.Window.Pending
+	if d.Page == "" || h.Window.Skip != 0 || d.Ref.To < tableSegmentPageSize-1 {
+		return false, errTableSegmentDamage
+	}
+	heads, err := windowCatalogue(ctx, p.segmentsDir(), ".head", tableSegmentMaxHeads)
+	if err != nil {
+		return false, err
+	}
+	shared := false
+	for _, id := range heads.ids {
+		head, err := p.readHead(id)
+		if err != nil {
+			return false, err
+		}
+		if id == h.id() {
+			if !committed && (len(head.Pages) == 0 || head.Pages[0] != d.Page || head.Window == nil || head.Window.Skip != tableSegmentPageSize-1) {
+				return false, errTableSegmentDamage
+			}
+			head = *h
+		}
+		for _, digest := range head.Pages {
+			if digest == d.Page {
+				shared = true
+			}
+		}
+	}
+	if err := heads.check(); err != nil {
+		return false, err
+	}
+	path := p.segmentBlobPath(d.Page)
+	if err := updateapply.CheckPath(path); err != nil {
+		return false, err
+	}
+	info, err := os.Lstat(path)
+	if committed && !shared && errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil || !windowRegularFile(info) {
+		return false, errTableSegmentDamage
+	}
+	check := tableSegmentHead{Plan: tableSegmentPlan{From: d.Ref.To - tableSegmentPageSize + 1}, Through: d.Ref.To, Window: &tableLiveWindow{}, Pages: []string{d.Page}}
+	refs, err := check.refs(p, 0)
+	if err != nil || refs[len(refs)-1] != d.Ref {
+		return false, errTableSegmentDamage
+	}
+	return !shared, nil
 }

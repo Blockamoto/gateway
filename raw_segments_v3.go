@@ -228,7 +228,7 @@ func appendRawSegmentLocked(ctx context.Context, root string, v blockView, limit
 
 func rawSegmentFrameMatches(frame []byte, target blockTarget, receipt *indexedRawBody) bool {
 	storedHeight := int64(binary.LittleEndian.Uint64(frame[12:]))
-	return bytes.Equal(frame[:8], rawSegmentMagic[:]) &&
+	return validRawFrame(frame[:]) &&
 		int(binary.LittleEndian.Uint32(frame[8:])) == receipt.Bytes &&
 		(storedHeight == target.Height || storedHeight == -1 || target.Height == -1) &&
 		reverseHex(frame[20:52]) == target.HashDisplay
@@ -264,6 +264,10 @@ func readRawSegment(root string, target blockTarget, receipt *indexedRawBody) ([
 	}
 	raw := make([]byte, receipt.Bytes)
 	if _, e = io.ReadFull(io.NewSectionReader(f, receipt.Segment.Offset+rawSegmentFrameBytes, int64(receipt.Bytes)), raw); e != nil {
+		return nil, blockView{}, e
+	}
+	raw, e = logicalRaw(frame, raw)
+	if e != nil {
 		return nil, blockView{}, e
 	}
 	sum := sha256.Sum256(raw)

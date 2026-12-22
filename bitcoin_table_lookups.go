@@ -50,7 +50,7 @@ func addBitcoinHeight(spans *[]bitcoinSpan, h int64) {
 	*spans = append(*spans, bitcoinSpan{h, h})
 }
 func (s *bitcoinFieldSet) window(i int, scope string) (uint32, uint32) {
-	if !s.available(i).has(scope) {
+	if !s.available(i).scope(scope) {
 		return 0, 0
 	}
 	var kind int
@@ -122,7 +122,9 @@ func (s *bitcoinFieldSet) headerRow(i uint32, includeBody bool) bitcoinRow {
 	r := bitcoinRow{"height": s.meta.From + int64(i), "block_hash": reverseHex(digest[:]), "header_hex": hex.EncodeToString(raw),
 		"version": int32(u32(raw)), "previous_hash": reverseHex(raw[4:36]), "merkle_root": reverseHex(raw[36:68]),
 		"timestamp": u32(raw[68:72]), "bits": u32(raw[72:76]), "nonce": u32(raw[76:80])}
-	if h.Length > 0 {
+	if s.meta.Fields.columnar() {
+		r["transaction_count"] = h.TxCount
+	} else if h.Length > 0 {
 		r["length"], r["transaction_count"] = h.Length, h.TxCount
 	}
 	if includeBody {
@@ -134,7 +136,11 @@ func (s *bitcoinFieldSet) headerRow(i uint32, includeBody bool) bitcoinRow {
 func (s *bitcoinFieldSet) txIdentity(i uint32) bitcoinRow {
 	tx := &s.transactions[i]
 	digest := hash256(s.headers[tx.Block].Header[:])
-	return bitcoinRow{"height": s.meta.From + int64(tx.Block), "block_hash": reverseHex(digest[:]), "tx_index": tx.Index, "txid": reverseHex(tx.TxID[:])}
+	r := bitcoinRow{"height": s.meta.From + int64(tx.Block), "block_hash": reverseHex(digest[:]), "tx_index": tx.Index}
+	if !s.meta.Fields.columnar() || s.meta.Fields.has("transactions.txid") {
+		r["txid"] = reverseHex(tx.TxID[:])
+	}
+	return r
 }
 func (s *bitcoinFieldSet) txRow(i uint32) bitcoinRow {
 	tx := &s.transactions[i]
@@ -322,7 +328,7 @@ func (s *bitcoinFieldSet) query(q bitcoinFieldQuery, out *bitcoinFieldResult) er
 	}
 	switch {
 	case q.scope != "":
-		if !s.selected().has(q.scope) {
+		if !s.selected().scope(q.scope) {
 			return fmt.Errorf("%s was not saved in this range", q.scope)
 		}
 		s.page(q, out)
@@ -393,6 +399,8 @@ func (s *bitcoinFieldSet) page(q bitcoinFieldQuery, out *bitcoinFieldResult) {
 		_, n := p.window(i, q.scope)
 		out.Total = int(n)
 	}
+	var projection bitcoinFields
+	var keys []string
 	skip := q.offset
 	budget := 8 << 20
 	for h := from; h <= to && len(out.Rows) < q.limit && budget > 0; h++ {
@@ -405,19 +413,27 @@ func (s *bitcoinFieldSet) page(q bitcoinFieldQuery, out *bitcoinFieldResult) {
 		for j := uint32(skip); j < n && len(out.Rows) < q.limit && budget > 0; j++ {
 			index := start + j
 			var r bitcoinRow
-			switch q.scope {
-			case "header", "block":
-				r = p.headerRow(index, q.scope == "block")
-			case "transactions":
-				r = p.txRow(index)
-			case "inputs":
-				r = p.inputRow(index)
-			case "outputs":
-				r = p.outputRow(index)
-			case "witnesses":
-				r = p.witnessRow(index)
-			case "operations":
-				r = p.operationRow(index)
+			if p.meta.Fields.columnar() && q.scope != "header" && q.scope != "block" {
+				if p.meta.Fields != projection {
+					projection = p.meta.Fields
+					keys = projection.columnKeys()[q.scope]
+				}
+				r = p.columnRowFor(q.scope, index, keys)
+			} else {
+				switch q.scope {
+				case "header", "block":
+					r = p.headerRow(index, q.scope == "block")
+				case "transactions":
+					r = p.txRow(index)
+				case "inputs":
+					r = p.inputRow(index)
+				case "outputs":
+					r = p.outputRow(index)
+				case "witnesses":
+					r = p.witnessRow(index)
+				case "operations":
+					r = p.operationRow(index)
+				}
 			}
 			for _, v := range r {
 				if str, ok := v.(string); ok {

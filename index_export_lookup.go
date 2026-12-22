@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -595,11 +594,15 @@ locked:
 		return blockView{}, err
 	}
 	height := int64(binary.LittleEndian.Uint64(frame[12:]))
-	if !bytes.Equal(frame[:8], rawSegmentMagic[:]) || int(binary.LittleEndian.Uint32(frame[8:])) != r.Bytes || (height != target.Height && height != -1) || reverseHex(frame[20:52]) != target.HashDisplay {
+	if !validRawFrame(frame[:]) || int(binary.LittleEndian.Uint32(frame[8:])) != r.Bytes || (height != target.Height && height != -1) || reverseHex(frame[20:52]) != target.HashDisplay {
 		return blockView{}, fmt.Errorf("Raw export frame identity differs")
 	}
 	raw := make([]byte, r.Bytes)
 	if _, err = io.ReadFull(io.NewSectionReader(f, r.Segment.Offset+rawSegmentFrameBytes, int64(r.Bytes)), raw); err != nil {
+		return blockView{}, err
+	}
+	raw, err = logicalRaw(frame, raw)
+	if err != nil {
 		return blockView{}, err
 	}
 	sum := sha256.Sum256(raw)

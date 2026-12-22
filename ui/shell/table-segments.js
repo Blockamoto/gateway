@@ -4,6 +4,18 @@
   const path='/api/v1/table/segments';
   const groups={header:'Headers',block:'Raw blocks',transactions:'Transactions',inputs:'Inputs',outputs:'Outputs',
     value_sats:'Amounts',script_pubkey:'Locking scripts',script_sig:'Input scripts',witnesses:'Witness items',operations:'Instructions'};
+  // Stable schema names for field projections live apart from the older
+  // group picker. Opening a run must never select an entire family.
+  const columnKeys=new Set([
+    'blocks.transaction_count','transactions.version','transactions.marker','transactions.flag',
+    'transactions.input_count','transactions.output_count','transactions.locktime','transactions.txid','transactions.offset',
+    'inputs.prev_txid','inputs.prev_vout','inputs.sequence','inputs.item_count','inputs.script_sig',
+    'outputs.value_sats','outputs.script_pubkey','witnesses.item_count','witnesses.data','script.token_bytes','script.data'
+  ]);
+  const isColumn=id=>columnKeys.has(id);
+  const hasScope=(fields,scope)=>fields.includes(scope)||fields.some(id=>isColumn(id)&&
+    (id.startsWith((scope==='operations'?'script':scope)+'.')||scope==='transactions'&&!id.startsWith('blocks.')||
+     scope==='inputs'&&id.startsWith('witnesses.')));
   const parents={inputs:'transactions',outputs:'transactions',value_sats:'outputs',script_pubkey:'outputs',
     script_sig:'inputs',witnesses:'inputs'};
   const scripts=['script_sig','script_pubkey','witnesses'];
@@ -28,7 +40,7 @@
       Number.isSafeInteger(verified_through)&&verified_through>=from-1&&verified_through<=through&&
       valid(segments)&&valid(checked_segments)&&checked_segments<=segments&&
       Number.isSafeInteger(bytes)&&bytes>=0&&Array.isArray(fields)&&fields.includes('header')&&
-      fields.every(k=>Object.hasOwn(groups,k)&&(!parents[k]||fields.includes(parents[k])))&&
+      fields.every(k=>(Object.hasOwn(groups,k)||isColumn(k)||k==='expanded')&&(!parents[k]||fields.includes(parents[k])))&&
       (!fields.includes('operations')||scripts.some(k=>fields.includes(k)))&&
       (row.state!=='unavailable'||verified_through===from-1&&checked_segments===0)&&
       (row.state!=='ready'||verified_through===to&&segments===checked_segments),bad);
@@ -207,7 +219,7 @@
       if(saved){
         title.textContent=readable(row)?range(row.from,row.to)+' · '+label(row):'Damaged run';
         meter.hidden=coverage.hidden=copy.hidden=stats.hidden=!readable(row);
-        description.textContent=readable(row)?row.fields.map(k=>groups[k]).join(' · '):'';
+        description.textContent=readable(row)?row.fields.map(k=>groups[k]||(k==='expanded'?'Full blocks':k.replaceAll('_',' '))).join(' · '):'';
         if(readable(row)){
           const checked=row.verified_through-row.from+1,total=row.to-row.from+1;
           progress.max=total;progress.value=checked;
@@ -385,5 +397,5 @@
         from:r.from,to:r.to,verified_through:r.verified_through,state:r.state}))
     };
   }
-  host.GatewayTableSegments={mount,validate};
+  host.GatewayTableSegments={mount,validate,isColumn,hasScope};
 })(typeof window==='undefined'?globalThis:window);

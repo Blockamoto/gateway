@@ -146,7 +146,7 @@ func (scan segmentScanQuery) blocks(ctx context.Context, fields *bitcoinFieldSet
 		return nil, 409, errTableSegmentDamage
 	}
 	for _, key := range scan.parts {
-		if !fields.meta.Fields.has(key) {
+		if !fields.meta.Fields.scope(key) {
 			return nil, 400, fmt.Errorf("%s was not saved in this long run", key)
 		}
 	}

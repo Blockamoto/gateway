@@ -11,7 +11,7 @@
     // Only remember a block count. Arming, enabling Live and starting work
     // are separate actions that must be requested again in a new tab.
     const key='gateway.table.track-live-keep.v1';
-    const keepLimit=win.GatewayTableTrackLive?.maxKeep??4096;
+    const keepLimit=win.GatewayTableTrackLive?.maxKeep??2147483647;
     const saved=new Map();
     try{
       const values=JSON.parse(win.localStorage.getItem(key));
@@ -29,11 +29,11 @@
     const heading=node('h2'),context=node('p'),label=node('label','Most recent blocks');
     const field=node('input'),help=node('p'),hint=node('p'),actions=node('div',null,'tf-move-actions');
     popup.id='tf-live-dialog';heading.id='tf-live-title';popup.setAttribute('aria-labelledby',heading.id);
-    field.id='tf-live-keep';field.type='number';field.min='1';field.max=String(keepLimit);
+    field.id='tf-live-keep';field.type='number';field.min='1';
     field.step='1';field.inputMode='numeric';field.autocomplete='off';
     help.id='tf-live-help';hint.id='tf-live-hint';hint.setAttribute('role','status');
     field.setAttribute('aria-describedby',help.id+' '+hint.id);
-    help.textContent='Leave blank to keep the full range. Enter 1–'+number(keepLimit)+' to count back from the tip or a local end, including that block.';
+    help.textContent='Leave blank to keep the full range. Enter a positive number of blocks to count back from the tip or a local end, including that block.';
     label.append(field);
     const off=button('live-off','Turn off Live',()=>commit(false));
     const cancel=button('live-cancel','Cancel',()=>popup.close());
@@ -54,7 +54,7 @@
       const fixed=states.some(s=>s.fixedInputs);
       const error=changed?'A field changed. Reopen Live settings.':
         busy?'Stop indexing before changing the limit.':
-        invalid?'Enter a whole number from 1 to '+number(keepLimit)+', or leave blank to keep all.':
+        invalid?'Enter a positive whole number of blocks, or leave blank to keep all.':
         n&&fixed?'A formula uses a fixed block. Leave the limit blank for that field.':'';
       const views=editing.map(({id})=>ranges.proposal(id,tip(),undefined,true));
       const caps=views.filter(p=>p.cap).length;
@@ -241,6 +241,28 @@
             'Checks the full range from '+win.GatewayTableTrackRanges.firstBlock(state.historyFrom)+'.':count?
             number(count)+' verified · '+number(n-count)+' left to check':
             state.saved.some(r=>r.to>=from&&r.from<=to)?'Saved · needs a recheck':'';
+          if(entry.body){
+            const local=jobs.state('source.block').coverage;
+            const available=win.GatewayIndexTimeline.normalizeRanges([...local,...(state.retained||[])]);
+            let next=from;
+            const missing=[];
+            for(const r of available){
+              if(r.to<next||r.from>to)continue;
+              if(r.from>next)missing.push({from:next,to:r.from-1});
+              next=Math.max(next,r.to+1);
+            }
+            if(next<=to)missing.push({from:next,to});
+            const label=r=>number(r.from)+(r.from===r.to?'':'–'+number(r.to));
+            const needed=missing.reduce((v,r)=>v+r.to-r.from+1,0);
+            const plan=number(n-needed)+' local'+(needed?' · '+number(needed)+' may need download ('+
+              missing.slice(0,4).map(label).join(', ')+(missing.length>4?', …':'')+')':'');
+            const bytes=id==='blocks.transaction_count'?number(n*4)+' bytes of counts plus receipts':
+              id==='transactions.offset'?'4 bytes per transaction plus block counts and receipts':
+              id==='transactions.txid'?'32 bytes per transaction plus block counts and receipts':'';
+            const mode=id==='source.block'?'':jobs.state('source.block').armed&&state.wire&&!state.keep?
+              'Expand existing bytes':bytes;
+            note=[note,plan,mode].filter(Boolean).join(' · ');
+          }
           if(issue&&(count<n||state.secondaryIssue))note=[note,state.message].filter(Boolean).join(' · ');
           if(p.backfill!=null)note=['Live continues past Global Out ('+number(p.backfill)+')',note].filter(Boolean).join(' · ');
           if(count===n&&!state.secondaryIssue)entry.detail.dataset.issue='false';
@@ -290,14 +312,16 @@
       heading.textContent=inspect?'Indexing status':'Index fields';
       description.textContent=inspect?s.summary:chosen.some(f=>jobs.state(f.id).historyFrom!=null)?
         'History fields start at their required first block, even when Global In is later. Check each range before starting. A gap pauses that field.':chosen.length?
-        'Gateway checks saved data first. Live follows the tip unless a field has a local end. A gap pauses that field.':
+        jobs.state('source.block').armed?
+          'Keep full blocks. Selected columns follow Live on Blocks and show their own progress.':
+          'Keep selected fields and their positions. A completed extraction can release temporary block data.':
         'Use the circle beside a field to arm it. Global sets the default range. Each field can use its own range.';
       rows.clear();list.replaceChildren();
       const sources=new Set(),dependent=[];
       let raw=false,lookups=0;
       for(const f of chosen){
         const row=node('li'),state=jobs.state(f.id);
-        const name=titles[f.group]+' / '+f.name;
+        const name=f.id==='source.block'?'Full blocks':titles[f.group]+' / '+f.name;
         const badge=node('strong'),range=node('small',null,'tf-review-range'),detail=node('small');
         rows.set(f.id,{name,range,badge,detail,body:state.fields.some(k=>k!=='header'),
           proposal:proposal(f.id,reviewTip,reviewHash)});
@@ -326,7 +350,7 @@
         description.textContent+=' '+(bg?backgroundHint:tabHint);
       }
       requirements.textContent=[...sources].map(key=>key.replaceAll('_',' ')).join(', ')+
-        '. Shared inputs may also fill related tracks. Only selected calculations run. '+
+        '. The original row order links selected columns. Lookup storage is listed separately. '+
         (bg?backgroundHint:tabHint);
       detailed.hidden=!chosen.length||inspect;detailed.open=false;
       hint.hidden=!chosen.length;
@@ -356,7 +380,7 @@
       const branch=activeMenu;
       fieldMenu.close();
       if(!branch?.row.isConnected)return;
-      batch(branch.controlIds,id=>{
+      batch(branch.fieldIds||branch.controlIds,id=>{
         const state=jobs.state(id);
         if(state.available&&!state.armLocked)jobs.arm(id,on);
       });
@@ -368,10 +392,13 @@
     function groupMenu(track){
       const menu=button(null,null,()=>{
         activeMenu=track;
-        const editable=track.controlIds.map(id=>jobs.state(id)).filter(s=>s.available&&!s.armLocked);
+        const editable=(track.fieldIds||track.controlIds).map(id=>jobs.state(id)).filter(s=>s.available&&!s.armLocked);
+        const expanding=jobs.state('source.block').armed;
+        armFields.textContent=expanding?'Expand fields below':'Arm fields below';
+        disarmFields.textContent=expanding?'Stop expansions below':'Disarm fields below';
         menuTitle.textContent=track.path||track.label;
         menuNote.textContent=editable.filter(s=>s.armed).length+' of '+editable.length+
-          ' available fields armed. These actions leave Raw blocks and Headers unchanged. Play reviews your selection.';
+          ' available fields selected. Blocks and Headers stay unchanged. Play reviews your selection.';
         armFields.disabled=editable.every(s=>s.armed);
         disarmFields.disabled=!editable.some(s=>s.armed);
         fieldMenu.showModal();
@@ -390,7 +417,11 @@
         const action=key==='arm'?'Arm':'Live';
         const control=layout.switchButton(key,action+' '+label);
         control.classList.add('tf-'+key);
-        if(key==='arm')control.onchange=()=>batch(track.armIds||ids,id=>jobs.arm(id,control.checked));
+        if(key==='arm'){
+          const columns=layout.icon(['M3 4h18v16H3zM9 4v16M15 4v16'],'M3 4h18v16H3zM9 4v16M15 4v16');
+          columns.classList.add('tf-expand-icon');control.append(columns);
+          control.onchange=()=>batch(track.armIds||ids,id=>jobs.arm(id,control.checked));
+        }
         else{
           // The switch reflects the committed draft while the dialog is open.
           control.setAttribute('aria-haspopup','dialog');control.setAttribute('aria-controls','tf-live-dialog');
@@ -406,12 +437,15 @@
       if(!track.controlIds)return;
       const members=track.controlIds.map(id=>states.get(id));
       const armMembers=track.armIds?track.armIds.map(id=>states.get(id)):members;
+      const parent=states.get('source.block');
+      const expanding=!!parent?.armed&&!track.armIds&&members.some(s=>s.id!=='source.block'&&!s.id.startsWith('headers.'));
+      track.row.dataset.storage=track.armIds?'blocks':expanding?'expand':'extract';
       if(track.range)ranges.updateButton(track);
       for(const key of ['arm','live']){
         const control=track[key],arm=key==='arm';
         if(!control)continue;
         const available=(arm?armMembers:members).filter(s=>s.available);
-        const label=arm&&track.armIds?'Raw blocks':track.label;
+        const label=track.armIds?'Full blocks':track.label;
         const valid=arm?available:available.filter(s=>s.armed&&s.historyFrom==null);
         const history=!arm&&available.some(s=>s.historyFrom!=null);
         const selected=valid.filter(s=>active(s,key)).length;
@@ -419,7 +453,7 @@
         control.checked=all;
         control.indeterminate=selected>0&&!all;
         control.disabled=!valid.length;
-        const verb=arm?all?'Disarm':'Arm':selected?'Edit Live for':'Set Live for';
+        const verb=arm?expanding?(all?'Stop expanding':'Expand'):all?'Disarm':'Arm':selected?'Edit Live for':'Set Live for';
         const n=!arm&&available.length?live.common(valid.length?valid:available):0;
         const limit=n==null?'Different limits':keepText(n);
         control.title=!available.length?members[0]?.message||'No fields in this group':
@@ -434,7 +468,12 @@
         }
         if(arm&&!track.group&&available[0]?.secondary?.length)
           control.title+=' · Secondary indexes · '+available[0].secondary.join(', ');
-        control.setAttribute('aria-label',(arm?'Arm ':'Live ')+label);
+        if(!arm&&expanding){
+          control.disabled=true;
+          control.title=history&&!valid.length?win.GatewayTableTrackJobs.historyLiveIssue:
+            'Follows Live on Blocks · '+(parent.live?keepText(parent.keep):'Off')+'. Each column shows its own progress.';
+        }
+        control.setAttribute('aria-label',(arm?(expanding?'Expand ':'Arm '):expanding?'Live with Blocks · ':'Live ')+label);
         if(!arm){
           control.dataset.keep=n==null?'mixed':String(n);
           control.setAttribute('aria-description',control.title);

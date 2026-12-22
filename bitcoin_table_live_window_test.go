@@ -206,7 +206,7 @@ func TestTableLiveWindowRequestBoundaries(t *testing.T) {
 	for _, extra := range []string{
 		"\"keep\":1", "\"keep\":null", "\"owner\":\"\"", "\"keep\":0,\"owner\":\"\"",
 		"\"keep\":true", "\"keep\":1.0", "\"keep\":\"1\"", "\"keep\":1,\"keep\":1",
-		"\"keep\":-1,\"owner\":\"" + owner + "\"", "\"keep\":4097,\"owner\":\"" + owner + "\"",
+		"\"keep\":-1,\"owner\":\"" + owner + "\"", "\"keep\":2147483648,\"owner\":\"" + owner + "\"",
 		"\"keep\":1,\"owner\":\"" + strings.ToUpper(owner) + "\"", "\"keep\":1,\"owner\":\"../path\"",
 		"\"keep\":1,\"owner\":\"" + owner[1:] + "\"", "\"keep\":1,\"owner\":null",
 	} {
@@ -283,18 +283,19 @@ func TestTableLiveWindowLateCalculation(t *testing.T) {
 	}
 }
 
-func TestTableLiveWindowLargestHead(t *testing.T) {
+func TestTableLiveWindowPagedHead(t *testing.T) {
+	const depth = 8193
 	a, _, _ := tableHashFixture(t)
 	p := windowPin(t, a)
-	plan := tableSegmentPlan{bitcoinFieldSchema, genesisHashDisplay, blockVerifierVersion, 1, tableWindowMax, genesisHashDisplay, genesisHashDisplay, 1}
-	head := tableSegmentHead{Plan: plan, Through: plan.To, Tip: plan.ToHash, Window: &tableLiveWindow{Owner: genesisHashDisplay, Keep: tableWindowMax}}
+	plan := tableSegmentPlan{bitcoinFieldSchema, genesisHashDisplay, blockVerifierVersion, 1, depth, genesisHashDisplay, genesisHashDisplay, 1}
+	head := tableSegmentHead{Plan: plan, Through: plan.To, Tip: plan.ToHash, Window: &tableLiveWindow{Owner: genesisHashDisplay, Keep: depth}}
 	base := head.id()
 	drop := tableSegmentRef{0, 0, genesisHashDisplay, bitcoinFieldMaxBytes}
 	head.Window.Pending = &tableWindowDrop{Ref: drop, Anchor: genesisHashDisplay, Before: base}
 	head.Window.Seed = tableLiveNext(base, drop)
 	head.Live = head.Window.Seed
 	wanted := map[string]int64{}
-	for i := int64(1); i <= tableWindowMax; i++ {
+	for i := int64(1); i <= depth; i++ {
 		ref := tableSegmentRef{i, i, recipeStoreHash([]byte(fmt.Sprint(i))), bitcoinFieldMaxBytes}
 		head.Tail = append(head.Tail, ref)
 		head.Bytes += ref.Bytes
@@ -304,6 +305,12 @@ func TestTableLiveWindowLargestHead(t *testing.T) {
 		}
 	}
 	ctx := context.Background()
+	if err := head.sealWindow(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if len(head.Tail) != 1 || len(head.Pages) != 32 {
+		t.Fatalf("unbounded window %d/%d", len(head.Tail), len(head.Pages))
+	}
 	if err := p.writeHead(ctx, &head); err != nil {
 		t.Fatal(err)
 	}
@@ -328,7 +335,7 @@ func TestTableLiveWindowLargestHead(t *testing.T) {
 		func(h *tableSegmentHead) { h.Window.Pending.Ref.From = 1 },
 		func(h *tableSegmentHead) { h.Window.Owner = "" },
 		func(h *tableSegmentHead) { h.Window.Keep-- },
-		func(h *tableSegmentHead) { h.Tail[266].To++ },
+		func(h *tableSegmentHead) { h.Tail[0].To++ },
 		func(h *tableSegmentHead) { h.Bytes++ },
 		func(h *tableSegmentHead) { h.Live = genesisHashDisplay },
 	} {
@@ -386,5 +393,64 @@ func TestTableLiveWindowReceiptCapacity(t *testing.T) {
 	}
 	if ids, _, err := p.liveRunIDs(context.Background()); err != nil || len(ids) != tableLiveMaxRuns {
 		t.Fatal("unexpected receipt count", len(ids), err)
+	}
+}
+
+func TestRC9PagedSlide(t *testing.T) {
+	path := os.Getenv("GATEWAY_TABLE_TEST_HEADERS")
+	if path == "" {
+		t.Skip("provide GATEWAY_TABLE_TEST_HEADERS to test two sealed pages")
+	}
+	a, _, _ := tableHashFixture(t)
+	const keep = 257
+	testBitcoinHeaders(t, a, path, keep+258)
+	headers, err := os.ReadFile(a.headersPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := indexInterfaceHandler(a)
+	p := windowPin(t, a)
+	owner := recipeStoreHash([]byte("test rolling references"))
+	var head tableSegmentStatus
+	var retired string
+	for height := 0; height < keep+258; height++ {
+		head = liveCall(t, handler, windowBody(headers, int(head.From), height, []string{"header"}, head.Revision, keep, owner), 200)
+		if head.State != "ready" || head.To != int64(height) || head.From != int64(max(0, height-keep+1)) || head.VerifiedThrough != head.To {
+			t.Fatal(height, head)
+		}
+		if height == 255 || height == 300 || height == keep+255 || height == keep+257 {
+			got, err := p.readHead(head.ID)
+			if err != nil || len(got.Tail) >= tableSegmentPageSize || got.Window.Pending != nil {
+				t.Fatal(height, got, err)
+			}
+			if height == 255 {
+				retired = p.segmentBlobPath(got.Pages[0])
+			}
+			if height >= keep+255 {
+				if _, err := os.Stat(retired); !os.IsNotExist(err) {
+					t.Fatal("old reference page retained", err)
+				}
+			}
+			var reader tableChunkReader
+			for i := 0; i < got.segments(); i++ {
+				r, err := reader.ref(&got, p, i)
+				if err != nil || r.From != got.Plan.From+int64(i) {
+					t.Fatal(height, i, r, err)
+				}
+			}
+			// Exercise cold verification with a partial leading page.
+			if height == 300 {
+				handler = indexInterfaceHandler(&app{dataDir: a.dataDir, headersPath: a.headersPath})
+				for step := 0; step < 12; step++ {
+					head = liveCall(t, handler, strings.TrimSuffix(head.step("resume"), "}")+`,"max_chunks":32}`, 200)
+					if head.State == "ready" {
+						break
+					}
+				}
+				if head.State != "ready" {
+					t.Fatal("could not reopen", head)
+				}
+			}
+		}
 	}
 }

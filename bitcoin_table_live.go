@@ -149,6 +149,11 @@ func (s *tableSegments) appendLive(ctx context.Context, req tableSegmentRequest)
 	if part == nil {
 		return nil, 409, errors.New(blocked)
 	}
+	if part.meta.Fields.has("expanded") {
+		if err = pin.reflowBlocks(ctx, part.meta.From, part.meta.To, part.meta.Fields, false); err != nil {
+			return nil, 409, err
+		}
+	}
 	data, err := part.encodeLiveSegment()
 	if err != nil {
 		return nil, 500, err

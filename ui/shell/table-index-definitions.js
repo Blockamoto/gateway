@@ -333,7 +333,7 @@
           const table=tableFor(scope,path);
           for(const source of selected){
             if(!cold.some(c=>c.id===source.id&&c.revision===source.revision))continue;
-            if(!source.fields.includes(table)){
+            if(!source.fields.includes(table)&&!host.GatewayTableSegments?.hasScope?.(source.fields,table)){
               unrelated.add(JSON.stringify([path,source.id,source.revision]));
               continue;
             }

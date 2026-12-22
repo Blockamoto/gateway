@@ -56,7 +56,13 @@ func (plan tableSegmentPlan) id() string {
 	raw, _ := json.Marshal(plan)
 	return recipeStoreHash(raw)
 }
-func (h *tableSegmentHead) segments() int { return len(h.Pages)*tableSegmentPageSize + len(h.Tail) }
+func (h *tableSegmentHead) segments() int {
+	n := len(h.Pages)*tableSegmentPageSize + len(h.Tail)
+	if h.Window != nil {
+		n -= h.Window.Skip
+	}
+	return n
+}
 func (h *tableSegmentHead) digest() string {
 	clone := *h
 	clone.Checksum = ""
@@ -248,7 +254,10 @@ func (r *tableChunkReader) ref(h *tableSegmentHead, p tableStorePin, chunk int) 
 		return zero, fmt.Errorf("chunk is outside the saved range")
 	}
 	if h.Window != nil {
-		return h.Tail[chunk], nil
+		if len(h.Pages) == 0 {
+			return h.Tail[chunk], nil
+		}
+		chunk += h.Window.Skip
 	}
 	current := chunk / tableSegmentPageSize
 	if r.refs == nil || r.page != current {
@@ -258,7 +267,14 @@ func (r *tableChunkReader) ref(h *tableSegmentHead, p tableStorePin, chunk int) 
 		}
 		r.page, r.refs = current, refs
 	}
-	return r.refs[chunk%tableSegmentPageSize], nil
+	slot := chunk % tableSegmentPageSize
+	if current == 0 && h.Window != nil {
+		slot -= h.Window.Skip
+	}
+	if slot < 0 || slot >= len(r.refs) {
+		return zero, errTableSegmentDamage
+	}
+	return r.refs[slot], nil
 }
 func (h *tableSegmentHead) refs(p tableStorePin, page int) ([]tableSegmentRef, error) {
 	if page == len(h.Pages) {
@@ -268,7 +284,25 @@ func (h *tableSegmentHead) refs(p tableStorePin, page int) ([]tableSegmentRef, e
 	raw, err := recipeStoreReadBounded(p.segmentBlobPath(digest), tableSegmentPageSize*256)
 	var refs []tableSegmentRef
 	if err != nil || recipeStoreHash(raw) != digest || json.Unmarshal(raw, &refs) != nil ||
-		len(refs) != tableSegmentPageSize || !h.validRefs(refs) {
+		len(refs) != tableSegmentPageSize {
+		return nil, errTableSegmentDamage
+	}
+	if h.Window != nil {
+		canonical, _ := json.Marshal(refs)
+		if !bytes.Equal(canonical, raw) {
+			return nil, errTableSegmentDamage
+		}
+		first := h.Plan.From - int64(h.Window.Skip) + int64(page)*tableSegmentPageSize
+		for j, r := range refs {
+			if r.From != first+int64(j) || r.To != r.From || r.From < 0 || r.Bytes < 1 || r.Bytes > bitcoinFieldMaxBytes || !recipeStoreHashValid(r.Hash) {
+				return nil, errTableSegmentDamage
+			}
+		}
+		if page == 0 {
+			refs = refs[h.Window.Skip:]
+		}
+	}
+	if !h.validRefs(refs) {
 		return nil, errTableSegmentDamage
 	}
 	return refs, nil
@@ -301,7 +335,9 @@ func (h *tableSegmentHead) openChunkRef(ctx context.Context, p tableStorePin, r 
 		return nil, r, errTableSegmentDamage
 	}
 	var s *bitcoinFieldSet
-	if n == headerViewSize && h.Live != "" {
+	if h.Plan.Fields.columnar() {
+		s, err = p.openColumnsLocked(ctx, f, r, h.Plan.Fields)
+	} else if n == headerViewSize {
 		s, err = p.openHeaderViewLocked(ctx, f, r, h.Plan.Fields)
 	} else {
 		s, err = loadBitcoinFieldSnapshot(ctx, f, revision, n)

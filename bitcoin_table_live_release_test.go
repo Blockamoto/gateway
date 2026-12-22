@@ -37,7 +37,7 @@ func TestTableLiveWindowInterruptedRelease(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			mark := tableSegmentCheck{live: stored.liveSeed()}
+			mark := tableSegmentCheck{live: stored.liveSeed(), checked: stored.segments(), through: stored.Through, bytes: stored.Bytes}
 			mark.note(ref, old)
 			next, err := a.collectBitcoinFields(ctx, newBitcoinFieldMeta(1, 1, stored.Plan.Fields), nil)
 			if err != nil {

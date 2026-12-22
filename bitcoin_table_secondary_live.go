@@ -66,15 +66,7 @@ func (p tableStorePin) releaseWindowSecondaries(ctx context.Context, h *tableSeg
 				return errTableSegmentDamage
 			}
 		}
-		var prefixes map[string]int
-		if src == native {
-			proof := h.Window.Seed
-			prefixes = map[string]int{proof: 0}
-			for i, ref := range h.Tail {
-				proof = tableLiveNext(proof, ref)
-				prefixes[proof] = i + 1
-			}
-		} else {
+		if src != native {
 			row, err := readTableRun(p.liveRunsDir(), src.ID, false)
 			drop := h.Window.Pending
 			if err != nil || row.Revision != src.Revision || row.SourceID != native.ID || !h.Window.owns(row) ||
@@ -96,7 +88,7 @@ func (p tableStorePin) releaseWindowSecondaries(ctx context.Context, h *tableSeg
 				return errSecondaryShard
 			}
 			if src == native {
-				retire, err := m.windowExpired(h, prefixes)
+				retire, err := m.windowExpired(ctx, p, h)
 				if err != nil {
 					return err
 				}
@@ -117,12 +109,19 @@ func (p tableStorePin) releaseWindowSecondaries(ctx context.Context, h *tableSeg
 // A paused build may cover only a prefix. A retry can also see that same
 // prefix with its retired first piece already removed. Neither case permits
 // a deletion at a different position or for another series.
-func (m secondaryManifest) windowExpired(h *tableSegmentHead, prefixes map[string]int) (bool, error) {
+func (m secondaryManifest) windowExpired(ctx context.Context, p tableStorePin, h *tableSegmentHead) (bool, error) {
 	if len(m.Pieces) == 0 {
 		return false, nil
 	}
-	n, ok := prefixes[m.Source.Revision]
-	if !ok {
+	prefixes := map[string]int64{m.Source.Revision: -1}
+	if m.Source.Revision == h.Window.Seed {
+		prefixes[m.Source.Revision] = h.Plan.From - 1
+	}
+	if err := h.livePrefixes(ctx, p, prefixes); err != nil {
+		return false, err
+	}
+	n := int(prefixes[m.Source.Revision] - h.Plan.From + 1)
+	if n < 0 {
 		return false, errSecondaryShard
 	}
 	rest := m.Pieces
@@ -136,8 +135,10 @@ func (m secondaryManifest) windowExpired(h *tableSegmentHead, prefixes map[strin
 	if len(rest) > n {
 		return false, errSecondaryShard
 	}
+	var reader tableChunkReader
 	for i, piece := range rest {
-		if piece.Revision != h.Tail[i].Hash || expired && piece.Shard.Digest == m.Pieces[0].Shard.Digest {
+		ref, err := reader.ref(h, p, i)
+		if err != nil || piece.Revision != ref.Hash || expired && piece.Shard.Digest == m.Pieces[0].Shard.Digest {
 			return false, errSecondaryShard
 		}
 	}

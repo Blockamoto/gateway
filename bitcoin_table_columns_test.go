@@ -1,0 +1,298 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"testing"
+)
+
+func rc9Projection(t testing.TB, v blockView, fields ...string) *bitcoinFieldSet {
+	t.Helper()
+	f, err := parseBitcoinFields(append([]string{"header"}, fields...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &bitcoinFieldSet{meta: newBitcoinFieldMeta(v.Height, v.Height, f), headers: []bitcoinHeaderRecord{{Header: [80]byte(v.verifiedRaw[:80])}}}
+	if err = s.addBody(context.Background(), &v); err != nil {
+		t.Fatal(err)
+	}
+	s.finishBitcoinFields()
+	if len(s.txOrder)+len(s.inputOrder) > 0 {
+		t.Fatal("implicit reverse index")
+	}
+	return s
+}
+
+func rc9CheckColumns(t *testing.T, v blockView) {
+	t.Helper()
+	ctx := context.Background()
+	full := bitcoinFields((1<<28)-1) &^ ((1 << columnBase) - 2)
+	for _, mask := range []bitcoinFields{columnCountOnly, columnMask("outputs.value_sats"), columnMask("inputs.script_sig") | columnMask("witnesses.data"), full} {
+		compact, err := expandedWire(v.verifiedRaw, mask, false)
+		if err != nil || len(compact) != len(v.verifiedRaw) {
+			t.Fatalf("%x %v", mask, err)
+		}
+		restored, err := expandedWire(compact, mask, true)
+		if err != nil || !bytes.Equal(v.verifiedRaw, restored) {
+			t.Fatalf("lost block bytes, %x %v", mask, err)
+		}
+		if _, err = expandedWire(compact[:len(compact)-1], mask, true); err == nil {
+			t.Fatal("truncation")
+		}
+	}
+	for _, names := range [][]string{
+		{"blocks.transaction_count"}, {"transactions.offset"}, {"transactions.txid"}, {"outputs.script_pubkey", "outputs.value_sats"},
+		{"transactions.input_count", "transactions.version", "transactions.output_count", "transactions.marker", "transactions.locktime"},
+		{"inputs.item_count", "inputs.sequence", "inputs.prev_txid", "inputs.prev_vout", "inputs.script_sig"},
+		{"witnesses.item_count"}, {"witnesses.data", "witnesses.item_count"}, {"script.token_bytes", "script.data"},
+	} {
+		s := rc9Projection(t, v, names...)
+		b, err := s.encodeColumns()
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := &bitcoinFieldSet{meta: s.meta, headers: []bitcoinHeaderRecord{{Header: s.headers[0].Header}}}
+		if err = r.decodeColumns(ctx, b[columnReceiptSize:]); err != nil {
+			t.Fatalf("%s %v", names, err)
+		}
+		re, err := r.encodeColumns()
+		if err != nil || !bytes.Equal(b, re) {
+			t.Fatalf("round trip %s: %v", names, err)
+		}
+		if names[0] == "blocks.transaction_count" && (len(b) != columnReceiptSize+4 || len(r.transactions) != 0) {
+			t.Fatal("count grew")
+		}
+		if names[0] == "transactions.offset" && len(b) != columnReceiptSize+4+4*len(v.Transactions) {
+			t.Fatal("offset grew")
+		}
+		for scope, columns := range s.meta.Fields.columnKeys() {
+			_, n := s.window(0, scope)
+			_, m := r.window(0, scope)
+			if n != m {
+				t.Fatalf("lost %s %d -> %d", scope, n, m)
+			}
+			if n == 0 {
+				continue
+			}
+			for _, i := range []uint32{0, n / 2, n - 1} {
+				first, last := s.secondaryBitcoinRow(scope, i), r.secondaryBitcoinRow(scope, i)
+				for _, key := range columns {
+					if !reflect.DeepEqual(first.value(key), last.value(key)) {
+						t.Fatalf("wrong %s %s.%s[%d]", names, scope, key, i)
+					}
+				}
+				if !s.meta.Fields.has("transactions.txid") && last.locate()["txid"] != nil {
+					t.Fatal("phantom ID")
+				}
+			}
+		}
+	}
+}
+
+func TestRC9Columns(t *testing.T) {
+	_, _, b, _ := tablePeerFixture(t)
+	for i, raw := range b {
+		v, err := parseBlockAtTarget(columnTarget(int64(i), raw[:80]), raw, "test", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rc9CheckColumns(t, v)
+	}
+}
+
+func rc9ArchiveSample(t testing.TB, h int64) blockView {
+	t.Helper()
+	root := os.Getenv("GATEWAY_RC9_SAMPLE_ROOT")
+	if root == "" {
+		t.Skip("optional read-only mainnet archive")
+	}
+	headers, err := os.Open(filepath.Join(root, "headers", "headers.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := make([]byte, 80)
+	_, err = headers.ReadAt(b, h*80)
+	headers.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := columnTarget(h, b)
+	r, err := rawBodyCatalogReceipt(context.Background(), root, target)
+	if err != nil || r == nil {
+		t.Fatal(h, err)
+	}
+	n, size, err := rawCatalogCount(context.Background(), root, target)
+	if err != nil || int(size) != r.Bytes || uint64(n) != r.transactionCount {
+		t.Fatal("wrong block count or size", n, size, err)
+	}
+	_, v, err := readRawSegment(root, target, r)
+	if err != nil {
+		t.Fatal(h, err)
+	}
+	return v
+}
+func TestRC9MainnetColumns(t *testing.T) {
+	for _, h := range []int64{170, 481824, 612000, 767430, 908657, 981101} {
+		v := rc9ArchiveSample(t, h)
+		rc9CheckColumns(t, v)
+		t.Logf("height %d, %d transactions, %d bytes", h, len(v.Transactions), len(v.verifiedRaw))
+	}
+}
+
+func TestRC9SharedExtraction(t *testing.T) {
+	a, _, b, _ := tablePeerFixture(t)
+	m := fieldTest(t, a)
+	fieldTestBlocks(t, a, b, 1, 2, 3)
+	tracks := []fieldRunTrack{fieldSelect(t, a, "outputs.value_sats", 1, 3, false), fieldSelect(t, a, "outputs.script_pubkey", 1, 3, false)}
+	fieldPost(t, m, fieldRunRequest{Action: "start", Tracks: tracks}, 200)
+	fieldWait(t, a, func(v *fieldRunView) bool { return v.State == "complete" })
+	pin := windowPin(t, a)
+	pin.live = false
+	ids, err := pin.listHeads()
+	if err != nil || len(ids) != 1 {
+		t.Fatalf("shared sources %s %v", ids, err)
+	}
+	head, err := pin.readHead(ids[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if head.segments() != 1 || !head.Plan.Fields.has("outputs.value_sats") || !head.Plan.Fields.has("outputs.script_pubkey") {
+		t.Fatal(head)
+	}
+	s, ref, err := head.openChunk(context.Background(), pin, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.transactions) != 3 || len(s.outputs) != 3 || s.amounts[0] != 5000000000 {
+		t.Fatal("wrong saved columns")
+	}
+	if got := s.columnRow("outputs", 0); len(got) != 6 || got["txid"] != nil || got["offset"] != nil || got["script_pubkey"] == nil {
+		t.Fatal(got)
+	}
+	if ref.Bytes >= 3*(80+80+29+8) {
+		t.Fatal("duplicated payload", ref)
+	}
+	file := pin.segmentBlobPath(ref.Hash)
+	broken, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken[len(broken)-1] ^= 1
+	if err = os.WriteFile(file, broken, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = head.openChunk(context.Background(), pin, 0); err == nil {
+		t.Fatal("damaged column accepted")
+	}
+}
+
+func TestRC9ExpansionReopen(t *testing.T) {
+	a, _, b, _ := tablePeerFixture(t)
+	m := fieldTest(t, a)
+	ctx := context.Background()
+	for _, j := range []int{1, 2, 3} {
+		v, e := parseBlockAtTarget(columnTarget(int64(j), b[j][:80]), b[j], "test", false)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, e = retainVerifiedRawBlock(ctx, a.dataDir, v, nil); e != nil {
+			t.Fatal(e)
+		}
+	}
+	rawfile := rawSegmentPath(a.dataDir, 0)
+	before, err := os.ReadFile(rawfile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	track := fieldSelect(t, a, "outputs.value_sats", 1, 2, false)
+	track.Fields = append(track.Fields, "expanded")
+	fieldPost(t, m, fieldRunRequest{Action: "start", Tracks: []fieldRunTrack{track}}, 200)
+	fieldWait(t, a, func(v *fieldRunView) bool { return v.State == "complete" })
+	pin := windowPin(t, a)
+	pin.live = false
+	ids, err := pin.listHeads()
+	if err != nil || len(ids) != 1 {
+		t.Fatal(ids, err)
+	}
+	head, err := pin.readHead(ids[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, r, err := head.openChunk(ctx, pin, 0)
+	if err != nil || r.Bytes != int64(columnReceiptSize)+32 || !slices.Equal(s.amounts, []uint64{5000000000, 5000000000}) {
+		t.Fatal(r, err)
+	}
+	after, err := os.ReadFile(rawfile)
+	if err != nil || len(before) != len(after) || bytes.Equal(before, after) {
+		t.Fatal("unexpanded or duplicate block", err)
+	}
+	for _, j := range []int{1, 2, 3} {
+		target := columnTarget(int64(j), b[j][:80])
+		r, err := rawBodyCatalogReceipt(ctx, a.dataDir, target)
+		if err != nil || r == nil {
+			t.Fatal(err)
+		}
+		raw, _, err := readRawSegment(a.dataDir, target, r)
+		if err != nil || !bytes.Equal(raw, b[j]) {
+			t.Fatal("restored", j, err)
+		}
+		mask, _ := rawFrameMask(after[r.Segment.Offset:])
+		if mask.has("outputs.value_sats") != (j != 3) {
+			t.Fatal("changed outside selected range", mask)
+		}
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err = pin.reflowBlocks(cancelled, 1, 2, head.Plan.Fields, true); err == nil {
+		t.Fatal("cancelled")
+	}
+	again, _ := os.ReadFile(rawfile)
+	if !bytes.Equal(again, after) {
+		t.Fatal("cancelled layout changed")
+	}
+	if err = pin.reflowBlocks(ctx, 1, 2, head.Plan.Fields, true); err != nil {
+		t.Fatal(err)
+	}
+	plain, _ := os.ReadFile(rawfile)
+	if !bytes.Equal(before, plain) {
+		t.Fatal("collapse lost bytes")
+	}
+}
+
+func TestRC9BlockPartitions(t *testing.T) {
+	// Distinguish zero-length script, zero-length witness, multi-byte
+	// CompactSize and marker/flag with no witness on an adjacent record.
+	raw := make([]byte, 80)
+	raw = append(raw, 2)
+	for tx := 0; tx < 2; tx++ {
+		raw = binary.LittleEndian.AppendUint32(raw, 2)
+		if tx == 0 {
+			raw = append(raw, 0, 1)
+		}
+		raw = append(raw, 1)
+		raw = append(raw, make([]byte, 36)...)
+		raw = append(raw, 0, 255, 255, 255, 255, 1)
+		raw = append(raw, 1, 2, 3, 4, 5, 6, 7, 8, 253, 253, 0)
+		raw = append(raw, make([]byte, 253)...)
+		if tx == 0 {
+			raw = append(raw, 2, 0, 1, 10)
+		}
+		raw = append(raw, 0, 0, 0, 0)
+	}
+	for _, field := range bitcoinColumnNames[:18] {
+		f := columnMask(field)
+		packed, err := expandedWire(raw, f, false)
+		if err != nil {
+			t.Fatal(field, err)
+		}
+		back, err := expandedWire(packed, f, true)
+		if err != nil || !bytes.Equal(back, raw) {
+			t.Fatal(field, err)
+		}
+	}
+}

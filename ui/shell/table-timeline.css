@@ -322,3 +322,11 @@
   .tf-ruler-tools{justify-self:end}
   .tf-ruler-tools button{height:19px;min-height:0;padding-block:0}
 }
+
+#index-timeline .tf-tracks [data-switch=arm] .tf-expand-icon,
+#index-timeline .tf-tracks [data-storage=expand] [data-switch=arm] svg:not(.tf-expand-icon){display:none}
+#index-timeline .tf-tracks [data-storage=expand] [data-switch=arm] .tf-expand-icon{
+  display:block;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.8
+}
+#index-timeline .tf-tracks [data-storage=expand] [data-switch=arm][aria-pressed=true]{color:var(--accent)!important}
+#index-timeline .tf-tracks [data-storage=expand] [data-switch=live][aria-pressed=true]{opacity:.8}

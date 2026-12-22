@@ -24,7 +24,7 @@ func (s *bitcoinFieldSet) at(height int64) (*bitcoinFieldSet, int) {
 }
 
 func (s *bitcoinFieldSet) available(i int) bitcoinFields {
-	if s.headers[i].Length == 0 {
+	if s.headers[i].Length == 0 && !(s.meta.Fields.columnar() && s.headers[i].TxCount > 0) {
 		return 1
 	} // header alone
 	return s.meta.Fields

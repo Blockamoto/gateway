@@ -6,7 +6,7 @@
   const check=(ok,msg)=>{if(!ok)throw Error(msg);};
   const hash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
   const sameFields=(a,b)=>a.length===b.length&&a.every(key=>b.includes(key));
-  const limit=64,maxBlocks=1048576,receipts=4096,maxKeep=4096;
+  const limit=64,maxBlocks=1048576,receipts=4096,maxKeep=2147483647;
   const keepValid=n=>Number.isSafeInteger(n)&&n>=1&&n<=maxKeep;
   // Separate the visible column from the explicitly approved retention
   // policy. A new formula or new policy cannot expire another series.

@@ -55,7 +55,7 @@
     const label=(name,el)=>{
       const item=node('label',null,'tf-index-bound');item.append(node('span',name),el);return item;
     };
-    const tab=action('tab','Secondary indexes',()=>activate());
+    const tab=action('tab','Indexes',()=>activate());
     const page=make('section','page','tf-index-page');
     tab.setAttribute('aria-controls',page.id);tab.setAttribute('aria-pressed','false');
     page.hidden=true;tabs.append(tab);panel.append(page);
@@ -64,7 +64,7 @@
     const refresh=action('refresh','Refresh',()=>load(true));
     const line=node('div',null,'tf-secondary-context'),context=make('p','context','tf-description');
     const saved=select('saved');saved.setAttribute('aria-label','Jump to a saved index');
-    line.append(context,saved);
+    line.append(context,saved,action('manage-fields','Saved fields…',()=>doc.dispatchEvent(new host.CustomEvent('gateway:manage-fields'))));
     selection.append(label('Saved source',source),label('Table',table),label('Field',field),refresh);
     const summary=make('div','summary','tf-secondary-summary');
     const caption=make('strong','state'),detail=node('span',null,'tf-description');

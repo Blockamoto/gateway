@@ -130,6 +130,9 @@ func payloadMask(f bitcoinFields) bitcoinFields {
 }
 
 func (p tableStorePin) reflowBlocks(ctx context.Context, from, to int64, mask bitcoinFields, remove bool) error {
+	return p.reflowRange(ctx, from, to, mask, remove, false)
+}
+func (p tableStorePin) reflowRange(ctx context.Context, from, to int64, mask bitcoinFields, remove, locked bool) error {
 	change := payloadMask(mask)
 	if change == 0 {
 		return nil
@@ -145,7 +148,11 @@ func (p tableStorePin) reflowBlocks(ctx context.Context, from, to int64, mask bi
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		t, e := p.app.blockHashTarget(h)
+		at := p.app.blockHashTarget
+		if locked {
+			at = p.app.blockHashTargetLocked
+		}
+		t, e := at(h)
 		if e != nil || !t.LocalHeader {
 			return fmt.Errorf("missing checked header at block %d", h)
 		}
@@ -179,7 +186,7 @@ func (p tableStorePin) reflowBlocks(ctx context.Context, from, to int64, mask bi
 		}
 	}
 	for id := range files {
-		if err := p.reflowFile(ctx, rawSegmentPath(root, id), from, to, change, remove); err != nil {
+		if err := p.reflowFile(ctx, rawSegmentPath(root, id), from, to, change, remove, locked); err != nil {
 			return err
 		}
 	}
@@ -195,7 +202,7 @@ func nextPayloadMask(old, change bitcoinFields, remove bool) bitcoinFields {
 // Construct and verify a replacement without the writer mutex. Capture
 // can continue. At commit recheck the pinned folder and original object
 // under the same guards used for raw publication and deletion.
-func (p tableStorePin) reflowFile(ctx context.Context, path string, from, to int64, change bitcoinFields, remove bool) error {
+func (p tableStorePin) reflowFile(ctx context.Context, path string, from, to int64, change bitcoinFields, remove bool, underLock bool) error {
 	if err := updateapply.CheckPath(path); err != nil {
 		return err
 	}
@@ -303,8 +310,10 @@ func (p tableStorePin) reflowFile(ctx context.Context, path string, from, to int
 	if sha256.Sum256(content) != [32]byte(digest.Sum(nil)) {
 		return errExpansion
 	}
-	gatewayIndexFolderMu.RLock()
-	defer gatewayIndexFolderMu.RUnlock()
+	if !underLock {
+		gatewayIndexFolderMu.RLock()
+		defer gatewayIndexFolderMu.RUnlock()
+	}
 	if err = p.writable(); err != nil {
 		return err
 	}

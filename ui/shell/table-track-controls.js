@@ -376,14 +376,20 @@
     fieldMenu.setAttribute('aria-labelledby',menuTitle.id);
     let activeMenu;
     fieldMenu.onclose=()=>{activeMenu=null;};
+    const retention=win.GatewayTableRetention?.create({doc,node,button,jobs,layout,columns,paint});
+    function setSelection(ids,on){
+      const changing=ids.filter(id=>{
+        const s=jobs.state(id);
+        return s.available&&!s.armLocked&&s.armed!==on;
+      });
+      if(!on&&retention&&changing.length)return retention.choose(changing);
+      batch(changing,id=>jobs.arm(id,on));
+    }
     function setFields(on){
       const branch=activeMenu;
       fieldMenu.close();
       if(!branch?.row.isConnected)return;
-      batch(branch.fieldIds||branch.controlIds,id=>{
-        const state=jobs.state(id);
-        if(state.available&&!state.armLocked)jobs.arm(id,on);
-      });
+      setSelection(branch.fieldIds||branch.controlIds,on);
     }
     const armFields=button(null,'Arm fields below',()=>setFields(true));
     const disarmFields=button(null,'Disarm fields below',()=>setFields(false));
@@ -420,7 +426,7 @@
         if(key==='arm'){
           const columns=layout.icon(['M3 4h18v16H3zM9 4v16M15 4v16'],'M3 4h18v16H3zM9 4v16M15 4v16');
           columns.classList.add('tf-expand-icon');control.append(columns);
-          control.onchange=()=>batch(track.armIds||ids,id=>jobs.arm(id,control.checked));
+          control.onchange=()=>setSelection(track.armIds||ids,control.checked);
         }
         else{
           // The switch reflects the committed draft while the dialog is open.

@@ -393,6 +393,15 @@ func (p tableStorePin) releaseWindowFile(ctx context.Context, file tableWindowFi
 		path = filepath.Join(p.liveRunsDir(), file.id+".bin")
 		limit = tableRunRequestBytes + 1024
 	}
+	return p.releaseChecked(ctx, path, file.digest, limit)
+}
+
+// Unlink an exact reviewed file inside the pinned profile, after a fresh
+// content check and a final identity check on both the directory and file.
+func (p tableStorePin) releaseChecked(ctx context.Context, path, digest string, limit int64) error {
+	if !recipeStoreHashValid(digest) {
+		return errTableSegmentDamage
+	}
 	if err := updateapply.CheckPath(path); err != nil {
 		return err
 	}
@@ -426,7 +435,7 @@ func (p tableStorePin) releaseWindowFile(ctx context.Context, file tableWindowFi
 	sum := sha256.New()
 	n, err := io.Copy(sum, io.LimitReader(f, info.Size()+1))
 	closeErr := f.Close()
-	if err != nil || closeErr != nil || n != info.Size() || hex.EncodeToString(sum.Sum(nil)) != file.digest {
+	if err != nil || closeErr != nil || n != info.Size() || hex.EncodeToString(sum.Sum(nil)) != digest {
 		return errTableSegmentDamage
 	}
 	if err = p.writable(); err != nil {

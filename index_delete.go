@@ -181,6 +181,22 @@ func (a *app) indexDeleteReviewLocked(ctx context.Context, id string, rangeScope
 	}
 	if id == "blocks" {
 		r.Scope = append(r.Scope, "Raw block bodies retained by the Blocks index; independent source caches remain")
+		if pin, pinErr := a.pinTableStoreLocked(); pinErr == nil {
+			for _, live := range []bool{false, true} {
+				pin.live = live
+				ids, listErr := pin.listHeads()
+				if listErr != nil {
+					return r, listErr
+				}
+				for _, sourceID := range ids {
+					head, readErr := pin.readHead(sourceID)
+					if readErr != nil || head.Plan.Fields.has("expanded") {
+						r.Blockers = append(r.Blockers, "Review full blocks in Saved fields first so Gateway can preserve expanded columns.")
+						return r, nil
+					}
+				}
+			}
+		}
 	}
 	if err = a.loadIndexRunLocked(); err != nil {
 		return r, err

@@ -77,6 +77,22 @@ async function run(){
       const saved=(await api('table/segments')).runs;
       assert.equal(saved.length,1,JSON.stringify(saved));
       assert.deepEqual(saved[0].fields,['header','outputs.value_sats','outputs.script_pubkey',...(stage==='expand'?['expanded']:[])]);
+    }else if(stage==='remove'){
+      await until(async()=>(await api('table/segments')).runs.some(s=>s.state==='ready'));
+      await arm(script,true);
+      await hit(script.locator('.tf-arm'));
+      await hit(el('tf-retention-cancel'));
+      assert.equal(await script.locator('.tf-arm').getAttribute('aria-pressed'),'true');
+      await hit(script.locator('.tf-arm'));
+      await hit(el('tf-retention-keep'));
+      await until(async()=>await script.locator('.tf-arm').getAttribute('aria-pressed')==='false');
+      await arm(script,true);
+      await hit(script.locator('.tf-arm'));
+      await hit(el('tf-retention-remove'));
+      await screenshot('-review');
+      await hit(el('tf-retention-remove'));
+      await el('tf-retention-dialog').waitFor({state:'hidden'});
+      await until(async()=>(await api('table/segments')).runs.some(s=>s.state==='ready'&&s.fields.length===2&&s.fields[1]==='outputs.value_sats'));
     }else if(stage==='lookups'){
       await until(async()=>(await api('table/segments')).runs.some(s=>s.state==='ready'));
       await hit(el('tf-track-new-index'));
@@ -108,7 +124,7 @@ async function run(){
     assert.deepEqual(errors,[]);
     console.log('PASS',stage,width);
   }catch(e){
-    await screenshot('-error');console.log('Status',await status().catch(()=>null));throw e;
+    await screenshot('-error');console.log('Sources',JSON.stringify(await api('table/segments')).slice(0,1400));console.log('Status',await status().catch(()=>null));throw e;
   }finally{await browser.close();}
 }
 run().catch(e=>{console.error(e);process.exitCode=1;});

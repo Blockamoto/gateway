@@ -26,7 +26,7 @@ type indexDeleteRawSegments struct {
 // Whole-store removal may reclaim recognized, exclusively Raw-owned segment
 // files, including their unpublished append tails. Unknown names/types stay.
 func rawSegmentWholeDeletePaths(root string) ([]string, int64, int64, error) {
-	entries, complete, e := timelineDirectory(rawSegmentDir(root), 4096)
+	entries, complete, e := timelineDirectory(rawSegmentDir(root), 1<<17)
 	if e != nil {
 		return nil, 0, 0, e
 	}

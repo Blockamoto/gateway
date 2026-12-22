@@ -696,8 +696,9 @@
       // failed integrity check. A saved but unchecked suffix is not coverage.
       await catalogue(signal);
     }
-    async function refresh(){
+    async function refresh(changed=false){
       if(dead)return;
+      if(changed===true)checkedColdRaw=false;
       if(job){job.reload=true;return;}
       reader?.abort();
       const ctl=reader=new AbortController();
@@ -1680,7 +1681,16 @@
       verified.get(identity(item))===revision&&sources.some(source=>bound(item,source)));
     // Timeline has a single source lane even if every header column is hidden.
     const headerView=()=>({coverage:headerRange,mode:headerMode});
-    return {sync,rawTrack,storedRaw,arm,live,start,stop,control,headerFields,headerView,state,status,tip,refresh,destroy,replayed,receiptProof};
+    function retentionSelection(ids){
+      const tracks=[],results=[];
+      for(const id of ids){
+        const row=rows.get(id);
+        if(row?.book)results.push(...savedRuns(row).map(r=>r.id));
+        else if(id==='source.block'||row?.column)tracks.push(id);
+      }
+      return {tracks:[...new Set(tracks)],results:[...new Set(results)]};
+    }
+    return {sync,rawTrack,storedRaw,arm,live,start,stop,control,headerFields,headerView,state,status,tip,refresh,destroy,replayed,receiptProof,retentionSelection};
   }
   host.GatewayTableTrackJobs={create,childSlice,historyIssue,historyLiveIssue,isolate,matchesRecipe,matchesHistory};
 })(typeof window==='undefined'?globalThis:window);

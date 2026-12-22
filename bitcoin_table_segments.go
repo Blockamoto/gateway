@@ -40,6 +40,7 @@ type tableSegmentRef struct {
 	From, To int64
 	Hash     string
 	Bytes    int64
+	Shape    string `json:",omitempty"`
 }
 type tableSegmentHead struct {
 	Plan           tableSegmentPlan
@@ -105,7 +106,7 @@ func (h *tableSegmentHead) valid(id string) bool {
 func (h *tableSegmentHead) validRefs(refs []tableSegmentRef) bool {
 	for i, r := range refs {
 		if r.From < h.Plan.From || r.To > h.Through || !bitcoinFieldBounds(r.From, r.To) ||
-			r.Bytes <= 0 || r.Bytes > bitcoinFieldMaxBytes || !recipeStoreHashValid(r.Hash) ||
+			r.Bytes <= 0 || r.Bytes > bitcoinFieldMaxBytes || !recipeStoreHashValid(r.Hash) || !r.validShape(h) ||
 			(i > 0 && refs[i-1].To+1 != r.From) {
 			return false
 		}
@@ -212,14 +213,14 @@ func (h *tableSegmentHead) append(ctx context.Context, p tableStorePin, fields *
 	if h.Window != nil || fields.meta.From != h.Through+1 || fields.meta.Fields != h.Plan.Fields || fields.meta.To > h.Plan.To {
 		return errTableSegmentDamage
 	}
-	key, err := p.writeSegmentObject(ctx, data)
+	ref, err := p.writeColumnChunk(ctx, fields, data, true)
 	if err != nil {
 		return err
 	}
 	last := hash256(fields.headers[len(fields.headers)-1].Header[:])
 	h.Through, h.Tip = fields.meta.To, reverseHex(last[:])
 	h.Bytes += int64(len(data))
-	h.Tail = append(h.Tail, tableSegmentRef{fields.meta.From, fields.meta.To, key, int64(len(data))})
+	h.Tail = append(h.Tail, ref)
 	if p.live {
 		h.Live = tableLiveNext(h.Live, h.Tail[len(h.Tail)-1])
 		h.Plan.To, h.Plan.ToHash = h.Through, h.Tip
@@ -331,12 +332,12 @@ func (h *tableSegmentHead) openChunkRef(ctx context.Context, p tableStorePin, r 
 		return nil, r, errTableSegmentDamage
 	}
 	defer f.Close()
-	if revision != r.Hash || int64(n) != r.Bytes {
+	if revision != r.Hash || !r.validShape(h) || r.Shape == "" && int64(n) != r.Bytes {
 		return nil, r, errTableSegmentDamage
 	}
 	var s *bitcoinFieldSet
 	if h.Plan.Fields.columnar() {
-		s, err = p.openColumnsLocked(ctx, f, r, h.Plan.Fields)
+		s, err = p.openColumnsLocked(ctx, f, r, h.Plan.Fields, n)
 	} else if n == headerViewSize {
 		s, err = p.openHeaderViewLocked(ctx, f, r, h.Plan.Fields)
 	} else {

@@ -65,7 +65,7 @@ func (b *liveAppendProof) record(path, name string) {
 		return
 	}
 	hash := strings.TrimSuffix(filepath.Base(path), ".bin")
-	if len(b.hashes) >= 2 || !recipeStoreHashValid(hash) || path != b.pin.segmentBlobPath(hash) {
+	if len(b.hashes) >= 3 || !recipeStoreHashValid(hash) || path != b.pin.segmentBlobPath(hash) {
 		b.invalid = true
 		return
 	}
@@ -76,7 +76,7 @@ func (b *liveAppendProof) record(path, name string) {
 }
 func (b *liveAppendProof) confirm(ctx context.Context, h *tableSegmentHead, ref tableSegmentRef, data []byte) bool {
 	if ctx.Err() != nil || b.invalid || b.marker == "" || b.after.data == nil || b.after.headers != b.before.headers || len(b.hashes) == 0 ||
-		b.id != h.id() || ref.Bytes != int64(len(data)) || ref.Hash != recipeStoreHash(data) {
+		b.id != h.id() || ref.Bytes != int64(len(data)) {
 		return false
 	}
 	// No unexpected directory replacement or stale bucket may be accepted.
@@ -102,7 +102,7 @@ func (b *liveAppendProof) confirm(ctx context.Context, h *tableSegmentHead, ref 
 		}
 	}
 	for _, hash := range b.hashes {
-		if hash != ref.Hash && !(len(h.Tail) == 0 && len(h.Pages) > 0 && h.Pages[len(h.Pages)-1] == hash) {
+		if hash != ref.Hash && hash != ref.Shape && !(len(h.Tail) == 0 && len(h.Pages) > 0 && h.Pages[len(h.Pages)-1] == hash) {
 			return false
 		}
 	}
@@ -116,7 +116,7 @@ func (b *liveAppendProof) confirm(ctx context.Context, h *tableSegmentHead, ref 
 	if f != nil {
 		f.Close()
 	}
-	if e != nil || f == nil || digest != ref.Hash || len(data) != n {
+	if e != nil || f == nil || digest != ref.Hash || n > len(data) || b.pin.checkShape(ref, n) != nil || recipeStoreHash(data[len(data)-n:]) != ref.Hash {
 		return false
 	}
 	saved, e := b.pin.readHead(b.id)

@@ -15,6 +15,7 @@ func segmentTrace(prev [32]byte, ref tableSegmentRef, headers []byte) [32]byte {
 	m := sha256.New()
 	m.Write(prev[:])
 	m.Write([]byte(ref.Hash))
+	m.Write([]byte(ref.Shape))
 	m.Write(headers)
 	return [32]byte(m.Sum(nil))
 }
@@ -158,7 +159,7 @@ func (s *tableSegments) validateSegmentTraceLocked(ctx context.Context, pin tabl
 			if ref.From != next {
 				return errTableSegmentDamage
 			}
-			if needBytes && !(pin.live && trusted[tableLiveBucket(ref.Hash)]) {
+			if needBytes && !(pin.live && trusted[tableLiveBucket(ref.Hash)] && (ref.Shape == "" || trusted[tableLiveBucket(ref.Shape)])) {
 				checked++
 				checkedBytes += ref.Bytes
 				if checked > 4096 || checkedBytes > s.verifyBudget {
@@ -176,7 +177,7 @@ func (s *tableSegments) validateSegmentTraceLocked(ctx context.Context, pin tabl
 					return errTableSegmentDamage
 				}
 				file.Close()
-				if digest != ref.Hash || int64(n) != ref.Bytes {
+				if digest != ref.Hash || pin.checkShape(ref, n) != nil {
 					return errTableSegmentDamage
 				}
 			}

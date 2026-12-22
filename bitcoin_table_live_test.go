@@ -465,7 +465,7 @@ func TestTableLivePrefixAcrossPages(t *testing.T) {
 	plan := tableSegmentPlan{bitcoinFieldSchema, genesisHashDisplay, blockVerifierVersion, 0, tableSegmentPageSize, genesisHashDisplay, genesisHashDisplay, 1}
 	head := tableSegmentHead{Plan: plan, Live: plan.liveID(), Through: tableSegmentPageSize - 2, Bytes: tableSegmentPageSize - 1}
 	for i := int64(0); i <= head.Through; i++ {
-		ref := tableSegmentRef{i, i, genesisHashDisplay, 1}
+		ref := tableSegmentRef{i, i, genesisHashDisplay, 1, ""}
 		head.Tail = append(head.Tail, ref)
 		head.Live = tableLiveNext(head.Live, ref)
 	}

@@ -203,7 +203,7 @@ func (s *tableSegments) appendWindow(ctx context.Context, pin tableStorePin, h *
 			h.Tail = h.Tail[1:]
 		}
 	}
-	ref := tableSegmentRef{part.meta.From, part.meta.To, recipeStoreHash(data), int64(len(data))}
+	ref := tableSegmentRef{part.meta.From, part.meta.To, recipeStoreHash(data), int64(len(data)), ""}
 	h.Tail = append(h.Tail, ref)
 	h.Through, h.Tip = ref.To, h.Plan.ToHash
 	h.Bytes += ref.Bytes

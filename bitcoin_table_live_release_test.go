@@ -270,7 +270,7 @@ func TestTableLiveWindowChecksSealedPages(t *testing.T) {
 	other := tableSegmentHead{Plan: plan, Through: plan.To, Tip: plan.ToHash, Live: plan.liveID()}
 	refs := make([]tableSegmentRef, tableSegmentPageSize)
 	for i := range refs {
-		refs[i] = tableSegmentRef{int64(i), int64(i), genesisHashDisplay, 1}
+		refs[i] = tableSegmentRef{int64(i), int64(i), genesisHashDisplay, 1, ""}
 		if i == 0 {
 			refs[i] = shared
 		}

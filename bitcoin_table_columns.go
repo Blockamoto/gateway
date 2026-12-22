@@ -323,16 +323,13 @@ func (c *columnReader) count() uint32 {
 	return uint32(v)
 }
 
-func (p tableStorePin) openColumnsLocked(ctx context.Context, file *os.File, r tableSegmentRef, f bitcoinFields) (*bitcoinFieldSet, error) {
+func (p tableStorePin) openColumnsLocked(ctx context.Context, file *os.File, r tableSegmentRef, f bitcoinFields, n int) (*bitcoinFieldSet, error) {
 	if !bitcoinFieldBounds(r.From, r.To) || p.app == nil || r.Bytes < int64(columnReceiptSize) || r.Bytes > bitcoinFieldMaxBytes {
 		return nil, errTableSegmentDamage
 	}
-	raw := make([]byte, int(r.Bytes))
-	if _, err := file.ReadAt(raw, 0); err != nil {
+	raw, err := p.readColumnChunk(file, r, n)
+	if err != nil {
 		return nil, err
-	}
-	if recipeStoreHash(raw) != r.Hash {
-		return nil, errTableSegmentDamage
 	}
 	headers, err := p.app.tableHeaderBatchLocked(r.From, r.To)
 	if err != nil {
@@ -343,15 +340,26 @@ func (p tableStorePin) openColumnsLocked(ctx context.Context, file *os.File, r t
 		s.headers = append(s.headers, bitcoinHeaderRecord{Header: [80]byte(headers[:80])})
 		headers = headers[80:]
 	}
-	if !bytes.Equal(s.columnReceipt(), raw[:columnReceiptSize]) {
+	receipt := s.columnReceipt()
+	if r.Shape != "" {
+		receipt = shapeReceipt(receipt, r.Shape)
+	}
+	if !bytes.Equal(receipt, raw[:columnReceiptSize]) {
 		return nil, errTableReceiptChain
 	}
+	rawWithReceipt := raw
 	raw = raw[columnReceiptSize:]
 	if f.has("block") || f.has("expanded") {
 		return p.openFullColumns(ctx, s, raw)
 	}
 	if err = s.decodeColumns(ctx, raw); err != nil {
 		return nil, err
+	}
+	if r.Shape != "" {
+		split, e := s.shapePrefix(rawWithReceipt)
+		if e != nil || split != int(r.Bytes)-n {
+			return nil, errTableSegmentDamage
+		}
 	}
 	return s, nil
 }

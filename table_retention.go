@@ -382,11 +382,10 @@ func (e *retentionEdit) stage(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		key, err := p.writeSegmentObject(ctx, data)
+		newRef, err := p.writeColumnChunk(ctx, part, data, n.Window == nil)
 		if err != nil {
 			return err
 		}
-		newRef := tableSegmentRef{ref.From, ref.To, key, int64(len(data))}
 		if _, _, err = n.openChunkRef(ctx, p, newRef); err != nil {
 			return err
 		}
@@ -402,7 +401,7 @@ func (e *retentionEdit) stage(ctx context.Context) error {
 			}
 		} else if len(n.Tail) == tableSegmentPageSize {
 			raw, _ := json.Marshal(n.Tail)
-			key, err = p.writeSegmentObject(ctx, raw)
+			key, err := p.writeSegmentObject(ctx, raw)
 			if err != nil {
 				return err
 			}
@@ -535,6 +534,9 @@ func (h *tableSegmentHead) eachObject(ctx context.Context, p tableStorePin, visi
 		}
 		for _, ref := range refs {
 			visit(ref.Hash)
+			if ref.Shape != "" {
+				visit(ref.Shape)
+			}
 		}
 	}
 	if h.Window != nil && h.Window.Pending != nil {

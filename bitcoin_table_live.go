@@ -205,6 +205,9 @@ func (s *tableSegments) appendLive(ctx context.Context, req tableSegmentRequest)
 		mark.seal = proof.after
 	} else {
 		s.invalidateLiveBucket(&mark, ref.Hash, len(h.Tail) == 0)
+		if ref.Shape != "" {
+			s.invalidateLiveBucket(&mark, ref.Shape, false)
+		}
 	}
 	mark.note(ref, part)
 	mark.revision, mark.through, mark.bytes, mark.checked = h.Checksum, h.Through, h.Bytes, h.segments()

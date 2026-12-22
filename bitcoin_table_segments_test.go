@@ -319,7 +319,7 @@ func TestTableSegmentsSavedPages(t *testing.T) {
 	plan := tableSegmentPlan{bitcoinFieldSchema, genesisHashDisplay, blockVerifierVersion, 0, tableSegmentPageSize, genesisHashDisplay, genesisHashDisplay, 1}
 	head := tableSegmentHead{Plan: plan, Through: tableSegmentPageSize - 2, Bytes: tableSegmentPageSize - 1, Tip: genesisHashDisplay}
 	for i := int64(0); i < tableSegmentPageSize-1; i++ {
-		head.Tail = append(head.Tail, tableSegmentRef{i, i, genesisHashDisplay, 1})
+		head.Tail = append(head.Tail, tableSegmentRef{i, i, genesisHashDisplay, 1, ""})
 	}
 	fill := &bitcoinFieldSet{meta: newBitcoinFieldMeta(tableSegmentPageSize-1, tableSegmentPageSize-1, 1), headers: []bitcoinHeaderRecord{{}}}
 	if err = head.append(context.Background(), pin, fill, []byte{1}); err != nil {

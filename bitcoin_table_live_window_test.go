@@ -290,13 +290,13 @@ func TestTableLiveWindowPagedHead(t *testing.T) {
 	plan := tableSegmentPlan{bitcoinFieldSchema, genesisHashDisplay, blockVerifierVersion, 1, depth, genesisHashDisplay, genesisHashDisplay, 1}
 	head := tableSegmentHead{Plan: plan, Through: plan.To, Tip: plan.ToHash, Window: &tableLiveWindow{Owner: genesisHashDisplay, Keep: depth}}
 	base := head.id()
-	drop := tableSegmentRef{0, 0, genesisHashDisplay, bitcoinFieldMaxBytes}
+	drop := tableSegmentRef{0, 0, genesisHashDisplay, bitcoinFieldMaxBytes, ""}
 	head.Window.Pending = &tableWindowDrop{Ref: drop, Anchor: genesisHashDisplay, Before: base}
 	head.Window.Seed = tableLiveNext(base, drop)
 	head.Live = head.Window.Seed
 	wanted := map[string]int64{}
 	for i := int64(1); i <= depth; i++ {
-		ref := tableSegmentRef{i, i, recipeStoreHash([]byte(fmt.Sprint(i))), bitcoinFieldMaxBytes}
+		ref := tableSegmentRef{i, i, recipeStoreHash([]byte(fmt.Sprint(i))), bitcoinFieldMaxBytes, ""}
 		head.Tail = append(head.Tail, ref)
 		head.Bytes += ref.Bytes
 		head.Live = tableLiveNext(head.Live, ref)

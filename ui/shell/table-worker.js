@@ -406,8 +406,8 @@ async function evaluate({book,scope,rows,cellErrors=false}){
     }finally{depth--;}
   }
   try{
-    return rows.map(({data,refs,position,ordered,history,blockHash,previousHash})=>plan.evaluate(scope,data,{
-      position,ordered,history,blockHash,previousHash,cellErrors,resolve:path=>refs&&Object.hasOwn(refs,path)?refs[path]:undefined,call
+    return rows.map(({data,refs,position,ordered,history,blockHash,previousHash,saved,only})=>plan.evaluate(scope,data,{
+      position,ordered,history,blockHash,previousHash,saved,only,cellErrors,resolve:path=>refs&&Object.hasOwn(refs,path)?refs[path]:undefined,call
     }));
   }finally{for(const runner of pool)runner?.dispose();}
 }

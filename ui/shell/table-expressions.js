@@ -1216,7 +1216,10 @@ host.GatewayExpressions=(()=>{
           const def=defs.get(name);
           // A fallback such as COALESCE must not manufacture a starting
           // total when the history needed by a referenced field is absent.
-          if(def.historyFrom!=null&&!hasHistory(def.historyFrom))value=null;
+          if(context.saved&&Object.hasOwn(context.saved,def.fingerprint)){
+            if(def.historyFrom!=null||context.only===def.fingerprint)fail('Invalid saved field dependency.');
+            value=context.saved[def.fingerprint];
+          }else if(def.historyFrom!=null&&!hasHistory(def.historyFrom))value=null;
           else value=run(def.tree,null,depth+1);
         }
         else if(keys.has(name))value=row[keys.get(name)]??null;
@@ -1295,6 +1298,7 @@ host.GatewayExpressions=(()=>{
       }
       const out={};
       for(const [name,entry] of defs){
+        if(context.saved&&context.only!==entry.fingerprint)continue;
         try{
           const value=read(name,0);
           out[entry.name]=value instanceof HexView?value.text:value;

@@ -35,8 +35,15 @@
     const byHash=hash(at);
     const query={...params(source),scope:'scan',...(byHash?{hash:at}:{height:at}),limit};
     const read=async keys=>{
-      const res=await request(scans,{...query,parts:keys.join(',')},signal);
-      const list=validate(await res.json(),source).blocks;
+      const projected=source.inputs&&!byHash&&keys.length;
+      const saved=projected&&source.inputs.saved;
+      const selected=saved&&saved.choice(at),reusing=selected&&selected.every(Boolean);
+      const src=reusing?{...source,inputs:{...source.inputs,plan:saved.plan}}:source;
+      const cap=source.inputs?.saved?1:limit;
+      if(reusing&&saved.only)keys=[];
+      const list=projected&&keys.length?await host.GatewayTableInputs.batch(src,at,cap,keys,signal,request,validate):
+        validate(await (await request(scans,{...query,limit:Math.min(query.limit,cap),parts:keys.join(',')},signal)).json(),source).blocks;
+      if(projected&&src.inputs.plan.select(at)?.countOnly)keys=[];
       check(Array.isArray(list)&&list.length&&list.length<=limit,'Missing or oversized long run batch.');
       for(const [i,b] of list.entries()){
         validate(b,source);
@@ -45,13 +52,17 @@
           (byHash?b.selected===at:b.height===at+i)&&b.parts&&keys.every(k=>Array.isArray(b.parts[k])),
           'Missing, stale or reordered block in this batch.');
       }
+      if(reusing){
+        check(list.length===1,'Expected one anchored height.');
+        await saved.attach(list[0],selected,signal,request);
+      }
       return list;
     };
     try{return await read(parts);}
     catch(e){
       // A single dense block may exceed the batch budget. Reopen only that
       // height, using the same pinned source for every page of every part.
-      if(e.status!==413||!parts.length)throw e;
+      if(e.status!==413||!parts.length||source.inputs)throw e;
       query.limit=1;
       const [b]=await read([]);
       for(const key of parts){
@@ -124,7 +135,7 @@
   async function calculate(options){
     const {source,runner,signal,workbook,readRows,progress,parts,args,point,resume,shouldPause,pausing}=options;
     const {revision,from,to,stream}=args;
-    const start={...args,longRun:true};
+    const start={...args,longRun:true,compact:!!source.inputs};
     // Re-read the parent independently from this exact source. A running
     // field can resume within a slice as well as at the start of a new one.
     if(stream?.carry){
@@ -173,6 +184,7 @@
     signal.throwIfAborted();
     const out=await runner.send('finish',{revision});
     await verify(source,signal);
+    await source.inputs?.saved?.recheck(signal,request);
     check(out.revision===revision&&out.head?.height===to&&out.head.block_hash===selected,
       'This result refers to different history. Recheck the saved range.');
     // A restart checksum guarantees byte integrity only. Publishing an

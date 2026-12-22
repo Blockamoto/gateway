@@ -87,6 +87,13 @@ func (f bitcoinFields) columnKeys() map[string][]string {
 		}
 		keys := []string{"height", "block_hash", "tx_index"}
 		switch scope {
+		case "transactions":
+			if f.scope("outputs") {
+				keys = append(keys, "output_count")
+			}
+			if f.scope("inputs") {
+				keys = append(keys, "input_count")
+			}
 		case "inputs":
 			keys = append(keys, "input_index")
 		case "outputs":
@@ -105,7 +112,7 @@ func (f bitcoinFields) columnKeys() map[string][]string {
 				keys = append(keys, key)
 			}
 		}
-		if scope == "inputs" && f.has("witnesses.item_count") && !slices.Contains(keys, "item_count") {
+		if scope == "inputs" && f.scope("witnesses") && !slices.Contains(keys, "item_count") {
 			keys = append(keys, "item_count")
 		}
 		result[scope] = keys

@@ -41,7 +41,7 @@ type fieldCompute struct {
 	Message string `json:"message"`
 }
 
-var fieldScripts = []string{"table-expressions", "table-derived", "table-runs", "table-continuous", "table-calculations", "table-segments", "table-export", "table-index-definitions", "table-sources", "table-track-live", "table-field-stream", "table-child-tracks", "table-track-jobs", "bitcoin-sheet", "table-background"}
+var fieldScripts = []string{"table-expressions", "table-derived", "table-runs", "table-inputs", "table-continuous", "table-calculations", "table-segments", "table-export", "table-index-definitions", "table-sources", "table-track-live", "table-field-stream", "table-child-tracks", "table-track-jobs", "bitcoin-sheet", "table-background"}
 
 func (f *fieldRunner) startRuntime(ctx context.Context) *fieldRuntime {
 	if len(f.view.books) == 0 {
@@ -274,6 +274,9 @@ func (rt *fieldRuntime) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case tableSecondaryRoute:
 		s.handleSecondary(w, r)
+		return
+	case tableInputsRoute:
+		s.handleInputs(w, r)
 		return
 	case tableSpaceRoute:
 		s.handleTableSpace(w, r)

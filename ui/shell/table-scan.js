@@ -8,7 +8,7 @@
   const hash=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
   const width=v=>v<253?1:v<=65535?3:5;
   const positionKeys=['height','block_hash','tx_index','txid','input_index','output_index','item_index','token_index'];
-  const identity=row=>Object.fromEntries(positionKeys.filter(key=>Object.hasOwn(row,key)).map(key=>[key,row[key]]));
+  const identity=row=>Object.fromEntries(positionKeys.filter(key=>Object.hasOwn(row,key)&&(!job?.compact||key!=='txid')).map(key=>[key,row[key]]));
   const text=value=>JSON.stringify(value,(_,v)=>typeof v==='bigint'?v.toString():v);
   function orderedFields(rows,scope){
     if(!rows.length)return;
@@ -56,8 +56,10 @@
     for(const tx of txs){
       const offset=tx.offset,length=tx.length, stripped=tx.stripped_size;
       tx.weight=stripped*3+length;
-      tx.marker=tx.has_witness?0:null;
-      tx.flag=tx.has_witness?1:null;
+      if(tx.has_witness!=null){
+        tx.marker=tx.has_witness?0:null;
+        tx.flag=tx.has_witness?1:null;
+      }
       const input=tx.inputs[0];
       tx.first_prev_txid=input?.prev_txid;
       tx.first_prev_vout=input?.prev_vout;
@@ -289,7 +291,7 @@
   }
 
   let job;
-  async function start({mode,recipe,book,columns,expected,from,to,revision,pins={},longRun,checkpoint:saved,previous,stream,sourceFrom=stream?.origin??from}){
+  async function start({mode,recipe,book,columns,expected,from,to,revision,pins={},longRun,compact=false,checkpoint:saved,previous,stream,sourceFrom=stream?.origin??from}){
     job=undefined;
     assert(stream===undefined||mode==='fields'&&longRun===true&&object(stream),
       'Running field windows require a long run of saved fields.');
@@ -299,7 +301,7 @@
     assert(to-(mode==='state'?0:from)<limit,'This calculation exceeds the '+limit+' block limit. Choose a shorter range.');
     assert(!saved||mode==='state','Only state calculations can resume a checkpoint.');
     assert(Number.isSafeInteger(sourceFrom)&&sourceFrom>=0&&sourceFrom<=from,'Invalid saved source boundary.');
-    const state={mode,recipe,book,revision,pins,sourceFrom,from,to,next:from,tables:{},count:0,size:0,summary:{}};
+    const state={mode,recipe,book,revision,pins,compact,sourceFrom,from,to,next:from,tables:{},count:0,size:0,summary:{}};
     if(mode==='fields'){
       assert(!stream||!book.child,'Child results require regular field windows.');
       const plan=book.child?host.GatewayExpressions.childPlan(book.child,columns,book.external):
@@ -480,8 +482,23 @@
     }
     return {book:plan.book,rows:output};
   }
-  async function runFormulas(block,parts,execute){
+  async function runFormulas(block,parts,execute,saved){
     const {book,columns,plan,hash}=job,fields=fill(block,parts);
+    if(saved){
+      const {scope,keys,rows,only}=saved;
+      assert(job.compact&&job.collect&&job.collect.scope===scope&&!job.stream&&!book.child&&Array.isArray(rows),
+        'The saved field belongs to a different table.');
+      if(only&&scope!=='blocks')fields[scope]=rows.map(({pos})=>({height:block.height,block_hash:block.block_hash,
+        ...Object.fromEntries(keys.map((key,k)=>[key,pos[k]]))}));
+      const defs=plan.fields.filter(f=>f.scope===scope&&f!==job.collect&&job.collect.references.includes(f.name.toLowerCase()));
+      assert(rows.length===fields[scope].length&&defs.length,'Saved field row counts differ.');
+      for(const [i,r] of rows.entries()){
+        const entry=fields[scope][i];
+        assert(keys.every((key,k)=>r.pos[k]===entry[key])&&defs.every(f=>Object.hasOwn(r.values,f.fingerprint)),
+          'Saved field positions differ.');
+        entry.saved=Object.fromEntries(defs.map(f=>[f.fingerprint,unpack(r.values[f.fingerprint])]));
+      }
+    }
     const ids=fields.transactions;
     if(!job.stream||job.needsWitness)for(const tx of ids)if(tx.raw_hex){
       tx.wtxid=hash.evaluate('transactions',{raw_hex:tx.raw_hex}).digest;
@@ -515,6 +532,7 @@
             else if(Object.hasOwn(job.pins,key))refs[key]=job.pins[key];
           }
           return {position:row[positions[scope]],ordered:row.ordered,refs,
+            ...(saved&&row.saved?{saved:row.saved,only:job.collect.fingerprint}:{}),
             ...(scope==='blocks'&&history?{history,blockHash:block.block_hash,previousHash:block.previous_hash}:{}),
             data:Object.fromEntries(sources.map(k=>[k,row[k]??null]))};
         });
@@ -538,6 +556,7 @@
         for(const [j,values] of computed.entries()){
           const row=elements[j],result=identity(row);
           for(const def of defs){
+            if(saved&&def!==job.collect)continue;
             const val=values[def.name];
             const native=host.GatewayBitcoinFormulas.definitions.find(f=>f.scope===scope&&f.source===def.source);
             if(native&&row[native.key]!=null){
@@ -592,7 +611,7 @@
     }
     return {height:block.height};
   }
-  async function feed({header,selected,parts,revision},execute){
+  async function feed({header,selected,parts,revision,saved},execute){
     assert(job&&!job.complete&&revision===job.revision,'The source revision changed.');
     assert(header.height===job.next&&header.height<=job.to&&hash(selected)&&header.block_hash===selected,
       'Missing or stale block at height '+job.next+'.');
@@ -610,7 +629,7 @@
       if(result.state==='partial'){job.partial=true;job.note=result.message;}
     }else{
       const block=group(header,parts);
-      if(job.mode==='fields')await runFormulas(block,parts,execute);
+      if(job.mode==='fields')await runFormulas(block,parts,execute,saved);
       else if(job.mode==='project'){
         for(const row of host.GatewayTableState.project(job.recipe,block,selected).rows)add(job.projection,row);
       }else job.engine.apply(block,selected);

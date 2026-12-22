@@ -348,10 +348,11 @@ func childPositions(ctx context.Context, v *secondaryVector, windows []childPage
 					num, ok := p["tx_index"].(json.Number)
 					index, e := num.Int64()
 					id, _ := p["txid"].(string)
-					if !ok || e != nil || index < 0 || index > 1<<32-1 || !recipeStoreHashValid(id) || index == tx && id != txid {
+					if !ok || e != nil || index < 0 || index > 1<<32-1 || p["txid"] != nil && !recipeStoreHashValid(id) || index == tx && id != txid {
 						return bad
 					}
 					tx, txid = index, id
+					clear(record[64:128])
 					copy(record[64:128], txid)
 				}
 			}

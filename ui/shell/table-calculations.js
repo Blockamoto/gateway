@@ -219,7 +219,14 @@
   }
   async function calculate(options){
     const {mode,recipe,workbook,revision,runner,signal,through,progress,sourceId}=options;
-    const source=await checkRevision(revision,signal,sourceId);
+    let source=await checkRevision(revision,signal,sourceId);
+    if(mode==='fields'&&sourceId&&source.fields.length===1&&host.GatewayTableInputs){
+      const fields=options.inputs?.fields??requirements(mode,workbook,[],recipe);
+      if(fields.length>1){
+        const inputs=options.inputs??{plan:host.GatewayTableInputs.planner(workbook,fields,[]),acquire:async()=>({})};
+        source={...source,fields,inputs};
+      }
+    }
     const required=requirements(mode,workbook,source.fields,recipe);
     const missing=required.filter(k=>!source.fields.includes(k));
     assert(!missing.length,(sourceId?'Choose a long run that includes ':'In Bitcoin data, include ')+missing.map(k=>labels[k]).join(', ')+'.');

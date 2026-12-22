@@ -245,7 +245,7 @@
             state.saved.some(r=>r.to>=from&&r.from<=to)?'Saved · needs a recheck':'';
           if(entry.body){
             const local=jobs.state('source.block').coverage;
-            const available=win.GatewayIndexTimeline.normalizeRanges([...local,...(jobs.availableRanges?.()||[]),...(state.retained||[])]);
+            const available=win.GatewayIndexTimeline.normalizeRanges([...local,...(jobs.availableRanges?.()||[]),...(jobs.localInputs?.(id)||[]),...(state.retained||[])]);
             let next=from;
             const missing=[];
             for(const r of available){

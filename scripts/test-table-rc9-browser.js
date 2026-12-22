@@ -51,7 +51,7 @@ async function run(){
     const box=ws.locator('dialog.tf-track-confirm[open]');await box.waitFor();
     const text=await box.innerText();console.log(text.slice(0,450));
     await screenshot('-review');
-    if(stage==='expand'||stage==='extract')assert(text.includes('3 local'),text);
+    if(['expand','extract','reuse','formula','fresh'].includes(stage))assert(text.includes('3 local'),text);
     const start=box.locator('.tf-confirm-start');assert(await start.isEnabled(),text);
     await hit(start);await box.waitFor({state:'hidden'});
     await until(async()=>['complete','ready','following'].includes((await status()).state));
@@ -97,6 +97,32 @@ async function run(){
       await hit(el('tf-retention-remove'));
       await el('tf-retention-dialog').waitFor({state:'hidden'});
       await until(async()=>(await api('table/segments')).runs.some(s=>s.state==='ready'&&JSON.stringify(s.fields)===JSON.stringify(remaining)));
+    }else if(stage==='formula'||stage==='reuse'||stage==='fresh'){
+      const fresh=stage==='fresh',again=stage==='reuse';
+      if(!fresh)await until(async()=>(await api('table/segments')).runs.some(s=>s.state==='ready'));
+      const create=async source=>{
+        await hit(el('tf-field-menu'));await hit(el('tf-new'));
+        await el('tf-scope').selectOption('outputs');
+        await el('tf-expression').fill(source);await el('tf-expression').press('Enter');
+      };
+      await create('Adjusted = value_sats + 20');
+      const name=again?'Doubled':'Adjusted';
+      if(again)await create('Doubled = Adjusted * 2');
+      const row=track('custom:outputs:'+name.toLowerCase());await row.waitFor();
+      await arm(row,true);await range(168,170);await play();
+      const saved=(await api('table/segments')).runs;
+      assert(saved.some(s=>s.fields.length===1&&s.fields[0]==='header'));
+      assert(!saved.some(s=>s.fields.includes('transactions')||s.fields.includes('outputs')));
+      const results=(await api('table/calculations')).runs;
+      const r=results.find(r=>r.definition.recipe.recipe.name===name);
+      assert(r,JSON.stringify(results).slice(0,600));
+      const {values}=await api('table/calculations?id='+r.id+'&revision='+r.revision);
+      const v=values.tables.outputs;
+      assert(v.parents.every(p=>!Object.hasOwn(p,'txid')));
+      console.log('Values hash',r.values_hash);
+      assert.deepEqual(v.fields.output_index,[0,0,0,0,1]);
+      assert.equal(String(v.fields[name][0].$integer??v.fields[name][0]),again?'10000000040':'5000000020');
+      if(again)assert(!Object.hasOwn(v.fields,'Adjusted'));
     }else if(stage==='lookups'){
       await until(async()=>(await api('table/segments')).runs.some(s=>s.state==='ready'));
       await hit(el('tf-track-new-index'));

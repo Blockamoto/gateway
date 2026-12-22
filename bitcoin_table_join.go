@@ -27,13 +27,15 @@ func (f bitcoinFields) reconstructable() bool {
 }
 
 func (j *bitcoinColumnJoin) add(s *bitcoinFieldSet, height int64) error {
+	return j.addSelected(s, height, s.meta.Fields.wireFields())
+}
+func (j *bitcoinColumnJoin) addSelected(s *bitcoinFieldSet, height int64, f bitcoinFields) error {
 	s, k := s.at(height)
 	if k < 0 || k >= len(s.headers) || !s.meta.Fields.columnar() {
 		return errTableMissing
 	}
 	h := s.headers[k]
-	f := s.meta.Fields.wireFields()
-	if h.TxCount == 0 || !f.scope("transactions") {
+	if h.TxCount == 0 || !f.columnar() {
 		return errTableMissing
 	}
 	if j.mask != 0 && (j.header != h.Header || j.height != height) {
@@ -50,9 +52,11 @@ func (j *bitcoinColumnJoin) add(s *bitcoinFieldSet, height int64) error {
 		}
 	}
 	part := bitcoinFieldSet{meta: newBitcoinFieldMeta(height, height, f), headers: []bitcoinHeaderRecord{h}, blobs: s.blobs}
-	part.transactions = s.transactions[start[0]:end[0]]
-	if uint32(len(part.transactions)) != h.TxCount {
-		return errTableSegmentDamage
+	if f.scope("transactions") {
+		part.transactions = s.transactions[start[0]:end[0]]
+		if uint32(len(part.transactions)) != h.TxCount {
+			return errTableSegmentDamage
+		}
 	}
 	if f.scope("inputs") {
 		part.inputs = s.inputs[start[1]:end[1]]

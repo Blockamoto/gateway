@@ -2,7 +2,7 @@
 
 Table is the editor and the Bitcoin explorer. An expression applies to one level of the hierarchy. Each result stays beside its original block, transaction, input, output, witness item or script instruction when the native rows are sorted or filtered.
 
-Open **Fields → Field library** to choose from [67 optional fields](TABLE-INDEX-FIELDS.md). You can inspect the formula before adding it. Each selection includes its supporting fields. All 48 functions are available even in an empty recipe.
+Open **Fields → Field library** to choose from [65 optional fields](TABLE-INDEX-FIELDS.md). You can inspect the formula before adding it. Each selection includes its supporting fields. All 48 functions are available even in an empty recipe.
 
 ## Inspect Bitcoin fields
 
@@ -51,7 +51,7 @@ For those five levels the argument must be a numeric source column at the same l
 
 ### Add transactions and carry a total across blocks
 
-Choose **Fields → Field library → Cumulative output sats**. You can also enter these three formulas in order. Choose the level in the first column before saving each formula.
+Choose **Fields → Field library → Block output sats** to add the first two formulas. Enter the third as a custom field under Blocks. You can also enter all three formulas in order. Choose the level in the first column before saving each formula.
 
 | Level | Formula | Data needed |
 | --- | --- | --- |

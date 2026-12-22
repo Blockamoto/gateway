@@ -79,10 +79,6 @@
     {
       "scope": "outputs",
       "source": "Eligible amount = IF([Creation eligible], value_sats, null)"
-    },
-    {
-      "scope": "outputs",
-      "source": "Output sats so far = SUM_BEFORE(value_sats) + value_sats"
     }
   ],
   "secondary": [

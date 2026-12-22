@@ -1,6 +1,6 @@
 {
   "name": "Blocks and transactions",
-  "description": "Block time and target, transaction measurements and output totals. Block output sats reads every transaction in a block. Cumulative output sats adds each block from Genesis, including coinbase and change. Other block size and count totals appear on the final transaction.",
+  "description": "Block time and target, transaction measurements and output totals. Block output sats reads every transaction in a block. Other block size and count totals appear on the final transaction.",
   "functions": [],
   "descriptions": [],
   "formulas": [
@@ -31,10 +31,6 @@
     {
       "scope": "blocks",
       "source": "Block output sats = SUM([transactions.Output sats])"
-    },
-    {
-      "scope": "blocks",
-      "source": "Cumulative output sats = SUM_BEFORE([Block output sats]) + [Block output sats]"
     },
     {
       "scope": "transactions",

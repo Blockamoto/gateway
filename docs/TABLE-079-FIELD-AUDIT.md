@@ -6,7 +6,7 @@ This audit uses the [v0.7.9 source tree][tag] at `a9b1722aee6d150af96822da2329ae
 
 ## Current field library
 
-The [new catalogue](TABLE-INDEX-FIELDS.md) lists the 65 implemented formula fields and any supporting fields added by the picker. The [48 built-in functions](TABLE-FORMULAS.md#read-copy-and-change-a-function) are available in every recipe. The map below records the earlier baseline. “Candidate” identifies what could be expressed at that point. Use the catalogue for the exact shipped names and the [preview checks](TABLE-RELEASE-CHECKS.md) for current evidence. Transaction lookup remains in Find and raw block retention has its own Timeline track.
+The [new catalogue](TABLE-INDEX-FIELDS.md) lists the 65 implemented formula fields and any supporting fields added by the picker. The [48 built-in functions](TABLE-FORMULAS.md#read-copy-and-change-a-function) are available in every recipe. The map below records the earlier baseline. “Candidate” identifies what could be expressed at that point. Use the catalogue for the exact shipped names and the [preview checks](TABLE-RELEASE-CHECKS.md) for current evidence. Transaction lookup remains in Find. The Blocks parent controls full block retention in Timeline.
 
 ## Reading the map
 

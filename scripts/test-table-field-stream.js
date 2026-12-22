@@ -86,7 +86,7 @@ async function real(){
   const data=realBlocks();
   require('../ui/shell/table-field-library.js');
   const {join,library}=GatewayTableFieldLibrary;
-  const {book,rows}=join([require('../examples/table-index-chain.json')]);
+  const {book,rows}=join([require('./table-history-examples').template('chain')]);
   const lib=library(await prepare(book),rows);
   const initial=await prepare({name:'Test',functions:[],formulas:[]});
   const p=await prepare(lib.select(initial,['blocks/cumulative output sats']).book);

@@ -90,6 +90,12 @@ def build(stage):
         require(item["machine"] == "amd64" and digest(binary) == item["sha256"], "Windows payload mismatch")
         info = sp.check_output(["go", "version", "-m", str(binary)], env=env, text=True)
         policy["validate_release_build_info"](info)
+    client = (win / "GatewayClient.exe").read_bytes()
+    for sample in (b"table-match-brc", b"table-match-src", b"alchemy-presets.js",
+                   b"Cumulative output sats =", b"Output sats so far ="):
+        require(sample not in client, "Unexpected packaged preset " + sample.decode())
+    for sample in (b"table-index-chain.json", b"table-match-inscriptions.json"):
+        require(sample in client, "Missing field recipe " + sample.decode())
     result = stage / "delivery"
     app = result / "Gateway"
     app.mkdir(parents=True)

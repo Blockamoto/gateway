@@ -30,7 +30,7 @@ Ship a working Bitcoin browser and a general way to build indexes. A migrated ca
 
 ## What to do with the current package
 
-The current Calculate menu has one entry for the user's formulas and 23 packaged choices. The five optional field-library groups contain 67 formulas. The Inscriptions child-table example is another entry point. These are separate inventories.
+RC8 had 23 packaged calculations alongside the user’s own formulas. RC9 retains eight of those choices and sets aside the other 15. Its field library contains 65 optional formulas across five groups. The editable Inscriptions child table is a separate entry point.
 
 | Current surface | Proposed treatment |
 |---|---|
@@ -40,8 +40,8 @@ The current Calculate menu has one entry for the user's formulas and 23 packaged
 | BRC-20, BRC-420 messages, deployments and references, BRC-2 messages, programs and withdrawals, SRC-20 messages | Exclude these eight choices from the default package. They fall outside the released 0.7.9 indexing scope. |
 | Bitcoin Stamps and Counterparty | Leave both out of 0.8.0. Neither has a dedicated entry in the current Table calculation menu. Historical references are not a reason to add one. |
 | Counter ranges, Distribute a count, Mark an output, Coloured outputs, Custom colours, Follow the spend from block 9 | Move these six demonstrations out of the shipped picker. Retain generic state operations and regression tests. |
-| Metadata | Preserve original metadata bytes and any required interpretation. Set the standalone decoding example aside if the migration dependency audit shows it adds no required behaviour. |
-| Field library | Review fields individually across Payment destinations (9), Outpoints and UTXO inputs (20), Blocks and transactions (14), Witness scripts and reveals (11), and Sat issuance (13). A mixed bundle can contain both necessary Bitcoin operations and optional display formulas. |
+| Metadata | Preserve original metadata bytes and any required interpretation. The standalone decoding example sits outside the package. Original metadata remains attached to its source records. |
+| Field library | Keep Payment destinations (9), Outpoints and UTXO inputs (19), Blocks and transactions (13), Witness scripts and reveals (11) and Sat issuance (13). The user can build the two running totals **Cumulative output sats** and **Output sats so far** from general functions. Both remain regression examples outside the package. See the [field audit](docs/TABLE-079-FIELD-AUDIT.md). |
 | Automatic lookup defaults | Keep global views automatic. A field name ending in “ID” should never by itself allocate a saved search index. Show a user-requested lookup as a track under **Indexes**, even when it builds quickly. |
 
 **Packaging check.** Record one decision for every shipped item, with its engine role or 0.7.9 dependency and the check that proves it. Review the picker, setup links, imports, help, embedded files and release bundle together. The current executable embeds examples separately from their menus. Hiding a menu item alone leaves packaged assets behind. Protect user-authored recipes, the ability to import them and the functions they actually use. Verify that the unbundled definitions can still be supplied as user input wherever the engine supports them. Report missing generic operations separately.

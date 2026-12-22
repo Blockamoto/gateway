@@ -981,7 +981,7 @@ async function main(){
       parts.push({transactions,block:[{block_hex:raw.toString('hex')}]});
     }
     const f=fixture(chain,parts);
-    const formulas=require('../examples/table-index-chain.json').formulas
+    const formulas=require('./table-history-examples').template('chain').formulas
       .filter(f=>/^(Output sats|Block output sats|Cumulative output sats) =/.test(f.source));
     f.book=compileBook({external:[],functions:[],formulas:[...formulas,
       {scope:'blocks',source:'Forwarded = [Cumulative output sats] + 1'}]});

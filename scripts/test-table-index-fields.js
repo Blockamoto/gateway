@@ -7,8 +7,8 @@ const path = require('node:path');
 const { root, prepare, sha256 } = require('./table-test-workbook.js');
 require('../ui/shell/table-field-library.js');
 const { decode } = require('./test-table-match-real.js');
-const chain = require('../examples/table-index-chain.json');
-const outpoints = require('../examples/table-index-outpoints.json');
+const chain = require('./table-history-examples').template('chain');
+const outpoints = require('./table-history-examples').template('outpoints');
 const scripts = require('../examples/table-index-scripts.json');
 const subsidy = require('../examples/table-index-issuance.json');
 const address = require('../examples/table-index-address.json');
@@ -228,7 +228,7 @@ async function main(){
   const full=process.argv.includes('--full');
   const block=await blockFacts(fs.readFileSync(path.join(root,'docs/bitmap-evidence/genesis-block.raw')),792435,a,b,full);
   const count=await reveals(block,c,full);
-  console.log('PASS worker validation of 111 formulas with the 48 built-ins, UTC and totals, outpoint keys, repeated envelopes and',count,'real reveals at',block.height,
+  console.log('PASS 109 available formulas and two user examples with the 48 built-ins, UTC and totals, outpoint keys, repeated envelopes and',count,'real reveals at',block.height,
     full?'on all '+block.transactions.length+' transactions and '+block.witnesses.length+' witness rows':'on selected rows');
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

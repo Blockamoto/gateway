@@ -219,7 +219,7 @@ async function check(browser){
       await checkList();
       assert.equal(await el('insert').locator('option[value="PAYMENT_HEX()"]').count(),1);
       await open();
-      assert.equal(await list.locator('.tf-lib-field').count(),67);
+      assert.equal(await list.locator('.tf-lib-field').count(),65);
       await hit(list.getByLabel('Formula for Destination',{exact:true}));
       await list.locator('code').filter({hasText:'Destination = COALESCE'}).first().waitFor();
       assert(await tick('Outputs / Bare public key').isVisible());
@@ -240,14 +240,19 @@ async function check(browser){
       await el('library-search').fill('NotAField123');
       assert.match(await list.innerText(),/No matching fields/);
       await el('library-search').fill('Output sats');
-      await hit(tick('Blocks / Cumulative output sats'));
-      assert.equal(await modal.locator('.tf-lib-plan summary').innerText(),'3 fields');
-      for(const [i,name] of amounts.entries()){
+      assert.equal(await tick('Blocks / Cumulative output sats').count(),0);
+      await hit(tick('Blocks / Block output sats'));
+      assert.equal(await modal.locator('.tf-lib-plan summary').innerText(),'2 fields');
+      for(const [i,name] of amounts.slice(0,2).entries()){
         const field=tick(levels[i]+' / '+name);
         assert.equal(await field.locator('..').locator('.tf-field-access').innerText(),labels[i]);
-        assert.equal(await field.evaluate(n=>n.indeterminate),i<2,name+' dependency');
+        assert.equal(await field.evaluate(n=>n.indeterminate),i<1,name+' dependency');
       }
       await fits(list);await shot('field-totals');await add();
+      await hit(el('field-menu'));await hit(el('new'));
+      await el('scope').selectOption('blocks');
+      await el('expression').fill(require('./table-history-examples').running.source);
+      await el('expression').press('Enter');
       const added=(await exportBook()).recipe.formulas.slice(first.recipe.formulas.length);
       assert.deepEqual(added.map(f=>[f.scope,f.source.split(' = ')[0]]),amounts.map((name,i)=>[i?'blocks':'transactions',name]));
       await open();
@@ -294,10 +299,10 @@ async function check(browser){
       assert.equal(await list.locator('.tf-lib-more input:checked').count(),0);
       for(const detail of await list.locator('.tf-lib-more').all())if(!(await detail.evaluate(n=>n.open)))await hit(detail.locator(':scope > summary'));
       await hit(el('library-select'));
-      assert.equal(await list.locator('input[type=checkbox]:checked').count(),67);
+      assert.equal(await list.locator('input[type=checkbox]:checked').count(),65);
       await fits(modal);await add();
       const packet=await exportBook();
-      assert.equal(packet.recipe.formulas.length,67);assert.deepEqual(packet.recipe.functions,[]);
+      assert.equal(packet.recipe.formulas.length,65);assert.deepEqual(packet.recipe.functions,[]);
       assert.deepEqual(packet.dependencies,[]);assert.equal(packet.recipe.descriptions,undefined);
       await fs.writeFile(fixture,JSON.stringify(packet),{flag:'wx'});
       await checkList();
@@ -424,7 +429,7 @@ async function check(browser){
       await checkTimeline();
     }
     assert.deepEqual(errors,[]);
-    console.log('PASS',width,stage,'67 formulas, 48 shared functions, previous imports, 172 transactions, 173 outputs, 100 BTC in block 170 and 8,600 BTC from Genesis');
+    console.log('PASS',width,stage,'65 formulas, 48 shared functions, previous imports, 172 transactions, 173 outputs, 100 BTC in block 170 and 8,600 BTC from Genesis');
   }catch(error){
     await shot('failure').catch(()=>{});
     for(const name of ['library-status','calc-message','status','run-status']){

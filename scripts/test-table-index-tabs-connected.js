@@ -266,8 +266,10 @@ async function check(browser){
       assert(justTabs.packageHash&&justTabs.packageHash!==plain.packageHash);
       await hit(el('field-menu'));await hit(el('open-library'));
       await el('library-search').fill('Output sats');
-      await hit(list.getByRole('checkbox',{name:'Blocks / Cumulative output sats',exact:true}));
+      await hit(list.getByRole('checkbox',{name:'Blocks / Block output sats',exact:true}));
       await hit(el('library-add'));await modal.waitFor({state:'hidden'});
+      await hit(el('field-menu'));await hit(el('new'));await el('scope').selectOption('blocks');
+      await el('expression').fill(require('./table-history-examples').running.source);await el('expression').press('Enter');
       await create(cumulative,'blocks','Through block',true);
       packet=await exportBook();
       assert.equal(packet.recipe.indexes.length,3);

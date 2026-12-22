@@ -7,7 +7,7 @@ const {root,request,prepare,columns,sha256}=require('./table-test-workbook');
 const {decode}=require('./test-table-match-real');
 require('../ui/shell/table-field-library.js');
 const {join,library}=GatewayTableFieldLibrary;
-const chain=require('../examples/table-index-chain.json');
+const chain=require('./table-history-examples').template('chain');
 const revision='a'.repeat(64);
 const tx='Output sats',total='Block output sats',running='Cumulative output sats';
 const amount=100000000n;

@@ -33,6 +33,27 @@ func indexInterfaceCall(handler http.Handler, method, path, body string) *httpte
 	return w
 }
 
+func TestRC10HeaderHeightLookup(t *testing.T) {
+	a, _, blocks := readyFixture(t, 170)
+	handler := indexInterfaceHandler(a)
+	const prefix = "/api/v1/index/lookup?index=block-height&key="
+	for _, height := range []int{0, 1, 170} {
+		reply := indexInterfaceCall(handler, "GET", fmt.Sprint(prefix, height), "")
+		var result blockHeightResult
+		hash := hash256(blocks[height][:80])
+		if reply.Code != 200 || reply.Header().Get("Cache-Control") != "no-store" ||
+			json.Unmarshal(reply.Body.Bytes(), &result) != nil || len(result.Rows) != 1 ||
+			result.Rows[0].Height != int64(height) || result.Rows[0].Block != reverseHex(hash[:]) {
+			t.Fatalf("header %d: %d %s", height, reply.Code, reply.Body.String())
+		}
+	}
+	for _, key := range []string{"", "-1", "01", "1&key=0", "1&index=blocks", "1&value=a"} {
+		if reply := indexInterfaceCall(handler, "GET", prefix+key, ""); reply.Code != 400 {
+			t.Fatalf("accepted ambiguous key %q: %d", key, reply.Code)
+		}
+	}
+}
+
 func TestIndexInterfaceCLIPlanMatchesAPI(t *testing.T) {
 	a := &app{}
 	args := []string{"plan", "blocks", "--from=850000", "--to", "850002", "--retention", "ephemeral"}
@@ -359,7 +380,7 @@ func TestIndexInterfaceRuntimeRejectsRemoteAndRedirectTargets(t *testing.T) {
 
 func TestTableWorkspaceRuntimeBoundary(t *testing.T) {
 	a := &app{}
-	for _, file := range []string{"table-formulas.js", "table-derived.js", "table-field-library.js", "examples/table-index-address.json", "examples/table-index-outpoints.json", "examples/table-index-chain.json", "examples/table-index-scripts.json", "examples/table-index-issuance.json", "table-formulas.css", "table-expressions.js", "table-runtime.js", "table-worker.js"} {
+	for _, file := range []string{"table-formulas.js", "table-derived.js", "table-locators.js", "table-calculations.js", "table-children.js", "table-formulas.css", "table-expressions.js", "table-runtime.js", "table-worker.js"} {
 		r := httptest.NewRequest("GET", "/shell/"+file, nil)
 		w := httptest.NewRecorder()
 		a.handleShellAsset(w, r)

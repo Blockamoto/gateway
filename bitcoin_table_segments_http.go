@@ -96,6 +96,9 @@ func newTableSegments(a *app) *tableSegments {
 func (s *tableSegments) create(ctx context.Context, req tableSegmentRequest) (tableSegmentStatus, int, error) {
 	var status tableSegmentStatus
 	fields, err := parseBitcoinFields(req.Fields)
+	if fields.has("expanded") {
+		return status, 400, errLegacyExpansion
+	}
 	if err != nil {
 		return status, 400, err
 	}

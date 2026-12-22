@@ -221,10 +221,10 @@ func matchingIndexDefinitions(include func(string) bool) []indexDefinition {
 		case blockHeightIndex:
 			d.Name, d.DefaultTrack = "Block Hashes", true
 			d.Dependencies = []string{}
-			d.Theory = "Each position in the ordered hash list is its block height, starting at zero. Selected local headers take precedence where available."
+			d.Theory = "Each local header identifies its block by height. Gateway computes the block hash from those bytes."
 			d.Rules = []string{d.Theory}
 		}
-		if contract != "" {
+		if legacyRecipeAssets && contract != "" {
 			if p, _, err := builtinSourceRetentionRecipe(contract); err == nil {
 				d.ExecutableRecipe = append(json.RawMessage(nil), builtinSourceRetentionBytes(contract)...)
 				d.ExecutableRecipeHash = p.semanticHash()

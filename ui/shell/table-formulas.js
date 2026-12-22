@@ -470,8 +470,6 @@ window.GatewayTableFormulas=(()=>{
     for(const [k,name] of Object.entries(titles))option(scope,k,name);
     const input=id(node('input'),'expression','Named field formula');
     input.type='text';input.spellcheck=false;input.autocomplete='off';input.maxLength=4096;
-    const samples={blocks:catalogue.find('blocks','block_hash').source,transactions:catalogue.find('transactions','txid').source,inputs:'Outpoint = CONCAT(prev_txid, ":", prev_vout)',
-      outputs:'Value BTC = FORMAT_DECIMAL(value_sats, 8)',script:'Is push data = is_push',witnesses:'Size = data_length'};
     const fieldList=select('fields','Calculated fields');
     const remove=button('remove','⌫',()=>action(()=>changeField(true)),'Remove calculated field');
     const start=button('new','＋ Field',()=>{
@@ -523,7 +521,7 @@ window.GatewayTableFormulas=(()=>{
       scope.title=target+' · '+titles[scope.value];
       apply.title=editing?'Update '+editing.name:'Create field in '+titles[scope.value];
       input.title=scope.title;
-      input.placeholder=samples[scope.value];
+      input.placeholder='Field name = expression';
       choices.replaceChildren();option(choices,'','Insert…');
       const group=(title,items,fn)=>{
         const g=node('optgroup');g.label=title;
@@ -546,8 +544,8 @@ window.GatewayTableFormulas=(()=>{
         '['+f.name+']',f.name+' · '+access(f).label,access(f).detail
       ]);
       if(scope.value==='blocks'){
-        const totals=new Set(['Output sats',...fields('transactions').map(f=>f.name),...summable.transactions]);
-        const previous=new Set(['Block output sats',...fields('blocks').filter(f=>f!==editing).map(f=>f.name),...window.GatewayExpressions.blockNumbers]);
+        const totals=new Set([...fields('transactions').map(f=>f.name),...summable.transactions]);
+        const previous=new Set([...fields('blocks').filter(f=>f!==editing).map(f=>f.name),...window.GatewayExpressions.blockNumbers]);
         group('All transactions in this block · On demand',totals,k=>{
           const text='SUM([transactions.'+k+'])';
           return [text,text,'Add any calculated transaction field to your recipe first.'];
@@ -726,10 +724,6 @@ window.GatewayTableFormulas=(()=>{
       if(choices.selectedOptions[0]?.dataset.parameters)input.setSelectionRange(pos+text.length-1,pos+text.length-1);
       previewAccess(input.value);
       if(text==='SUM_BEFORE([My block field],169)')message('Replace My block field with a numeric block field and 169 with your starting height.');
-      else if(text==='SUM([transactions.Output sats])'&&!fields('transactions').some(f=>norm(f.name)==='output sats'))
-        message('This example uses Output sats. Add it from the Field library before entering the formula.');
-      else if(text==='SUM_BEFORE([Block output sats])'&&!fields('blocks').some(f=>norm(f.name)==='block output sats'))
-        message('This example uses Block output sats. Add it from the Field library before entering the formula.');
       else message();
       choices.value='';input.focus();
     };
@@ -759,14 +753,11 @@ window.GatewayTableFormulas=(()=>{
       node('p','Use a field name for the current row. Put names with spaces in brackets, such as [Double height]. Select a calculated heading to edit its formula.'),
       node('p','POSITION() counts from zero in the original chain, block, input or output list, witness stack or script. Sorting and filtering leave it unchanged.'),
       node('p','SUM_BEFORE(length) adds the sizes of earlier items under the same parent, even on other pages. On outputs, SUM_BEFORE(value_sats) totals earlier amounts. Missing earlier values give Unknown.'),
-      node('p','On Blocks, SUM([transactions.Output sats]) reads every transaction in the block in its original order. Add Output sats from the Field library first.'),
-      node('p','SUM_BEFORE([Block output sats]) adds earlier blocks from Genesis. Add [Block output sats] to include the current block.'),
       node('p','SUM_BEFORE([My block field],169) starts at block 169. Replace the field name and starting height as needed. Save continuous history from that height to check later values. Sorting and paging never reset the total.'),
       node('p','COMPACT_SIZE_LEN(n) counts the bytes needed to encode a Bitcoin count or length.'),
       node('p','Use parent_block.height or parent_tx.txid for an ancestor. For a fixed position use [block.0.tx.0.output.0.value_sats]. A full block hash can replace the height. Indexes start at zero.'),
       node('p','The result is Unknown when required data is missing. Opening a block can make more fields available.'));
-    editorActions.append(button('insert-example','Use example',()=>{longInput.value=samples[scope.value];longInput.oninput();longInput.focus();}),
-      button('confirm-field','Apply field',()=>action(()=>{
+    editorActions.append(button('confirm-field','Apply field',()=>action(()=>{
         const value=longInput.value.replace(/[\r\n]+/g,' ');
         const old=input.value;
         input.value=value;
@@ -775,7 +766,7 @@ window.GatewayTableFormulas=(()=>{
       },problem),null,'tf-primary'));
     expanded.append(instruction,longInput,expandedNote,reference,problem,editorActions);
     function expandFormula(){
-      longInput.placeholder=samples[scope.value];longInput.value=input.value;
+      longInput.placeholder='Field name = expression';longInput.value=input.value;
       if(editing&&input.value===initialText)showAccess(expandedNote,editing);
       else longInput.oninput();
       instruction.textContent=scope.title+' · Enter a field name, an equals sign and a calculation. It applies to every row at this level.';
@@ -995,26 +986,7 @@ window.GatewayTableFormulas=(()=>{
         message(pending.length+' formulas added. Select a calculated heading or cell to inspect its formula.');
       });
     },recipeStatus));
-    const library=window.GatewayTableFieldLibrary.mount({
-      node,id,button,dialog,option,select,prepare,action,message,titles,access,badge,read:()=>({book,engine}),
-      commit:(data,i)=>{
-        if(input.value!==initialText)fail('Apply or discard your unfinished formula first.');
-        install(data,i);revealField(engine.fields[i]);
-      }
-    });
-    const openLibrary=()=>{
-      if(busy)return;
-      const fromRecipe=recipes.open,name=fromRecipe?recipeName.value.trim():book.name;
-      if(input.value!==initialText||!name){
-        message(!name?'Name your recipe first.':'Apply or discard your unfinished formula before adding fields.',
-          true,fromRecipe?recipeStatus:status);
-        return;
-      }
-      if(fromRecipe)recipes.close();
-      library.open(name);
-    };
-    const addLibrary=menuButton('browse-library','Field library…',openLibrary,library.box);
-    actions.append(addBitcoin,addLibrary,button('import','Import…',()=>file.click()),button('export','Export JSON',()=>saveRecipe(true)),
+    actions.append(addBitcoin,button('import','Import…',()=>file.click()),button('export','Export JSON',()=>saveRecipe(true)),
       button('save','Save',()=>saveRecipe(false),null,'tf-primary'));
     recipes.append(node('p','The current recipe is autosaved in this browser. Export formulas, functions and index tabs together. Saved rows and search data stay on this device.','tf-description'),
       recipeName,details,file,review,recipeStatus,actions);
@@ -1107,12 +1079,10 @@ window.GatewayTableFormulas=(()=>{
         tools.append(menuButton('functions','Functions',openFunctions,fnDialog));
         if(chooser&&controls){
           const actions=node('div',null,'sheet-field-actions');
-          const browse=menuButton('open-library','Field library…',openLibrary,library.box);
-          actions.append(start,browse,fieldList);
+          actions.append(start,fieldList);
           chooser.append(actions);
           const dismiss=()=>{if(chooser.matches(':popover-open'))chooser.hidePopover()};
           start.addEventListener('click',dismiss,true);
-          browse.addEventListener('click',dismiss,true);
           fieldList.addEventListener('change',dismiss,true);
           tools.append(controls);
         }else tools.append(start,fieldList);

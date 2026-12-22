@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,15 +10,6 @@ import (
 	"strings"
 	"sync"
 )
-
-//go:embed recipes/builtins/bitmap-parcels-standard-v1-retained-raw.json
-var builtinParcelRawJSON []byte
-
-//go:embed recipes/builtins/bitmap-parcels-standard-v1-tx-locators.json
-var builtinParcelLocatorJSON []byte
-
-//go:embed recipes/builtins/bitmap-parcels-standard-v1-txio-links.json
-var builtinParcelTXIOJSON []byte
 
 var builtinParcelOnce sync.Once
 var builtinParcelPrograms map[string]*recipeProgram

@@ -2,13 +2,9 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"fmt"
 	"sync"
 )
-
-//go:embed recipes/builtins/bitmap-parcel-claims-standard-v1.json
-var builtinParcelClaimsJSON []byte
 
 var builtinParcelClaimsOnce sync.Once
 var builtinParcelClaimsProgram *recipeProgram

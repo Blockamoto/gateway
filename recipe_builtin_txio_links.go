@@ -2,14 +2,10 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"fmt"
 	"strconv"
 	"sync"
 )
-
-//go:embed recipes/builtins/txio-links.json
-var builtinTXIOLinksJSON []byte
 
 const recipeTXIOLinksEquivalentSemantic = "060c52f86e2983e2d5a534d34ded08f0e31f08603aef776c8e3efb82aae88052"
 

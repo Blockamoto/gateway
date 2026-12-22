@@ -2,14 +2,10 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"fmt"
 	"strconv"
 	"sync"
 )
-
-//go:embed recipes/builtins/transaction-fees.json
-var builtinFeesJSON []byte
 
 var builtinFeesOnce sync.Once
 var builtinFeesProgram *recipeProgram

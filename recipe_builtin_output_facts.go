@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	_ "embed"
 	"encoding/hex"
 	"fmt"
 	"strings"
@@ -12,16 +11,6 @@ import (
 
 // These are independent retained layers. The program chooses the exact
 // projected fields; the adapter only writes individual physical fact rows.
-//
-//go:embed recipes/builtins/output-values.json
-var builtinOutputValuesJSON []byte
-
-//go:embed recipes/builtins/output-scripts.json
-var builtinOutputScriptsJSON []byte
-
-//go:embed recipes/builtins/output-values-scripts.json
-var builtinOutputValuesScriptsJSON []byte
-
 const recipeOutputFactSourceProfile = "gateway-admitted-output-inventory-v1"
 const recipeOutputFactEquivalentSemantic = "e2d02c262d402fa108e3f98166d9fc50abb50ba0df27e64c72da57feecfdf830"
 

@@ -7,10 +7,14 @@
   if (root) root.GatewayIndexHelpContent = api;
 })(typeof window === 'object' ? window : null, function () {
   const cards = {
-    'group:blocks': { title:'Blocks', paragraphs:['Headers link each block to the previous one. Raw Blocks stores complete block bodies. Block Hashes lists their identifiers in height order.', 'Open Table to explore Bitcoin fields. Choose Index, then Bitcoin data to check which fields you have saved.'] },
+    'group:blocks': { title:'Blocks', paragraphs:['Block Headers identify blocks by height. Raw Blocks keeps their original Bitcoin bytes. Choose optional locator tracks for direct access to transactions, inputs and outputs.', 'Open Table to explore Bitcoin fields. Choose Index, then Bitcoin data to check which fields you have saved.'] },
     headers: { title:'Block Headers', paragraphs:['Headers identify each block and link it to the previous block. Gateway uses them to check block bodies.', 'Choose Resume headers in Gateway status to fetch new headers. Pausing keeps the headers already on this device.'] },
-    'block-height': { title:'Block Hashes', paragraphs:['Gateway maps block heights to hashes from your local chain, starting at zero. Open a block to check its body against that hash.', 'Select Block hash in Table to inspect its formula. Choose Index, then Block hash to check a saved range.'] },
-    blocks: { title:'Raw Blocks', paragraphs:['Raw Blocks keeps complete Bitcoin block bodies so you can reopen their transactions locally.', 'Choose Raw blocks in the Base recipe to keep full blocks. In Table, expand a block to see its transactions.'] }
+    'block-height': { title:'Block identifiers', paragraphs:['Gateway calculates each block hash from its saved header. Header coverage tells you which heights are available.', 'Open Block hash in Table to inspect the identifier at a particular height.'] },
+    'locators.transactions': { title:'Transaction Locators', paragraphs:['Look up a transaction by ID, or by height and transaction number. Positions count from zero.', 'A saved position can identify a block even if you remove its bytes.'] },
+    'locators.inputs': { title:'Input Locators', paragraphs:['Open an input by block height, transaction number and input number.', 'Input positions skip earlier transactions. Witness data stays in the original transaction.'] },
+    'locators.outputs': { title:'Output Locators', paragraphs:['Open an output or read its amount in satoshis.', 'Choose Verify full block to check the entire stored block.'] },
+    'locators.spenders': { title:'TXO Spender Index', paragraphs:['Enter a previous transaction ID and output number to find a spending input in saved ranges.', 'A missing match leaves spend status unknown.'] },
+    blocks: { title:'Raw Blocks', paragraphs:['Raw Blocks keeps complete Bitcoin block bodies so you can reopen their transactions locally.', 'Arm Raw Blocks in Timeline to keep full blocks. Locator tracks save positions independently, so they can still identify a block after its local copy is removed.'] }
   };
   const sources = {
     headers: [{name:'Bitcoin header source',requirement:'input',why:'Supplies the headers Gateway checks to identify the selected chain.'}],

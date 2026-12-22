@@ -329,6 +329,12 @@ func (a *app) applySettingsRequest(w http.ResponseWriter, r *http.Request, paylo
 			jsonError(w, 400, fmt.Errorf("archive directory must be absolute"))
 			return
 		}
+		if portablePreviewBuild != "" {
+			if e := rejectNestedGatewayData(s.ArchiveDir, a.dataDir); e != nil {
+				jsonError(w, 400, e)
+				return
+			}
+		}
 		if e := archiveRootAllowed(s.ArchiveDir, s.BitcoinDataDir, resolveCoreBlocksDir(s)); e != nil {
 			jsonError(w, 400, e)
 			return

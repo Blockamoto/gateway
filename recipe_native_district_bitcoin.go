@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"fmt"
 	"strconv"
 	"sync"
@@ -10,10 +9,6 @@ import (
 
 // The producer is the same ordinary, editable Bitcoin-byte graph used by saved
 // recipes. The native adapter below only checks and encodes its typed proposals.
-//
-//go:embed recipes/protocols/bitmap-districts-from-bitcoin-v2.json
-var nativeDistrictBitcoinJSON []byte
-
 const nativeDistrictBitcoinAdapterProfile = "gateway-native-district-bitcoin-proposals-v1"
 const nativeDistrictBitcoinPhysicalProfile = "gateway-bitmap-blocator-cow-candidates-v2"
 

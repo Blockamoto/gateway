@@ -14,12 +14,6 @@
   const scopes={blocks:'header',transactions:'transactions',inputs:'inputs',outputs:'outputs',script:'operations',witnesses:'witnesses'};
   const labels={header:'Headers',block:'Raw blocks',operations:'Instructions',inputs:'Inputs',outputs:'Outputs',
     transactions:'Transactions',witnesses:'Witness items',script_pubkey:'Locking scripts',value_sats:'Amounts',script_sig:'Input scripts'};
-  const presets=[
-    ['fields','Current Table formulas'],['state-utxo','Unspent outputs'],['state-address','Address balances'],
-    ['project-address','Address payments'],['state-ranges','Ordered output ranges'],
-    ['state-movements','Range movements'],
-    ['match-inscriptions','Reveal records'],['match-districts','District claims'],['match-parcels','Parcel claims']
-  ];
   const valid=state=>state==='ready'||state==='partial';
   function requirements(mode,book,fields,recipe){
     const need=new Set(['header']);
@@ -345,14 +339,11 @@
     const line=node('div',null,'tf-calc-line');
     const sourceList=id(node('select'),'calc-source','Saved data source');
     const recipe=id(node('select'),'calc-recipe','Recipe');
-    const groups=new Map();
-    for(const [key,title] of presets){
-      const name={state:'With full history',project:'Selected blocks',match:'Parsed records'}[key.split('-')[0]];
-      if(name&&!groups.has(name)){
-        const group=node('optgroup');group.label=name;groups.set(name,group);recipe.append(group);
-      }
-      option(groups.get(name)||recipe,key,title);
-    }
+    option(recipe,'fields','Current Table formulas');
+    // User-authored JSON is still supported. No preset or implicit download.
+    option(recipe,'state','Custom state rules');
+    option(recipe,'project','Custom projection rules');
+    option(recipe,'match','Custom matching rules');
     const stored=option(recipe,'archived','Saved recipe');
     stored.hidden=stored.disabled=true;
     const begin=id(node('input'),'calc-from','From block');
@@ -582,12 +573,8 @@
           editor.value=[...data.recipe.functions,...data.recipe.formulas.map(f=>f.scope+' / '+f.source)].join('\n');
           if(!editor.value)notify('Add a Table formula or choose a recipe to calculate.');
         }else{
-          if(!definitions.has(key)){
-            const jsonFile='/shell/examples/table-'+key.replace(/^project-/,'state-')+'.json';
-            const data=await load(jsonFile,AbortSignal.timeout(10000));
-            definitions.set(key,JSON.stringify(data,null,2));
-          }
-          if(ticket===loadSeq)editor.value=definitions.get(key);
+          editor.value=definitions.get(key)||'';
+          editor.placeholder='Enter your rules as JSON or open a local rules file.';
         }
       }catch(e){if(ticket===loadSeq)notify('This definition is unavailable. Open a local rules file.',true);}
       controls();explain();lookForPoint();
@@ -774,7 +761,6 @@
         table.replaceChildren();search.value='';by.value='rows';
         for(const [key,n] of Object.entries(out.tables))option(table,key,key.replace(/^./,s=>s.toUpperCase())+' · '+format(n));
         const first=(archived?['balances','movements','locations','live','payments','records'].find(k=>Object.hasOwn(out.tables,k)):null)||
-          ({ 'state-address':'balances','state-ranges':'locations','state-utxo':'live','state-movements':'movements' })[recipe.value]||
           ['live','payments','records'].find(k=>Object.hasOwn(out.tables,k));
         if(first&&Object.hasOwn(out.tables,first))table.value=first;
         by.hidden=!Object.hasOwn(out.tables,'locations');

@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""Build and check local Gateway RC10 portable candidates from one clean commit.
+
+Use Python 3.12+ on x64 Windows or Linux, a new neutral --out directory
+and a complete local mainnet --headers file. The script never starts a
+user profile, registers services, publishes anything or updates an install.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import hashlib
+import json
+import os
+from pathlib import Path
+import runpy
+import shutil
+import struct
+import subprocess as sp
+import sys
+import tarfile
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+NAME = "Gateway-0.8.0-RC10"
+TAG = "gateway_portable"
+EXES = {"windows": "GatewayClient.exe", "linux": "gateway-client"}
+ENV = dict(os.environ, GO111MODULE="off", GOTOOLCHAIN="local", GOWORK="off", CGO_ENABLED="0",
+           GOPROXY="off", GOSUMDB="off", GOFLAGS="", GOARCH="amd64", GOAMD64="v1",
+           PYTHONDONTWRITEBYTECODE="1")
+
+
+def require(ok, reason):
+    if not ok:
+        raise SystemExit(reason)
+
+
+def digest(p):
+    with p.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def write(p, text):
+    with p.open("x", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+
+
+def write_json(p, obj):
+    write(p, json.dumps(obj, indent=2, sort_keys=True) + "\n")
+
+
+def git(*args):
+    return sp.check_output(["git", *args], cwd=ROOT, text=True).strip()
+
+
+def inventory(root):
+    return {p.relative_to(root).as_posix(): digest(p)
+            for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+def checksums(root):
+    files = inventory(root)
+    write(root / "SHA256SUMS.txt", "".join(f"{sha}  {n}\n" for n, sha in files.items()))
+    return files
+
+
+def snapshot(stage):
+    require(not stage.exists() and not stage.is_symlink(), "Use a new output directory")
+    require(not stage.is_relative_to(ROOT), "Stage outside the source checkout")
+    require(not git("status", "--porcelain", "--untracked-files=normal"), "Commit changes before building")
+    head = git("rev-parse", "HEAD")
+    tree = git("rev-parse", head + "^{tree}")
+    epoch = dt.datetime.fromtimestamp(int(git("show", "-s", "--format=%ct", head)), dt.timezone.utc)
+    src = stage / "source"
+    policy = runpy.run_path(str(ROOT / "scripts" / "build-release.py"))
+    gopath = sp.check_output(["go", "env", "GOPATH"], env=ENV, text=True).strip()
+    policy["validate_release_workspace"](src, src / "build" / "release-work", gopath)
+    src.mkdir(parents=True)
+    with sp.Popen(["git", "archive", "--format=tar", head], cwd=ROOT, stdout=sp.PIPE) as archive:
+        with tarfile.open(fileobj=archive.stdout, mode="r|") as tf:
+            tf.extractall(src, filter="data")
+        require(archive.wait() == 0, "Git export failed")
+    require((src / "VERSION.txt").read_text().strip() == "0.8.0", "Unexpected version")
+    write(stage / "tree.txt", tree + "\n")
+    write(stage / "commit.txt", head + "\n")
+    return src, policy, head, tree, epoch
+
+
+def build_client(src, target, out, policy):
+    env = dict(ENV, GOOS=target)
+    if target == "windows":
+        sp.run([sys.executable, "-B", "scripts/build-icon-resources.py",
+                "--out", str(src / "gateway_windows_amd64.syso")], cwd=src, env=env, check=True)
+    sp.run(["go", "build", "-tags", TAG, "-trimpath", "-ldflags", "-s -w",
+            "-o", str(out), "."], cwd=src, env=env, check=True)
+    info = sp.check_output(["go", "version", "-m", str(out)], cwd=src, env=env, text=True)
+    policy["validate_release_build_info"](info)
+    for flag in ("GOARCH=amd64", "GOOS=" + target, "CGO_ENABLED=0", "-tags=" + TAG):
+        require(flag in info, "Missing build setting " + flag)
+    data = out.read_bytes()
+    if target == "windows":
+        offset = struct.unpack_from("<I", data, 0x3c)[0]
+        require(data[:2] == b"MZ" and data[offset:offset+6] == b"PE\0\0\x64\x86", "Invalid Windows x64 client")
+    else:
+        require(data[:6] == b"\x7fELF\x02\x01" and data[18:20] == b"\x3e\x00", "Invalid Linux x64 client")
+    for marker in (b"gateway.profile/rc10", b"GatewayLocators", b"locators.spenders", b"table-formulas.js"):
+        require(marker in data, "Missing RC10 runtime component")
+    shell = src / "ui" / "shell"
+    excluded = [*list((src / "recipes").rglob("*.json")), *list((src / "recipes").rglob("*.recipe")),
+                *list((src / "examples").glob("table-*.json")), *list(shell.glob("recipe-*")),
+                shell / "table-field-library.js", shell / "table-inscriptions-example.js",
+                shell / "table-imports.js", shell / "inscription-viewport.js", shell / "bitmap-workspace.js"]
+    checked = 0
+    for asset in excluded:
+        if asset.is_file() and asset.stat().st_size >= 64:
+            raw = asset.read_bytes()
+            require(raw not in data and raw.replace(b"\r\n", b"\n") not in data,
+                    "Found excluded preset or asset " + asset.name)
+            checked += 1
+    require(checked > 30, "Incomplete asset scan")
+    return {"file": out.name, "platform": target, "architecture": "amd64",
+            "sha256": digest(out), "bytes": len(data), "excluded_files_checked": checked}
+
+
+def headers_baseline(path, folder, epoch):
+    require(path.is_file() and 80 <= path.stat().st_size <= 2_000_000 * 80, "Bad header file size")
+    raw = path.read_bytes()
+    require(len(raw) % 80 == 0 and 0 < len(raw) <= 2_000_000 * 80, "Incomplete headers")
+    tip = hashlib.sha256(hashlib.sha256(raw[-80:]).digest()).digest()[::-1].hex()
+    meta = dict(schema=1, network="mainnet", count=len(raw)//80, sha256=hashlib.sha256(raw).hexdigest(),
+                tip_hash=tip, created_at=epoch.isoformat().replace("+00:00", "Z"))
+    folder.mkdir()
+    (folder / "headers-mainnet.bin").write_bytes(raw)
+    write_json(folder / "headers-mainnet.json", meta)
+    return meta
+
+
+def check_native(folder, target, meta):
+    client = folder / EXES[target]
+    output = sp.check_output([str(client), "-verify-release-bootstrap"], cwd=folder,
+                             env=ENV, text=True, timeout=900,
+                             creationflags=getattr(sp, "CREATE_NO_WINDOW", 0)).strip()
+    if meta:
+        require(f"Validated {meta['count']} mainnet headers" in output
+                and meta["sha256"] in output and meta["tip_hash"] in output, "Header check failed")
+    else:
+        require("No release header baseline bundled." in output, "Unexpected automatic bootstrap")
+    require(not (folder / "Gateway Data").exists(), "Bootstrap check opened a user profile")
+    print(output, flush=True)
+    return output
+
+
+def add_fixture(src, folder):
+    sample = runpy.run_path(str(src / "scripts" / "table_sample.py"))
+    life = runpy.run_path(str(src / "scripts" / "test-table-index-restart.py"))
+    profile = folder / "Gateway Data"
+    headers, _ = sample["materialize"](profile / "indexes")
+    (profile / "headers").mkdir()
+    headers.rename(profile / "headers" / "headers.bin")
+    write(profile / "gateway-profile-rc10.json", '{"format":"gateway.profile/rc10","network":"mainnet"}\n')
+    write_json(profile / "settings.json", life["OFFLINE"])
+    require(len(list((profile / "indexes" / "sources").glob("*.block"))) == 171, "Incomplete test fixtures")
+
+
+def pack(root, archive, epoch):
+    checksums(root)
+    expected = inventory(root)
+    prefix = archive.stem + "/"
+    with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+        for name in expected:
+            entry = zipfile.ZipInfo(prefix + name, epoch.timetuple()[:6])
+            entry.create_system = 3
+            entry.external_attr = (0o100755 if name == EXES["linux"] else 0o100644) << 16
+            entry.compress_type = zipfile.ZIP_DEFLATED
+            with (root / name).open("rb") as f, z.open(entry, "w") as out:
+                shutil.copyfileobj(f, out, length=1 << 20)
+    with zipfile.ZipFile(archive) as z:
+        require(z.namelist() == [prefix + name for name in expected], "Unexpected ZIP member")
+        for name, sha in expected.items():
+            info = z.getinfo(prefix + name)
+            if name == EXES["linux"]:
+                require(info.external_attr >> 16 & 0o111 == 0o111, "Missing Linux execute bit")
+            with z.open(info) as file:
+                require(hashlib.file_digest(file, "sha256").hexdigest() == sha, "Bad ZIP contents " + name)
+    return dict(file=archive.name, bytes=archive.stat().st_size, sha256=digest(archive),
+                members=len(expected), root=archive.stem)
+
+
+def build(stage, headers):
+    host = "windows" if os.name == "nt" else "linux"
+    require(os.name == "nt" or sys.platform == "linux", "Use an x64 Windows or Linux host")
+    src, policy, head, tree, epoch = snapshot(stage)
+    packages = stage / "packages"
+    packages.mkdir()
+    baseline = stage / "headers"
+    meta = headers_baseline(headers, baseline, epoch)
+    report = {"commit": head, "tree": tree, "candidate": NAME, "tag": TAG, "bootstrap": meta,
+              "native_platform": host, "clients": [], "archives": [], "bootstrap_checks": [],
+              "toolchain": sp.check_output(["go", "version"], env=ENV, text=True).strip()}
+    for target in (host, "linux" if host == "windows" else "windows"):
+        platform = "Windows" if target == "windows" else "Linux"
+        client = stage / EXES[target]
+        report["clients"].append(build_client(src, target, client, policy))
+        for mode in ("Standard", "Fresh", "Offline-sample"):
+            stem = f"{NAME}-{platform}-x64-{mode}"
+            root = stage / "payloads" / stem
+            root.mkdir(parents=True)
+            shutil.copy2(client, root / client.name)
+            for name in ("VERSION.txt", "LICENSE", "GO-LICENSE.txt", "THIRD-PARTY-NOTICES.txt"):
+                shutil.copyfile(src / name, root / name)
+            for name in ("RC10-GUIDE.md", "RC10-ARCHITECTURE.md"):
+                shutil.copyfile(src / "docs" / name, root / name)
+            write(root / "portable.marker", "Gateway portable profile.\n")
+            write(root / "SOURCE-REVISION.txt", f"{NAME}\nLocal Git commit {head}\nTree {tree}\nRelease build tag {TAG}\n")
+            note = "Fresh installation only. No automatic updates or conversion of earlier profiles."
+            write_json(root / "COMPATIBILITY.json",
+                       dict(app_version="0.8.0", candidate="RC10", profile="gateway.profile/rc10",
+                            locator_format=2, locator_bytes=3, raw_block_format="bitcoin-serialized-block",
+                            block_body_schema=3, header_schema=1, network="mainnet",
+                            install_mode=mode, auto_update=False, legacy_import=False, note=note))
+            if mode == "Fresh":
+                shutil.copytree(baseline, root / "bootstrap")
+                guide = ("Includes a mainnet header snapshot through height " + f"{meta['count']-1:,}.\n"
+                         "Enable headers in setup. Gateway checks and imports the snapshot locally.\n")
+            elif mode == "Offline-sample":
+                guide = ("Offline practice profile with public mainnet blocks 0 through 170.\n"
+                         "No saved locators. Follow the first exercise in RC10-GUIDE.md.\n")
+            else:
+                guide = "No snapshot. Enable header sync in setup to obtain headers from your selected source.\n"
+            write(root / "START-HERE.txt",
+                  f"Gateway 0.8.0 RC10   |   {platform} x64   |   {mode}\n\n"
+                  f"{note}\nKeep your earlier Gateway client and data in place.\n"
+                  "The separate migration tool is planned for later.\n\n"
+                  f"Extract to a new writable folder. Run {client.name} from that folder.\n"
+                  "Use the Gateway Data folder beside the client. Quit Gateway before moving the folder.\n\n"
+                  + guide + "\nThis unsigned test candidate has no installer. See RC10-GUIDE.md for checks and limits.\n")
+            if target == host and mode != "Offline-sample":
+                report["bootstrap_checks"].append(check_native(root, host, meta if mode == "Fresh" else None))
+            if mode == "Offline-sample":
+                add_fixture(src, root)
+            else:
+                require(not (root / "Gateway Data").exists(), "Non-empty candidate profile")
+            row = pack(root, packages / (stem + ".zip"), epoch)
+            report["archives"].append(row)
+            print(f"Checked {row['file']} ({row['members']} files)", flush=True)
+    require(git("rev-parse", "HEAD") == head, "Source revision changed during build")
+    write_json(packages / "BUILD-REPORT.json", report)
+    checksums(packages)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--headers", required=True, type=Path)
+    args = parser.parse_args()
+    build(args.out.resolve(), args.headers.resolve(strict=True))

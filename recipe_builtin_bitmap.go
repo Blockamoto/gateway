@@ -3,14 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
-	_ "embed"
 	"fmt"
 	"strconv"
 	"sync"
 )
-
-//go:embed recipes/builtins/bitmap-districts-standard-v1.json
-var builtinBitmapDistrictJSON []byte
 
 const recipeBitmapDistrictEquivalentSemantic = "426dd8721c0b74b63a7f7e0083f338c2201e231bb16742c0ea84a73487cbf9af"
 const recipeBitmapAdmittedRevealProfile = "gateway-admitted-complete-bitmap-reveals-v1"

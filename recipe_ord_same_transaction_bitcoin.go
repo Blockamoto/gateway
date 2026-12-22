@@ -6,7 +6,6 @@ package main
 // Live producers and detached receipt readers must migrate together separately.
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -16,9 +15,6 @@ import (
 const nativeOrdSameTransactionBitcoinActive = false
 const nativeOrdSameTransactionBitcoinTemplateSHA256 = "6311ec175fc85314ec8ac078cc1a22c3731e667eed8f0456daab3482a2a071ec"
 const nativeOrdSameTransactionBitcoinRequestProfile = "gateway-ord-same-transaction-literal-request-v1"
-
-//go:embed recipes/protocols/ord-same-transaction-from-bitcoin.json
-var nativeOrdSameTransactionBitcoinJSON []byte
 
 var nativeOrdSameTransactionBitcoinOnce sync.Once
 var nativeOrdSameTransactionBitcoinTemplateError error

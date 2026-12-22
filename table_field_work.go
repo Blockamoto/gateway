@@ -26,6 +26,7 @@ type fieldRunner struct {
 	lookups    map[string]string
 	snapshots  bitcoinFieldResult
 	shortStamp os.FileInfo
+	locators   map[string]locatorHead
 }
 type fieldShare struct {
 	id          string
@@ -41,11 +42,13 @@ type fieldCandidate struct {
 	cold             *tableSegmentStatus
 	lookup           *secondarySource
 	peers            bool
+	locatorTracks    []int
 }
 type fieldWorkKey struct{}
 type fieldWorkBoundary struct {
-	pin      tableStorePin
-	deadline time.Time
+	pin           tableStorePin
+	deadline      time.Time
+	layoutThrough int64
 }
 
 // The range can outlive an open settings panel. Check the original root
@@ -99,6 +102,9 @@ func (f *fieldRunner) readSources(ctx context.Context) ([]tableSegmentStatus, er
 		return nil, fmt.Errorf("the verified header tip is unavailable")
 	}
 	f.tip, f.anchor = tip, x.HashDisplay
+	if e = f.readLocatorSources(ctx, v); e != nil {
+		return nil, e
+	}
 	var list []tableSegmentStatus
 	for _, live := range []bool{false, true} {
 		pin := f.pin
@@ -117,7 +123,7 @@ func (f *fieldRunner) readSources(ctx context.Context) ([]tableSegmentStatus, er
 			}
 			used := false
 			for _, t := range f.view.Tracks {
-				if t.Formula != "" {
+				if t.Formula != "" || isLocator(t.ID) {
 					continue
 				}
 				if t.Owner != "" && (h.Window == nil || h.Window.Owner != t.Owner) || t.Owner == "" && h.Window != nil {
@@ -286,7 +292,12 @@ func (f *fieldRunner) candidate(index int, list []tableSegmentStatus) (fieldCand
 		first = max(first, end-int64(t.Keep)+1)
 	}
 	row.Target, row.First = end, first
-	c := fieldCandidate{index: index, need: mask, live: t.Follow || t.Keep > 0, peers: t.AllowPeers}
+	if isLocator(t.ID) {
+		return f.locatorCandidate(index, first, end)
+	}
+	// Permanent expansions always read their retained archive. Once the
+	// parent finishes, the children still cannot form a peer-sharing round.
+	c := fieldCandidate{index: index, need: mask, live: t.Follow || t.Keep > 0, peers: t.AllowPeers && mask.body() && !mask.has("expanded")}
 	spans := f.shortSpans(t, mask)
 	var sources []*tableSegmentStatus
 	for i := range list {
@@ -581,6 +592,11 @@ func (f *fieldRunner) choose(list []tableSegmentStatus) *fieldCandidate {
 		// A fresh joint selection owns one set of row boundaries. A prior
 		// plan keeps its original identity until its last acknowledged chunk.
 		peer := f.view.Tracks[other.index].fieldRunTrack
+		if len(pick.locatorTracks) > 0 && len(other.locatorTracks) > 0 && pick.at == other.at && pick.peers == other.peers {
+			pick.locatorTracks = append(pick.locatorTracks, other.index)
+			pick.end = min(pick.end, other.end)
+			continue
+		}
 		if pick.source == nil && other.source == nil && other.cold == nil && other.lookup == nil && pick.at == other.at && pick.planEnd == other.planEnd && first.From == peer.From && first.To == peer.To && first.Follow == peer.Follow && first.Keep == 0 && peer.Keep == 0 && first.AllowPeers == peer.AllowPeers && pick.need.columnar() && other.need.columnar() && pick.need.has("expanded") == other.need.has("expanded") {
 			pick.need |= other.need
 		}
@@ -610,6 +626,9 @@ func (f *fieldRunner) choose(list []tableSegmentStatus) *fieldCandidate {
 }
 
 func (f *fieldRunner) step(ctx context.Context, c fieldCandidate) error {
+	if len(c.locatorTracks) > 0 {
+		return f.advanceLocators(ctx, c)
+	}
 	s := f.service
 	t := &f.view.Tracks[c.index]
 	if c.lookup != nil {
@@ -754,7 +773,12 @@ func (f *fieldRunner) turn(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	t := &f.view.Tracks[c.index]
-	boundary := fieldWorkBoundary{f.pin, time.Now().Add(900 * time.Millisecond)}
+	boundary := fieldWorkBoundary{pin: f.pin, deadline: time.Now().Add(900 * time.Millisecond)}
+	if c.need.has("expanded") {
+		// The physical layout can cover the rest of this reviewed plan in a
+		// single file pass. Receipts and progress remain bounded by this step.
+		boundary.layoutThrough = min(c.planEnd, t.Target)
+	}
 	step, done := context.WithTimeout(context.WithValue(ctx, fieldWorkKey{}, boundary), 90*time.Second)
 	defer done()
 	err = f.step(step, *c)

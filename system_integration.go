@@ -235,6 +235,10 @@ func (a *app) handleSystemStartup(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(a.systemStatus())
 }
 func (a *app) handleSystemGOD(w http.ResponseWriter, r *http.Request) {
+	if portablePreviewBuild != "" {
+		jsonError(w, http.StatusForbidden, fmt.Errorf("%s", portablePreviewRoutingReason))
+		return
+	}
 	if r.Method != http.MethodPost {
 		http.Error(w, "POST required", 405)
 		return
@@ -260,6 +264,10 @@ func (a *app) handleSystemGOD(w http.ResponseWriter, r *http.Request) {
 }
 func (a *app) handleSystemOND(w http.ResponseWriter, r *http.Request) { a.handleSystemGOD(w, r) } // legacy API alias only
 func (a *app) handleSystemBitcoinDomain(w http.ResponseWriter, r *http.Request) {
+	if portablePreviewBuild != "" {
+		jsonError(w, http.StatusForbidden, fmt.Errorf("%s", portablePreviewRoutingReason))
+		return
+	}
 	if r.Method != http.MethodPost {
 		http.Error(w, "POST required", 405)
 		return

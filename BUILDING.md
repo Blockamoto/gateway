@@ -2,6 +2,18 @@
 
 Gateway builds with `GO111MODULE=off`, using the Go standard library and the pinned, locally vendored Brotli decoder in `internal/brotli`; no dependency fetch is needed. Go 1.23 or newer and Python 3 are required for builds; Node is used for helper tests. Browser tests use Playwright and Chromium. These test dependencies are not shipped with Gateway.
 
+## RC10 portable test candidates
+
+Use a clean local commit and a new staging directory outside the checkout. On a Windows or Linux x64 host with Python 3.12 or newer, supply a local copy of the mainnet header file aligned to 80-byte records. For example, on this Windows workstation run
+
+```powershell
+python -B scripts/build-rc10-candidate.py --out D:\gateway-data\RC10-build\candidate1 --headers "D:\path\to\headers.bin"
+```
+
+Replace the header argument with a quoted source path. Use a new output name on each run. The builder reads the header file, verifies the snapshot with the native client, and checks every member of each Windows and Linux x64 ZIP. See [the RC10 guide](docs/RC10-GUIDE.md) for Standard, Fresh and Offline sample profiles.
+
+Use `-tags gateway_portable` to build and test the RC10 client. Untagged development builds retain historical catalogue fixtures for regression comparisons. Older release and installer scripts below describe their respective builds. RC10 is an unsigned portable test candidate with no installer, automatic upgrade or publishing step.
+
 ## Development build
 
 From the repository root on Linux:

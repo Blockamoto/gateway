@@ -28,6 +28,25 @@ var rawSegmentMu sync.Mutex
 var rawSegmentSnapshotMu sync.RWMutex
 var rawSegmentMagic = [8]byte{'G', 'W', 'R', 'A', 'W', '3', '\r', '\n'}
 
+// Protected by rawSegmentMu. A replacement needs a stable source while the
+// writer is unlocked. Rollover is lazy: rewriting a closed archive, or a
+// cancelled rewrite with no concurrent append, never creates an empty file.
+var rawSegmentReflows = make(map[string]bool)
+
+func reserveRawReflow(path string) (func(), error) {
+	rawSegmentMu.Lock()
+	defer rawSegmentMu.Unlock()
+	if rawSegmentReflows[path] {
+		return nil, fmt.Errorf("another Bitcoin field save is in progress")
+	}
+	rawSegmentReflows[path] = true
+	return func() {
+		rawSegmentMu.Lock()
+		delete(rawSegmentReflows, path)
+		rawSegmentMu.Unlock()
+	}, nil
+}
+
 type verifiedBlockBytes struct {
 	verifiedBlockIdentity
 	// Private, process-local parser receipt. Never deserialize a trusted
@@ -169,13 +188,16 @@ func appendRawLayoutLocked(ctx context.Context, root string, v blockView, limit 
 		f.Close()
 		return nil, fmt.Errorf("raw segment exceeds declared budget")
 	}
-	if st.Size()+int64(rawSegmentFrameBytes+len(raw)) > limit {
+	if rawSegmentReflows[path] || st.Size()+int64(rawSegmentFrameBytes+len(raw)) > limit {
 		f.Close()
 		if cursor.File == ^uint32(0) {
 			return nil, fmt.Errorf("raw segment file budget exhausted")
 		}
 		cursor.File++
 		path = rawSegmentPath(root, cursor.File)
+		if rawSegmentReflows[path] {
+			return nil, fmt.Errorf("next raw segment is being reorganized")
+		}
 		if e = updateapply.CheckPath(path); e != nil {
 			return nil, e
 		}

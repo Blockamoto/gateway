@@ -124,6 +124,12 @@
     return name===api.name({...part,rules});
   }
   function plan(field,book){
+    if(field.locator){
+      const selected=host.GatewayLocators?.tracks.find(t=>t.id===field.id);
+      check(selected,'Unknown locator track.');
+      const fields=selected.fields.slice();
+      return {book:null,fields,pins:[],historyFrom:null,needs:()=>fields,locator:true};
+    }
     if(field.sourceKey){
       const selected=host.GatewayTableSources.tracks.find(row=>row.id===field.id&&row.sourceKey===field.sourceKey);
       check(selected,'Unknown Bitcoin data track.');
@@ -420,15 +426,9 @@
             books[r.id]=JSON.stringify({data:r.book.data,base:r.childBook?.data,scope:r.scope,key:r.key,
               name:r.name,group:r.group,secondary:r.secondary,originHash:t.originHash});
           }
-          const expand=r.wire&&!t.keep&&rows.get('source.block')?.armed;
-          const fields=expand?[...r.fields,'expanded']:r.fields;
+          const fields=r.fields;
           tracks.push({...item,id:r.id,fields,keep:t.keep,owner:t.owner||undefined,secondary:r.secondary.length>0});
         }
-      }
-      const parent=tracks.find(t=>t.id==='source.block'&&t.keep);
-      if(parent){
-        for(const t of tracks)if(rows.get(t.id)?.wire&&t.keep===parent.keep&&t.follow===parent.follow&&
-            t.from===parent.from&&t.to===parent.to&&t.allow_peers===parent.allow_peers)t.owner=parent.owner;
       }
       await remoteRequest({action:'start',tracks,books,raw,raw_id:!raw&&rows.get('source.block')?.nativeRun||undefined});
     }
@@ -454,7 +454,7 @@
       const parent=rows.get('source.block');
       if(!parent?.armed)return;
       for(const child of rows.values()){
-        if(child===parent||child.headerIdentity||child.group==='headers'||!child.armed||
+        if(child===parent||child.locator||child.headerIdentity||child.group==='headers'||!child.armed||
            child.historyFrom!=null||child.remote||active(child)||child.watch)continue;
         if(child.live!==parent.live||child.keep!==parent.keep){
           child.live=parent.live;child.keep=parent.keep;child.cache=null;
@@ -516,7 +516,13 @@
       const items=inventory(r).items.filter(item=>item.to>=from&&item.from<=to);
       return items.every(item=>verified.get(identity(item))===item.revision)?proofFor(items):'';
     }
+    const locatorReports=new Map();
     function inventory(r){
+      if(r.locator){
+        const info=locatorReports.get(r.id);
+        const saved=info?.coverage||[],checked=r.owner?info?.windows?.[r.owner]||[]:r.armed?info?.permanent||[]:saved;
+        return {saved,checked,retained:checked,reused:[],items:[],from:checked[0]?.from,to:checked.at(-1)?.to};
+      }
       if(r.cache?.sources===sources&&r.cache.runs===runs)return r.cache;
       const matched=!r.needs?[]:r.book?savedRuns(r):sources.filter(s=>supports(r,s));
       const saved=merge(r.book?matched:matched.flatMap(s=>spans(r,s)));
@@ -620,7 +626,7 @@
       const through=missing.length?missing[0].from-1:to;
       const total=r.from==null?0:r.to-r.from+1;
       return {id,managed:!!(r.remote||r.nativeRun),background:eligible(r),armLocked:!!r.remote||id==='source.block'&&(rawPending||rawPolicy?.locked),liveLocked:!!(r.nativeRun||r.remote),armed:r.armed,live:r.live,keep:r.keep,historyFrom:r.historyFrom??null,historyLimit:r.historyLimit??null,streaming:!!r.streaming,
-        column:!!r.column,wire:!!r.wire,retained:info?.retained||[],reused:info?.reused||[],verifiedCoverage:info?.reused.length?info.checked:checked,secondary:r.secondary.map(d=>d.name),secondaryToken:r.secondaryToken,secondaryIssue:r.secondaryIssue,
+        locator:!!r.locator,locatorInfo:locatorReports.get(r.id),column:!!r.column,wire:!!r.wire,retained:info?.retained||[],reused:info?.reused||[],verifiedCoverage:info?.reused.length?info.checked:checked,secondary:r.secondary.map(d=>d.name),secondaryToken:r.secondaryToken,secondaryIssue:r.secondaryIssue,
         fixedInputs:!!r.pins?.length,following:r.state==='following'||caughtUp(r)&&!active(r),busy:active(r)||!!r.remote&&r.state==='indexing',available:!!r.needs,
         from:r.from??null,to:r.to??null,cap:!!r.cap,allowPeers:!!r.allowPeers,total,
         completed:total?total-missing.reduce((n,s)=>n+s.to-s.from+1,0):0,
@@ -716,8 +722,17 @@
       return data;
     }
     async function catalogue(signal){
-      const [short,long,results,live]=await Promise.all([request('bitcoin-fields',signal),request('segments',signal),
-        request('calculations',signal),tail?.catalogue(request,signal)]);
+      const [short,long,results,live,locations]=await Promise.all([request('bitcoin-fields',signal),request('segments',signal),
+        request('calculations',signal),tail?.catalogue(request,signal),all().some(f=>f.locator)?request('locators',signal):null]);
+      if(locations){
+        signal.throwIfAborted();
+        check(locations.stride===3&&Array.isArray(locations.tracks),'Invalid locator catalogue.');
+        locatorReports.clear();
+        for(const item of locations.tracks){
+          check(Array.isArray(item.coverage)&&item.coverage.every(s=>height(s.from)&&height(s.to)&&s.from<=s.to),'Invalid locator coverage.');
+          locatorReports.set(item.id,item);
+        }
+      }
       signal.throwIfAborted();
       const single=host.GatewayTableSources.validate(short);
       check(Array.isArray(long.runs)&&Array.isArray(results.runs),'Invalid Table catalogue.');
@@ -1584,6 +1599,7 @@
           await startManaged(selected);
           return;
         }
+        check(![...selected.keys()].some(r=>r.locator),'Locator jobs require the Gateway background worker. Check its status before starting.');
         if(!following&&selected.size===1&&policy){
           const [[r,target]]=selected;
           if(r.id==='source.block'&&(target.allowPeers||remote)&&!target.owner&&!r.secondary.length){
@@ -1826,7 +1842,7 @@
             if(row.child)(members[r.id]??=[]).push(row.name);
           }
         }
-        else if(id==='source.block'||row?.column)tracks.push(id);
+        else if(id==='source.block'||row?.column||row?.locator)tracks.push(id);
       }
       return {tracks:[...new Set(tracks)],results:[...new Set(results)],...(Object.keys(members).length?{members}:{})};
     }

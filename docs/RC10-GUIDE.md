@@ -1,0 +1,57 @@
+# Gateway 0.8.0 RC10 | Testing guide
+
+**Fresh installation only.** Keep earlier Gateway clients, profiles and archives intact. RC10 requires a new empty folder or a profile it created. A separate migration tool is planned. This unsigned candidate has no automatic upgrade, browser registration or legacy importer.
+
+## Pick a starting point
+
+| Package | What you get | Best first test |
+| --- | --- | --- |
+| Fresh | A checked mainnet header snapshot, no profile, no saved block bodies or indexes | Start with **Headers only** and choose small ranges in Timeline |
+| Standard | The same client without a snapshot or profile | Start a new header sync from your selected source |
+| Offline sample | A separate test profile with public Bitcoin blocks 0–170 and networking off | Try the exercise below without syncing |
+
+Use a different writable folder for each package. Extract the **whole** ZIP before launching. Windows users run `GatewayClient.exe`. On Linux x64, run `./gateway-client` from the extracted folder. If the ZIP tool dropped execute permissions, use `chmod +x gateway-client` first.
+
+For a normal first run, keep the default **Gateway Data** beside the executable. Select **Headers only** to avoid starting a full block download. The Fresh package validates its snapshot when headers start. Your header file can grow beyond that snapshot. **Raw blocks** in setup requests full history and can use hundreds of gigabytes.
+
+Closing the browser leaves Gateway running. Use Gateway’s Quit command when testing a restart. Keep each candidate in its own folder. The included checksums describe the original files before first launch.
+
+## First exercise | Trace one real spend offline
+
+1. Launch the **Offline sample**. Open **Table**, expand Timeline at the bottom and open **Blocks**.
+2. Set the global range to **0–170**, inclusive. Arm **Full blocks**, **Transaction Locators**, **Input Locators**, **Output Locators** and **TXO Spender Index**. Leave Live off.
+3. Press **Play**, review the local coverage and press **Start**. The 171 source blocks are already in the example. Wait for the selected tracks to finish.
+4. Click the **Output Locators** name. Choose **Output amount**. Enter height **170**, transaction **1**, output **1**. Click **Look up**. Positions start at zero.
+5. Expect **4,000,000,000 sats** at byte **410** within the block. Choose **Verify full block** to check the underlying bytes. A missing spending match here means **unknown**. This sample ends at block 170.
+6. In the same panel, choose **Input**. Look up height **170**, transaction **1**, input **0**. Choose **Find previous transaction** and **Read previous output 0**. The previous output is in block **9**, transaction **0** and holds **5,000,000,000 sats**.
+7. Choose **Find spending input**. Expect block **170**, transaction **1**, input **0**. Choose **Read spending input** to inspect it.
+8. Quit Gateway and reopen the same copy. Repeat step 4 without pressing Play. The value and byte position should agree.
+
+The sample contains public data and offline settings. It has no saved locators, historical user data or credentials. Extract a new copy to repeat from scratch.
+
+## More checks
+
+- **Independent tracks.** In a new sample, arm only Output Locators at height 170. The amount should resolve from the supplied block. Transaction, input and spender tracks should stay empty.
+- **Sparse coverage.** Select two small, separated ranges. Check that the coverage display preserves the gap. A missing result in a gap gives no spend conclusion.
+- **Headers.** Compare Overview, Timeline and Track Inspector while headers are arriving. Once the source reports a target, progress should advance against that target. Block hashes are computed from headers. There is no separate Block Hashes progress task.
+- **Live and restart.** With an available source, start a short range, stop it, arm another track and press Play. Verify both tracks reach their own selected ends. Enable Live only for tracks that should follow new blocks.
+- **Space and deletion.** Open an individual track to see position and search storage. Use the deletion review before removing test data. Removing a locator track should leave retained blocks intact. Removing all raw blocks invalidates local byte access until a matching source is available. The offline sample has a separate source copy.
+- **On demand.** With a position saved and no matching local source, the panel shows the block identity and byte position. **Fetch block and verify** requests the full block from an available provider. This can require a network connection. A saved position alone cannot supply the amount or script.
+
+## What the results mean
+
+| Result | What was checked |
+| --- | --- |
+| Saved position | Gateway matched its saved position to the selected header. The requested bytes may be elsewhere. |
+| Direct local read | Gateway checked the locator data, matching archive record and block header, then read the requested bytes. |
+| Full block checked | Gateway also verified the body, compared its saved digest and confirmed the position against a full parse. |
+
+Use full verification when checking data integrity. Gateway does not independently validate all Bitcoin consensus rules. A spend match identifies a particular input in the indexed ranges. The absence of a match is never a claim that an output is unspent.
+
+## Data locations
+
+**Gateway data folder** holds the profile, headers and Timeline’s own retained raw blocks. **Index folder** holds Table data and locators. **Gateway archive** configures a separate block source. Changing the archive selection does not move already retained blocks. Leave an earlier client’s folders alone.
+
+The candidate keeps native Bitcoin fields, user-defined formulas, child tables and optional indexes. Earlier custom field libraries, protocol presets and prepared indexes are excluded. Witnesses are readable in the transaction. Direct witness-stack and individual-item indexes are deferred.
+
+See [RC10 architecture](RC10-ARCHITECTURE.md) for the exact files, indexing costs and boundaries.

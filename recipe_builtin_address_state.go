@@ -2,19 +2,12 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strconv"
 	"sync"
 )
-
-//go:embed recipes/builtins/address-state.json
-var builtinAddressStateJSON []byte
-
-//go:embed recipes/builtins/address-state-payment-legacy.json
-var builtinAddressStateLegacyJSON []byte
 
 const recipeAddressStateEquivalentSemantic = "e2fb15cd1832f22c8238421351329541515d1ff653be9615133d0fb7ce6f03be"
 

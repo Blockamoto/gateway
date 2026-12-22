@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -25,10 +24,13 @@ func ensureHeaderFile(path string) (int64, error) {
 	if err := recoverHeaderAppend051(path); err != nil {
 		return 0, err
 	}
-	genesis, _ := hex.DecodeString(genesisHeaderHex)
-	genesis, err := recipeNativeHeaderBytes(context.Background(), 0, genesis)
-	if err != nil {
-		return 0, err
+	genesis, err := hex.DecodeString(genesisHeaderHex)
+	if err != nil || len(genesis) != 80 {
+		return 0, fmt.Errorf("invalid mainnet genesis header")
+	}
+	hash := hash256(genesis)
+	if reverseHex(hash[:]) != genesisHashDisplay {
+		return 0, fmt.Errorf("invalid mainnet genesis identity")
 	}
 	st, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {

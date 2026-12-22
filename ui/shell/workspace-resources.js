@@ -174,7 +174,7 @@ window.GatewayWorkspaceResources=(()=>{
         const known=model?.known===true&&Number.isFinite(model.percent)&&model.percent>=0&&model.percent<=100&&Number.isSafeInteger(model.completed)&&model.completed>=0&&Number.isSafeInteger(model.total)&&model.total>0&&model.completed<=model.total;
         group.dataset.progressKnown=String(known);group.dataset.progressState=model?.state||'unknown';
         label.textContent=model?.label||(kind==='run'?'Run window':'Indexed coverage');
-        value.textContent=known?(model.percentageText||percentage(model.percent,model.completed,model.total)):'Unknown';
+        value.textContent=known?(model.percentageText||percentage(model.percent,model.completed,model.total)):model?.percentageText||'Unknown';
         statusLabel.textContent=model?.statusLabel||(known?'Recorded snapshot':'Status unavailable');
         summary.textContent=known?(kind==='run'?'Run details':'Coverage details'):'Why unavailable';
         counts.hidden=!known;progress.hidden=!known;unknown.hidden=known;
@@ -191,7 +191,9 @@ window.GatewayWorkspaceResources=(()=>{
       }};
     }
     function renderIndexes(record){
-      const value=status()||{},definitions=value.definitions||[];
+      const value=status()||{},definitions=(value.definitions||[]).filter(d=>d.id!=='block-height');
+      const controls=timeline.tableControls?.(),locations=window.GatewayLocators;
+      if(controls?.openLocator&&locations&&definitions.length)definitions.push(...locations.tracks);
       let box=record.panel.querySelector('.workspace-index-progress');
       if(!box){box=el('section',undefined,'workspace-index-progress');box.setAttribute('aria-label','Indexes and progress');record.panel.append(box);record.indexRows=new Map();}
       const entries=record.indexRows,ids=new Set(definitions.map(d=>d.id));
@@ -205,20 +207,22 @@ window.GatewayWorkspaceResources=(()=>{
         if(!entry){
           const article=el('article',undefined,'workspace-index-progress-row'),heading=el('div',undefined,'workspace-index-progress-heading'),title=el('h2',name);
           article.dataset.index=id;article.dataset.indexProgress=id;
-          const inspectButton=el('button','Inspect','text-button');inspectButton.type='button';inspectButton.dataset.indexInspect=id;inspectButton.onclick=()=>inspect(id);heading.append(title,inspectButton);
+          const inspectButton=el('button',definition.locator?'Look up':'Inspect','text-button');inspectButton.type='button';inspectButton.dataset.indexInspect=id;inspectButton.onclick=()=>definition.locator?timeline.tableControls()?.openLocator(definition):inspect(id);
+          heading.append(title,inspectButton);
           const coverage=progressMetric('coverage',name),run=progressMetric('run',name),noRun=el('p','No current run.','index-progress-no-run');run.element.hidden=true;
           const notes=el('details',undefined,'index-progress-notes'),notesLabel=el('summary'),notesText=el('p');notes.append(notesLabel,notesText);notes.hidden=true;
           article.append(heading,coverage.element,run.element,noRun,notes);entry={article,title,inspectButton,coverage,run,noRun,notes,notesLabel,notesText};entries.set(id,entry);
         }
         if(box.children[position]!==entry.article)box.insertBefore(entry.article,box.children[position]||null);
-        const model=window.GatewayIndexProgress?.describe(definition,value,{healthy:indexHealthy})||{coverage:{known:false,label:'Indexed coverage',state:'unavailable',detail:'Progress information is unavailable.'},run:{known:false,label:'Run window',state:'unavailable',detail:'Run information is unavailable.'}};
+        const model=definition.locator?locations.overview(definition,controls.locatorState(id),value.header_fields?.through,indexHealthy):
+          window.GatewayIndexProgress?.describe(definition,value,{healthy:indexHealthy})||{coverage:{known:false,label:'Indexed coverage',state:'unavailable',detail:'Progress information is unavailable.'},run:{known:false,label:'Run window',state:'unavailable',detail:'Run information is unavailable.'}};
         const verification=[...new Set((value.instances||[]).filter(item=>item.definition===id&&item.verification&&item.verification!=='selected_chain').map(item=>item.verification))];
         // Compare the small display model, leaving open details and focused
         // controls untouched when polling returns the same observation.
         const signature=JSON.stringify([name,indexHealthy,model,definition.locked,definition.lock_reason,verification]);
         if(signature===entry.signature)continue;
-        entry.title.textContent=name;entry.inspectButton.setAttribute('aria-label','Inspect '+name);
-        entry.coverage.update(model.coverage,name);entry.run.element.hidden=!model.run;entry.noRun.hidden=!!model.run;entry.noRun.textContent=indexHealthy?'No current run.':'Run status unavailable.';
+        entry.title.textContent=name;entry.inspectButton.setAttribute('aria-label',(definition.locator?'Look up · ':'Inspect ')+name);
+        entry.coverage.update(model.coverage,name);entry.run.element.hidden=!model.run;entry.noRun.hidden=!!model.run||id==='headers'||!!definition.locator;entry.noRun.textContent=indexHealthy?'No current run.':'Run status unavailable.';
         if(model.run)entry.run.update(model.run,name);
         entry.notes.hidden=!definition.locked&&!verification.length;entry.notesLabel.textContent=definition.locked?'Index unavailable':'Verification details';
         entry.notesText.textContent=[...(definition.locked?[definition.lock_reason||'This index is unavailable.']:[]),...(verification.length?['Verification: '+verification.join(', ')+'.']:[])].join(' ');
@@ -271,7 +275,7 @@ window.GatewayWorkspaceResources=(()=>{
         welcome.append(el('div',undefined,'details-illustration'),el('h1','Details'),
           el('p','Choose a block on the timeline or enter a height in the address bar to inspect its transactions, inputs and outputs.'),actions);
         record.panel.replaceChildren(welcome);
-      }else record.panel.replaceChildren(el('h1',home?'Overview':'Details'),el('p',home?'Coverage measures saved blocks against a stated local-chain scope. Run progress measures committed blocks in one processing window. Unknown or incomplete evidence has no percentage. Inspect an index for its requirements and controls.':'Use the main address bar to explore resources. Select a track to inspect its saved coverage and controls.','small muted'));
+      }else record.panel.replaceChildren(el('h1',home?'Overview':'Details'),el('p',home?'Header progress uses the peer estimate when available. Other coverage reflects saved ranges. Inspect a track for details.':'Use the main address bar to explore resources. Select a track to inspect its saved coverage and controls.','small muted'));
       if(['activity.gateway','storage.gateway','sync.gateway'].includes(address)){
         const activity=address==='activity.gateway',body=el('div');
         record.saved={activity,body,lines:[]};

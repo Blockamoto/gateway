@@ -2,13 +2,10 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"fmt"
 	"sync"
 )
 
-//go:embed recipes/builtins/checked-fee-prefix.json
-var builtinFeePrefixJSON []byte
 var builtinFeePrefixOnce sync.Once
 var builtinFeePrefixProgram *recipeProgram
 var builtinFeePrefixSemantic string

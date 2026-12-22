@@ -75,8 +75,6 @@
         ...(['blocks','transactions'].includes(scope)?[]:columns.transactions.map(k=>'parent_tx.'+k))].join(', ');
     }
     parent.onchange=hints;
-    const example=button('table-example','Inscriptions example',()=>loadExample());
-    example.hidden=!win.GatewayInscriptionsExample;
     const file=input('file','Import a table','input');file.type='file';file.accept='.json,application/json';file.hidden=true;
     const openTable=button('table-open','Open table',()=>{
       if(!selected)return;
@@ -103,18 +101,6 @@
       custom.open=false;ref.open=false;hints();initial=JSON.stringify(draft());
       find.value='';filterFields();
       note(storageIssue||'');box.scrollTop=controls.scrollTop=0;
-    }
-    function loadExample(){
-      if(!replace())return;
-      try{
-        const recipe=clean(win.GatewayInscriptionsExample),base=recipe.name;
-        const taken=new Set(saved.map(t=>norm(t.name)));
-        for(let n=2;taken.has(norm(recipe.name));n++)recipe.name=base+' '+n;
-        load(recipe);
-        note(recipe.name===base?'Example loaded. Edit the formulas or save to add the table to the Timeline.':
-          'Saving creates a separate table named “'+recipe.name+'”. Existing tables and indexes stay unchanged.');
-      }
-      catch(e){note(e.message,true);}
     }
     picker.onchange=()=>{
       if(!replace()){picker.value=selected;return;}
@@ -184,7 +170,7 @@
         load(imported);note('Review the imported fields and functions before saving.');
       }catch(e){if(current===ticket)note(e.message,true);}
     };
-    bar.append(picker,openTable,button('table-new','New',()=>{if(replace())load();}),example,
+    bar.append(picker,openTable,button('table-new','New',()=>{if(replace())load();}),
       button('table-import','Import…',()=>file.click()),button('table-export','Export JSON',()=>submit('export')),file);
     meta.append(label('Table name',name),label('Parent rows',parent));
     const columnsTitle=node('div',null,'tf-child-bar');
@@ -204,8 +190,6 @@
     actions.append(discard,button('table-check','Check formulas',()=>submit('check')),
       button('table-save','Save table',()=>submit('save'),null,'tf-primary'));
     const browser=indexTabs&&win.GatewayGlobalTables?.browser({doc,model:indexTabs,close:()=>box.close()});
-    const imported=win.GatewayImportedTables?.mount({doc,box,loadExample});
-    if(imported)controls.append(imported.entry);
     if(browser)controls.append(browser.root,node('strong','Child table editor','tf-global-editor-heading'));
     controls.append(bar,meta,label('Rows per parent · count expression',count),
       node('p','Return zero to skip a parent. Give each field a name followed by = and a formula.','tf-description'),ref,
@@ -222,7 +206,7 @@
       if(!box.open){
         const target=found||saved.find(t=>t.name===selected)||saved[0];
         if(!initial||!dirty()||found&&found.name!==selected&&replace())load(target,!!target);
-        imported?.refresh();browser?.refresh();box.showModal();
+        browser?.refresh();box.showModal();
       }
       if(requested||!browser)name.focus();
       else{controls.scrollTop=0;browser.root.querySelector('select').focus({preventScroll:true});}

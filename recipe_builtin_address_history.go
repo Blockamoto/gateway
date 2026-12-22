@@ -2,19 +2,12 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strconv"
 	"sync"
 )
-
-//go:embed recipes/builtins/address-history.json
-var builtinAddressHistoryJSON []byte
-
-//go:embed recipes/builtins/address-history-payment-legacy.json
-var builtinAddressHistoryLegacyJSON []byte
 
 const recipeAddressHistoryFactProfile = "gateway-address-history-complete-facts-v1"
 const recipeAddressHistoryEquivalentSemantic = "5c5ef3a981053bd26e79ed4f9e91fb53a88cbbc3e9a96d5e85e7bb9fe6fc4398"

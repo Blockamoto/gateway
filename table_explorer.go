@@ -89,6 +89,21 @@ func (a *app) explorerTXID(ctx context.Context, id string) (*explorerLookup, err
 	if s == nil || s.app != a || !validHash(id) {
 		return nil, nil
 	}
+	// A locator index has its own coverage and can outlive retained raw
+	// blocks. Keep multiple historical occurrences visible to the caller.
+	rows, head, e := a.locatorSearch(ctx, locatorTransactions, id, nil)
+	if e != nil {
+		return nil, e
+	}
+	if len(rows) > 0 {
+		pos := rows[0]
+		hit := &explorerLookup{Source: secondarySource{Kind: "locators", ID: locatorTransactions, Revision: head.Revision}, From: pos.From, To: pos.To,
+			Location: txLocation{Height: pos.Height, BlockHash: pos.Hash, TxIndex: pos.Tx, TxID: id}}
+		if len(rows) > 1 {
+			return hit, fmt.Errorf("this transaction ID has multiple saved positions. Choose a block height and transaction number")
+		}
+		return hit, nil
+	}
 	select {
 	case s.slot <- struct{}{}:
 		defer func() { <-s.slot }()
@@ -161,6 +176,9 @@ func (a *app) explorerTransaction(ctx context.Context, id string) (result txReso
 		return result, true, errBitcoinSnapshot
 	}
 	name := fmt.Sprintf("Table · TX ID · blocks %d–%d", found.From, found.To)
+	if found.Source.Kind == "locators" {
+		name = fmt.Sprintf("Transaction Locators · block %d · transaction %d", loc.Height, loc.TxIndex)
+	}
 	result = txResolutionView{TxID: id, Height: loc.Height, TxIndex: loc.TxIndex, BlockHash: loc.BlockHash, LocatorPeer: name, Lookup: found}
 	b, e := a.fetchAndDecodeTargetContext(ctx, target)
 	if ctx.Err() != nil {

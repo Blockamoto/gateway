@@ -1039,6 +1039,11 @@ window.GatewayIndexTimeline = (() => {
         if(m.projection?.retained_coverage)rows.push(['Ranges across all local sources',format(m.coverage.length)]);
         if(snapshot.timeline?.observed_at)rows.push(['Coverage observed',snapshot.timeline.observed_at]);
         if(observation?.mode==='progress')rows.push(['Coverage detail snapshot',Number.isFinite(observation.details_age_milliseconds)?(observation.details_age_milliseconds/1000).toFixed(1)+' seconds old'+(observation.details_refreshing?' · refreshing':''):'Age unavailable']);
+        if(d.id==='headers'){
+          const model=window.GatewayIndexProgress?.describe(d,snapshot,{healthy})?.coverage;
+          if(model)rows.unshift([model.label,model.percentageText+' · '+model.statusLabel]);
+          if(model?.known)activityText.textContent=model.statusLabel+' · '+model.percentageText+' · '+format(model.completed)+' / '+format(model.total);
+        }
         rows.push(['Local header tip',format(snapshot.timeline?.tip_height)]);
         if(height(snapshot.timeline?.target_height))rows.push(['Peer estimate (unverified)',format(snapshot.timeline.target_height)]);
         setMeta(rows);

@@ -32,6 +32,7 @@ func (a *app) registerIndexRoutes(mux *http.ServeMux) {
 	service := newTableSegments(a)
 	a.fieldRun.service = service
 	mux.HandleFunc("/api/v1/table/field-run", a.handleFieldRun)
+	mux.HandleFunc(locatorRoute, a.handleLocators)
 	mux.HandleFunc("/api/v1/table/raw-track/release", service.releaseShared)
 	mux.HandleFunc(tableRunsRoute, service.handleRuns)
 	mux.HandleFunc(tableSpaceRoute, service.handleTableSpace)
@@ -39,7 +40,6 @@ func (a *app) registerIndexRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/table/retention", service.handleRetention)
 	mux.HandleFunc(tableSecondaryRoute, service.handleSecondary)
 	mux.HandleFunc(tableLookupsRoute, service.handleLookups)
-	mux.HandleFunc(import079Route, service.handleImportTable)
 	mux.HandleFunc(tableGlobalRoute, service.handleGlobal)
 	mux.HandleFunc(tableSegmentsRoute, service.handle)
 	mux.HandleFunc(tableLiveRoute, service.handle)
@@ -48,7 +48,25 @@ func (a *app) registerIndexRoutes(mux *http.ServeMux) {
 	mux.HandleFunc(tableFieldPointRoute, service.handleFieldPoint)
 	mux.HandleFunc("/api/v1/table/saved", a.handleTableSaved)
 	mux.HandleFunc("/api/v1/table/saved-blocks", a.handleTableSavedBlocks)
-	mux.HandleFunc("/api/v1/index/lookup", a.handleBLookup)
+	// Both the Timeline and CLI use the block-height key form. The old
+	// bottle handler rejected the key parameter, including height zero.
+	mux.HandleFunc("/api/v1/index/lookup", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("index") == blockHeightIndex {
+			if !safeLocalRequest(r) {
+				jsonError(w, http.StatusForbidden, fmt.Errorf("local management required"))
+				return
+			}
+			q, err := url.ParseQuery(r.URL.RawQuery)
+			if err != nil || len(q) != 2 || len(q["index"]) != 1 || len(q["key"]) != 1 {
+				jsonError(w, http.StatusBadRequest, fmt.Errorf("one block height required"))
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			a.handleIndexAPI(w, r)
+			return
+		}
+		a.handleBLookup(w, r)
+	})
 	mux.HandleFunc("/api/v1/index/txio", a.handleBTXIO)
 	mux.HandleFunc("/api/v1/index/sat-position", a.handleBSatPosition)
 	mux.HandleFunc("/api/v1/index/balances", a.handleBBalances)
@@ -166,6 +184,10 @@ func indexQueryLimit(raw string) (int, error) {
 }
 
 func (a *app) handleIndexAPI(w http.ResponseWriter, r *http.Request) {
+	if !legacyRecipeAssets && strings.HasPrefix(r.URL.Path, "/api/v1/index/recipes") {
+		http.NotFound(w, r)
+		return
+	}
 	if r.URL.Path == "/api/v1/index/run" || strings.HasPrefix(r.URL.Path, "/api/v1/index/run/") {
 		a.handleIndexRun(w, r)
 		return

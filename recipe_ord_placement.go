@@ -5,14 +5,10 @@ package main
 // pointer/unbound/FIFO/output/fee decisions remain visible ordinary operations.
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"fmt"
 	"sync"
 )
-
-//go:embed recipes/candidates/ord-provenance-placement.json
-var nativeOrdPlacementJSON []byte
 
 const nativeOrdPlacementJSONSHA256 = "fcd8c40f7517ba74eafe7298255a0babcc4f1be7ea9574b2c5f3c143c821e581"
 const nativeOrdPlacementSource = "candidate.ord.provenance_placement_facts"

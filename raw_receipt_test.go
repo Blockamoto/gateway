@@ -80,6 +80,13 @@ func TestRawReceiptBodyOwnershipAndProvenance(t *testing.T) {
 			if _, err := recipeNativeRawBytes(ctx, b); err == nil {
 				t.Fatal("accepted damaged evidence")
 			}
+			root := t.TempDir()
+			if _, err := retainVerifiedRawBlock(ctx, root, b, nil); err == nil {
+				t.Fatal("native writer accepted damaged evidence")
+			}
+			if _, err := os.Stat(rawSegmentPath(root, 0)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("rejected block produced a segment")
+			}
 		})
 	}
 	canceled, cancel := context.WithCancel(ctx)

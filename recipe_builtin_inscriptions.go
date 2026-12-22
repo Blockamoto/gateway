@@ -2,21 +2,11 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"fmt"
 	"strconv"
 	"sync"
 )
-
-//go:embed recipes/builtins/inscriptions-lean.json
-var builtinInscriptionLeanJSON []byte
-
-//go:embed recipes/builtins/inscriptions-full.json
-var builtinInscriptionFullJSON []byte
-
-//go:embed recipes/builtins/inscriptions-conventional-ids.json
-var builtinInscriptionIDsJSON []byte
 
 var builtinInscriptionOnce sync.Once
 var builtinInscriptionPrograms [3]*recipeProgram

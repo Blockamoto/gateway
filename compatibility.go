@@ -61,7 +61,7 @@ type compatibilityView struct {
 }
 
 func currentCompatibility() compatibilityView {
-	return compatibilityView{
+	c := compatibilityView{
 		AppVersion:             appVersion,
 		MinimumCompatibleApp:   minCompatibleAppVersion,
 		WireProtocol:           bodWireVersion,
@@ -94,6 +94,11 @@ func currentCompatibility() compatibilityView {
 		BlockVerifier:          blockVerifierVersion, DerivedRecheck: true, OrdStorage: 1, ArchiveStorage: 1,
 		Note: "New Raw Blocks records retain serialized Bitcoin bytes in segmented body schema 3 with block-level metadata; general transaction lookup remains an explicit Locator choice. Legacy decoded and schema 2 Raw records remain readable without automatic conversion. Schema 3 bodies require this development build; an older executable may not read new records. UTXO and Sats retain their independent genesis-first state and recovery rules; positional TXIO and Addresses remain independently selected. Full consensus validation and Gateway peerhood remain deferred. This local development build is not a published release or updater promotion.",
 	}
+	if portablePreviewBuild != "" || !legacyRecipeAssets {
+		c.MinimumCompatibleApp = appVersion
+		c.Note = "RC10 fresh profiles only. Earlier profiles and automatic upgrades are unsupported. Raw blocks preserve Bitcoin serialization inside Gateway segments. Optional locator tracks use three-byte block-relative offsets. A missing spend gives no UTXO conclusion. Verification checks header and body commitments, without full consensus validation."
+	}
+	return c
 }
 
 func writeCompatibilityMeta(dataDir string) error {

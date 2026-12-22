@@ -209,4 +209,24 @@ check('Timeline Raw Blocks takes precedence over cancelled setup and counts only
   inventory.complete=false;assert.equal(now().known,false);
   inventory.complete=true;f.raw_run.to=199;assert.equal(now().known,false);
 });
+check('header catch-up uses each checked tip while slow detail observations lag',()=>{
+  const f=fixture(),p=()=>describe({id:'headers'},f).coverage;
+  f.header_fields={through:49,enabled:true,block_hash:H};
+  Object.assign(f.timeline,{tip_height:49,target_height:199,syncing:true});
+  f.observation.details_chain_current=false;
+  assert.deepEqual([p().percent,p().state,p().total],[25,'syncing',200]);
+  f.header_fields.through=f.timeline.tip_height=99;
+  assert.equal(p().percent,50);
+  delete f.timeline.target_height;
+  assert.equal(p().known,false);
+  assert.equal(p().percentageText,'100 checked');
+  f.timeline.target_height=199;
+  f.header_fields.through=f.timeline.tip_height=199;
+  assert.equal(p().percent,100);
+  f.timeline.tip_hash=A;
+  assert.equal(p().known,false);
+  f.timeline.tip_known=false;
+  f.header_fields.through=-1;
+  assert.equal(p().percent,0);
+});
 console.log(checks+' progress semantic checks passed.');

@@ -105,7 +105,7 @@ func (s appSettings) public() publicSettings {
 }
 
 func defaultSettings() appSettings {
-	return appSettings{CacheBlocks: true, ShareCache: true, ServeData: bitcoinServingAvailable, OrdEnabled: true, SatlineEnabled: releaseFeatureAvailable("satline"), StorageCapMB: 1024, BitcoinDataDir: detectBitcoinDataDir(), RPCAuthMode: "auto"}
+	return appSettings{CacheBlocks: true, ShareCache: true, ServeData: bitcoinServingAvailable, OrdEnabled: releaseFeatureAvailable("inscriptions"), SatlineEnabled: releaseFeatureAvailable("satline"), StorageCapMB: 1024, BitcoinDataDir: detectBitcoinDataDir(), RPCAuthMode: "auto"}
 }
 
 func (a *app) settingsPath() string { return filepath.Join(a.dataDir, "settings.json") }
@@ -148,12 +148,12 @@ func (a *app) loadSettings() (appSettings, error) {
 	// Upgrade v0.3.x settings: sharing the Core index meant participating as a server.
 	// An explicit modern false always wins over a stale legacy alias.
 	_, servingChosen := savedFields["serve_data"]
-	if s.ShareCore && !s.ServeData && !servingChosen {
+	if portablePreviewBuild == "" && s.ShareCore && !s.ServeData && !servingChosen {
 		s.ServeData = true
 	}
 	s.ServeData = s.ServeData && bitcoinServingAvailable
 	// Onboarding is for genuinely new installs; upgrades retain their existing behaviour.
-	if hadSettings && !s.Onboarded {
+	if portablePreviewBuild == "" && hadSettings && !s.Onboarded {
 		// Keep an interrupted v0.5.1 setup resumable; older upgrades stay quiet.
 		if _, e := os.Stat(a.setupPath()); os.IsNotExist(e) {
 			s.Onboarded = true

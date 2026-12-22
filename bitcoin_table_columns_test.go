@@ -192,7 +192,7 @@ func TestRC9SharedExtraction(t *testing.T) {
 	}
 }
 
-func TestRC9ExpansionReopen(t *testing.T) {
+func TestRC10ExtractionReopen(t *testing.T) {
 	a, _, b, _ := tablePeerFixture(t)
 	m := fieldTest(t, a)
 	ctx := context.Background()
@@ -212,8 +212,11 @@ func TestRC9ExpansionReopen(t *testing.T) {
 	}
 	track := fieldSelect(t, a, "outputs.value_sats", 1, 2, false)
 	track.Fields = append(track.Fields, "expanded")
+	fieldPost(t, m, fieldRunRequest{Action: "start", Tracks: []fieldRunTrack{track}}, 409)
+	track.Fields = track.Fields[:len(track.Fields)-1]
 	fieldPost(t, m, fieldRunRequest{Action: "start", Tracks: []fieldRunTrack{track}}, 200)
 	fieldWait(t, a, func(v *fieldRunView) bool { return v.State == "complete" })
+	fieldRestart(t, a)
 	pin := windowPin(t, a)
 	pin.live = false
 	ids, err := pin.listHeads()
@@ -225,12 +228,12 @@ func TestRC9ExpansionReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, r, err := head.openChunk(ctx, pin, 0)
-	if err != nil || r.Bytes != int64(columnReceiptSize)+32 || !slices.Equal(s.amounts, []uint64{5000000000, 5000000000}) {
+	if err != nil || r.Bytes == 0 || head.Plan.Fields.has("expanded") || !slices.Equal(s.amounts, []uint64{5000000000, 5000000000}) {
 		t.Fatal(r, err)
 	}
 	after, err := os.ReadFile(rawfile)
-	if err != nil || len(before) != len(after) || bytes.Equal(before, after) {
-		t.Fatal("unexpanded or duplicate block", err)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("an extraction modified the raw archive", err)
 	}
 	for _, j := range []int{1, 2, 3} {
 		target := columnTarget(int64(j), b[j][:80])
@@ -243,8 +246,32 @@ func TestRC9ExpansionReopen(t *testing.T) {
 			t.Fatal("restored", j, err)
 		}
 		mask, _ := rawFrameMask(after[r.Segment.Offset:])
+		if mask != 0 {
+			t.Fatal("wire bytes unexpectedly expanded", mask)
+		}
+	}
+	// Exercise the old reader and interrupted collapse solely on a fixture.
+	// RC10 cannot request a new in-place expansion through a user track.
+	if err = pin.reflowBlocks(ctx, 1, 2, head.Plan.Fields, false); err != nil {
+		t.Fatal(err)
+	}
+	after, err = os.ReadFile(rawfile)
+	if err != nil || bytes.Equal(before, after) {
+		t.Fatal("test fixture did not expand", err)
+	}
+	for _, j := range []int{1, 2, 3} {
+		target := columnTarget(int64(j), b[j][:80])
+		r, err := rawBodyCatalogReceipt(ctx, a.dataDir, target)
+		if err != nil || r == nil {
+			t.Fatal(err)
+		}
+		mask, _ := rawFrameMask(after[r.Segment.Offset:])
 		if mask.has("outputs.value_sats") != (j != 3) {
-			t.Fatal("changed outside selected range", mask)
+			t.Fatal("fixture range", mask)
+		}
+		raw, _, err := readRawSegment(a.dataDir, target, r)
+		if err != nil || !bytes.Equal(raw, b[j]) {
+			t.Fatal("expanded readback", err)
 		}
 	}
 	cancelled, cancel := context.WithCancel(ctx)
@@ -436,7 +463,7 @@ func TestRC9CountAfterExtraction(t *testing.T) {
 	}
 }
 
-func TestRC9CaptureInPlace(t *testing.T) {
+func TestRC10CaptureAlwaysWireOrder(t *testing.T) {
 	a, headers := tableBodyFixture(t, 2)
 	mux := indexInterfaceHandler(a)
 	tr := fieldRunTrack{ID: "outputs.value_sats", Fields: []string{"header", "outputs.value_sats", "expanded"}, From: 1, To: 1}
@@ -461,7 +488,7 @@ func TestRC9CaptureInPlace(t *testing.T) {
 		start := rec.RawBody.Segment.Offset
 		frame := f[start : start+rawSegmentFrameBytes]
 		got, ok := rawFrameMask(frame)
-		if !ok || h == 1 && got != columnMask(tr.ID) || h == 0 && got != 0 {
+		if !ok || got != 0 {
 			t.Fatalf("wrong capture layout %d %v %x", h, ok, got)
 		}
 		back, _, e := readRawSegment(a.dataDir, target, rec.RawBody)
@@ -473,7 +500,7 @@ func TestRC9CaptureInPlace(t *testing.T) {
 		t.Fatal("layout hint advanced index", n, e)
 	}
 	before, _ := os.Stat(rawSegmentPath(a.dataDir, 0))
-	st := createSegment(t, mux, 1, 1, tr.Fields)
+	st := createSegment(t, mux, 1, 1, tr.Fields[:2])
 	st = segmentCall(t, mux, segmentLimit(st, 1), 200)
 	after, _ := os.Stat(rawSegmentPath(a.dataDir, 0))
 	if st.State != "ready" || !os.SameFile(before, after) || !before.ModTime().Equal(after.ModTime()) {

@@ -261,18 +261,25 @@ func writeRawBodyHeightLocked(ctx context.Context, root string, height int64, ro
 // A cancelled or disabled writer can leave an unadvertised tail, never Raw
 // coverage. Callers must not infer that a generic run checkpoint advanced.
 func retainVerifiedRawBlock(ctx context.Context, root string, v blockView, guard func() error, budgets ...*app) (*bitcoinIndexBlock, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// Own the bytes before checking the private receipt. Only this snapshot
+	// may be retained. A decoded view without a receipt is independently
+	// serialized and verified by exactVerifiedBlockPayload.
+	if v.verifiedRawProof != nil {
+		proof := *v.verifiedRawProof
+		if proof.verifiedBlockIdentity != proof.original || proof.strippedBytes < 81 ||
+			proof.strippedBytes > proof.Bytes || proof.Bytes > rawSegmentBlockBytes || proof.Bytes != len(v.verifiedRaw) {
+			return nil, fmt.Errorf("verified raw block receipt changed")
+		}
+		v.verifiedRawProof = &proof
+		v.verifiedRaw = bytes.Clone(v.verifiedRaw)
+	}
 	raw, proof, e := exactVerifiedBlockPayload(v)
 	if e != nil {
 		return nil, e
 	}
-	proposal, e := recipeNativeRawBytes(ctx, v)
-	if e != nil {
-		return nil, e
-	}
-	if proposal.Transactions != proof.Transactions || !bytes.Equal(raw, proposal.Raw) {
-		return nil, fmt.Errorf("native Raw proposal differs from checked body")
-	}
-	raw = proposal.Raw
 	rawSegmentMu.Lock()
 	defer rawSegmentMu.Unlock()
 	if e = ctx.Err(); e != nil {
@@ -315,16 +322,14 @@ func retainVerifiedRawBlock(ctx context.Context, root string, v blockView, guard
 		}
 	}
 	committed := false
-	var layout bitcoinFields
 	if len(budgets) > 0 && budgets[0] != nil {
-		layout = budgets[0].fieldRun.snapshot().captureColumns(v.Height)
 		finish, err := budgets[0].reserveRaw(ctx, v, int64(len(raw)))
 		if err != nil {
 			return nil, err
 		}
 		defer func() { finish(committed) }()
 	}
-	record, e := appendRawLayoutLocked(ctx, root, v, rawSegmentBytes, layout)
+	record, e := appendRawLayoutLocked(ctx, root, v, rawSegmentBytes, 0)
 	if e != nil {
 		return nil, e
 	}

@@ -2,17 +2,12 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"fmt"
 	"sync"
 )
 
 // Native ordered derivation uses the same typed interpreter as other ordered
 // compositions, with the existing physical state and guarded publisher.
-//
-//go:embed recipes/builtins/utxo-state.json
-var builtinUTXODefinitionJSON []byte
-
 var builtinUTXOProgramJSON = func() []byte {
 	d, _ := parseRecipe(builtinUTXODefinitionJSON)
 	return d.Ordered

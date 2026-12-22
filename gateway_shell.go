@@ -15,16 +15,15 @@ import (
 
 // Keep retired workbench and collection assets outside the executable.
 //
-//go:embed ui/shell/address-* ui/shell/app.js ui/shell/bitcoin-* ui/shell/bitmap-* ui/shell/block-*
-//go:embed ui/shell/details-* ui/shell/explorer-* ui/shell/first-recipe.js ui/shell/gateway* ui/shell/index*
-//go:embed ui/shell/inscription-* ui/shell/navigation.css ui/shell/network* ui/shell/observatory* ui/shell/recipe-*
-//go:embed ui/shell/sat-* ui/shell/script-* ui/shell/sheet-* ui/shell/sparse.css ui/shell/style.css ui/shell/table-*
-//go:embed ui/shell/theme* ui/shell/timeline-* ui/shell/transaction-* ui/shell/transmutation* ui/shell/updates* ui/shell/utxo-* ui/shell/workspace*
-//go:embed examples/table-match-districts.json examples/table-match-inscriptions.json examples/table-match-parcels.json
-//go:embed examples/table-state-address.json examples/table-state-movements.json examples/table-state-ranges.json
-//go:embed examples/table-state-utxo.json
-//go:embed examples/table-index-address.json examples/table-index-outpoints.json examples/table-index-chain.json
-//go:embed examples/table-index-scripts.json examples/table-index-issuance.json
+//go:embed ui/shell/app.js ui/shell/bitcoin-* ui/shell/block-*
+//go:embed ui/shell/details-* ui/shell/explorer-* ui/shell/first-recipe.js ui/shell/gateway* ui/shell/index.html ui/shell/indexes.html
+//go:embed ui/shell/index-browser.* ui/shell/index-cards.* ui/shell/index-help* ui/shell/index-progress.js ui/shell/index-scrollbar-geometry.js
+//go:embed ui/shell/index-timeline.* ui/shell/index-presentation.* ui/shell/index-transport.js ui/shell/index-workspace.js
+//go:embed ui/shell/navigation.css ui/shell/network* ui/shell/observatory*
+//go:embed ui/shell/script-* ui/shell/sheet-* ui/shell/sparse.css ui/shell/style.css
+//go:embed ui/shell/table-[bcdeglmrstw]* ui/shell/table-field-stream.js ui/shell/table-fields.js ui/shell/table-find.js ui/shell/table-formulas.*
+//go:embed ui/shell/table-index* ui/shell/table-inputs.js
+//go:embed ui/shell/theme* ui/shell/timeline-* ui/shell/transaction-* ui/shell/transmutation* ui/shell/updates* ui/shell/workspace*
 var gatewayShell embed.FS
 
 func writeJSON(w http.ResponseWriter, v any) { satlineReply(w, v) }
@@ -47,7 +46,6 @@ func (a *app) registerGatewayRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/block/transactions", a.handleBlockPage)
 	mux.HandleFunc("/api/v1/flow", a.handleFlow)
 	mux.HandleFunc("/api/v1/peers", a.handlePeers)
-	mux.HandleFunc("/api/v1/migration", a.handleMigration)
 
 }
 func (a *app) serveGatewayShell(w http.ResponseWriter, r *http.Request) {
@@ -84,7 +82,7 @@ func (a *app) serveGatewayShell(w http.ResponseWriter, r *http.Request) {
 	a.setupMu.Lock()
 	setupFirst := shouldShowSetup(onboarded, a.readSetup().Completed)
 	a.setupMu.Unlock()
-	bootstrap, _ := json.Marshal(map[string]any{"mobile": tableMobileBuild != "", "setup_first": setupFirst, "version": appVersion, "candidate": "RC9", "address": address, "activation": id, "content_origin": a.contentURL, "from_satline": r.URL.Query().Get("from_satline"), "satline_hop": r.URL.Query().Get("satline_hop"), "release_availability": releaseAvailability()})
+	bootstrap, _ := json.Marshal(map[string]any{"mobile": tableMobileBuild != "", "setup_first": setupFirst, "version": appVersion, "candidate": "RC10", "address": address, "activation": id, "content_origin": a.contentURL, "from_satline": r.URL.Query().Get("from_satline"), "satline_hop": r.URL.Query().Get("satline_hop"), "release_availability": releaseAvailability()})
 	b, e := gatewayShell.ReadFile("ui/shell/index.html")
 	if e != nil {
 		http.Error(w, "Gateway interface unavailable", 500)
@@ -117,24 +115,14 @@ var shellAssetTags sync.Map
 func (a *app) handleShellAsset(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(r.URL.Path, "/shell/")
 	switch name {
-	case "examples/table-state-movements.json",
-		"examples/table-index-address.json", "examples/table-index-outpoints.json", "examples/table-index-chain.json",
-		"examples/table-index-scripts.json", "examples/table-index-issuance.json",
-		"examples/table-state-utxo.json", "examples/table-state-address.json", "examples/table-state-ranges.json",
-		"examples/table-match-inscriptions.json", "examples/table-match-districts.json", "examples/table-match-parcels.json",
-		"transmutation.js", "transmutation.css", "first-recipe.js", "script-opcodes.js",
+	case "transmutation.js", "transmutation.css", "first-recipe.js", "script-opcodes.js",
 		"app.js", "block-viewport.css", "block-viewport.js", "explorer-features.css",
 		"explorer-features.js", "gateway-mark.svg", "observatory.svg", "observatory-mark.svg", "observatory-dial.svg", "observatory-icons.svg", "details-lens.svg", "gateway.ico", "index-cards.css",
 		"index-cards.js", "index-help-content.js", "index-help.css", "index-help.js",
-		"table-imports.js", "table-imports.css",
 		"index-progress.js", "index-scrollbar-geometry.js", "index-timeline.css", "index-timeline.js", "index-presentation.css", "index-presentation.js", "index-browser.css", "index-browser.js",
-		"index-transport.js", "index-workspace.js", "bitcoin-sheet.js", "sheet-sizing.js", "table-fields.js", "table-find.js", "table-columns.js", "table-result-view.js", "table-secondary.js", "table-columns.css", "table-secondary.css", "table-index-definitions.js", "table-index-tabs.js", "table-result-view.css", "table-index-tabs.css", "table-sources.js", "table-download.js", "table-export.js", "table-scan-progress.js", "table-segments.js", "table-segments.css", "table-state.js", "table-scan.js", "table-match.js", "table-runs.js", "table-inputs.js", "table-continuous.js", "table-calculations.js", "table-track-ranges.js", "table-retention.js", "table-track-controls.js", "table-track-live.js", "table-track-layout.js", "table-field-stream.js", "table-child-tracks.js", "table-global.js", "table-saved.js", "table-inscriptions-example.js", "table-children.js", "table-track-jobs.js", "table-index-tracks.js", "table-timeline.js", "table-timeline.css", "table-index.js", "table-formulas.js", "table-derived.js", "table-field-library.js", "table-formulas.css", "table-controls.css", "table-expressions.js", "table-worker.js", "table-runtime.js", "navigation.css", "network.css",
-		"network.js", "recipe-ai-tools.js", "recipe-document.js", "recipe-editor.css",
-		"recipe-editor.js", "recipe-flow-editor.css", "recipe-flow-editor.js", "recipe-flow-program-editor.js",
-		"recipe-flow-program.js", "recipe-flow-starters.js", "recipe-help-content.js", "recipe-help-host.js",
-		"recipe-help.css", "recipe-help.html", "recipe-help.js", "recipe-ord-flow.js",
-		"recipe-ord-properties-flow.js", "recipe-ordered-editor.js", "recipe-output-metadata.css", "recipe-output-metadata.js",
-		"recipe-output-values.js", "recipe-output.js", "recipe-wizard.css", "recipe-wizard.js",
+		"index-transport.js", "index-workspace.js", "bitcoin-sheet.js", "sheet-sizing.js", "table-fields.js", "table-find.js", "table-columns.js", "table-result-view.js", "table-secondary.js", "table-columns.css", "table-secondary.css", "table-index-definitions.js", "table-index-tabs.js", "table-result-view.css", "table-index-tabs.css", "table-sources.js", "table-download.js", "table-export.js", "table-scan-progress.js", "table-segments.js", "table-segments.css", "table-state.js", "table-scan.js", "table-match.js", "table-runs.js", "table-inputs.js", "table-continuous.js", "table-calculations.js", "table-track-ranges.js", "table-retention.js", "table-track-controls.js", "table-track-live.js", "table-track-layout.js", "table-field-stream.js", "table-child-tracks.js", "table-global.js", "table-saved.js", "table-locators.js", "table-children.js", "table-track-jobs.js", "table-index-tracks.js", "table-timeline.js", "table-timeline.css", "table-index.js", "table-formulas.js", "table-derived.js", "table-formulas.css", "table-controls.css", "table-expressions.js", "table-worker.js", "table-runtime.js", "navigation.css", "network.css",
+		"network.js", "recipe-ai-tools.js", "recipe-document.js", "recipe-help-content.js", "recipe-help-host.js",
+		"recipe-help.css", "recipe-help.html", "recipe-help.js",
 		"sparse.css", "style.css", "theme.css", "theme.js",
 		"timeline-explorer.js", "transaction-flow-layout.css", "transaction-flow-layout.js", "updates.css",
 		"updates.js", "workspace-resources.js", "workspace.js":
@@ -143,10 +131,11 @@ func (a *app) handleShellAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	asset := "ui/shell/" + name
-	if strings.HasPrefix(name, "examples/") {
-		asset = name
+	assets := gatewayShell
+	if strings.HasPrefix(name, "recipe-") {
+		assets = legacyRecipeShell
 	}
-	file, e := gatewayShell.Open(asset)
+	file, e := assets.Open(asset)
 	if e != nil {
 		http.NotFound(w, r)
 		return

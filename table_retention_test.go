@@ -11,7 +11,7 @@ import (
 )
 
 func TestRC9Retention(t *testing.T) {
-	for _, mode := range []string{"extract", "collapse", "drop-blocks"} {
+	for _, mode := range []string{"extract", "retain-blocks", "drop-blocks"} {
 		t.Run(mode, func(t *testing.T) {
 			a, _, b, _ := tablePeerFixture(t)
 			m := fieldTest(t, a)
@@ -31,10 +31,9 @@ func TestRC9Retention(t *testing.T) {
 			}
 			x := fieldSelect(t, a, "outputs.value_sats", 1, 3, false)
 			y := fieldSelect(t, a, "outputs.script_pubkey", 1, 3, false)
-			if mode != "extract" {
-				x.Fields = append(x.Fields, "expanded")
-				y.Fields = append(y.Fields, "expanded")
-			}
+			// RC10 always writes the selected columns separately. With raw
+			// blocks selected, either side must remain usable after removal
+			// of the other. There is no layout transition to perform.
 			fieldPost(t, m, fieldRunRequest{Action: "start", Tracks: []fieldRunTrack{x, y}}, 200)
 			fieldWait(t, a, func(s *fieldRunView) bool { return s.State == "complete" })
 			service := a.fieldRun.service
@@ -79,7 +78,7 @@ func TestRC9Retention(t *testing.T) {
 				t.Fatal(ids, err)
 			}
 			h, err := p.readHead(ids[0])
-			if err != nil || h.Plan.Fields.has("outputs.script_pubkey") != (mode == "drop-blocks") || h.Plan.Fields.has("expanded") != (mode == "collapse") {
+			if err != nil || h.Plan.Fields.has("outputs.script_pubkey") != (mode == "drop-blocks") || h.Plan.Fields.has("expanded") {
 				t.Fatal(h, err)
 			}
 			part, _, err := h.openChunk(ctx, p, 0)
@@ -92,11 +91,18 @@ func TestRC9Retention(t *testing.T) {
 				}
 				return
 			}
-			if mode == "collapse" {
+			if mode == "retain-blocks" {
 				target := columnTarget(1, b[1][:80])
 				receipt, err := rawBodyCatalogReceipt(ctx, a.dataDir, target)
 				if err != nil || receipt == nil {
 					t.Fatal(err)
+				}
+				frame, err := os.ReadFile(rawSegmentPath(a.dataDir, receipt.Segment.File))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if mask, ok := rawFrameMask(frame[receipt.Segment.Offset:]); !ok || mask != 0 {
+					t.Fatal("retention rewrote the block layout")
 				}
 				raw, _, err := readRawSegment(a.dataDir, target, receipt)
 				if err != nil || !bytes.Equal(raw, b[1]) {

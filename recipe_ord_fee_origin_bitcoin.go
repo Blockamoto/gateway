@@ -5,7 +5,6 @@ package main
 // and detached receipts must bind both producers before this can be activated.
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"fmt"
 	"sync"
@@ -14,9 +13,6 @@ import (
 const nativeOrdFeeOriginBitcoinActive = false
 const nativeOrdFeeOriginBitcoinTemplateSHA256 = "eba8fde21b7ac079b183410587a68c6ffbee89cb644578d44235f2ac270e42fd"
 const nativeOrdFeeOriginBitcoinRequestProfile = "gateway-ord-initial-fee-origin-request-v1"
-
-//go:embed recipes/protocols/ord-initial-fee-origin-from-bitcoin.json
-var nativeOrdFeeOriginBitcoinJSON []byte
 
 var nativeOrdFeeOriginBitcoinOnce sync.Once
 var nativeOrdFeeOriginBitcoinTemplateError error

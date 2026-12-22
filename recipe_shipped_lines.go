@@ -1,15 +1,9 @@
 package main
 
 import (
-	"embed"
 	"fmt"
 	"path"
 )
-
-// The shipped text recipes supply editable sources for the workbench catalog.
-//
-//go:embed recipes/lines/*.recipe
-var shippedRecipeLines embed.FS
 
 func readShippedRecipeLines(id string) (string, error) {
 	if !recipeRegistryID.MatchString(id) {

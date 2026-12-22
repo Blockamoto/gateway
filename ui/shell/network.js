@@ -17,7 +17,7 @@
  let navigating=false,afterMove=null;
  function readyControls(){
   const locked=working&&!navigating;
-  $('setup-step').textContent=working?'Saving…':'GATEWAY  /  SETUP';
+  $('setup-step').textContent=working?'Saving…':'GATEWAY  /  RC10 · FRESH INSTALL';
   $('setup-next').disabled=working; $('setup-index').inert=locked;
   $('setup-body').inert=locked;
   $('gateway-setup').setAttribute('aria-busy',String(working));
@@ -108,7 +108,7 @@
  function updateRail(){
   const rail=$('setup-index'),sequence=steps(),n=sequence.indexOf(stage);
   $('setup-title').textContent=titles[stage];
-  $('setup-step').textContent=working?'Saving…':'GATEWAY  /  SETUP';
+  $('setup-step').textContent=working?'Saving…':'GATEWAY  /  RC10 · FRESH INSTALL';
   $('setup-core-options').hidden=!core;
   const spread=Math.max(n,sequence.length-1-n,1);
   for(const slot of rail.children){
@@ -156,7 +156,8 @@
     <span class="mechanism">${pedestalArt}</span>
     <strong id="source-label"></strong><small id="source-action"></small>
    </button>
-   <p id="setup-source-note" aria-live="polite"></p>`;
+   <p id="setup-source-note" aria-live="polite"></p>
+   <p class="small">RC10 starts fresh. Keep your previous profile. A separate migration tool is planned.</p>`;
  }
  function folderView(s,source=snapshot){
   const chosen=!s.core_disabled||!s.core_mount_disabled,custom=chosen&&(s.onboarded||source.progress.completed||source.progress.stage>0);
@@ -178,8 +179,8 @@
    </svg><strong>Choose index folder</strong>
   </button>
   <div id="setup-index-options">
-   ${field('setup-index-dir','Gateway index folder',source.index_directory??source.data_directory)}
-   <small>Choose a folder for columns and indexes before indexing begins.</small>
+   ${field('setup-index-dir','Index folder',source.index_directory??source.data_directory)}
+   <small>Use a fresh folder for your new indexes. Earlier versions and their indexes stay separate.</small>
    ${field('setup-index-limit','Index budget (MiB)',s.index_limit_mb||0,'number')}
    <small>Use 0 for available space. Includes full blocks, columns and lookups. Gateway pauses before it runs out of room.</small>
   </div>

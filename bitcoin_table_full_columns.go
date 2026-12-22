@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -151,6 +152,12 @@ func (v *fieldRunView) captureColumns(height int64) bitcoinFields {
 func (p tableStorePin) reflowBlocks(ctx context.Context, from, to int64, mask bitcoinFields, remove bool) error {
 	return p.reflowRange(ctx, from, to, mask, remove, false)
 }
+
+type reflowTarget struct {
+	height int64
+	digest [sha256.Size]byte
+}
+
 func (p tableStorePin) reflowRange(ctx context.Context, from, to int64, mask bitcoinFields, remove, locked bool) error {
 	change := payloadMask(mask)
 	if change == 0 {
@@ -162,7 +169,9 @@ func (p tableStorePin) reflowRange(ctx context.Context, from, to int64, mask bit
 	root := p.app.dataDir
 	// A bounded Table chunk can touch more than one archive file. Only
 	// rewrite a file when the requested physical selection actually differs.
-	files := map[uint32]bool{}
+	// Select published offsets, not every physical occurrence of a height.
+	// A cancelled append can leave another, unpublished copy in this file.
+	files := map[uint32]map[int64]reflowTarget{}
 	for h := from; h <= to; h++ {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -182,30 +191,40 @@ func (p tableStorePin) reflowRange(ctx context.Context, from, to int64, mask bit
 		if !ok {
 			return fmt.Errorf("missing local block %d for expansion", h)
 		}
-		if files[row.Location.File] {
-			continue
+		selected := files[row.Location.File]
+		if selected == nil {
+			path := rawSegmentPath(root, row.Location.File)
+			if e = updateapply.CheckPath(path); e != nil {
+				return e
+			}
+			f, e := os.Open(path)
+			if e != nil {
+				return e
+			}
+			var head [rawSegmentFrameBytes]byte
+			_, e = f.ReadAt(head[:], row.Location.Offset)
+			f.Close()
+			old, ok := rawFrameMask(head[:])
+			if e != nil || !ok || !rawSegmentFrameMatches(head[:], t, &indexedRawBody{Bytes: int(row.Bytes)}) {
+				return errExpansion
+			}
+			if nextPayloadMask(old, change, remove) == old {
+				continue
+			}
+			selected = make(map[int64]reflowTarget)
+			files[row.Location.File] = selected
 		}
-		path := rawSegmentPath(root, row.Location.File)
-		if e = updateapply.CheckPath(path); e != nil {
-			return e
-		}
-		f, e := os.Open(path)
-		if e != nil {
-			return e
-		}
-		var head [rawSegmentFrameBytes]byte
-		_, e = f.ReadAt(head[:], row.Location.Offset)
-		f.Close()
-		old, ok := rawFrameMask(head[:])
-		if e != nil || !ok || reverseHex(head[20:]) != t.HashDisplay {
+		target := reflowTarget{height: h}
+		if _, duplicate := selected[row.Location.Offset]; duplicate {
 			return errExpansion
 		}
-		if nextPayloadMask(old, change, remove) != old {
-			files[row.Location.File] = true
+		if n, err := hex.Decode(target.digest[:], []byte(row.SHA256)); err != nil || n != sha256.Size {
+			return errExpansion
 		}
+		selected[row.Location.Offset] = target
 	}
-	for id := range files {
-		if err := p.reflowFile(ctx, rawSegmentPath(root, id), from, to, change, remove, locked); err != nil {
+	for id, selected := range files {
+		if err := p.reflowFile(ctx, id, selected, to, change, remove, locked); err != nil {
 			return err
 		}
 	}
@@ -218,11 +237,95 @@ func nextPayloadMask(old, change bitcoinFields, remove bool) bitcoinFields {
 	return payloadMask(old &^ (change &^ 1))
 }
 
+// Reordering the whole file for each scheduler slice can cost far more
+// than reading the blocks. When a file already needs rewriting, lay out
+// later published blocks of the same plan too. As with captureColumns,
+// this never publishes field coverage. Missing evidence skips the hint.
+type reflowHints struct {
+	app            *app
+	file           uint32
+	after, through int64
+	pruned         map[rawSegmentLocation]bool
+	base           int64
+	pages          int
+	catalog, heads []byte
+}
+
+func newReflowHints(ctx context.Context, a *app, id uint32, after, through int64) reflowHints {
+	p, err := readRawSegmentPrunes(ctx, a.dataDir)
+	if err != nil {
+		return reflowHints{}
+	}
+	w := reflowHints{app: a, file: id, after: after, through: through, base: -1}
+	if len(p.Locations) != 0 {
+		w.pruned = make(map[rawSegmentLocation]bool)
+		for _, loc := range p.Locations {
+			if loc.File == id {
+				w.pruned[loc] = true
+			}
+		}
+	}
+	return w
+}
+
+func (w *reflowHints) digest(h, offset int64, frame []byte, n int) string {
+	if w.app == nil || h <= w.after || h > w.through || w.pruned[rawSegmentLocation{File: w.file, Offset: offset}] {
+		return ""
+	}
+	base := h / rawSegmentMapRows * rawSegmentMapRows
+	if w.base != base {
+		// Sparse, out-of-order files must not cause unbounded read-ahead.
+		// Stop this optional pass after one segment's worth of catalog reads.
+		if w.pages >= int(rawSegmentBytes)/(rawSegmentMapRows*rawSegmentMapBytes) {
+			return ""
+		}
+		w.pages++
+		// One bounded directory and selected-header read per page. Do not
+		// hold the header lock while transforming or writing the segment.
+		w.base, w.heads = base, nil
+		w.catalog, _ = recipeStoreReadBounded(rawBodyCatalogHeightPath(w.app.dataDir, h), rawSegmentMapRows*rawSegmentMapBytes)
+		w.app.headerChainMu.RLock()
+		lookup, err := w.app.openBlockHashesLocked()
+		if err == nil {
+			if lookup.headerCount > base {
+				b := make([]byte, 80*min(rawSegmentMapRows, lookup.headerCount-base))
+				if _, err = lookup.headers.ReadAt(b, base*80); err == nil {
+					w.heads = b
+				}
+			}
+			lookup.close()
+		}
+		w.app.headerChainMu.RUnlock()
+	}
+	index := h - base
+	if (index+1)*80 > int64(len(w.heads)) || (index+1)*rawSegmentMapBytes > int64(len(w.catalog)) {
+		return ""
+	}
+	row, ok := decodeRawBodyCatalog(w.catalog[index*rawSegmentMapBytes : (index+1)*rawSegmentMapBytes])
+	if !ok || row.Height != h || row.Location.File != w.file || row.Location.Offset != offset || row.Bytes != int64(n) {
+		return ""
+	}
+	hash := hash256(w.heads[index*80 : (index+1)*80])
+	if !bytes.Equal(hash[:], frame[20:]) || row.Hash != reverseHex(hash[:]) {
+		return ""
+	}
+	return row.SHA256
+}
+
 // Construct and verify a replacement without the writer mutex. Capture
 // can continue. At commit recheck the pinned folder and original object
 // under the same guards used for raw publication and deletion.
-func (p tableStorePin) reflowFile(ctx context.Context, path string, from, to int64, change bitcoinFields, remove bool, underLock bool) error {
+func (p tableStorePin) reflowFile(ctx context.Context, id uint32, selected map[int64]reflowTarget, to int64, change bitcoinFields, remove bool, underLock bool) error {
+	path := rawSegmentPath(p.app.dataDir, id)
 	if err := updateapply.CheckPath(path); err != nil {
+		return err
+	}
+	release, err := reserveRawReflow(path)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err = ctx.Err(); err != nil {
 		return err
 	}
 	st, err := os.Stat(path)
@@ -250,9 +353,14 @@ func (p tableStorePin) reflowFile(ctx context.Context, path string, from, to int
 		return err
 	}
 	if int64(len(content)) != st.Size() {
-		return fmt.Errorf("Raw archive grew during expansion. Retry this chunk")
+		return fmt.Errorf("Raw archive size changed unexpectedly during expansion. Check the source before continuing")
 	}
 	oldSum := sha256.Sum256(content)
+	plan, _ := ctx.Value(fieldWorkKey{}).(fieldWorkBoundary)
+	var hints reflowHints
+	if !remove && !underLock && plan.layoutThrough > to {
+		hints = newReflowHints(ctx, p.app, id, to, plan.layoutThrough)
+	}
 	changed := false
 	for at := 0; at < len(content); {
 		if err = ctx.Err(); err != nil {
@@ -261,6 +369,7 @@ func (p tableStorePin) reflowFile(ctx context.Context, path string, from, to int
 		if len(content)-at < rawSegmentFrameBytes {
 			return errExpansion
 		}
+		offset := int64(at)
 		frame := content[at : at+rawSegmentFrameBytes]
 		prev, ok := rawFrameMask(frame)
 		n := int(binary.LittleEndian.Uint32(frame[8:]))
@@ -271,19 +380,32 @@ func (p tableStorePin) reflowFile(ctx context.Context, path string, from, to int
 		}
 		body := content[at : at+n : at+n]
 		at += n
-		if h < from || h > to {
-			continue
+		wanted, required := selected[offset]
+		if required {
+			delete(selected, offset)
+			if h != wanted.height && h != -1 {
+				return errExpansion
+			}
 		}
 		next := nextPayloadMask(prev, change, remove)
 		if next == prev {
 			continue
+		}
+		if !required {
+			expected := hints.digest(h, offset, frame, n)
+			if expected == "" {
+				continue
+			}
+			if n, err := hex.Decode(wanted.digest[:], []byte(expected)); err != nil || n != sha256.Size {
+				return errExpansion
+			}
 		}
 		raw, e := logicalRaw(frame, body)
 		if e != nil {
 			return e
 		}
 		hash := hash256(raw[:80])
-		if !bytes.Equal(hash[:], frame[20:]) {
+		if !bytes.Equal(hash[:], frame[20:]) || sha256.Sum256(raw) != wanted.digest {
 			return errExpansion
 		}
 		// Check both directions before releasing the prior representation.
@@ -304,6 +426,9 @@ func (p tableStorePin) reflowFile(ctx context.Context, path string, from, to int
 			copy(body, moved)
 		}
 		changed = true
+	}
+	if len(selected) != 0 {
+		return errExpansion
 	}
 	if !changed {
 		return nil
@@ -347,7 +472,7 @@ func (p tableStorePin) reflowFile(ctx context.Context, path string, from, to int
 	defer rawSegmentSnapshotMu.Unlock()
 	now, err := os.Stat(path)
 	if err != nil || !os.SameFile(st, now) || st.Size() != now.Size() || !st.ModTime().Equal(now.ModTime()) {
-		return fmt.Errorf("Raw archive changed during expansion. Retry this chunk")
+		return fmt.Errorf("Raw archive changed unexpectedly during expansion. Check the source before continuing")
 	}
 	current, err := os.Open(path)
 	if err != nil {

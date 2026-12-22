@@ -5,15 +5,11 @@ package main
 // No native writer, lookup, receipt verifier or Explorer route calls it yet.
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
 )
-
-//go:embed recipes/candidates/ord-same-transaction-policy.json
-var nativeOrdSameTransactionJSON []byte
 
 const nativeOrdSameTransactionJSONSHA256 = "adef6723d1385c7e573f54821a884376a5cccdf9f763e542a3666bc4010372cd"
 const nativeOrdSameTransactionFactsProfile = "gateway-owned-ord-same-transaction-facts-v1"

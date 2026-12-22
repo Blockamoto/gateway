@@ -5,15 +5,11 @@ package main
 // final receipt issuance remain outside protocol parsing.
 import (
 	"context"
-	_ "embed"
 	"encoding/hex"
 	"fmt"
 	"strconv"
 	"sync"
 )
-
-//go:embed recipes/protocols/ord-inventory-from-bitcoin.json
-var nativeInventoryBitcoinJSON []byte
 
 // Preserve the reviewed profile bytes, including their historical candidate
 // label. Activation is expressed separately and is not part of this identity.

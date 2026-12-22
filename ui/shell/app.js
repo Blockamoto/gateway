@@ -144,13 +144,14 @@
   </section>
   <section id="settings-storage" class="panel">
    <h2>Storage &amp; privacy</h2>
-   <details id="settings-index-location"><summary>Recipe index folder</summary>
-    ${field('recipe-folder','Gateway index folder','','text','Choose before indexing begins. Existing indexes are never moved.')}
+   <div id="settings-index-location">
+    ${field('data-folder','Gateway data folder','','text','This profile holds settings, headers and Timeline blocks.')}
+    ${field('recipe-folder','Index folder','','text','Select where to save Table fields, locators and lookups before indexing. Existing files stay in place.')}
     <div class="actions">${browse('gateway','Browse folders')}<button type="button" id="apply-index-folder">Apply index folder</button></div>
     <p role="status" id="folder-result"></p>
-   </details>
+   </div>
    ${field('index-limit','Index budget (MiB)',settings.index_limit_mb||0,'number','One budget for full blocks, columns and lookups. Use 0 for available space. A limit pauses new writes and never prunes a permanent archive.')}
-   ${field('archive-dir','Retained block directory',settings.archive_dir||'','text','Leave blank to use the Gateway archive. Choose a location outside Core’s directories.')}
+   ${field('archive-dir','Gateway archive',settings.archive_dir||'','text','Separate block source for local reads. Changing this leaves Timeline and Bitcoin Core blocks in place.')}
    ${field('cache-cap','Cache limit (MiB)',settings.storage_cap_mb,'number','Use 0 for unlimited storage. This limit excludes retained raw blocks.')}
    <p class="small muted" id="raw-storage-authority">Full blocks follow Timeline. Explorer and index requests use this setting. Blocks already saved stay until you remove them or the selected rolling window expires. Bitcoin Core files stay untouched.</p>
    ${toggle('private-mode','Private cache',settings.privacy_mode,'Keep newly cached blocks private. Existing private blocks stay private.')}
@@ -213,11 +214,22 @@
   }catch(e){if(body.isConnected)$('base-result').textContent=e.message}
   finally{base.disabled=apply.disabled=!!baseInfo?.retention.locked}
  };
- $('settings-index-location').ontoggle=async e=>{
-  if(!e.target.open||folder.value)return;
-  try{const info=await api('/api/v1/setup');if(!folder.value)folder.value=info.index_directory??info.data_directory??''}
-  catch(err){if(body.isConnected)$('folder-result').textContent=err.message}
- };
+ const profileFolder=$('data-folder'),archiveFolder=$('archive-dir');
+ profileFolder.readOnly=true;
+ folder.placeholder='Uses Gateway data folder';
+ let edited=false;
+ folder.addEventListener('input',()=>{edited=true;});
+ async function loadLocations(){
+  try{
+   const info=await api('/api/v1/setup');
+   if(!body.isConnected)return;
+   const root=info.data_directory||'';
+   profileFolder.value=root;
+   if(!edited&&!folder.value)folder.value=info.index_directory||root;
+   archiveFolder.placeholder=root?root+(root.includes('\\')?'\\':'/')+'archive':'Default Gateway archive';
+  }catch(err){if(body.isConnected)$('folder-result').textContent=err.message}
+ }
+ loadLocations();
  for(const btn of body.querySelectorAll('[data-folder]'))btn.onclick=()=>actionError((async()=>{
   const kind=btn.dataset.folder,target={gateway:folder,core:$('core-dir'),blocks:$('blocks-dir')}[kind];
   const picked=boot.mobile&&kind==='gateway'?await window.GatewayFirstRecipe.chooseVolume():await api('/api/v1/setup/folder',{kind});

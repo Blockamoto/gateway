@@ -109,6 +109,7 @@ func setGatewayIndexFolder(profile, selected string) (string, error) {
 			filepath.Join(tableFieldDirectory, tableSegmentDirectory),
 			filepath.Join(tableFieldDirectory, tableLiveDirectory),
 			filepath.Join(tableFieldDirectory, secondaryDirectory),
+			filepath.Join(tableFieldDirectory, locatorDirectory),
 		} {
 			path := filepath.Join(current, namespace, name)
 			if err = updateapply.CheckPath(path); err != nil {
@@ -124,6 +125,9 @@ func setGatewayIndexFolder(profile, selected string) (string, error) {
 	}
 	choice := gatewayIndexChoice{Directory: selected}
 	if selected != profile {
+		if err := rejectNestedGatewayData(selected, ""); err != nil {
+			return "", err
+		}
 		// Reserve an isolated directory. Never adopt or overwrite files already
 		// in a user's chosen folder, even if another Gateway profile uses it.
 		root, err := os.MkdirTemp(selected, "Gateway-index-")

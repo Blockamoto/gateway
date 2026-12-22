@@ -6,7 +6,6 @@ package main
 // selected-source coordinates and lazy checked amounts, not Ord decisions.
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -16,9 +15,6 @@ import (
 const nativeOrdPlacementBitcoinActive = false
 const nativeOrdPlacementBitcoinTemplateSHA256 = "a3a8bf0752dac4bfe396d757676aade2d6ed07c9e1d0ea313f8b304703187756"
 const nativeOrdPlacementBitcoinSelectionProfile = "gateway-ord-placement-literal-selection-v1"
-
-//go:embed recipes/protocols/ord-provenance-placement-from-bitcoin.json
-var nativeOrdPlacementBitcoinJSON []byte
 
 var nativeOrdPlacementBitcoinOnce sync.Once
 var nativeOrdPlacementBitcoinTemplateError error

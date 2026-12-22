@@ -58,9 +58,11 @@ type retentionRemoval struct {
 }
 type retentionPlan struct {
 	retentionReview
-	edits []retentionEdit
-	runs  []retentionRemoval
-	raw   *retainedArchive
+	edits      []retentionEdit
+	runs       []retentionRemoval
+	raw        *retainedArchive
+	locatorPin tableStorePin
+	locators   []locatorHead
 }
 
 func (p *retentionPlan) block(reason string) {
@@ -113,6 +115,9 @@ func (s *tableSegments) retention(ctx context.Context, q retentionRequest) (rete
 	}
 	var mask bitcoinFields
 	for _, id := range q.Tracks {
+		if isLocator(id) {
+			continue
+		}
 		if id == "source.block" {
 			mask |= 2
 			continue
@@ -204,6 +209,40 @@ func (p tableStorePin) planRetention(ctx context.Context, q retentionRequest, ma
 	out.Ranges = []retainedRange{}
 	out.Blockers = []string{}
 	list := q.Action == "list"
+	out.locatorPin = p
+	for _, id := range locatorIDs {
+		if !list && !slices.Contains(q.Tracks, id) {
+			continue
+		}
+		h, err := readLocatorHead(p, id)
+		if err != nil {
+			return out, err
+		}
+		if len(h.Pieces) == 0 {
+			continue
+		}
+		if !list {
+			out.locators = append(out.locators, h)
+		}
+		var ranges []retainedRange
+		for _, part := range h.Pieces {
+			n := len(ranges)
+			if n != 0 && ranges[n-1].To+1 == part.From {
+				ranges[n-1].To = part.To
+				ranges[n-1].Bytes += part.bytes(id)
+			} else {
+				ranges = append(ranges, retainedRange{Kind: "locator", ID: id, Revision: h.Revision, From: part.From, To: part.To, Bytes: part.bytes(id), Fields: []string{id}})
+			}
+		}
+		// Key runs span permanent ranges. Count their space once for the
+		// complete track, including when coverage is sparse.
+		if len(ranges) > 0 {
+			ranges[0].Bytes += h.searchSize()
+		}
+		for _, row := range ranges {
+			out.add(row)
+		}
+	}
 	if list || mask.has("block") {
 		archive, err := reviewRetainedArchive(ctx, p)
 		if err != nil {
@@ -543,6 +582,11 @@ func (p *retentionPlan) commit(ctx context.Context, s *tableSegments) error {
 			if err = pin.releaseChecked(ctx, pin.segmentBlobPath(hash), hash, bitcoinFieldMaxBytes); err != nil {
 				return err
 			}
+		}
+	}
+	for _, track := range p.locators {
+		if err := track.replace(ctx, p.locatorPin, nil, nil); err != nil {
+			return err
 		}
 	}
 	if p.raw != nil {

@@ -28,7 +28,7 @@
   }
   function catalogue(book,lookups=[]){
     const sheet=win.GatewayBitcoinSheet,formulas=win.GatewayBitcoinFormulas;
-    const hidden=new Set(book.hidden),all=[...(win.GatewayTableSources?.tracks||[])];
+    const hidden=new Set(book.hidden),all=[...(win.GatewayTableSources?.tracks||[]),...(win.GatewayLocators?.tracks||[])];
     for(const group of sheet.fieldGroups){
       const scope=group==='headers'?'blocks':group;
       const native=[];
@@ -37,6 +37,7 @@
         // The ordinal is the original position of the row. It stays
         // accessible in Table without an independent retention job.
         if(id==='transactions.tx_index')continue;
+        if(win.GatewayLocators&&['transactions.offset','transactions.txid'].includes(id)&&!lookups.some(d=>d.enabled&&d.track===id))continue;
         // The two block identities are views of the selected header chain.
         // Their Table keys and formula scope stay unchanged. The six wire
         // fields stay in Table unless a saved lookup needs an explicit job.
@@ -106,6 +107,7 @@
       paint();
     }
     const jobs=win.GatewayTableTrackJobs?.create({doc,workbook,change:paint,refresh});
+    const locatorPanel=win.GatewayLocators?.create({doc,jobs,node,button});
     const controls=win.GatewayTableTrackControls.create({
       doc,button,node,jobs,layout,titles,columns:()=>columns,paint
     });
@@ -208,13 +210,14 @@
       const display=f.key==='item_count'?'Witness count':
         f.key?.endsWith('_count')&&f.key!=='transaction_count'?f.name+' · count':f.name;
       const label=button(null,display,()=>{
+        if(f.locator){locatorPanel.open(f);return;}
         showTable();
         if(f.child)win.GatewayTableChildren.edit(f.child.name);
         else if(f.sourceKey)open(true,{long:true});else inspect(f);
-      },f.sourceKey?'View saved ranges for '+f.name:'Inspect '+description+(f.formula?' formula':''),'tf-track-name');
+      },f.locator?'Look up a saved position · '+f.name:f.sourceKey?'View saved ranges for '+f.name:'Inspect '+description+(f.formula?' formula':''),'tf-track-name');
       const access=win.GatewayExpressions.access(f.member||f);
       const historyFrom=jobs.state(f.id).historyFrom;
-      const hint=f.headerIdentity?'Available with checked headers · '+(f.key==='height'?
+      const hint=f.locator?f.detail:f.headerIdentity?'Available with checked headers · '+(f.key==='height'?
         'Original block position, starting at Genesis':'Calculated from the 80 header bytes'):access.label+' · '+access.detail;
       const badge=node('span',null,'tf-track-access');
       const glyph=historyFrom==null?'M14 2 4 14h7l-1 8 10-12h-7z':
@@ -233,6 +236,10 @@
         formula.setAttribute('aria-hidden','true');title.append(formula);
       }
       title.append(label);
+      if(f.locator){
+        label.setAttribute('aria-haspopup','dialog');
+        row.dataset.locator='true';
+      }
       if(relocated){
         const path=node('small',titles[f.group],'tf-origin');
         path.title=description;title.append(path);
@@ -456,8 +463,9 @@
         definition.running=state.busy||state.following?state:null;
         definition.epoch=epoch;
         definition.status=state.message;
+        if(f.locator&&!definition.running)definition.status=win.GatewayLocators.describe(state.locatorInfo);
         if(f.id==='blocks.transaction_count'&&rawRanges.length)
-          definition.status='Available with full blocks. Extract to retain counts independently.';
+          definition.status='Included with Blocks. Extract to retain counts independently.';
         let ranges=state?.verifiedCoverage||state?.coverage||[];
         if(f.id==='source.block'&&rawRanges.length){
           ranges=win.GatewayIndexTimeline.normalizeRanges([...ranges,...rawRanges]);
@@ -536,6 +544,7 @@
       // intervals, header coverage or unverified saved receipts.
       refreshSources:()=>jobs?.refresh(),
       verifiedBodies:()=>jobs?.state('source.block').coverage,
+      locatorState:id=>jobs?.state(id),openLocator:track=>locatorPanel?.open(track),
       storedBlocks,rawTrack:jobs?.rawTrack,headerFields:jobs?.headerFields,tip:controls.tip,stats:controls.stats,review:controls.review,stop:controls.stop,control:controls.control
     });
     return {draw,show,update,reveal,markedRange,viewRange,refresh:()=>jobs?.refresh(),replayed:revision=>jobs?.replayed(revision)};

@@ -262,8 +262,7 @@
             const bytes=id==='blocks.transaction_count'?number(n*4)+' bytes of counts plus receipts':
               id==='transactions.offset'?'4 bytes per transaction plus block counts and receipts':
               id==='transactions.txid'?'32 bytes per transaction plus block counts and receipts':'';
-            const mode=id==='source.block'?'':jobs.state('source.block').armed&&state.wire&&!state.keep?
-              'Expand existing bytes':bytes;
+            const mode=id==='source.block'?'':state.locator?win.GatewayLocators.tracks.find(t=>t.id===id)?.detail:bytes;
             note=[note,plan,mode].filter(Boolean).join(' · ');
           }
           if(issue&&(count<n||state.secondaryIssue))note=[note,state.message].filter(Boolean).join(' · ');
@@ -315,8 +314,11 @@
       heading.textContent=inspect?'Indexing status':'Index fields';
       description.textContent=inspect?s.summary:chosen.some(f=>jobs.state(f.id).historyFrom!=null)?
         'History fields start at their required first block, even when Global In is later. Check each range before starting. A gap pauses that field.':chosen.length?
+        chosen.some(f=>f.locator)?
+          (jobs.state('source.block').armed?'Keep raw blocks in their original order. ':'Positions alone do not retain block bytes. ')+
+          'Each locator track keeps its own range. Transaction Locators include an ID lookup.':
         jobs.state('source.block').armed?
-          'Keep full blocks. Selected columns follow Live on Blocks and show their own progress.':
+          'Keep raw blocks in their original order. Extracted fields are stored separately.':
           'Keep selected fields and their positions. A completed extraction can release temporary block data.':
         'Use the circle beside a field to arm it. Global sets the default range. Each field can use its own range.';
       rows.clear();list.replaceChildren();
@@ -402,9 +404,8 @@
       const menu=button(null,null,()=>{
         activeMenu=track;
         const editable=(track.fieldIds||track.controlIds).map(id=>jobs.state(id)).filter(s=>s.available&&!s.armLocked);
-        const expanding=jobs.state('source.block').armed;
-        armFields.textContent=expanding?'Expand fields below':'Arm fields below';
-        disarmFields.textContent=expanding?'Stop expansions below':'Disarm fields below';
+        armFields.textContent='Arm fields below';
+        disarmFields.textContent='Disarm fields below';
         menuTitle.textContent=track.path||track.label;
         menuNote.textContent=editable.filter(s=>s.armed).length+' of '+editable.length+
           ' available fields selected. Blocks and Headers stay unchanged. Play reviews your selection.';
@@ -447,8 +448,8 @@
       const members=track.controlIds.map(id=>states.get(id));
       const armMembers=track.armIds?track.armIds.map(id=>states.get(id)):members;
       const parent=states.get('source.block');
-      const expanding=!!parent?.armed&&!track.armIds&&members.some(s=>s.id!=='source.block'&&!s.id.startsWith('headers.'));
-      track.row.dataset.storage=track.armIds?'blocks':expanding?'expand':'extract';
+      const followsBlocks=!!parent?.armed&&!track.armIds&&members.every(s=>!s.locator&&s.id!=='source.block'&&!s.id.startsWith('headers.'));
+      track.row.dataset.storage=track.armIds?'blocks':members.every(s=>s.locator)?'locator':'extract';
       if(track.range)ranges.updateButton(track);
       for(const key of ['arm','live']){
         const control=track[key],arm=key==='arm';
@@ -462,7 +463,7 @@
         control.checked=all;
         control.indeterminate=selected>0&&!all;
         control.disabled=!valid.length;
-        const verb=arm?expanding?(all?'Stop expanding':'Expand'):all?'Disarm':'Arm':selected?'Edit Live for':'Set Live for';
+        const verb=arm?all?'Disarm':'Arm':selected?'Edit Live for':'Set Live for';
         const n=!arm&&available.length?live.common(valid.length?valid:available):0;
         const limit=n==null?'Different limits':keepText(n);
         control.title=!available.length?members[0]?.message||'No fields in this group':
@@ -475,14 +476,17 @@
           control.disabled=true;
           control.title='Use indexing status to stop this track before changing it.';
         }
+        if(arm&&available.length===1&&available[0].id==='blocks.transaction_count'&&(parent?.armed||parent?.coverage?.length)){
+          control.title='Included with Blocks. Arm to extract a separate count that survives block removal.';
+        }
         if(arm&&!track.group&&available[0]?.secondary?.length)
           control.title+=' · Indexes · '+available[0].secondary.join(', ');
-        if(!arm&&expanding){
+        if(!arm&&followsBlocks){
           control.disabled=true;
           control.title=history&&!valid.length?win.GatewayTableTrackJobs.historyLiveIssue:
             'Follows Live on Blocks · '+(parent.live?keepText(parent.keep):'Off')+'. Each column shows its own progress.';
         }
-        control.setAttribute('aria-label',(arm?(expanding?'Expand ':'Arm '):expanding?'Live with Blocks · ':'Live ')+label);
+        control.setAttribute('aria-label',(arm?'Arm ':followsBlocks?'Live with Blocks · ':'Live ')+label);
         if(!arm){
           control.dataset.keep=n==null?'mixed':String(n);
           control.setAttribute('aria-description',control.title);

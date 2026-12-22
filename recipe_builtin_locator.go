@@ -2,15 +2,11 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"fmt"
 	"strconv"
 	"sync"
 )
-
-//go:embed recipes/builtins/tx-locator.json
-var builtinTransactionRecipeJSON []byte
 
 var builtinTransactionRecipeOnce sync.Once
 var builtinTransactionRecipeProgram *recipeProgram

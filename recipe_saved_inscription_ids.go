@@ -2,15 +2,12 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"fmt"
 	"strconv"
 	"sync"
 )
 
-//go:embed recipes/builtins/inscriptions-saved-conventional-ids.json
-var builtinSavedInscriptionIDsJSON []byte
 var builtinSavedInscriptionIDsOnce sync.Once
 var builtinSavedInscriptionIDsProgram *recipeProgram
 var builtinSavedInscriptionIDsError error

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,18 +11,9 @@ import (
 // These are complete ordinary programs: Bitcoin tokenization/inventory and
 // Parcel selection are visible in each editable document. The point lookup
 // binds the separately replayable ordinary V4 parent composition.
-//
-//go:embed recipes/protocols/bitmap-parcels-from-bitcoin-v4-retained-raw.json
-var nativeParcelBitcoinRawJSON []byte
-
-//go:embed recipes/protocols/bitmap-parcels-from-bitcoin-v4-tx-locators.json
-var nativeParcelBitcoinLocatorJSON []byte
-
-//go:embed recipes/protocols/bitmap-parcels-from-bitcoin-v4-txio-links.json
-var nativeParcelBitcoinTXIOJSON []byte
-
 const nativeParcelBitcoinAdapterProfile = "gateway-native-parcel-bitcoin-proposals-v4"
 const nativeParcelBitcoinPhysicalProfile = "gateway-bitmap-blocator-cow-parcel-v4"
+
 // The first public recipe format nests documents under gateway.recipe. That
 // changes the parent policy's pinned template bytes and the three lookup
 // fingerprints, while the audited executable value tokens remain unchanged.

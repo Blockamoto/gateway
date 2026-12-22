@@ -2,11 +2,8 @@ package main
 
 import (
 	"./internal/cleanup"
-	"./internal/datadir"
-	"./internal/updateapply"
 	"context"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"net"
@@ -142,17 +139,11 @@ type app struct {
 }
 
 func main() {
-	if import079Entry == "wizard" && (len(os.Args) == 1 || len(os.Args) == 2 && os.Args[1] == "-no-open") {
-		fatalIf(runTableImport(append([]string{"wizard"}, os.Args[1:]...), os.Stdout))
-		return
-	}
-	if len(os.Args) > 1 && os.Args[1] == "table-import" {
-		fatalIf(runTableImport(os.Args[2:], os.Stdout))
-		return
-	}
-	if len(os.Args) > 1 && os.Args[1] == "migrate-079" {
-		fatalIf(fmt.Errorf("the earlier migration command is retired. To review a stopped profile use table-import wizard. Existing migration folders must remain separate"))
-		return
+	if tableMobileBuild == "" && tableSeedSHA256 == "" {
+		portablePreviewBuild = "RC10"
+		if len(os.Args) > 1 && (os.Args[1] == "table-import" || os.Args[1] == "migrate-079") {
+			fatalIf(fmt.Errorf("earlier profiles need a separate migration tool. This is a fresh-install candidate"))
+		}
 	}
 	verifyBootstrap := flag.Bool("verify-release-bootstrap", false, "check the packaged hash snapshot and update provisioning without opening a profile")
 	verifyHashSource := flag.String("verify-hash-source", "", "validate release hash records against this genesis-first mainnet header source")
@@ -183,6 +174,9 @@ func main() {
 	// System-integration maintenance commands are intentionally handled before
 	// any Bitcoin/network startup. The portable build never calls these unless
 	// the user explicitly asks it to.
+	if portablePreviewBuild != "" && (*installUser || *uninstallUser || *enableBitcoinDomain || *disableBitcoinDomain || *domainBridgeFlag || *handleURI != "") {
+		fatalIf(fmt.Errorf("%s", portablePreviewRoutingReason))
+	}
 	if *installUser {
 		exe, err := os.Executable()
 		fatalIf(err)
@@ -208,38 +202,8 @@ func main() {
 
 	mobileStage("profile")
 	dataDir, err := chooseDataDir(*dataFlag)
-	var migrationRecovery *datadir.RecoveryRequired
-	if errors.As(err, &migrationRecovery) {
-		request := migrationRecovery.Request
-		if !request.Busy {
-			cmd := exec.Command(request.HelperPath, "-recover", "-plan", request.PlanPath, "-plan-sha256", request.PlanSHA256)
-			cmd.Dir = filepath.Dir(request.HelperPath)
-			hideUpdateHelper(cmd)
-			fatalIf(cmd.Start())
-		}
-		fmt.Println("Gateway is completing an update. Reopen it afterward to move your data to the Gateway folder.")
-		return
-	}
 	fatalIf(err)
 	fatalIf(os.MkdirAll(dataDir, 0755))
-	// Direct desktop launches use the same authenticated interruption recovery
-	// as the launcher. The helper's own child must reach its startup handshake.
-	if tableMobileBuild == "" && os.Getenv("GATEWAY_UPDATE_ACK_PATH") == "" {
-		exe, exeErr := os.Executable()
-		fatalIf(exeErr)
-		recovery, recoveryErr := updateapply.PendingRecovery(filepath.Dir(exe), dataDir)
-		fatalIf(recoveryErr)
-		if recovery != nil {
-			if !recovery.Busy {
-				cmd := exec.Command(recovery.HelperPath, "-recover", "-plan", recovery.PlanPath, "-plan-sha256", recovery.PlanSHA256)
-				cmd.Dir = filepath.Dir(recovery.HelperPath)
-				hideUpdateHelper(cmd)
-				fatalIf(cmd.Start())
-			}
-			fmt.Println("Gateway is recovering or completing an update. Your profile has been retained.")
-			return
-		}
-	}
 	cliArgs := flag.Args()
 	if handled, code := runEarlyIndexCLI(dataDir, cliArgs); handled {
 		os.Exit(code)
@@ -274,7 +238,7 @@ func main() {
 		}
 	}
 	mobileStage("storage")
-	fatalIf(migrateV02Data(dataDir))
+	fatalIf(os.MkdirAll(filepath.Join(dataDir, "headers"), 0700))
 	fatalIf(writeCompatibilityMeta(dataDir))
 
 	preferred := []string{}
@@ -315,7 +279,6 @@ func main() {
 	a.cacheIndex = newCacheIndex()
 	a.loadCacheIndex()
 	a.loadCoverage()
-	a.loadMigration()
 	a.loadSyncState()
 	manualGateway := strings.TrimSpace(*gatewayPeerFlag)
 	if manualGateway == "" {
@@ -367,12 +330,6 @@ func main() {
 		os.Exit(code)
 	}
 	a.startUpdateAwareWorker(func() {
-		// The profile lock excludes other processes. Builders also enter the
-		// migration lock before opening Blocks; readers retain the old snapshot
-		// until the complete verified replacement root is published.
-		if err := migrateBlockBodiesContext(a.network.ctx, a.dataDir); err != nil {
-			fmt.Fprintln(os.Stderr, "Blocks body migration deferred (legacy data retained):", err)
-		}
 		a.superviseLiveIndexes(a.network.ctx)
 	})
 
@@ -435,19 +392,19 @@ func main() {
 	a.runtimeURL = url
 	mobileStage("runtime")
 	fatalIf(writeRuntimeInfo(dataDir, url))
-	if *domainBridgeFlag || (runtime.GOOS == "windows" && nrptRulePresent()) {
+	if portablePreviewBuild == "" && (*domainBridgeFlag || (runtime.GOOS == "windows" && nrptRulePresent())) {
 		a.startDomainBridge()
 	}
 	if runtime.GOOS == "windows" && !*noTray {
 		a.startWindowsTray(url)
 	}
 
-	fmt.Println("Gateway Client v" + appVersion)
+	fmt.Println("Gateway Client v" + appVersion + " RC10")
 	fmt.Println("Gateway Client: explore Bitcoin blocks and fetch only the data you request.")
 	fmt.Println("UI:", url)
 	fmt.Println("Data:", dataDir)
 	fmt.Println("Bitcoin P2P supplies headers and requested blocks. Gateway peerhood is locked in this testing build.")
-	fmt.Println("Compatibility: app >=", minCompatibleAppVersion, "· storage schema", storageSchemaVersion, "· headers reusable")
+	fmt.Println("Fresh-install candidate. Use a separate profile for RC10.")
 	fmt.Printf("Local API: v%d · skin API v%d · skin %s\n", localAPIVersion, skinAPIVersion, a.activeSkinName())
 	fmt.Println()
 
@@ -478,8 +435,8 @@ func main() {
 		mobileStage("session")
 		fatalIf(a.attachMobile(server))
 	}
-	go a.acknowledgeUpdateStartup()
 	if a.updater != nil {
+		go a.acknowledgeUpdateStartup()
 		go a.updater.supervise(a.network.ctx)
 	}
 	fatalIf(server.Serve(ln))
@@ -566,7 +523,7 @@ func chooseDataDir(s string) (string, error) {
 	if tableSeedSHA256 != "" && s == "" {
 		return tableDesktopProfile(filepath.Dir(exe))
 	}
-	return datadir.ResolveSelected(filepath.Dir(exe), os.Getenv("LOCALAPPDATA"), runtime.GOOS, s, os.Getenv("GATEWAY_UPDATE_ACK_PATH") != "")
+	return rc10Profile(filepath.Dir(exe), s)
 }
 func fatalIf(err error) {
 	if err != nil {

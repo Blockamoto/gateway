@@ -2,13 +2,9 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"fmt"
 	"sync"
 )
-
-//go:embed recipes/builtins/txio-inputs.json
-var builtinTXIOInputsJSON []byte
 
 const recipeTXIOInputSourceProfile = "gateway-admitted-spending-inputs-v1"
 const recipeTXIOInputsEquivalentSemantic = "f6be769c76c8c0fe8030405dcb5069f6035843c12aa1378ed907c27f82e5423d"

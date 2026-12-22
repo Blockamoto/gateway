@@ -1,0 +1,331 @@
+package main
+
+// A locator is a byte position in the ORIGINAL, witness-inclusive Bitcoin
+// block. It excludes Gateway framing, the file offset and any transport bytes.
+// An address never changes when a file is moved or the block is fetched again.
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+)
+
+const (
+	locatorTransactions = "locators.transactions"
+	locatorInputs       = "locators.inputs"
+	locatorOutputs      = "locators.outputs"
+	locatorSpenders     = "locators.spenders"
+	locatorStride       = 3
+	locatorBlockHeader  = 76 // block hash, SHA-256 of exact body, size, tx count, row count
+)
+
+var locatorIDs = [...]string{locatorTransactions, locatorInputs, locatorOutputs, locatorSpenders}
+var errLegacyExpansion = errors.New("this build keeps raw blocks in wire order. Choose a locator or extract a field")
+var errLocatorDamage = errors.New("saved locator data is damaged or incomplete. Rebuild this locator track")
+var errLocatorStale = errors.New("saved locator belongs to a different header chain. Review the range before rebuilding")
+var errLocatorOrdinal = errors.New("position is outside the saved transaction or child range")
+var errLocatorMissing = errors.New("no saved locator covers this position")
+
+func isLocator(id string) bool { return slices.Contains(locatorIDs[:], id) }
+
+// A nonzero key width means the track also supplies a reverse lookup. An
+// outpoint is an actual (TXID, uint32) pair. Never shorten its key to a prefix.
+func locatorKeyWidth(id string) int {
+	switch id {
+	case locatorTransactions:
+		return 32
+	case locatorSpenders:
+		return 36
+	}
+	return 0
+}
+
+func locatorRecordWidth(id string) int {
+	switch id {
+	case locatorTransactions:
+		return 32 + 4 + 2
+	case locatorSpenders:
+		return 36 + 4 + 2 + 2
+	}
+	return 0
+}
+
+func addLocator(dst []byte, n int) []byte {
+	return append(dst, byte(n), byte(n>>8), byte(n>>16))
+}
+func locator24(b []byte) int { return int(b[0]) | int(b[1])<<8 | int(b[2])<<16 }
+
+// Search rows are sorted in display order. Height and transaction position
+// keep repeated historical transaction IDs distinguishable.
+// A transaction consumes at least 60 stripped bytes. Each individual
+// input uses at least 41 stripped bytes. Even at 1,000,000 stripped bytes
+// neither ordinal can approach 65,536. These are ordinals, never offsets.
+// A previous output number keeps all 32 bits of the Bitcoin wire field.
+type locatorKey [44]byte
+
+func newLocatorKey(hash string, vout uint32, height int64, tx, vin int, spend bool) (locatorKey, error) {
+	var k locatorKey
+	if len(hash) != 64 || height < 0 || height > 1<<31-1 || tx < 0 || tx >= 1<<16 || vin < 0 || vin >= 1<<16 {
+		return k, errLocatorDamage
+	}
+	if _, err := hex.Decode(k[:32], []byte(hash)); err != nil {
+		return k, err
+	}
+	offset := 32
+	if spend {
+		binary.BigEndian.PutUint32(k[offset:], vout)
+		offset += 4
+	}
+	binary.BigEndian.PutUint32(k[offset:], uint32(height))
+	binary.BigEndian.PutUint16(k[offset+4:], uint16(tx))
+	if spend {
+		binary.BigEndian.PutUint16(k[offset+6:], uint16(vin))
+	}
+	return k, nil
+}
+
+type locatorBatch struct {
+	ID     string
+	From   int64
+	Blocks [][]byte
+	Keys   []locatorKey
+}
+
+// The input/output prefix vector has one row base per transaction and one
+// sentinel. Children stay addressable even without the Transaction track.
+// Check a shared source once per block, regardless of the number of tracks.
+func appendLocatorBlock(b *blockView, batches ...*locatorBatch) error {
+	if b == nil || b.Height < 0 || b.Height > 1<<31-1 || b.verifiedRawProof == nil || !b.Verification.HeaderChainMatch {
+		return errLocatorDamage
+	}
+	raw, proof, err := exactVerifiedBlockPayload(*b)
+	if err != nil {
+		return err
+	}
+	hash := hash256(raw[:80])
+	if b.Hash != reverseHex(hash[:]) {
+		return errLocatorDamage
+	}
+	for _, q := range batches {
+		if q == nil || !isLocator(q.ID) || b.Height != q.From+int64(len(q.Blocks)) {
+			return errLocatorDamage
+		}
+		if err = q.appendVerified(b, raw, proof, hash); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (q *locatorBatch) appendVerified(b *blockView, raw []byte, proof *verifiedBlockBytes, hash [32]byte) error {
+	var err error
+	txs := b.Transactions
+	if len(raw) < 81 || len(raw) > coreBlockMessageBytes || len(raw) >= 1<<24 || len(txs) == 0 || uint64(len(txs)) != b.TransactionCount {
+		return errLocatorDamage
+	}
+	rows := len(txs)
+	switch q.ID {
+	case locatorInputs:
+		rows = b.InputCount
+	case locatorOutputs:
+		rows = b.OutputCount
+	case locatorSpenders:
+		rows = b.InputCount - 1 // exclude the synthetic coinbase input
+	}
+	if rows < 0 || rows >= 1<<24 {
+		return errLocatorDamage
+	}
+	capBytes := locatorBlockHeader
+	children := q.ID == locatorInputs || q.ID == locatorOutputs
+	if children {
+		capBytes += 3 * (len(txs) + 1)
+	}
+	if q.ID != locatorSpenders {
+		capBytes += 3 * rows
+	}
+	data := make([]byte, locatorBlockHeader, capBytes)
+	copy(data[:32], hash[:])
+	copy(data[32:64], proof.SHA[:])
+	binary.LittleEndian.PutUint32(data[64:], uint32(len(raw)))
+	binary.LittleEndian.PutUint32(data[68:], uint32(len(txs)))
+	binary.LittleEndian.PutUint32(data[72:], uint32(rows))
+	if children {
+		n := 0
+		for i := range txs {
+			data = addLocator(data, n)
+			if q.ID == locatorInputs {
+				n += len(txs[i].Inputs)
+			} else {
+				n += len(txs[i].Outputs)
+			}
+		}
+		if n != rows {
+			return errLocatorDamage
+		}
+		data = addLocator(data, n)
+	}
+	startKeys := len(q.Keys)
+	for i := range txs {
+		tx := &txs[i]
+		if tx.Index != i || tx.wireOffset < 81 || tx.wireOffset+tx.Size > len(raw) || tx.Size < 10 {
+			return errLocatorDamage
+		}
+		switch q.ID {
+		case locatorTransactions:
+			data = addLocator(data, tx.wireOffset)
+			key, e := newLocatorKey(tx.TxID, 0, b.Height, i, 0, false)
+			if e != nil {
+				return e
+			}
+			q.Keys = append(q.Keys, key)
+		case locatorInputs:
+			for j := range tx.Inputs {
+				data = addLocator(data, tx.Inputs[j].wireOffset)
+			}
+		case locatorOutputs:
+			for j := range tx.Outputs {
+				data = addLocator(data, tx.Outputs[j].wireOffset)
+			}
+		case locatorSpenders:
+			if tx.Coinbase {
+				continue
+			}
+			for j := range tx.Inputs {
+				in := &tx.Inputs[j]
+				key, e := newLocatorKey(in.PrevTxID, in.PrevVout, b.Height, i, j, true)
+				if e != nil {
+					return e
+				}
+				q.Keys = append(q.Keys, key)
+			}
+		}
+	}
+	if len(data) != capBytes || locatorKeyWidth(q.ID) > 0 && len(q.Keys)-startKeys != rows {
+		return errLocatorDamage
+	}
+	decoded, err := decodeLocatorBlock(q.ID, data)
+	if err != nil {
+		return err
+	}
+	if err = decoded.checkOrder(q.ID); err != nil {
+		return err
+	}
+	q.Blocks = append(q.Blocks, data)
+	return nil
+}
+
+type locatorBlock struct {
+	hash, digest             [32]byte
+	size, transactions, rows int
+	parents, positions       []byte
+}
+
+func decodeLocatorBlock(id string, data []byte) (locatorBlock, error) {
+	var b locatorBlock
+	if len(data) < locatorBlockHeader || !isLocator(id) {
+		return b, errLocatorDamage
+	}
+	b.hash = [32]byte(data[:32])
+	b.digest = [32]byte(data[32:64])
+	b.size = int(binary.LittleEndian.Uint32(data[64:]))
+	b.transactions = int(binary.LittleEndian.Uint32(data[68:]))
+	b.rows = int(binary.LittleEndian.Uint32(data[72:]))
+	if b.size < 81 || b.size > coreBlockMessageBytes || b.transactions < 1 || b.transactions > 100000 || b.rows < 0 || b.rows > b.size/9 {
+		return b, errLocatorDamage
+	}
+	data = data[locatorBlockHeader:]
+	switch id {
+	case locatorSpenders:
+		if len(data) > 0 {
+			return b, errLocatorDamage
+		}
+		return b, nil
+	case locatorTransactions:
+		if b.rows != b.transactions {
+			return b, errLocatorDamage
+		}
+	case locatorInputs, locatorOutputs:
+		n := 3 * (b.transactions + 1)
+		if len(data) < n || locator24(data) != 0 || locator24(data[n-3:]) != b.rows {
+			return b, errLocatorDamage
+		}
+		b.parents, data = data[:n], data[n:]
+	}
+	if len(data) != locatorStride*b.rows {
+		return b, errLocatorDamage
+	}
+	b.positions = data
+	// The builder checks order once. The authenticated on-disk group can be
+	// addressed in constant time without parsing any previous transactions.
+	return b, nil
+}
+
+func (b locatorBlock) checkOrder(id string) error {
+	for i := 3; i < len(b.parents); i += 3 {
+		if locator24(b.parents[i:]) <= locator24(b.parents[i-3:]) {
+			return errLocatorDamage
+		}
+	}
+	minLen := 10
+	if id == locatorInputs {
+		minLen = 41
+	} else if id == locatorOutputs {
+		minLen = 9
+	}
+	prev := 81 - minLen
+	for i := 0; i < len(b.positions); i += 3 {
+		n := locator24(b.positions[i:])
+		if n < prev+minLen || n > b.size-minLen {
+			return errLocatorDamage
+		}
+		prev = n
+	}
+	return nil
+}
+
+func (b locatorBlock) at(tx, child int) (offset, end, count int, err error) {
+	if tx < 0 || tx >= b.transactions || child < 0 {
+		return 0, 0, 0, errLocatorOrdinal
+	}
+	pos := tx
+	if len(b.parents) > 0 {
+		i := tx * 3
+		first, last := locator24(b.parents[i:]), locator24(b.parents[i+3:])
+		if first >= last || last > b.rows {
+			return 0, 0, 0, errLocatorDamage
+		}
+		count = last - first
+		if child >= count {
+			return 0, 0, 0, errLocatorOrdinal
+		}
+		pos = first + child
+	} else if child != 0 {
+		return 0, 0, 0, errLocatorOrdinal
+	}
+	i := pos * locatorStride
+	if i+3 > len(b.positions) {
+		return 0, 0, 0, errLocatorDamage
+	}
+	offset = locator24(b.positions[i:])
+	end = b.size
+	if i+6 <= len(b.positions) {
+		end = locator24(b.positions[i+3:])
+	}
+	if offset < 81 || end <= offset || end > b.size {
+		return 0, 0, 0, errLocatorDamage
+	}
+	return offset, end, count, nil
+}
+
+func (b locatorBlock) matches(target blockTarget, raw []byte) error {
+	if b.hash != target.HashRaw || !target.LocalHeader {
+		return errLocatorStale
+	}
+	if len(raw) != b.size || !bytes.Equal(raw[:80], target.ExpectedHeader) || sha256.Sum256(raw) != b.digest {
+		return fmt.Errorf("locator source differs from the checked Bitcoin bytes")
+	}
+	return nil
+}

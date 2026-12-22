@@ -37,10 +37,34 @@
     const age=observation?.details_age_milliseconds;
     return Number.isSafeInteger(age)&&age>=0?Math.floor(age/1000):null;
   }
+  // The header proof and peer estimate are refreshed every poll. Never use a
+  // stale body inventory or a peer height as proof of local coverage.
+  function headerProgress(snapshot){
+    const h=snapshot.header_fields,t=snapshot.timeline;
+    if(!h||!t)return null;
+    const at=h.through,target=t.target_height,estimate=height(target)&&target>0;
+    const verified=h.enabled===true&&height(at)&&hash(h.block_hash);
+    if(h.issue||verified&&t.tip_height===at&&hash(t.tip_hash)&&t.tip_hash.toLowerCase()!==h.block_hash.toLowerCase())
+      return unknown('Checked headers','unavailable','Header check needed',h.issue||'Header observations disagree.');
+    if(!verified){
+      if(estimate&&at===-1&&t.syncing&&!t.tip_known)return measured('Header sync',0,target,0,'syncing','Starting','Target is a peer estimate.');
+      return unknown('Checked headers','waiting','Waiting for checked headers','Local header verification is pending.');
+    }
+    if(estimate&&target>at){
+      return measured('Header sync',0,target,at+1,'syncing',h.paused?'Paused':h.offline?'Offline':t.syncing?'Syncing':'Catching up',
+        'Checked through block '+at.toLocaleString()+'. The peer estimate can change.');
+    }
+    if(t.syncing&&!estimate){
+      return {...unknown('Checked headers','syncing','Waiting for a peer estimate','A network target is needed for a percentage.'),percentageText:(at+1).toLocaleString()+' checked'};
+    }
+    return measured('Checked headers',0,at,at+1,'recorded',h.offline?'Offline · local coverage':h.paused?'Paused · local coverage':'Local coverage',
+      'Verified through block '+at.toLocaleString()+'. This measures the local chain only.');
+  }
   function coverage(def,snapshot){
     const id=def.id,label=id==='headers'?'Local headers':id==='block-height'?'Mapped heights':id==='blocks'?'Retained Raw coverage':'Indexed coverage';
     if(def.locked===true||(def.buildable===false&&id!=='headers'&&id!=='block-height'))return unknown(label,'unavailable','Unavailable',def.lock_reason||'This index does not expose an available block inventory.');
     const timeline=snapshot.timeline,observation=snapshot.observation;
+    if(id==='headers'){const current=headerProgress(snapshot);if(current)return current;}
     const age=detailsAgeSeconds(observation);
     const observed=text=>text+(age!==null?' · '+age+' s old':'')+(observation?.details_refreshing===true?' · refreshing':'');
     // A fully shipped map stands alone. A mixed map still relies on the
@@ -182,11 +206,14 @@
   }
   function describe(definition,snapshot,options={}){
     const def=definition||{},value=snapshot||{},observation=value.observation;
+    if(def.id==='headers'&&!def.locked&&options.healthy!==false&&!value.error&&!observation?.progress_error){
+      const current=headerProgress(value);if(current)return {coverage:current,run:null};
+    }
     const relevantError=(value.errors||[]).some(error=>typeof error==='string'&&(error.startsWith(def.id+':')||/^(live|run|browse|queue):/i.test(error)||(def.id?.startsWith('bitmap-')&&/^Bitmap profiles:/i.test(error))||(def.id==='blocks'&&/^Blocks migration:/i.test(error))));
     if(options.healthy===false||!snapshot||value.error||relevantError||observation?.progress_error||observation?.details_error){
       return {coverage:unknown('Indexed coverage','unavailable','Status unavailable','A successful local status observation is required.'),run:unknown('Run window','unavailable','Status unavailable','Current run status could not be observed.')};
     }
     return {coverage:coverage(def,value),run:runProgress(def,value)};
   }
-  return {describe,runProgress,detailsAgeSeconds};
+  return {describe,runProgress,detailsAgeSeconds,headerProgress};
 });

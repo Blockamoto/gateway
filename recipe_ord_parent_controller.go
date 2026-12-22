@@ -6,15 +6,11 @@ package main
 // relationship receipt. Selected Bitcoin transport supplies facts, not policy.
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"fmt"
 	"math"
 	"strings"
 )
-
-//go:embed recipes/protocols/ord-parent-satpoint-replay-from-bitcoin.json
-var nativeOrdParentControllerJSON []byte
 
 const nativeOrdParentControllerTemplateSHA256 = "f3cd93c13b242fe4555fcdf63250c71c343cf16681289d95e207e1d1d77fb07a"
 const nativeOrdParentControllerSelectionProfile = "gateway-ordinary-parent-satpoint-specialization-v1"

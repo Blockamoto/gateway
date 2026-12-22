@@ -5,7 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const help = require('../ui/shell/index-help-content.js');
 const file = path.resolve(__dirname, '../ui/shell/index-help-content.js');
-const ids = ['group:blocks','headers','blocks','block-height'];
+const ids = ['group:blocks','headers','blocks','block-height','locators.transactions','locators.inputs','locators.outputs','locators.spenders'];
 const text = card => card.paragraphs.join(' ');
 const rows = id => help.dependencies(id).dependencies;
 for (const id of ids) {

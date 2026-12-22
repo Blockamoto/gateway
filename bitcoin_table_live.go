@@ -106,6 +106,9 @@ func (s *tableSegments) appendLive(ctx context.Context, req tableSegmentRequest)
 		return nil, 400, fmt.Errorf("invalid Live window or owner")
 	}
 	fields, err := parseBitcoinFields(req.Fields)
+	if fields.has("expanded") {
+		return nil, 400, errLegacyExpansion
+	}
 	if err != nil {
 		return nil, 400, err
 	}

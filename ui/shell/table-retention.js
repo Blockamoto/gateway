@@ -71,7 +71,7 @@
       const ctl=controller;
       const blocks=selection.tracks.includes('source.block');
       title.textContent=manage?'Review saved data':blocks?'Disarm Blocks?':'Stop saving '+(ids.length===1?label(ids[0]):ids.length+' fields')+'?';
-      explain.textContent=blocks?'Selected fields will continue as extractions. Choose whether to keep the full blocks already saved.':
+      explain.textContent=blocks?'Locator tracks keep their positions. Reading the values later may require fetching the blocks again.':
         'Keeping data preserves the saved range for later use.';
       hint.textContent='Checking saved ranges and dependent lookups…';
       keep.disabled=true;show();
@@ -81,7 +81,9 @@
         review=info;keep.disabled=false;
         if(!info.ranges.length&&!manage){await finish(false);return;}
         const expanded=info.ranges.some(r=>r.fields?.includes('expanded')||r.fields?.includes('block'));
-        if(!blocks&&expanded)explain.textContent='Collapsing this expansion returns its bytes to the full block. The block stays available. Rebuilding the column takes another indexing pass.';
+        if(!blocks&&info.ranges.length&&info.ranges.every(r=>r.kind==='locator'))
+          explain.textContent='Remove the selected positions and their lookup data. Raw blocks, saved fields and other locator tracks stay in place.';
+        else if(!blocks&&expanded)explain.textContent='Collapsing this expansion returns its bytes to the full block. The block stays available. Rebuilding the column takes another indexing pass.';
         else if(!blocks&&info.ranges.length&&info.ranges.every(r=>r.kind.endsWith('calculation')))
           explain.textContent='Removing a result clears its saved columns. The recipe stays available. Rebuilding may require the original inputs.';
         else if(!blocks)explain.textContent='Removing an extraction discards its saved values. Rebuilding may require downloading the original blocks.';
@@ -120,7 +122,7 @@
           for(const id of row.fields||[])if(!['header','expanded'].includes(id))tracks.add(id==='block'?'source.block':id);
         }
         for(const id of tracks)add(label(id),[id],[]);
-        hint.textContent=ranges.length?'':'No saved RC9 fields in this profile.';
+        hint.textContent=ranges.length?'':'No saved fields in this profile.';
       }catch(e){if(!ctl.signal.aborted)hint.textContent=e.message;}
     }
     doc.addEventListener('gateway:manage-fields',browse);

@@ -3,20 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
-	_ "embed"
 	"fmt"
 	"strconv"
 	"sync"
 )
-
-//go:embed recipes/builtins/headers.json
-var builtinHeaderJSON []byte
-
-//go:embed recipes/builtins/raw-blocks.json
-var builtinRawBlockJSON []byte
-
-//go:embed recipes/builtins/block-height.json
-var builtinBlockHeightJSON []byte
 
 var builtinSourceRetentionOnce [3]sync.Once
 var builtinSourceRetentionPrograms [3]*recipeProgram

@@ -702,14 +702,11 @@ func appendCheckedHeaderBatch051(ctx context.Context, path string, count int64, 
 			e = verifyConnectedHeaderWithReader(read, count, h)
 		}
 		if e == nil {
-			var record []byte
-			record, e = recipeNativeHeaderBytes(ctx, count, h)
-			if e != nil {
-				return rollback(e)
-			}
+			// The connected header just checked is already the complete
+			// 80-byte record. No formula or secondary copy is needed.
 			var written int
-			written, e = f.Write(record)
-			if e == nil && written != len(record) {
+			written, e = f.Write(h)
+			if e == nil && written != len(h) {
 				e = io.ErrShortWrite
 			}
 		}

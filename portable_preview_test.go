@@ -16,7 +16,7 @@ func TestPortablePreviewDeniesProductionBrowserRouting(t *testing.T) {
 	for _, body := range []string{`{"action":"browser-routing","enabled":true,"consent":true}`, `{"action":"browser-routing","enabled":false,"consent":true}`, `{"action":"register-native","consent":true}`} {
 		w := httptest.NewRecorder()
 		a.handleSetup(w, httptest.NewRequest("POST", "/api/v1/setup", strings.NewReader(body)))
-		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "TESTING-PREVIEW.md") {
+		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), portablePreviewRoutingReason) {
 			t.Fatal(w.Code, w.Body.String())
 		}
 	}
@@ -24,6 +24,13 @@ func TestPortablePreviewDeniesProductionBrowserRouting(t *testing.T) {
 		result := a.configureBrowserRouting(enabled)
 		if result.Complete || len(result.Steps) != 1 || result.Steps[0].Success || result.Steps[0].ID != "portable-preview" {
 			t.Fatal(result)
+		}
+	}
+	for _, handler := range []http.HandlerFunc{a.handleSystemGOD, a.handleSystemOND, a.handleSystemBitcoinDomain} {
+		w := httptest.NewRecorder()
+		handler(w, httptest.NewRequest("POST", "/", strings.NewReader("invalid")))
+		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), portablePreviewRoutingReason) {
+			t.Fatal(w.Code, w.Body.String())
 		}
 	}
 	entries, err := os.ReadDir(a.dataDir)

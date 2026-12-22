@@ -12,13 +12,22 @@ import (
 
 func TestShellAssetRevalidation(t *testing.T) {
 	a := &app{}
-	for _, name := range []string{"table-formulas.js", "table-field-library.js", "examples/table-index-address.json", "table-scan.js", "examples/table-state-utxo.json", "theme.css", "gateway-mark.svg", "recipe-help.html"} {
+	for _, name := range []string{"table-formulas.js", "table-locators.js", "table-track-jobs.js", "table-scan.js", "table-calculations.js", "theme.css", "gateway-mark.svg", "recipe-help.html"} {
 		t.Run(name, func(t *testing.T) {
 			file := "ui/shell/" + name
-			if strings.HasPrefix(name, "examples/") {
-				file = name
+			assets := gatewayShell
+			if strings.HasPrefix(name, "recipe-") {
+				assets = legacyRecipeShell
+				if !legacyRecipeAssets {
+					w := httptest.NewRecorder()
+					a.handleShellAsset(w, httptest.NewRequest("GET", "/shell/"+name, nil))
+					if w.Code != http.StatusNotFound {
+						t.Fatal("portable build shipped legacy help")
+					}
+					return
+				}
 			}
-			data, err := gatewayShell.ReadFile(file)
+			data, err := assets.ReadFile(file)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -101,5 +110,30 @@ func BenchmarkShellAssetTransfer(b *testing.B) {
 			}
 			b.ReportMetric(float64(sum)/float64(b.N), "body-bytes/op")
 		})
+	}
+}
+
+func TestRC10UnbundledPresets(t *testing.T) {
+	a := &app{}
+	for _, name := range []string{
+		"inscription-viewport.js", "bitmap-workspace.js", "index-recipe-tracks.js", "recipe-flow-starters.js",
+		"recipe-ord-flow.js", "recipe-ord-properties-flow.js", "recipe-wizard.js", "utxo-panel.js", "sat-view.js",
+		"table-field-library.js", "table-imports.js", "table-imports.css", "table-inscriptions-example.js",
+		"examples/table-match-districts.json", "examples/table-match-inscriptions.json", "examples/table-match-parcels.json",
+		"examples/table-state-address.json", "examples/table-state-movements.json", "examples/table-state-ranges.json", "examples/table-state-utxo.json",
+		"examples/table-index-address.json", "examples/table-index-outpoints.json", "examples/table-index-chain.json",
+		"examples/table-index-scripts.json", "examples/table-index-issuance.json",
+	} {
+		req := httptest.NewRequest("GET", "/shell/"+name, nil)
+		w := httptest.NewRecorder()
+		a.handleShellAsset(w, req)
+		if w.Code != http.StatusNotFound {
+			t.Errorf("%s was served (%d)", name, w.Code)
+		}
+		for _, file := range []string{name, "ui/shell/" + name} {
+			if _, err := gatewayShell.ReadFile(file); err == nil {
+				t.Errorf("still embedded %s", file)
+			}
+		}
 	}
 }

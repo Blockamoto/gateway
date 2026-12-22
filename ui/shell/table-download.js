@@ -23,6 +23,7 @@
     assert(res.ok,data.error||'Could not check the saved data.');
     return data;
   }
+  const includes=(fields,scope)=>fields.includes(scope)||!!host.GatewayTableSegments?.hasScope?.(fields,scope);
   function required(scope,fields){
     const optional={inputs:['script_sig'],outputs:['value_sats','script_pubkey']};
     return [scope,...(optional[scope]||[]).filter(k=>fields.includes(k))];
@@ -30,7 +31,8 @@
   function missing(source,scope,from,to){
     const gaps=[];
     for(const key of required(scope,source.fields)){
-      const spans=source.fields.includes(key)?source.field_coverage?.[key]??(key==='header'?[source]:source.coverage):[];
+      const spans=includes(source.fields,key)?source.field_coverage?.[key]??
+        (key==='header'?[source]:source.coverage??(good(source.state)?[source]:[])):[];
       const gapsForKey=writer.coverage({from,to,spans});
       if(gapsForKey.length)gaps.push(names[key]+' · '+gapsForKey.slice(0,3).map(span).join(', ')+(gapsForKey.length>3?'…':''));
     }
@@ -39,7 +41,7 @@
   function bitcoinSource(data,scope){
     const {revision,from,to}=data;
     const segmented=!!data.id;
-    const key=segmented?'segments':'bitcoin-fields';
+    const key=segmented?(data.live?'live':'segments'):'bitcoin-fields';
     const params=segmented?{id:data.id,revision}:{revision};
     const fields=data.fields||[];
     const last=segmented?data.verified_through:to;
@@ -50,7 +52,9 @@
         ['ready','active','resume','blocked'].includes(current.state):good(current.state)),stale);
     };
     return {from,to:last,scope,revision,check,fields,kind:segmented?'Long run':'Bitcoin data',
-      scopes:scopes.map(k=>[k,names[k],!fields.includes(k)]),
+      metadata:{stored_fields:fields,...(segmented?{source_id:data.id,live:!!data.live}:{}),
+        checked_from:from,checked_through:last,coverage:data.coverage||[{from,to:last}],...(data.field_coverage?{field_coverage:data.field_coverage}:{})},
+      scopes:scopes.map(k=>[k,names[k],!includes(fields,k)]),
       gaps:(s,a,b)=>missing(segmented?{fields,coverage:usable?[{from,to:last}]:[],from,to:last}:data,s,a,b),
       async rows({scope,from:a,to:b,signal,progress}){
         assert(usable,stale);
@@ -189,13 +193,18 @@
       const target=source?.repair;panel.close();target?.();
     });
     controls.append(marked,all,repair);
-    actions.append(cancel,preview,save);
+    const receipt=button('export-receipt','Download source details',()=>download(true),
+      'Save the range, checked source revision, selected fields and CSV checksum as JSON.');
+    receipt.hidden=true;
+    actions.append(cancel,preview,receipt,save);
     panel.append(title,bounds,controls,info,note,summary,actions);
     let source=null,ctrl=null,prepared=null;
     const projection=(target,range,names)=>columns(range.scope,names,recipe?.(),target.metadata?.mode);
     function busy(flag){
       preview.hidden=flag;cancel.hidden=!flag;
       save.disabled=flag||!prepared;
+      receipt.hidden=!prepared||prepared.range.format!=='csv';
+      receipt.disabled=save.disabled;
       for(const x of [scope,format,from,to,marked,all,repair])x.disabled=flag;
     }
     function rangeOf(a,b){from.value=String(a);to.value=String(b);invalidate();}
@@ -221,7 +230,7 @@
       save.textContent='Download '+format.value.toUpperCase();
       info.textContent=(source.snapshot?'Whole snapshot at block '+fmt(source.to)+'. ': 'Includes all rows in original order, across pages. ')+
         'Hidden columns are omitted. The current order applies within each level. '+
-        (format.value==='csv'?'CSV protects formula-like text and long identifiers. Choose JSON for exact types and provenance.':
+        (format.value==='csv'?'CSV protects formula-like text and long identifiers. After preview, download source details separately. JSON keeps exact types.':
         'JSON includes the source revision. Exact large integers are stored as decimal strings.');
       try{choice();notify(text);}
       catch(e){notify(e.message,true);preview.disabled=true;repair.hidden=!source.repair;}
@@ -251,19 +260,27 @@
         const blob=writer.encode({format:range.format,meta,rows,columns:visible.length?visible:undefined});
         const suffix=target.snapshot?'as-of-'+range.to:range.from+'-'+range.to;
         const filename='gateway-'+range.scope.replace(/[^a-z0-9_-]/gi,'_')+'-'+suffix+'.'+range.format;
-        prepared={range,blob,filename,fields,visible};
+        prepared={range,blob,filename,fields,visible,meta};
         heading.textContent=fmt(rows.length)+' rows · '+fmt(visible.length)+' fields · '+fmt(blob.size)+' bytes';
         keys.textContent=visible.join(' · ');summary.hidden=false;
         notify(rows.length?'Range checked. Ready to download.':'Range checked. No matching records.');
       }catch(e){if(ctrl===c)notify(e.message,true);}
       finally{if(ctrl===c){ctrl=null;busy(false);}}
     }
-    async function download(){
+    async function download(details=false){
       if(!prepared||!source||ctrl)return;
-      const {range,blob,filename}=prepared;
+      let {range,blob,filename,meta}=prepared;
       const c=ctrl=new AbortController();
       try{
         busy(true);notify('Checking for changes…');
+        if(details){
+          assert(range.format==='csv','Preview a CSV export before downloading source details.');
+          const sha256=await host.GatewayTableRuns.sha(new Uint8Array(await blob.arrayBuffer()));
+          c.signal.throwIfAborted();
+          const description={format:'gateway.export-source/1',file:filename,bytes:blob.size,sha256,...meta};
+          blob=new Blob([JSON.stringify(description,(_,v)=>typeof v==='bigint'?v.toString():v,2)+'\n'],{type:'application/json;charset=utf-8'});
+          filename+='.source.json';
+        }
         await source.check(c.signal,range);
         c.signal.throwIfAborted();
         assert(JSON.stringify(prepared.visible)===JSON.stringify(projection(source,range,prepared.fields)),

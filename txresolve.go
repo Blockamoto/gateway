@@ -8,6 +8,7 @@ import (
 )
 
 type txResolutionView struct {
+	Lookup              *explorerLookup `json:"lookup,omitempty"`
 	TxIndex             int             `json:"tx_index"`
 	ResolutionState     string          `json:"resolution_state,omitempty"`
 	Note                string          `json:"note,omitempty"`

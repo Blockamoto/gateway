@@ -16,6 +16,7 @@ const tableInputsRoute = "/api/v1/table/inputs"
 // network read, but cannot publish any of the intermediate vectors here.
 // A checked header-range receipt binds the operation to the selected chain.
 type tableInputPin struct {
+	Live     bool   `json:"live,omitempty"`
 	ID       string `json:"id"`
 	Revision string `json:"revision"`
 }
@@ -71,7 +72,7 @@ func (s *tableSegments) inputSource(ctx context.Context, ref tableInputPin) (tab
 	if !recipeStoreHashValid(ref.ID) || !recipeStoreHashValid(ref.Revision) {
 		return empty, fmt.Errorf("pin a complete saved source")
 	}
-	value, _, err := s.read(ctx, url.Values{"id": {ref.ID}, "revision": {ref.Revision}}.Encode(), nil)
+	value, _, err := s.readSegment(ctx, url.Values{"id": {ref.ID}, "revision": {ref.Revision}}.Encode(), nil, ref.Live)
 	if err != nil {
 		return empty, err
 	}

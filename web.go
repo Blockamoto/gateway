@@ -163,8 +163,10 @@ func (a *app) searchQueryContext(ctx context.Context, q string) (searchResponse,
 				return searchResponse{}, err
 			}
 			out.Kind, out.Block = "block", &v
-		} else if tx, err := a.resolveTransactionViaOverlayContext(ctx, q); err == nil {
+		} else if tx, located, err := a.explorerTransaction(ctx, q); err == nil {
 			out.Kind, out.Tx = "transaction", &tx
+		} else if located {
+			return searchResponse{}, err
 		} else {
 			// A raw block hash is sufficient to ask Bitcoin directly even before
 			// local headers catch up. If this is a transaction and no BOD peer can
@@ -172,7 +174,7 @@ func (a *app) searchQueryContext(ctx context.Context, q string) (searchResponse,
 			// treating peer ignorance as a proven negative.
 			v, berr := a.fetchAndDecodeContext(ctx, q)
 			if berr != nil {
-				return searchResponse{}, fmt.Errorf("64-character value did not resolve as a transaction or block: %v", berr)
+				return searchResponse{}, fmt.Errorf("Transaction search failed. %v. Block search failed. %v", err, berr)
 			}
 			out.Kind, out.Block = "block", &v
 		}

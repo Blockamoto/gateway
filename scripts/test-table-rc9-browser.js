@@ -123,6 +123,50 @@ async function run(){
       assert.deepEqual(v.fields.output_index,[0,0,0,0,1]);
       assert.equal(String(v.fields[name][0].$integer??v.fields[name][0]),again?'10000000040':'5000000020');
       if(again)assert(!Object.hasOwn(v.fields,'Adjusted'));
+    }else if(stage==='export'){
+      const source=(await api('table/segments')).runs.find(s=>s.fields.includes('outputs.value_sats'));
+      await until(async()=>(await api('table/segments')).runs.some(s=>s.state==='ready'));
+      await hit(el('tf-index'));await hit(el('tf-segment-tab'));
+      await el('tf-segment-picker').selectOption(source.id);
+      await hit(el('tf-segment-export'));
+      const field=id=>el('tf-export-'+id);
+      await field('scope').selectOption('outputs');
+      await hit(field('all'));await field('format').selectOption('csv');
+      await hit(field('preview'));await field('stop').waitFor({state:'hidden'});
+      assert(await field('save').isEnabled(),await field('dialog').innerText());
+      const data=async id=>{
+        const waiting=page.waitForEvent('download');await hit(field(id));const file=await waiting;
+        const content=require('node:fs').readFileSync(await file.path());await file.delete();
+        return content;
+      };
+      const csv=await data('save'),meta=JSON.parse(await data('receipt'));
+      assert.equal(meta.source_id,source.id);assert.equal(meta.revision,source.revision);
+      assert.deepEqual([meta.from,meta.to,meta.row_count],[168,170,5]);
+      assert.equal(require('node:crypto').createHash('sha256').update(csv).digest('hex'),meta.sha256);
+      assert(csv.toString().includes('5000000000'));
+      await field('format').selectOption('json');await hit(field('preview'));await field('stop').waitFor({state:'hidden'});
+      const json=JSON.parse(await data('save'));
+      assert.deepEqual(json.rows.map(r=>r.height),[168,169,170,170,170]);assert.equal(json.metadata.source_id,source.id);
+    }else if(stage==='explorer'){
+      const post=async (path,data)=>{
+        const res=await fetch(new URL('/api/v1/'+path,origin),{method:'POST',body:JSON.stringify(data),headers:{'Content-Type':'application/json'}});
+        const v=await res.json();assert(res.ok,JSON.stringify(v).slice(0,250));return v;
+      };
+      await arm(track('transactions.txid'),true);await range(168,170);await play();
+      const r=(await api('table/segments')).runs.find(s=>s.fields.includes('transactions.txid'));
+      const {id,revision}=r;
+      const selection={source:{kind:'segments',id,revision},table:'transactions',field:'txid'};
+      const info=await post('table/secondary',{...selection,action:'build',manual:true});
+      assert.equal(info.indexes[0].state,'ready');
+      const block=(await post('navigate',{address:'170.bitcoin'})).resource.block;
+      const txid=block.transactions[1].txid;
+      const tx=(await post('navigate',{address:txid})).resource.transaction;
+      assert.deepEqual([tx.height,tx.tx_index,tx.transaction.txid,tx.lookup.source.id],[170,1,txid,id]);
+      assert(tx.transaction_verified);
+      await page.goto('/?resolve='+txid,{waitUntil:'domcontentloaded'});
+      const detail=ws.locator('[data-explorer-source]').first();
+      await detail.waitFor();assert.match(await detail.textContent(),/Table · TX ID/);
+      console.log('Lookup',await detail.textContent());
     }else if(stage==='lookups'){
       await until(async()=>(await api('table/segments')).runs.some(s=>s.state==='ready'));
       await hit(el('tf-track-new-index'));

@@ -2,9 +2,9 @@
 // A formula's read set is separate from its saved result. The header receipt
 // pins the chain. Any other reads are local unless the job grants peer access.
 (function(host){
-  const column=k=>!!host.GatewayTableSegments?.isColumn(k);
+  const column=k=>!!host.GatewayTableSegments?.isColumn?.(k);
   const has=(keys,scope)=>host.GatewayTableSegments.hasScope(keys,scope);
-  const pin=({id,revision})=>({id,revision});
+  const pin=({id,revision,live})=>live?{id,revision,live:true}:{id,revision};
   function needs(book,fields){
     if(!book?.fields||fields.includes('block')||fields.includes('operations')||book.config?.child)return null;
     const keys=new Set();
@@ -132,7 +132,7 @@
     async function load(g,item,signal,request){
       if(cache.get(g)?.item===item)return cache.get(g);
       const path='/api/v1/table/'+(item.live?'live/':'')+'calculations';
-      const v=await (await request(path,pin(item),signal)).json();
+      const v=await (await request(path,{id:item.id,revision:item.revision},signal)).json();
       ensure(v.id===item.id&&v.revision===item.revision&&v.state==='ready'&&v.values_hash===item.values_hash&&
         v.source_id===item.source_id&&v.source_revision===item.source_revision&&v.from===item.from&&v.to===item.to&&
         v.values?.head?.block_hash===item.block_hash&&v.values.head.height===item.to&&

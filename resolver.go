@@ -314,7 +314,7 @@ func (a *app) resolveLocalTargetContext(ctx context.Context, input string) (loca
 		}
 		result = searchResponse{Kind: "block", Block: &view}
 	case t.Kind == "outpoint" || t.Kind == "raw_satpoint":
-		tx, e := a.resolveTransactionViaOverlay(t.TxID)
+		tx, _, e := a.explorerTransaction(ctx, t.TxID)
 		if e != nil {
 			return localResolveResponse{}, e
 		}

@@ -16,7 +16,7 @@ func TestRC9FormulaInputs(t *testing.T) {
 		if r.State != "ready" {
 			t.Fatal(r)
 		}
-		return tableInputPin{r.ID, r.Revision}
+		return tableInputPin{ID: r.ID, Revision: r.Revision}
 	}
 	anchor := save()
 	q := tableInputRequest{tableInputPin: anchor, Height: 0, Limit: 2, Fields: []string{"header", "transactions", "outputs", "value_sats", "script_pubkey"}, Parts: []string{"transactions", "outputs"}}

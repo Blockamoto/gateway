@@ -34,7 +34,7 @@ A field shown only on loaded rows has no saved coverage. Field coverage and Time
 
 ## Search a saved column
 
-Create a [secondary index](TABLE-SECONDARY-INDEXES.md) with **＋** beside **Table**. Select a field and name the tab, even before saving any rows. Keep automatic building on to add the lookup when indexing that field. You can also search the saved values before building an index. **Index → Secondary indexes** manages existing lookups independently of your recipe. Each search covers one selected source and lists the checked ranges when coverage is partial. Matches retain their original positions.
+Create an [index](TABLE-SECONDARY-INDEXES.md) with **＋** beside **Table**. Select a field and name the tab, even before saving any rows. Keep automatic building on to add the lookup when indexing that field. You can also search the saved values before building an index. **Index → Indexes** manages existing lookups independently of your recipe. Each search covers one selected source and lists the checked ranges when coverage is partial. Matches retain their original positions.
 
 ## Export the selected Bitcoin rows
 
@@ -58,7 +58,7 @@ Once every saved chunk has been checked, select **Calculate** on the run or sele
 
 ## Column order in downloads
 
-Use a heading's dotted handle to drag, move or hide a column. Its menu also restores hidden columns or resets the order. The original Bitcoin positions, recipe and order in Fields stay intact. Table and saved calculation downloads use the column order for each level. Hidden columns are omitted. Parent coordinates and source-only properties may also occur in an exported row. A calculation result has its own column controls. For a [secondary index](TABLE-SECONDARY-INDEXES.md#filter-arrange-and-download-results), the download also follows the filters and sort across all pages.
+Use a heading's dotted handle to drag, move or hide a column. Its menu also restores hidden columns or resets the order. The original Bitcoin positions, recipe and order in Fields stay intact. Table and saved calculation downloads use the column order for each level. Hidden columns are omitted. Parent coordinates and source-only properties may also occur in an exported row. A calculation result has its own column controls. For an [index](TABLE-SECONDARY-INDEXES.md#filter-arrange-and-download-results), the download also follows the filters and sort across all pages.
 
 ## Reading the grid
 

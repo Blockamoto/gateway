@@ -129,7 +129,8 @@ def build(stage):
     for item in (audit, win / "release-bootstrap.json", stage / "commit.txt", stage / "tree.txt"):
         shutil.copyfile(item, evidence / item.name)
     (result / "docs").mkdir()
-    shutil.copyfile(src / "docs" / "RC9-BRIEF.md", result / "docs" / "RC9-BRIEF.md")
+    for name in ("RC9-BRIEF.md", "RC9-IMPLEMENTATION.md"):
+        shutil.copyfile(src / "docs" / name, result / "docs" / name)
     shutil.copyfile(src / "Gateway-RC9-079-Scope-Guide.md", result / "Gateway-RC9-079-Scope-Guide.md")
     checksums(result, (f for f in result.rglob("*") if f.is_file()))
     sp.run(verify, cwd=ROOT, env=env, check=True)

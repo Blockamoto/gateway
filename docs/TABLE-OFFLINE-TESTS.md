@@ -37,7 +37,7 @@ The public fixture in `testdata/table-0-170.bin` is a 38,530-byte sequence of Bi
 - Field formulas, original positions, byte offsets, witness data, frozen 0.7.9 block hash references and JSON/CSV export.
 - Match and state recipes, including repeated instructions, public message and parcel examples, range allocation, spent outputs, rollback and scan pages.
 - Header, body and field selection, sparse reads, restart without original block files, revisions, concurrent replacement, damage detection, additive backfill and resumable chunks.
-- [Secondary indexes](TABLE-SECONDARY-INDEXES.md), including exact counts, missing values, repeated keys, page order, cancelled builds, damage, repair and Live expiry.
+- [Indexes](TABLE-SECONDARY-INDEXES.md), including exact counts, missing values, repeated keys, page order, cancelled builds, damage, repair and Live expiry.
 - Embedded Table assets and the worker security policy. Executing custom JavaScript inside a browser worker needs a separate browser run.
 
 Keep the repository fixtures intact, including `experiment-b/fixtures/{0,1}.raw`, `testdata/table-header-reference-079.json`, `testdata/table-0-170.bin`, `docs/bitmap-evidence`, the example recipes and embedded assets. The runner does not fetch replacements.

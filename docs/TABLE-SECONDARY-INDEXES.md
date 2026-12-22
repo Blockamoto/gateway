@@ -13,7 +13,7 @@ Use **＋** on the left of the page controls to create an index tab. Select a le
 ## Try it before saving any data
 
 1. In Table choose **＋ → Outputs → Value (sats)**. Name the tab **Amounts**, select Live if you want new saves to update the lookup, and save.
-2. In Timeline, arm **Blocks → Transactions → Outputs → Value (sats)**. Select 0–170. Press **Play**. Look for **Secondary index · Amounts** before pressing **Start**.
+2. In Timeline, arm **Blocks → Transactions → Outputs → Value (sats)**. Select 0–170. Press **Play**. Look for **Index · Amounts** before pressing **Start**.
 3. Open **Amounts**. If there are multiple saved sources, select blocks 0–170. Search **Equals** for `4000000000`. The match is block 170, transaction 1, output 1. Choose **Table** beside it to return to that position.
 4. Try **Equals** for `420` on the same source. With complete coverage, there are zero matches in these 171 blocks. On a partial source the answer covers only the displayed ranges.
 
@@ -29,19 +29,19 @@ For partial coverage, read the checked spans before choosing **Export checked ro
 
 ## Manage saved indexes
 
-Use **Table → Index → Secondary indexes**. Select the saved source, table and field. Search once or choose **Build index** to keep a sorted lookup for later. You can use the same search and order in either case. The line above the results says whether Gateway scanned the saved rows or used the index.
+Use **Table → Index → Indexes**. Select the saved source, table and field. Search once or choose **Build index** to keep a sorted lookup for later. You can use the same search and order in either case. The line above the results says whether Gateway scanned the saved rows or used the index.
 
 A lookup belongs to one saved source. For instance, an amount index on a 171-block source answers questions about those 171 blocks. It makes no claim about a gap, an overlapping source or the rest of Bitcoin. The advanced dialog also works without a named tab. Use **Remove** here to drop a saved lookup while preserving its source rows.
 
 ## Try it on blocks 0–170
 
 1. Save **Bitcoin data** for blocks 0 through 170 with **Transactions**, **Outputs** and **Amounts**. You can also use a verified long run containing those fields.
-2. In **Secondary indexes** choose that source, **Outputs** and **Value (sats)**. Choose **Range** and **Integer**. Set the lower bound to `1000000000` inclusive and the upper bound to `5000000000` exclusive. Use descending order.
+2. In **Indexes** choose that source, **Outputs** and **Value (sats)**. Choose **Range** and **Integer**. Set the lower bound to `1000000000` inclusive and the upper bound to `5000000000` exclusive. Use descending order.
 3. Search. The first row represents 40 BTC at block 170, TX index 1, output 1. The second represents 10 BTC at block 170, TX index 1, output 0. **Table** jumps to the original position when there is a block location.
 4. Choose **Build index**. Repeat the search and compare the two positions. Choose **Equals** and search for `5000000000` to see 171 matches for exactly 50 BTC. Page forward and backward. Search for `420` to see an example of a checked range with zero matches.
 5. Close Gateway, reopen it and recheck the primary source if prompted. Search again. **Remove** asks for confirmation and leaves the saved Bitcoin rows intact.
 
-To try a formula column, save **All fields** in Bitcoin data for the same range. Open **Fields → Field library** and add **Block output sats** with its dependency. Then [create **Cumulative output sats** as a custom Blocks formula](TABLE-FORMULAS.md#add-transactions-and-carry-a-total-across-blocks). In **Index → Calculate** run **Current Table formulas** on the complete range and save the result. Back in **Secondary indexes** choose that calculation, **Blocks** and **Cumulative output sats**, then search for exactly `860000000000`. A saved result can be inspected before replay. Use **Calculate → Replay** to verify it in the current session. Building a lookup never runs an imported function or upgrades a saved result to verified.
+To try a formula column, save **All fields** in Bitcoin data for the same range. Open **Fields → Field library** and add **Block output sats** with its dependency. In Blocks create `Cumulative output sats = SUM_BEFORE([Block output sats]) + [Block output sats]`. In **Index → Calculate** run **Current Table formulas** on the complete range and save the result. Back in **Indexes** choose that calculation, **Blocks** and **Cumulative output sats**, then search for exactly `860000000000`. A saved result can be inspected before replay. Use **Calculate → Replay** to verify it in the current session. Building a lookup never runs an imported function or upgrades a saved result to verified.
 
 ## What the lookup covers
 

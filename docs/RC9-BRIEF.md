@@ -1,7 +1,7 @@
 # Gateway 0.8.0 RC9 · Implementation brief
 
 **First pass · 21 December 2026**  
-Audience: builders and testers of the Windows release candidate. This document specifies the target. Use the implementation report and tests to judge what has shipped. An unchecked requirement is still open.
+This brief is for builders and testers of the Windows release candidate. This document specifies the target. Use the [implementation guide](RC9-IMPLEMENTATION.md) and tests to judge what has shipped. An unchecked requirement is still open.
 
 ## Purpose
 

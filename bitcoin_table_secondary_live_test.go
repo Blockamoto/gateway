@@ -349,13 +349,35 @@ func TestRC9ManualAndLive(t *testing.T) {
 		report = secondaryDescription{}
 		secondaryCall(t, h, q, 200, &report)
 	}
+	inventory := func() storedLookups {
+		var list storedLookups
+		secondaryCall(t, h, secondaryRequest{Action: "inventory"}, 200, &list)
+		if list.Unavailable != 0 {
+			t.Fatalf("incomplete inventory %+v", list)
+		}
+		return list
+	}
+	if len(inventory().Rows) != 0 {
+		t.Fatal("an empty inventory created an index")
+	}
+	secondaryCall(t, h, secondaryRequest{Action: "inventory", Source: q.Source}, 400, nil)
 	call("build", "", true)
+	list := inventory()
+	if len(list.Rows) != 1 || !list.Rows[0].Available || list.Rows[0].Index.State != "ready" || !list.Rows[0].Index.Manual ||
+		list.Rows[0].Index.Field != "height" || list.Rows[0].Index.ETag != report.Indexes[0].ETag ||
+		list.Rows[0].secondarySource != q.Source || !recipeStoreHashValid(list.Rows[0].Key) {
+		t.Fatalf("bad manual lookup %+v", list)
+	}
 	if len(report.Indexes) != 1 || !report.Indexes[0].Manual {
 		t.Fatal(report.Indexes)
 	}
 	st = appendTo(st, 1)
 	q = secondaryLiveHeight(st)
 	checkLiveHeights(t, h, st, "scan")
+	changed := inventory()
+	if len(changed.Rows) != 1 || changed.Rows[0].Index.State != "stale" || changed.Rows[0].Key != list.Rows[0].Key {
+		t.Fatal(changed)
+	}
 	call("policy", report.Indexes[0].ETag, false)
 	if report.Indexes[0].Manual {
 		t.Fatal(report.Indexes)
@@ -366,7 +388,7 @@ func TestRC9ManualAndLive(t *testing.T) {
 	var current secondaryDescription
 	secondaryCall(t, h, secondaryRequest{Action: "describe", Source: q.Source}, 200, &current)
 	call("remove", current.Indexes[0].ETag, false)
-	if len(report.Indexes) != 0 {
+	if len(report.Indexes) != 0 || len(inventory().Rows) != 0 {
 		t.Fatal("retained lookup")
 	}
 	checkLiveHeights(t, h, st, "scan")

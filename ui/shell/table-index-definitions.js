@@ -534,6 +534,31 @@
       confirm(bound);
       return project(bound,s,data);
     }
+    // An index may also have been built directly on a saved source, or
+    // outlive the workbook that created it. Never infer a tab from its name.
+    const inventoryPins=new WeakMap();
+    async function inventory(signal){
+      const report=await call({action:'inventory'},signal);
+      check(Array.isArray(report.rows)&&valid(report.unavailable),changed);
+      const rows=report.rows.map(row=>{
+        const {index,key}=row;
+        check(/^[a-f0-9]{64}$/.test(key)&&index?.field&&index.table&&index.etag&&
+          valid(row.from)&&valid(row.to)&&row.to>=row.from&&Array.isArray(row.coverage),changed);
+        const s={...row,table:index.table,field:index.field};
+        if(row.available)inventoryPins.set(s,{source:pin(s),table:index.table,field:index.field,previous:index.etag});
+        return s;
+      });
+      return {rows,unavailable:report.unavailable};
+    }
+    async function editStored(s,live,signal){
+      const q=inventoryPins.get(s);
+      check(q&&equalPin(q.source,s)&&q.table===s.table&&q.field===s.field&&q.previous===s.index?.etag,changed);
+      const data=await call(live==null?{...q,action:'remove'}:{...q,action:'policy',manual:!live},signal);
+      check(equalPin(q.source,data.source)&&Array.isArray(data.indexes),changed);
+      const after=data.indexes.find(i=>i.table===q.table&&i.field===q.field);
+      check(live==null?!after:after&&!!after.manual===!live,changed);
+      inventoryPins.delete(s);changedRows();
+    }
     async function dropLookup(id,s,signal){
       const bound=active(id);
       checkSource(bound,s);
@@ -616,7 +641,7 @@
     if(channel)channel.onmessage=()=>fire('data');
     const broadcast=()=>channel?.postMessage('changed');
     const changedRows=()=>{fire('data');broadcast();};
-    return {list,fields,save,remove,describe,resolve,filter,build,reveal,subscribe,secondary,onSave,register,setPolicy,dropLookup,
+    return {list,fields,save,remove,describe,resolve,filter,build,reveal,subscribe,secondary,onSave,register,setPolicy,dropLookup,inventory,editStored,
       globalKey:preferred,globalSources,buildGlobal,
       installed:()=>fire('definitions'),changed:()=>fire('data'),changedRows};
   }

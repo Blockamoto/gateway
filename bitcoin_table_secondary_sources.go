@@ -34,6 +34,11 @@ func (src secondarySource) valid() bool {
 // Use the same catalogue and source checks as the three saved-data tabs.
 // The list is advisory. Every actual operation reopens the pinned revision.
 func (s *tableSegments) secondarySources(ctx context.Context) (any, error) {
+	list, err := s.secondaryOptions(ctx)
+	return map[string]any{"sources": list}, err
+}
+
+func (s *tableSegments) secondaryOptions(ctx context.Context) ([]secondaryOption, error) {
 	list := []secondaryOption{}
 	var issues []string
 	include := func(kind, id, revision string, from, to int64, name, state string) *secondaryOption {
@@ -128,7 +133,7 @@ func (s *tableSegments) secondarySources(ctx context.Context) (any, error) {
 	for _, name := range issues {
 		include("bitcoin", "", "", 0, -1, name, "unavailable")
 	}
-	return map[string]any{"sources": list}, ctx.Err()
+	return list, ctx.Err()
 }
 
 // Recheck the original hash column directly while the source lock is held.

@@ -123,7 +123,7 @@ async function checkFormula(cold){
     if(url.pathname.endsWith('/fetch'))errors.push('Unexpected fetch');
     const data=req.postDataJSON();
     if(url.pathname==='/api/v1/table/imports'&&data?.action==='list')return r.continue();
-    if(!['verify','describe','sources','filter'].includes(data?.action)&&!url.pathname.endsWith('/global'))writes.push([url.pathname,data?.action]);
+    if(!['verify','describe','sources','inventory','filter'].includes(data?.action)&&!url.pathname.endsWith('/global'))writes.push([url.pathname,data?.action]);
   }
   return r.continue();
  });

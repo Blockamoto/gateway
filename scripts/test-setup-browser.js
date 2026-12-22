@@ -193,6 +193,8 @@ async function run(){
   assert.equal(await id('core-rpc').isChecked(),true);
   await id('choose-blocks').click();
   await id('mount').uncheck();await id('core-rpc').uncheck();
+  assert.equal(await id('index-limit').inputValue(),'0');
+  await id('index-limit').fill('8193');
   const originalFolder=indexDir,attemptStart=mutations.length;
   const folderWrites=()=>mutations.slice(attemptStart).filter(x=>x.path==='/api/v1/setup/index-folder').length;
   await next();await id('error').getByText(/Choose Core RPC/).waitFor();
@@ -205,6 +207,7 @@ async function run(){
   await id('core-rpc').uncheck();await id('mount').check();
   settingsFailure=true;await next();await id('error').getByText(/Settings could not/).waitFor();
   settingsFailure=false;await next();await id('headers').waitFor();
+  assert.equal(settings.index_limit_mb,8193,'Folder selection saves the same index budget as Settings');
   assert.equal(folderWrites(),1,'Retry after a settings failure must reuse the saved index folder');
   assert(indexDir.endsWith('new-gateway'));assert.equal(settings.core_disabled,true);assert.equal(settings.core_mount_disabled,false);assert.equal(settings.network_disabled,false,"Files-only Core keeps direct peers enabled");
   assert.equal(settings.prepare_mounted_files,true);assert(settings.bitcoin_blocks_dir.endsWith('new-blocks'));
@@ -362,7 +365,7 @@ async function run(){
   await note.scrollIntoViewIfNeeded();
   assert(await note.evaluate(n=>n.scrollWidth<=n.clientWidth+1),'Storage guidance fits narrow Settings');
   const retentionNote=await note.innerText();
-  assert.match(retentionNote,/Raw Blocks.*Explorer and index requests/);
+  assert.match(retentionNote,/Full blocks.*Timeline.*Explorer and index requests/);
   assert.doesNotMatch(await panel.locator('#settings-body').innerText(),/Keep blocks I visit|Gateway peers/i);
   assert.match(retentionNote,/already saved.*Core files/);
   assert.doesNotMatch(retentionNote,/Off uses them temporarily/);

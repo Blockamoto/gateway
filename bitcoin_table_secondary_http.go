@@ -75,7 +75,7 @@ func (q secondaryRequest) validate() error {
 		q.Manual && q.Action != "build" && q.Action != "policy" || q.Previous != "" && (q.Action != "build" && q.Action != "remove" && q.Action != "policy" || !recipeStoreHashValid(q.Previous)) {
 		return fmt.Errorf("unexpected secondary index options")
 	}
-	if q.Action == "sources" {
+	if q.Action == "sources" || q.Action == "inventory" {
 		if q.Source != (secondarySource{}) || q.Table != "" || q.Field != "" {
 			return fmt.Errorf("a source list takes no selection")
 		}
@@ -110,6 +110,9 @@ func (q secondaryRequest) validate() error {
 func (s *tableSegments) secondary(ctx context.Context, q secondaryRequest) (any, error) {
 	if q.Action == "sources" {
 		return s.secondarySources(ctx)
+	}
+	if q.Action == "inventory" {
+		return s.secondaryInventory(ctx)
 	}
 	select {
 	case s.slot <- struct{}{}:

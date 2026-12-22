@@ -30,10 +30,10 @@
     return {local,other,missing};
   }
   const ranges=items=>items.slice(0,5).map(bounds).join(', ')+(items.length>5?' and '+number(items.length-5)+' more':'');
-  function create({api,doc,node,button,tracks,makeRow,branch,attachLane,showTable,redraw,layout,jobs}){
+  function create({api,doc,node,button,tracks,makeRow,branch,attachLane,releaseLane,showTable,redraw,layout,jobs}){
     if(!api)return;
     const rows=new Map(),cache=new Map();
-    let generation=0,timer,probe,active,operation;
+    let generation=0,timer,probe,active,operation,dirty=false;
     const box=node('dialog',null,'tf-live-editor tf-index-options');
     box.id='tf-track-index-dialog';
     const title=node('h2'),context=node('p'),state=node('p'),list=node('div',null,'tf-index-ranges');
@@ -72,6 +72,15 @@
       redraw();
     }
     async function inspect(d,signal,all=false){
+      if(d.stored){
+        const found=(await api.inventory(signal)).rows.find(s=>s.key===d.stored);
+        signal.throwIfAborted();
+        if(!found)throw Error('This lookup has changed. Reopen Indexes to check the current range.');
+        const sources=[found];
+        active.automatic=!found.index.manual;
+        update(active,sources);
+        return {sources};
+      }
       const info=await api.describe(d.id,signal),sources=[];
       for(const s of info.sources){
         if(s.deferred&&!all)continue;
@@ -82,11 +91,59 @@
       update(d,sources);
       return {sources,message:info.message};
     }
+    const address=s=>JSON.stringify([s.kind,s.id||'',s.table,s.field]);
+    function row(parent,d){
+      const r=makeRow(parent,1);
+      r.row.dataset.indexTrack=d.id;
+      r.lookup=d;
+      const label=button(null,d.name,()=>{
+        if(d.stored)return review(r.lookup);
+        showTable();api.openTrack?.(d.id);
+      },d.stored?'Review saved '+d.name:'Open '+d.name+' in Table','tf-track-name');
+      r.review=button(null,'Review',()=>review(r.lookup),'Review saved ranges','tf-track-manage');
+      r.review.setAttribute('aria-haspopup','dialog');
+      r.live=layout.switchButton('live','Live '+d.name);
+      r.live.classList.add('tf-live');r.live.onclick=()=>review(r.lookup);
+      r.title.append(label,r.review,r.live);
+      attachLane(r,'index.'+d.id,d.name);
+      rows.set(d.id,r);
+      return r;
+    }
+    function stored(report){
+      const top=tracks.get('indexes');
+      if(!top)return;
+      const known=new Set(api.list().flatMap(d=>(cache.get(d.id)||[]).map(address)));
+      const keep=new Set();
+      for(const s of report.rows){
+        if(known.has(address(s)))continue;
+        const label=api.fields().find(f=>f.scope===s.table&&f.field===s.field)?.label;
+        const table=s.table.slice(0,1).toUpperCase()+s.table.slice(1);
+        const id='saved.'+s.key,name=table+' · '+(label||s.field);
+        const d={name,id,stored:s.key,automatic:!s.index.manual,label:name};
+        const r=rows.get(id)||row(top.items,d);
+        r.lookup=d;keep.add(id);
+        update(d,[s]);
+        r.row.dataset.storedLookup='true';
+        r.live.disabled=!s.available||s.index.state==='damaged';
+        if(!s.available)r.review.title='Recheck this source before using the saved lookup.';
+      }
+      for(const [id,r] of rows)if(r.lookup.stored&&!keep.has(id)){
+        releaseLane(r);rows.delete(id);cache.delete(id);
+      }
+      top.summary.textContent=number(rows.size);
+      top.toggle.title='Indexes · '+number(rows.size)+' lookups';
+      top.toggle.setAttribute('aria-label',top.toggle.title);
+      top.lane.querySelector('span').textContent=report.unavailable?'Some saved lookups need a source check':
+        rows.size?'Search keys and row references':'Choose a field to add a lookup';
+      redraw();
+    }
     function refresh(){
       clearTimeout(timer);
-      if(!rows.size||box.open)return;
+      if(!tracks.has('indexes')||box.open)return;
+      if(probe){dirty=true;return;}
+      dirty=false;
       timer=setTimeout(async()=>{
-        if(probe)return;
+        if(probe){dirty=true;return;}
         const ctl=probe=new AbortController(),version=generation;
         try{
           for(const d of api.list()){
@@ -94,7 +151,16 @@
             try{await inspect(d,ctl.signal);}
             catch(e){const r=rows.get(d.id);if(r&&!ctl.signal.aborted){update(d,[]);r.review.title=e.message;}}
           }
-        }finally{probe=null;if(version!==generation)refresh();}
+          if(version===generation&&!box.open&&api.inventory){
+            const report=await api.inventory(ctl.signal);
+            if(version===generation&&!box.open&&!ctl.signal.aborted)stored(report);
+          }
+        }catch(e){
+          if(!ctl.signal.aborted&&version===generation){
+            const note=tracks.get('indexes')?.lane.querySelector('span');
+            if(note){note.textContent='Check saved lookups';note.title=e.message;}
+          }
+        }finally{probe=null;if(dirty||version!==generation)refresh();}
       },180);
     }
     function mount(parent){
@@ -106,17 +172,9 @@
       top.title.append(button('track-new-index','+',()=>{showTable();api.openTrack?.();},'Add index in Table','tf-track-manage tf-new-lookup'));
       top.lane.append(node('span',defs.length?'Search keys and row references':'Choose a field to add a lookup'));
       for(const d of defs){
-        const r=makeRow(children,1);
-        r.row.dataset.indexTrack=d.id;
-        const label=button(null,d.name,()=>{showTable();api.openTrack?.(d.id);},'Open '+d.name+' in Table','tf-track-name');
-        r.review=button(null,'Review',()=>review(d),'Review saved ranges','tf-track-manage');
-        r.review.setAttribute('aria-haspopup','dialog');
-        r.live=layout.switchButton('live','Live '+d.name);
-        r.live.classList.add('tf-live');r.live.onclick=()=>review(d);
-        r.title.append(label,r.review,r.live);
-        attachLane(r,'index.'+d.id,d.name);
-        rows.set(d.id,r);update(d,cache.get(d.id)||[]);
+        row(children,d);update(d,cache.get(d.id)||[]);
       }
+      for(const id of cache.keys())if(!rows.has(id))cache.delete(id);
       refresh();
     }
     const busy=on=>{
@@ -144,7 +202,22 @@
         plan.append(node('p','Lookups cover whole saved ranges. Some extend past the marks.'));
       return chosen;
     }
+    function storedDetails(s,message){
+      active.sources=[s];active.selected=[s];
+      tab.hidden=true;build.hidden=true;live.hidden=!s.available||s.index.state==='damaged';
+      live.textContent=active.automatic?'Turn off Live':'Turn on Live';
+      context.textContent='Saved lookup without an open Table tab · '+s.name;
+      list.replaceChildren();
+      const line=node('div',null,'tf-index-range');
+      line.append(node('span',bounds(s)+' · '+s.index.state+' · '+bytes(s.index.bytes||0)+' of lookup data'));
+      if(s.available)line.append(button(null,'Remove…',()=>confirmRemoval(s,line),'Remove this lookup only','tf-remove-lookup'));
+      list.append(line);
+      state.textContent=message||(!s.available?'Recheck the saved source before using or changing this lookup.':
+        'Live applies to this saved source. Removing the lookup keeps the original rows.');
+      busy(false);
+    }
     function details(sources,message){
+      if(active.stored)return storedDetails(sources[0],message);
       active.sources=sources;
       active.selected=preview(sources);
       list.replaceChildren();
@@ -175,6 +248,7 @@
     function review(d){
       if(box.open)return;
       active={...d,sources:[]};probe?.abort();
+      tab.hidden=live.hidden=!!d.stored;
       title.textContent=d.name;list.replaceChildren();plan.replaceChildren();
       context.textContent='Checking saved sources…';state.textContent='';build.hidden=true;
       box.showModal();close.focus();
@@ -197,6 +271,11 @@
     function setLive(){
       perform(async signal=>{
         const next=!active.automatic;
+        if(active.stored){
+          await api.editStored(active.sources[0],next,signal);
+          box.close();
+          return;
+        }
         const d=await api.save({...active,automatic:next},signal,active.sources);
         api.changedRows();box.close();reviewAfterClose(d);
       });
@@ -208,6 +287,11 @@
     function confirmRemoval(s,row){
       const keep=button(null,'Cancel',()=>details(active.sources));
       const drop=button(null,'Remove lookup',()=>perform(async signal=>{
+        if(active.stored){
+          await api.editStored(s,null,signal);
+          box.close();layout.notice?.('Lookup removed. Saved rows are unchanged.');
+          return;
+        }
         await api.dropLookup(active.id,s,signal);
         const info=await inspect(active,signal,true);
         details(info.sources,'Lookup removed. Saved rows are unchanged.');

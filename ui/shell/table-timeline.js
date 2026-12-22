@@ -342,7 +342,8 @@
       }
     }
     const lookupTracks=workbook.indexTabs&&win.GatewayIndexTracks?.create({
-      api:workbook.indexTabs,jobs,doc,node,button,tracks:branches,makeRow,branch,attachLane,showTable,redraw,layout
+      api:workbook.indexTabs,jobs,doc,node,button,tracks:branches,makeRow,branch,attachLane,showTable,redraw,layout,
+      releaseLane:r=>{definitions.delete(r.row);lanes=lanes.filter(l=>l.canvas!==r.canvas);r.row.remove();}
     });
     function rebuild(){
       const focus=doc.activeElement,active=host.contains(focus)?focus.closest('.presentation-row'):null;

@@ -152,7 +152,7 @@
    ${field('index-limit','Index budget (MiB)',settings.index_limit_mb||0,'number','One budget for full blocks, columns and lookups. Use 0 for available space. A limit pauses new writes and never prunes a permanent archive.')}
    ${field('archive-dir','Retained block directory',settings.archive_dir||'','text','Leave blank to use the Gateway archive. Choose a location outside Core’s directories.')}
    ${field('cache-cap','Cache limit (MiB)',settings.storage_cap_mb,'number','Use 0 for unlimited storage. This limit excludes retained raw blocks.')}
-   <p class="small muted" id="raw-storage-authority">Full blocks are retained according to Timeline. Existing blocks stay in place until you explicitly remove them or the selected rolling window expires.</p>
+   <p class="small muted" id="raw-storage-authority">Full blocks follow Timeline. Explorer and index requests use this setting. Blocks already saved stay until you remove them or the selected rolling window expires. Bitcoin Core files stay untouched.</p>
    ${toggle('private-mode','Private cache',settings.privacy_mode,'Keep newly cached blocks private. Existing private blocks stay private.')}
    ${canServe?check('share-cache','Allow serving public cached blocks',settings.share_cache)+toggle('serve-data','Serve Bitcoin data to Bitcoin peers',settings.serve_data,'Private cache objects are excluded.')+window.GatewayWorkspace.servingStatus(p.bitcoin_p2p):''}
   </section>

@@ -65,11 +65,53 @@ async function run(){
     assert.equal(await full.count(),1);
     assert.equal(await track('transactions.tx_index').count(),0);
     await track('transactions.offset').waitFor();
-    if(stage==='extract'||stage==='expand'){
+    if(stage==='budget'||stage==='unlimit'){
+      const check=stage==='unlimit';
+      if(check){
+        await arm(full,true);await arm(value,true);await range(168,170);
+        await hit(tl.locator('.tf-track-start'));
+        const box=ws.locator('dialog.tf-track-confirm[open]');
+        await box.getByText(/Budget 1 MiB/).first().waitFor();
+        assert.match(await box.innerText(),/Very little index space|exceeds the available space/);
+        await screenshot('-warning');
+        await page.keyboard.press('Escape');
+        assert.equal((await api('table/segments')).runs.length,0);
+      }
+      const settings=await api('settings');
+      assert.equal(settings.settings.index_limit_mb,check?1:0);
+      assert.equal((await api('setup')).settings.index_limit_mb,check?1:0);
+      await page.goto('/?resolve=settings.gateway',{waitUntil:'domcontentloaded'});
+      let panel;
+      await until(async()=>{
+        for(const frame of page.frames())if(await frame.locator('#settings-storage').count()){
+          panel=frame;return true;
+        }
+      });
+      await hit(panel.locator('[data-settings-section="storage"]').first());
+      const limit=panel.locator('#index-limit');
+      assert.equal(await limit.inputValue(),check?'1':'0');
+      for(const bad of ['-1','0.5']){
+        await limit.fill(bad);assert.equal(await limit.evaluate(c=>c.validity.valid),false);
+      }
+      await limit.fill(check?'0':'1');
+      await screenshot('-settings');
+      const applied=page.waitForResponse(r=>r.url().endsWith('/api/v1/settings')&&r.request().method()==='POST');
+      await hit(panel.locator('#settings-form button[type="submit"]'));
+      const response=await applied;
+      assert(response.ok(),(await response.text()).slice(0,140));
+      assert.equal((await api('settings')).settings.index_limit_mb,check?0:1);
+      const report=await api('table/space');
+      assert.equal(report.index_limit_bytes,check?0:1048576);
+      if(!check)assert(Number.isSafeInteger(report.managed_bytes));
+      assert.equal((await api('settings')).settings.storage_cap_mb,settings.settings.storage_cap_mb);
+    }else if(stage==='extract'||stage==='expand'){
       await arm(full,stage==='expand');
       await arm(value,true);await arm(script,true);
       if(stage==='expand'){
-        await hit(full.locator('.tf-live'));await hit(el('tf-live-apply'));
+        await hit(full.locator('.tf-live'));
+        await el('tf-live-keep').fill('8193');await hit(el('tf-live-apply'));
+        await hit(full.locator('.tf-live'));assert.equal(await el('tf-live-keep').inputValue(),'8193');
+        await el('tf-live-keep').fill('');await hit(el('tf-live-apply'));
         assert(await value.locator('.tf-live').isDisabled());
         assert.equal(await value.locator('.tf-live').getAttribute('aria-pressed'),'true');
         await hit(full.locator('.tf-live'));await hit(el('tf-live-off'));
@@ -198,7 +240,21 @@ async function run(){
       await hit(row.locator('.tf-track-manage'));
       await hit(dialog.locator('.tf-remove-lookup').first());await click('Cancel');await hit(dialog.locator('.tf-remove-lookup').first());await click('Remove lookup');
       await dialog.getByText(/Lookup removed/).waitFor();
-      await click('Close');
+      await click('Build locally');await dialog.locator('.tf-remove-lookup').waitFor();
+      await click('Open in Table');
+      await hit(el('tf-index-tab-edit'));await hit(el('tf-index-tab-remove'));await hit(el('tf-index-tab-confirm'));
+      await row.waitFor({state:'detached'});
+      const saved=draft.locator('[data-stored-lookup="true"]');
+      await saved.waitFor();assert.equal(await saved.count(),1);
+      await hit(saved.locator('.tf-track-manage'));
+      await dialog.getByText(/without an open Table tab/).waitFor();
+      await click('Turn on Live');await dialog.waitFor({state:'hidden'});
+      await hit(saved.locator('.tf-track-manage'));
+      await click('Turn off Live');await dialog.waitFor({state:'hidden'});
+      await hit(saved.locator('.tf-track-manage'));await screenshot('-stored');
+      await hit(dialog.locator('.tf-remove-lookup').first());await click('Remove lookup');
+      await saved.waitFor({state:'detached'});
+      console.log('Lookup visibility, policy and removal after closing its tab verified');
       assert((await api('table/segments')).runs.some(s=>s.verified_through===170));
     }else if(stage==='offline'){
       await until(async()=>(await api('table/segments')).runs.some(s=>s.state==='ready'&&s.verified_through===170));

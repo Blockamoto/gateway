@@ -73,8 +73,12 @@ func secondaryHash(parts ...string) string {
 
 // Short directory names keep nested portable paths below the Windows shell limit.
 // Bind and check the complete source identity and field digest inside every index.
+func (pin tableStorePin) secondaryDir() string {
+	return filepath.Join(pin.path, pin.namespace, tableFieldDirectory, secondaryDirectory)
+}
+
 func (src secondarySource) dir(pin tableStorePin) string {
-	return filepath.Join(pin.path, pin.namespace, tableFieldDirectory, secondaryDirectory,
+	return filepath.Join(pin.secondaryDir(),
 		secondaryHash("source/1", genesisHashDisplay, src.Kind, src.ID)[:secondaryFolderDigits])
 }
 

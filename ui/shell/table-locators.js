@@ -4,9 +4,9 @@
 (function(host){
   const tracks=Object.freeze([
     ['transactions','Transaction Locators','3 bytes per position and 34–38 per searchable transaction ID, plus file metadata.'],
-    ['inputs','Input Locators','3 bytes per input and 3 per transaction boundary, plus file metadata. Witness stacks stay in the block.'],
-    ['outputs','Output Locators','3 bytes per output and 3 per transaction boundary, plus file metadata. Each output starts with its amount.'],
-    ['spenders','TXO Spender Index','40–44 bytes per spending input, plus file metadata. Finds the spender by previous transaction ID and output number.']
+    ['inputs','Input Locators','3 bytes per input and 0–3 per internal transaction boundary, plus file metadata. Witness stacks stay in the block.'],
+    ['outputs','Output Locators','3 bytes per output and 0–3 per internal transaction boundary, plus file metadata. Each output starts with its amount.'],
+    ['spenders','TXO Spender Index','36–44 bytes per spending input, plus file metadata. Finds the spender by previous transaction ID and output number.']
   ].map(([key,name,detail])=>Object.freeze({id:'locators.'+key,name,detail,sourceKey:'locator',scope:'blocks',
     group:'sources',locator:true,fields:Object.freeze(['header','locators.'+key])})));
   const fmt=n=>Number(n).toLocaleString('en-US');

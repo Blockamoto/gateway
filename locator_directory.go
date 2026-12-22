@@ -198,7 +198,9 @@ func (r *locatorPart) firstPage(prefix []byte) (int, error) {
 			return 0, e
 		}
 		i := locatorBound(parents, prefix)
-		if i == len(parents)/locatorPageEntry || bytes.Compare(parents[i*locatorPageEntry:][:4], prefix) > 0 {
+		// For partition cuts in a gap, return the next page. A point
+		// lookup separately tests its lower bound before reading the page.
+		if i == len(parents)/locatorPageEntry {
 			return pages, nil
 		}
 		number = branch*locatorDirectoryFanout + i

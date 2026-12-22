@@ -20,6 +20,7 @@ import (
 // owner is distinct from permanent coverage of the same track. A small intent
 // list lets the next writer finish cleanup on either side of a power loss.
 const locatorDirectory = "locators-v1"
+const locatorFormat = 3
 const locatorHeadLimit = 32 << 20
 
 type locatorHead struct {
@@ -40,7 +41,7 @@ func locatorPath(p tableStorePin, id, file string) string {
 }
 func (h locatorHead) digest() string { h.Revision = ""; return indexDigest(h) }
 func (h locatorHead) valid() bool {
-	if !isLocator(h.ID) || h.Version != 2 || len(h.Pieces)+len(h.Runs) > 100000 || h.Revision != h.digest() {
+	if !isLocator(h.ID) || h.Version != locatorFormat || len(h.Pieces)+len(h.Runs) > 100000 || h.Revision != h.digest() {
 		return false
 	}
 	var expected, indexed int64
@@ -78,7 +79,7 @@ func readLocatorHead(p tableStorePin, id string) (locatorHead, error) {
 	data, err := recipeStoreReadBounded(locatorPath(p, id, "head.json"), locatorHeadLimit)
 	if errors.Is(err, os.ErrNotExist) {
 		h.ID = id
-		h.Version = 2
+		h.Version = locatorFormat
 		h.Revision = h.digest()
 		return h, nil
 	}
@@ -160,6 +161,7 @@ type locatorWrite struct {
 	replace locatorPiece
 	inputs  []locatorPiece
 	batch   *locatorPart
+	bands   []locatorPiece
 }
 
 func (change *locatorWrite) save(ctx context.Context, p tableStorePin, id string) error {
@@ -187,6 +189,9 @@ func (change *locatorWrite) save(ctx context.Context, p tableStorePin, id string
 	if change.batch != nil {
 		inputs = append(inputs, change.batch)
 	}
+	if len(change.bands) != 0 {
+		return change.publishBands(ctx, p, id, inputs)
+	}
 	return rec.publish(ctx, p, id, inputs)
 }
 
@@ -194,6 +199,10 @@ func (change *locatorWrite) save(ctx context.Context, p tableStorePin, id string
 // reviewed track with an empty head. Re-read the head under the folder lock.
 // A sync error after rename is ambiguous, so never erase either side on error.
 func (h locatorHead) replace(ctx context.Context, p tableStorePin, keep []locatorPiece, adds []locatorWrite) error {
+	return h.replaceAt(ctx, p, keep, adds, locatorSplitBytes)
+}
+
+func (h locatorHead) replaceAt(ctx context.Context, p tableStorePin, keep []locatorPiece, adds []locatorWrite, splitAt int64) error {
 	current, err := readLocatorHead(p, h.ID)
 	if err != nil {
 		return err
@@ -204,7 +213,7 @@ func (h locatorHead) replace(ctx context.Context, p tableStorePin, keep []locato
 	if err = h.cleanup(p); err != nil {
 		return err
 	}
-	next := locatorHead{Version: 2, ID: h.ID, Pieces: slices.Clone(keep)}
+	next := locatorHead{Version: locatorFormat, ID: h.ID, Pieces: slices.Clone(keep)}
 	if len(keep)+len(adds) > 0 {
 		next.Runs = slices.Clone(h.Runs)
 		if locatorKeyWidth(h.ID) != 0 {
@@ -212,9 +221,9 @@ func (h locatorHead) replace(ctx context.Context, p tableStorePin, keep []locato
 				if a.batch == nil || a.batch.Owner != "" || a.batch.Rows == 0 {
 					continue
 				}
-				var run locatorWrite
-				next.Runs, run = planLocatorRun(next.Runs, a.batch)
-				adds = append(adds, run)
+				var runs []locatorWrite
+				next.Runs, runs = planLocatorSearch(next.Runs, a.batch, splitAt)
+				adds = append(adds, runs...)
 			}
 		}
 	}
@@ -231,10 +240,18 @@ func (h locatorHead) replace(ctx context.Context, p tableStorePin, keep []locato
 			intent.Names = append(intent.Names, r.Name)
 		}
 	}
+	assign := func(r *locatorPiece) {
+		r.Name = indexDigest(rand.Text())
+		intent.Names = append(intent.Names, r.Name)
+	}
 	for i := range adds {
-		name := indexDigest(rand.Text())
-		adds[i].replace.Name = name
-		intent.Names = append(intent.Names, name)
+		if len(adds[i].bands) == 0 {
+			assign(&adds[i].replace)
+		} else {
+			for j := range adds[i].bands {
+				assign(&adds[i].bands[j])
+			}
+		}
 	}
 	intent.Digest = indexDigest([]any{intent.ID, intent.Names})
 	raw, err := json.Marshal(intent)
@@ -251,7 +268,13 @@ func (h locatorHead) replace(ctx context.Context, p tableStorePin, keep []locato
 		if err = adds[i].save(ctx, p, h.ID); err != nil {
 			return err
 		}
-		if adds[i].replace.Search {
+		if len(adds[i].bands) > 0 {
+			for _, shard := range adds[i].bands {
+				if shard.Rows > 0 {
+					next.Runs = append(next.Runs, shard)
+				}
+			}
+		} else if adds[i].replace.Search {
 			next.Runs = append(next.Runs, adds[i].replace)
 		} else {
 			next.Pieces = append(next.Pieces, adds[i].replace)
@@ -307,6 +330,7 @@ func locatorCombine(prior []locatorPiece, fresh *locatorPart) ([]locatorPiece, l
 				break
 			}
 			total.From = x.From
+			total.VoutZeros = min(total.VoutZeros, x.VoutZeros)
 			total.Rows += x.Rows
 			total.Data += x.Data
 		}
@@ -365,6 +389,11 @@ func (h locatorHead) append(ctx context.Context, p tableStorePin, t fieldRunTrac
 		}
 	}
 	rest, change := locatorCombine(prior, fresh)
+	if fresh.Owner == "" {
+		// Permanent positions have no outpoint keys. The separate search
+		// run inherits the packed width from fresh during planning.
+		change.replace.VoutZeros = 0
+	}
 	keep = append(keep, rest...)
 	add = append(add, change)
 	return h.replace(ctx, p, keep, add)

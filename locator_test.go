@@ -187,14 +187,38 @@ func TestLocatorCorruptionIsRejected(t *testing.T) {
 		t.Fatal(e)
 	}
 	target, _ := a.blockHashTarget(168)
-	for _, at := range []int{0, len(locatorMagic) + locatorBlockHeader + 6, len(orig) - 1} {
+	// Walk the checked directory to attribute each mutation to the
+	// correct block. A one-output group now has no boundary vector.
+	reader, e := r.open(p, h.ID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	cases := map[int]int64{0: 168, len(orig) - 1: 168}
+	groupStart := len(locatorMagic)
+	for height := r.From; height <= r.To; height++ {
+		group, err := reader.block(height)
+		if err != nil {
+			reader.close()
+			t.Fatal(err)
+		}
+		for _, delta := range []int{0, 3, locatorBlockHeader, len(group) - 1} {
+			cases[groupStart+delta] = height
+		}
+		groupStart += len(group)
+	}
+	reader.close()
+	for at, height := range cases {
+		checked, err := a.blockHashTarget(height)
+		if err != nil {
+			t.Fatal(err)
+		}
 		d := bytes.Clone(orig)
 		d[at] ^= 1
 		if e = os.WriteFile(path, d, 0600); e != nil {
 			t.Fatal(e)
 		}
-		if _, err := h.position(ctx, p, target); !errors.Is(err, errLocatorDamage) {
-			t.Errorf("changed bit at %d: %v", at, err)
+		if _, err := h.position(ctx, p, checked); !errors.Is(err, errLocatorDamage) {
+			t.Errorf("changed bit at %d for height %d: %v", at, height, err)
 		}
 	}
 	if e = os.WriteFile(path, orig, 0600); e != nil {

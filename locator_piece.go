@@ -14,13 +14,14 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"io"
+	"math/bits"
 	"os"
 	"slices"
 	"sort"
 )
 
 const (
-	locatorMagic      = "GWLOC10\x02"
+	locatorMagic      = "GWLOC10\x03"
 	locatorGroupEntry = 36 // end in the first section, SHA-256
 	locatorPageEntry  = 40 // first/last 32 prefix bits, SHA-256
 	locatorPageRows   = 128
@@ -38,6 +39,7 @@ type locatorPiece struct {
 	Rows, Data int64
 	Directory  string
 	Low, High  uint32 `json:",omitempty"`
+	VoutZeros  uint8  `json:",omitempty"` // common leading zero bytes in every big-endian output number
 }
 
 func (r locatorPiece) count() int {
@@ -56,6 +58,9 @@ func (r locatorPiece) bytes(id string) int64 {
 	return int64(len(locatorMagic)) + r.Data + r.Rows*int64(r.width(id)) + int64(r.directorySize(id))
 }
 func (r locatorPiece) valid(id string) bool {
+	if r.VoutZeros > 4 || r.VoutZeros > 0 && (id != locatorSpenders || !r.Search && r.Owner == "") {
+		return false
+	}
 	if !recipeStoreHashValid(r.Name) || !recipeStoreHashValid(r.Directory) || r.From < 0 || r.To < r.From || r.To > 1<<31-1 {
 		return false
 	}
@@ -174,6 +179,14 @@ func (r *locatorPart) eachMatch(ctx context.Context, key []byte, visit func([]by
 	width := r.width(r.id)
 	if len(key) != locatorKeyWidth(r.id) || width == 0 {
 		return errLocatorDamage
+	}
+	var packed [36]byte
+	if r.VoutZeros != 0 {
+		key = r.packKey(packed[:0], key)
+		if key == nil {
+			// The requested output number cannot occur in this piece.
+			return nil
+		}
 	}
 	pages := r.pages(r.id)
 	first, err := r.firstPage(key[:4])
@@ -308,6 +321,13 @@ func (c *locatorCursor) advance() error {
 func (q *locatorBatch) part(t fieldRunTrack) *locatorPart {
 	slices.SortFunc(q.Keys, func(a, b locatorKey) int { return bytes.Compare(a[:], b[:]) })
 	r := locatorPiece{Owner: t.Owner, Keep: t.Keep, From: q.From, To: q.From + int64(len(q.Blocks)) - 1, Tip: reverseHex(q.Blocks[len(q.Blocks)-1][:32])}
+	if q.ID == locatorSpenders {
+		var used uint32
+		for i := range q.Keys {
+			used |= binary.BigEndian.Uint32(q.Keys[i][32:])
+		}
+		r.VoutZeros = uint8(bits.LeadingZeros32(used) / 8)
+	}
 	for _, d := range q.Blocks {
 		r.Data += int64(len(d))
 		r.Rows += int64(binary.LittleEndian.Uint32(d[72:]))
@@ -315,8 +335,27 @@ func (q *locatorBatch) part(t fieldRunTrack) *locatorPart {
 	return &locatorPart{locatorPiece: r, id: q.ID, batch: q}
 }
 
+func newLocatorMerge(parts []*locatorPart, from int64) (locatorMerge, error) {
+	cursors := make(locatorMerge, 0, len(parts))
+	for _, part := range parts {
+		cursor := &locatorCursor{part: part, minHeight: from}
+		if e := cursor.advance(); e != nil {
+			return nil, e
+		}
+		if cursor.next != nil {
+			cursors = append(cursors, cursor)
+		}
+	}
+	heap.Init(&cursors)
+	return cursors, nil
+}
+
 func (r *locatorPiece) publish(ctx context.Context, p tableStorePin, id string, parts []*locatorPart) error {
-	if len(parts) == 0 || r.To < r.From || !r.Search && r.To-r.From >= locatorMaxHeights || r.bytes(id) > locatorMaxPiece {
+	return r.publishStream(ctx, p, id, parts, nil)
+}
+
+func (r *locatorPiece) publishStream(ctx context.Context, p tableStorePin, id string, parts []*locatorPart, stream *locatorMerge) error {
+	if (len(parts) == 0 && stream == nil) || r.To < r.From || !r.Search && r.To-r.From >= locatorMaxHeights || r.bytes(id) > locatorMaxPiece {
 		return errLocatorDamage
 	}
 	return p.publish(ctx, locatorPath(p, id, r.Name+".loc"), r.bytes(id), func(dst io.Writer) error {
@@ -361,17 +400,16 @@ func (r *locatorPiece) publish(ctx context.Context, p tableStorePin, id string, 
 			return errLocatorDamage
 		}
 		if width := r.width(id); width != 0 {
-			cursors := make(locatorMerge, 0, len(parts))
-			for _, part := range parts {
-				cursor := &locatorCursor{part: part, minHeight: r.From}
-				if e := cursor.advance(); e != nil {
-					return e
-				}
-				if cursor.next != nil {
-					cursors = append(cursors, cursor)
+			var cursors locatorMerge
+			if stream != nil {
+				cursors = *stream
+			} else {
+				var err error
+				cursors, err = newLocatorMerge(parts, r.From)
+				if err != nil {
+					return err
 				}
 			}
-			heap.Init(&cursors)
 			buf := make([]byte, 0, locatorPageRows*width)
 			for i := int64(0); i < r.Rows; i++ {
 				if len(cursors) == 0 {
@@ -387,6 +425,9 @@ func (r *locatorPiece) publish(ctx context.Context, p tableStorePin, id string, 
 					}
 				}
 				buf = r.appendKey(buf, id, cur.next)
+				if buf == nil {
+					return errLocatorDamage
+				}
 				if err := cur.advance(); err != nil {
 					return err
 				}
@@ -409,7 +450,9 @@ func (r *locatorPiece) publish(ctx context.Context, p tableStorePin, id string, 
 					buf = buf[:0]
 				}
 			}
-			if len(cursors) != 0 {
+			if stream != nil {
+				*stream = cursors
+			} else if len(cursors) != 0 {
 				return errLocatorDamage
 			}
 		}

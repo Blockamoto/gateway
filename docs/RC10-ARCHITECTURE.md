@@ -31,7 +31,7 @@ The portable client creates **Gateway Data** beside the executable by default. T
 | `hashXX.dat` in the same directory | Separate hash lookup shards used by the existing archive. These and the height catalog remain under review for redundancy. |
 | `writer.json` and, when needed, `pruned.json` | The archive write cursor and pruning metadata. File existence alone does not establish coverage. |
 | `timeline/table-fields-v1/locators-v1/` under the index root | Four independent folders named `transactions`, `inputs`, `outputs` and `spenders`. |
-| `head.json` within each track | Checked version 2 manifest of the visible immutable files, their coverage, sizes, owner and revision. The directory name is a storage namespace. The file format version is a separate value. |
+| `head.json` within each track | Checked version 3 manifest of the visible immutable files, their coverage, sizes, owner and revision. The directory name is a storage namespace. The file format version is a separate value. |
 | `*.loc` within each track | Block groups, search keys or both, with checked directories. Permanent search files can span multiple disjoint height ranges. |
 | `pending.json` during a change | Names of old and new files for recovery. The next successful write reconciles this list against the manifest. |
 
@@ -50,9 +50,11 @@ The application still has the Gateway segment envelope. Each record begins with 
 | Track | Position bytes | Search bytes before directory overhead |
 | --- | --- | --- |
 | Transaction Locators | 3 per transaction | 32-byte transaction ID + 2-byte transaction number + 0–4 bytes for height |
-| Input Locators | 3 per input + 3 × (transaction count + 1) per block | None |
-| Output Locators | 3 per output + 3 × (transaction count + 1) per block | None |
-| TXO Spender Index | No separate input-position array | 32-byte previous transaction ID + 4-byte output number + 2-byte spending transaction number + 2-byte input number + 0–4 bytes for height |
+| Input Locators | 3 per input + 0–3 per interior transaction boundary | None |
+| Output Locators | 3 per output + 0–3 per interior transaction boundary | None |
+| TXO Spender Index | No separate input-position array | 32-byte previous transaction ID + 0–4 bytes for the output number + 2-byte spending transaction number + 2-byte input number + 0–4 bytes for height |
+
+A transaction has at least one input and one output. For each child track, each interior boundary records how many extra children preceded it. The transaction number supplies the rest. The first boundary is zero. The last is the block’s child count. For N transactions and R children the vector occupies (N − 1) × W bytes. W is the smallest whole-byte width that holds R − N. If every transaction has one child, there is no vector. With input counts 1, 3, 1 and 4, the four transactions have nine inputs. The three stored entries are 0, 2 and 2. Adding their transaction numbers gives starting rows 1, 4 and 5. Reading any one boundary costs a single fixed-position read or simple arithmetic.
 
 Each position group also uses 76 bytes for the block hash, body digest, body size and two counts. A group directory adds 36 bytes per block before upper levels. The UI reports total data-file bytes, position bytes and search bytes. Total file size also includes boundary vectors, per-block metadata and checked directories. Manifest files and transient replacement space are additional. Both permanent and rolling coverage can exist for the same height.
 
@@ -60,9 +62,9 @@ The three-byte offsets are unsigned, little-endian and fixed-width. A position w
 
 ### Search layout and read guarantees
 
-Permanent runs sort complete IDs and outpoints. Each run picks the smallest whole-byte width for its height delta. A point lookup uses key bounds and checked directories to reach pages of up to 128 rows, then compares the complete key. Multiple occurrences of a historical ID remain distinguishable. No coinbase pseudo-input is indexed as a spend.
+Permanent runs sort complete IDs and outpoints. Each run picks the smallest whole-byte width for its height delta. Spender runs omit leading zero bytes shared by every output number in the file. The run records the chosen width and rejects any search key that would lose significant bits. This preserves the complete 32-bit output number, including when merging files with different widths. A point lookup uses key bounds and checked directories to reach pages of up to 128 rows, then compares the complete key. Multiple occurrences of a historical ID remain distinguishable. No coinbase pseudo-input is indexed as a spend.
 
-A run can contain keys from separate ranges. The block positions are kept in height order. A match resolves to a checked block and transaction ordinal, then the three-byte position. This leaves the ID lookup useful if Gateway later reacquires the same block at a different disk location. A query can still examine multiple sorted runs. The layout does not promise a single disk read.
+A run can contain keys from separate ranges. The block positions are kept in height order. A match resolves to a checked block and transaction ordinal, then the three-byte position. This leaves the ID lookup useful if Gateway later reacquires the same block at a different disk location. Small runs merge in groups of four across height ranges. At a planned search size of 384 MiB or more, Gateway splits the sorted write on the first three bits of the transaction ID. Each of the eight possible groups contains complete keys and checked bounds. A lookup skips groups outside its prefix. The next small write may consolidate eight existing files in one group. This can reduce later reads for large histories at the cost of additional writes while building. A query still checks all eligible files for repeated matches. There is no extra routing index or copy of the keys.
 
 Batches share checked block acquisition for compatible tracks. The writer merges immutable files in bounded groups. Compaction streams sorted pages, checks each page and selects the next smallest record with a heap. Point lookups read only the applicable directory entries and matching pages. A saved body group is checked as a unit. A position lookup can therefore read more metadata than the three bytes of the final offset.
 

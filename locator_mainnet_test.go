@@ -232,6 +232,17 @@ func TestLocatorSavedMainnetRuns(t *testing.T) {
 			}
 			oldSize += s.bytes(track.ID)
 		}
+		if track.ID == locatorInputs || track.ID == locatorOutputs {
+			// The initial layout saved a full three-byte start for each parent
+			// and one sentinel per block. This comparison excludes manifests.
+			oldSize = track.OffsetBytes + int64(len(probes))*locatorBlockHeader + (txCount+int64(len(probes)))*3
+			for _, s := range h.Pieces {
+				oldSize += int64(len(locatorMagic) + s.directorySize(track.ID))
+			}
+			if track.Bytes >= oldSize {
+				t.Fatal("no saving for child boundaries", track.ID, track.Bytes, oldSize)
+			}
+		}
 		if oldSearch > 0 && track.SearchBytes >= oldSearch {
 			t.Fatalf("larger lookup structure %d >= %d", track.SearchBytes, oldSearch)
 		}

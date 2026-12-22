@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math/bits"
 	"slices"
 )
 
@@ -63,7 +64,8 @@ func locator24(b []byte) int { return int(b[0]) | int(b[1])<<8 | int(b[2])<<16 }
 // A transaction consumes at least 60 stripped bytes. Each individual
 // input uses at least 41 stripped bytes. Even at 1,000,000 stripped bytes
 // neither ordinal can approach 65,536. These are ordinals, never offsets.
-// A previous output number keeps all 32 bits of the Bitcoin wire field.
+// A previous output number preserves the full Bitcoin uint32 range. Only
+// zero high bytes common to a whole file can be omitted when writing it.
 type locatorKey [44]byte
 
 func newLocatorKey(hash string, vout uint32, height int64, tx, vin int, spend bool) (locatorKey, error) {
@@ -94,8 +96,29 @@ type locatorBatch struct {
 	Keys   []locatorKey
 }
 
-// The input/output prefix vector has one row base per transaction and one
-// sentinel. Children stay addressable even without the Transaction track.
+// Every transaction has at least one input and one output. Store only
+// the cumulative EXTRA children before an interior boundary. The first
+// boundary is zero and the last is the block's row count. All interior
+// entries use the same width and disappear when every parent has one row.
+// These are child ordinals. Actual byte locators stay three bytes each.
+func locatorBoundaryWidth(rows, transactions int) int {
+	return (bits.Len(uint(rows-transactions)) + 7) / 8
+}
+
+func appendLocatorBoundary(dst []byte, width, n int) []byte {
+	switch width {
+	case 0:
+		return dst
+	case 1:
+		return append(dst, byte(n))
+	case 2:
+		return binary.LittleEndian.AppendUint16(dst, uint16(n))
+	default:
+		return addLocator(dst, n)
+	}
+}
+
+// Children stay addressable even without the Transaction track.
 // Check a shared source once per block, regardless of the number of tracks.
 func appendLocatorBlock(b *blockView, batches ...*locatorBatch) error {
 	if b == nil || b.Height < 0 || b.Height > 1<<31-1 || b.verifiedRawProof == nil || !b.Verification.HeaderChainMatch {
@@ -140,8 +163,13 @@ func (q *locatorBatch) appendVerified(b *blockView, raw []byte, proof *verifiedB
 	}
 	capBytes := locatorBlockHeader
 	children := q.ID == locatorInputs || q.ID == locatorOutputs
+	width := 0
 	if children {
-		capBytes += 3 * (len(txs) + 1)
+		if rows < len(txs) {
+			return errLocatorDamage
+		}
+		width = locatorBoundaryWidth(rows, len(txs))
+		capBytes += width * (len(txs) - 1)
 	}
 	if q.ID != locatorSpenders {
 		capBytes += 3 * rows
@@ -155,17 +183,21 @@ func (q *locatorBatch) appendVerified(b *blockView, raw []byte, proof *verifiedB
 	if children {
 		n := 0
 		for i := range txs {
-			data = addLocator(data, n)
-			if q.ID == locatorInputs {
-				n += len(txs[i].Inputs)
-			} else {
-				n += len(txs[i].Outputs)
+			if i > 0 {
+				data = appendLocatorBoundary(data, width, n-i)
 			}
+			count := len(txs[i].Outputs)
+			if q.ID == locatorInputs {
+				count = len(txs[i].Inputs)
+			}
+			if count < 1 || count > rows-n {
+				return errLocatorDamage
+			}
+			n += count
 		}
 		if n != rows {
 			return errLocatorDamage
 		}
-		data = addLocator(data, n)
 	}
 	startKeys := len(q.Keys)
 	for i := range txs {
@@ -221,6 +253,8 @@ type locatorBlock struct {
 	hash, digest             [32]byte
 	size, transactions, rows int
 	parents, positions       []byte
+	children                 bool
+	boundaryWidth            int
 }
 
 func decodeLocatorBlock(id string, data []byte) (locatorBlock, error) {
@@ -248,8 +282,13 @@ func decodeLocatorBlock(id string, data []byte) (locatorBlock, error) {
 			return b, errLocatorDamage
 		}
 	case locatorInputs, locatorOutputs:
-		n := 3 * (b.transactions + 1)
-		if len(data) < n || locator24(data) != 0 || locator24(data[n-3:]) != b.rows {
+		if b.rows < b.transactions {
+			return b, errLocatorDamage
+		}
+		b.children = true
+		b.boundaryWidth = locatorBoundaryWidth(b.rows, b.transactions)
+		n := b.boundaryWidth * (b.transactions - 1)
+		if len(data) < n {
 			return b, errLocatorDamage
 		}
 		b.parents, data = data[:n], data[n:]
@@ -263,10 +302,34 @@ func decodeLocatorBlock(id string, data []byte) (locatorBlock, error) {
 	return b, nil
 }
 
+// The caller has already checked the transaction ordinal and vector size.
+func (b locatorBlock) boundary(tx int) int {
+	if tx == b.transactions {
+		return b.rows
+	}
+	if tx == 0 || b.boundaryWidth == 0 {
+		return tx
+	}
+	data := b.parents[(tx-1)*b.boundaryWidth:]
+	switch b.boundaryWidth {
+	case 1:
+		return tx + int(data[0])
+	case 2:
+		return tx + int(binary.LittleEndian.Uint16(data))
+	default:
+		return tx + locator24(data)
+	}
+}
+
 func (b locatorBlock) checkOrder(id string) error {
-	for i := 3; i < len(b.parents); i += 3 {
-		if locator24(b.parents[i:]) <= locator24(b.parents[i-3:]) {
-			return errLocatorDamage
+	if b.children && b.boundaryWidth > 0 {
+		prev := 0
+		for i := 1; i <= b.transactions; i++ {
+			last := b.boundary(i)
+			if last <= prev {
+				return errLocatorDamage
+			}
+			prev = last
 		}
 	}
 	minLen := 10
@@ -291,9 +354,8 @@ func (b locatorBlock) at(tx, child int) (offset, end, count int, err error) {
 		return 0, 0, 0, errLocatorOrdinal
 	}
 	pos := tx
-	if len(b.parents) > 0 {
-		i := tx * 3
-		first, last := locator24(b.parents[i:]), locator24(b.parents[i+3:])
+	if b.children {
+		first, last := b.boundary(tx), b.boundary(tx+1)
 		if first >= last || last > b.rows {
 			return 0, 0, 0, errLocatorDamage
 		}

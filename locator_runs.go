@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"math/bits"
 	"slices"
 	"sort"
 )
@@ -36,14 +37,35 @@ func (r locatorPiece) width(id string) int {
 	if width == 0 {
 		return 0
 	}
-	return width - 4 + r.heightBytes()
+	return width - 4 + r.heightBytes() - int(r.VoutZeros)
+}
+
+// Every previous output number in a run uses the same whole-byte width.
+// Reject a key whose high bytes would be lost, including on a search. A
+// large outpoint must never alias a smaller one with the same low bytes.
+func (r locatorPiece) fitsKey(key []byte) bool {
+	return r.VoutZeros == 0 || len(key) == 36 && bits.LeadingZeros32(binary.BigEndian.Uint32(key[32:])) >= 8*int(r.VoutZeros)
+}
+
+func (r locatorPiece) packKey(dst, key []byte) []byte {
+	if r.VoutZeros == 0 {
+		return append(dst, key...)
+	}
+	if !r.fitsKey(key) {
+		return nil
+	}
+	dst = append(dst, key[:32]...)
+	return append(dst, key[32+int(r.VoutZeros):]...)
 }
 
 // Called only on validated input from a checked cursor.
 func (r locatorPiece) appendKey(dst []byte, id string, data []byte) []byte {
 	k := locatorKeyWidth(id)
 	delta := binary.BigEndian.Uint32(data[k:]) - uint32(r.From)
-	dst = append(dst, data[:k]...)
+	dst = r.packKey(dst, data[:k])
+	if dst == nil {
+		return nil
+	}
 	var n [4]byte
 	binary.BigEndian.PutUint32(n[:], delta)
 	dst = append(dst, n[4-r.heightBytes():]...)
@@ -56,16 +78,21 @@ func (r locatorPiece) decodeKey(id string, data []byte) (locatorKey, error) {
 	if k == 0 || len(data) == 0 || len(data) != r.width(id) {
 		return result, errLocatorDamage
 	}
-	copy(result[:k], data[:k])
+	m := k - int(r.VoutZeros)
+	if m < 32 || len(data) < m {
+		return result, errLocatorDamage
+	}
+	copy(result[:32], data[:32])
+	copy(result[32+int(r.VoutZeros):k], data[32:m])
 	h := r.heightBytes()
 	var n [4]byte
-	copy(n[4-h:], data[k:k+h])
+	copy(n[4-h:], data[m:m+h])
 	height := r.From + int64(binary.BigEndian.Uint32(n[:]))
 	if height < r.From || height > r.To {
 		return result, errLocatorDamage
 	}
 	binary.BigEndian.PutUint32(result[k:], uint32(height))
-	copy(result[k+4:], data[k+h:])
+	copy(result[k+4:], data[m+h:])
 	return result, nil
 }
 
@@ -75,7 +102,7 @@ func (r locatorPiece) decodeKey(id string, data []byte) (locatorKey, error) {
 // Merges stream pages. No range-sized map or file-sized buffer is required.
 func planLocatorRun(runs []locatorPiece, fresh *locatorPart) ([]locatorPiece, locatorWrite) {
 	id := fresh.id
-	record := locatorPiece{Search: true, From: fresh.From, To: fresh.To, Rows: fresh.Rows}
+	record := locatorPiece{Search: true, From: fresh.From, To: fresh.To, Rows: fresh.Rows, VoutZeros: fresh.VoutZeros}
 	work := locatorWrite{batch: fresh}
 	keep := slices.Clone(runs)
 	// Admit smaller runs first. Avoid rewriting a large run on each append.
@@ -83,9 +110,7 @@ func planLocatorRun(runs []locatorPiece, fresh *locatorPart) ([]locatorPiece, lo
 	for len(keep) >= 3 && len(work.inputs) < 30 {
 		test := record
 		for _, part := range keep[:3] {
-			test.From = min(test.From, part.From)
-			test.To = max(test.To, part.To)
-			test.Rows += part.Rows
+			test.include(part)
 		}
 		if keep[2].Rows > record.Rows*2 || test.bytes(id) > locatorMaxPiece {
 			break
@@ -93,6 +118,9 @@ func planLocatorRun(runs []locatorPiece, fresh *locatorPart) ([]locatorPiece, lo
 		work.inputs = append(work.inputs, keep[:3]...)
 		record = test
 		keep = keep[3:]
+		if record.bytes(id) >= locatorSplitBytes {
+			break
+		}
 	}
 	work.replace = record
 	return keep, work
@@ -140,7 +168,7 @@ func (h locatorHead) visitSearch(ctx context.Context, p tableStorePin, key []byt
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if r.Rows == 0 || r.Search && (prefix < r.Low || prefix > r.High) {
+		if r.Rows == 0 || r.Search && (prefix < r.Low || prefix > r.High) || !r.fitsKey(key) {
 			return nil
 		}
 		reader, e := r.open(p, h.ID)

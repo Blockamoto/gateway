@@ -105,7 +105,10 @@ func (s appSettings) public() publicSettings {
 }
 
 func defaultSettings() appSettings {
-	return appSettings{CacheBlocks: true, ShareCache: true, ServeData: bitcoinServingAvailable, OrdEnabled: releaseFeatureAvailable("inscriptions"), SatlineEnabled: releaseFeatureAvailable("satline"), StorageCapMB: 1024, BitcoinDataDir: detectBitcoinDataDir(), RPCAuthMode: "auto"}
+	// Only the older reference catalogue uses the historical profile
+	// default. A fresh RC10 profile always starts without that viewer.
+	legacyViewer := legacyRecipeAssets && portablePreviewBuild == ""
+	return appSettings{CacheBlocks: true, ShareCache: true, ServeData: bitcoinServingAvailable, OrdEnabled: legacyViewer, SatlineEnabled: releaseFeatureAvailable("satline"), StorageCapMB: 1024, BitcoinDataDir: detectBitcoinDataDir(), RPCAuthMode: "auto"}
 }
 
 func (a *app) settingsPath() string { return filepath.Join(a.dataDir, "settings.json") }

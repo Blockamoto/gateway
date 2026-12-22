@@ -215,7 +215,7 @@ def build(stage, headers):
             note = "Fresh installation only. No automatic updates or conversion of earlier profiles."
             write_json(root / "COMPATIBILITY.json",
                        dict(app_version="0.8.0", candidate="RC10", profile="gateway.profile/rc10",
-                            locator_format=2, locator_bytes=3, raw_block_format="bitcoin-serialized-block",
+                            locator_format=3, locator_bytes=3, raw_block_format="bitcoin-serialized-block",
                             block_body_schema=3, header_schema=1, network="mainnet",
                             install_mode=mode, auto_update=False, legacy_import=False, note=note))
             if mode == "Fresh":

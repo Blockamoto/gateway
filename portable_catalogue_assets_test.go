@@ -10,6 +10,9 @@ import (
 
 // Run with the exact build tag used to package RC10.
 func TestRC10PortableCatalogue(t *testing.T) {
+	if defaultSettings().OrdEnabled {
+		t.Fatal("legacy inscription viewer enabled in a fresh portable profile")
+	}
 	a, _, _ := readyFixture(t, 2)
 	handler := indexInterfaceHandler(a)
 	for _, path := range []string{"recipes", "recipes/catalogue", "recipes/ai-context", "recipes/text/registered"} {

@@ -332,6 +332,8 @@
 #index-timeline .tf-tracks [data-storage=expand] [data-switch=live][aria-pressed=true]{opacity:.8}
 
 #preparation .tf-index-options,.tf-index-options{width:min(34rem,calc(100% - 24px));max-height:86dvh;overflow:auto}
+.tf-index-plan{padding:9px 11px;margin:10px 0;border-inline-start:2px solid var(--accent);background:var(--panel2);font-size:12px;font-variant-numeric:tabular-nums}
+.tf-live-editor .tf-index-plan p{margin:4px 0 0;overflow-wrap:anywhere}
 .tf-index-ranges{max-height:38dvh;overflow:auto;display:grid;gap:6px}
 .tf-index-range{display:flex;gap:6px;align-items:center;justify-content:space-between;border-top:1px solid var(--line);padding:7px 0;font:12px/1.5 var(--mono,monospace)}
 .tf-index-range span{min-width:0;overflow-wrap:anywhere}

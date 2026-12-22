@@ -583,7 +583,7 @@
       const automatic=id(el('input'),'tab-automatic');automatic.type='checkbox';
       automatic.checked=existing?existing.automatic:false;
       const option=el('label',null,'ti-automatic');
-      option.append(automatic,el('span','Build automatically when this field is indexed'));
+      option.append(automatic,el('span','Live · update this lookup when new rows are saved'));
       const prompt=el('p','You can create the tab before saving data. It will wait for the selected field.','tf-description');
       const status=el('div',null,'tf-status');status.setAttribute('role','status');
       const actions=el('div',null,'tf-actions');
@@ -646,10 +646,10 @@
         }
         pending=true;lock();
         try{
-          const def=deleting?await model.remove(existing.id):await model.save({
+          const def=deleting?await model.remove(existing.id,signal):await model.save({
             ...(existing?{id:existing.id}:{}),name:input.value.trim(),scope:f.scope,field:f.field,
             track:f.track,automatic:automatic.checked
-          });
+          },signal);
           if(signal.aborted)return;
           box.close();drawTabs();
           if(deleting){main(true);revealTab(true);}else if(selected===def.id){showSelection(true);load();}

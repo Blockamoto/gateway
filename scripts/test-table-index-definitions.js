@@ -6,6 +6,13 @@ const assert=require('node:assert/strict');
 global.window=global;
 for(const name of ['bitcoin-sheet','table-expressions','table-derived','table-track-jobs','table-index-definitions'])
   require('../ui/shell/'+name+'.js');
+require('../ui/shell/index-timeline.js');
+require('../ui/shell/table-index-tracks.js');
+const span=(from,to=from)=>({from,to});
+assert.deepEqual(GatewayIndexTracks.reviewPlan(span(1,18),[span(14,22),span(3),span(0),span(4,7)],[span(0,8),span(7,9),span(12)]),
+  {local:[span(3,7),span(14,18)],other:[span(1,2),span(8,9),span(12)],missing:[span(10,11),span(13)]});
+assert.deepEqual(GatewayIndexTracks.reviewPlan(span(0,1e9),[],[]),
+  {local:[],other:[],missing:[span(0,1e9)]});
 const api=GatewayTableIndexDefinitions;
 const {columns}=GatewayBitcoinFormulas.create(GatewayBitcoinSheet,GatewayExpressions);
 const config={functions:[],external:[],formulas:[
@@ -29,7 +36,7 @@ const sources=[{...fixed,name:'Short',from:0,to:10,state:'partial'},{...segment,
 const run={...sources[2],definition:{mode:'fields',format:'gateway.table-run/1',runtime:'table-scan/1',
   recipe:GatewayTableTrackJobs.isolate(engine.fields[0],workbook()).data}};
 const indexes=new Map();
-let override={},wrongCoverage=false,stall=false,catalogues=0;
+let override={},wrongCoverage=false,stall=false,catalogues=0,refusePolicy=false;
 global.fetch=async(url,options)=>{
   if(url.endsWith('/calculations')){catalogues++;return Response.json({runs:[{...run,...override}]});}
   assert(url.endsWith('/secondary'));
@@ -44,6 +51,14 @@ global.fetch=async(url,options)=>{
   if(q.action==='filter'){
     if(wrongCoverage)meta.coverage=[];
     return Response.json({...meta,table:q.table,field:q.field,rows:[]});
+  }
+  if(q.action==='policy'){
+    if(refusePolicy&&s===sources[1])return Response.json({error:'Source revision changed'},{status:409});
+    const index=indexes.get(id);
+    assert(index);
+    assert.equal(q.previous,index.etag);
+    index.manual=q.manual;
+    index.etag=q.previous+'-changed';
   }
   if(q.action==='build'){
     const old=indexes.get(id);
@@ -116,7 +131,21 @@ global.fetch=async(url,options)=>{
   stall=false;
   await model.save({...fields.find(f=>f.track===raw),id:raw,name:'New amounts',automatic:false});
   await assert.rejects(first.build(context),/settings changed/);
+  const repaired=indexes.get(JSON.stringify(['bitcoin','outputs','value_sats']));
+  assert.equal(repaired.manual,true);
+  const current={...fields.find(f=>f.track===raw),id:raw,name:'New amounts',automatic:true};
+  // A malformed tab cannot change the on-disk policy.
+  await assert.rejects(model.save({...current,name:''}),/plain index/);
+  assert.equal(repaired.manual,true);
+  refusePolicy=true;
+  await assert.rejects(model.save(current),/revision changed/);
+  assert.equal(repaired.manual,true,'Earlier ranges retained their policy after a later conflict');
+  assert.equal(model.list()[0].automatic,false);
+  refusePolicy=false;
+  await model.save(current);
+  assert.equal(repaired.manual,false);
   await model.remove(raw);
+  assert.equal(repaired.manual,true);
   assert.equal(model.list().length,2);
   cancel.abort();
   await assert.rejects(model.describe(custom,signal),{name:'AbortError'});

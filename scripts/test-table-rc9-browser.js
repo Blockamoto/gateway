@@ -180,6 +180,8 @@ async function run(){
       await hit(row.locator('.tf-track-manage'));
       const dialog=el('tf-track-index-dialog');
       const click=text=>hit(dialog.getByRole('button',{name:text,exact:true}).first());
+      await dialog.locator('.tf-index-plan').getByText(/Saved keys/).waitFor();
+      assert.match(await dialog.locator('.tf-index-plan').textContent(),/168–170/);
       await click('Build locally');
       await dialog.locator('.tf-remove-lookup').waitFor();
       await screenshot('-review');

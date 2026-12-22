@@ -342,7 +342,7 @@
       }
     }
     const lookupTracks=workbook.indexTabs&&win.GatewayIndexTracks?.create({
-      api:workbook.indexTabs,doc,node,button,tracks:branches,makeRow,branch,attachLane,showTable,redraw,layout
+      api:workbook.indexTabs,jobs,doc,node,button,tracks:branches,makeRow,branch,attachLane,showTable,redraw,layout
     });
     function rebuild(){
       const focus=doc.activeElement,active=host.contains(focus)?focus.closest('.presentation-row'):null;

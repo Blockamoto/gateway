@@ -6,7 +6,31 @@
   const bytes=n=>n<1024?number(n)+' B':n<1048576?(n/1024).toFixed(1)+' KiB':(n/1048576).toFixed(1)+' MiB';
   const bounds=s=>number(s.from)+(s.to!==s.from?'–'+number(s.to):'');
   const coverage=s=>s.coverage||[{from:s.from,to:s.to}];
-  function create({api,doc,node,button,tracks,makeRow,branch,attachLane,showTable,redraw,layout}){
+  // Source manifests are indivisible. Marks scope the review and select
+  // overlapping manifests, but never pretend a hole in a key column is local.
+  function reviewPlan(range,keys,inputs){
+    const normalize=host.GatewayIndexTimeline.normalizeRanges;
+    const inside=r=>r.to>=range.from&&r.from<=range.to;
+    const clip=r=>({from:Math.max(range.from,r.from),to:Math.min(range.to,r.to)});
+    const local=normalize(keys.filter(inside).map(clip));
+    const available=normalize(inputs.filter(inside).map(clip));
+    const other=[],missing=[];
+    let at=range.from,i=0;
+    for(const key of [...local,{from:range.to+1,to:range.to}]){
+      while(at<key.from){
+        while(i<available.length&&available[i].to<at)i++;
+        const part=available[i];
+        const here=part&&part.from<=at;
+        const to=Math.min(key.from-1,here?part.to:part?part.from-1:range.to);
+        (here?other:missing).push({from:at,to});
+        at=to+1;
+      }
+      at=key.to+1;
+    }
+    return {local,other,missing};
+  }
+  const ranges=items=>items.slice(0,5).map(bounds).join(', ')+(items.length>5?' and '+number(items.length-5)+' more':'');
+  function create({api,doc,node,button,tracks,makeRow,branch,attachLane,showTable,redraw,layout,jobs}){
     if(!api)return;
     const rows=new Map(),cache=new Map();
     let generation=0,timer,probe,active,operation;
@@ -15,6 +39,7 @@
     const title=node('h2'),context=node('p'),state=node('p'),list=node('div',null,'tf-index-ranges');
     title.id='tf-track-index-title';box.setAttribute('aria-labelledby',title.id);
     state.setAttribute('role','status');
+    const plan=node('div',null,'tf-index-plan');
     const actions=node('div',null,'tf-move-actions');
     const close=button(null,'Close',()=>box.close());
     const tab=button(null,'Open in Table',()=>{box.close();showTable();api.openTrack?.(active.id);});
@@ -22,7 +47,7 @@
     const cancel=button(null,'Stop build',()=>operation?.abort());
     const build=button(null,'Build locally',()=>runBuild());
     actions.append(close,cancel,tab,live,build);
-    box.append(title,context,list,state,actions);doc.body.append(box);
+    box.append(title,context,plan,list,state,actions);doc.body.append(box);
     box.onclose=()=>{operation?.abort();operation=null;refresh();};
     function update(d,sources){
       const r=rows.get(d.id);
@@ -99,21 +124,42 @@
       cancel.hidden=!on;close.disabled=on;
       for(const b of list.querySelectorAll('button'))b.disabled=on;
     };
+    function preview(sources){
+      plan.replaceChildren();
+      const marks=layout.markedRange?.(),headers=jobs?.headerView?.().coverage||[];
+      const from=marks?.in??0,to=marks?.out??headers.at(-1)?.to;
+      if(marks?.valid===false||!Number.isSafeInteger(to)||to<from){
+        plan.append(node('p',marks?.reason||'No checked header range yet. Only saved rows are available.'));
+        return marks?.valid===false?[]:sources;
+      }
+      const headerOnly=active.group==='headers'||['blocks.height','blocks.block_hash'].includes(active.track);
+      const inputs=headerOnly?headers:[...jobs.state('source.block').coverage,...(jobs.availableRanges?.()||[]),...(jobs.localInputs?.(active.track)||[])];
+      const {local,other,missing}=reviewPlan({from,to},sources.flatMap(coverage),inputs);
+      plan.append(node('strong','Blocks '+bounds({from,to})));
+      for(const [label,spans] of [['Saved keys',local],['Save field from local data first',other],['May need download',missing]]){
+        if(spans.length)plan.append(node('p',label+' · '+ranges(spans)));
+      }
+      const chosen=sources.filter(s=>coverage(s).some(x=>x.to>=from&&x.from<=to));
+      if(chosen.some(s=>s.from<from||s.to>to))
+        plan.append(node('p','Lookups cover whole saved ranges. Some extend past the marks.'));
+      return chosen;
+    }
     function details(sources,message){
       active.sources=sources;
+      active.selected=preview(sources);
       list.replaceChildren();
       context.textContent=active.label+' · '+(active.automatic?'Live follows new saved rows.':'Manual builds only.')+
         ' This lookup uses saved keys and row references. Existing fields stay in place.';
       for(const s of sources){
         const row=node('div',null,'tf-index-range');
-        row.append(node('span',bounds(s)+' · '+s.kind+' · '+(s.index?s.index.state+' · '+bytes(s.index.bytes||0):'Local rows available')));
+        row.append(node('span',ranges(coverage(s))+' · '+s.kind+' · '+(s.index?s.index.state+' · '+bytes(s.index.bytes||0):'Local rows available')));
         if(s.index)row.append(button(null,'Remove…',()=>confirmRemoval(s,row),'Remove this lookup only','tf-remove-lookup'));
         list.append(row);
       }
       live.textContent=active.automatic?'Turn off Live':'Turn on Live';
-      build.hidden=!sources.some(s=>!s.index||['stale','updating'].includes(s.index.state));
-      state.textContent=message||(sources.length?
-        'Only the ranges shown can be built locally. To cover gaps, save the source field for those blocks on Timeline first.':
+      build.hidden=!active.selected.some(s=>!s.index||['stale','updating'].includes(s.index.state));
+      state.textContent=message||(active.selected.length?
+        'Build uses the saved ranges in this selection. No blocks will be downloaded.':
         'No checked local rows. Select '+active.label+' under Blocks and review its range before Play.');
       busy(false);
     }
@@ -129,7 +175,7 @@
     function review(d){
       if(box.open)return;
       active={...d,sources:[]};probe?.abort();
-      title.textContent=d.name;list.replaceChildren();
+      title.textContent=d.name;list.replaceChildren();plan.replaceChildren();
       context.textContent='Checking saved sources…';state.textContent='';build.hidden=true;
       box.showModal();close.focus();
       perform(async signal=>{
@@ -140,23 +186,18 @@
     function runBuild(){
       perform(async signal=>{
         for(const [i,s] of active.sources.entries()){
-          if(['ready','damaged'].includes(s.index?.state))continue;
+          if(!active.selected.includes(s)||['ready','damaged'].includes(s.index?.state))continue;
           const update=text=>{state.textContent='Source '+(i+1)+' of '+active.sources.length+' · '+text;};
           update('Building lookup…');
           active.sources[i]=await api.build(active.id,s,signal,update);
         }
-        update(active,active.sources);details(active.sources,'Checked local ranges are up to date. Damaged ranges require review in Table.');
+        update(active,active.sources);details(active.sources,'Selected local ranges checked. Review any damaged ranges in Table.');
       });
     }
     function setLive(){
       perform(async signal=>{
         const next=!active.automatic;
-        for(const [i,s] of active.sources.entries()){
-          if(!s.index||s.index.state==='damaged'||!!s.index.manual===!next)continue;
-          active.sources[i]=await api.setPolicy(active.id,s,next,signal);
-        }
-        signal.throwIfAborted();
-        const d=await api.save({...active,automatic:next});
+        const d=await api.save({...active,automatic:next},signal,active.sources);
         api.changedRows();box.close();reviewAfterClose(d);
       });
     }
@@ -177,5 +218,5 @@
     api.subscribe(refresh);
     return {mount,refresh};
   }
-  host.GatewayIndexTracks={create};
+  host.GatewayIndexTracks={create,reviewPlan};
 })(typeof window==='undefined'?globalThis:window);

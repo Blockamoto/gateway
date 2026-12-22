@@ -111,17 +111,50 @@
     // Global views can suggest an initial search key. Only an explicitly
     // saved definition may schedule a write, even for an ID-shaped name.
     const preferred=group=>globalKey(group,defaults.has(group)?[]:fields());
-    function store(entries){
-      const cleanRows=clean(entries);
+    // Table and Timeline change the same policy. Existing manifests also
+    // drive maintenance while the browser is closed, so editing a tab alone
+    // cannot stop a Live index. Check each revision and restore earlier
+    // changes if another writer wins or the workbook cannot be committed.
+    async function store(entries,previous,signal,preview){
+      const cleanRows=clean(entries),before=read().book;
       validate(cleanRows,read().engine.fields);
-      commit(cleanRows);
+      const next=previous&&cleanRows.find(d=>d.track===previous.track);
+      const live=!!next?.enabled,undo=[];
+      try{
+        if(previous&&live!==previous.enabled){
+          const id=previous.track,items=preview||(await describe(id,signal)).sources;
+          for(const item of items){
+            signal?.throwIfAborted();
+            const s=item.deferred?await resolve(id,item,signal):item;
+            if(!s?.index||s.index.state==='damaged'||!!s.index.manual===!live)continue;
+            // Allow a submitted write to finish even if the review closes.
+            // The response provides the tag needed for a safe rollback.
+            const updated=await setPolicy(id,s,live);
+            undo.push({id,s:updated});
+            check(updated?.index&&!!updated.index.manual===!live,changed);
+          }
+        }
+        signal?.throwIfAborted();
+        check(before===read().book,dataChanged);
+        commit(cleanRows);
+      }catch(e){
+        let missed=false;
+        for(const {id,s} of undo.reverse()){
+          try{await setPolicy(id,s,!live);}catch{missed=true;}
+        }
+        if(undo.length)changedRows();
+        if(missed)throw Error('A lookup changed during this edit. Check Live for the affected ranges before continuing.');
+        throw e;
+      }
       fire('definitions');
+      if(undo.length)changedRows();
     }
-    async function save({id,name,scope,field,track,automatic}){
+    async function save({id,name,scope,field,track,automatic},signal,preview){
       const entries=rows().slice(),i=id===undefined?entries.length:entries.findIndex(d=>d.track===id);
-      check(i>=0&&fields().some(f=>f.track===track&&f.scope===scope&&f.field===field),changed);
+      check(i>=0&&(id===undefined||id===track)&&fields().some(f=>f.track===track&&f.scope===scope&&f.field===field),changed);
+      const previous=entries[i];
       entries[i]={name:name.trim(),track,enabled:automatic};
-      store(entries);
+      await store(entries,previous,signal,preview);
       return list().find(d=>d.id===track);
     }
     async function register(track){
@@ -135,9 +168,10 @@
       for(let i=2;used.has(name.toLowerCase());++i)name=stem+' '+i;
       return save({track,scope:f.scope,field:f.field,name,automatic:false});
     }
-    async function remove(id){
-      check(rows().some(d=>d.track===id),changed);
-      store(rows().filter(d=>d.track!==id));
+    async function remove(id,signal){
+      const previous=rows().find(d=>d.track===id);
+      check(previous,changed);
+      await store(rows().filter(d=>d.track!==id),previous,signal);
     }
 
     // Use the same field identity and isolated formula graph as Timeline.

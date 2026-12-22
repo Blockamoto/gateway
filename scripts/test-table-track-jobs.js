@@ -831,6 +831,25 @@ async function main(){
     cold.destroy();
   }
   {
+    // The Table catalogue stays complete. Only explicit requests or
+    // independent jobs appear in the Timeline presentation.
+    const f=fixture(),j=f.jobs;
+    const all=GatewayTableTimeline.catalogue({hidden:[],fields:[]});
+    const subset=all.filter(row=>['blocks.transaction_count','outputs.value_sats','blocks.height','blocks.block_hash'].includes(row.id));
+    j.sync(subset);
+    const visible=(...pins)=>GatewayTableTimeline.timelineRows(subset,new Set(pins),j.hasWork).map(f=>f.id);
+    j.storedRaw([span(0,3)]);
+    assert.deepEqual(j.state('blocks.transaction_count').coverage,[span(0,3)]);
+    assert.deepEqual(visible(),[]);
+    assert.deepEqual(visible('blocks.height','blocks.block_hash',amount.id),[amount.id]);
+    j.arm(amount.id,true);
+    assert.deepEqual(visible(),[amount.id]);
+    j.arm(amount.id,false);
+    assert.deepEqual(visible(),[]);
+    assert.equal(f.posts.length,0);
+    j.destroy();
+  }
+  {
     // Exercise the actual Timeline catalogue. A hidden Table column or a
     // same-named custom calculation cannot split or replace a source row.
     const f=fixture(),j=f.jobs;

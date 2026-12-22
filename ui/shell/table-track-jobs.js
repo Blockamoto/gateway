@@ -546,7 +546,15 @@
       const reused=items.length===replayed.length?[]:merge(items.filter(item=>verified.get(identity(item))!==item.revision));
       const retained=reused.length?merge(items):checked;
       const extent=merge(matched);
-      return r.cache={sources,runs,saved,checked,retained,reused,items,from:extent[0]?.from,to:extent.at(-1)?.to};
+      // A covering source can satisfy a read without being an extraction.
+      // In particular, retaining full blocks must not create a TX count row.
+      const extracted=r.book?matched.length>0:!!r.column&&matched.some(s=>s.fields.includes(r.id));
+      return r.cache={sources,runs,saved,checked,retained,reused,items,extracted,from:extent[0]?.from,to:extent.at(-1)?.to};
+    }
+    function hasWork(id){
+      const r=rows.get(id);
+      return !!r&&!!(r.armed||r.live||r.remote||r.nativeRun||r.watch||active(r)||r.secondary.length||
+        (r.column||r.book)&&inventory(r).extracted);
     }
     let nativeBodies=[],localFiles=[],planCache;
     function availableBlocks(ranges){
@@ -1846,7 +1854,7 @@
       }
       return {tracks:[...new Set(tracks)],results:[...new Set(results)],...(Object.keys(members).length?{members}:{})};
     }
-    return {sync,rawTrack,storedRaw,availableBlocks,availableRanges,localInputs,arm,live,start,stop,control,headerFields,headerView,state,status,tip,refresh,destroy,replayed,receiptProof,retentionSelection};
+    return {sync,rawTrack,storedRaw,availableBlocks,availableRanges,localInputs,arm,live,start,stop,control,headerFields,headerView,hasWork,state,status,tip,refresh,destroy,replayed,receiptProof,retentionSelection};
   }
   host.GatewayTableTrackJobs={create,childSlice,historyIssue,historyLiveIssue,isolate,matchesRecipe,matchesHistory};
 })(typeof window==='undefined'?globalThis:window);

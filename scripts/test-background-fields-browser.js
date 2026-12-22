@@ -62,6 +62,12 @@ const el=s=>workspace().locator(s);
 const row=id=>el('.tf-tracks [data-track-id="'+id+'"]');
 const tx=()=>row('blocks.transaction_count');
 const ctl=id=>el('#timeline-run-'+id);
+async function addTrack(id){
+  await el('#tf-field-menu').click();
+  await el('#tf-field-chooser input[type=search]').fill(id.split('.')[1]);
+  await el('[data-track-field="'+id+'"]').click();
+  await row(id).locator('.tf-arm').waitFor();
+}
 async function attach(){
   browser=await chromium.launch({executablePath:process.env.GATEWAY_TEST_BROWSER||undefined,args:['--disable-background-networking']});
   page=await browser.newPage({viewport:{width:1360,height:940},serviceWorkers:'block',reducedMotion:'reduce'});
@@ -79,6 +85,11 @@ async function attach(){
     return route.continue();
   });
   await page.goto(origin+'/?resolve=table.gateway');
+  await el('.sheet-grid').first().waitFor({state:'attached'});
+  if(await el('#timeline-collapse').getAttribute('aria-expanded')!=='true')await el('#timeline-collapse').click();
+  const blocks=row('source.block').locator('.tf-branch-toggle');
+  if(await blocks.getAttribute('aria-expanded')!=='true')await blocks.click();
+  if((await run()).state==='idle')await addTrack('blocks.transaction_count');
   await tx().locator('.tf-arm').waitFor();
   await row('source.header').locator('button[aria-label*="Verified through block"]').waitFor();
 }
@@ -156,6 +167,7 @@ async function calculations(){
 async function main(){
   fs.copyFileSync(path.resolve(process.argv[2]),exe);fs.writeFileSync(path.join(root,'portable.marker'),'');
   fs.mkdirSync(sources,{recursive:true});fs.mkdirSync(path.dirname(head),{recursive:true});
+  fs.writeFileSync(path.join(data,'gateway-profile-rc10.json'),JSON.stringify({format:'gateway.profile/rc10',network:'mainnet'})+'\n');
   fs.writeFileSync(head,Buffer.concat(blocks.map(b=>b.subarray(0,80))));
   fs.writeFileSync(path.join(data,'settings.json'),JSON.stringify({network_disabled:true,headers_paused:true,
     core_disabled:true,core_mount_disabled:true,serve_data:false,lan_discovery:false,share_cache:false,cache_blocks:false,onboarded:true}));
@@ -180,7 +192,7 @@ async function main(){
   assert.equal(await tx().locator('.tf-arm').getAttribute('aria-pressed'),'true');
   assert.equal(await tx().locator('.tf-live').getAttribute('aria-pressed'),'true');
   await shot('reconnected');
-  await el('[data-track-group="transactions"] .tf-branch-toggle').click();
+  await addTrack('transactions.version');
   await armLive(row('transactions.version'));
   assert(await ctl('start').isEnabled());
   await review();
@@ -217,7 +229,9 @@ async function main(){
   }
   assert.equal(archive?.through,170);assert(archive.follow&&archive.local_only&&!archive.allow_peers);
   await rawRow.locator('.tf-arm:disabled').waitFor();
-  assert.equal(await tx().getAttribute('data-storage'),'expand');
+  // RC10 keeps raw payloads intact. An independent TX count is an extraction.
+  assert.equal(await tx().getAttribute('data-storage'),'extract');
+  assert.match(await tx().locator('.tf-arm').getAttribute('title'),/Included with Blocks/);
   await tx().locator('.tf-arm').click();
   assert.equal(await tx().locator('.tf-live').getAttribute('aria-pressed'),'true');
   assert.equal(await tx().locator('.tf-live').isDisabled(),true);

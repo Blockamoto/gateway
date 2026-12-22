@@ -16,6 +16,12 @@ For a normal first run, keep the default **Gateway Data** beside the executable.
 
 Closing the browser leaves Gateway running. Use Gateway’s Quit command when testing a restart. Keep each candidate in its own folder. The included checksums describe the original files before first launch.
 
+## Timeline and Table
+
+The **Blocks** row controls raw block capture. Open it to see **Headers**, **Transaction Locators**, **Input Locators**, **Output Locators** and **TXO Spender Index**. Headers shows sync progress in one row. Use **Table** to browse header fields, transactions, inputs, outputs, scripts and witnesses.
+
+To save an individual field, open **Table → Fields**, find the field and choose **Add track**. Arm the new row and press **Play** to review the range. The checkbox beside a field only changes column visibility. **Hide track** removes an idle row from view. **View track** takes you to work already selected or saved. Custom fields appear when you create them. User-defined search indexes stay under **Indexes**.
+
 ## First exercise | Trace one real spend offline
 
 1. Launch the **Offline sample**. Open **Table**, expand Timeline at the bottom and open **Blocks**.

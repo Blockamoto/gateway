@@ -85,6 +85,14 @@
 #tf-field-chooser{border-radius:12px;width:min(406px,calc(100vw - 24px));overflow-x:hidden}
 #tf-field-chooser .sheet-chooser-list{min-height:0;scrollbar-width:thin}
 #tf-field-chooser .sheet-chooser-list [data-choice]{border-radius:5px}
+#tf-field-chooser .sheet-chooser-list .tf-field-track label{
+  flex:1;min-width:0;display:flex;align-items:center;gap:8px;cursor:pointer
+}
+#tf-field-chooser .sheet-chooser-list .tf-field-track button{
+  flex:none;color:var(--accent);border:1px solid var(--line);border-radius:5px;
+  background:transparent;font-size:11px;white-space:nowrap
+}
+#tf-field-chooser .sheet-chooser-list .tf-field-track button:hover{background:var(--bg)}
 #tf-field-chooser .sheet-chooser-list [data-choice]:focus-within{background:color-mix(in srgb,var(--accent) 10%,var(--panel))}
 #tf-field-chooser .sheet-no-match{color:var(--muted);padding:8px 0;margin:0}
 #tf-field-chooser :is(button,select,input[type=search]){

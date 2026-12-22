@@ -12,7 +12,7 @@ window.GatewayTableFields=(()=>{
     const listing=make('div');
     root.append(listing);
     let session,sheet,followSerial=0;
-    // The chooser only changes presentation. The Index dialog owns raw retention.
+    // Visibility and adding a Timeline row never start or remove a job.
     let chooserRequest;
     const columns=window.GatewayTableColumns;
     const hiddenFields=window.GatewayBitcoinSheet.defaults();
@@ -123,7 +123,23 @@ window.GatewayTableFields=(()=>{
             else if(box.checked)hiddenFields.delete(id);else hiddenFields.add(id);
             applyFields();
           };
-          section.append(item);
+          const choice=formulas?.fieldIndex?.trackChoice?.(id);
+          if(!choice){section.append(item);continue;}
+          // Keep the action outside the label. Adding a track must not
+          // toggle a checkbox, including when the column is hidden.
+          const line=make('div',undefined,'tf-field-track');
+          line.dataset.choice=item.dataset.choice;
+          delete item.dataset.choice;
+          const name={add:'Add track',view:'View track',hide:'Hide track'}[choice];
+          const action=button(name,()=>{
+            chooser.hidePopover();
+            formulas.fieldIndex.chooseTrack(id,choice);
+          });
+          action.dataset.trackField=id;
+          action.setAttribute('aria-label',name+' · '+title+' · '+display(key));
+          action.title=choice==='add'?'Show in Timeline. Arm the track and press Play to save values.':
+            choice==='hide'?'Hide this idle row from Timeline':'View the existing job in Timeline';
+          line.append(item,action);section.append(line);
         }
       }
       list.append(noMatch);

@@ -15,7 +15,6 @@
 .tf-tracks .presentation-heading small{font-size:10px;color:var(--muted);max-width:32%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tf-tracks .tf-track-manage{flex:0 1 auto}
 .tf-tracks .presentation-lane span{font-weight:400}
-#index-timeline .tf-tracks .tf-track .presentation-heading .tf-track-manage:is([data-index-state=stale],[data-index-state=damaged]){color:var(--bad,#dc5645)}
 #index-timeline .tf-tracks .presentation-heading .tf-headers-view{
   color:var(--muted);font-size:10px;font-weight:400;font-variant-numeric:tabular-nums;white-space:nowrap
 }
@@ -285,7 +284,6 @@
   #index-timeline .tf-tracks button.tf-track-drag{flex-basis:25px}
   #index-timeline .tf-tracks .tf-track .tf-origin{display:none}
   #index-timeline .tf-tracks .tf-track .presentation-heading .tf-track-manage{max-width:28%;padding:2px}
-  #index-timeline .tf-tracks .tf-track[data-inherited] .presentation-heading .tf-track-manage{max-width:44%;white-space:nowrap}
 }
 @media(max-width:355px){
   #index-timeline .tf-tracks{--tf-indent:7px}

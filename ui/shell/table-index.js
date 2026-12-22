@@ -379,6 +379,8 @@
     win.addEventListener('pageshow',event=>{if(event.persisted)invalidate();});
     return {
       open,refresh,markHash,
+      trackChoice:id=>timeline?.trackChoice(id),
+      chooseTrack:(id,choice)=>timeline?.chooseTrack(id,choice),
       reveal:position=>timeline?.reveal(position),
       verified:revision=>timeline?.replayed(revision)===true||other?.runs().some(r=>r.verified&&r.revision===revision)===true,
       find(text){

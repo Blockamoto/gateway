@@ -40,6 +40,7 @@ type secondaryManifest struct {
 	Table     string              `json:"table"`
 	Field     string              `json:"field"`
 	Pieces    []secondaryPiece    `json:"pieces"`
+	Manual    bool                `json:"manual,omitempty"`
 	Paused    bool                `json:"paused,omitempty"`
 	Directory *secondaryCatalogue `json:"directory,omitempty"`
 	Seal      string              `json:"seal"`
@@ -55,6 +56,7 @@ type secondaryInfo struct {
 	Bytes      int64    `json:"bytes"`
 	ETag       string   `json:"etag"`
 	Parts      int      `json:"parts"`
+	Manual     bool     `json:"manual,omitempty"`
 	TotalParts int      `json:"total_parts"`
 }
 
@@ -152,7 +154,7 @@ func (f secondaryFile) info(src secondarySource, d secondaryData) secondaryInfo 
 	} else if m.Paused || m.pieceCount() < d.partCount() {
 		state = "updating"
 	}
-	i := secondaryInfo{Table: m.Table, Field: m.Field, State: state, ETag: f.tag, Parts: m.pieceCount(), TotalParts: d.partCount()}
+	i := secondaryInfo{Manual: m.Manual, Table: m.Table, Field: m.Field, State: state, ETag: f.tag, Parts: m.pieceCount(), TotalParts: d.partCount()}
 	types := map[string]bool{}
 	if c := m.Directory; c != nil {
 		i.Keys, i.Rows, i.Bytes = c.Keys, c.Rows, c.Bytes

@@ -72,6 +72,10 @@ func (f *fieldRunner) advanceLookup(ctx context.Context, t *fieldRunProgress, p 
 	if index.tag != "" {
 		state = index.info(p, d).State
 	}
+	if index.tag != "" && index.manifest.Manual {
+		f.lookups[fieldLookupKey(t.ID, p)] = p.Revision
+		return nil
+	}
 	if state == "damaged" {
 		return fmt.Errorf("the secondary index for %s needs a manual rebuild", t.ID)
 	}

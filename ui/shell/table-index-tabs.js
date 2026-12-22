@@ -581,7 +581,7 @@
       const help=el('p',null,'tf-description'),input=id(el('input'),'tab-name');
       input.type='text';input.maxLength=64;input.autocomplete='off';input.required=true;
       const automatic=id(el('input'),'tab-automatic');automatic.type='checkbox';
-      automatic.checked=existing?existing.automatic:true;
+      automatic.checked=existing?existing.automatic:false;
       const option=el('label',null,'ti-automatic');
       option.append(automatic,el('span','Build automatically when this field is indexed'));
       const prompt=el('p','You can create the tab before saving data. It will wait for the selected field.','tf-description');
@@ -693,6 +693,7 @@
       reset();dialog?.close();dialog?.remove();memory.clear();tabMap.clear();
     },{once:true});
     drawTabs();clearRows();saved?.restore();
+    model.openTrack=key=>{drawTabs();if(key)open(key,true);else editor();};
     return {main,open,suspend,refresh};
   }
   host.GatewayTableIndexTabs={mount};

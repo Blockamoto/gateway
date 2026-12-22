@@ -359,6 +359,7 @@
       warning.textContent=(repair?'Rebuild':'Remove')+' the secondary index for '+indexLabel(table.value,field.value)+
         '? The saved source rows will stay in place.';
       proceed.textContent=repair?'Rebuild index':'Remove index';
+      proceed.classList.toggle('tf-rc9-danger',!repair);
       confirmation.hidden=false;keep.focus();
     }
     function write(reason){
@@ -370,9 +371,12 @@
       const action=remove?'remove':'build';
       perform(action,async op=>{
         let first=true;
+        const scope=selection.table==='header'?'blocks':selection.table==='operations'?'script':selection.table;
+        const track=indexTabs?.fields?.().find(f=>f.scope===scope&&f.field===selection.field)?.track;
+        const def=!remove&&track?await indexTabs.register?.(track):null;
         do{
           const previous=current()?.etag||'';
-          const data=await request(op,{action,...selection,previous,...(first&&repair?{repair:true}:{})});
+          const data=await request(op,{action,...selection,previous,...(!remove&&!def?.automatic?{manual:true}:{}),...(first&&repair?{repair:true}:{})});
           first=false;
           report=readReport(data);
           indexTabs?.changedRows();

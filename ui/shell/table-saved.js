@@ -241,6 +241,8 @@
       const ctl=task=new AbortController(),local=AbortSignal.any([signal,ctl.signal]);
       building=true;busy(true);
       try{
+        if(model.register)await model.register(f.track);
+        if(local.aborted)return;
         const report=await model.buildGlobal(current.group,f.track,local,text=>notify(text),effective());
         if(local.aborted)return;
         const result=fmt(report.built)+' built · '+fmt(report.ready)+' ready'+(report.damaged?' · '+fmt(report.damaged)+' need repair':'');

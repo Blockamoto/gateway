@@ -340,6 +340,9 @@
           r.title,r.verified?'ready':r.covered?'pending':'stale',r.covered?[r]:[],state);
       }
     }
+    const lookupTracks=workbook.indexTabs&&win.GatewayIndexTracks?.create({
+      api:workbook.indexTabs,doc,node,button,tracks:branches,makeRow,branch,attachLane,showTable,redraw,layout
+    });
     function rebuild(){
       const focus=doc.activeElement,active=host.contains(focus)?focus.closest('.presentation-row'):null;
       const scroll=host.parentElement.scrollTop;
@@ -378,6 +381,7 @@
           disclose(id,expanded.has(id));
         }
       }
+      lookupTracks?.mount(content);
       addSaved(content);
       host.replaceChildren(content);host.hidden=false;
       if(active){
@@ -513,7 +517,7 @@
       }
       if(source!==lastSource){
         lastSource=source;
-        jobs?.refresh();
+        lookupTracks?.refresh();jobs?.refresh();
       }
       paint();
     }

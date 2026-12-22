@@ -63,7 +63,7 @@ func maintainSecondaryIndexes(ctx context.Context, pin tableStorePin, src second
 				if err == nil {
 					err = old.manifest.releaseAll(ctx, pin)
 				}
-			case next.Paused:
+			case next.Paused || next.Manual:
 				continue
 			default:
 				err = next.build(ctx, pin, d, old, false)

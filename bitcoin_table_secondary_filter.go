@@ -21,6 +21,7 @@ type secondaryRequest struct {
 	Table     string               `json:"table"`
 	Field     string               `json:"field"`
 	Previous  string               `json:"previous,omitempty"`
+	Manual    bool                 `json:"manual,omitempty"`
 	Repair    bool                 `json:"repair,omitempty"`
 	Lower     *secondaryValue      `json:"lower,omitempty"`
 	Upper     *secondaryValue      `json:"upper,omitempty"`

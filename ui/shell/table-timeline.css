@@ -330,3 +330,15 @@
 }
 #index-timeline .tf-tracks [data-storage=expand] [data-switch=arm][aria-pressed=true]{color:var(--accent)!important}
 #index-timeline .tf-tracks [data-storage=expand] [data-switch=live][aria-pressed=true]{opacity:.8}
+
+#preparation .tf-index-options,.tf-index-options{width:min(34rem,calc(100% - 24px));max-height:86dvh;overflow:auto}
+.tf-index-ranges{max-height:38dvh;overflow:auto;display:grid;gap:6px}
+.tf-index-range{display:flex;gap:6px;align-items:center;justify-content:space-between;border-top:1px solid var(--line);padding:7px 0;font:12px/1.5 var(--mono,monospace)}
+.tf-index-range span{min-width:0;overflow-wrap:anywhere}
+.tf-index-range button{flex:none}
+.tf-index-options .tf-move-actions{display:flex;flex-wrap:wrap;gap:6px}
+.tf-index-options .tf-remove-lookup{color:var(--bad,#c54135)}
+.tf-track[data-index-track] .tf-track-manage{font-variant-numeric:tabular-nums;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#tf-track-new-index{padding:1px 6px;font-size:16px}
+button.tf-rc9-danger,.tf-index-options button.tf-rc9-danger,.tf-index-confirm button.tf-rc9-danger{background:#ce2525!important;color:white!important;border-color:#ce2525!important}
+button.tf-rc9-danger:hover{background:#ab1616!important}

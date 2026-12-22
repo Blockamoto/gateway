@@ -77,6 +77,30 @@ async function run(){
       const saved=(await api('table/segments')).runs;
       assert.equal(saved.length,1,JSON.stringify(saved));
       assert.deepEqual(saved[0].fields,['header','outputs.value_sats','outputs.script_pubkey',...(stage==='expand'?['expanded']:[])]);
+    }else if(stage==='lookups'){
+      await until(async()=>(await api('table/segments')).runs.some(s=>s.state==='ready'));
+      await hit(el('tf-track-new-index'));
+      await el('tf-index-tab-level').selectOption('outputs');
+      await el('tf-index-tab-field').selectOption('outputs.value_sats');
+      await el('tf-index-tab-name').fill('Output amounts');
+      assert.equal(await el('tf-index-tab-automatic').isChecked(),false);
+      await hit(el('tf-index-tab-save'));
+      await toggle('indexes');
+      const row=draft.locator('[data-index-track="outputs.value_sats"]');
+      await hit(row.locator('.tf-track-manage'));
+      const dialog=el('tf-track-index-dialog');
+      const click=text=>hit(dialog.getByRole('button',{name:text,exact:true}).first());
+      await click('Build locally');
+      await dialog.locator('.tf-remove-lookup').waitFor();
+      await screenshot('-review');
+      await click('Turn on Live');await dialog.waitFor({state:'hidden'});
+      await hit(row.locator('.tf-track-manage'));
+      await click('Turn off Live');await dialog.waitFor({state:'hidden'});
+      await hit(row.locator('.tf-track-manage'));
+      await hit(dialog.locator('.tf-remove-lookup').first());await click('Cancel');await hit(dialog.locator('.tf-remove-lookup').first());await click('Remove lookup');
+      await dialog.getByText(/Lookup removed/).waitFor();
+      await click('Close');
+      assert((await api('table/segments')).runs.some(s=>s.verified_through===170));
     }else if(stage==='offline'){
       await until(async()=>(await api('table/segments')).runs.some(s=>s.state==='ready'&&s.verified_through===170));
     }

@@ -72,7 +72,7 @@ func (q secondaryRequest) validate() error {
 	hasFilter := q.Lower != nil || q.Upper != nil || q.LowerOpen || q.UpperOpen || q.Reverse || q.Cursor != "" || q.Limit != 0 ||
 		q.Sort != "" || len(q.Where) > 0 || q.Export
 	if q.Action != "filter" && hasFilter || q.Repair && q.Action != "build" ||
-		q.Previous != "" && (q.Action != "build" && q.Action != "remove" || !recipeStoreHashValid(q.Previous)) {
+		q.Manual && q.Action != "build" && q.Action != "policy" || q.Previous != "" && (q.Action != "build" && q.Action != "remove" && q.Action != "policy" || !recipeStoreHashValid(q.Previous)) {
 		return fmt.Errorf("unexpected secondary index options")
 	}
 	if q.Action == "sources" {
@@ -97,8 +97,8 @@ func (q secondaryRequest) validate() error {
 	case "filter":
 		_, err := q.seek()
 		return err
-	case "build", "remove":
-		if (q.Action == "remove" || q.Repair) && q.Previous == "" {
+	case "build", "remove", "policy":
+		if (q.Action == "remove" || q.Action == "policy" || q.Repair) && q.Previous == "" {
 			return fmt.Errorf("refresh the secondary index before changing it")
 		}
 	default:
@@ -162,7 +162,16 @@ func (s *tableSegments) secondary(ctx context.Context, q secondaryRequest) (any,
 		}
 		err = index.manifest.drop(ctx, pin)
 	case "build":
+		field.Manual = q.Manual
 		err = field.build(ctx, pin, data, index, q.Repair)
+	case "policy":
+		if index.broken || index.tag == "" {
+			return nil, errSecondaryShard
+		}
+		if index.manifest.Manual != q.Manual {
+			index.manifest.Manual = q.Manual
+			err = index.manifest.save(ctx, pin)
+		}
 	}
 	if err != nil {
 		return nil, err

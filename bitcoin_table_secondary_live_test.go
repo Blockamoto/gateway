@@ -280,7 +280,7 @@ func TestSecondaryLiveInterruptedRelease(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			mark := tableSegmentCheck{live: stored.liveSeed()}
+			mark := tableSegmentCheck{live: stored.liveSeed(), checked: stored.segments(), through: stored.Through, bytes: stored.Bytes}
 			mark.note(ref, old)
 			next, err := a.collectBitcoinFields(ctx, newBitcoinFieldMeta(1, 1, stored.Plan.Fields), nil)
 			if err != nil {
@@ -331,4 +331,43 @@ func TestSecondaryLiveInterruptedRelease(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRC9ManualAndLive(t *testing.T) {
+	a, headers, _ := tableHashFixture(t)
+	h := indexInterfaceHandler(a)
+	appendTo := func(s tableSegmentStatus, n int) tableSegmentStatus {
+		return liveCall(t, h, liveAppendBody(headers, 0, n, []string{"header"}, s.Revision), 200)
+	}
+	st := appendTo(tableSegmentStatus{}, 0)
+	q := secondaryLiveHeight(st)
+	var report secondaryDescription
+	call := func(action, tag string, manual bool) {
+		q.Action = action
+		q.Previous = tag
+		q.Manual = manual
+		report = secondaryDescription{}
+		secondaryCall(t, h, q, 200, &report)
+	}
+	call("build", "", true)
+	if len(report.Indexes) != 1 || !report.Indexes[0].Manual {
+		t.Fatal(report.Indexes)
+	}
+	st = appendTo(st, 1)
+	q = secondaryLiveHeight(st)
+	checkLiveHeights(t, h, st, "scan")
+	call("policy", report.Indexes[0].ETag, false)
+	if report.Indexes[0].Manual {
+		t.Fatal(report.Indexes)
+	}
+	st = appendTo(st, 2)
+	checkLiveHeights(t, h, st, "index")
+	q = secondaryLiveHeight(st)
+	var current secondaryDescription
+	secondaryCall(t, h, secondaryRequest{Action: "describe", Source: q.Source}, 200, &current)
+	call("remove", current.Indexes[0].ETag, false)
+	if len(report.Indexes) != 0 {
+		t.Fatal("retained lookup")
+	}
+	checkLiveHeights(t, h, st, "scan")
 }

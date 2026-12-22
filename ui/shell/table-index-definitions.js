@@ -124,6 +124,17 @@
       store(entries);
       return list().find(d=>d.id===track);
     }
+    async function register(track){
+      let d=list().find(d=>d.id===track);
+      if(d)return d;
+      const f=fields().find(f=>f.track===track);
+      if(!f)return null;
+      const used=new Set(rows().map(d=>d.name.toLowerCase()));
+      const stem=(f.label+' lookup').trim().slice(0,54);
+      let name=stem;
+      for(let i=2;used.has(name.toLowerCase());++i)name=stem+' '+i;
+      return save({track,scope:f.scope,field:f.field,name,automatic:false});
+    }
     async function remove(id){
       check(rows().some(d=>d.track===id),changed);
       store(rows().filter(d=>d.track!==id));
@@ -463,7 +474,7 @@
         signal?.throwIfAborted();ensure();
         const previous=part.index?.etag||'';
         if(part.index?.total_parts)progress?.('Indexed '+part.index.parts+' of '+part.index.total_parts+' parts…');
-        const data=await call({action:'build',source:pin(s),table:s.table,field:s.field,previous,...(repair?{repair:true}:{})},signal);
+        const data=await call({action:'build',source:pin(s),table:s.table,field:s.field,previous,...(repair?{repair:true}:{}),...(bound.d.automatic===true?{}:{manual:true})},signal);
         repair=false;
         part=project(bound,s,data);
         // Repair may reproduce the same valid manifest byte for byte.
@@ -478,8 +489,25 @@
       const bound=active(id);
       checkSource(bound,s);
       const result=await buildParts(bound,s,signal,progress,repair);
-      broadcast();
+      changedRows();
       return result;
+    }
+    async function setPolicy(id,s,live,signal){
+      const bound=active(id);
+      checkSource(bound,s);
+      check(s.index?.etag&&s.index.state!=='damaged',changed);
+      const data=await call({action:'policy',source:pin(s),table:s.table,field:s.field,previous:s.index.etag,manual:!live},signal);
+      confirm(bound);
+      return project(bound,s,data);
+    }
+    async function dropLookup(id,s,signal){
+      const bound=active(id);
+      checkSource(bound,s);
+      check(s.index?.etag,changed);
+      const data=await call({action:'remove',source:pin(s),table:s.table,field:s.field,previous:s.index.etag},signal);
+      confirm(bound);
+      check(!project(bound,s,data)?.index,'Review the saved lookup again.');
+      changedRows();
     }
     async function automatic({definition,source,from,to,signal,progress,receipt}){
       const bound=active(definition.track),s={...pin(source),from,to};
@@ -554,7 +582,7 @@
     if(channel)channel.onmessage=()=>fire('data');
     const broadcast=()=>channel?.postMessage('changed');
     const changedRows=()=>{fire('data');broadcast();};
-    return {list,fields,save,remove,describe,resolve,filter,build,reveal,subscribe,secondary,onSave,
+    return {list,fields,save,remove,describe,resolve,filter,build,reveal,subscribe,secondary,onSave,register,setPolicy,dropLookup,
       globalKey:preferred,globalSources,buildGlobal,
       installed:()=>fire('definitions'),changed:()=>fire('data'),changedRows};
   }

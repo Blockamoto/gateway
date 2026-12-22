@@ -1,0 +1,27 @@
+Gateway 0.8.0 RC9  |  Windows x64  |  Unsigned test candidate
+
+Start GatewayClient.exe from a writable copy of the entire Gateway folder.
+Leave portable.marker beside it. The first launch creates Gateway Data here.
+Choose a new empty index location if you change that default. Use the local
+address shown by this copy and confirm that the interface says RC9.
+
+Keep the RC8 folder and any 0.7.x data separate. This pass does not upgrade
+an existing profile. To return to RC8, exit this copy and open the original
+RC8 installation. The optional installer is for a separate test environment.
+The portable app and installer contain the same client.
+
+What to try
+
+1. Start with headers and a small range. Check the network settings before
+   enabling peer requests. No header snapshot or update feed is bundled.
+2. In Table, open Timeline. Arm Blocks for full retention or leave it off to
+   extract selected fields. Review the local ranges and gaps before Play.
+3. Try Outputs, Value (sats). Create a formula with that field. Open the
+   global Outputs view. Add an index only if you want faster searches.
+4. Close and reopen the browser. Check coverage, Live state and source.
+   Disarm a track and choose Keep to preserve the existing data.
+
+Read TESTING-0.8.0.md and TABLE-TIMELINE.md for the walkthrough. The current
+scope excludes migration testing and deeper UTXO changes. Use small ranges
+before committing substantial space or bandwidth. The software has not
+been certified for unattended production use.

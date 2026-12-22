@@ -55,7 +55,8 @@
  $('address').addEventListener('keydown',e=>{
   if(e.key==='Escape'){e.preventDefault();addressEdited=false;$('address').value=current;$('address-form').classList.remove('editing-address');$('address').blur()}
  });
- $('version').textContent='v'+boot.version+' · early access';$('footer-status').textContent='Gateway '+boot.version+' · early access';
+ const displayVersion=boot.version+(boot.candidate?' '+boot.candidate:'')+' · early access';
+ $('version').textContent='v'+displayVersion;$('footer-status').textContent='Gateway '+displayVersion;
  const featureLocked=id=>boot.release_availability?.[id]!==true; const lockMessage='This feature is unavailable.'; document.addEventListener('click',e=>{if(e.target.closest('[data-release-locked]')){e.preventDefault();e.stopImmediatePropagation();notice(lockMessage);}},true); const badge=(s,warn=false)=>`<span class="badge ${warn?'warn':''}">${esc(String(s||'unknown').replaceAll('_',' '))}</span>`;
  const btn=(address,label,cls='quiet')=>`<button class="${cls}" data-route="${esc(address)}">${esc(label)}</button>`;
  const field=(id,label,value='',type='text',help='')=>`<div class="field"><label for="${id}">${esc(label)}</label><input id="${id}" type="${type}" value="${esc(value)}">${help?`<small>${esc(help)}</small>`:''}</div>`;

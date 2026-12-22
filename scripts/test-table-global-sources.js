@@ -91,6 +91,11 @@ global.fetch=async(url,options)=>{
     assert(!prior||prior.state==='updating');
     if(prior)Object.assign(prior,{etag:hash(101),state:'ready'});
     else src.indexes.push({table:q.table,field:q.field,etag:hash(100),state:'updating'});
+  }else if(q.action==='policy'){
+    const prior=src.indexes.find(i=>i.table===q.table&&i.field===q.field);
+    assert(prior);
+    assert.equal(q.previous,prior.etag);
+    Object.assign(prior,{manual:q.manual,etag:hash(102)});
   }else assert.equal(q.action,'describe');
   const {from,to,fields,indexes}=src;
   return reply({from,to,fields,indexes,source:src.pin,partial:src.state==='partial',target_to:src===segment?12:to,
@@ -200,6 +205,8 @@ global.fetch=async(url,options)=>{
   assert.equal(writes().length,count);
   await assert.rejects(model.secondary().build({...saved,receipt:snap(otherProjection)}),/different rules/);
   await model.remove(idTrack);
+  assert.equal(receipt.indexes.find(i=>i.field==='ID')?.manual,true);
+  assert(requests.some(q=>q.action==='policy'&&q.manual&&q.field==='ID'));
   await assert.rejects(first.build(saved),/changed/);
   await assert.rejects(model.globalSources('missing',signal),/existing/);
   await assert.rejects(model.buildGlobal('inputs',custom,signal),/changed/);

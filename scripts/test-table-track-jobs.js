@@ -305,7 +305,7 @@ async function secondaryChecks(){
     await j.refresh();assert.equal(calls.length,2,'Opening or refreshing a catalogue cannot authorize a build');
     f.long[0].revision=sha('replaced source');await j.refresh();
     assert.equal(j.state(time.id).state,'blocked');
-    assert.match(j.status().message,/source for a secondary index changed/);
+    assert.match(j.status().message,/source for an index changed/);
     assert.deepEqual(j.state(time.id).coverage,[span(0,3)]);
     j.destroy();
   }
@@ -328,7 +328,7 @@ async function secondaryChecks(){
     const f=fixture(),j=f.jobs,calls=defineLookups(f,amount);
     f.gap=2;j.arm(amount.id,true);await j.start(span(0,4));
     assert.equal(j.status().state,'blocked',j.status().message);
-    assert.match(j.status().message,/Missing local block 2.*Secondary indexes checked for 0–1/);
+    assert.match(j.status().message,/Missing local block 2.*Indexes checked for 0–1/);
     assert.deepEqual(j.state(amount.id).gaps,[span(2,4)]);
     assert.deepEqual(calls.map(c=>[c.from,c.to]),[[0,1]]);
     f.gap=null;await j.start(span(0,4));
@@ -387,7 +387,7 @@ async function secondaryChecks(){
     const count=f.posts.length;
     f.onBuild=()=>{f.long[0].revision=sha('changed during build');};
     await j.start(span(0,2));
-    assert.equal(j.status().state,'blocked');assert.match(j.status().message,/source for a secondary index changed/);
+    assert.equal(j.status().state,'blocked');assert.match(j.status().message,/source for an index changed/);
     f.onBuild=({signal})=>{
       f.secondary.definitions[0].name='Different';j.sync([time]);
       assert(signal.aborted);
@@ -474,7 +474,7 @@ async function recoveryChecks(){
     const saving=j.arm(id,false);
     await j.start(span(0,1));
     assert.equal(j.status().state,'error');
-    assert.match(j.status().message,/Raw Blocks selection/);
+    assert.match(j.status().message,/Blocks selection/);
     assert.deepEqual(f.posts,[]);
     release({epoch:'2',armed:false,locked:false});
     await saving;
@@ -1623,6 +1623,6 @@ async function main(){
     assert.equal(f.posts.length,0);j.destroy();
   }
   assert.equal(workers,0,'Workers must be released on all exit paths');
-  console.log('Table track jobs passed · secondary indexes, independent drafts, local slices, verified results, gaps, interruptions and Live boundaries');
+  console.log('Table track jobs passed · indexes, independent drafts, local slices, verified results, gaps, interruptions and Live boundaries');
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

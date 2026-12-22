@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -351,7 +352,10 @@ func TestRC9ManualAndLive(t *testing.T) {
 	}
 	inventory := func() storedLookups {
 		var list storedLookups
-		secondaryCall(t, h, secondaryRequest{Action: "inventory"}, 200, &list)
+		w := indexInterfaceCall(h, "GET", tableLookupsRoute, "")
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &list) != nil {
+			t.Fatalf("read inventory %d %s", w.Code, w.Body)
+		}
 		if list.Unavailable != 0 {
 			t.Fatalf("incomplete inventory %+v", list)
 		}
@@ -360,7 +364,12 @@ func TestRC9ManualAndLive(t *testing.T) {
 	if len(inventory().Rows) != 0 {
 		t.Fatal("an empty inventory created an index")
 	}
-	secondaryCall(t, h, secondaryRequest{Action: "inventory", Source: q.Source}, 400, nil)
+	if w := indexInterfaceCall(h, "POST", tableLookupsRoute, "{}"); w.Code != 405 {
+		t.Fatal("write command accepted by read-only route", w.Code)
+	}
+	if w := indexInterfaceCall(h, "GET", tableLookupsRoute+"?build=1", ""); w.Code != 400 {
+		t.Fatal("arguments accepted by lookup list", w.Code)
+	}
 	call("build", "", true)
 	list := inventory()
 	if len(list.Rows) != 1 || !list.Rows[0].Available || list.Rows[0].Index.State != "ready" || !list.Rows[0].Index.Manual ||

@@ -91,7 +91,7 @@ func (a *app) refreshSavedSecondaries(ctx context.Context, pin tableStorePin, sr
 		return err
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("the secondary index location is unavailable")
+		return fmt.Errorf("the index location is unavailable")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()

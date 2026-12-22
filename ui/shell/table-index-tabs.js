@@ -70,8 +70,8 @@
     };
     const bar=el('div',null,'ti-strip'),tabs=label(id(el('div'),'tabs'),'Table sheets');
     tabs.setAttribute('role','tablist');
-    const plus=label(button('+',()=>editor(), 'add-tab'),'Add secondary index');
-    plus.title='Add secondary index';plus.setAttribute('aria-haspopup','dialog');
+    const plus=label(button('+',()=>editor(), 'add-tab'),'Add index');
+    plus.title='Add index';plus.setAttribute('aria-haspopup','dialog');
     bar.append(tabs,plus);footer.prepend(bar);
     const page=id(el('section',null,'ti-page'),'sheet');
     page.setAttribute('role','tabpanel');page.hidden=true;
@@ -126,7 +126,7 @@
     form.append(match,type,low.line,high.line,order,search,stop);
     const hint=el('p',null,'ti-hint');
     const gridWrap=el('div',null,'ti-grid-wrap');gridWrap.tabIndex=0;
-    const grid=label(id(el('table',null,'ti-grid'),'tab-grid'),'Secondary index results');
+    const grid=label(id(el('table',null,'ti-grid'),'tab-grid'),'Index results');
     gridWrap.append(grid);
     page.append(head,sourceGroup,note,repair,empty,form,hint,message,gridWrap);
     const nav=el('div',null,'ti-pages');nav.hidden=true;
@@ -251,7 +251,7 @@
     }
     function describeTab(){
       const def=current();name.textContent=def.name;
-      const details=[groupName(def.group)+' / '+def.label,def.automatic?'Automatic build':'Manual build'];
+      const details=[groupName(def.group)+' / '+def.label,def.automatic?'Live':'Manual build'];
       if(def.historyFrom!=null)details.push('Needs history from '+(def.historyFrom===0?'Genesis':'block '+fmt(def.historyFrom)));
       if(def.hidden)details.push('Hidden in Table');
       description.textContent=details.join(' · ');
@@ -566,7 +566,7 @@
     function editor(existing){
       if(dialog?.open||signal.aborted)return;
       const box=dialog=id(el('dialog',null,'tf-dialog'),'tab-editor');
-      const top=el('div',null,'tf-top'),heading=id(el('h2',existing?'Edit secondary index':'New secondary index'),'tab-editor-title');
+      const top=el('div',null,'tf-top'),heading=id(el('h2',existing?'Edit index':'New index'),'tab-editor-title');
       const x=label(button('×',()=>box.close(),null,'tf-close'),'Close');
       top.append(heading,x);box.setAttribute('aria-labelledby',heading.id);
       const form=el('form',null,'ti-editor');

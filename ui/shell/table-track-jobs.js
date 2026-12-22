@@ -238,7 +238,7 @@
       return (model?.definitions||[]).filter(d=>d.enabled===true&&d.track===r.id&&
         (d.fingerprint??null)===(r.primaryFingerprint??null)).map(d=>({...d}));
     }
-    const changedLookup='The secondary index selection changed. Review the field before starting again.';
+    const changedLookup='The index selection changed. Review the field before starting again.';
     function interrupt(r,message){
       cancel(r);r.state='stopped';r.message=message;
       if(job)job.interrupted=r;
@@ -354,7 +354,7 @@
       const checking=/^(Rechecking|Checking saved)/.test(next?.message||'');
       const line=checking?name+' · '+next.message:next?.state==='following'?name+' following'+position:name+position;
       const raw=rawCurrent?.id&&['running','waiting','paused'].includes(rawCurrent.state)?
-        'Raw blocks '+rawCurrent.state+(rawCurrent.through>=rawCurrent.from?' through '+fmt(rawCurrent.through):''):'';
+        'Blocks '+rawCurrent.state+(rawCurrent.through>=rawCurrent.from?' through '+fmt(rawCurrent.through):''):'';
       return {managed:true,paused,admitting:remotePending,canAdd:!remotePending&&!paused&&pendingRows().length>0,
         state:remoteError?'error':remote.state,checking,busy:!paused&&remote.state!=='following',following:remote.state==='following',
         through:next?.through,completed:next?Math.max(0,next.through-next.first+1):0,total:next?next.target-next.first+1:0,
@@ -433,14 +433,14 @@
       await remoteRequest({action:'start',tracks,books,raw,raw_id:!raw&&rows.get('source.block')?.nativeRun||undefined});
     }
     async function changeRaw(armed){
-      if(rawPending||rawPolicy.locked)return say('error','Stop or finish the current run before changing Raw Blocks.');
+      if(rawPending||rawPolicy.locked)return say('error','Stop or finish the current run before changing Blocks.');
       rawPending=true;notify();
       try{
         const policy=await saveRaw({armed,epoch:rawPolicy.epoch});
-        if(typeof policy?.armed!=='boolean')throw Error('Raw Blocks selection could not be confirmed.');
+        if(typeof policy?.armed!=='boolean')throw Error('Blocks selection could not be confirmed.');
         rawPolicy=policy;
         setArm('source.block',policy.armed);
-      }catch(e){say('error','Raw Blocks: '+reason(e));}
+      }catch(e){say('error','Blocks: '+reason(e));}
       finally{rawPending=false;notify();}
     }
     function arm(id,on){
@@ -474,7 +474,7 @@
     function live(id,on,keep=0){
       const r=rows.get(id);
       if(r?.remote||remotePending)return;
-      if(id==='source.block'&&(rawPending||r?.nativeRun))return say('error','Stop Raw Blocks before changing Live.');
+      if(id==='source.block'&&(rawPending||r?.nativeRun))return say('error','Stop Blocks before changing Live.');
       if(!r?.armed||r.live===!!on&&(!on||r.keep===keep))return;
       if(on){
         check(r.historyFrom==null,historyLiveIssue);
@@ -774,6 +774,47 @@
       // failed integrity check. A saved but unchecked suffix is not coverage.
       await catalogue(signal);
     }
+    // The application runs a Timeline job even while the page is closed.
+    // Hydrate the same small preview as browser replay, only after checking
+    // the runner's proof and the active recipe against current receipts.
+    async function remoteHistory(signal){
+      const stream=host.GatewayTableFieldStream,display=workbook.historyDisplay;
+      if(!stream?.preview||!display||!remote?.id||!remote.tracks?.length||job)return;
+      const current=workbook(),batch=[];
+      for(const t of remote.tracks){
+        const r=rows.get(t.id);
+        if(!r?.streaming||t.state!=='complete'||!t.proof||!t.formula||
+          t.definition!==r.primaryFingerprint||r.replay?.proof!==t.proof)continue;
+        const parts=inventory(r).items.filter(x=>x.to>=t.first&&x.from<=t.through);
+        if(proofFor(parts)!==t.proof||gaps(merge(parts),r.historyFrom,t.through).length)continue;
+        const item=parts.find(x=>x.to===t.through&&!x.live&&x.source_id);
+        if(!item||verified.get(identity(item))!==item.revision)continue;
+        const source=sources.find(s=>bound(item,s)&&s.state==='ready'&&s.verified_through===s.to);
+        const field=current.fields.find(f=>f.fingerprint===r.fingerprint&&f.scope==='blocks'&&f.name===r.name);
+        if(!source||!field||r.displayed?.field===field&&r.displayed.receipt===item.revision)continue;
+        batch.push({r,field,item,source,proof:t.proof});
+      }
+      if(!batch.length)return;
+      // Bound memory and requests to the same eight fields as historyDisplay.
+      const preview=display.begin(current);
+      if(!preview)return;
+      const accepted=new Map();
+      for(const {r,item,source,field,proof} of batch.slice(-8)){
+        signal.throwIfAborted();
+        const read=await stream.preview(item,{field:field.name,origin:r.historyFrom},request,signal);
+        signal.throwIfAborted();
+        if(job||dead||rows.get(r.id)!==r||r.replay?.proof!==proof)return;
+        await preview.capture({...read,source,from:item.from,to:item.to,recipe:r.book,track:r,item});
+        accepted.set(r.id,{r,field,receipt:item.revision});
+      }
+      signal.throwIfAborted();
+      preview.publish(page=>{
+        const hit=accepted.get(page.track);
+        if(!hit||hit.receipt!==page.receipt||rows.get(page.track)!==hit.r)return false;
+        hit.r.displayed={field:hit.field,receipt:hit.receipt};
+        return true;
+      });
+    }
     async function refresh(changed=false){
       if(dead)return;
       if(changed===true)checkedColdRaw=false;
@@ -784,6 +825,9 @@
         if(coldPending)await coldPending;
         ctl.signal.throwIfAborted();
         await catalogue(ctl.signal);await checkColdRaw(ctl.signal);recheck();
+        await remoteHistory(ctl.signal).catch(e=>{
+          if(!ctl.signal.aborted)report={...report,message:'History preview unavailable. '+reason(e)};
+        });
       }
       catch(e){
         if(ctl.signal.aborted)return;
@@ -1119,12 +1163,12 @@
           if(runner)await job.preview?.capture({runner,out,source,from,to,recipe:r.book,track:r,item});
         }});
     }
-    // Keep-all uses the same native Raw Blocks producer as setup. Reuse
+    // Keep-all uses the same native Blocks producer as setup. Reuse
     // existing verified Table spans. Rolling windows retain their separate
     // expiry rules and never enable permanent retention through this path.
     async function retainRaw(r,from,to,signal){
       const policy=rawPolicy;
-      check(policy.armed&&!policy.locked,'Stop or finish the active run before saving another Raw Blocks range.');
+      check(policy.armed&&!policy.locked,'Stop or finish the active run before saving another Blocks range.');
       for(const missing of gaps(coverage(r),from,to)){
         for(let n=missing.from;n<=missing.to;n++){
           signal.throwIfAborted();
@@ -1136,14 +1180,14 @@
             const result=await send('raw-track/retain',signal,{epoch:policy.epoch,from:n,to:end,
               from_hash:digest,to_hash:last,allow_peers:true});
             check(result.retained===true&&result.from===n&&result.to===end&&
-              result.from_hash===digest&&result.to_hash===last,'Raw Blocks receipt did not match the checked range.');
+              result.from_hash===digest&&result.to_hash===last,'Blocks receipt did not match the checked range.');
             storedRaw([...nativeBodies,{from:n,to:end}]);
             progress(r,'Saved through block '+fmt(end)+'.');
             n=end;
             continue;
           }
           const result=await send('raw-track/retain',signal,{epoch:policy.epoch,height:n,block_hash:digest,allow_peers:r.allowPeers});
-          check(result.retained===true&&result.height===n&&result.block_hash===digest,'Raw Blocks receipt did not match the checked header.');
+          check(result.retained===true&&result.height===n&&result.block_hash===digest,'Blocks receipt did not match the checked header.');
           storedRaw([...nativeBodies,{from:n,to:n}]);
           progress(r,'Saved block '+fmt(n)+'.');
         }
@@ -1282,7 +1326,7 @@
     // planner for extra groups, advance a source or replay a receipt here.
     // A lookup belongs to a whole immutable source, even when this track
     // only needs part of it. A fixed snapshot may have several field spans.
-    const changedSource='A source for a secondary index changed. Check the saved range and start again.';
+    const changedSource='A source for an index changed. Check the saved range and start again.';
     function lookupPlan(r,target){
       const from=Math.max(r.from,target.from),to=target.to;
       const pins=new Map(),ranges=[];
@@ -1316,7 +1360,7 @@
       const model=secondary();
       check(rows.get(r.id)===r&&JSON.stringify(lookups(r,model))===r.secondaryToken,changedLookup);
       if(r.secondary.length){
-        check(typeof model?.build==='function','Secondary indexes are unavailable. Reopen Table before starting.');
+        check(typeof model?.build==='function','Indexes are unavailable. Reopen Table before starting.');
         if(r.child)check(host.GatewayChildTracks.catalogue().some(f=>f.id===r.id&&f.fingerprint===r.primaryFingerprint),changedLookup);
         else if(!r.key)check(workbook().fields.some(f=>f.scope===r.scope&&f.source===r.source&&
           f.fingerprint===r.primaryFingerprint),'The primary formula changed. Review the field before starting again.');
@@ -1329,7 +1373,7 @@
         check(pinsCurrent(r,plan),changedSource);
         for(const definition of r.secondary)for(const pin of plan.pins.values()){
           signal.throwIfAborted();
-          const label='Secondary index “'+definition.name+'”';
+          const label='Index “'+definition.name+'”';
           let running=true;
           const update=message=>{if(running&&!signal.aborted)progress(r,label+' · '+message,
             {phase:'secondary',id:pin.source.id||pin.source.revision,from:pin.from,to:pin.to,through:pin.from-1});};
@@ -1340,11 +1384,11 @@
           try{
             const result=await model.build({definition:{...definition},source:{...pin.source},from:pin.from,to:pin.to,
               receipt:pin.receipt,signal,progress:update});
-            check(result!==false,'The secondary index is unavailable.');
+            check(result!==false,'The index is unavailable.');
             if(result?.coverage)check(result.kind===pin.source.kind&&result.id===pin.source.id&&
               result.revision===pin.source.revision&&result.from===pin.from&&result.to===pin.to&&
               result.index?.state==='ready'&&pin.required.every(p=>!gaps(result.coverage,p.from,p.to).length),
-              'The secondary index no longer covers the checked primary rows.');
+              'The index no longer covers the checked primary rows.');
           }catch(e){
             signal.throwIfAborted();
             r.secondaryIssue||=label+' · '+reason(e);
@@ -1352,7 +1396,7 @@
         }
         signal.throwIfAborted();
         checkLookups(r);
-        if(plan.missing)r.secondaryIssue||='Recheck the saved primary data before building the secondary index.';
+        if(plan.missing)r.secondaryIssue||='Recheck the saved primary data before building the index.';
       }catch(e){
         if(!signal.aborted)r.secondaryIssue=reason(e);
       }finally{
@@ -1372,7 +1416,7 @@
         const r=rows.get(item?.id);
         check(r?.armed&&!r.remote&&!r.nativeRun&&!selected.has(r),'Review one range for each armed field.');
         if(r.id==='source.block')check(!rawPending&&!rawPolicy?.locked,
-          'Wait for the Raw Blocks selection or active run to finish.');
+          'Wait for the Blocks selection or active run to finish.');
         check(item.secondaryToken===undefined||item.secondaryToken===r.secondaryToken,changedLookup);
         checkLookups(r);
         const {from,to,from_hash,to_hash,cap,backfill,backfill_hash}=item;
@@ -1453,7 +1497,7 @@
       await recheckOverlaps(r,target.from,target.to,signal);
       signal.throwIfAborted();
       check(!rawPending&&rawPolicy?.armed&&!rawPolicy.locked&&policy.epoch===rawPolicy.epoch,
-        'Raw Blocks changed. Review the range again.');
+        'Blocks changed. Review the range again.');
       rawPending=true;
       const publish=run=>{
         if(win.CustomEvent)doc.dispatchEvent(new win.CustomEvent('gateway:raw-run',{detail:run}));
@@ -1467,7 +1511,7 @@
           from_hash:target.first,to_hash:target.last,follow:target.follow,allow_peers:target.allowPeers,
           ...(!target.allowPeers?{local_only:true}:{})});
         check(result?.id&&result.from===target.from&&(target.follow||result.to===target.to)&&
-          !!result.follow===target.follow,'Unexpected Raw Blocks run. Check progress.');
+          !!result.follow===target.follow,'Unexpected Blocks run. Check progress.');
         run=result;
         if(batch.cancelRaw&&['running','waiting','paused'].includes(run.state))
           run=await send('raw-track/control',AbortSignal.timeout(30000),{action:'cancel',id:run.id});
@@ -1477,7 +1521,7 @@
         r.first=target.first;r.last=target.last;
         r.state=locked?run.state==='running'?'indexing':run.state:
           run.state==='complete'?'ready':run.state==='error'?'error':'stopped';
-        r.message=run.message||'Raw Blocks · '+run.state;
+        r.message=run.message||'Blocks · '+run.state;
         report={...report,state:r.state,message:r.message};
       }finally{
         rawPending=false;
@@ -1653,7 +1697,7 @@
             if(r.secondaryIssue)r.message+=' '+r.secondaryIssue;
             else if(plan.covered.length){
               const checked=plan.covered.map(p=>range(p.from,p.to));
-              r.message+=' Secondary indexes checked for '+checked.slice(0,3).join(', ')+(checked.length>3?'…':'.');
+              r.message+=' Indexes checked for '+checked.slice(0,3).join(', ')+(checked.length>3?'…':'.');
             }
           }
         }
@@ -1683,7 +1727,7 @@
         const message=reused?'Reused saved results. Replay to verify.':!n&&ends.size>1?'Verified all selected ranges.':
           (waiting?'Catching up after block ':n?'Following new blocks after ':'Verified through block ')+fmt(end)+'.';
         report={...report,state:issue?.state||(waiting?'indexing':n?'following':'ready'),
-          message:issue?issue.name+' · '+issue.message:message+(checkedLookups?' Secondary indexes checked.':'')};
+          message:issue?issue.name+' · '+issue.message:message+(checkedLookups?' Indexes checked.':'')};
       }catch(e){
         if(!signal.aborted){
           sources=[];runs=[];
@@ -1773,13 +1817,18 @@
     // Timeline has a single source lane even if every header column is hidden.
     const headerView=()=>({coverage:headerRange,mode:headerMode});
     function retentionSelection(ids){
-      const tracks=[],results=[];
+      const tracks=[],results=[],members={};
       for(const id of ids){
         const row=rows.get(id);
-        if(row?.book)results.push(...savedRuns(row).map(r=>r.id));
+        if(row?.book){
+          for(const r of savedRuns(row)){
+            results.push(r.id);
+            if(row.child)(members[r.id]??=[]).push(row.name);
+          }
+        }
         else if(id==='source.block'||row?.column)tracks.push(id);
       }
-      return {tracks:[...new Set(tracks)],results:[...new Set(results)]};
+      return {tracks:[...new Set(tracks)],results:[...new Set(results)],...(Object.keys(members).length?{members}:{})};
     }
     return {sync,rawTrack,storedRaw,availableBlocks,availableRanges,localInputs,arm,live,start,stop,control,headerFields,headerView,state,status,tip,refresh,destroy,replayed,receiptProof,retentionSelection};
   }

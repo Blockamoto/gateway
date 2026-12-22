@@ -195,7 +195,7 @@ func (t fieldRunTrack) valid() error {
 		return fmt.Errorf("use the Raw Blocks archive for Keep all")
 	}
 	if len(expected) == 1 && !t.Secondary || t.ID == "source.block" && t.Secondary {
-		return fmt.Errorf("review the secondary index selection")
+		return fmt.Errorf("review the index selection")
 	}
 	return nil
 }

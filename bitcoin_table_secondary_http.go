@@ -15,6 +15,43 @@ import (
 )
 
 const tableSecondaryRoute = "/api/v1/table/secondary"
+const tableLookupsRoute = "/api/v1/table/lookups"
+
+// Reading the list has no request parameters and cannot trigger a build.
+// Provide a separate route so read-only clients never send a write command.
+func (s *tableSegments) handleLookups(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if !localTableRequest(r) {
+		jsonError(w, http.StatusForbidden, fmt.Errorf("local management required"))
+		return
+	}
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		jsonError(w, http.StatusMethodNotAllowed, fmt.Errorf("GET required"))
+		return
+	}
+	if r.URL.RawQuery != "" || r.ContentLength != 0 {
+		jsonError(w, http.StatusBadRequest, fmt.Errorf("the lookup list takes no parameters"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	// Use the same ordering as source publication when inspecting revisions.
+	select {
+	case tableRunSlot <- struct{}{}:
+		defer func() { <-tableRunSlot }()
+	case <-ctx.Done():
+		jsonError(w, http.StatusServiceUnavailable, ctx.Err())
+		return
+	}
+	report, err := s.secondaryInventory(ctx)
+	if err != nil {
+		jsonError(w, http.StatusConflict, err)
+		return
+	}
+	writeTableRunJSON(w, report)
+}
 
 type secondaryDescription struct {
 	secondaryCoverage
@@ -73,9 +110,9 @@ func (q secondaryRequest) validate() error {
 		q.Sort != "" || len(q.Where) > 0 || q.Export
 	if q.Action != "filter" && hasFilter || q.Repair && q.Action != "build" ||
 		q.Manual && q.Action != "build" && q.Action != "policy" || q.Previous != "" && (q.Action != "build" && q.Action != "remove" && q.Action != "policy" || !recipeStoreHashValid(q.Previous)) {
-		return fmt.Errorf("unexpected secondary index options")
+		return fmt.Errorf("unexpected index options")
 	}
-	if q.Action == "sources" || q.Action == "inventory" {
+	if q.Action == "sources" {
 		if q.Source != (secondarySource{}) || q.Table != "" || q.Field != "" {
 			return fmt.Errorf("a source list takes no selection")
 		}
@@ -99,10 +136,10 @@ func (q secondaryRequest) validate() error {
 		return err
 	case "build", "remove", "policy":
 		if (q.Action == "remove" || q.Action == "policy" || q.Repair) && q.Previous == "" {
-			return fmt.Errorf("refresh the secondary index before changing it")
+			return fmt.Errorf("refresh the index before changing it")
 		}
 	default:
-		return fmt.Errorf("unknown secondary index action")
+		return fmt.Errorf("unknown index action")
 	}
 	return nil
 }
@@ -110,9 +147,6 @@ func (q secondaryRequest) validate() error {
 func (s *tableSegments) secondary(ctx context.Context, q secondaryRequest) (any, error) {
 	if q.Action == "sources" {
 		return s.secondarySources(ctx)
-	}
-	if q.Action == "inventory" {
-		return s.secondaryInventory(ctx)
 	}
 	select {
 	case s.slot <- struct{}{}:
@@ -148,7 +182,7 @@ func (s *tableSegments) secondary(ctx context.Context, q secondaryRequest) (any,
 		if index.tag != "" {
 			switch index.info(q.Source, data).State {
 			case "damaged":
-				return nil, fmt.Errorf("the secondary index is damaged. Rebuild this lookup")
+				return nil, fmt.Errorf("the index is damaged. Rebuild this lookup")
 			case "ready":
 				current = &index.manifest
 			}
@@ -156,7 +190,7 @@ func (s *tableSegments) secondary(ctx context.Context, q secondaryRequest) (any,
 		return q.filter(ctx, pin, data, current)
 	}
 	if index.tag != q.Previous {
-		return nil, fmt.Errorf("another window changed this secondary index. Refresh and review the selection")
+		return nil, fmt.Errorf("another window changed this index. Refresh and review the selection")
 	}
 	switch q.Action {
 	case "remove":
@@ -197,7 +231,7 @@ func (s *tableSegments) handleSecondary(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if r.URL.RawQuery != "" {
-		jsonError(w, 400, fmt.Errorf("secondary index parameters belong in the request body"))
+		jsonError(w, 400, fmt.Errorf("index parameters belong in the request body"))
 		return
 	}
 	if media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || media != "application/json" {
@@ -219,7 +253,7 @@ func (s *tableSegments) handleSecondary(w http.ResponseWriter, r *http.Request) 
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if recipeValidateJSON(raw) != nil || recipeCheckJSONShape(raw, reflect.TypeOf(q), "") != nil || decoder.Decode(&q) != nil {
-		jsonError(w, 400, fmt.Errorf("invalid secondary index request"))
+		jsonError(w, 400, fmt.Errorf("invalid index request"))
 		return
 	}
 	if err = q.validate(); err != nil {

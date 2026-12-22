@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"slices"
 	"testing"
@@ -116,5 +118,54 @@ func TestRC9Retention(t *testing.T) {
 				t.Fatal(ids, err)
 			}
 		})
+	}
+}
+
+// A multi-column child receipt is indivisible. Removing one Timeline row
+// must never delete its sibling or make a previous review sufficient.
+func TestRC9SharedChildRemoval(t *testing.T) {
+	a, headers, _ := tableHashFixture(t)
+	h := indexInterfaceHandler(a)
+	src := bitcoinFieldsCall(t, h, "", bitcoinSaveJSON(0, 2, []string{"header"}, ""), 200)
+	digest := hash256(headers[:80])
+	hash := reverseHex(digest[:])
+	r := makeRunExample("fields", "My child", hash, 0)
+	r.scope = `"from":0,"to":0`
+	r.definition = fmt.Sprintf(`{"format":"gateway.table-run/1","runtime":"table-scan/1","mode":"fields","name":"My child","recipe":{"format":"gateway.table/1","runtime":"quickjs-wasm-0.32.0/table-js-1","expressions":"table-expression-v1","fingerprint":%q,"dependencies":[],"recipe":{"child":{"name":"Example","parent":"witnesses","fields":["ID = parent_tx.txid","Amount = 7"],"count":"2","functions":[],"project":["ID","Amount"]}}}}`, recipeStoreHash([]byte("child fields")))
+	r.values = fmt.Sprintf(`{"head":{"height":0,"block_hash":%q},"summary":{},"tables":{"witnesses":{"layout":"columns","length":2,"parents":[{"height":0,"block_hash":%q,"start":0,"tx_index":1,"txid":%q}],"fields":{"input_index":[0,0],"item_index":[1,1],"occurrence":[0,1],"transaction_ordinal":[0,1],"ID":["one","two"],"Amount":[7,7]}}}}`, hash, hash, hash)
+	saved := runCall(t, h, tableRunsRoute, r.request("", src.Revision), 200)
+	call := func(q retentionRequest, expected int) retentionReview {
+		t.Helper()
+		raw, _ := json.Marshal(q)
+		w := indexInterfaceCall(h, "POST", "/api/v1/table/retention", string(raw))
+		var v retentionReview
+		if w.Code != expected || expected == 200 && json.Unmarshal(w.Body.Bytes(), &v) != nil {
+			t.Fatalf("review %d: %s", w.Code, w.Body)
+		}
+		return v
+	}
+	one := retentionRequest{Action: "review", Results: []string{saved.ID}, Members: map[string][]string{saved.ID: {"ID"}}}
+	check := call(one, 200)
+	if len(check.Blockers) == 0 || len(check.Ranges) != 1 || !slices.Equal(check.Ranges[0].Members, []string{"ID", "Amount"}) {
+		t.Fatal(check)
+	}
+	one.Action = "remove"
+	one.Previous = check.Revision
+	call(one, 409)
+	one.Members[saved.ID] = []string{"ID", "Amount"}
+	call(one, 409)
+	one.Action = "review"
+	one.Previous = ""
+	full := call(one, 200)
+	if len(full.Blockers) > 0 || len(full.Ranges) != 1 {
+		t.Fatal(full)
+	}
+	one.Action = "remove"
+	one.Previous = full.Revision
+	if !call(one, 200).Removed {
+		t.Fatal("explicit removal failed")
+	}
+	if len(call(retentionRequest{Action: "list"}, 200).Ranges) > 0 {
+		t.Fatal("receipt remained listed")
 	}
 }

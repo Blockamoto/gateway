@@ -152,7 +152,7 @@ def main(args):
         client = folder / source.name
         shutil.copyfile(source, client)
         (folder / "portable.marker").touch()
-        profile = folder / "blocks-on-demand-data"
+        profile = folder / ("Gateway Data" if args.rc9_window else "blocks-on-demand-data")
         (profile / "headers").mkdir(parents=True)
         settings = dict(LIFE["OFFLINE"], network_disabled=False, headers_paused=False, core_disabled=True, core_mount_disabled=True, onboarded=True)
         (profile / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
@@ -179,7 +179,10 @@ def main(args):
                 if target is None:
                     target = tip
                 env = dict(os.environ, GATEWAY_TRACK_TEST_PID=str(runtime["pid"]))
-                if args.library:
+                if args.rc9_window:
+                    cmd = ["node", str(HERE / "test-table-rc9-browser.js"), runtime["url"],
+                           "network-" + phase, str(args.width)]
+                elif args.library:
                     env["GATEWAY_LIBRARY_SAMPLE"] = str(folder / "library.table.json")
                     if phase == "reopen":
                         assert not list((profile / "indexes" / "sources").glob("*.block"))
@@ -211,6 +214,7 @@ if __name__ == "__main__":
     parser.add_argument("--headers", type=Path, required=True, help="Recent public header chain")
     parser.add_argument("--width", type=int, choices=(1360, 390, 360, 320), default=1360)
     parser.add_argument("--window", action="store_true", help="Verify three independent rolling fields and raw block bytes")
+    parser.add_argument("--rc9-window", action="store_true", help="Check two recent full blocks, expansions and one Live lookup")
     parser.add_argument("--library", action="store_true", help="Test field selection, indexing and replay with the public fixture")
     parser.add_argument("--secondary", action="store_true", help="Also verify saved key indexes through restart")
     parser.add_argument("--index-tabs", action="store_true", help="Test a portable recipe with indexes defined before data")
@@ -222,6 +226,8 @@ if __name__ == "__main__":
         parser.error("Use --index-tabs and --secondary in separate test profiles")
     if args.secondary or args.index_tabs:
         args.library = True
+    if args.rc9_window and (args.library or args.layout or args.window or args.follow_minutes):
+        parser.error("Use --rc9-window on its own")
     if args.library and (args.layout or args.window or args.follow_minutes):
         parser.error("Use --library on its own")
     if args.layout and (args.window or args.follow_minutes):

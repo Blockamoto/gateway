@@ -1028,7 +1028,7 @@ window.GatewayTableFormulas=(()=>{
         item.append(badge(field));details.append(item);
       }
       if(book.indexes?.length){
-        details.append(node('strong','Secondary index tabs'));
+        details.append(node('strong','Index tabs'));
         for(const d of indexTabs.list())details.append(node('div',d.name+' · '+(titles[d.group]||'Header')+' / '+d.label+
           (d.automatic?' · Automatic':' · Manual'),'tf-info'));
       }

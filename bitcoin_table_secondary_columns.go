@@ -209,7 +209,7 @@ func (q secondaryRequest) selectRows(ctx context.Context, pin tableStorePin, d s
 				return err
 			}
 			if expected != "" && expected != key {
-				return fmt.Errorf("a lookup key no longer matches its source. Rebuild the secondary index")
+				return fmt.Errorf("a lookup key no longer matches its source. Rebuild the index")
 			}
 			if key == "" {
 				out.Missing++
@@ -255,7 +255,7 @@ func (q secondaryRequest) selectRows(ctx context.Context, pin tableStorePin, d s
 			for {
 				entries, err := reader.seek(ctx, seek, batch)
 				if err != nil {
-					return fmt.Errorf("unable to check saved keys. Rebuild this secondary index")
+					return fmt.Errorf("unable to check saved keys. Rebuild this index")
 				}
 				if !opened && len(entries) > 0 {
 					rows, err = part.Open(ctx, q.Table, q.Field)

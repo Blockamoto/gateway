@@ -356,7 +356,7 @@
       if(!hasSelection()||!current())return;
       invalidate();sync();review=reason;
       const repair=reason==='repair';
-      warning.textContent=(repair?'Rebuild':'Remove')+' the secondary index for '+indexLabel(table.value,field.value)+
+      warning.textContent=(repair?'Rebuild':'Remove')+' the index for '+indexLabel(table.value,field.value)+
         '? The saved source rows will stay in place.';
       proceed.textContent=repair?'Rebuild index':'Remove index';
       proceed.classList.toggle('tf-rc9-danger',!repair);

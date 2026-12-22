@@ -139,7 +139,7 @@ async function check(browser){
     assert.equal(await el('access').locator('.tf-field-access').innerText(),labels[2]);
     await shot('filtered-history');
   }
-  async function checkAmounts(){
+  async function checkAmounts(projected=false){
     const table=el('calc-table'),results=el('calc-grid');
     // Read named columns so a value elsewhere in the row cannot pass the check.
     async function rowsAt(height,fields){
@@ -154,6 +154,14 @@ async function check(browser){
         return headers.indexOf(field);
       });
       return rows.evaluateAll((rs,indices)=>rs.map(row=>indices.map(i=>row.cells[i].textContent)),indices);
+    }
+    if(projected){
+      await table.selectOption('blocks');
+      assert.equal(await table.locator('option:checked').textContent(),'Blocks · 171');
+      assert.deepEqual(await rowsAt(0,[amounts[2]]),[[fifty]]);
+      assert.deepEqual(await rowsAt(170,[amounts[2]]),[['860,000,000,000']]);
+      assert(!(await results.locator('thead th').allTextContents()).includes(amounts[1]));
+      return;
     }
     await table.selectOption('transactions');
     assert.equal(await table.locator('option:checked').textContent(),'Transactions · 172');
@@ -196,11 +204,17 @@ async function check(browser){
     assert.equal(await panel.locator('.tf-review-fields li').count(),1);
     assert.equal(await panel.locator('.tf-review-fields strong').innerText(),'Needs history');
     assert.match(await panel.locator('.tf-review-range').innerText(),/0 – 170$/);
-    assert(!(await el('track-peers').isChecked()));await fits(panel);await shot('history-range');
+    await panel.locator('.tf-peer-review').filter({hasText:'Local data first, then Bitcoin peers for missing blocks'}).waitFor();
+    // The configured fallback is visible. The checked local recipe source
+    // must satisfy the job without actually asking peers for a block.
+    await fits(panel);await shot('history-range');
     await hit(panel.locator('.tf-confirm-start'));
     await row.locator('canvas[data-coverage*="170"]').waitFor({timeout:120000});
     assert.deepEqual(JSON.parse(await row.locator('canvas').getAttribute('data-coverage')),[{from:0,to:170}]);
-    await expectCell('Blocks',amounts[2],'860,000,000,000',170);
+    await expectCell('Blocks',amounts[2],'860,000,000,000',170).catch(async error=>{
+      console.error('History page',await tracks.evaluate(()=>timeline.tableControls().stats()),await api('table/field-run'));
+      throw error;
+    });
     const {runs}=await api('table/calculations');
     assert.equal(runs.length,2);
     const saved=runs.find(r=>r.definition.recipe.recipe.name===amounts[2]);
@@ -209,7 +223,7 @@ async function check(browser){
     await hit(el('index'));await hit(el('calc-tab'));
     await el('runs').selectOption(saved.id);await hit(el('calc-run'));
     await el('run-status').filter({hasText:'matched'}).waitFor({timeout:120000});
-    await checkAmounts();
+    await checkAmounts(true);
     assert.equal((await api('network')).block_download?.responses||0,net.block_download?.responses||0);
   }
   try{
@@ -302,7 +316,9 @@ async function check(browser){
       assert.equal(await list.locator('input[type=checkbox]:checked').count(),65);
       await fits(modal);await add();
       const packet=await exportBook();
-      assert.equal(packet.recipe.formulas.length,65);assert.deepEqual(packet.recipe.functions,[]);
+      assert.equal(packet.recipe.formulas.length,66); // 65 library definitions and one user-authored running total
+      assert.equal(packet.recipe.formulas.filter(f=>f.source.startsWith('Cumulative output sats =')).length,1);
+      assert.deepEqual(packet.recipe.functions,[]);
       assert.deepEqual(packet.dependencies,[]);assert.equal(packet.recipe.descriptions,undefined);
       await fs.writeFile(fixture,JSON.stringify(packet),{flag:'wx'});
       await checkList();
@@ -429,7 +445,7 @@ async function check(browser){
       await checkTimeline();
     }
     assert.deepEqual(errors,[]);
-    console.log('PASS',width,stage,'65 formulas, 48 shared functions, previous imports, 172 transactions, 173 outputs, 100 BTC in block 170 and 8,600 BTC from Genesis');
+    console.log('PASS',width,stage,'65 library formulas and one user formula, 48 shared functions, previous imports, 172 transactions, 173 outputs, 100 BTC in block 170 and 8,600 BTC from Genesis');
   }catch(error){
     await shot('failure').catch(()=>{});
     for(const name of ['library-status','calc-message','status','run-status']){

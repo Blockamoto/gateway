@@ -223,5 +223,5 @@
     check(point.through===end&&completed.at(-1)?.to===end,damaged);
     return {version,point};
   }
-  host.GatewayTableFieldStream=Object.freeze({windowSize,name,parse,rules,run,replay});
+  host.GatewayTableFieldStream=Object.freeze({windowSize,name,parse,rules,run,replay,preview});
 })(typeof window==='undefined'?globalThis:window);

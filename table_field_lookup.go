@@ -77,7 +77,7 @@ func (f *fieldRunner) advanceLookup(ctx context.Context, t *fieldRunProgress, p 
 		return nil
 	}
 	if state == "damaged" {
-		return fmt.Errorf("the secondary index for %s needs a manual rebuild", t.ID)
+		return fmt.Errorf("the index for %s needs a manual rebuild", t.ID)
 	}
 	if state != "ready" {
 		prev := index.tag
@@ -90,11 +90,11 @@ func (f *fieldRunner) advanceLookup(ctx context.Context, t *fieldRunProgress, p 
 		}
 		info := index.info(p, d)
 		if info.State == "updating" && index.tag != prev {
-			t.Message = fmt.Sprintf("Secondary index: %d of %d parts.", info.Parts, info.TotalParts)
+			t.Message = fmt.Sprintf("Index · %d of %d parts.", info.Parts, info.TotalParts)
 			return nil
 		}
 		if info.State != "ready" || index.tag == "" {
-			return fmt.Errorf("check the last secondary index part for %s", t.ID)
+			return fmt.Errorf("check the last index part for %s", t.ID)
 		}
 	}
 	f.lookups[fieldLookupKey(t.ID, p)] = p.Revision

@@ -31,8 +31,8 @@ async function run(){
     if(await button.getAttribute('aria-expanded')!=='true')await hit(button);
   };
   const status=()=>draft.evaluate(()=>timeline.tableControls().stats());
-  const until=async fn=>{
-    for(let n=0;n<130;n++){if(await fn())return;await page.waitForTimeout(150);}
+  const until=async (fn,steps=130)=>{
+    for(let n=0;n<steps;n++){if(await fn())return;await page.waitForTimeout(150);}
     throw Error('Timed out · '+JSON.stringify(await status()));
   };
   const screenshot=async suffix=>{if(report)await page.screenshot({path:path.join(report,'rc9-'+width+'-'+stage+suffix+'.png')});};
@@ -54,7 +54,7 @@ async function run(){
     if(['expand','extract','reuse','formula','fresh'].includes(stage))assert(text.includes('3 local'),text);
     const start=box.locator('.tf-confirm-start');assert(await start.isEnabled(),text);
     await hit(start);await box.waitFor({state:'hidden'});
-    await until(async()=>['complete','ready','following'].includes((await status()).state));
+    await until(async()=>['complete','ready','following'].includes((await status()).state),stage==='network-save'?620:130);
   };
   try{
     await page.goto('/?resolve=table.gateway',{waitUntil:'domcontentloaded'});
@@ -104,6 +104,69 @@ async function run(){
       assert.equal(report.index_limit_bytes,check?0:1048576);
       if(!check)assert(Number.isSafeInteger(report.managed_bytes));
       assert.equal((await api('settings')).settings.storage_cap_mb,settings.settings.storage_cap_mb);
+    }else if(stage==='rolling'||stage==='network-save'||stage==='network-reopen'){
+      const connected=stage!=='rolling',before=await api('network');
+      const top=connected?before.headers.header_height:168;
+      if(connected){
+        assert(before.enabled&&before.connected>0&&top>170);
+        await page.route('**/api/v1/table/field-run',r=>{
+          const req=r.request();
+          if(req.method()!=='POST')return r.continue();
+          const q=req.postDataJSON();
+          if(q.action!=='start')return r.continue();
+          // The peer test is bounded to the two most recent heights.
+          if(q.raw||q.tracks.length!==3||!q.tracks.every(t=>t.keep===2&&t.from>=top-1&&t.to-t.from<=1)){
+            errors.push('unexpected peer request');return r.abort();
+          }
+          return r.continue();
+        });
+      }
+      if(stage!=='network-reopen'){
+        await hit(el('tf-index-add-tab'));
+        await el('tf-index-tab-level').selectOption('outputs');
+        await el('tf-index-tab-field').selectOption('outputs.value_sats');
+        await el('tf-index-tab-name').fill('Rolling amounts');
+        await el('tf-index-tab-automatic').check();await hit(el('tf-index-tab-save'));
+        await ws.locator('[role=tab][aria-selected=true][data-index-id="outputs.value_sats"]').waitFor();
+        await hit(el('tf-index-main'));
+        await arm(full,true);await arm(value,true);await arm(script,true);
+        await hit(full.locator('.tf-live'));await el('tf-live-keep').fill('2');await hit(el('tf-live-apply'));
+        assert(await value.locator('.tf-live').isDisabled());
+        await play();
+      }else{
+        await until(async()=>{
+          const view=await api('table/field-run');
+          assert.notEqual(view.state,'error',view.message);
+          return view.state==='following'&&view.tracks.every(r=>r.through>=top);
+        },600);
+      }
+      const stored=await api('table/live');
+      assert.equal(stored.sources.length,1,JSON.stringify(stored.sources));
+      const current=stored.sources[0];
+      assert.deepEqual([current.keep,current.to-current.from],[2,1]);
+      assert(current.to>=top&&current.verified_through===current.to,JSON.stringify(current));
+      assert.deepEqual(current.fields,['header','block','outputs.value_sats','outputs.script_pubkey']);
+      if(connected){
+        for(const n of [current.from,current.to]){
+          const params=new URLSearchParams({id:current.id,revision:current.revision,height:n,scope:'block',offset:0,limit:1});
+          const saved=(await api('table/segments?'+params)).rows[0];
+          const raw=Buffer.from(saved.block_hex,'hex');
+          const sha=bytes=>require('node:crypto').createHash('sha256').update(bytes).digest();
+          const h=sha(sha(raw.subarray(0,80))).reverse().toString('hex');
+          assert.equal(h,n===current.to?current.to_hash:current.from_hash);
+          params.set('scope','outputs');
+          const output=(await api('table/segments?'+params)).rows[0];
+          assert.equal(output.block_hash,h);assert.equal(output.output_index,0);assert.equal(output.tx_index,0);
+          assert(output.value_sats!=null&&output.script_pubkey!=null);
+          console.log('Reopened verified block',n,h,raw.length,'bytes');
+        }
+        const after=await api('network');
+        const downloads=(after.block_download?.responses||0)-(before.block_download?.responses||0);
+        if(stage==='network-save')assert(downloads>=2);
+        else if(current.to===top)assert.equal(downloads,0);
+        console.log('Peer block responses',downloads);
+      }
+      assert.equal((await api('table/lookups')).rows[0].index.state,'ready');
     }else if(stage==='extract'||stage==='expand'){
       await arm(full,stage==='expand');
       await arm(value,true);await arm(script,true);
@@ -120,6 +183,35 @@ async function run(){
       const saved=(await api('table/segments')).runs;
       assert.equal(saved.length,1,JSON.stringify(saved));
       assert.deepEqual(saved[0].fields,['header','outputs.value_sats','outputs.script_pubkey',...(stage==='expand'?['expanded']:[])]);
+    }else if(stage==='switch'){
+      const control=full.locator('.tf-arm'),modal=el('tf-retention-dialog');
+      const present=async()=>await control.getAttribute('aria-pressed')==='true';
+      const saved=async()=>(await api('table/segments')).runs;
+      await until(async()=>(await saved()).some(s=>s.state==='ready'&&s.fields.includes('expanded')));
+      await arm(full,true);await arm(value,true);await arm(script,true);
+      const first=(await saved())[0];
+      await hit(control);await hit(el('tf-retention-cancel'));
+      assert(await present());assert.equal((await saved())[0].revision,first.revision);
+      await hit(control);await hit(el('tf-retention-keep'));
+      await until(async()=>!await present());
+      assert.equal((await saved())[0].revision,first.revision);
+      for(const row of [value,script]){
+        assert.equal(await row.locator('.tf-arm').getAttribute('aria-pressed'),'true');
+        assert(await row.locator('.tf-live').isEnabled());
+      }
+      await arm(full,true);await hit(control);await hit(el('tf-retention-remove'));
+      await screenshot('-review');
+      assert.match(await modal.innerText(),/Remove full blocks/);
+      await hit(el('tf-retention-remove'));await modal.waitFor({state:'hidden'});
+      await until(async()=>!await present()&&(await saved()).some(r=>r.state==='ready'&&!r.fields.includes('expanded')));
+      const remain=await saved();
+      assert.equal(remain.length,1);
+      assert.deepEqual(remain[0].fields,['header','outputs.value_sats','outputs.script_pubkey']);
+      const params=new URLSearchParams({id:remain[0].id,revision:remain[0].revision,height:170,scope:'outputs',limit:3});
+      const rows=(await api('table/segments?'+params)).rows;
+      assert.deepEqual(rows.map(r=>Number(r.value_sats)),[5000000000,1000000000,4000000000]);
+      assert(rows.every(r=>r.script_pubkey));
+      console.log('PASS disarm Blocks, cancel, keep, remove and retain output values and scripts');
     }else if(stage==='remove'){
       const old=(await api('table/segments')).runs[0].fields;
       assert(old.includes('outputs.script_pubkey'));

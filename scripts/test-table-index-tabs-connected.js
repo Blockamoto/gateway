@@ -66,7 +66,8 @@ async function check(browser){
     await entry('level').selectOption(group);
     await entry('field').selectOption(track);
     await entry('name').fill(name);
-    if(!automatic)await entry('automatic').uncheck();
+    assert.equal(await entry('automatic').isChecked(),false);
+    if(automatic)await entry('automatic').check();
     await hit(entry('save'));await state('empty');
     assert.match(await entry('empty').innerText(),/Waiting for data/);
     await hit(main);
@@ -109,8 +110,10 @@ async function check(browser){
         throw Error('Start did not complete. '+stat.message);
       await page.waitForTimeout(100);
     }
-    const keys=writes.filter(r=>r.action==='build').map(r=>r.field);
-    assert(keys.includes('value_sats')&&keys.includes('Cumulative output sats'),JSON.stringify(keys));
+    // A background build can run without any browser write to /secondary.
+    const {rows:saved}=await api('table/lookups');
+    const keys=saved.filter(s=>s.index.state==='ready'&&s.available).map(s=>s.index.field);
+    assert(keys.includes('value_sats')&&keys.includes('Cumulative output sats'),JSON.stringify(saved));
     assert(!keys.includes('script_pubkey'));
     if(await collapse.getAttribute('aria-expanded')==='true')await hit(collapse);
   }
@@ -160,7 +163,8 @@ async function check(browser){
       await page.mouse.move(b.x+6,b.y+6,{steps:16});await page.mouse.up();
     }
     assert.deepEqual((await heading()).slice(0,3),['inspect','height','value']);
-    await option('block_hash','Hide column');await option('txid','Hide column');
+    assert.equal(await col('txid').count(),0,'an amount selection must not store transaction IDs');
+    await option('block_hash','Hide column');
     const cols=['height','value','tx_index','output_index'];
     assert.deepEqual(await heading(),['inspect',...cols]);
     await hit(entry('next'));await waitFor(/22 matches/);
@@ -186,7 +190,7 @@ async function check(browser){
     assert.equal((await rows())[0].value,'4000000000');
     await hit(entry('export-clear'));await waitFor(/173 matches/);
     await option('height','Reset column order');await option('height','Show Block hash');
-    await option('height','Show TX ID');
+    assert((await heading()).includes('block_hash'));
     assert(await grid.evaluate(g=>g.parentElement.scrollWidth>=g.parentElement.clientWidth&&
       document.documentElement.scrollWidth<=innerWidth+1));
     await hit(main);

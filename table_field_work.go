@@ -327,7 +327,7 @@ func (f *fieldRunner) candidate(index int, list []tableSegmentStatus) (fieldCand
 			c.lookup = f.nextLookup(t, mask, first, end, sources)
 			if c.lookup != nil {
 				row.State = "indexing"
-				row.Message = "Checking the secondary index…"
+				row.Message = "Checking the index…"
 				return c, nil
 			}
 		}

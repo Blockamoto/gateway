@@ -71,7 +71,7 @@
       const ctl=controller;
       const blocks=selection.tracks.includes('source.block');
       title.textContent=manage?'Review saved data':blocks?'Disarm Blocks?':'Stop saving '+(ids.length===1?label(ids[0]):ids.length+' fields')+'?';
-      explain.textContent=blocks?'Selected fields stay selected for extraction. Existing blocks can be kept or removed.':
+      explain.textContent=blocks?'Selected fields will continue as extractions. Choose whether to keep the full blocks already saved.':
         'Keeping data preserves the saved range for later use.';
       hint.textContent='Checking saved ranges and dependent lookups…';
       keep.disabled=true;show();
@@ -82,10 +82,12 @@
         if(!info.ranges.length&&!manage){await finish(false);return;}
         const expanded=info.ranges.some(r=>r.fields?.includes('expanded')||r.fields?.includes('block'));
         if(!blocks&&expanded)explain.textContent='Collapsing this expansion returns its bytes to the full block. The block stays available. Rebuilding the column takes another indexing pass.';
+        else if(!blocks&&info.ranges.length&&info.ranges.every(r=>r.kind.endsWith('calculation')))
+          explain.textContent='Removing a result clears its saved columns. The recipe stays available. Rebuilding may require the original inputs.';
         else if(!blocks)explain.textContent='Removing an extraction discards its saved values. Rebuilding may require downloading the original blocks.';
         for(const r of info.ranges.slice(0,32)){
           const left=(r.retain||[]).filter(k=>k!=='header'&&k!=='expanded');
-          details.append(node('div',range(r)+' · '+human(r.bytes)+' source'+(left.length?' · Keep '+left.map(label).join(', '):''),'tf-index-range'));
+          details.append(node('div',range(r)+' · '+human(r.bytes)+' source'+(r.members?.length?' · '+r.label+' / '+r.members.join(', '):'')+(left.length?' · Keep '+left.map(label).join(', '):''),'tf-index-range'));
         }
         if(info.ranges.length>32)details.append(node('p','And '+(info.ranges.length-32)+' more ranges.'));
         hint.textContent=info.blockers.join(' ')||(info.ranges.length?'Only the selected data will be removed. Shared files may shrink by less than their listed size.':'No saved data for this selection.');
@@ -104,13 +106,17 @@
         const {ranges}=await request({action:'list'},ctl.signal);
         if(ctl.signal.aborted)return;
         const tracks=new Set();
-        const add=(name,tracks,results)=>{
+        const add=(name,tracks,results,fields)=>{
           const line=node('div',null,'tf-index-range');
-          line.append(node('span',name),button(null,'Review',()=>choose([],{tracks,results})));
+          line.append(node('span',name),button(null,'Review',()=>choose([],{tracks,results,...(fields?.length?{members:{[results[0]]:fields}}:{})})));
           details.append(line);
         };
         for(const row of ranges){
-          if(row.kind.endsWith('calculation')){add((row.label||'Calculation')+' · '+range(row)+' · '+human(row.bytes),[],[row.id]);continue;}
+          if(row.kind.endsWith('calculation')){
+            const names=row.members?.length?' / '+row.members.join(', '):'';
+            add((row.label||'Calculation')+names+' · '+range(row)+' · '+human(row.bytes),[],[row.id],row.members);
+            continue;
+          }
           for(const id of row.fields||[])if(!['header','expanded'].includes(id))tracks.add(id==='block'?'source.block':id);
         }
         for(const id of tracks)add(label(id),[id],[]);

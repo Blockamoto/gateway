@@ -269,7 +269,7 @@ func (q secondaryRequest) filter(ctx context.Context, pin tableStorePin, d secon
 			}
 			entries, err := readSecondaryPage(ctx, index.shardDir(pin), index.binding(part.Revision), p.Shard, seek, limit+1, base, &out.Total)
 			if err != nil {
-				return out, fmt.Errorf("unable to check the saved keys. Rebuild this secondary index")
+				return out, fmt.Errorf("unable to check the saved keys. Rebuild this index")
 			}
 			for _, e := range entries {
 				if e.Row >= p.Rows {
@@ -336,7 +336,7 @@ func (q secondaryRequest) filter(ctx context.Context, pin tableStorePin, d secon
 		}
 		key, value, err := rows.keyAt(p.Row)
 		if err != nil || key != p.Key {
-			return out, fmt.Errorf("a lookup key no longer matches its source. Recheck the range and rebuild the secondary index")
+			return out, fmt.Errorf("a lookup key no longer matches its source. Recheck the range and rebuild the index")
 		}
 		at, err := rows.Locate(p.Row)
 		if err != nil {

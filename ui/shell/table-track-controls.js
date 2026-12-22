@@ -142,7 +142,7 @@
       network.hidden=inspect||!requiresBody;
       storage.hidden=inspect||!raw&&!dependent.length;
       const needs=dependent.length===1?' requires ':' require ';
-      storage.textContent=(raw?'The Raw blocks track saves complete block bytes on this device. ':'')+
+      storage.textContent=(raw?'Blocks keeps the full block on this device. ':'')+
         (dependent.length?dependent.join(', ')+needs+(raw?'those bytes too.':'saving complete block bytes on this device.'):'');
       configuredPeers=false;
       if(network.hidden)return;
@@ -164,7 +164,7 @@
     const confirm=button(null,'Start',null,null,'tf-confirm-start');
     confirm.type='submit';
     const stop=button(null,'Stop indexing',()=>jobs.stop(),null,'tf-review-stop');
-    const fieldsOnly=button(null,'Stop fields only',()=>jobs.control('cancel',false),'Leave Raw blocks running','tf-review-fields-stop');
+    const fieldsOnly=button(null,'Stop fields only',()=>jobs.control('cancel',false),'Keep Blocks running','tf-review-fields-stop');
     actions.append(dismiss,fieldsOnly,stop,confirm);
     const meter=win.GatewayTableScanProgress?.meter({doc,node,id:'tf-track-meter'});
     form.append(heading,description);
@@ -289,7 +289,7 @@
       const stale=tip===reviewTip&&reviewHash&&tipHash!==reviewHash;
       const latest=tip!==reviewTip&&requests.some(p=>!p.cap);
       const error=!s.armed?'Arm at least one field.':revision!==signature()?'The selection changed. Reopen the review.':
-        requests.some(p=>jobs.state(p.id).armLocked)?'Wait for the Raw Blocks selection or active run to finish.':
+        requests.some(p=>jobs.state(p.id).armLocked)?'Wait for the Blocks selection or active run to finish.':
         typed&&marks?.valid===false?marks.reason||'Clear or move the global marks.':
         !height(reviewTip)||!height(tip)?'Waiting for the selected chain. Reopen when it is ready.':
         history?rows.get(history.id).name+' · '+history.issue:
@@ -476,7 +476,7 @@
           control.title='Use indexing status to stop this track before changing it.';
         }
         if(arm&&!track.group&&available[0]?.secondary?.length)
-          control.title+=' · Secondary indexes · '+available[0].secondary.join(', ');
+          control.title+=' · Indexes · '+available[0].secondary.join(', ');
         if(!arm&&expanding){
           control.disabled=true;
           control.title=history&&!valid.length?win.GatewayTableTrackJobs.historyLiveIssue:

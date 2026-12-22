@@ -21,10 +21,11 @@ import (
 // sends field IDs or receipt IDs only. Every path is derived under the pinned
 // local profile and every deletion is bound to the exact review.
 type retentionRequest struct {
-	Action   string   `json:"action"`
-	Tracks   []string `json:"tracks"`
-	Results  []string `json:"results"`
-	Previous string   `json:"previous"`
+	Action   string              `json:"action"`
+	Tracks   []string            `json:"tracks"`
+	Results  []string            `json:"results"`
+	Previous string              `json:"previous"`
+	Members  map[string][]string `json:"members,omitempty"`
 }
 type retainedRange struct {
 	ID       string   `json:"id"`
@@ -36,6 +37,7 @@ type retainedRange struct {
 	Retain   []string `json:"retain,omitempty"`
 	Revision string   `json:"revision"`
 	Label    string   `json:"label,omitempty"`
+	Members  []string `json:"members,omitempty"`
 }
 type retentionReview struct {
 	Revision string          `json:"revision"`
@@ -121,6 +123,11 @@ func (s *tableSegments) retention(ctx context.Context, q retentionRequest) (rete
 		}
 		mask |= m &^ 1
 	}
+	for id, names := range q.Members {
+		if len(names) == 0 || len(names) > 128 || !slices.Contains(q.Results, id) {
+			return r, fmt.Errorf("review the fields in this saved result")
+		}
+	}
 	for _, id := range q.Results {
 		if !recipeStoreHashValid(id) {
 			return r, fmt.Errorf("choose a saved result")
@@ -175,7 +182,7 @@ func (s *tableSegments) retention(ctx context.Context, q retentionRequest) (rete
 		plan.block("The source is read-only.")
 	}
 	r = plan.retentionReview
-	r.Revision = indexDigest([]any{"gateway.table.retention/1", fieldStoreKey(pin), mask, q.Results, r})
+	r.Revision = indexDigest([]any{"gateway.table.retention/1", fieldStoreKey(pin), mask, q.Results, q.Members, r})
 	if q.Action != "remove" {
 		return r, nil
 	}
@@ -310,7 +317,22 @@ func (p tableStorePin) planRetention(ctx context.Context, q retentionRequest, ma
 			if def.Name == "" {
 				def.Name = def.Recipe.Name
 			}
-			out.add(retainedRange{ID: id, Kind: kind, From: row.From, To: row.To, Bytes: row.Bytes, Revision: row.Revision, Label: def.Name})
+			result := retainedRange{ID: id, Kind: kind, From: row.From, To: row.To, Bytes: row.Bytes, Revision: row.Revision, Label: def.Name}
+			if child, _, e := childRecipe(row); e == nil {
+				// A multi-field child receipt has one checksum. A track may
+				// remove it only when every field was explicitly selected.
+				result.Label = child.Name
+				result.Members = child.Project
+				if !list && len(child.Project) > 1 {
+					for _, field := range child.Project {
+						if !slices.Contains(q.Members[id], field) {
+							out.block("This child result includes other fields. Keep it, or review the complete result in Saved fields.")
+							break
+						}
+					}
+				}
+			}
+			out.add(result)
 			if list {
 				continue
 			}
@@ -429,9 +451,18 @@ func (e *retentionEdit) stage(ctx context.Context) error {
 }
 func (p *retentionPlan) commit(ctx context.Context, s *tableSegments) error {
 	// Write, reopen and verify every replacement before changing reachability.
+	replacements := make(map[string]string)
 	for i := range p.edits {
-		if err := p.edits[i].stage(ctx); err != nil {
+		e := &p.edits[i]
+		if err := e.stage(ctx); err != nil {
 			return err
+		}
+		if e.after != nil {
+			key := e.pin.segmentHeadPath(e.after.id())
+			if prior, ok := replacements[key]; ok && prior != e.after.Checksum {
+				return fmt.Errorf("two saved ranges would replace the same column. Keep both sources and review the selected fields")
+			}
+			replacements[key] = e.after.Checksum
 		}
 	}
 	for _, e := range p.edits {

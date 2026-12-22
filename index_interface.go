@@ -38,6 +38,7 @@ func (a *app) registerIndexRoutes(mux *http.ServeMux) {
 	mux.HandleFunc(tableInputsRoute, service.handleInputs)
 	mux.HandleFunc("/api/v1/table/retention", service.handleRetention)
 	mux.HandleFunc(tableSecondaryRoute, service.handleSecondary)
+	mux.HandleFunc(tableLookupsRoute, service.handleLookups)
 	mux.HandleFunc(import079Route, service.handleImportTable)
 	mux.HandleFunc(tableGlobalRoute, service.handleGlobal)
 	mux.HandleFunc(tableSegmentsRoute, service.handle)

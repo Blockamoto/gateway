@@ -206,7 +206,7 @@ func secondaryIndexIDs(pin tableStorePin, src secondarySource) ([]string, error)
 				continue
 			}
 			if len(ids) >= secondaryMaxIndexes {
-				return nil, fmt.Errorf("too many secondary indexes in this source")
+				return nil, fmt.Errorf("too many indexes in this source")
 			}
 			ids = append(ids, id)
 		}
@@ -240,7 +240,7 @@ func (m secondaryManifest) save(ctx context.Context, pin tableStorePin) error {
 	m.Seal = m.seal()
 	raw, err := json.Marshal(m)
 	if err != nil || len(raw) > secondaryMaxManifest || m.Directory != nil && len(raw) > secondaryCatalogueLimit {
-		return fmt.Errorf("the secondary index catalogue is too large")
+		return fmt.Errorf("the index catalogue is too large")
 	}
 	return pin.save(ctx, m.path(pin), raw)
 }
@@ -397,7 +397,7 @@ func (m secondaryManifest) build(ctx context.Context, pin tableStorePin, d secon
 			return err
 		}
 		if len(ids) >= secondaryMaxIndexes {
-			return fmt.Errorf("remove an unused secondary index before creating another")
+			return fmt.Errorf("remove an unused index before creating another")
 		}
 	}
 	if m.Source.Kind == "live" && !prior.broken && !prior.manifest.prefixOf(d) {

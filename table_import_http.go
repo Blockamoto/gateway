@@ -74,7 +74,7 @@ func (t import079Table) results(ctx context.Context, pin tableStorePin, q import
 			return out, e
 		}
 		if current.tag == "" || current.info(src, d).State != "ready" {
-			return out, fmt.Errorf("this imported lookup is unavailable. Check the source in Secondary indexes")
+			return out, fmt.Errorf("this imported lookup is unavailable. Check the source in Indexes")
 		}
 		req := secondaryRequest{Action: "filter", Source: src, Table: t.Layer, Field: q.Key, Lower: q.Match, Upper: q.Match, Cursor: q.Cursor, Limit: q.Limit}
 		if e = req.validate(); e != nil {

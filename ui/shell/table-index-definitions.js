@@ -35,7 +35,7 @@
   }
 
   function clean(rows){
-    check(Array.isArray(rows)&&rows.length<=256,'Use up to 256 secondary index tabs.');
+    check(Array.isArray(rows)&&rows.length<=256,'Use up to 256 index tabs.');
     const names=new Set(['table']),tracks=new Set();
     return rows.map(entry=>{
       check(entry&&Object.keys(entry).sort().join(',')==='enabled,name,track'&&
@@ -538,7 +538,7 @@
     // outlive the workbook that created it. Never infer a tab from its name.
     const inventoryPins=new WeakMap();
     async function inventory(signal){
-      const report=await call({action:'inventory'},signal);
+      const report=await request('lookups',null,signal);
       check(Array.isArray(report.rows)&&valid(report.unavailable),changed);
       const rows=report.rows.map(row=>{
         const {index,key}=row;
@@ -624,7 +624,7 @@
             if(!item||item.index?.state==='ready')continue;
             const update=txt=>progress?.(definition.name+' · '+txt);
             try{
-              update('Building secondary index…');
+              update('Building index…');
               await buildParts(bound,item,signal,update);
             }catch(e){
               signal?.throwIfAborted();
@@ -632,7 +632,7 @@
             }
           }
         }catch(e){
-          messages.push(signal?.aborted?'Secondary indexing stopped.':e.message||changed);
+          messages.push(signal?.aborted?'Indexing stopped.':e.message||changed);
         }finally{changedRows();}
         return messages.length?'Primary data saved. '+messages.join(' '):'';
       };

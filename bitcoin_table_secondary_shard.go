@@ -46,7 +46,7 @@ const (
 	secondaryMaxKeysBytes = 128 << 20
 )
 
-var errSecondaryShard = errors.New("invalid or damaged secondary index shard")
+var errSecondaryShard = errors.New("invalid or damaged index shard")
 
 func secondaryShardHash(s string) bool {
 	if len(s) != 2*sha256.Size || s != strings.ToLower(s) {
@@ -78,7 +78,7 @@ func secondaryEntryOrder(a, b secondaryEntry) int {
 // first pass in row order also detects repeated ordinals for different keys.
 func secondaryShardOrder(ctx context.Context, entries []secondaryEntry) ([]uint32, int, error) {
 	if len(entries) > secondaryMaxKeysBytes {
-		return nil, 0, fmt.Errorf("too many secondary index entries")
+		return nil, 0, fmt.Errorf("too many index entries")
 	}
 	order := make([]uint32, len(entries))
 	total := 0
@@ -87,18 +87,18 @@ func secondaryShardOrder(ctx context.Context, entries []secondaryEntry) ([]uint3
 			return nil, 0, ctx.Err()
 		}
 		if len(entry.Key) == 0 || len(entry.Key) > secondaryMaxKeyBytes {
-			return nil, 0, fmt.Errorf("secondary index keys must contain 1 to %d bytes", secondaryMaxKeyBytes)
+			return nil, 0, fmt.Errorf("index keys must contain 1 to %d bytes", secondaryMaxKeyBytes)
 		}
 		total += len(entry.Key)
 		if total > secondaryMaxKeysBytes {
-			return nil, 0, fmt.Errorf("secondary index keys exceed 128 MiB in one chunk")
+			return nil, 0, fmt.Errorf("index keys exceed 128 MiB in one chunk")
 		}
 		order[i] = uint32(i)
 	}
 	slices.SortFunc(order, func(a, b uint32) int { return cmp.Compare(entries[a].Row, entries[b].Row) })
 	for i, j := range order {
 		if i > 0 && entries[j].Row == entries[order[i-1]].Row {
-			return nil, 0, fmt.Errorf("duplicate secondary index row %d", entries[j].Row)
+			return nil, 0, fmt.Errorf("duplicate index row %d", entries[j].Row)
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -114,7 +114,7 @@ func writeSecondaryShard(ctx context.Context, dir, binding string, entries []sec
 		return zero, err
 	}
 	if !secondaryShardHash(binding) {
-		return zero, fmt.Errorf("invalid secondary index binding")
+		return zero, fmt.Errorf("invalid index binding")
 	}
 	order, keyBytes, err := secondaryShardOrder(ctx, entries)
 	if err != nil {
@@ -144,7 +144,7 @@ func writeSecondaryShard(ctx context.Context, dir, binding string, entries []sec
 		return zero, err
 	}
 	if !info.IsDir() {
-		return zero, fmt.Errorf("unsafe secondary index directory")
+		return zero, fmt.Errorf("unsafe index directory")
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -168,7 +168,7 @@ func writeSecondaryShard(ctx context.Context, dir, binding string, entries []sec
 		return zero, err
 	}
 	if current, err := os.Lstat(dir); err != nil || !os.SameFile(current, info) {
-		return zero, fmt.Errorf("secondary index directory changed while saving")
+		return zero, fmt.Errorf("index directory changed while saving")
 	}
 	if err = ctx.Err(); err != nil {
 		return zero, err

@@ -336,7 +336,7 @@ func (m secondaryManifest) buildSequence(ctx context.Context, pin tableStorePin,
 	m.Pieces = nil
 	if !repair {
 		if !old.prefixOf(d) {
-			return fmt.Errorf("the saved chunks changed. Rebuild this secondary index")
+			return fmt.Errorf("the saved chunks changed. Rebuild this index")
 		}
 		m.Pieces = slices.Clone(old.Pieces)
 		if c := old.Directory; c != nil {
@@ -367,7 +367,7 @@ func (m secondaryManifest) buildSequence(ctx context.Context, pin tableStorePin,
 		base, err = old.repairBase(pin)
 		if err != nil {
 			if !repair {
-				return fmt.Errorf("the interrupted repair is damaged. Rebuild this secondary index")
+				return fmt.Errorf("the interrupted repair is damaged. Rebuild this index")
 			}
 			// A fresh explicit rebuild can retain the last checked partial
 			// catalogue. Never trust paths from the lost repair journal.

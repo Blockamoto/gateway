@@ -5,11 +5,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"errors"
 	"os"
 )
 
 // The normal content-addressed chunk reference commits to this receipt.
 // Keep the only persistent payload in the verified 80-byte header file.
+var errTableReceiptChain = errors.New("selected headers no longer match the stored range receipt")
+
 const headerViewMagic = "GWHVIEW1"
 const headerViewSize = len(headerViewMagic) + sha256.Size
 
@@ -52,8 +55,11 @@ func (p tableStorePin) openHeaderViewLocked(ctx context.Context, f *os.File, r t
 	}
 	s.finishBitcoinFields()
 	want, err := s.encodeLiveSegment()
-	if err != nil || !bytes.Equal(want, receipt[:]) {
-		return nil, errTableSegmentDamage
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(want, receipt[:]) {
+		return nil, errTableReceiptChain
 	}
 	return s, s.checkRecords(ctx)
 }

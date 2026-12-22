@@ -23,7 +23,12 @@ func TestTableSegmentsSpaceReadOnly(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &values); err != nil {
 		t.Fatal(err)
 	}
-	if len(values) != 6 || !strings.Contains(w.Body.String(), "index_free_bytes") {
+	// The two storage volumes and profile budget now accompany the
+	// original six capacity measurements. A disabled budget has no scan.
+	if len(values) != 11 || values["receipt_bytes"] == nil || *values["receipt_bytes"] != uint64(headerViewSize) ||
+		values["index_limit_bytes"] == nil || *values["index_limit_bytes"] != 0 || values["managed_bytes"] != nil ||
+		values["reserved_bytes"] == nil || *values["reserved_bytes"] != 0 ||
+		!strings.Contains(w.Body.String(), "blocks_free_bytes") || !strings.Contains(w.Body.String(), "index_free_bytes") {
 		t.Fatalf("unexpected fields %s", w.Body)
 	}
 	if available, err := tableAvailableSpace(dir); err == nil && available != ^uint64(0) && values["index_free_bytes"] == nil {

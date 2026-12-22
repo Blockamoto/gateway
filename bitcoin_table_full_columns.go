@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"./internal/updateapply"
 )
@@ -127,6 +128,24 @@ func payloadMask(f bitcoinFields) bitcoinFields {
 		return 0
 	}
 	return m
+}
+
+// Treat the approved range as an optional layout hint during capture.
+// Physical placement grants no checked coverage. Only a verified field
+// receipt on the selected chain can mark a height complete.
+func (v *fieldRunView) captureColumns(height int64) bitcoinFields {
+	if v == nil || !v.active() || height < 0 {
+		return 0
+	}
+	var layout bitcoinFields
+	for _, t := range v.Tracks {
+		if t.State == "complete" || t.State == "error" || t.State == "stopped" || t.Keep != 0 || t.Formula != "" ||
+			height < t.From || !t.Follow && height > t.To || !slices.Contains(t.Fields, "expanded") {
+			continue
+		}
+		layout |= columnMask(t.ID)
+	}
+	return payloadMask(layout)
 }
 
 func (p tableStorePin) reflowBlocks(ctx context.Context, from, to int64, mask bitcoinFields, remove bool) error {

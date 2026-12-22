@@ -29,7 +29,7 @@ func (p *nativeTablePage) listSegments() {
 		}
 		for _, id := range ids {
 			h, err := pin.readHead(id)
-			if err != nil || h.Through < h.Plan.From || (!h.Plan.Fields.has("block") && !h.Plan.Fields.has("transactions")) {
+			if err != nil || h.Through < h.Plan.From || (!h.Plan.Fields.has("block") && !h.Plan.Fields.has("transactions") && !h.Plan.Fields.columnar()) {
 				continue
 			}
 			current := true
@@ -53,8 +53,12 @@ func (p *nativeTablePage) segmentBody(height int64, hash [32]byte) *SheetBody {
 	if p.issue != nil {
 		return nil
 	}
+	var savedCount *SheetBody
 	for i := range p.segments {
 		s := &p.segments[i]
+		if savedCount != nil && s.head.Plan.Fields.columnar() && !s.head.Plan.Fields.has("block") && !s.head.Plan.Fields.has("expanded") {
+			continue
+		}
 		if s.failed != nil && height >= s.failed.From && height <= s.failed.To {
 			continue
 		}
@@ -67,12 +71,19 @@ func (p *nativeTablePage) segmentBody(height int64, hash [32]byte) *SheetBody {
 			}
 		}
 		h := s.entries[height-s.from]
-		if h.Length > 0 && hash256(h.Header[:]) == hash {
+		if h.TxCount > 0 && hash256(h.Header[:]) == hash {
 			s.used = true
-			return sheetBodySize(uint64(h.TxCount), int(h.Length))
+			if h.Length > 0 {
+				return sheetBodySize(uint64(h.TxCount), int(h.Length))
+			}
+			// The exact count is shared structural information. It remains
+			// useful after extraction, even with no complete block size.
+			if s.head.Plan.Fields.columnar() {
+				savedCount = sheetBodySize(uint64(h.TxCount), 0)
+			}
 		}
 	}
-	return nil
+	return savedCount
 }
 func (p *nativeTablePage) readSheetChunk(s *sheetSegment, height int64) bool {
 	gatewayIndexFolderMu.RLock()

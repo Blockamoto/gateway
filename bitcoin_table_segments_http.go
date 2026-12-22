@@ -409,6 +409,17 @@ func (s *tableSegments) readSegment(ctx context.Context, query string, req *tabl
 			if ctx.Err() != nil {
 				return nil, 503, ctx.Err()
 			}
+			// The immutable object passed its digest check, but its snapshot
+			// belongs to another header selection. Do not report disk damage.
+			if errors.Is(err, errTableReceiptChain) {
+				delete(s.checks, id)
+				if req == nil {
+					return nil, 409, err
+				}
+				status.State, status.Message = "stale", err.Error()
+				status.Checked, status.VerifiedThrough = 0, h.Plan.From-1
+				return status, 200, nil
+			}
 			if chunk < mark.checked {
 				mark.checked, mark.through, mark.bytes = 0, h.Plan.From-1, 0
 				mark.trace = h.headerSeed()

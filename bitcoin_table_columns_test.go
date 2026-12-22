@@ -406,3 +406,77 @@ func TestRC9JoinedRead(t *testing.T) {
 		}
 	}
 }
+
+func TestRC9CountAfterExtraction(t *testing.T) {
+	a, _ := tableBodyFixture(t, 2)
+	mux := indexInterfaceHandler(a)
+	st := createSegment(t, mux, 0, 1, []string{"header", "blocks.transaction_count"})
+	st = segmentCall(t, mux, segmentLimit(st, 2), 200)
+	if st.State != "ready" {
+		t.Fatal(st)
+	}
+	if err := os.Rename(filepath.Join(a.dataDir, "indexes", "sources"), filepath.Join(a.dataDir, "without")); err != nil {
+		t.Fatal(err)
+	}
+	a.tableBlockCache = tableBlockCache{}
+	page := sheetBlocksGET(t, mux, "from=0&to=2")
+	if len(page.Rows) != 3 {
+		t.Fatal(page)
+	}
+	for _, row := range page.Rows[:2] {
+		if row.SheetBody == nil || row.Count != 1 || row.CountLength != 1 || row.Length != 0 || row.Source != "Saved column" {
+			t.Fatalf("saved count lost: %+v", row)
+		}
+		if k := sheetValue("length", row.Height, [32]byte{}, nil, row.SheetBody); !k.missing {
+			t.Fatal("a count cannot supply the block length")
+		}
+	}
+	if page.Rows[2].SheetBody != nil {
+		t.Fatal("invented count for unsaved block")
+	}
+}
+
+func TestRC9CaptureInPlace(t *testing.T) {
+	a, headers := tableBodyFixture(t, 2)
+	mux := indexInterfaceHandler(a)
+	tr := fieldRunTrack{ID: "outputs.value_sats", Fields: []string{"header", "outputs.value_sats", "expanded"}, From: 1, To: 1}
+	ctx := context.Background()
+	a.fieldRun.mu.Lock()
+	a.fieldRun.view = fieldRunView{State: "indexing", Tracks: []fieldRunProgress{{fieldRunTrack: tr, Through: 0}}}
+	a.fieldRun.mu.Unlock()
+	for h := int64(0); h <= 1; h++ {
+		target := columnTarget(h, headers[h*80:h*80+80])
+		src, e := a.tableOpenBlock(ctx, target, false)
+		if e != nil {
+			t.Fatal(e)
+		}
+		rec, e := retainVerifiedRawBlock(ctx, a.dataDir, src.view, nil, a)
+		if e != nil {
+			t.Fatal(e)
+		}
+		f, e := os.ReadFile(rawSegmentPath(a.dataDir, 0))
+		if e != nil {
+			t.Fatal(e)
+		}
+		start := rec.RawBody.Segment.Offset
+		frame := f[start : start+rawSegmentFrameBytes]
+		got, ok := rawFrameMask(frame)
+		if !ok || h == 1 && got != columnMask(tr.ID) || h == 0 && got != 0 {
+			t.Fatalf("wrong capture layout %d %v %x", h, ok, got)
+		}
+		back, _, e := readRawSegment(a.dataDir, target, rec.RawBody)
+		if e != nil || !bytes.Equal(back, src.view.verifiedRaw) {
+			t.Fatal("capture readback", e)
+		}
+	}
+	if n, e := windowPin(t, a).listHeads(); e != nil || len(n) != 0 {
+		t.Fatal("layout hint advanced index", n, e)
+	}
+	before, _ := os.Stat(rawSegmentPath(a.dataDir, 0))
+	st := createSegment(t, mux, 1, 1, tr.Fields)
+	st = segmentCall(t, mux, segmentLimit(st, 1), 200)
+	after, _ := os.Stat(rawSegmentPath(a.dataDir, 0))
+	if st.State != "ready" || !os.SameFile(before, after) || !before.ModTime().Equal(after.ModTime()) {
+		t.Fatal("extra archive rewrite", st)
+	}
+}

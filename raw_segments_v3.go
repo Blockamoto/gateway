@@ -120,6 +120,9 @@ func appendRawSegment(ctx context.Context, root string, v blockView, limit int64
 	return appendRawSegmentLocked(ctx, root, v, limit)
 }
 func appendRawSegmentLocked(ctx context.Context, root string, v blockView, limit int64) (*bitcoinIndexBlock, error) {
+	return appendRawLayoutLocked(ctx, root, v, limit, 0)
+}
+func appendRawLayoutLocked(ctx context.Context, root string, v blockView, limit int64, fields bitcoinFields) (*bitcoinIndexBlock, error) {
 	raw, proof, e := exactVerifiedBlockPayload(v)
 	if e != nil {
 		return nil, e
@@ -197,6 +200,20 @@ func appendRawSegmentLocked(ctx context.Context, root string, v blockView, limit
 	}
 	frame := make([]byte, rawSegmentFrameBytes)
 	copy(frame, rawSegmentMagic[:])
+	// First-write placement is an optimisation. If the requested layout
+	// cannot round-trip, retain the verified block intact and leave expansion
+	// to the independent column worker. The digest always covers wire bytes.
+	if fields != 0 {
+		moved, err := expandedWire(raw, fields, false)
+		if err == nil && len(moved) == len(raw) {
+			back, e := expandedWire(moved, fields, true)
+			if e == nil && bytes.Equal(raw, back) {
+				copy(frame[:4], columnFrameMagic)
+				binary.LittleEndian.PutUint32(frame[4:8], uint32(fields))
+				raw = moved
+			}
+		}
+	}
 	binary.LittleEndian.PutUint32(frame[8:], uint32(len(raw)))
 	binary.LittleEndian.PutUint64(frame[12:], uint64(v.Height))
 	hash, _ := displayHashRaw(proof.Hash)
@@ -220,7 +237,8 @@ func appendRawSegmentLocked(ctx context.Context, root string, v blockView, limit
 	if _, e = f.ReadAt(back, offset+rawSegmentFrameBytes); e != nil {
 		return nil, e
 	}
-	if sha256.Sum256(back) != proof.SHA {
+	logical, e := logicalRaw(frame, back)
+	if e != nil || sha256.Sum256(logical) != proof.SHA {
 		return nil, fmt.Errorf("raw segment readback differs")
 	}
 	return &bitcoinIndexBlock{BodySchema: 3, VerifierVersion: blockVerifierVersion, TransactionCount: proof.Transactions, RawBody: &indexedRawBody{Format: "gateway-segment-v3", SHA256: hex.EncodeToString(proof.SHA[:]), Bytes: len(raw), Header: hex.EncodeToString(proof.Header[:]), Segment: &rawSegmentLocation{File: cursor.File, Offset: offset}}}, nil

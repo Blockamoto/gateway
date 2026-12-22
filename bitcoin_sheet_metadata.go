@@ -32,7 +32,7 @@ type SheetHeader struct {
 }
 type SheetBody struct {
 	Count       uint64 `json:"transaction_count"`
-	Length      int    `json:"length"`
+	Length      int    `json:"length,omitempty"`
 	CountOffset int    `json:"count_offset"`
 	CountLength int    `json:"count_length"`
 }
@@ -263,7 +263,7 @@ func sheetColumnNeeds(field string) (header, body bool) {
 func sheetValue(field string, h int64, hash [32]byte, header []byte, body *SheetBody) tableSortKey {
 	var k tableSortKey
 	needsHeader, needsBody := sheetColumnNeeds(field)
-	if needsHeader && len(header) == 0 || needsBody && body == nil {
+	if needsHeader && len(header) == 0 || needsBody && (body == nil || field == "length" && body.Length == 0) {
 		return tableSortKey{missing: true}
 	}
 	le := binary.LittleEndian

@@ -296,6 +296,9 @@ func (a *app) sheetBlocksPage(ctx context.Context, q sheetBlocksQuery) (sheetBlo
 				row.BodyEnd = body.Length
 			}
 			row.Source = "Local"
+			if body.Length == 0 {
+				row.Source = "Saved column"
+			}
 			if p := local.temporary[h]; p != nil && hash256(p.Header[:]) == target.HashRaw {
 				row.Source = local.sources[h]
 			}

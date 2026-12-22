@@ -55,14 +55,15 @@ func (s *tableSegments) handleTableSpace(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	gatewayIndexFolderMu.RUnlock()
-	// This predicts encoded header-only chunks. Once the selection needs
-	// transaction data, estimates come from the run's own committed bytes.
+	// Keep the grouped size for existing exports. New header views cost a
+	// single receipt per chunk, plus the range manifest and references.
 	writeJSON(w, map[string]any{
 		"blocks_free_bytes": blocksFree,
 		"index_free_bytes":  free,
 		"managed_bytes":     managed,
 		"reserved_bytes":    pending,
 		"index_limit_bytes": budget,
+		"receipt_bytes":     headerViewSize,
 		"header_bytes":      binary.Size(bitcoinHeaderRecord{}),
 		"chunk_bytes":       (&bitcoinFieldSet{}).size(),
 		"blocks_per_chunk":  bitcoinFieldMaxBlocks,

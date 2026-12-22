@@ -315,14 +315,16 @@ func retainVerifiedRawBlock(ctx context.Context, root string, v blockView, guard
 		}
 	}
 	committed := false
+	var layout bitcoinFields
 	if len(budgets) > 0 && budgets[0] != nil {
+		layout = budgets[0].fieldRun.snapshot().captureColumns(v.Height)
 		finish, err := budgets[0].reserveRaw(ctx, v, int64(len(raw)))
 		if err != nil {
 			return nil, err
 		}
 		defer func() { finish(committed) }()
 	}
-	record, e := appendRawSegmentLocked(ctx, root, v, rawSegmentBytes)
+	record, e := appendRawLayoutLocked(ctx, root, v, rawSegmentBytes, layout)
 	if e != nil {
 		return nil, e
 	}

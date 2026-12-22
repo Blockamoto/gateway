@@ -111,9 +111,11 @@
       more=archive;
       detail='Full blocks only, estimated from historical block sizes. Columns, lookups and temporary writes may need more.';
     }else if(plan?.headers&&positive(plan.remaining)&&positive(header)&&positive(chunk)&&positive(blocks)){
-      const size=header*plan.remaining+Math.ceil(plan.remaining/blocks)*chunk;
+      const receipt=positive(space?.receipt_bytes);
+      const size=receipt?Math.ceil(plan.remaining/blocks)*space.receipt_bytes:header*plan.remaining+Math.ceil(plan.remaining/blocks)*chunk;
       if(positive(size))more=size;
-      detail='Header data only. Other saved results and indexes use extra space.';
+      detail=receipt?'Header receipts only. Range details, results and lookup files need extra space.':
+        'Header data only. Other saved results and indexes use extra space.';
     }else if(stats?.phase==='verify'){
       detail='Checking previously saved data. This time estimate covers the recheck only.';
     }else if(stats?.phase==='calculate'){

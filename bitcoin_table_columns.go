@@ -339,7 +339,7 @@ func (p tableStorePin) openColumnsLocked(ctx context.Context, file *os.File, r t
 		headers = headers[80:]
 	}
 	if !bytes.Equal(s.columnReceipt(), raw[:columnReceiptSize]) {
-		return nil, errTableSegmentDamage
+		return nil, errTableReceiptChain
 	}
 	raw = raw[columnReceiptSize:]
 	if f.has("block") || f.has("expanded") {

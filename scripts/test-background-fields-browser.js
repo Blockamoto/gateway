@@ -71,7 +71,11 @@ async function attach(){
   await page.route('**/*',route=>{
     const req=route.request(),url=new URL(req.url());
     if(url.origin!==origin)return route.abort();
-    if(req.method()==='POST'&&url.pathname.startsWith('/api/v1/table/'))writes.push(url.pathname);
+    if(req.method()==='POST'&&url.pathname.startsWith('/api/v1/table/')){
+      const list=url.pathname==='/api/v1/table/imports'&&req.postDataJSON()?.action==='list';
+      const verify=['live','segments'].some(k=>url.pathname==='/api/v1/table/'+k)&&req.postDataJSON()?.action==='verify';
+      if(!list&&!verify)writes.push(url.pathname);
+    }
     return route.continue();
   });
   await page.goto(origin+'/?resolve=table.gateway');
@@ -114,6 +118,7 @@ async function calculations(){
   await el('#tf-index-tab-level').selectOption('blocks');
   await el('#tf-index-tab-field').selectOption('custom:blocks:next height');
   await el('#tf-index-tab-name').fill('Next');
+  await el('#tf-index-tab-automatic').check();
   await el('#tf-index-tab-save').click();await el('#tf-index-main').click();
   await armLive(custom);await armLive(tx());await review();
   const first=await until(r=>r.tracks?.length===2&&r.tracks.some(t=>t.formula));
@@ -181,8 +186,10 @@ async function main(){
   await review();
   const paired=await until(r=>r.state==='following'&&r.tracks.length===2);
   assert.equal(paired.tracks[1].through,170);
-  assert.equal((await api('table/live')).sources.length,1);
-  console.log('PASS new field joined an active Live track without duplicating source bytes.');
+  const full=(await api('table/live')).sources;
+  console.log('Live columns',full.map(s=>s.fields));
+  assert.deepEqual(full.map(s=>s.fields.join(',')).sort(),['header,blocks.transaction_count','header,transactions.version']);
+  console.log('PASS independent Live fields without a transaction directory or a second block payload.');
   await ctl('pause').click();
   await until(r=>r.state==='paused');
   await detach();await quit();await boot();
@@ -210,7 +217,10 @@ async function main(){
   }
   assert.equal(archive?.through,170);assert(archive.follow&&archive.local_only&&!archive.allow_peers);
   await rawRow.locator('.tf-arm:disabled').waitFor();
-  await armLive(tx());
+  assert.equal(await tx().getAttribute('data-storage'),'expand');
+  await tx().locator('.tf-arm').click();
+  assert.equal(await tx().locator('.tf-live').getAttribute('aria-pressed'),'true');
+  assert.equal(await tx().locator('.tf-live').isDisabled(),true);
   assert(await ctl('start').isEnabled());
   await review();
   const joined=await until(r=>r.state==='following'&&r.tracks.length===1&&r.tracks[0].through===170);

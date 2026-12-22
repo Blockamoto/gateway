@@ -239,9 +239,10 @@
             if(at<=to)needed.push({from:at,to});
             if(id==='source.block')archive.push(...needed.slice(offset));
           }
-          note=count===n?(state.secondary?.length?'Primary field verified':'Already verified'):history?
+          const savedOnly=state.reused?.some(r=>r.to>=from&&r.from<=to);
+          note=count===n?(savedOnly?'Saved result · replay to verify':state.secondary?.length?'Primary field verified':'Already verified'):history?
             'Checks the full range from '+win.GatewayTableTrackRanges.firstBlock(state.historyFrom)+'.':count?
-            number(count)+' verified · '+number(n-count)+' left to check':
+            number(count)+(savedOnly?' saved · ':' verified · ')+number(n-count)+' left to check':
             state.saved.some(r=>r.to>=from&&r.from<=to)?'Saved · needs a recheck':'';
           if(entry.body){
             const local=jobs.state('source.block').coverage;

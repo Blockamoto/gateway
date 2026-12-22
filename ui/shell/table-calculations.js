@@ -223,7 +223,7 @@
     if(mode==='fields'&&sourceId&&source.fields.length===1&&host.GatewayTableInputs){
       const fields=options.inputs?.fields??requirements(mode,workbook,[],recipe);
       if(fields.length>1){
-        const inputs=options.inputs??{plan:host.GatewayTableInputs.planner(workbook,fields,[]),acquire:async()=>({})};
+        const inputs=options.inputs??await host.GatewayTableInputs.local(workbook,fields,signal,load);
         source={...source,fields,inputs};
       }
     }

@@ -89,7 +89,10 @@ async function run(cold){
   console.log('Saved editable child recipe');
   await f('index-add-tab').click();
   await entry('level').selectOption(group);await entry('field').selectOption(id);
-  await entry('name').fill('Inscription ID');await entry('save').click();
+  await entry('name').fill('Inscription ID');
+  assert.equal(await entry('automatic').isChecked(),false);
+  await entry('automatic').check();
+  await entry('save').click();
   await entry('empty').waitFor();await f('index-main').click();
  }
  if(cold){
@@ -113,7 +116,7 @@ async function run(cold){
  assert.equal(await track(id).getAttribute('data-armed'),'true');
  await f('global-range').click();await f('track-from').fill(String(height));await f('track-to').fill(String(height));await ws.locator('.tf-range-apply').click();
  await ws.locator('.tf-track-start').click();const review=await ws.locator('.tf-track-confirm[open]').innerText();
- assert.match(review,/Secondary index/);assert.match(review,/1 block\./);
+ assert.match(review,/Index · Inscription ID/);assert.match(review,/1 block\./);
  console.log('Verified single-block review with secondary index');
  await ws.locator('.tf-confirm-start').click();
  const ready=ws.locator('[data-track-id="'+id+'"][data-job="ready"]');
@@ -139,7 +142,9 @@ async function run(cold){
    const p=result.parents.find(p=>p.tx_index===2006);
    const end=result.parents.find(p=>p.tx_index>2006)?.start??result.length;
    const key=(name,i)=>{const v=result.fields[name][i];return v?.$integer??v};
-   assert.equal(end-p.start,2);assert.equal(p.txid,txid);
+   assert.equal(end-p.start,2);
+   assert.equal(p.txid,undefined,'The locator must not repeat the optional TX ID');
+   assert.deepEqual(spans[0].fields,['header'],'Child calculation retains an anchor, not native inputs');
    for(const i of [0,1]){
     const at=p.start+i;
     assert.equal(key('Inscription ID',at),txid+'i'+i);

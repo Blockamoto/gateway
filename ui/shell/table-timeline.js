@@ -457,7 +457,7 @@
         definition.status=state.message;
         if(f.id==='blocks.transaction_count'&&rawRanges.length)
           definition.status='Available with full blocks. Extract to retain counts independently.';
-        let ranges=state?.coverage||[];
+        let ranges=state?.verifiedCoverage||state?.coverage||[];
         if(f.id==='source.block'&&rawRanges.length){
           ranges=win.GatewayIndexTimeline.normalizeRanges([...ranges,...rawRanges]);
           definition.status='Raw blocks retained by Gateway. Open a block to verify its complete bytes.';

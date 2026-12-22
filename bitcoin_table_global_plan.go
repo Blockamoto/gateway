@@ -415,8 +415,16 @@ func (p *globalPlan) visit(pos globalPosition, drivers []*globalCursor) error {
 		if err != nil || actual != pos {
 			return fmt.Errorf("invalid saved location at block %d", pos[0])
 		}
-		if row.Position != nil && (loc["block_hash"] != row.Position["block_hash"] || loc["txid"] != row.Position["txid"]) {
-			return fmt.Errorf("different saved parent identities at block %d", pos[0])
+		if row.Position != nil {
+			// Join by anchored block and original position. An optional ID
+			// may add information, never replace a conflicting identity.
+			known, supplied := row.Position["txid"], loc["txid"]
+			if loc["block_hash"] != row.Position["block_hash"] || known != nil && supplied != nil && known != supplied {
+				return fmt.Errorf("different saved parent identities at block %d", pos[0])
+			}
+			if known != nil {
+				continue
+			}
 		}
 		row.Position = loc
 	}

@@ -123,6 +123,13 @@ async function run(){
       assert.deepEqual(v.fields.output_index,[0,0,0,0,1]);
       assert.equal(String(v.fields[name][0].$integer??v.fields[name][0]),again?'10000000040':'5000000020');
       if(again)assert(!Object.hasOwn(v.fields,'Adjusted'));
+      // Independently replay the same archived recipe through the UI. There
+      // are no original blocks after the offline step.
+      await hit(el('tf-index'));await hit(el('tf-calc-tab'));
+      await el('tf-runs').selectOption(r.id);await hit(el('tf-calc-run'));
+      await el('tf-run-status').filter({hasText:'Replayed and matched'}).waitFor();
+      assert.equal((await api('table/calculations')).runs.find(a=>a.id===r.id).revision,r.revision);
+      console.log('Replayed',name,'without replacing the result');
     }else if(stage==='export'){
       const source=(await api('table/segments')).runs.find(s=>s.fields.includes('outputs.value_sats'));
       await until(async()=>(await api('table/segments')).runs.some(s=>s.state==='ready'));

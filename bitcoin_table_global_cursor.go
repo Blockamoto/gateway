@@ -57,7 +57,9 @@ func globalOrder(group string, row bitcoinRow) (globalPosition, error) {
 		}
 		return p, nil
 	}
-	if p[1] < 0 || !recipeStoreHashValid(asGlobalString(row["txid"])) {
+	// Original transaction order is the address. Only some projections
+	// retain the ID. Validate it whenever supplied, including empty text.
+	if _, hasID := row["txid"]; p[1] < 0 || hasID && !recipeStoreHashValid(asGlobalString(row["txid"])) {
 		return p, bad()
 	}
 	in, out := get("input_index"), get("output_index")

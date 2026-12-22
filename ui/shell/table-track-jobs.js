@@ -149,7 +149,12 @@
         }
         return fields;
       };
-      return {book:null,fields,pins:[],historyFrom:null,needs,wire,column:true};
+      // ID and Offset have Table formulas, even though the parser can
+      // supply the same columns directly. Preserve the recipe fingerprint
+      // so the user's explicitly selected lookup still binds to this track.
+      const formula=host.GatewayBitcoinFormulas.find(field.scope,field.key);
+      const primaryFingerprint=formula?host.GatewayExpressions.compile({columns:book.columns,formulas:[formula]}).fields[0].fingerprint:undefined;
+      return {book:null,fields,pins:[],historyFrom:null,needs,wire,column:true,primaryFingerprint};
     }
     const isolated=isolate(field,book);
     const refs=isolated?.fields||[{scope:field.scope,references:[field.key]}];
@@ -507,7 +512,9 @@
       items.map(item=>identity(item)+':'+item.revision).sort()):'';
     function receiptProof(id,from,to){
       const r=rows.get(id);
-      return r?.book?proofFor(inventory(r).items.filter(item=>item.to>=from&&item.from<=to)):'';
+      if(!r?.book)return '';
+      const items=inventory(r).items.filter(item=>item.to>=from&&item.from<=to);
+      return items.every(item=>verified.get(identity(item))===item.revision)?proofFor(items):'';
     }
     function inventory(r){
       if(r.cache?.sources===sources&&r.cache.runs===runs)return r.cache;
@@ -518,10 +525,22 @@
         if(proofFor(candidates)===r.replay.proof)
           for(const item of candidates)verified.set(identity(item),item.revision);
       }
-      const items=r.book?matched.filter(item=>verified.get(identity(item))===item.revision):matched;
-      const checked=r.book?merge(items):saved;
+      const replayed=r.book?matched.filter(item=>verified.get(identity(item))===item.revision):matched;
+      const checked=r.book?merge(replayed):saved;
+      // Re-arming an extracted formula must not silently fetch its discarded
+      // inputs. A pinned, intact result can be reused, but it cannot establish
+      // that the calculation has been independently replayed in this session.
+      let items=replayed;
+      if(lean(r)&&matched.length!==replayed.length){
+        const anchors=new Set(sources.filter(s=>s.id&&!s.live&&s.state==='ready'&&
+          s.fields.length===1&&s.fields[0]==='header').map(s=>s.id+'/'+s.revision));
+        items=matched.filter(item=>verified.get(identity(item))===item.revision||
+          !item.live&&anchors.has(item.source_id+'/'+item.source_revision));
+      }
+      const reused=items.length===replayed.length?[]:merge(items.filter(item=>verified.get(identity(item))!==item.revision));
+      const retained=reused.length?merge(items):checked;
       const extent=merge(matched);
-      return r.cache={sources,runs,saved,checked,items,from:extent[0]?.from,to:extent.at(-1)?.to};
+      return r.cache={sources,runs,saved,checked,retained,reused,items,from:extent[0]?.from,to:extent.at(-1)?.to};
     }
     let nativeBodies=[],localFiles=[],planCache;
     function availableBlocks(ranges){
@@ -582,7 +601,7 @@
     const directHeader=r=>headerColumn(r)&&!r.secondary.length&&!r.owner;
     const coverage=r=>{
       if(directHeader(r))return headerRange;
-      const retained=inventory(r).checked;
+      const retained=inventory(r).retained;
       if(r.id==='source.block'&&!r.owner)return merge([...retained,...nativeBodies]);
       if(r.id==='blocks.transaction_count'){
         const parent=rows.get('source.block');
@@ -601,7 +620,7 @@
       const through=missing.length?missing[0].from-1:to;
       const total=r.from==null?0:r.to-r.from+1;
       return {id,managed:!!(r.remote||r.nativeRun),background:eligible(r),armLocked:!!r.remote||id==='source.block'&&(rawPending||rawPolicy?.locked),liveLocked:!!(r.nativeRun||r.remote),armed:r.armed,live:r.live,keep:r.keep,historyFrom:r.historyFrom??null,historyLimit:r.historyLimit??null,streaming:!!r.streaming,
-        column:!!r.column,wire:!!r.wire,retained:info?.checked||[],secondary:r.secondary.map(d=>d.name),secondaryToken:r.secondaryToken,secondaryIssue:r.secondaryIssue,
+        column:!!r.column,wire:!!r.wire,retained:info?.retained||[],reused:info?.reused||[],verifiedCoverage:info?.reused.length?info.checked:checked,secondary:r.secondary.map(d=>d.name),secondaryToken:r.secondaryToken,secondaryIssue:r.secondaryIssue,
         fixedInputs:!!r.pins?.length,following:r.state==='following'||caughtUp(r)&&!active(r),busy:active(r)||!!r.remote&&r.state==='indexing',available:!!r.needs,
         from:r.from??null,to:r.to??null,cap:!!r.cap,allowPeers:!!r.allowPeers,total,
         completed:total?total-missing.reduce((n,s)=>n+s.to-s.from+1,0):0,
@@ -1280,7 +1299,7 @@
         const source={kind,...(item.id?{id:item.id}:{}),revision:item.revision};
         const end=!r.book&&item.id?item.verified_through:item.to;
         const pin={source,from:item.from,to:end,required:intersection(covered,[{from,to}])};
-        // The receipt was already replayed in inventory(). Preserve it for
+        // The receipt is pinned by inventory(). Preserve it for
         // local identity checks without putting its entire recipe in the key.
         pins.set(JSON.stringify(pin),r.book?{...pin,receipt:item}:pin);
         ranges.push(...covered);
@@ -1638,14 +1657,18 @@
             }
           }
         }
+        let reused=false;
         for(const r of success){
           if(!selected.has(r))continue;
+          const savedOnly=inventory(r).reused.some(p=>p.to>=r.from&&p.from<=r.to);
+          reused||=savedOnly;
           const missing=gaps(coverage(r),r.from,r.to);
           const {follow}=selected.get(r),unavailable=r.secondaryIssue||follow&&liveData?.issue;
           r.watch=!unavailable&&!missing.length&&follow&&r.live;
           r.state=missing.length||unavailable?'blocked':caughtUp(r)?'following':r.watch?'indexing':'ready';
           r.message=unavailable||missing.length?unavailable||'Saved coverage changed. Check this range again.':
-            (caughtUp(r)?'Following after block ':'Verified through block ')+fmt(r.to)+'.';
+            (caughtUp(r)?'Following after block ':savedOnly?'Saved through block ':'Verified through block ')+fmt(r.to)+'.'+
+            (savedOnly?' Reused saved results. Replay to verify.':'');
           if(missing.length||unavailable)issue??=r;
         }
         recheck();
@@ -1657,7 +1680,7 @@
         issue??=batch.interrupted||enabled().find(r=>r.state==='blocked'||r.state==='error');
         const watched=watching(),n=watched.length,waiting=watched.some(r=>!caughtUp(r));
         const end=n?Math.min(...watched.map(r=>r.to)):to;
-        const message=!n&&ends.size>1?'Verified all selected ranges.':
+        const message=reused?'Reused saved results. Replay to verify.':!n&&ends.size>1?'Verified all selected ranges.':
           (waiting?'Catching up after block ':n?'Following new blocks after ':'Verified through block ')+fmt(end)+'.';
         report={...report,state:issue?.state||(waiting?'indexing':n?'following':'ready'),
           message:issue?issue.name+' · '+issue.message:message+(checkedLookups?' Secondary indexes checked.':'')};

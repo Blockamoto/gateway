@@ -86,6 +86,11 @@ func (f bitcoinFields) columnKeys() map[string][]string {
 			continue
 		}
 		keys := []string{"height", "block_hash", "tx_index"}
+		// The same stored parent ID can be projected onto each descendant.
+		// Without it the ordinal still supplies an exact row address.
+		if f.has("transactions.txid") {
+			keys = append(keys, "txid")
+		}
 		switch scope {
 		case "transactions":
 			if f.scope("outputs") {

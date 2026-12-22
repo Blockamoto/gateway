@@ -202,5 +202,22 @@
     }
     return {only,plan,choice,attach,recheck};
   }
-  host.GatewayTableInputs={planner,batch,dependencies,savedReader};
+  // A manual replay runs without a Timeline job. Use the same saved input
+  // planner, read only local material and recheck every pin at the boundary.
+  async function local(book,fields,signal,load){
+    const {runs}=await load('/api/v1/table/segments',signal);
+    ensure(Array.isArray(runs));
+    const sources=runs.map(host.GatewayTableSegments.validate).filter(s=>
+      s.state==='ready'&&s.verified_through===s.to&&!s.owner);
+    let deps;
+    if(book.config?.collect&&host.GatewayTableTrackJobs){
+      const {runs:results}=await load('/api/v1/table/calculations',signal);
+      ensure(Array.isArray(results));
+      deps=dependencies(book,selected=>results.filter(item=>item?.state==='ready'&&!item.live&&
+        host.GatewayTableTrackJobs.matchesRecipe(item,selected)&&sources.some(s=>s.id===item.source_id&&
+          s.revision===item.source_revision&&s.from<=item.from&&s.to>=item.to)));
+    }
+    return {plan:planner(book,fields,sources),saved:savedReader(deps,sources,fields),acquire:async()=>({})};
+  }
+  host.GatewayTableInputs={planner,batch,dependencies,savedReader,local};
 })(typeof window==='undefined'?globalThis:window);

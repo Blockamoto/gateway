@@ -266,3 +266,34 @@ func TestGlobalValidationAndCancellation(t *testing.T) {
 		t.Fatal("ignored cancellation")
 	}
 }
+
+func TestRC9GlobalAddressWithoutTxID(t *testing.T) {
+	a := segmentFindFixture(t)
+	h := indexInterfaceHandler(a)
+	save := func(keys ...string) secondarySource {
+		r := createSegment(t, h, 168, 170, append([]string{"header"}, keys...))
+		r = segmentCall(t, h, r.step("advance"), 200)
+		if r.State != "ready" {
+			t.Fatal(r)
+		}
+		return secondarySource{"segments", r.ID, r.Revision}
+	}
+	value := globalNative(save("outputs.value_sats"), "outputs", "value_sats")
+	q := globalRequest{Group: "outputs", Sources: []globalBinding{value}, Fields: []string{"outputs.value_sats"}, Limit: 25}
+	out := callGlobalTable(t, h, q, 200)
+	if out.Total != 5 || len(out.Rows) != 5 || out.Rows[4].Position["tx_index"] != float64(1) || out.Rows[4].Position["txid"] != nil {
+		t.Fatal(out)
+	}
+	script := globalNative(save("transactions.txid", "outputs.script_pubkey"), "outputs", "position:txid", "script_pubkey")
+	q.Fields = append(q.Fields, "outputs.script_pubkey")
+	for _, q.Sources = range [][]globalBinding{{value, script}, {script, value}} {
+		page := callGlobalTable(t, h, q, 200)
+		if page.Total != 5 || page.Rows[4].Position["txid"] != findSpender || page.Rows[4].Values["outputs.value_sats"] == nil || page.Rows[4].Values["outputs.script_pubkey"] == nil {
+			t.Fatal(page)
+		}
+	}
+	invalid := bitcoinRow{"height": 170, "block_hash": findFunding, "tx_index": 1, "output_index": 0, "txid": "bad"}
+	if _, err := globalOrder("outputs", invalid); err == nil {
+		t.Fatal("malformed optional transaction ID accepted")
+	}
+}

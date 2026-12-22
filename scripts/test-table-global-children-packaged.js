@@ -107,8 +107,17 @@ async function checkUI(cold){
  assert.equal(await cells('Inscription ID').count(),0);
  assert.equal(await saved('type').inputValue(),'integer');await saved('match').selectOption('range');
  await saved('query').fill('365');await saved('upper').fill('365');await saved('search').click();await ready(/match/);
- const match=rows().filter({hasText:txid}).filter({has:ws.locator('td[data-field="occurrence"]').filter({hasText:/^1$/})});
+ // The child stores its ordinal in the hierarchy. Its parent owns the
+ // optional ID, which should resolve even from a single-column projection.
+ const match=rows().filter({has:ws.locator('td[data-field="tx_index"]').filter({hasText:/^2,?006$/})})
+   .filter({has:ws.locator('td[data-field="occurrence"]').filter({hasText:/^1$/})});
  assert.equal(await match.count(),1);
+ assert.equal(await match.locator('td[data-field="Body bytes"]').innerText(),'365');
+ await match.locator('.tf-related').selectOption({label:'Transaction'});await ready(/1 match/);
+ assert.equal(await cells('txid').innerText(),txid);
+ await saved('unpin').click();await ready();
+ await f('tables').click();await f('global-group').selectOption(group);
+ await f('global-field').selectOption(group+':body%20bytes');await f('global-open').click();await ready(/142 rows/);
  console.log('PASS scoped witness → child table → transaction → child table, full field projection and body size filter',cold?'offline with the raw file withheld':'after Timeline');
 }
 async function full(cold){
@@ -116,10 +125,25 @@ async function full(cold){
  if(!cold){
    await f('tables').click();await f('table-example').click();
    await f('table-save').click();await f('tables-dialog').waitFor({state:'hidden'});
-   await indexFields(['transactions.txid','inputs.prev_txid','outputs.value_sats',id,group+':body%20bytes']);
+   const tracks=['transactions.txid','inputs.prev_txid','outputs.value_sats',id];
    assert.equal(await ws.locator('[role=tab][data-index-id]').count(),0);
-   console.log('Automatic lookup commits',posted);
-   assert.deepEqual([...new Set(posted)].sort(),['txid','prev_txid','value_sats','Inscription ID'].sort());
+   for(const [n,key] of tracks.entries()){
+     await f('index-add-tab').click();
+     await f('index-tab-level').selectOption(key===id?group:key.split('.')[0]);
+     await f('index-tab-field').selectOption(key);
+     await f('index-tab-name').fill('Lookup '+n);
+     assert.equal(await f('index-tab-automatic').isChecked(),false);
+     await f('index-tab-automatic').check();
+     await f('index-tab-save').click();
+     await f('index-main').click();
+   }
+   assert.equal(posted.length,0);
+   await indexFields([...tracks,'witnesses.data',group+':body%20bytes']);
+   assert.equal(await ws.locator('[role=tab][data-index-id]').count(),4);
+   console.log('Explicit Live lookup commits from the browser',posted);
+   // The Windows worker also builds approved lookups while Chrome is closed.
+   // Check the actual lookup states below, including after the cold restart.
+   assert(posted.every(k=>['txid','prev_txid','value_sats','Inscription ID'].includes(k)));
  }
  await checkUI(cold);
  const results=await f('tables').evaluate(async(_,height)=>{
@@ -177,5 +201,5 @@ const posted=[];
  fs.renameSync(bodyPath,dir+'/withheld-fixture.raw');
  const again=await full(true);
  console.log("Verified after restart with block 841922 withheld and no primary or secondary writes");
- assert.deepEqual(again,results);console.log('PASS offline auto build, read-only restart, source binding and Go queries',sha(fs.readFileSync(exe)).toString('hex'));
+ assert.deepEqual(again,results);console.log('PASS offline explicit build, read-only restart, source binding and Go queries',sha(fs.readFileSync(exe)).toString('hex'));
 })().catch(async e=>{console.error(e,posts.slice(-14),errors);await shot('children-failure').catch(()=>{});process.exitCode=1;if(ws)console.error((await ws.locator('body').innerText().catch(()=>'' )).slice(-1150),(await ws.locator('dialog[open]').allInnerTexts().catch(()=>[])).join(' ').slice(-520))}).finally(async()=>{await browser?.close();await end();console.log('Finished isolated QA')});

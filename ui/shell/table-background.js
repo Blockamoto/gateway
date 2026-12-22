@@ -41,7 +41,7 @@
     }finally{worker.terminate();}
   }
   const sameDefinition=(a,b)=>a?.format===b?.format&&a?.runtime===b?.runtime&&a?.expressions===b?.expressions&&
-    a?.fingerprint===b?.fingerprint&&JSON.stringify(a?.dependencies)===JSON.stringify(b?.dependencies);
+    a?.fingerprint===b?.fingerprint&&a?.collect===b?.collect&&JSON.stringify(a?.dependencies)===JSON.stringify(b?.dependencies);
   const asJS=source=>/^\s*(?:function\b|\/\*|\/\/)/.test(source);
   const {columns}=GatewayBitcoinFormulas.create(GatewayBitcoinSheet,GatewayExpressions);
   window.GatewayTableChildren={books:()=>Array.from(children.values())};

@@ -18,7 +18,6 @@
     ['blocks','blocks.block_hash'],['headers','blocks.timestamp'],['transactions','transactions.txid'],
     ['inputs','inputs.prev_txid'],['outputs','outputs.value_sats'],['witnesses','witnesses.data_length'],['script','script.opcode']
   ]);
-  const automaticGroups=new Set(['transactions','inputs','outputs']);
   const positions=['height','block_hash','tx_index','txid','input_index','output_index','item_index','token_index'];
   function parentColumns(group,scope){
     if(!defaults.has(group)||group==='blocks')return [];
@@ -109,42 +108,9 @@
       return rows().map(({name,track,enabled})=>({...all.get(track),track,id:track,name,automatic:enabled}))
         .filter(d=>d.scope);
     }
-    // Timeline previews only include lookups on tracks the user selects.
-    // Keep implicit choices out of portable recipes and non-Timeline saves.
-    // Explicit index tabs, including manual ones, always own their track.
-    const preferenceKey='gateway.table.lookup-defaults.v1'+(host.GatewayChildTracks?.namespace||'');
-    function disabledDefaults(){
-      try{
-        const data=JSON.parse(host.localStorage?.getItem(preferenceKey));
-        if(Array.isArray(data))return new Set(data.filter(v=>typeof v==='string'));
-      }catch{}
-      return new Set();
-    }
-    let disabled=disabledDefaults();
+    // Global views can suggest an initial search key. Only an explicitly
+    // saved definition may schedule a write, even for an ID-shaped name.
     const preferred=group=>globalKey(group,defaults.has(group)?[]:fields());
-    function globalAutomatic(group){
-      if(!automaticGroups.has(group)&&!group?.startsWith('child:'))return null;
-      const track=preferred(group);
-      if(!track||rows().some(r=>r.track===track))return null;
-      return !disabled.has(track);
-    }
-    function updateDefaults(value){
-      disabled=value;
-      identity=undefined;
-      workChanged();
-      fire('definitions');
-    }
-    function setGlobalAutomatic(group,enabled){
-      if(globalAutomatic(group)==null)return null;
-      check(typeof enabled==='boolean','Choose whether to build this lookup on Timeline.');
-      const value=host.localStorage?disabledDefaults():new Set(disabled);
-      const track=preferred(group);
-      if(enabled)value.delete(track);else value.add(track);
-      host.localStorage?.setItem(preferenceKey,JSON.stringify([...value]));
-      updateDefaults(value);
-      channel?.postMessage(preferenceKey);
-      return enabled;
-    }
     function store(entries){
       const cleanRows=clean(entries);
       validate(cleanRows,read().engine.fields);
@@ -539,14 +505,6 @@
       if(identity!==book||revision!==childRevision){
         childRevision=revision;
         byId=new Map(list().map(d=>[d.id,bind(d)]));
-        const items=fields(),groups=new Set(automaticGroups);
-        for(const f of items)if(f.child)groups.add(f.group);
-        for(const group of groups){
-          const track=globalKey(group,items);
-          if(!track||byId.has(track)||disabled.has(track))continue;
-          const f=items.find(f=>f.track===track);
-          if(f)byId.set(track,bind({...f,id:track,name:'Global · '+f.label,automatic:true}));
-        }
         bindings=Array.from(byId.values(),item=>Object.freeze(item.definition));
         identity=book;
       }
@@ -593,14 +551,11 @@
       };
     }
     const channel=host.BroadcastChannel&&host.document?new host.BroadcastChannel('gateway.table.secondary.v1'):null;
-    if(channel)channel.onmessage=e=>{
-      if(e.data===preferenceKey)updateDefaults(disabledDefaults());
-      else fire('data');
-    };
+    if(channel)channel.onmessage=()=>fire('data');
     const broadcast=()=>channel?.postMessage('changed');
     const changedRows=()=>{fire('data');broadcast();};
     return {list,fields,save,remove,describe,resolve,filter,build,reveal,subscribe,secondary,onSave,
-      globalKey:preferred,globalAutomatic,setGlobalAutomatic,globalSources,buildGlobal,
+      globalKey:preferred,globalSources,buildGlobal,
       installed:()=>fire('definitions'),changed:()=>fire('data'),changedRows};
   }
   host.GatewayTableIndexDefinitions={clean,validate,create};

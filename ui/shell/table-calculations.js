@@ -17,19 +17,8 @@
   const presets=[
     ['fields','Current Table formulas'],['state-utxo','Unspent outputs'],['state-address','Address balances'],
     ['project-address','Address payments'],['state-ranges','Ordered output ranges'],
-    ['state-movements','Range movements'],['state-counters','Counter ranges'],['project-distribution','Distribute a count'],
-    ['project-mark','Mark an output'],['state-colours','Coloured outputs'],['state-custom-colours','Custom colours'],
-    ['state-spent-mark','Follow the spend from block 9'],
-    ['match-inscriptions','Reveal records'],['match-districts','District claims'],['match-parcels','Parcel claims'],
-    ['match-metadata','Metadata'],
-    ['match-brc20','BRC-20 messages'],
-    ['match-brc420','BRC-420 messages'],
-    ['match-brc420-deploy','BRC-420 deployments'],
-    ['match-brc420-references','BRC-420 references'],
-    ['match-brc2','BRC-2 messages'],
-    ['match-brc2-programs','BRC-2 programs'],
-    ['match-brc2-withdrawals','BRC-2 withdrawals'],
-    ['match-src20','SRC-20 messages']
+    ['state-movements','Range movements'],
+    ['match-inscriptions','Reveal records'],['match-districts','District claims'],['match-parcels','Parcel claims']
   ];
   const valid=state=>state==='ready'||state==='partial';
   function requirements(mode,book,fields,recipe){
@@ -778,9 +767,7 @@
         table.replaceChildren();search.value='';by.value='rows';
         for(const [key,n] of Object.entries(out.tables))option(table,key,key.replace(/^./,s=>s.toUpperCase())+' · '+format(n));
         const first=(archived?['balances','movements','locations','live','payments','records'].find(k=>Object.hasOwn(out.tables,k)):null)||
-          ({ 'state-address':'balances','state-ranges':'locations','state-utxo':'live','state-movements':'movements','state-counters':'counters',
-          'project-distribution':'distribution','project-mark':'marks','state-colours':'marked',
-          'state-custom-colours':'marked','state-spent-mark':'transfers' })[recipe.value]||
+          ({ 'state-address':'balances','state-ranges':'locations','state-utxo':'live','state-movements':'movements' })[recipe.value]||
           ['live','payments','records'].find(k=>Object.hasOwn(out.tables,k));
         if(first&&Object.hasOwn(out.tables,first))table.value=first;
         by.hidden=!Object.hasOwn(out.tables,'locations');

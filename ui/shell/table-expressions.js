@@ -1055,7 +1055,7 @@ host.GatewayExpressions=(()=>{
       if(Array.isArray(arity)?arity.length!==2||!arity.every(Number.isSafeInteger)||arity[0]<0||arity[0]>arity[1]||arity[1]>32:arity!==params.length)
         fail('Invalid function signature.');
       if(mode==='prefix'&&arity!==1)fail('A prefix function takes exactly one source field.');
-      const entry={name,key,scope:null,source,args:[...params],external:true,mode,arity,refs:new Set(),
+      const entry={name,key,scope:null,source,args:[...params],external:true,mode,arity,shape:item.shape,refs:new Set(),
         calls:new Set(calls.map(n=>n.toUpperCase()))};
       custom.set(key,entry);all.push(entry);
     }
@@ -1152,6 +1152,26 @@ host.GatewayExpressions=(()=>{
         visit(entry.tree,0);
         entry.fingerprint=digest([entry.scope,entry.key,entry.args,entry.tree,[...deps].sort()]);
       }
+      // Compare calculation definitions independently of editing, signatures,
+      // approval and replay. Bind names before hashing. Argument order matters.
+      if(!identityOnly){
+        const callID=name=>custom.get(name)?.calculationId??builtinFingerprint(name);
+        function shape([kind,id,...args]){
+          if(kind==='ref'){
+            if(entry.scope===null)return ['argument',entry.args.indexOf(id)];
+            const child=id.startsWith('transactions.');
+            const def=byScope.get(child?'transactions':entry.scope)?.get(child?id.slice(13):id);
+            if(def)return [child?'children':'column',def.calculationId];
+            return ['source',id];
+          }
+          if(kind==='call')return ['call',callID(id),args.map(shape)];
+          return [kind,id,...args.map(shape)];
+        }
+        const normalized=entry.external?
+          ['quickjs-wasm-0.32.0/table-js-1',entry.shape||entry.fingerprint,[...entry.calls].map(callID)]:
+          ['table-expression-v1',entry.scope,entry.args.length,shape(entry.tree)];
+        entry.calculationId=digest(['gateway.calculation/1',normalized]);
+      }
       entry.visiting=false;
       return entry.fingerprint;
     }
@@ -1160,7 +1180,7 @@ host.GatewayExpressions=(()=>{
     if(identityOnly)return Object.freeze({fingerprint,functions:Object.freeze([...custom.values()].map(e=>
       Object.freeze({name:e.name,sourceHash:SHA256_TEXT(e.source),fingerprint:e.fingerprint})))});
     const describe=e=>Object.freeze({external:!!e.external,name:e.name,source:e.source,scope:e.scope,fingerprint:e.fingerprint,
-      sourceHash:SHA256_TEXT(e.source),mode:e.mode||'value',
+      calculationId:e.calculationId,sourceHash:SHA256_TEXT(e.source),mode:e.mode||'value',
       priorFields:Object.freeze([...(e.priorFields||[])]),
       children:Object.freeze([...(e.children?.values()||[])]),historyFrom:e.historyFrom??null,
       fixedReferences:Object.freeze([...(e.fixedReferences||[])]),
@@ -1304,7 +1324,8 @@ host.GatewayExpressions=(()=>{
     // Restart cursors must have exactly the prefixes that this plan has
     // advanced at the saved height, even in an untaken conditional branch.
     const historyKeys=through=>[...blockSteps].filter(([,step])=>step.from<=through).map(([key])=>key).sort();
-    return Object.freeze({fields,functions:fnList,fingerprint,evaluate,historyKeys});
+    const calculationId=digest(['gateway.workbook/1',fields.map(f=>f.calculationId).sort()]);
+    return Object.freeze({fields,functions:fnList,fingerprint,calculationId,evaluate,historyKeys});
   }
   // Recipe property order is cosmetic. Use identical bytes for restart-point
   // discovery in the page and integrity checks in its worker.
@@ -1426,8 +1447,10 @@ host.GatewayExpressions=(()=>{
       config.formulas=config.formulas.filter((_,i)=>needed.has(full.fields[i]));
       values=compile({...config,columns:augmented});
     }
-    const combined=selected.map((field,i)=>i?field:{...field,references:[...new Set([
-      ...values.fields.flatMap(f=>f.references),...counts.fields[0].references])]});
+    const combined=selected.map((field,i)=>({...field,
+      calculationId:digest(['gateway.child-field/1',child.parent,counts.calculationId,field.calculationId]),
+      references:i?field.references:[...new Set([
+        ...values.fields.flatMap(f=>f.references),...counts.fields[0].references])]}));
     const fingerprint=digest(['table-child-v1',child,counts.fingerprint,full.fingerprint]);
     const data={format:'gateway.table/1',runtime:'quickjs-wasm-0.32.0/table-js-1',expressions:'table-expression-v1',
       recipe:{name:child.name,functions:child.functions,formulas:config.formulas,child},fingerprint,

@@ -47,7 +47,7 @@ function declaration(source,points){
   if(mode==='lazy'&&optional)fail('Lazy arguments cannot have default values.');
   const arity=required===params.length?required:[required,rest?32:params.length];
   recordSymbol(points,fn.id);
-  return {name:fn.id.name,params,source,body:fn.body,mode,rest,arity};
+  return {name:fn.id.name,params,source,body:fn.body,parameterNodes:fn.params,mode,rest,arity};
 }
 
 // Validate the entire syntax tree, including dead branches. An identifier can
@@ -145,6 +145,24 @@ function inspect(fn,library,points){
   walk(fn.body);
   if(!returns)error('A function must return a value.');
   const result={name:fn.name,params:fn.params,source:fn.source,calls:[...calls]};
+  // This comparison key never grants permission to execute a recipe. Use the
+  // validated syntax tree, never a textual rename inside a string or comment.
+  const slots=new Map([...locals].map((name,i)=>[name,i]));
+  const targets=new Map(result.calls.map((name,i)=>[name,i]));
+  function shape(n,parent,key){
+    if(!n||typeof n!=='object')return typeof n==='bigint'?['bigint',String(n)]:n;
+    if(Array.isArray(n))return n.map(v=>shape(v,n,key));
+    if(n.type==='Identifier'){
+      if(parent.type==='MemberExpression'&&key==='property')return ['member',n.name];
+      if(parent.type==='CallExpression'&&key==='callee'&&targets.has(n.name))return ['call',targets.get(n.name)];
+      return slots.has(n.name)?['slot',slots.get(n.name)]:['global',n.name];
+    }
+    if(n.type==='Literal')return ['literal',typeof n.value,String(n.value)];
+    return Object.keys(n).filter(k=>!['start','end','loc','raw'].includes(k)).sort()
+      .map(k=>[k,shape(n[k],n,k)]);
+  }
+  result.shape=GatewayExpressions.packageDigest(['table-js-comparison/1',fn.mode,fn.arity,
+    shape(fn.parameterNodes),shape(fn.body)]);
   if(fn.mode!=='value')result.mode=fn.mode;
   if(Array.isArray(fn.arity))result.arity=fn.arity;
   return result;

@@ -810,7 +810,7 @@ window.GatewayTableFormulas=(()=>{
     const uses=node('div',null,'tf-calls tf-builtins');
     const identity=node('details',null,'tf-help');
     identity.append(node('summary','Function fingerprints'),fnInfo,
-      node('p','The source hash includes comments. The second fingerprint also covers called functions. Descriptions travel with the recipe and have no effect on either value.'));
+      node('p','Source includes comments. Dependencies include called functions. Calculation compares resolved operations independently of display names. Only the original recipe can authorise a replay.'));
     const builtInList=node('div',null,'tf-builtins');
     const sorted=[...builtins].sort();
     function selectFunction(key){
@@ -874,7 +874,7 @@ window.GatewayTableFormulas=(()=>{
         deleteFn.hidden=!fn;addExample.hidden=!!fn||selectedKey!=='';
       }
       identity.hidden=!fn;
-      fnInfo.textContent=fn?'Source SHA-256 · '+fn.sourceHash+'\nWith dependencies · '+fn.fingerprint:'';
+      fnInfo.textContent=fn?'Source SHA-256 · '+fn.sourceHash+'\nWith dependencies · '+fn.fingerprint+'\nCalculation · '+(fn.calculationId||fn.fingerprint):'';
       const calls=fn?.calls??(selectedKey.startsWith('copy:')?window.GatewayExpressions.inspectBuiltin(selectedKey.slice(5)).calls:[]);
       for(const name of calls){
         const target=engine.functions.find(f=>f.name.toUpperCase()===name);
@@ -1033,7 +1033,10 @@ window.GatewayTableFormulas=(()=>{
           (d.automatic?' · Automatic':' · Manual'),'tf-info'));
       }
       const identity=node('details',null,'tf-help');
-      identity.append(node('summary','Recipe fingerprint'),node('div',engine.fingerprint,'tf-info'));
+      identity.append(node('summary','Recipe fingerprint'),node('div',engine.fingerprint,'tf-info'),
+        node('p','Calculation IDs follow the operations and their inputs. Renaming a field keeps its calculation ID.'),
+        node('div','Workbook · '+engine.calculationId,'tf-info'));
+      for(const field of engine.fields)identity.append(node('div',field.scope+' / '+field.name+' · '+field.calculationId,'tf-info'));
       if(book.descriptions||book.indexes){
         const {packageHash}=pack({book,engine});
         identity.append(node('p',book.indexes?'Package SHA-256 including index tabs':'Package SHA-256 including descriptions'),node('div',packageHash,'tf-info'));
@@ -1061,7 +1064,15 @@ window.GatewayTableFormulas=(()=>{
         if(!sameIdentity(data,book.data)||data.format!==format||data.runtime!==runtime||data.expressions!==expressions)
           fail('Child recipe revision changed.');
         return book;
-      }):data?unpack(data,describeWorkbook):describeWorkbook({book,engine,external});
+      }):data?unpack(data,item=>{
+        const result=describeWorkbook(item);
+        if(data.collect!==undefined){
+          if(!item.engine.fields.some(f=>f.fingerprint===data.collect&&f.name===data.recipe.name))
+            fail('The selected result field has changed.');
+          result.config.collect=result.data.collect=data.collect;
+        }
+        return result;
+      }):describeWorkbook({book,engine,external});
     workbook.tables=()=>window.GatewayTableChildren?.list()||[];
     workbook.historyDisplay=historyDisplay;
     const indexTabs=definitions?.create({

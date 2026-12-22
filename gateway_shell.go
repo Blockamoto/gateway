@@ -20,13 +20,8 @@ import (
 //go:embed ui/shell/inscription-* ui/shell/navigation.css ui/shell/network* ui/shell/observatory* ui/shell/recipe-*
 //go:embed ui/shell/sat-* ui/shell/script-* ui/shell/sheet-* ui/shell/sparse.css ui/shell/style.css ui/shell/table-*
 //go:embed ui/shell/theme* ui/shell/timeline-* ui/shell/transaction-* ui/shell/transmutation* ui/shell/updates* ui/shell/utxo-* ui/shell/workspace*
-//go:embed examples/table-match-brc2-programs.json examples/table-match-brc2-withdrawals.json examples/table-match-brc2.json
-//go:embed examples/table-match-brc20.json examples/table-match-brc420-deploy.json examples/table-match-brc420-references.json
-//go:embed examples/table-match-brc420.json examples/table-match-districts.json examples/table-match-inscriptions.json
-//go:embed examples/table-match-metadata.json examples/table-match-parcels.json examples/table-match-src20.json
-//go:embed examples/table-state-address.json examples/table-state-colours.json examples/table-state-counters.json
-//go:embed examples/table-state-custom-colours.json examples/table-state-distribution.json examples/table-state-mark.json
-//go:embed examples/table-state-movements.json examples/table-state-ranges.json examples/table-state-spent-mark.json
+//go:embed examples/table-match-districts.json examples/table-match-inscriptions.json examples/table-match-parcels.json
+//go:embed examples/table-state-address.json examples/table-state-movements.json examples/table-state-ranges.json
 //go:embed examples/table-state-utxo.json
 //go:embed examples/table-index-address.json examples/table-index-outpoints.json examples/table-index-chain.json
 //go:embed examples/table-index-scripts.json examples/table-index-issuance.json
@@ -122,16 +117,11 @@ var shellAssetTags sync.Map
 func (a *app) handleShellAsset(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(r.URL.Path, "/shell/")
 	switch name {
-	case "examples/table-state-movements.json", "examples/table-state-counters.json",
-		"examples/table-state-distribution.json", "examples/table-state-mark.json", "examples/table-state-colours.json",
-		"examples/table-state-custom-colours.json", "examples/table-state-spent-mark.json",
+	case "examples/table-state-movements.json",
 		"examples/table-index-address.json", "examples/table-index-outpoints.json", "examples/table-index-chain.json",
 		"examples/table-index-scripts.json", "examples/table-index-issuance.json",
 		"examples/table-state-utxo.json", "examples/table-state-address.json", "examples/table-state-ranges.json",
 		"examples/table-match-inscriptions.json", "examples/table-match-districts.json", "examples/table-match-parcels.json",
-		"examples/table-match-metadata.json", "examples/table-match-brc20.json", "examples/table-match-brc420.json",
-		"examples/table-match-brc420-deploy.json", "examples/table-match-brc420-references.json", "examples/table-match-brc2.json",
-		"examples/table-match-brc2-programs.json", "examples/table-match-brc2-withdrawals.json", "examples/table-match-src20.json",
 		"transmutation.js", "transmutation.css", "first-recipe.js", "script-opcodes.js",
 		"app.js", "block-viewport.css", "block-viewport.js", "explorer-features.css",
 		"explorer-features.js", "gateway-mark.svg", "observatory.svg", "observatory-mark.svg", "observatory-dial.svg", "observatory-icons.svg", "details-lens.svg", "gateway.ico", "index-cards.css",

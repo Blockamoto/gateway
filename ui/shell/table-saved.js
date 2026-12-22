@@ -216,17 +216,6 @@
       info.replaceChildren(summary,details);
       if(gaps.length)details.append(el('p','Gaps within these ranges · '+intervals(gaps)));
       for(const note of extra)details.append(el('p',note));
-      const automatic=model.globalAutomatic(current.group),track=model.globalKey(current.group);
-      if(automatic!=null){
-        const label=current.fields.find(f=>f.track===track)?.label;
-        const enabled=el('input','','automatic');enabled.type='checkbox';enabled.checked=automatic;
-        enabled.onchange=()=>{
-          try{model.setGlobalAutomatic(current.group,enabled.checked);}
-          catch(e){enabled.checked=!enabled.checked;notify(e.message,true);}
-        };
-        const line=el('label','','','tf-auto-key');line.append(enabled,'Build the '+label+' lookup when Timeline saves that field');
-        details.append(line);
-      }
       const tip=el('p','A lookup speeds up searches in a saved column. Building one covers each saved source that overlaps this range. A dash means the formula returned no value. “Not saved” means the column is missing for that row.');
       details.append(tip);
       for(const f of pins.columns){

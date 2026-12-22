@@ -38,7 +38,8 @@ async function main(){
     const helper='function Combine(a, b) { const x = Times2(a); return x + b; }';
     const checked=await validate([helper,twice]);
     assert.ifError(checked.error);
-    assert.deepEqual(checked.result,[
+    assert(checked.result.every(fn=>/^[a-f0-9]{64}$/.test(fn.shape)));
+    assert.deepEqual(checked.result.map(({shape,...fn})=>fn),[
       {name:'Combine',source:helper,params:['a','b'],calls:['Times2']},
       {name:'Times2',source:twice,params:['x'],calls:[]}
     ]);

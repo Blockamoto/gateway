@@ -28,15 +28,8 @@ OFFLINE = dict(onboarded=True, network_disabled=True, headers_paused=True,
 
 # No wildcard copies. A draft, private profile or new example cannot enter a
 # preview until explicitly reviewed and added here.
-STATE_EXAMPLES = (
-    "address", "colours", "counters", "custom-colours", "distribution",
-    "mark", "movements", "ranges", "spent-mark", "utxo",
-)
-MATCH_EXAMPLES = (
-    "brc2", "brc2-programs", "brc2-withdrawals", "brc20",
-    "brc420", "brc420-deploy", "brc420-references", "districts",
-    "inscriptions", "metadata", "parcels", "src20",
-)
+STATE_EXAMPLES = ("address", "movements", "ranges", "utxo")
+MATCH_EXAMPLES = ("districts", "inscriptions", "parcels")
 GUIDE = "examples/table-state-guide.md"
 DOC_LIMIT = 2 * 1024 * 1024
 

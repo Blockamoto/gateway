@@ -310,6 +310,11 @@
         const problem=rangeIssue(mode,plan.fields,from,to);
         assert(!problem,problem);
       }
+      if(book.collect!==undefined){
+        const target=plan.fields.find(f=>f.fingerprint===book.collect);
+        assert(!book.child&&target,'Invalid selected output field.');
+        state.collect=target;
+      }
       state.plan=plan;
       if(book.child){
         // No matches is still a completed scan with typed, empty columns.
@@ -496,7 +501,8 @@
       const defs=plan.fields.filter(f=>f.scope===scope);
       if(!defs.length)continue;
       const list=fields[scope],cursor={ordinal:0,remaining:resultLimits.rows-job.count,scan:true};
-      if(!job.stream||scope==='blocks')job.tables[scope]??=new Vectors();
+      const emit=!job.collect||job.collect.scope===scope;
+      if(emit&&(!job.stream||scope==='blocks'))job.tables[scope]??=new Vectors();
       const keys=new Set(defs.flatMap(f=>f.references)),sources=columns[scope].filter(k=>keys.has(k));
       for(let i=0;i<list.length;i+=100){
         const elements=list.slice(i,i+100);
@@ -539,6 +545,7 @@
               assert(val===(typeof actual==='number'?BigInt(actual):actual),
                 def.name+' disagrees with the saved source at block '+block.height+', row '+rows[j].position+'.');
             }
+            if(job.collect&&def!==job.collect)continue;
             const label=def.name;
             if(!native||!Object.hasOwn(result,native.key)){
               assert(!Object.hasOwn(result,label),'Field conflicts with a position. Rename '+label+'.');
@@ -554,7 +561,7 @@
             job.summary[name]??={known:0,empty:0,unknown:0};
             job.summary[name][val!=null?'known':optional?'empty':'unknown']++;
           }
-          if(!job.stream)add(scope,result);
+          if(!job.stream&&emit)add(scope,result);
         }
       }
     }

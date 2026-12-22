@@ -94,8 +94,11 @@
     const recipe={name:target.name,functions:helpers.map(f=>f.source),formulas};
     const {format,runtime,expressions}=data;
     const dependencies=plan.functions.map(({name,sourceHash,fingerprint})=>({name,sourceHash,fingerprint}));
-    return {columns,config:subset,fields:plan.fields,
-      data:{format,runtime,expressions,recipe,fingerprint:plan.fingerprint,dependencies}};
+    // A dependency belongs to the executable recipe. Only the requested
+    // result belongs to the collection. Bind this projection in the receipt.
+    const output=plan.fields.length>1?{collect:target.fingerprint}:{};
+    return {columns,config:{...subset,...output},fields:plan.fields,
+      data:{format,runtime,expressions,recipe,fingerprint:plan.fingerprint,dependencies,...output}};
   }
 
   // Package equality is useful for selecting a receipt. Only a successful

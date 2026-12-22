@@ -91,7 +91,7 @@ func (a *app) retainVisitedBlock(ctx context.Context, view blockView) (bool, err
 			return errIndexRunConsumerStopped
 		}
 		return nil
-	})
+	}, a)
 	if errors.Is(err, errIndexRunConsumerStopped) {
 		return false, nil
 	}

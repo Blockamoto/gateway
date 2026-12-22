@@ -419,6 +419,29 @@ func (f *fieldRunner) release(share fieldShare) {
 	}
 }
 
+// A full-block window can advance only when the source it will evict
+// is no longer needed. All tracks participating in its atomic publication
+// move together. Each independent consumer reports its own durable prefix.
+func (f *fieldRunner) needsRollingSource(c fieldCandidate) string {
+	if c.lookup != nil || c.cold != nil || c.source == nil || !c.need.has("block") ||
+		c.source.Keep < 1 || c.source.Through-c.source.From+1 < int64(c.source.Keep) {
+		return ""
+	}
+	first := c.source.From
+	for i := range f.view.Tracks {
+		r := &f.view.Tracks[i]
+		if i == c.index || r.Owner == c.source.Owner || r.From > first || (!r.Follow && r.To < first) ||
+			r.Through >= first || len(r.Fields) == 1 && r.Fields[0] == "header" {
+			continue
+		}
+		if r.State == "complete" || r.State == "following" {
+			continue
+		}
+		return r.ID
+	}
+	return ""
+}
+
 func (f *fieldRunner) choose(list []tableSegmentStatus) *fieldCandidate {
 	var work []fieldCandidate
 	waiting, following, failed := false, false, false
@@ -470,6 +493,16 @@ func (f *fieldRunner) choose(list []tableSegmentStatus) *fieldCandidate {
 			work = append(work, c)
 		}
 	}
+	work = slices.DeleteFunc(work, func(c fieldCandidate) bool {
+		if consumer := f.needsRollingSource(c); consumer != "" {
+			waiting = true
+			t := &f.view.Tracks[c.index]
+			t.State = "waiting"
+			t.Message = fmt.Sprintf("Keeping block %d until %s finishes. Check that field if progress has stopped.", c.source.From, consumer)
+			return true
+		}
+		return false
+	})
 	// Retain temporary peer bytes across every participating field's turn,
 	// only inside its reviewed 16-height window, and release on all exits.
 	f.shares = slices.DeleteFunc(f.shares, func(s fieldShare) bool {
@@ -682,7 +715,7 @@ func (f *fieldRunner) step(ctx context.Context, c fieldCandidate) error {
 		return fmt.Errorf("unexpected Table save response")
 	}
 	if status.State == "blocked" && status.BlockedReason == "space" {
-		return fmt.Errorf("Table storage: %s", status.Message)
+		return fmt.Errorf("%w for the next column. %s", errTableStoreFull, status.Message)
 	}
 	if status.State == "blocked" && status.BlockedReason == "peer" {
 		return fmt.Errorf("Missing local block %d. %s", c.at, status.Message)
@@ -732,9 +765,13 @@ func (f *fieldRunner) turn(ctx context.Context) (bool, error) {
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}
-	// Only an explicit missing body or a contended writer is retried. An
+	// Retry low space, missing bodies and a contended writer. An
 	// ambiguous commit, a broken anchor or a damaged segment is terminal.
-	if strings.HasPrefix(err.Error(), "Missing local block ") || strings.Contains(err.Error(), "another Bitcoin field save is in progress") {
+	if tableStorageFull(err) {
+		t.State = "waiting"
+		t.Message = "Storage paused. " + err.Error()
+		f.retry[t.ID] = time.Now().Add(10 * time.Second)
+	} else if strings.HasPrefix(err.Error(), "Missing local block ") || strings.Contains(err.Error(), "another Bitcoin field save is in progress") {
 		t.State = "waiting"
 		t.Message = err.Error()
 		f.retry[t.ID] = time.Now().Add(3 * time.Second)

@@ -148,9 +148,10 @@
     <div class="actions">${browse('gateway','Browse folders')}<button type="button" id="apply-index-folder">Apply index folder</button></div>
     <p role="status" id="folder-result"></p>
    </details>
+   ${field('index-limit','Index budget (MiB)',settings.index_limit_mb||0,'number','One budget for full blocks, columns and lookups. Use 0 for available space. A limit pauses new writes and never prunes a permanent archive.')}
    ${field('archive-dir','Retained block directory',settings.archive_dir||'','text','Leave blank to use the Gateway archive. Choose a location outside Core’s directories.')}
    ${field('cache-cap','Cache limit (MiB)',settings.storage_cap_mb,'number','Use 0 for unlimited storage. This limit excludes retained raw blocks.')}
-   <p class="small muted" id="raw-storage-authority">Raw Blocks retains blocks fetched for Explorer and index requests. Changing retention leaves blocks already saved and external Core files untouched.</p>
+   <p class="small muted" id="raw-storage-authority">Full blocks are retained according to Timeline. Existing blocks stay in place until you explicitly remove them or the selected rolling window expires.</p>
    ${toggle('private-mode','Private cache',settings.privacy_mode,'Keep newly cached blocks private. Existing private blocks stay private.')}
    ${canServe?check('share-cache','Allow serving public cached blocks',settings.share_cache)+toggle('serve-data','Serve Bitcoin data to Bitcoin peers',settings.serve_data,'Private cache objects are excluded.')+window.GatewayWorkspace.servingStatus(p.bitcoin_p2p):''}
   </section>
@@ -236,6 +237,7 @@
  $('core-disabled').onchange=()=>{if(managedPeers)$('network-disabled').checked=!$('core-disabled').checked};
  $('rpc-mode').value=settings.rpc_auth_mode||'auto';
  const form=$('settings-form');
+ const limit=$('index-limit');limit.required=true;limit.min='0';limit.step='1';limit.max='8589934591';
  const cap=$('cache-cap');
  cap.required=settings.storage_cap_mb!=null;
  cap.min='0';
@@ -249,7 +251,7 @@
   rpc_port:Number($('rpc-port').value),rpc_auth_mode:$('rpc-mode').value,
   rpc_user:$('rpc-user').value,rpc_password:$('rpc-password').value,
   maintain_header_mirror:$('mirror').checked,archive_dir:$('archive-dir').value,
-  storage_cap_mb:cap.valueAsNumber,prepare_mounted_files:$('prepare-mount').checked,
+  index_limit_mb:limit.valueAsNumber,storage_cap_mb:cap.valueAsNumber,prepare_mounted_files:$('prepare-mount').checked,
   privacy_mode:$('private-mode').checked,...(canServe?{share_cache:$('share-cache').checked,serve_data:$('serve-data').checked}:{})
  });
  // Compare with the rendered controls. Other panels can change profile settings

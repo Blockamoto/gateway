@@ -208,7 +208,7 @@
     function describeRows(){
       // Show header-only storage once for shared ranges. Selections that
       // include bodies get projections from actual committed chunks.
-      const needed=[];
+      const needed=[],archive=[];
       let headers=true;
       for(const [id,entry] of rows){
         const state=jobs.state(id);
@@ -229,6 +229,7 @@
           const count=state.coverage.reduce((total,r)=>total+Math.max(0,Math.min(to,r.to)-Math.max(from,r.from)+1),0);
           if(count<n){
             if(entry.body)headers=false;
+            const offset=needed.length;
             let at=from;
             for(const span of state.coverage){
               if(span.to<at||span.from>to)continue;
@@ -236,6 +237,7 @@
               at=span.to+1;
             }
             if(at<=to)needed.push({from:at,to});
+            if(id==='source.block')archive.push(...needed.slice(offset));
           }
           note=count===n?(state.secondary?.length?'Primary field verified':'Already verified'):history?
             'Checks the full range from '+win.GatewayTableTrackRanges.firstBlock(state.historyFrom)+'.':count?
@@ -243,7 +245,7 @@
             state.saved.some(r=>r.to>=from&&r.from<=to)?'Saved · needs a recheck':'';
           if(entry.body){
             const local=jobs.state('source.block').coverage;
-            const available=win.GatewayIndexTimeline.normalizeRanges([...local,...(state.retained||[])]);
+            const available=win.GatewayIndexTimeline.normalizeRanges([...local,...(jobs.availableRanges?.()||[]),...(state.retained||[])]);
             let next=from;
             const missing=[];
             for(const r of available){
@@ -271,7 +273,7 @@
         if(entry.detail.textContent!==note)entry.detail.textContent=note;
       }
       const remaining=needed.length&&headers?win.GatewayIndexTimeline.normalizeRanges(needed).reduce((s,p)=>s+p.to-p.from+1,0):0;
-      return {headers,remaining,complete:!needed.length};
+      return {headers,remaining,complete:!needed.length,archive};
     }
     const tabHint='This calculation uses the Table worker. Keep this page open until it finishes.';
     const backgroundHint='Gateway continues with the browser closed. Reopen the Timeline to check progress, pause or stop.';
@@ -334,7 +336,7 @@
         }
         if(state.secondary?.length){
           lookups+=state.secondary.length;
-          row.append(node('small',(state.secondary.length===1?'Secondary index · ':'Secondary indexes · ')+
+          row.append(node('small',(state.secondary.length===1?'Index · ':'Indexes · ')+
             state.secondary.join(', '),'tf-review-secondary'));
         }
         list.append(row);

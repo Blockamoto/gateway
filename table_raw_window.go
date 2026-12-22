@@ -278,7 +278,7 @@ func (a *app) retainRawSource(ctx context.Context, from, to int64, allowPeers bo
 		var record *bitcoinIndexBlock
 		if remote || !retained {
 			var err error
-			record, err = retainVerifiedRawBlock(ctx, a.dataDir, view, commit)
+			record, err = retainVerifiedRawBlock(ctx, a.dataDir, view, commit, a)
 			if err != nil {
 				return fmt.Errorf("block %d: %w", target.Height, err)
 			}

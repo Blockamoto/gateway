@@ -36,6 +36,7 @@ type appSettings struct {
 	ServeGatewayData      bool   `json:"serve_gateway_data"`   // separate Gateway protocol serving
 	ShareCore             bool   `json:"share_core,omitempty"` // legacy alias; migrated to ServeData
 	Onboarded             bool   `json:"onboarded"`
+	IndexLimitMB          int64  `json:"index_limit_mb"`
 	StorageCapMB          int64  `json:"storage_cap_mb"` // 0 = unlimited
 	BitcoinDataDir        string `json:"bitcoin_data_dir"`
 	BitcoinBlocksDir      string `json:"bitcoin_blocks_dir,omitempty"` // optional directory containing blk*.dat
@@ -73,6 +74,7 @@ type publicSettings struct {
 	BitcoinServingLocked  bool   `json:"bitcoin_serving_locked"`
 	ServeGatewayData      bool   `json:"serve_gateway_data"` // separate Gateway protocol serving
 	Onboarded             bool   `json:"onboarded"`
+	IndexLimitMB          int64  `json:"index_limit_mb"`
 	StorageCapMB          int64  `json:"storage_cap_mb"`
 	BitcoinDataDir        string `json:"bitcoin_data_dir"`
 	BitcoinBlocksDir      string `json:"bitcoin_blocks_dir,omitempty"` // optional directory containing blk*.dat
@@ -96,7 +98,7 @@ func (s appSettings) public() publicSettings {
 	s.ServeGatewayData = s.ServeGatewayData && releaseFeatureAvailable("gateway-peerhood")
 	return publicSettings{LANDiscovery: s.LANDiscovery, CoreDisabled: s.CoreDisabled, CoreMountDisabled: s.CoreMountDisabled, PrepareMountedFiles: s.PrepareMountedFiles, NetworkDisabled: s.NetworkDisabled, NetworkDisabledByCore: s.NetworkDisabledByCore, HeadersPaused: s.HeadersPaused, BitcoinPeers: append([]string(nil), s.BitcoinPeers...), OrdEnabled: s.OrdEnabled, OrdURL: s.OrdURL, ArchiveDir: s.ArchiveDir,
 		CacheBlocks: s.CacheBlocks, ShareCache: s.ShareCache, PrivacyMode: s.PrivacyMode, ServeData: s.ServeData && bitcoinServingAvailable, BitcoinServingLocked: !bitcoinServingAvailable, ServeGatewayData: s.ServeGatewayData, Onboarded: s.Onboarded,
-		StorageCapMB: s.StorageCapMB, BitcoinDataDir: s.BitcoinDataDir, BitcoinBlocksDir: s.BitcoinBlocksDir,
+		StorageCapMB: s.StorageCapMB, IndexLimitMB: s.IndexLimitMB, BitcoinDataDir: s.BitcoinDataDir, BitcoinBlocksDir: s.BitcoinBlocksDir,
 		ManualPeer: s.ManualPeer, GatewayBootstrapPeers: append([]string(nil), s.GatewayBootstrapPeers...), AdvertiseAddr: s.AdvertiseAddr, RPCAuthMode: s.RPCAuthMode, RPCUser: s.RPCUser,
 		RPCPasswordSet: strings.TrimSpace(s.RPCPassword) != "", RPCPort: s.RPCPort, MaintainHeaderMirror: s.MaintainHeaderMirror, GraphIndex: s.GraphIndex, SatlineEnabled: s.SatlineEnabled, SatlineUsePeers: s.SatlineUsePeers, SatlineServePublished: s.SatlineServePublished,
 	}
@@ -162,6 +164,9 @@ func (a *app) loadSettings() (appSettings, error) {
 	}
 	if strings.TrimSpace(s.RPCAuthMode) == "" {
 		s.RPCAuthMode = "auto"
+	}
+	if s.IndexLimitMB < 0 || s.IndexLimitMB > maxIndexLimitMB {
+		return s, errors.New("invalid index storage limit")
 	}
 	if s.StorageCapMB < 0 {
 		s.StorageCapMB = 1024

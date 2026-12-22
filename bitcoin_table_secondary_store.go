@@ -296,7 +296,7 @@ func (m secondaryManifest) collect(ctx context.Context, pin tableStorePin, part 
 	if uint64(size+len(entries)*8+secondaryDirectorySize(size+len(entries)*8)+(1<<20)) > free {
 		return p, fmt.Errorf("insufficient free space to save secondary keys")
 	}
-	p.Shard, err = writeSecondaryShard(ctx, dir, m.binding(p.Revision), entries)
+	p.Shard, err = writeSecondaryShard(ctx, dir, m.binding(p.Revision), entries, pin)
 	return p, err
 }
 
@@ -349,6 +349,7 @@ func (m secondaryManifest) release(pin tableStorePin, keep []secondaryPiece) err
 		if err = root.Remove(name); err != nil {
 			return err
 		}
+		pin.app.accountReleased(info.Size())
 		changed = true
 	}
 	if changed {
@@ -375,9 +376,11 @@ func (m secondaryManifest) drop(ctx context.Context, pin tableStorePin) error {
 		return err
 	}
 	defer root.Close()
+	size := existingSize(m.path(pin))
 	if err = root.Remove(m.id() + ".json"); err != nil {
 		return err
 	}
+	pin.app.accountReleased(size)
 	// Removing a directory this way only succeeds when it is already empty.
 	_ = root.Remove(filepath.Base(m.shardDir(pin)))
 	return syncDirectory(m.Source.dir(pin))

@@ -108,7 +108,7 @@ func secondaryShardOrder(ctx context.Context, entries []secondaryEntry) ([]uint3
 	return order, total, ctx.Err()
 }
 
-func writeSecondaryShard(ctx context.Context, dir, binding string, entries []secondaryEntry) (secondaryShard, error) {
+func writeSecondaryShard(ctx context.Context, dir, binding string, entries []secondaryEntry, pins ...tableStorePin) (secondaryShard, error) {
 	var zero secondaryShard
 	if err := ctx.Err(); err != nil {
 		return zero, err
@@ -119,6 +119,16 @@ func writeSecondaryShard(ctx context.Context, dir, binding string, entries []sec
 	order, keyBytes, err := secondaryShardOrder(ctx, entries)
 	if err != nil {
 		return zero, err
+	}
+	var ticket indexTicket
+	var delta int64
+	if len(pins) > 0 {
+		size := len(order)*8 + keyBytes
+		ticket, err = pins[0].app.reserveIndex(ctx, pins[0].path, int64(size+secondaryDirectorySize(size)), 0)
+		if err != nil {
+			return zero, err
+		}
+		defer func() { ticket.finish(delta) }()
 	}
 	info, err := os.Lstat(dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -165,11 +175,13 @@ func writeSecondaryShard(ctx context.Context, dir, binding string, entries []sec
 	}
 	// Even a file under the expected digest can have a damaged data page.
 	// Publish the complete deterministic replacement on an explicit rebuild.
+	before := existingSize(secondaryShardPath(dir, shard.Digest))
 	if err = root.Rename(name, filepath.Base(secondaryShardPath(dir, shard.Digest))); err != nil {
 		return zero, err
 	}
 	// The file now exists even if the directory sync fails. Its caller needs
 	// the digest to clean up an unpublished batch safely.
+	delta = shard.Bytes - before
 	return shard, syncDirectory(dir)
 }
 

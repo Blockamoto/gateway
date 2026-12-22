@@ -348,6 +348,10 @@ func (a *app) applySettingsRequest(w http.ResponseWriter, r *http.Request, paylo
 		jsonError(w, 400, fmt.Errorf("RPC auth mode must be auto, cookie, or userpass"))
 		return
 	}
+	if s.IndexLimitMB < 0 || s.IndexLimitMB > maxIndexLimitMB {
+		jsonError(w, 400, fmt.Errorf("choose an index limit of zero or a positive whole number of MiB"))
+		return
+	}
 	if s.StorageCapMB < 0 {
 		jsonError(w, 400, fmt.Errorf("storage cap cannot be negative"))
 		return

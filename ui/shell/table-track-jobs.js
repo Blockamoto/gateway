@@ -516,7 +516,45 @@
       const extent=merge(matched);
       return r.cache={sources,runs,saved,checked,items,from:extent[0]?.from,to:extent.at(-1)?.to};
     }
-    let nativeBodies=[];
+    let nativeBodies=[],localFiles=[],planCache;
+    function availableBlocks(ranges){
+      localFiles=merge([...ranges]);
+    }
+    // A source hint allows a local attempt, never advances checked coverage.
+    // Independent columns must still match at the height and row boundaries.
+    function availableRanges(){
+      if(planCache?.sources===sources&&planCache.files===localFiles)return planCache.ranges;
+      const columns=new Map(),spans=[];
+      for(const s of sources){
+        const end=s.id?s.verified_through:s.to;
+        if(!height(s.from)||!height(end)||end<s.from)continue;
+        for(const key of s.fields){
+          const portions=s.field_coverage?.[key]||[{from:s.from,to:end}];
+          if(key==='block')spans.push(...portions);
+          else if(key.includes('.'))columns.set(key,[...(columns.get(key)||[]),...portions]);
+        }
+      }
+      const required=['transactions.version','transactions.locktime','inputs.prev_txid','inputs.prev_vout',
+        'inputs.sequence','inputs.script_sig','outputs.value_sats','outputs.script_pubkey','witnesses.data'];
+      let all=null;
+      for(const key of required){
+        const next=merge(columns.get(key)||[]);
+        if(all==null)all=next;
+        else{
+          const both=[];
+          for(let i=0,j=0;i<all.length&&j<next.length;){
+            const a=all[i],b=next[j],from=Math.max(a.from,b.from),to=Math.min(a.to,b.to);
+            if(from<=to)both.push({from,to});
+            if(a.to<=b.to)i++;else j++;
+          }
+          all=both;
+        }
+        if(!all.length)break;
+      }
+      const ranges=merge([...localFiles,...spans,...(all||[])]);
+      planCache={sources,files:localFiles,ranges};
+      return ranges;
+    }
     function storedRaw(ranges){
       nativeBodies=merge([...ranges]);
     }
@@ -1654,7 +1692,7 @@
       if(lost){
         headerRange=[];headerAnchor='';
         reader?.abort();reader=null;
-        sources=[];runs=[];nativeBodies=[];verified.clear();
+        sources=[];runs=[];nativeBodies=[];localFiles=[];planCache=null;verified.clear();
         workbook.historyDisplay?.clear();
         stop('The selected chain changed. Check the range before starting again.',false);
         recheck();notify();return;
@@ -1690,7 +1728,7 @@
       }
       return {tracks:[...new Set(tracks)],results:[...new Set(results)]};
     }
-    return {sync,rawTrack,storedRaw,arm,live,start,stop,control,headerFields,headerView,state,status,tip,refresh,destroy,replayed,receiptProof,retentionSelection};
+    return {sync,rawTrack,storedRaw,availableBlocks,availableRanges,arm,live,start,stop,control,headerFields,headerView,state,status,tip,refresh,destroy,replayed,receiptProof,retentionSelection};
   }
   host.GatewayTableTrackJobs={create,childSlice,historyIssue,historyLiveIssue,isolate,matchesRecipe,matchesHistory};
 })(typeof window==='undefined'?globalThis:window);

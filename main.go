@@ -21,6 +21,7 @@ import (
 )
 
 type app struct {
+	indexSpace             indexBudget
 	rawRange               rawRangeController
 	fieldRun               fieldRunController
 	mobileDNS              *mobileResolver

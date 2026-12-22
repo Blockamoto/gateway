@@ -553,6 +553,7 @@ func (m secondaryManifest) removeCatalogueFiles(pin tableStorePin, hashes []stri
 		if err = root.Remove(name); err != nil {
 			return err
 		}
+		pin.app.accountReleased(info.Size())
 	}
 	return syncDirectory(dir)
 }

@@ -216,6 +216,11 @@ func (p tableStorePin) reflowFile(ctx context.Context, path string, from, to int
 	if err = p.checkSpace(filepath.Dir(path), st.Size()); err != nil {
 		return err
 	}
+	ticket, err := p.app.reserveIndex(ctx, p.path, st.Size(), 0)
+	if err != nil {
+		return err
+	}
+	defer ticket.finish(0)
 	file, err := os.Open(path)
 	if err != nil {
 		return err

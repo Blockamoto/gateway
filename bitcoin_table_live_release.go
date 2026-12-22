@@ -460,6 +460,7 @@ func (p tableStorePin) releaseChecked(ctx context.Context, path, digest string, 
 	if err = dir.Remove(name); err != nil {
 		return err
 	}
+	p.app.accountReleased(n)
 	return syncDirectory(filepath.Dir(path))
 }
 

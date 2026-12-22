@@ -260,7 +260,7 @@ func writeRawBodyHeightLocked(ctx context.Context, root string, height int64, ro
 // guard is rechecked at catalog publication, after the segment is durable.
 // A cancelled or disabled writer can leave an unadvertised tail, never Raw
 // coverage. Callers must not infer that a generic run checkpoint advanced.
-func retainVerifiedRawBlock(ctx context.Context, root string, v blockView, guard func() error) (*bitcoinIndexBlock, error) {
+func retainVerifiedRawBlock(ctx context.Context, root string, v blockView, guard func() error, budgets ...*app) (*bitcoinIndexBlock, error) {
 	raw, proof, e := exactVerifiedBlockPayload(v)
 	if e != nil {
 		return nil, e
@@ -314,6 +314,14 @@ func retainVerifiedRawBlock(ctx context.Context, root string, v blockView, guard
 			}
 		}
 	}
+	committed := false
+	if len(budgets) > 0 && budgets[0] != nil {
+		finish, err := budgets[0].reserveRaw(ctx, v, int64(len(raw)))
+		if err != nil {
+			return nil, err
+		}
+		defer func() { finish(committed) }()
+	}
 	record, e := appendRawSegmentLocked(ctx, root, v, rawSegmentBytes)
 	if e != nil {
 		return nil, e
@@ -329,6 +337,7 @@ func retainVerifiedRawBlock(ctx context.Context, root string, v blockView, guard
 	if e = writeRawBodyCatalogLocked(ctx, root, v, record, guard); e != nil {
 		return nil, e
 	}
+	committed = true
 	notifyParcelEvidence079(root, "retained-raw")
 	return record, nil
 }

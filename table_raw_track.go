@@ -141,7 +141,7 @@ func (a *app) retainTableRaw(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.rawCoverageState()
-	if _, err = retainVerifiedRawBlock(ctx, a.dataDir, body.view, guard); err != nil {
+	if _, err = retainVerifiedRawBlock(ctx, a.dataDir, body.view, guard, a); err != nil {
 		jsonError(w, 409, err)
 		return
 	}

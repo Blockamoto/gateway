@@ -454,12 +454,18 @@ func (a *app) workRawRange(ctx context.Context, r rawRangeRun) error {
 		if err == nil {
 			continue
 		}
-		if !errors.Is(err, errRawWaitingPeers) {
+		if !errors.Is(err, errRawWaitingPeers) && !tableStorageFull(err) && !errors.Is(err, errIndexBackpressure) {
 			return err
 		}
 		msg := fmt.Sprintf("Waiting for Bitcoin peers at block %d. Retrying automatically.", next)
 		if r.LocalOnly {
 			msg = fmt.Sprintf("Waiting for local block %d. Peer downloads are off for this run.", next)
+		}
+		if tableStorageFull(err) {
+			msg = fmt.Sprintf("Storage paused at block %d. %s", next, err.Error())
+		}
+		if errors.Is(err, errIndexBackpressure) {
+			msg = errIndexBackpressure.Error()
 		}
 		if err = progress("waiting", msg, next-1, end); err != nil {
 			return err

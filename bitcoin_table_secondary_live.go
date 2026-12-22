@@ -283,5 +283,6 @@ func (p tableStorePin) checkWindowSecondaryFile(ctx context.Context, path string
 	if err = dir.Remove(name); err != nil {
 		return err
 	}
+	p.app.accountReleased(size)
 	return syncDirectory(parent)
 }

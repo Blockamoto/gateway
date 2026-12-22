@@ -516,6 +516,7 @@ func (p *retentionPlan) commit(ctx context.Context, s *tableSegments) error {
 		}
 	}
 	if p.raw != nil {
+		defer s.app.refreshIndexUsage()
 		return p.raw.remove(ctx)
 	}
 	return nil

@@ -95,7 +95,8 @@
       }
     });
     let epoch=0,combined,rawRanges=[],rawRevision;
-    function storedBlocks(view){
+    function storedBlocks(view,inventory){
+      jobs?.availableBlocks?.(inventory||[]);
       const revision=JSON.stringify([view?.revision,view?.state,view?.observed_blocks]);
       if(rawRevision===revision)return;
       rawRevision=revision;

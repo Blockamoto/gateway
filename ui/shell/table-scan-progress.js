@@ -73,8 +73,33 @@
     return {observe,read};
   }
 
+  // Mean public mainnet payload per 50,000 heights through 981,101.
+  // Use the most recent band as a projection only. Every actual write
+  // accounts for its own payload, directory and temporary space.
+  const bodyMeans=[239,956,12565,49225,133508,175959,296791,544633,797531,949385,
+    868745,1072675,1128202,1245906,1173673,1515301,1682501,1634544,1548165,1623118];
+  function archiveEstimate(bands){
+    let bytes=0;
+    for(const {from,to} of bands||[]){
+      if(!count(from)||!count(to)||to<from)continue;
+      for(let lo=from;lo<=to;){
+        const i=Math.min(Math.floor(lo/50000),bodyMeans.length-1);
+        const hi=i===bodyMeans.length-1?to:Math.min(to,(i+1)*50000-1);
+        bytes+=(hi-lo+1)*(bodyMeans[i]+308);
+        lo=hi+1;
+      }
+    }
+    return bytes;
+  }
   function estimate(plan,stats,space){
-    const free=count(space?.index_free_bytes)?space.index_free_bytes:null;
+    let free=count(space?.index_free_bytes)?space.index_free_bytes:null;
+    const limited=positive(space?.index_limit_bytes)&&count(space?.managed_bytes);
+    const archive=archiveEstimate(plan?.archive);
+    if(archive&&count(space?.blocks_free_bytes))free=Math.min(free??Infinity,space.blocks_free_bytes);
+    if(limited){
+      const left=Math.max(0,space.index_limit_bytes-space.managed_bytes-(space.reserved_bytes||0));
+      free=Math.min(free??Infinity,left);
+    }
     const {header_bytes:header,chunk_bytes:chunk,blocks_per_chunk:blocks}=space||{};
     let more=null,detail='';
     if(stats?.estimate!=null||plan?.estimate!=null){
@@ -82,6 +107,9 @@
       more=estimate;
       detail='Based on '+fmt(sample)+(sample===1?' saved block':' saved blocks')+
         '. Later blocks can be larger. Calculations and indexes use extra space.';
+    }else if(positive(archive)){
+      more=archive;
+      detail='Full blocks only, estimated from historical block sizes. Columns, lookups and temporary writes may need more.';
     }else if(plan?.headers&&positive(plan.remaining)&&positive(header)&&positive(chunk)&&positive(blocks)){
       const size=header*plan.remaining+Math.ceil(plan.remaining/blocks)*chunk;
       if(positive(size))more=size;
@@ -101,6 +129,7 @@
     const note=low?(free<=reserve?'Very little index space remains. Free space before continuing.':
       'This estimate exceeds the available space. Free space or select fewer blocks.'):
       !plan?.complete&&free!=null&&free<full+reserve?'Low space. A full chunk may not fit.':'';
+    if(limited)detail='Budget '+bytes(space.index_limit_bytes)+' · '+bytes(space.managed_bytes)+' used. '+detail;
     return {free,more,detail,note};
   }
 
@@ -137,6 +166,7 @@
       rate.line.hidden=left.line.hidden=!running;
       set(rate.value,speed(stats?.rate)||(stats?.waiting?'Waiting':'Measuring…'));
       set(left.value,stats?.seconds?'~'+time(stats.seconds):'—');
+      set(disk.caption,positive(space?.index_limit_bytes)?'Room to write':'Free space');
       set(disk.value,storage.free==null&&!checked?'Checking…':bytes(storage.free));
       need.line.hidden=storage.more==null&&stats?.bytes==null;
       set(need.caption,storage.more!=null?'Est. extra':'Saved data');

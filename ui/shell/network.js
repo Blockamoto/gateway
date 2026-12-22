@@ -179,7 +179,9 @@
   </button>
   <div id="setup-index-options">
    ${field('setup-index-dir','Gateway index folder',source.index_directory??source.data_directory)}
-   <small>Gateway stores recipe results here in a dedicated folder. Choose before indexing begins.</small>
+   <small>Choose a folder for columns and indexes before indexing begins.</small>
+   ${field('setup-index-limit','Index budget (MiB)',s.index_limit_mb||0,'number')}
+   <small>Use 0 for available space. Includes full blocks, columns and lookups. Gateway pauses before it runs out of room.</small>
   </div>
   <div id="setup-core-options">
    <div class="setup-folder-row">${field('setup-core-dir','Bitcoin Core data folder',s.bitcoin_data_dir)}
@@ -396,6 +398,8 @@
   }
   if(stage===1){
    const directory=$('setup-index-dir').value.trim();
+   const budget=$('setup-index-limit').valueAsNumber;
+   if(!Number.isSafeInteger(budget)||budget<0||budget>8589934591)throw Error('Choose zero or a whole number of MiB.');
    if(!directory)throw Error('Choose a folder for Gateway indexes.');
    const mount=core&&$('setup-mount').checked,rpc=core&&$('setup-core-rpc').checked;
    if(core&&!mount&&!rpc)throw Error('Choose Core RPC, block files, or both to continue.');
@@ -403,6 +407,10 @@
     const saved=await api('/api/v1/setup/index-folder',{directory});
     snapshot.index_directory=saved.index_directory;
     $('setup-index-dir').value=saved.index_directory;
+   }
+   if(budget!==(snapshot.settings?.index_limit_mb||0)){
+    const updated=await api('/api/v1/settings',{index_limit_mb:budget});
+    snapshot.settings=updated.settings;
    }
    if(!core)return;
    await saveCoreSettings({core_disabled:!rpc,core_mount_disabled:!mount,prepare_mounted_files:mount,

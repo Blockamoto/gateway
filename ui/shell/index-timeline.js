@@ -1107,7 +1107,7 @@ window.GatewayIndexTimeline = (() => {
       if(changed||lostTip||verificationChanged)tableFields?.chainChanged();
       snapshot=value;
       tableControls?.tip(nextHeight,tip);
-      tableControls?.storedBlocks?.(value.timeline?.tracks?.find(t=>t.id==='blocks')?.retained_coverage);
+      tableControls?.storedBlocks?.(value.timeline?.tracks?.find(t=>t.id==='blocks')?.retained_coverage,value.timeline?.tracks?.find(t=>t.id==='blocks')?.coverage);
       refreshRunCoverage();dimensions();root.dataset.healthy=String(healthy);draw();transport?.update(snapshot);
     }
     async function change(control,checked) {
@@ -1155,7 +1155,7 @@ window.GatewayIndexTimeline = (() => {
             'I and O set the global boundaries at the playhead. Drag a boundary to move it or right-click to clear it. '+
             'Use + or − to zoom, Previous view to return, and Full chain to see every block. Move up or down a level with the arrow keys.';
           controls.tip(snapshot.timeline?.tip_height,snapshot.timeline?.tip_hash);
-          controls.storedBlocks?.(snapshot.timeline?.tracks?.find(t=>t.id==='blocks')?.retained_coverage);
+          controls.storedBlocks?.(snapshot.timeline?.tracks?.find(t=>t.id==='blocks')?.retained_coverage,snapshot.timeline?.tracks?.find(t=>t.id==='blocks')?.coverage);
           pickRecipe.hidden=registryStatus.hidden=true;
           createRecipe.textContent='Open Table';
           for(const [cls,text] of [['saved','All armed'],['potential','Saved · recheck'],['partial','Partial'],['requested','Requested']]){

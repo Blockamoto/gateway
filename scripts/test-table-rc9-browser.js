@@ -51,6 +51,7 @@ async function run(){
     const box=ws.locator('dialog.tf-track-confirm[open]');await box.waitFor();
     const text=await box.innerText();console.log(text.slice(0,450));
     await screenshot('-review');
+    if(stage==='expand'||stage==='extract')assert(text.includes('3 local'),text);
     const start=box.locator('.tf-confirm-start');assert(await start.isEnabled(),text);
     await hit(start);await box.waitFor({state:'hidden'});
     await until(async()=>['complete','ready','following'].includes((await status()).state));
@@ -78,6 +79,9 @@ async function run(){
       assert.equal(saved.length,1,JSON.stringify(saved));
       assert.deepEqual(saved[0].fields,['header','outputs.value_sats','outputs.script_pubkey',...(stage==='expand'?['expanded']:[])]);
     }else if(stage==='remove'){
+      const old=(await api('table/segments')).runs[0].fields;
+      assert(old.includes('outputs.script_pubkey'));
+      const remaining=old.filter(k=>k!=='outputs.script_pubkey');
       await until(async()=>(await api('table/segments')).runs.some(s=>s.state==='ready'));
       await arm(script,true);
       await hit(script.locator('.tf-arm'));
@@ -92,7 +96,7 @@ async function run(){
       await screenshot('-review');
       await hit(el('tf-retention-remove'));
       await el('tf-retention-dialog').waitFor({state:'hidden'});
-      await until(async()=>(await api('table/segments')).runs.some(s=>s.state==='ready'&&s.fields.length===2&&s.fields[1]==='outputs.value_sats'));
+      await until(async()=>(await api('table/segments')).runs.some(s=>s.state==='ready'&&JSON.stringify(s.fields)===JSON.stringify(remaining)));
     }else if(stage==='lookups'){
       await until(async()=>(await api('table/segments')).runs.some(s=>s.state==='ready'));
       await hit(el('tf-track-new-index'));

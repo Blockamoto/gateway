@@ -27,7 +27,10 @@ func (s *tableSegments) handleTableSpace(w http.ResponseWriter, r *http.Request)
 	}
 	// A snapshot is advisory. Actual writes always recheck available space
 	// at the destination and commit only a fully verified chunk.
-	var free *uint64
+	var free, blocksFree *uint64
+	var managed *int64
+	var pending int64
+	budget := s.app.indexLimit()
 	gatewayIndexFolderMu.RLock()
 	if pin, err := s.app.pinTableStoreLocked(); err == nil {
 		read := s.space
@@ -36,17 +39,34 @@ func (s *tableSegments) handleTableSpace(w http.ResponseWriter, r *http.Request)
 		}
 		if n, err := read(pin.path); err == nil && n != ^uint64(0) && pin.check() == nil {
 			free = &n
+			if pin.path == s.app.dataDir {
+				blocksFree = free
+			} else if count, e := read(s.app.dataDir); e == nil && count != ^uint64(0) {
+				blocksFree = &count
+			}
+			b := &s.app.indexSpace
+			b.mu.Lock()
+			if budget > 0 && s.app.countIndexLocked(r.Context(), pin.path) == nil {
+				used := b.used
+				managed = &used
+			}
+			pending = b.reserved
+			b.mu.Unlock()
 		}
 	}
 	gatewayIndexFolderMu.RUnlock()
 	// This predicts encoded header-only chunks. Once the selection needs
 	// transaction data, estimates come from the run's own committed bytes.
 	writeJSON(w, map[string]any{
-		"index_free_bytes": free,
-		"header_bytes":     binary.Size(bitcoinHeaderRecord{}),
-		"chunk_bytes":      (&bitcoinFieldSet{}).size(),
-		"blocks_per_chunk": bitcoinFieldMaxBlocks,
-		"max_chunk_bytes":  bitcoinFieldMaxBytes,
-		"headroom_bytes":   tableStoreHeadroom,
+		"blocks_free_bytes": blocksFree,
+		"index_free_bytes":  free,
+		"managed_bytes":     managed,
+		"reserved_bytes":    pending,
+		"index_limit_bytes": budget,
+		"header_bytes":      binary.Size(bitcoinHeaderRecord{}),
+		"chunk_bytes":       (&bitcoinFieldSet{}).size(),
+		"blocks_per_chunk":  bitcoinFieldMaxBlocks,
+		"max_chunk_bytes":   bitcoinFieldMaxBytes,
+		"headroom_bytes":    tableStoreHeadroom,
 	})
 }

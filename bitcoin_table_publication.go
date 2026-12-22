@@ -195,6 +195,13 @@ func (p tableStorePin) publish(ctx context.Context, path string, size int64, wri
 	if err = p.checkSpace(dir, size); err != nil {
 		return err
 	}
+	ticket, err := p.app.reserveIndex(ctx, p.path, size, 0)
+	if err != nil {
+		return err
+	}
+	var delta int64
+	defer func() { ticket.finish(delta) }()
+	before := existingSize(path)
 	destination, err := root.OpenRoot(subdir)
 	if err != nil {
 		return err
@@ -246,5 +253,6 @@ func (p tableStorePin) publish(ctx context.Context, path string, size int64, wri
 	if err = destination.Rename(name, filepath.Base(path)); err != nil {
 		return err
 	}
+	delta = size - before
 	return syncDirectory(dir)
 }

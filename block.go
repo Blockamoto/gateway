@@ -468,7 +468,7 @@ func (a *app) rawProducerReceiptContext(ctx context.Context, view blockView) (bo
 	if !timelineRawBlocksOn(a.dataDir) {
 		return false, nil
 	}
-	_, err := retainVerifiedRawBlock(ctx, a.dataDir, view, func() error { return checkTimelineRawBlocksOn(ctx, a.dataDir) })
+	_, err := retainVerifiedRawBlock(ctx, a.dataDir, view, func() error { return checkTimelineRawBlocksOn(ctx, a.dataDir) }, a)
 	if err == nil {
 		return true, nil
 	}

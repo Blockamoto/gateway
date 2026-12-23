@@ -44,6 +44,7 @@ The sample contains public data and offline settings. It has no saved locators, 
 ## More checks
 
 - **Independent tracks.** In a new sample, arm only Output Locators at height 170. The amount should resolve from the supplied block. Transaction, input and spender tracks should stay empty.
+- **Raw Blocks only.** In a separate offline sample, save only height 170. The Raw Blocks row and the Timeline summary should both finish, with all four lookups still empty. Quit and reopen to check the saved range.
 - **Sparse coverage.** Select two small, separated ranges. Check that the coverage display preserves the gap. A missing result in a gap gives no spend conclusion.
 - **Headers.** Compare Overview, Timeline and Track Inspector while headers are arriving. Once the source reports a target, progress should advance against that target. Block hashes are computed from headers. There is no separate Block Hashes progress task.
 - **Live and restart.** With an available source, start a short range, stop it, arm another track and press Play. Verify both tracks reach their own selected ends. Enable Live only for tracks that should follow new blocks.

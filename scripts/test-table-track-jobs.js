@@ -533,6 +533,11 @@ async function recoveryChecks(){
     assert.equal(cold.state(id).through,null,'Admission does not establish coverage');
     cold.storedRaw([span(1,1)]);
     assert.equal(cold.state(id).through,70);
+    const outcome={...retained[0],id:'native',state:'complete',through:70,message:'Raw Blocks verified through block 70.'};
+    cold.rawTrack({epoch:'1',armed:true,locked:false},null,outcome);
+    assert.equal(cold.state(id).state,'ready');
+    assert.equal(cold.status().state,'ready');
+    assert.equal(cold.status().message,outcome.message);
     assert(f.posts.length>before);
     assert(f.posts.slice(before).every(p=>p.action==='verify'&&!p.allow_peers));
     assert.equal(f.long.length,1);

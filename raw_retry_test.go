@@ -276,3 +276,82 @@ func TestRawRetryChargesOnlyMissingDirectoryBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestRawRetryWindowRepairsHashOnlyHit(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("legacy-%t", legacy), func(t *testing.T) {
+			a, _, blocks, _ := tablePeerFixture(t)
+			ctx := t.Context()
+			const height = 1
+			target, e := a.blockHashTarget(height)
+			if e != nil {
+				t.Fatal(e)
+			}
+			v, e := parseBlockAtTarget(target, blocks[height], "test", false)
+			if e != nil {
+				t.Fatal(e)
+			}
+			root := a.dataDir
+			if legacy {
+				dir := rawSegmentDir(root)
+				if e = os.MkdirAll(dir, 0700); e != nil {
+					t.Fatal(e)
+				}
+				if e = os.WriteFile(filepath.Join(dir, "hash"+v.Hash[62:]+".dat"), nil, 0600); e != nil {
+					t.Fatal(e)
+				}
+			}
+			hashPath := rawBodyCatalogHashPath(root, v.Hash)
+			heightPath := rawBodyCatalogHeightPath(root, height)
+			bodyPath := rawSegmentPath(root, 0)
+			interrupted := errors.New("stopped after hash")
+			if _, e = retainVerifiedRawBlock(ctx, root, v, func() error {
+				if existingSize(hashPath) > 0 {
+					return interrupted
+				}
+				return nil
+			}); !errors.Is(e, interrupted) {
+				t.Fatal(e)
+			}
+			rawRetryReset(t)
+			body, e := os.ReadFile(bodyPath)
+			if e != nil || len(body) != rawSegmentFrameBytes+len(blocks[height]) {
+				t.Fatal("fixture", e)
+			}
+			hashEntry, e := os.ReadFile(hashPath)
+			if e != nil || len(hashEntry) != rawMapWidth(hashPath) {
+				t.Fatal("hash entry", e)
+			}
+			// An ordinary lookup may use the hash fallback without changing coverage.
+			rawWindowReceipt(t, a, height, blocks[height])
+			if existingSize(heightPath) > 0 {
+				t.Fatal("read published a height row")
+			}
+			verified := 0
+			ack := func(h int64, hash string) error {
+				if h != height || hash != v.Hash || existingSize(heightPath) != 2*rawSegmentMapBytes {
+					t.Fatal("acknowledged without a durable height entry")
+				}
+				verified++
+				return nil
+			}
+			if e = a.retainRawSource(ctx, height, height, false, func() error { return interrupted }, ack, nil); !errors.Is(e, interrupted) || verified != 0 || existingSize(heightPath) > 0 {
+				t.Fatal("cancelled retry published a height", e)
+			}
+			for pass := 0; pass < 2; pass++ {
+				if e = a.retainRawSource(ctx, height, height, false, func() error { return nil }, ack, nil); e != nil {
+					t.Fatal(e)
+				}
+				_, saved, e := a.rawWindowLocal(ctx, target)
+				if e != nil || !saved || verified != pass+1 {
+					t.Fatal("saved height", saved, verified, e)
+				}
+			}
+			for path, want := range map[string][]byte{bodyPath: body, hashPath: hashEntry} {
+				if got, e := os.ReadFile(path); e != nil || !bytes.Equal(got, want) {
+					t.Fatal("retry changed existing data", path, e)
+				}
+			}
+		})
+	}
+}

@@ -21,13 +21,16 @@ func (a *app) rawWindowPeers() bool {
 // A locally retained block is complete only when its current frame and
 // contents verify. A cached Table view alone cannot prove durable retention.
 func (a *app) rawWindowLocal(ctx context.Context, t blockTarget) (blockView, bool, error) {
-	receipt, err := rawSegmentReceiptAt(ctx, a.dataDir, t)
-	if err != nil {
+	row, hit, err := lookupRawCatalog(ctx, a.dataDir, t)
+	if err != nil && !errors.Is(err, errRawCatalogPruned) {
 		return blockView{}, false, err
 	}
-	if receipt != nil {
-		_, view, err := readRawSegment(a.dataDir, t, receipt)
-		return view, true, err
+	if hit != rawCatalogMiss {
+		// The window already pinned this header. The ordinary segment read
+		// checks the stored header, frame, body digest and transaction count.
+		// A hash-only hit still needs the guarded height publication below.
+		_, view, err := readRawSegment(a.dataDir, t, row.receipt(t.ExpectedHeader))
+		return view, hit == rawCatalogByHeight, err
 	}
 	body, err := a.tableOpenWithRetained(ctx, t, false, func(ctx context.Context, target blockTarget) (blockView, string, error) {
 		return a.otherRetainedBlock(ctx, target, nil)

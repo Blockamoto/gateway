@@ -118,10 +118,25 @@ func decodeRawBodyCatalog(b []byte) (rawSegmentInventoryRow, bool) {
 	return r, r.Height >= -1 && r.Count > 0 && r.Count <= 100000 && r.Bytes >= 81 && r.Bytes <= rawSegmentBlockBytes && r.Location.Offset >= 0 && r.Location.Offset <= rawSegmentBytes-r.Bytes-rawSegmentFrameBytes
 }
 
+type rawCatalogHit uint8
+
+const (
+	rawCatalogMiss rawCatalogHit = iota
+	rawCatalogByHeight
+	rawCatalogByHash
+)
+
 func rawBodyCatalogRow(ctx context.Context, root string, target blockTarget) (rawSegmentInventoryRow, bool, error) {
+	row, hit, err := lookupRawCatalog(ctx, root, target)
+	return row, hit != rawCatalogMiss, err
+}
+
+// A hash hit identifies the bytes. Only the height directory publishes
+// coverage. Report which one matched without looking up the same row twice.
+func lookupRawCatalog(ctx context.Context, root string, target blockTarget) (rawSegmentInventoryRow, rawCatalogHit, error) {
 	var zero rawSegmentInventoryRow
 	if !validHash(target.HashDisplay) || target.Height < -1 {
-		return zero, false, fmt.Errorf("invalid Raw body target")
+		return zero, rawCatalogMiss, fmt.Errorf("invalid Raw body target")
 	}
 	check := func(r rawSegmentInventoryRow, ok bool) (rawSegmentInventoryRow, bool, error) {
 		if !ok || r.Hash != target.HashDisplay || target.Height >= 0 && r.Height >= 0 && r.Height != target.Height {
@@ -139,7 +154,7 @@ func rawBodyCatalogRow(ctx context.Context, root string, target blockTarget) (ra
 	if target.Height >= 0 {
 		p := rawBodyCatalogHeightPath(root, target.Height)
 		if e := updateapply.CheckPath(p); e != nil {
-			return zero, false, e
+			return zero, rawCatalogMiss, e
 		}
 		f, e := os.Open(p)
 		if e == nil {
@@ -149,39 +164,41 @@ func rawBodyCatalogRow(ctx context.Context, root string, target blockTarget) (ra
 			if er == nil {
 				r, ok := decodeRawBodyCatalog(b)
 				ok = ok && r.Height == target.Height
-				if row, found, er := check(r, ok); found || er != nil && !errors.Is(er, errRawCatalogPruned) {
-					return row, found, er
+				if row, found, er := check(r, ok); found {
+					return row, rawCatalogByHeight, nil
+				} else if er != nil && !errors.Is(er, errRawCatalogPruned) {
+					return zero, rawCatalogMiss, er
 				}
 			}
 		} else if !os.IsNotExist(e) {
-			return zero, false, e
+			return zero, rawCatalogMiss, e
 		}
 	}
 	p := rawBodyCatalogHashPath(root, target.HashDisplay)
 	if e := updateapply.CheckPath(p); e != nil {
-		return zero, false, e
+		return zero, rawCatalogMiss, e
 	}
 	f, e := os.Open(p)
 	if os.IsNotExist(e) {
-		return zero, false, nil
+		return zero, rawCatalogMiss, nil
 	}
 	if e != nil {
-		return zero, false, e
+		return zero, rawCatalogMiss, e
 	}
 	defer f.Close()
 	st, e := f.Stat()
 	if e != nil {
-		return zero, false, e
+		return zero, rawCatalogMiss, e
 	}
 	if !st.Mode().IsRegular() || st.Size() > 32<<20 {
-		return zero, false, fmt.Errorf("Raw hash-catalog shard exceeds its bounded read budget")
+		return zero, rawCatalogMiss, fmt.Errorf("Raw hash-catalog shard exceeds its bounded read budget")
 	}
 	// A fresh height usually misses the entire shard. Read whole rows in
 	// reverse batches and skip unrelated hashes before decoding. Only the
 	// normal checksum, identity and pruning checks can accept a candidate.
 	want, e := displayHashRaw(target.HashDisplay)
 	if e != nil {
-		return zero, false, e
+		return zero, rawCatalogMiss, e
 	}
 	width := rawMapWidth(p)
 	step := int64(width)
@@ -189,28 +206,30 @@ func rawBodyCatalogRow(ctx context.Context, root string, target blockTarget) (ra
 	var buf [64 << 10]byte
 	for end > 0 {
 		if e = ctx.Err(); e != nil {
-			return zero, false, e
+			return zero, rawCatalogMiss, e
 		}
 		start := max(int64(0), end-(int64(len(buf))/step)*step)
 		chunk := buf[:end-start]
 		if _, e = f.ReadAt(chunk, start); e != nil {
-			return zero, false, e
+			return zero, rawCatalogMiss, e
 		}
 		for off := len(chunk) - width; off >= 0; off -= width {
 			if e = ctx.Err(); e != nil {
-				return zero, false, e
+				return zero, rawCatalogMiss, e
 			}
 			b := chunk[off : off+width]
 			if !bytes.Equal(b[12:44], want[:]) {
 				continue
 			}
-			if row, found, er := check(decodeRawBodyCatalog(b)); found || er != nil {
-				return row, found, er
+			if row, found, er := check(decodeRawBodyCatalog(b)); found {
+				return row, rawCatalogByHash, nil
+			} else if er != nil {
+				return zero, rawCatalogMiss, er
 			}
 		}
 		end = start
 	}
-	return zero, false, nil
+	return zero, rawCatalogMiss, nil
 }
 func rawBodyCatalogReceipt(ctx context.Context, root string, target blockTarget) (*indexedRawBody, error) {
 	row, found, e := rawBodyCatalogRow(ctx, root, target)
@@ -237,8 +256,12 @@ func rawBodyCatalogReceipt(ctx context.Context, root string, target blockTarget)
 	if reverseHex(hash[:]) != target.HashDisplay {
 		return nil, fmt.Errorf("Raw catalog header identity differs")
 	}
+	return row.receipt(header), nil
+}
+
+func (row rawSegmentInventoryRow) receipt(header []byte) *indexedRawBody {
 	loc := row.Location
-	return &indexedRawBody{transactionCount: row.Count, Segment: &loc, Format: "gateway-segment-v3", SHA256: row.SHA256, Bytes: int(row.Bytes), Header: hex.EncodeToString(header)}, nil
+	return &indexedRawBody{transactionCount: row.Count, Segment: &loc, Format: "gateway-segment-v3", SHA256: row.SHA256, Bytes: int(row.Bytes), Header: hex.EncodeToString(header)}
 }
 func rawBodyPublicationGuard(ctx context.Context, guard func() error) error {
 	if e := ctx.Err(); e != nil {

@@ -142,6 +142,21 @@ async function run(){
       await confirm.getByRole('button',{name:'Cancel'}).click();
       assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
     }
+    if(stage==='raw-only'){
+      await range(170,170);
+      await arm(full,true);
+      assert.equal((await status()).armed,1);
+      await play();
+      const result=await status();
+      assert.equal(result.state,'ready',result.message);
+      assert.equal(result.through,170);
+      assert.equal(await full.getAttribute('data-state'),'ready');
+      const run=(await api('index/progress')).raw_run;
+      assert.equal(run.state,'complete');
+      assert.equal(result.message,run.message);
+      assert((await api('table/locators')).tracks.every(t=>t.state==='empty'));
+      assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
+    }
     if(stage==='raw'||stage==='raw-reopen'){
       assert.deepEqual(await ids(),base);
       assert.equal(await blocks.locator('.tf-branch-count').textContent(),'6');

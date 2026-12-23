@@ -311,7 +311,7 @@
     }
     // Drafts are local. Admitted field selections and their controls belong
     // to Gateway; attaching a second view never admits or restarts a job.
-    let rawPolicy,saveRaw,rawPending=false,remote,remotePending=false,remoteError='',rawCurrent;
+    let rawPolicy,saveRaw,rawPending=false,remote,remotePending=false,remoteError='',rawCurrent,rawSummary;
     const managed=()=>!!remote?.id&&['indexing','waiting','following','paused'].includes(remote.state);
     const pendingRows=()=>enabled().filter(r=>!r.nativeRun&&!r.remote);
     const eligible=r=>!!remote&&(!r.book||remote.engine&&!!r.primaryFingerprint)&&!!r.needs;
@@ -381,6 +381,12 @@
           r.state=run?.state==='complete'?'ready':run?.state==='error'?'error':'stopped';
           r.message=run?.message||'';r.nativeRun=null;
         }
+        // The raw-only worker outlives startRaw. Update the summary it
+        // created, without overwriting a later run or another track's error.
+        if(rawSummary?.report===report&&rawSummary.id===run?.id){
+          report.state=r.state;report.message=r.message;
+        }
+        if(!r.nativeRun||rawSummary?.report!==report)rawSummary=null;
       }
       syncRemote(view);
       inheritLive();
@@ -1546,6 +1552,7 @@
           run.state==='complete'?'ready':run.state==='error'?'error':'stopped';
         r.message=run.message||'Blocks · '+run.state;
         report={...report,state:r.state,message:r.message};
+        rawSummary=locked?{report,id:run.id}:null;
       }finally{
         rawPending=false;
         publish(run);

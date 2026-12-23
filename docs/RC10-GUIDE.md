@@ -1,4 +1,8 @@
-# Gateway 0.8.0 RC10 | Testing guide
+# Gateway 0.8.0 RC10 · Storage 4 | Testing guide
+
+[What changed in Storage 4](RC10-STORAGE.md) · [Storage architecture](RC10-ARCHITECTURE.md)
+
+**Use a separate test folder.** If you test with a previous RC10 profile, use a disposable copy with its own index folder. Opening that copy for writing marks it for Storage 4. Earlier RC10 executables will refuse the marked copy. Existing block and lookup files stay readable without a bulk rewrite.
 
 **Fresh installation only.** Keep earlier Gateway clients, profiles and archives intact. RC10 requires a new empty folder or a profile it created. A separate migration tool is planned. This unsigned candidate has no automatic upgrade, browser registration or legacy importer.
 

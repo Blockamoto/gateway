@@ -1,8 +1,8 @@
-# Gateway 0.8.0 RC10 | Block storage and lookups
+# Gateway 0.8.0 RC10 · Storage 4 | Block storage and lookups
 
 **Bitcoin Core expanded** is the design goal. Preserve the original Bitcoin byte order, separate block retention from optional lookups and add direct input and output positions where a query would otherwise have to walk earlier variable-length records. A setting on one optional track should never silently arm the others.
 
-[Start with the consolidation audit](RC10-CONSOLIDATION-AUDIT.md) for the three jobs behind the six tracks and the first recovery issue to address.
+[Start with the Storage 4 summary](RC10-STORAGE.md) for the three jobs behind the six tracks. The [earlier consolidation audit](RC10-CONSOLIDATION-AUDIT.md) records the original samples, prototypes and deferred alternatives.
 
 [Open the index review](rc10-index-review/README.md) for individual records, Table and custom field storage, [measured costs](rc10-index-review/48-size.md) and [two archive recovery cases](rc10-index-review/50-recovery.md). The [UTXO Set plan](RC10-UTXO-PLAN.md) describes a proposed seventh track.
 
@@ -31,13 +31,17 @@ The portable client creates **Gateway Data** beside the executable by default. T
 | `gateway-profile-rc10.json` | RC10 profile marker. A nonempty, unmarked earlier profile is refused before normal startup writes. |
 | `headers/headers.bin` | Selected mainnet headers in height order. The Fresh ZIP also carries a read-only input snapshot under `bootstrap/` beside the client. |
 | `indexes/blocks/segments-v3/blkNNNNNNNN.dat` | Complete block records, appended in acquisition order. Files roll at 128 MiB. New Bitcoin payloads stay in wire order. |
-| `catalogNNNNNNNN.dat` in the same directory | Height lookup in groups of 4,096 entries. Each 128-byte row includes the physical location and body verification information. |
-| `hashXX.dat` in the same directory | Separate hash lookup shards used by the existing archive. These and the height catalog remain under review for redundancy. |
+| `catalogNNNNNNNN.c4.dat` | Direct height lookup in groups of 4,096. Each 100-byte row stores the location and body verification information. Earlier `catalogNNNNNNNN.dat` shards stay at 128 bytes per row. |
+| `hashXX.c4.dat` | Fallback when a block was saved by hash or a height misses. Entries use the same 100-byte layout. Earlier `hashXX.dat` shards stay at 128 bytes. |
 | `writer.json` and, when needed, `pruned.json` | The archive write cursor and pruning metadata. File existence alone does not establish coverage. |
 | `timeline/table-fields-v1/locators-v1/` under the index root | Four independent folders named `transactions`, `inputs`, `outputs` and `spenders`. |
-| `head.json` within each track | Checked version 3 manifest of the visible immutable files, their coverage, sizes, owner and revision. The directory name is a storage namespace. The file format version is a separate value. |
+| `head.json` within each track | Checked version 4 manifest, also readable when still at version 3, of the visible immutable files, their coverage, sizes, owner and revision. The directory name is a storage namespace. The file format version is a separate value. |
 | `*.loc` within each track | Block groups, search keys or both, with checked directories. Permanent search files can span multiple disjoint height ranges. |
 | `pending.json` during a change | Names of old and new files for recovery. The next successful write reconciles this list against the manifest. |
+
+Each new directory row holds a 4-byte format tag, 8-byte height, 32-byte hash, 4-byte transaction count, 4-byte file number, 8-byte start, 4-byte block size, 32-byte body digest and 4-byte checksum. The old row carried 28 reserved bytes. Shard names identify the width even when the leading rows are empty.
+
+After an interrupted write, the normal directory paths run first. Up to 32 recent incomplete publications can supply hints in memory. On the first miss after opening the archive the writer checks the final possible frame of the active file. A candidate must match a freshly verified block and pass framing, identity, pruning and publication checks. A partial tail, an older interior orphan or a previously duplicated frame can remain. The writer never truncates the existing archive to reclaim this space.
 
 The application still has the Gateway segment envelope. Each record begins with an 8-byte marker, 4-byte payload length, 8-byte height and 32-byte hash. The Bitcoin header starts **52 bytes** after the record start. All transaction, input and output positions are relative to the beginning of the **Bitcoin header**. They exclude the envelope. Do not substitute Gateway segments for Bitcoin Core files.
 
@@ -56,15 +60,17 @@ The application still has the Gateway segment envelope. Each record begins with 
 | Transaction Locators | 3 per transaction | 32-byte transaction ID + 2-byte transaction number + 0–4 bytes for height |
 | Input Locators | 3 per input + 0–3 per interior transaction boundary | None |
 | Output Locators | 3 per output + 0–3 per interior transaction boundary | None |
-| TXO Spender Index | No separate input-position array | 32-byte previous transaction ID + 0–4 bytes for the output number + 2-byte spending transaction number + 2-byte input number + 0–4 bytes for height |
+| TXO Spender Index | No separate input-position array | 32-byte previous transaction ID when needed + 0–4 bytes for the output number + 2-byte spending transaction number + 2-byte input number + 0–4 bytes for height |
 
 A transaction has at least one input and one output. For each child track, each interior boundary records how many extra children preceded it. The transaction number supplies the rest. The first boundary is zero. The last is the block’s child count. For N transactions and R children the vector occupies (N − 1) × W bytes. W is the smallest whole-byte width that holds R − N. If every transaction has one child, there is no vector. With input counts 1, 3, 1 and 4, the four transactions have nine inputs. The three stored entries are 0, 2 and 2. Adding their transaction numbers gives starting rows 1, 4 and 5. Reading any one boundary costs a single fixed-position read or simple arithmetic.
 
-Each position group also uses 76 bytes for the block hash, body digest, body size and two counts. A group directory adds 36 bytes per block before upper levels. The UI reports total data-file bytes, position bytes and search bytes. Total file size also includes boundary vectors, per-block metadata and checked directories. Manifest files and transient replacement space are additional. Both permanent and rolling coverage can exist for the same height.
+A new block group starts with a 32-byte body digest, a 4-byte body size and a 4-byte transaction count. The input, output and spender tracks also keep a 4-byte row count. This takes **40 bytes** for transactions and **44 bytes** otherwise. The selected header supplies the block hash. The transaction count also supplies the transaction row count. The per-group checksum still covers the complete original 76-byte metadata and the following payload. Earlier groups retain the 76-byte prefix until a normal rewrite. A group directory adds 36 bytes per block before upper levels. The UI reports total data-file bytes, position bytes and search bytes. Total file size also includes boundary vectors, per-block metadata and checked directories. Manifest files and transient replacement space are additional. Both permanent and rolling coverage can exist for the same height.
 
 The three-byte offsets are unsigned, little-endian and fixed-width. A position within a 4,000,000-byte payload fits with room to spare. Splitting four 22-bit positions across 11 bytes could save one byte per four entries. RC10 uses 12 bytes for the same four and keeps each independently byte-addressable.
 
 ### Search layout and read guarantees
+
+A Storage 4 spender page always starts with a complete ID. When later rows refer to the immediately preceding ID, a 16-byte bitmap records the repeats and the rows omit those 32 bytes. Pages without repeats have no bitmap. Each 40-byte directory entry holds the exclusive end in the key section, the final four-byte key prefix and a 32-byte page digest. The checked directory covers the page ends. Each lookup checks and decodes one candidate page at a time, including repeated IDs across boundaries. Transactions retain fixed-width search rows and the two prefix bounds. Merges reserve the uncompressed upper bound and account for the verified written size after publication.
 
 Permanent runs sort complete IDs and outpoints. Each run picks the smallest whole-byte width for its height delta. Spender runs omit leading zero bytes shared by every output number in the file. The run records the chosen width and rejects any search key that would lose significant bits. This preserves the complete 32-bit output number, including when merging files with different widths. A point lookup uses key bounds and checked directories to reach pages of up to 128 rows, then compares the complete key. Multiple occurrences of a historical ID remain distinguishable. No coinbase pseudo-input is indexed as a spend.
 
@@ -83,6 +89,12 @@ Rolling windows keep keys with positions so that expiry can discard their files 
 **Position only.** After a block is discarded, a position remains useful with its block identity. Gateway can use another local source or request a whole block when explicitly authorized. A locator by itself supplies no missing field value.
 
 **Sparse spend history.** A missing match means unknown. The spender track is independent of a UTXO set. An ID lookup or spender match is a pointer into saved history. It does not prove wallet ownership or unique coin provenance.
+
+## Calculations and profile ownership
+
+Calculation files `GWTCAL01` and `GWTCAL02` remain readable. Fields results may use `GWTCAL03` for a single range or `GWTCAL04` for a segmented source. The compact result begins with its logical byte length and row count. Each height has one 32-byte block identity, a transaction count and the cumulative end of every transaction’s rows. All counts and ends use four little-endian bytes. Output ordinals restart at zero for each parent. The worker’s remaining JSON bytes are unchanged. A digest under the header seal protects the stored payload. Reading the full result also checks the reconstructed worker document against its original values hash. Any result that fails the round-trip test keeps explicit row identities.
+
+The writable desktop profile marker records storage revision 4 under the exclusive profile lock. Earlier RC10 readers reject that marker. Selecting a new profile never converts data in other profiles. Keep external index folders separate. An empty profile without older cache data skips the old inventory save.
 
 ## Design review still to come
 

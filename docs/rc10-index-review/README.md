@@ -1,5 +1,7 @@
 # Gateway 0.8.0 RC10 index review
 
+**Historical review.** See [RC10 Storage 4](../RC10-STORAGE.md) for the implemented changes and new measurements.
+
 23 December 2026 · Portable client c4f8443 · Read-only review
 
 **[Start with the short consolidation audit](../RC10-CONSOLIDATION-AUDIT.md)** for the three jobs behind all 15 internal lookups and the recommended repair order.

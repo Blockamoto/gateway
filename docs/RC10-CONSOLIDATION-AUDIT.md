@@ -1,5 +1,7 @@
 # RC10 consolidation audit
 
+**Historical review.** See [RC10 Storage 4](RC10-STORAGE.md) for the implemented changes and new measurements.
+
 23 December 2026 · Gateway 0.8.0 RC10 · Client `c4f84437` · Review only
 
 **Keep the six core Timeline tracks. Give each stored fact a reason to exist.** The 15 internal items in the inventory reduce to three questions. Several are calculations or parts of the same lookup.

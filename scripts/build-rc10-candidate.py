@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import shutil
 import struct
@@ -22,7 +23,7 @@ import tarfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-NAME = "Gateway-0.8.0-RC10"
+NAME = "Gateway-0.8.0-RC10-Storage4"
 TAG = "gateway_portable"
 EXES = {"windows": "GatewayClient.exe", "linux": "gateway-client"}
 ENV = dict(os.environ, GO111MODULE="off", GOTOOLCHAIN="local", GOWORK="off", CGO_ENABLED="0",
@@ -157,7 +158,7 @@ def add_fixture(src, folder):
     headers, _ = sample["materialize"](profile / "indexes")
     (profile / "headers").mkdir()
     headers.rename(profile / "headers" / "headers.bin")
-    write(profile / "gateway-profile-rc10.json", '{"format":"gateway.profile/rc10","network":"mainnet"}\n')
+    write(profile / "gateway-profile-rc10.json", '{"format":"gateway.profile/rc10","network":"mainnet","storage":4}\n')
     write_json(profile / "settings.json", life["OFFLINE"])
     require(len(list((profile / "indexes" / "sources").glob("*.block"))) == 171, "Incomplete test fixtures")
 
@@ -208,14 +209,25 @@ def build(stage, headers):
             shutil.copy2(client, root / client.name)
             for name in ("VERSION.txt", "LICENSE", "GO-LICENSE.txt", "THIRD-PARTY-NOTICES.txt"):
                 shutil.copyfile(src / name, root / name)
-            for name in ("RC10-GUIDE.md", "RC10-ARCHITECTURE.md"):
-                shutil.copyfile(src / "docs" / name, root / name)
+            guides = ("RC10-GUIDE.md", "RC10-ARCHITECTURE.md", "RC10-STORAGE.md")
+            for name in guides:
+                content = (src / "docs" / name).read_text(encoding="utf-8")
+                # The longer historical reviews belong to the source tree.
+                # Keep this smaller package navigable with local links only.
+                content = re.sub(r"\[([^\]]+)\]\(([^)]+\.md)\)",
+                                 lambda m: m[0] if m[2] in guides else m[1], content)
+                write(root / name, content)
             write(root / "portable.marker", "Gateway portable profile.\n")
             write(root / "SOURCE-REVISION.txt", f"{NAME}\nLocal Git commit {head}\nTree {tree}\nRelease build tag {TAG}\n")
-            note = "Fresh installation only. No automatic updates or conversion of earlier profiles."
+            note = ("Fresh installation only. No automatic updates or 0.7 migration. "
+                    "Use a copy for RC10 profile tests. A writable profile is marked for Storage 4 "
+                    "and will no longer open with earlier RC10 executables.")
             write_json(root / "COMPATIBILITY.json",
                        dict(app_version="0.8.0", candidate="RC10", profile="gateway.profile/rc10",
-                            locator_format=3, locator_bytes=3, raw_block_format="bitcoin-serialized-block",
+                            storage_revision=4, locator_format=4, readable_locator_formats=[3, 4],
+                            locator_bytes=3, raw_block_format="bitcoin-serialized-block",
+                            raw_directory_format=4, raw_directory_bytes=100,
+                            readable_raw_directory_formats=[3, 4], calculation_formats=[1, 2, 3, 4],
                             block_body_schema=3, header_schema=1, network="mainnet",
                             install_mode=mode, auto_update=False, legacy_import=False, note=note))
             if mode == "Fresh":
@@ -228,7 +240,7 @@ def build(stage, headers):
             else:
                 guide = "No snapshot. Enable header sync in setup to obtain headers from your selected source.\n"
             write(root / "START-HERE.txt",
-                  f"Gateway 0.8.0 RC10   |   {platform} x64   |   {mode}\n\n"
+                  f"Gateway 0.8.0 RC10 Storage 4   |   {platform} x64   |   {mode}\n\n"
                   f"{note}\nKeep your earlier Gateway client and data in place.\n"
                   "The separate migration tool is planned for later.\n\n"
                   f"Extract to a new writable folder. Run {client.name} from that folder.\n"

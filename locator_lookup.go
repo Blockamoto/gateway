@@ -51,11 +51,15 @@ func (h locatorHead) search(ctx context.Context, p tableStorePin, v blockHashLoo
 		if err != nil {
 			return err
 		}
+		t, err := v.at(height)
+		if err != nil || !t.LocalHeader {
+			return errLocatorStale
+		}
 		part, err := piece.open(p, h.ID)
 		if err != nil {
 			return err
 		}
-		group, err := part.block(height)
+		group, err := part.block(height, t)
 		part.close()
 		if err != nil {
 			return err
@@ -67,8 +71,7 @@ func (h locatorHead) search(ctx context.Context, p tableStorePin, v blockHashLoo
 		if tx >= b.transactions {
 			return errLocatorDamage
 		}
-		t, err := v.at(height)
-		if err != nil || !t.LocalHeader || t.HashRaw != b.hash {
+		if t.HashRaw != b.hash {
 			return errLocatorStale
 		}
 		row := locatorMatch{Height: height, Hash: t.HashDisplay, Tx: tx, From: piece.From, To: piece.To}

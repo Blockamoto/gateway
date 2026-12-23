@@ -49,7 +49,7 @@ func (r locatorPiece) initialBytes(id string) int {
 	return r.leafBytes(id)
 }
 func (r locatorPiece) searchBytes(id string) int64 {
-	n := r.Rows*int64(r.width(id)) + int64(r.pages(id)*locatorPageEntry)
+	n := r.keyBytes(id) + int64(r.pages(id)*locatorPageEntry)
 	if r.rootBytes(id) != 0 {
 		n += int64(locatorLeaves(r.pages(id))*locatorPageEntry + r.topBytes(id))
 	}
@@ -147,7 +147,7 @@ func (r *locatorPart) directoryLeaf(key bool, number int) ([]byte, error) {
 		expected = r.dir[number*sha256.Size:][:sha256.Size]
 	}
 	buf := make([]byte, n)
-	start := int64(len(locatorMagic)) + r.Data + r.Rows*int64(r.width(r.id))
+	start := int64(len(locatorMagic)) + r.Data + r.keyBytes(r.id)
 	if _, err := r.file.ReadAt(buf, start+int64(offset)); err != nil || sha256.Sum256(buf) != [32]byte(expected) {
 		return nil, errLocatorDamage
 	}
@@ -199,7 +199,7 @@ func (r *locatorPart) firstPage(prefix []byte) (int, error) {
 		}
 		i := locatorBound(parents, prefix)
 		// For partition cuts in a gap, return the next page. A point
-		// lookup separately tests its lower bound before reading the page.
+		// lookup can also test the lower bound on fixed-width pages.
 		if i == len(parents)/locatorPageEntry {
 			return pages, nil
 		}

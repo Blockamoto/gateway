@@ -155,6 +155,13 @@ func (p tableStorePin) save(ctx context.Context, path string, data []byte) error
 // relative index directories under the pinned root. Never recreate a missing
 // mount or change the old file before a complete replacement has been synced.
 func (p tableStorePin) publish(ctx context.Context, path string, size int64, write func(io.Writer) error) error {
+	return p.publishMeasured(ctx, path, size, func() int64 { return size }, write)
+}
+
+// Page compression can change a file's size during a single streaming merge.
+// Reserve its upper bound, verify the writer's count against the file, and
+// charge only the actual bytes once the rename is visible.
+func (p tableStorePin) publishMeasured(ctx context.Context, path string, size int64, measured func() int64, write func(io.Writer) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -216,9 +223,11 @@ func (p tableStorePin) publish(ctx context.Context, path string, size int64, wri
 		return err
 	}
 	defer destination.Remove(name)
+	var written int64
 	if err = write(file); err == nil {
+		written = measured()
 		var info os.FileInfo
-		if info, err = file.Stat(); err == nil && info.Size() != size {
+		if info, err = file.Stat(); err == nil && (written < 0 || written > size || info.Size() != written) {
 			err = io.ErrShortWrite
 		}
 	}
@@ -253,6 +262,6 @@ func (p tableStorePin) publish(ctx context.Context, path string, size int64, wri
 	if err = destination.Rename(name, filepath.Base(path)); err != nil {
 		return err
 	}
-	delta = size - before
+	delta = written - before
 	return syncDirectory(dir)
 }

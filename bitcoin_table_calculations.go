@@ -271,9 +271,8 @@ func (s tableRunSummary) encode() ([]byte, error) {
 			return nil, fmt.Errorf("invalid calculation identity")
 		}
 	}
-	// Preserve the existing format byte-for-byte for single-range clients.
-	// Only a segmented calculation gains a 32-byte source plan identifier,
-	// included under the same header seal as the revision and final hash.
+	// The source plan, when present, and any compact payload digest are
+	// covered by the same seal as the original values hash.
 	var sourceID []byte
 	if s.SourceID != "" {
 		if !recipeStoreHashValid(s.SourceID) {
@@ -282,16 +281,29 @@ func (s tableRunSummary) encode() ([]byte, error) {
 		sourceID, _ = hex.DecodeString(s.SourceID)
 		h.Magic = [8]byte([]byte(tableRunSegmentsMagic))
 	}
-	size := binary.Size(h) + len(sourceID) + sha256.Size + len(s.Definition) + len(s.Values)
+	values := s.Values
+	var storedHash []byte
+	if packed := s.compactOutputs(); packed != nil {
+		values = packed
+		sum := sha256.Sum256(packed)
+		storedHash = sum[:]
+		h.ValuesBytes = uint32(len(packed))
+		h.Magic = [8]byte([]byte(tableRunOutputMagic))
+		if len(sourceID) > 0 {
+			h.Magic = [8]byte([]byte(tableRunSegmentOutputMagic))
+		}
+	}
+	size := binary.Size(h) + len(sourceID) + len(storedHash) + sha256.Size + len(s.Definition) + len(values)
 	b, err := binary.Append(make([]byte, 0, size), binary.LittleEndian, h)
 	if err != nil {
 		return nil, err
 	}
 	b = append(b, sourceID...)
+	b = append(b, storedHash...)
 	digest := sha256.Sum256(b)
 	b = append(b, digest[:]...)
 	b = append(b, s.Definition...)
-	b = append(b, s.Values...)
+	b = append(b, values...)
 	return b, nil
 }
 
@@ -340,9 +352,11 @@ func readOpenTableRun(f *os.File, id string, withValues bool) (tableRunSummary, 
 	if _, err = binary.Decode(header, binary.LittleEndian, &h); err != nil {
 		return damaged()
 	}
-	switch string(h.Magic[:]) {
-	case tableRunMagic:
-	case tableRunSegmentsMagic:
+	magic := string(h.Magic[:])
+	packed := magic == tableRunOutputMagic || magic == tableRunSegmentOutputMagic
+	switch magic {
+	case tableRunMagic, tableRunOutputMagic:
+	case tableRunSegmentsMagic, tableRunSegmentOutputMagic:
 		var sourceID [32]byte
 		if _, err = io.ReadFull(input, sourceID[:]); err != nil {
 			return damaged()
@@ -351,6 +365,13 @@ func readOpenTableRun(f *os.File, id string, withValues bool) (tableRunSummary, 
 		s.SourceID = hex.EncodeToString(sourceID[:])
 	default:
 		return damaged()
+	}
+	storedHash := h.ValuesHash
+	if packed {
+		if _, err = io.ReadFull(input, storedHash[:]); err != nil {
+			return damaged()
+		}
+		header = append(header, storedHash[:]...)
 	}
 	if _, err = io.ReadFull(input, seal[:]); err != nil || sha256.Sum256(header) != seal {
 		return damaged()
@@ -371,13 +392,21 @@ func readOpenTableRun(f *os.File, id string, withValues bool) (tableRunSummary, 
 	s.ValuesHash = hex.EncodeToString(h.ValuesHash[:])
 	if withValues {
 		s.Values = make(json.RawMessage, h.ValuesBytes)
-		if _, err = io.ReadFull(input, s.Values); err != nil || sha256.Sum256(s.Values) != h.ValuesHash ||
-			checkRunJSON(s.Values) != nil || s.checkValues() != nil {
+		if _, err = io.ReadFull(input, s.Values); err != nil || sha256.Sum256(s.Values) != storedHash {
+			return damaged()
+		}
+		if packed {
+			s.Values = restoreOutputGroups(s.Values, h.From, h.To)
+			if s.Values == nil || sha256.Sum256(s.Values) != h.ValuesHash {
+				return damaged()
+			}
+		}
+		if checkRunJSON(s.Values) != nil || s.checkValues() != nil {
 			return damaged()
 		}
 	} else {
 		hash := sha256.New()
-		if _, err = io.CopyN(hash, input, int64(h.ValuesBytes)); err != nil || !bytes.Equal(hash.Sum(nil), h.ValuesHash[:]) {
+		if _, err = io.CopyN(hash, input, int64(h.ValuesBytes)); err != nil || !bytes.Equal(hash.Sum(nil), storedHash[:]) {
 			return damaged()
 		}
 	}

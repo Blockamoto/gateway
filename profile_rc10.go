@@ -11,7 +11,32 @@ import (
 )
 
 const rc10ProfileFile = "gateway-profile-rc10.json"
-const rc10ProfileData = "{\"format\":\"gateway.profile/rc10\",\"network\":\"mainnet\"}\n"
+const rc10ProfileV3 = "{\"format\":\"gateway.profile/rc10\",\"network\":\"mainnet\"}\n"
+const rc10ProfileData = "{\"format\":\"gateway.profile/rc10\",\"network\":\"mainnet\",\"storage\":4}\n"
+
+// An older RC10 process would ignore a compact raw catalogue and start a
+// second directory for the same shard. Advance the marker under the exclusive
+// profile lock before this build can publish anything. Read-only planning,
+// forwarding to another process and failed attempts to lock never stamp it.
+// The old RC10 reader requires the exact v3 marker, so it rejects this one.
+func pinRC10Storage(root string) error {
+	path := filepath.Join(root, rc10ProfileFile)
+	if err := updateapply.CheckPath(path); err != nil {
+		return err
+	}
+	data, err := recipeStoreReadBounded(path, 1024)
+	if err != nil {
+		return err
+	}
+	switch string(data) {
+	case rc10ProfileData:
+		return nil
+	case rc10ProfileV3:
+		return atomicWriteFile(path, func(f *os.File) error { _, err := f.WriteString(rc10ProfileData); return err })
+	default:
+		return fmt.Errorf("Gateway profile marker changed before startup. Reopen the intended RC10 data folder")
+	}
+}
 
 // Reject nested destinations before creating anything, including an index
 // container. A parent may be a profile even when the child itself is empty.
@@ -71,7 +96,7 @@ func rc10Profile(install, choice string) (string, error) {
 	reject := fmt.Errorf("Gateway RC10 needs a new, empty data folder or an existing RC10 profile. Keep your earlier profile for the separate migration tool. No files were converted")
 	data, e := recipeStoreReadBounded(marker, 1024)
 	if e == nil {
-		if string(data) != rc10ProfileData {
+		if string(data) != rc10ProfileData && string(data) != rc10ProfileV3 {
 			return "", reject
 		}
 		return root, nil

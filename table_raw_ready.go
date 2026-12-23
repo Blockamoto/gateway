@@ -46,8 +46,8 @@ func (a *app) checkRawAhead(ctx context.Context, height int64, proof rawAheadRec
 	if err != nil {
 		return err
 	}
-	var entry [rawSegmentMapBytes]byte
-	_, err = h.ReadAt(entry[:], (height%rawSegmentMapRows)*rawSegmentMapBytes)
+	entry := make([]byte, rawMapWidth(path))
+	_, err = h.ReadAt(entry[:], (height%rawSegmentMapRows)*int64(len(entry)))
 	h.Close()
 	if err != nil {
 		return err

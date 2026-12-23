@@ -208,7 +208,7 @@ func rawCoverageManifest(ctx context.Context, root string) (map[string]rawCovera
 		entries, er := f.ReadDir(256)
 		for _, entry := range entries {
 			name := entry.Name()
-			if entry.IsDir() || !(strings.HasPrefix(name, "catalog") && strings.HasSuffix(name, ".dat") || strings.HasPrefix(name, "blk") && strings.HasSuffix(name, ".dat") || strings.HasPrefix(name, "hash") && len(name) == 10 && strings.HasSuffix(name, ".dat") || name == "pruned.json") {
+			if entry.IsDir() || !(strings.HasPrefix(name, "catalog") && strings.HasSuffix(name, ".dat") || strings.HasPrefix(name, "blk") && strings.HasSuffix(name, ".dat") || rawHashShard(name) || name == "pruned.json") {
 				continue
 			}
 			if len(out) > 65536 {
@@ -689,19 +689,20 @@ func (m *rawCoverageState) scanRawPageLocked(ctx context.Context) error {
 		return e
 	}
 	defer f.Close()
+	width := int64(rawMapWidth(path))
 	st, e := f.Stat()
-	if e != nil || !st.Mode().IsRegular() || st.Size() > rawSegmentMapRows*rawSegmentMapBytes || st.Size()%rawSegmentMapBytes != 0 {
+	if e != nil || !st.Mode().IsRegular() || st.Size() > rawSegmentMapRows*width || st.Size()%width != 0 {
 		return fmt.Errorf("invalid Raw height metadata")
 	}
 	base := h / rawSegmentMapRows * rawSegmentMapRows
 	const pageSize = 512
 	stop := min(m.d.AnchorHeight+1, min(base+rawSegmentMapRows, h+pageSize))
-	offset := (h - base) * rawSegmentMapBytes
+	offset := (h - base) * width
 	if offset >= st.Size() {
 		m.d.Cursor = base + rawSegmentMapRows
 		return nil
 	}
-	n := min((stop-h)*rawSegmentMapBytes, st.Size()-offset)
+	n := min((stop-h)*width, st.Size()-offset)
 	buf := make([]byte, n)
 	if _, e = f.ReadAt(buf, offset); e != nil {
 		return e
@@ -728,21 +729,21 @@ func (m *rawCoverageState) scanRawPageLocked(ctx context.Context) error {
 	// 40 KiB of selected headers once, then hash each original 80-byte record.
 	// Retain the ordinary lookup for a mixed or shipped-hash boundary.
 	var headers []byte
-	if hashes.headers != nil && h >= 0 && h+n/rawSegmentMapBytes <= hashes.headerCount {
-		headers = make([]byte, (n/rawSegmentMapBytes)*80)
+	if hashes.headers != nil && h >= 0 && h+n/width <= hashes.headerCount {
+		headers = make([]byte, (n/width)*80)
 		if _, err := hashes.headers.ReadAt(headers, h*80); err != nil {
 			return err
 		}
 	}
-	for i := int64(0); i < n/rawSegmentMapBytes; i++ {
+	for i := int64(0); i < n/width; i++ {
 		if e = ctx.Err(); e != nil {
 			return e
 		}
-		raw := buf[i*rawSegmentMapBytes : (i+1)*rawSegmentMapBytes]
+		raw := buf[i*width : (i+1)*width]
 		row, ok := decodeRawBodyCatalog(raw)
 		height := h + i
 		if !ok {
-			if !bytes.Equal(raw, make([]byte, rawSegmentMapBytes)) {
+			if !bytes.Equal(raw, make([]byte, width)) {
 				return fmt.Errorf("damaged Raw height metadata at %d", height)
 			}
 			continue
@@ -788,12 +789,12 @@ func (m *rawCoverageState) scanRawPageLocked(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	for i := int64(0); i < n/rawSegmentMapBytes; i++ {
+	for i := int64(0); i < n/width; i++ {
 		if checked[i] {
 			m.d.Ranges = rawCoverageSet(m.d.Ranges, h+i, present[i])
 		}
 	}
-	m.d.Cursor = h + n/rawSegmentMapBytes
+	m.d.Cursor = h + n/width
 	return nil
 }
 func (m *rawCoverageState) scanLegacyRawLocked(ctx context.Context) error {

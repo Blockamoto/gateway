@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"container/heap"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -127,6 +128,12 @@ func TestLocatorSavedMainnetRuns(t *testing.T) {
 	var repeat string
 	const count = 32
 	starts := []int64{91722, 91800, 91880, 91842, 170, 570000, 880000, 240000, 870000, 781000, 500000, 940000, 910000, 861000, 660000, 981070}
+	consecutive := os.Getenv("GATEWAY_RC10_CONSECUTIVE_SAMPLE") == "1"
+	if consecutive {
+		for i := range starts {
+			starts[i] = 980000 + int64(i*count)
+		}
+	}
 	for _, first := range starts {
 		var batches []*locatorBatch
 		for _, id := range locatorIDs {
@@ -165,9 +172,11 @@ func TestLocatorSavedMainnetRuns(t *testing.T) {
 		}
 	}
 	fieldRestart(t, a)
-	dup, _, e := a.locatorSearch(ctx, locatorTransactions, repeat, nil)
-	if e != nil || len(dup) != 2 || dup[0].Height != 91812 || dup[1].Height != 91842 {
-		t.Fatal("BIP30", dup, e)
+	if !consecutive {
+		dup, _, e := a.locatorSearch(ctx, locatorTransactions, repeat, nil)
+		if e != nil || len(dup) != 2 || dup[0].Height != 91812 || dup[1].Height != 91842 {
+			t.Fatal("BIP30", dup, e)
+		}
 	}
 	for i, v := range probes {
 		hits, _, e := a.locatorSearch(ctx, locatorTransactions, v.key, nil)
@@ -212,6 +221,9 @@ func TestLocatorSavedMainnetRuns(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
+		if consecutive && len(h.Runs) > 0 {
+			checkLocatorConsecutiveRecords(t, p, h)
+		}
 		var oldSize, oldSearch int64
 		for _, s := range h.Pieces {
 			if track.ID == locatorTransactions || track.ID == locatorSpenders {
@@ -248,4 +260,52 @@ func TestLocatorSavedMainnetRuns(t *testing.T) {
 		}
 		t.Logf("id=%s heights=%d rows=%d positions=%d bytes=%d search=%d old_search=%d old_total=%d runs=%d ranges=%d", track.ID, len(probes), track.Rows, track.OffsetBytes, track.Bytes, track.SearchBytes, oldSearch, oldSize+oldSearch, len(h.Runs), len(h.Pieces))
 	}
+}
+
+// Golden digests from the unmodified RC10 reader on heights 980000..980511.
+// Each hashes every decoded complete key and its location in sorted order.
+// Only the physical storage representation may change.
+func checkLocatorConsecutiveRecords(t *testing.T, p tableStorePin, h locatorHead) {
+	t.Helper()
+	want, count := "d45821c0d23aad25657de98ececc4d0b67c6e156a1caf34e6663fe3640d08ece", int64(2268274)
+	if h.ID == locatorSpenders {
+		want, count = "8666160669fcee0117a79ccee5c45aa3d23254a300bc59ee73a44517a1f4fa78", 4219675
+	}
+	digest := sha256.New()
+	var before, after, rows int64
+	var parts []*locatorPart
+	for _, r := range h.Runs {
+		before += r.Rows * int64(r.width(h.ID))
+		after += r.keyBytes(h.ID)
+		rows += r.Rows
+		part, e := r.open(p, h.ID)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer part.close()
+		parts = append(parts, part)
+	}
+	stream, e := newLocatorMerge(parts, 0)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for len(stream) > 0 {
+		cur := stream[0]
+		digest.Write(cur.next)
+		if e = cur.advance(); e != nil {
+			t.Fatal(e)
+		}
+		if cur.next == nil {
+			heap.Pop(&stream)
+		} else if len(stream) > 1 {
+			heap.Fix(&stream, 0)
+		}
+	}
+	if got := hex.EncodeToString(digest.Sum(nil)); got != want || rows != count {
+		t.Fatal(h.ID, rows, got)
+	}
+	if h.ID == locatorSpenders && after >= before || h.ID == locatorTransactions && after != before {
+		t.Fatal("key storage", before, after)
+	}
+	t.Logf("%s verified %d records. Key bytes %d to %d", h.ID, rows, before, after)
 }

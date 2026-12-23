@@ -48,7 +48,6 @@ func sheetBodySize(count uint64, size int) *SheetBody {
 
 // Adjacent visible rows share one small aligned catalog read. An explicit
 // metadata sort/filter scans its requested interval in shard-sized batches.
-const sheetCatalogWindowRows = 4096 / rawSegmentMapBytes
 
 // Each request snapshots the temporary blocks and prune set. Catalog bounds
 // are half-open and include missing rows so gaps do not cause repeated reads.
@@ -62,6 +61,7 @@ type sheetLocal struct {
 	catalogFrom, catalogEnd int64
 	scanEnd                 int64
 	catalog                 []byte
+	catalogWidth            int
 	segmentSizes            map[uint32]int64
 	saved                   *nativeTablePage
 }
@@ -118,13 +118,16 @@ func (m *sheetLocal) loadShard(h int64) {
 		return
 	}
 	defer f.Close()
+	m.catalogWidth = rawMapWidth(path)
+	width := int64(m.catalogWidth)
+	sheetCatalogWindowRows := 4096 / width
 	st, err := f.Stat()
-	if err != nil || !st.Mode().IsRegular() || st.Size() > rawSegmentMapRows*rawSegmentMapBytes {
+	if err != nil || !st.Mode().IsRegular() || st.Size() > rawSegmentMapRows*width {
 		return
 	}
 	// Never return a trailing partial record. Keep earlier complete records
 	// usable even if the writer has only published part of the next row.
-	end := shardStart + st.Size()/rawSegmentMapBytes
+	end := shardStart + st.Size()/width
 	if h >= end {
 		m.catalogFrom = end
 		return
@@ -132,12 +135,12 @@ func (m *sheetLocal) loadShard(h int64) {
 	if m.scanEnd > h {
 		m.catalogFrom, m.catalogEnd = h, min(m.scanEnd, shardEnd)
 	} else {
-		m.catalogFrom = h - h%sheetCatalogWindowRows
+		m.catalogFrom = h - (h-shardStart)%sheetCatalogWindowRows
 		m.catalogEnd = min(m.catalogFrom+sheetCatalogWindowRows, shardEnd)
 	}
-	n := int(min(m.catalogEnd, end)-m.catalogFrom) * rawSegmentMapBytes
+	n := int(min(m.catalogEnd, end)-m.catalogFrom) * int(width)
 	m.catalog = slices.Grow(m.catalog, n)[:n]
-	if _, err := f.ReadAt(m.catalog, (m.catalogFrom-shardStart)*rawSegmentMapBytes); err != nil {
+	if _, err := f.ReadAt(m.catalog, (m.catalogFrom-shardStart)*width); err != nil {
 		m.catalog = m.catalog[:0]
 	}
 }
@@ -178,11 +181,14 @@ func (m *sheetLocal) rawAt(h int64, hash [32]byte, header []byte, needHeader boo
 	if h < m.catalogFrom || h >= m.catalogEnd {
 		m.loadShard(h)
 	}
-	pos := int(h-m.catalogFrom) * rawSegmentMapBytes
-	if pos+rawSegmentMapBytes > len(m.catalog) {
+	if m.catalogWidth == 0 {
+		return nil, nil
+	}
+	pos := int(h-m.catalogFrom) * m.catalogWidth
+	if pos+m.catalogWidth > len(m.catalog) {
 		return header, nil
 	}
-	raw := m.catalog[pos : pos+rawSegmentMapBytes]
+	raw := m.catalog[pos : pos+m.catalogWidth]
 	if !bytes.Equal(raw[12:44], hash[:]) {
 		return header, nil
 	}

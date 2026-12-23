@@ -116,3 +116,71 @@ func TestRC10EmptyProfileHasNoImplicitIndexes(t *testing.T) {
 		t.Fatal("empty lookup should not initialize storage", files, e)
 	}
 }
+
+func TestRC10StoragePin(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, rc10ProfileFile)
+	read := func() string {
+		b, e := os.ReadFile(marker)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return string(b)
+	}
+	if err := os.WriteFile(marker, []byte(rc10ProfileV3), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rc10Profile(t.TempDir(), dir); err != nil || read() != rc10ProfileV3 {
+		t.Fatal("probing changed a profile", err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := pinRC10Storage(dir); err != nil || read() != rc10ProfileData || read() == rc10ProfileV3 {
+			t.Fatal("failed to protect current profile", err)
+		}
+		if _, err := rc10Profile(t.TempDir(), dir); err != nil {
+			t.Fatal("current reader", err)
+		}
+	}
+	if err := os.WriteFile(marker, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := pinRC10Storage(dir); err == nil || read() != "{}" {
+		t.Fatal("accepted or changed unknown profile")
+	}
+}
+
+func TestRC10FreshProfileSkipsEmptyCache(t *testing.T) {
+	a := &app{dataDir: t.TempDir()}
+	for i := 0; i < 2; i++ {
+		a.loadCacheIndex()
+		a.knowledgeMu.Lock()
+		pending := a.cacheWritePending
+		a.knowledgeMu.Unlock()
+		if pending {
+			t.Fatal("scheduled an empty cache save")
+		}
+		if e := a.saveCacheIndex(); e != nil {
+			t.Fatal(e)
+		}
+		if _, e := os.Stat(a.cacheIndexPath()); !os.IsNotExist(e) {
+			t.Fatal("wrote empty legacy cache", e)
+		}
+	}
+	a.cacheIndex.Tx["known"] = txLocation{Height: 21}
+	a.cacheIndex.PrivateTx["known"] = true
+	if err := a.saveCacheIndex(); err != nil {
+		t.Fatal(err)
+	}
+	a.loadCacheIndex()
+	if !a.cacheIndex.PrivateTx["known"] || a.cacheIndex.Tx["known"].Height != 21 {
+		t.Fatal("lost a private observation")
+	}
+	a.cacheIndex = newCacheIndex()
+	if err := a.saveCacheIndex(); err != nil {
+		t.Fatal(err)
+	}
+	a.loadCacheIndex()
+	if len(a.cacheIndex.Tx) != 0 || len(a.cacheIndex.PrivateTx) != 0 {
+		t.Fatal("cleared observation resurrected")
+	}
+}

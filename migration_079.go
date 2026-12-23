@@ -165,23 +165,24 @@ func migration079Scan(root string, headers []byte, visit func(blockView) error) 
 		if !strings.HasPrefix(name, "catalog") {
 			continue
 		}
-		var shard uint32
-		if _, err := fmt.Sscanf(name, "catalog%08d.dat", &shard); err != nil || name != fmt.Sprintf("catalog%08d.dat", shard) {
+		shard, valid := rawHeightShard(name)
+		width := rawMapWidth(name)
+		if !valid {
 			return result, fmt.Errorf("unsupported raw catalogue %q", name)
 		}
-		data, err := recipeStoreReadBounded(filepath.Join(dir, name), rawSegmentMapRows*rawSegmentMapBytes)
-		if err != nil || len(data)%rawSegmentMapBytes != 0 {
+		data, err := recipeStoreReadBounded(filepath.Join(dir, name), rawSegmentMapRows*int64(width))
+		if err != nil || len(data)%width != 0 {
 			return result, fmt.Errorf("unreadable or truncated catalogue %q", name)
 		}
-		for i := 0; i < len(data); i += rawSegmentMapBytes {
-			raw := data[i : i+rawSegmentMapBytes]
-			if bytes.Equal(raw, make([]byte, rawSegmentMapBytes)) {
+		for i := 0; i < len(data); i += width {
+			raw := data[i : i+width]
+			if bytes.Equal(raw, make([]byte, width)) {
 				continue
 			}
 			row, ok := decodeRawBodyCatalog(raw)
-			h := int64(shard)*rawSegmentMapRows + int64(i/rawSegmentMapBytes)
+			h := int64(shard)*rawSegmentMapRows + int64(i/width)
 			if !ok || row.Height != h {
-				return result, fmt.Errorf("invalid GWC3 catalogue slot %d", h)
+				return result, fmt.Errorf("invalid Raw catalogue slot %d", h)
 			}
 			if pruned[row.Location] {
 				continue

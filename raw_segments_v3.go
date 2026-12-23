@@ -21,7 +21,6 @@ import (
 const rawSegmentBytes int64 = 128 << 20
 const rawSegmentBlockBytes = 4000000
 const rawSegmentFrameBytes = 52
-const rawSegmentMapBytes = 128
 const rawSegmentMapRows = 4096
 
 var rawSegmentMu sync.Mutex

@@ -74,32 +74,34 @@ func (j *import079Job) scanCatalog(root string, visit func(rawSegmentInventoryRo
 	for _, p := range state.Locations {
 		pruned[p] = true
 	}
-	var zero [rawSegmentMapBytes]byte
+	var zero [rawLegacyMapBytes]byte
 	for _, entry := range files {
 		name := entry.Name()
 		if !strings.HasPrefix(name, "catalog") || !strings.HasSuffix(name, ".dat") {
 			continue
 		}
-		var part int64
-		if _, e = fmt.Sscanf(name, "catalog%d.dat", &part); e != nil || part < 0 || part > int64(len(j.head)/80)/rawSegmentMapRows || name != fmt.Sprintf("catalog%08d.dat", part) {
+		shard, valid := rawHeightShard(name)
+		part := int64(shard)
+		width := rawMapWidth(name)
+		if !valid || part > int64(len(j.head)/80)/rawSegmentMapRows {
 			return fmt.Errorf("invalid Raw catalog %s", name)
 		}
-		d, err := import079Read(filepath.Join(dir, name), rawSegmentMapRows*rawSegmentMapBytes)
+		d, err := import079Read(filepath.Join(dir, name), rawSegmentMapRows*int64(width))
 		if err != nil {
 			return err
 		}
-		if len(d)%rawSegmentMapBytes != 0 {
+		if len(d)%width != 0 {
 			return fmt.Errorf("torn Raw catalog %s", name)
 		}
-		for i := 0; i < len(d); i += rawSegmentMapBytes {
-			n := part*rawSegmentMapRows + int64(i/rawSegmentMapBytes)
-			if i%(256*rawSegmentMapBytes) == 0 {
+		for i := 0; i < len(d); i += width {
+			n := part*rawSegmentMapRows + int64(i/width)
+			if i%(256*width) == 0 {
 				if e = j.event("Check raw catalog", "Height and header identity", n, int64(len(j.flags))); e != nil {
 					return e
 				}
 			}
-			b := d[i : i+rawSegmentMapBytes]
-			if bytes.Equal(b, zero[:]) {
+			b := d[i : i+width]
+			if bytes.Equal(b, zero[:width]) {
 				continue
 			}
 			row, ok := decodeRawBodyCatalog(b)
@@ -165,16 +167,17 @@ func (j *import079Job) inventoryRaw() error {
 		if !strings.HasPrefix(name, "hash") || !strings.HasSuffix(name, ".dat") {
 			continue
 		}
+		width := rawMapWidth(name)
 		b, err := import079Read(filepath.Join(dir, name), 32<<20)
 		if err != nil {
 			return err
 		}
-		if len(b)%rawSegmentMapBytes != 0 {
+		if len(b)%width != 0 {
 			return fmt.Errorf("incomplete Raw hash record in %s", name)
 		}
-		for i := 0; i < len(b); i += rawSegmentMapBytes {
-			row, ok := decodeRawBodyCatalog(b[i : i+rawSegmentMapBytes])
-			if !ok || "hash"+row.Hash[62:]+".dat" != name {
+		for i := 0; i < len(b); i += width {
+			row, ok := decodeRawBodyCatalog(b[i : i+width])
+			if !ok || "hash"+row.Hash[62:]+".dat" != rawCatalogBase(name) {
 				return fmt.Errorf("invalid Raw hash record in %s", name)
 			}
 			if row.Height >= 0 && row.Height < int64(len(j.flags)) && j.flags[row.Height]&import079Raw != 0 {

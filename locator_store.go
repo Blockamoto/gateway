@@ -20,7 +20,7 @@ import (
 // owner is distinct from permanent coverage of the same track. A small intent
 // list lets the next writer finish cleanup on either side of a power loss.
 const locatorDirectory = "locators-v1"
-const locatorFormat = 3
+const locatorFormat = 4
 const locatorHeadLimit = 32 << 20
 
 type locatorHead struct {
@@ -41,20 +41,20 @@ func locatorPath(p tableStorePin, id, file string) string {
 }
 func (h locatorHead) digest() string { h.Revision = ""; return indexDigest(h) }
 func (h locatorHead) valid() bool {
-	if !isLocator(h.ID) || h.Version != locatorFormat || len(h.Pieces)+len(h.Runs) > 100000 || h.Revision != h.digest() {
+	if !isLocator(h.ID) || (h.Version != locatorFormat && h.Version != 3) || len(h.Pieces)+len(h.Runs) > 100000 || h.Revision != h.digest() {
 		return false
 	}
 	var expected, indexed int64
 	names := make(map[string]bool, len(h.Pieces)+len(h.Runs))
 	for _, run := range h.Runs {
-		if !run.Search || !run.valid(h.ID) || names[run.Name] {
+		if (h.Version == 3 && run.Compact) || !run.Search || !run.valid(h.ID) || names[run.Name] {
 			return false
 		}
 		names[run.Name] = true
 		indexed += run.Rows
 	}
 	for i, r := range h.Pieces {
-		if r.Search || !r.valid(h.ID) || names[r.Name] {
+		if (h.Version == 3 && r.Compact) || r.Search || !r.valid(h.ID) || names[r.Name] {
 			return false
 		}
 		names[r.Name] = true
@@ -332,7 +332,7 @@ func locatorCombine(prior []locatorPiece, fresh *locatorPart) ([]locatorPiece, l
 			total.From = x.From
 			total.VoutZeros = min(total.VoutZeros, x.VoutZeros)
 			total.Rows += x.Rows
-			total.Data += x.Data
+			total.Data += x.logicalData(fresh.id)
 		}
 		if !fits || total.count() > blockLimit || total.bytes(fresh.id) > byteLimit {
 			break
@@ -375,6 +375,7 @@ func (h locatorHead) append(ctx context.Context, p tableStorePin, t fieldRunTrac
 			}
 			if r.From < cutoff {
 				trimmed := r
+				trimmed.Data, trimmed.Compact, trimmed.Packed = r.logicalData(h.ID), false, 0
 				trimmed.From = cutoff
 				add = append(add, locatorWrite{replace: trimmed, inputs: []locatorPiece{r}})
 				continue
@@ -437,7 +438,7 @@ func (h locatorHead) position(ctx context.Context, p tableStorePin, t blockTarge
 			if e != nil {
 				return out, e
 			}
-			data, e := part.block(t.Height)
+			data, e := part.block(t.Height, t)
 			part.close()
 			if e != nil {
 				return out, e

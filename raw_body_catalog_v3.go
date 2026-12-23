@@ -14,50 +14,107 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"./internal/updateapply"
 )
 
 var errRawCatalogPruned = errors.New("Raw body membership was logically pruned")
 
+// The file spelling identifies the slot size even when a sparse height
+// shard begins with a hole. Never append a different stride to an old file.
+// Existing shards stay writable. Newly created shards use compact rows.
+const (
+	rawLegacyMapBytes  = 128
+	rawSegmentMapBytes = 100
+	rawCompactSuffix   = ".c4.dat"
+)
+
+func rawCatalogPath(dir, stem string) string {
+	legacy := filepath.Join(dir, stem+".dat")
+	if _, err := os.Lstat(legacy); !os.IsNotExist(err) {
+		return legacy
+	}
+	return filepath.Join(dir, stem+rawCompactSuffix)
+}
+func rawMapWidth(path string) int {
+	if strings.HasSuffix(path, rawCompactSuffix) {
+		return rawSegmentMapBytes
+	}
+	return rawLegacyMapBytes
+}
+func rawCatalogBase(name string) string {
+	if stem, ok := strings.CutSuffix(name, rawCompactSuffix); ok {
+		return stem + ".dat"
+	}
+	return name
+}
+func rawHeightShard(name string) (uint32, bool) {
+	var shard uint32
+	base := rawCatalogBase(name)
+	_, err := fmt.Sscanf(base, "catalog%08d.dat", &shard)
+	return shard, err == nil && base == fmt.Sprintf("catalog%08d.dat", shard)
+}
+func rawHashShard(name string) bool {
+	base := rawCatalogBase(name)
+	if len(base) != 10 || !strings.HasPrefix(base, "hash") || !strings.HasSuffix(base, ".dat") {
+		return false
+	}
+	_, err := hex.DecodeString(base[4:6])
+	return err == nil
+}
 func rawBodyCatalogHeightPath(root string, h int64) string {
-	return filepath.Join(rawSegmentDir(root), fmt.Sprintf("catalog%08d.dat", h/rawSegmentMapRows))
+	return rawCatalogPath(rawSegmentDir(root), fmt.Sprintf("catalog%08d", h/rawSegmentMapRows))
 }
 func rawBodyCatalogHashPath(root, hash string) string {
-	return filepath.Join(rawSegmentDir(root), "hash"+hash[len(hash)-2:]+".dat")
+	return rawCatalogPath(rawSegmentDir(root), "hash"+hash[len(hash)-2:])
 }
 func encodeRawBodyCatalog(height int64, hash string, r *indexedRawBody, count uint64) ([]byte, error) {
-	if height < -1 || !validHash(hash) || r == nil || r.Segment == nil || count == 0 || count > 100000 {
+	return encodeRawCatalogWidth(rawSegmentMapBytes, height, hash, r, count)
+}
+func encodeRawCatalogWidth(width int, height int64, hash string, r *indexedRawBody, count uint64) ([]byte, error) {
+	if (width != rawSegmentMapBytes && width != rawLegacyMapBytes) || height < -1 || !validHash(hash) || r == nil || r.Segment == nil || count == 0 || count > 100000 {
 		return nil, fmt.Errorf("invalid sparse Raw catalog row")
 	}
-	b := make([]byte, rawSegmentMapBytes)
-	copy(b, []byte("GWC3"))
+	b := make([]byte, width)
+	copy(b, "GWC4")
+	if width == rawLegacyMapBytes {
+		copy(b, "GWC3")
+	}
 	binary.LittleEndian.PutUint64(b[4:], uint64(height))
 	h, _ := displayHashRaw(hash)
 	copy(b[12:], h[:])
 	binary.LittleEndian.PutUint32(b[44:], uint32(count))
-	binary.LittleEndian.PutUint32(b[76:], r.Segment.File)
-	binary.LittleEndian.PutUint64(b[80:], uint64(r.Segment.Offset))
-	binary.LittleEndian.PutUint32(b[88:], uint32(r.Bytes))
+	// The last 52 bytes are identical in both formats. V3 reserved 28
+	// bytes after the transaction count. The checksum covers the entire row.
+	tail := b[width-52:]
+	binary.LittleEndian.PutUint32(tail, uint32(r.Segment.File))
+	binary.LittleEndian.PutUint64(tail[4:], uint64(r.Segment.Offset))
+	binary.LittleEndian.PutUint32(tail[12:], uint32(r.Bytes))
 	sum, e := hex.DecodeString(r.SHA256)
 	if e != nil || len(sum) != 32 {
 		return nil, fmt.Errorf("invalid raw digest")
 	}
-	copy(b[92:], sum)
-	binary.LittleEndian.PutUint32(b[124:], crc32.ChecksumIEEE(b[:124]))
+	copy(tail[16:], sum)
+	binary.LittleEndian.PutUint32(tail[48:], crc32.ChecksumIEEE(b[:width-4]))
 	return b, nil
 }
+
 func decodeRawBodyCatalog(b []byte) (rawSegmentInventoryRow, bool) {
 	var r rawSegmentInventoryRow
-	if len(b) != rawSegmentMapBytes || !bytes.Equal(b[:4], []byte("GWC3")) || binary.LittleEndian.Uint32(b[124:]) != crc32.ChecksumIEEE(b[:124]) {
+	if !(len(b) == rawSegmentMapBytes && string(b[:4]) == "GWC4" || len(b) == rawLegacyMapBytes && string(b[:4]) == "GWC3") {
+		return r, false
+	}
+	tail := b[len(b)-52:]
+	if binary.LittleEndian.Uint32(tail[48:]) != crc32.ChecksumIEEE(b[:len(b)-4]) {
 		return r, false
 	}
 	r.Height = int64(binary.LittleEndian.Uint64(b[4:]))
 	r.Hash = reverseHex(b[12:44])
 	r.Count = uint64(binary.LittleEndian.Uint32(b[44:]))
-	r.Location = rawSegmentLocation{File: binary.LittleEndian.Uint32(b[76:]), Offset: int64(binary.LittleEndian.Uint64(b[80:]))}
-	r.Bytes = int64(binary.LittleEndian.Uint32(b[88:]))
-	r.SHA256 = hex.EncodeToString(b[92:124])
+	r.Location = rawSegmentLocation{File: binary.LittleEndian.Uint32(tail), Offset: int64(binary.LittleEndian.Uint64(tail[4:]))}
+	r.Bytes = int64(binary.LittleEndian.Uint32(tail[12:]))
+	r.SHA256 = hex.EncodeToString(tail[16:48])
 	return r, r.Height >= -1 && r.Count > 0 && r.Count <= 100000 && r.Bytes >= 81 && r.Bytes <= rawSegmentBlockBytes && r.Location.Offset >= 0 && r.Location.Offset <= rawSegmentBytes-r.Bytes-rawSegmentFrameBytes
 }
 
@@ -86,8 +143,8 @@ func rawBodyCatalogRow(ctx context.Context, root string, target blockTarget) (ra
 		}
 		f, e := os.Open(p)
 		if e == nil {
-			b := make([]byte, rawSegmentMapBytes)
-			_, er := f.ReadAt(b, (target.Height%rawSegmentMapRows)*rawSegmentMapBytes)
+			b := make([]byte, rawMapWidth(p))
+			_, er := f.ReadAt(b, (target.Height%rawSegmentMapRows)*int64(len(b)))
 			f.Close()
 			if er == nil {
 				r, ok := decodeRawBodyCatalog(b)
@@ -126,22 +183,24 @@ func rawBodyCatalogRow(ctx context.Context, root string, target blockTarget) (ra
 	if e != nil {
 		return zero, false, e
 	}
-	end := st.Size() / rawSegmentMapBytes * rawSegmentMapBytes // ignore a torn tail
+	width := rawMapWidth(p)
+	step := int64(width)
+	end := st.Size() / step * step // ignore a torn tail
 	var buf [64 << 10]byte
 	for end > 0 {
 		if e = ctx.Err(); e != nil {
 			return zero, false, e
 		}
-		start := max(int64(0), end-int64(len(buf)))
+		start := max(int64(0), end-(int64(len(buf))/step)*step)
 		chunk := buf[:end-start]
 		if _, e = f.ReadAt(chunk, start); e != nil {
 			return zero, false, e
 		}
-		for off := len(chunk) - rawSegmentMapBytes; off >= 0; off -= rawSegmentMapBytes {
+		for off := len(chunk) - width; off >= 0; off -= width {
 			if e = ctx.Err(); e != nil {
 				return zero, false, e
 			}
-			b := chunk[off : off+rawSegmentMapBytes]
+			b := chunk[off : off+width]
 			if !bytes.Equal(b[12:44], want[:]) {
 				continue
 			}
@@ -191,11 +250,12 @@ func rawBodyPublicationGuard(ctx context.Context, guard func() error) error {
 	return nil
 }
 func writeRawBodyCatalogLocked(ctx context.Context, root string, v blockView, record *bitcoinIndexBlock, guard func() error) error {
-	row, e := encodeRawBodyCatalog(v.Height, v.Hash, record.RawBody, record.TransactionCount)
+	hashPath := rawBodyCatalogHashPath(root, v.Hash)
+	width := int64(rawMapWidth(hashPath))
+	row, e := encodeRawCatalogWidth(int(width), v.Height, v.Hash, record.RawBody, record.TransactionCount)
 	if e != nil {
 		return e
 	}
-	hashPath := rawBodyCatalogHashPath(root, v.Hash)
 	if e = updateapply.CheckPath(hashPath); e != nil {
 		return e
 	}
@@ -204,11 +264,11 @@ func writeRawBodyCatalogLocked(ctx context.Context, root string, v blockView, re
 		return e
 	}
 	st, e := f.Stat()
-	if e != nil || !st.Mode().IsRegular() || st.Size()+rawSegmentMapBytes > 32<<20 {
+	if e != nil || !st.Mode().IsRegular() || (st.Size()+width-1)/width*width+width > 32<<20 {
 		f.Close()
 		return fmt.Errorf("Raw hash-catalog writer budget reached")
 	}
-	off := (st.Size() + rawSegmentMapBytes - 1) / rawSegmentMapBytes * rawSegmentMapBytes
+	off := (st.Size() + width - 1) / width * width
 	if e = rawBodyPublicationGuard(ctx, guard); e != nil {
 		f.Close()
 		return e
@@ -231,6 +291,19 @@ func writeRawBodyCatalogLocked(ctx context.Context, root string, v blockView, re
 }
 func writeRawBodyHeightLocked(ctx context.Context, root string, height int64, row []byte, guard func() error) error {
 	path := rawBodyCatalogHeightPath(root, height)
+	width := int64(rawMapWidth(path))
+	if len(row) != int(width) {
+		// Hash and height shards rotate independently.
+		r, ok := decodeRawBodyCatalog(row)
+		if !ok || r.Height != height {
+			return fmt.Errorf("invalid Raw directory conversion")
+		}
+		var err error
+		row, err = encodeRawCatalogWidth(int(width), height, r.Hash, &indexedRawBody{Bytes: int(r.Bytes), Segment: &r.Location, SHA256: r.SHA256}, r.Count)
+		if err != nil {
+			return err
+		}
+	}
 	if e := updateapply.CheckPath(path); e != nil {
 		return e
 	}
@@ -240,11 +313,11 @@ func writeRawBodyHeightLocked(ctx context.Context, root string, height int64, ro
 	}
 	defer f.Close()
 	st, e := f.Stat()
-	if e != nil || !st.Mode().IsRegular() || st.Size() > rawSegmentMapRows*rawSegmentMapBytes {
+	if e != nil || !st.Mode().IsRegular() || st.Size() > rawSegmentMapRows*width {
 		return fmt.Errorf("invalid Raw height-catalog file")
 	}
-	offset := (height % rawSegmentMapRows) * rawSegmentMapBytes
-	old := make([]byte, rawSegmentMapBytes)
+	offset := (height % rawSegmentMapRows) * width
+	old := make([]byte, width)
 	if _, er := f.ReadAt(old, offset); er == nil && bytes.Equal(old, row) {
 		return nil
 	}
@@ -311,7 +384,18 @@ func retainVerifiedRawBlock(ctx context.Context, root string, v blockView, guard
 						if er != nil {
 							return nil, er
 						}
-						if er = writeRawBodyHeightLocked(ctx, root, v.Height, row, guard); er != nil {
+						var finish func(bool)
+						if len(budgets) > 0 && budgets[0] != nil {
+							finish, er = budgets[0].reserveRaw(ctx, v, 0, false)
+							if er != nil {
+								return nil, er
+							}
+						}
+						er = writeRawBodyHeightLocked(ctx, root, v.Height, row, guard)
+						if finish != nil {
+							finish(er == nil)
+						}
+						if er != nil {
 							return nil, er
 						}
 						rawCoveragePublished(root, v.Height, v.Hash, receipt.Segment.File)
@@ -321,25 +405,37 @@ func retainVerifiedRawBlock(ctx context.Context, root string, v blockView, guard
 			}
 		}
 	}
+	record, e := rawRetries.recover(ctx, root, target, raw, proof)
+	if e != nil {
+		return nil, e
+	}
 	committed := false
 	if len(budgets) > 0 && budgets[0] != nil {
-		finish, err := budgets[0].reserveRaw(ctx, v, int64(len(raw)))
+		bodyCost := int64(len(raw) + rawSegmentFrameBytes)
+		if record != nil {
+			bodyCost = 0
+		}
+		finish, err := budgets[0].reserveRaw(ctx, v, bodyCost, true)
 		if err != nil {
 			return nil, err
 		}
 		defer func() { finish(committed) }()
 	}
-	record, e := appendRawLayoutLocked(ctx, root, v, rawSegmentBytes, 0)
-	if e != nil {
-		return nil, e
-	}
-	if e = ctx.Err(); e != nil {
-		return nil, e
-	}
-	if guard != nil {
-		if e = guard(); e != nil {
+	if record == nil {
+		record, e = appendRawLayoutLocked(ctx, root, v, rawSegmentBytes, 0)
+		if e != nil {
+			// A failed readback or sync can still have left a complete frame.
+			rawRetries = rawRetryWindow{}
 			return nil, e
 		}
+	}
+	defer func() {
+		if !committed {
+			rawRetries.remember(v.Hash, *record.RawBody.Segment)
+		}
+	}()
+	if e = rawBodyPublicationGuard(ctx, guard); e != nil {
+		return nil, e
 	}
 	if e = writeRawBodyCatalogLocked(ctx, root, v, record, guard); e != nil {
 		return nil, e

@@ -201,10 +201,10 @@ func TestLocatorCorruptionIsRejected(t *testing.T) {
 			reader.close()
 			t.Fatal(err)
 		}
-		for _, delta := range []int{0, 3, locatorBlockHeader, len(group) - 1} {
+		for _, delta := range []int{0, 3, locatorBlockHeader - r.omit(h.ID), len(group) - r.omit(h.ID) - 1} {
 			cases[groupStart+delta] = height
 		}
-		groupStart += len(group)
+		groupStart += len(group) - r.omit(h.ID)
 	}
 	reader.close()
 	for at, height := range cases {

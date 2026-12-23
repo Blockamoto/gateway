@@ -39,7 +39,7 @@ func catalogPerfShard(t testing.TB, n int) (string, []byte) {
 
 func TestRawCatalogReverseBatches(t *testing.T) {
 	// Two full 64 KiB batches and five older rows plus an unpublished tail.
-	const n = 2*512 + 5
+	const n = 2*((64<<10)/rawSegmentMapBytes) + 5
 	root, data := catalogPerfShard(t, n)
 	key := catalogPerfTarget(1)
 	path := rawBodyCatalogHashPath(root, key.HashDisplay)
@@ -66,7 +66,7 @@ func TestRawCatalogReverseBatches(t *testing.T) {
 	// an incompatible height. A hash-only request accepts either height.
 	copy(data[516*rawSegmentMapBytes:], catalogPerfRow(t, 516, key))
 	copy(data[517*rawSegmentMapBytes:], catalogPerfRow(t, 517, key))
-	data[517*rawSegmentMapBytes+124] ^= 1
+	data[518*rawSegmentMapBytes-4] ^= 1
 	otherHeight := key
 	otherHeight.Height++
 	copy(data[518*rawSegmentMapBytes:], catalogPerfRow(t, 518, otherHeight))

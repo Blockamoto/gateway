@@ -243,14 +243,29 @@ var errIndexBackpressure = errors.New("Waiting for the selected fields to catch 
 
 // Serialised by rawSegmentMu. Bound network lead by bytes, with periodic
 // filesystem checks instead of walking the archive on each block.
-func (a *app) reserveRaw(ctx context.Context, v blockView, length int64) (func(bool), error) {
-	size := length + rawSegmentFrameBytes + rawSegmentMapBytes
+func (a *app) reserveRaw(ctx context.Context, v blockView, bodyCost int64, publishHash bool) (func(bool), error) {
+	size := bodyCost
+	if publishHash {
+		hashPath := rawBodyCatalogHashPath(a.dataDir, v.Hash)
+		step := int64(rawMapWidth(hashPath))
+		// An interrupted reverse row is left in place. The next write
+		// rounds up to a whole-row boundary before appending a new row.
+		size += step + (step-existingSize(hashPath)%step)%step
+	}
 	if v.Height >= 0 {
-		end := (v.Height%rawSegmentMapRows + 1) * rawSegmentMapBytes
-		size += max(0, end-existingSize(rawBodyCatalogHeightPath(a.dataDir, v.Height)))
+		catalog := rawBodyCatalogHeightPath(a.dataDir, v.Height)
+		end := (v.Height%rawSegmentMapRows + 1) * int64(rawMapWidth(catalog))
+		size += max(0, end-existingSize(catalog))
+	}
+	if size == 0 {
+		return func(bool) {}, nil
 	}
 	cursor := filepath.Join(rawSegmentDir(a.dataDir), "writer.json")
-	before := existingSize(cursor)
+	var before, allowance int64
+	if bodyCost > 0 {
+		before = existingSize(cursor)
+		allowance = 64
+	}
 	view := a.fieldRun.snapshot()
 	b := &a.indexSpace
 	b.mu.Lock()
@@ -281,7 +296,7 @@ func (a *app) reserveRaw(ctx context.Context, v blockView, length int64) (func(b
 	if free < uint64(size+estimate+2*tableStoreHeadroom) {
 		return nil, fmt.Errorf("%w to save full blocks and finish pending work. Free space before continuing", errTableStoreFull)
 	}
-	ticket, err := a.reserveIndex(ctx, "", size+64, estimate)
+	ticket, err := a.reserveIndex(ctx, "", size+allowance, estimate)
 	if err != nil {
 		return nil, err
 	}
@@ -291,7 +306,10 @@ func (a *app) reserveRaw(ctx context.Context, v blockView, length int64) (func(b
 			a.refreshIndexUsage()
 			return
 		}
-		charged := size + existingSize(cursor) - before
+		charged := size
+		if bodyCost > 0 {
+			charged += existingSize(cursor) - before
+		}
 		ticket.finish(charged)
 		b.mu.Lock()
 		b.rawFree -= min(b.rawFree, uint64(max(0, charged)))

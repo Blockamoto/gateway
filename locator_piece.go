@@ -22,8 +22,9 @@ import (
 
 const (
 	locatorMagic      = "GWLOC10\x03"
+	locatorV4Magic    = "GWLOC10\x04"
 	locatorGroupEntry = 36 // end in the first section, SHA-256
-	locatorPageEntry  = 40 // first/last 32 prefix bits, SHA-256
+	locatorPageEntry  = 40 // first prefix or spender page end, last prefix, SHA-256
 	locatorPageRows   = 128
 	locatorMaxHeights = 32768
 	locatorMaxPiece   = 2 << 30
@@ -40,6 +41,8 @@ type locatorPiece struct {
 	Directory  string
 	Low, High  uint32 `json:",omitempty"`
 	VoutZeros  uint8  `json:",omitempty"` // common leading zero bytes in every big-endian output number
+	Compact    bool   `json:",omitempty"` // v4. Old pieces retain their own encoding until replaced.
+	Packed     int64  `json:",omitempty"` // physical bytes in v4 spender key pages
 }
 
 func (r locatorPiece) count() int {
@@ -55,7 +58,7 @@ func (r locatorPiece) pages(id string) int {
 	return int((r.Rows + locatorPageRows - 1) / locatorPageRows)
 }
 func (r locatorPiece) bytes(id string) int64 {
-	return int64(len(locatorMagic)) + r.Data + r.Rows*int64(r.width(id)) + int64(r.directorySize(id))
+	return int64(len(locatorMagic)) + r.Data + r.keyBytes(id) + int64(r.directorySize(id))
 }
 func (r locatorPiece) valid(id string) bool {
 	if r.VoutZeros > 4 || r.VoutZeros > 0 && (id != locatorSpenders || !r.Search && r.Owner == "") {
@@ -64,12 +67,16 @@ func (r locatorPiece) valid(id string) bool {
 	if !recipeStoreHashValid(r.Name) || !recipeStoreHashValid(r.Directory) || r.From < 0 || r.To < r.From || r.To > 1<<31-1 {
 		return false
 	}
+	if r.Rows < 0 || r.Rows > 1<<31 || r.Packed < 0 || r.Packed > r.Rows*int64(r.width(id)) ||
+		(r.Packed != 0) != (r.Compact && id == locatorSpenders && r.width(id) > 0 && r.Rows > 0) {
+		return false
+	}
 	if r.Search {
-		return locatorKeyWidth(id) > 0 && r.Rows > 0 && r.Rows <= 1<<31 && r.Data == 0 && r.Keep == 0 && r.Owner == "" && r.Tip == "" && r.Low <= r.High && r.bytes(id) <= locatorMaxPiece
+		return locatorKeyWidth(id) > 0 && r.Rows > 0 && r.Data == 0 && r.Keep == 0 && r.Owner == "" && r.Tip == "" && r.Low <= r.High && r.bytes(id) <= locatorMaxPiece
 	}
 	if !recipeStoreHashValid(r.Tip) || r.Low != 0 || r.High != 0 ||
 		r.To-r.From >= locatorMaxHeights ||
-		r.Rows < 0 || r.Rows > 1<<31 || r.Data < int64(locatorBlockHeader*r.count()) || r.Data > locatorMaxPiece ||
+		r.Data < int64((locatorBlockHeader-r.omit(id))*r.count()) || r.Data > locatorMaxPiece ||
 		r.Keep < 0 || r.Keep > tableWindowMax || r.Keep == 0 && r.Owner != "" || r.Keep > 0 && (!recipeStoreHashValid(r.Owner) || r.count() > r.Keep) {
 		return false
 	}
@@ -83,9 +90,13 @@ type locatorPart struct {
 	batch                *locatorBatch
 	dir                  []byte
 	groups, keys, middle locatorLeaf
+	headers              locatorHeaderWindow
 }
 
 func (r *locatorPart) close() {
+	if r.headers.file != nil {
+		r.headers.file.Close()
+	}
 	if r.file != nil {
 		r.file.Close()
 	}
@@ -103,7 +114,7 @@ func (r locatorPiece) open(p tableStorePin, id string) (*locatorPart, error) {
 	if err != nil {
 		return nil, errLocatorDamage
 	}
-	part := &locatorPart{locatorPiece: r, id: id, file: f}
+	part := &locatorPart{locatorPiece: r, id: id, file: f, headers: locatorHeaderWindow{path: p.app.headersPath}}
 	ok := false
 	defer func() {
 		if !ok {
@@ -115,7 +126,7 @@ func (r locatorPiece) open(p tableStorePin, id string) (*locatorPart, error) {
 		return nil, errLocatorDamage
 	}
 	var magic [len(locatorMagic)]byte
-	if _, e := f.ReadAt(magic[:], 0); e != nil || string(magic[:]) != locatorMagic {
+	if _, e := f.ReadAt(magic[:], 0); e != nil || string(magic[:]) != r.magic() {
 		return nil, errLocatorDamage
 	}
 	n := r.initialBytes(id)
@@ -127,7 +138,7 @@ func (r locatorPiece) open(p tableStorePin, id string) (*locatorPart, error) {
 	return part, nil
 }
 
-func (r *locatorPart) block(height int64) ([]byte, error) {
+func (r *locatorPart) block(height int64, selected ...blockTarget) ([]byte, error) {
 	if height < r.From || height > r.To {
 		return nil, errLocatorOrdinal
 	}
@@ -148,31 +159,35 @@ func (r *locatorPart) block(height int64) ([]byte, error) {
 		return nil, e
 	}
 	end := binary.LittleEndian.Uint32(ent)
-	if idx == r.count()-1 && int64(end) != r.Data || end <= start || int64(end) > r.Data || end-start > coreBlockMessageBytes || end-start < locatorBlockHeader {
+	missing := r.omit(r.id)
+	if idx == r.count()-1 && int64(end) != r.Data || end <= start || int64(end) > r.Data || int64(end-start)+int64(missing) > coreBlockMessageBytes || int(end-start)+missing < locatorBlockHeader {
 		return nil, errLocatorDamage
 	}
-	data := make([]byte, end-start)
-	if _, err := r.file.ReadAt(data, int64(len(locatorMagic))+int64(start)); err != nil || sha256.Sum256(data) != [32]byte(ent[4:]) {
+	data := make([]byte, int(end-start)+missing)
+	if _, err := r.file.ReadAt(data[missing:], int64(len(locatorMagic))+int64(start)); err != nil {
+		return nil, errLocatorDamage
+	}
+	if missing != 0 {
+		if err := r.restore(data, height, selected); err != nil {
+			return nil, err
+		}
+	}
+	if sha256.Sum256(data) != [32]byte(ent[4:]) {
 		return nil, errLocatorDamage
 	}
 	return data, nil
 }
 
 func (r *locatorPart) page(i int) ([]byte, error) {
-	if i < 0 || i >= r.pages(r.id) || r.file == nil {
+	start, end, digest, err := r.keySpan(i)
+	if err != nil {
+		return nil, err
+	}
+	data := make([]byte, end-start)
+	if _, err = r.file.ReadAt(data, int64(len(locatorMagic))+r.Data+start); err != nil || sha256.Sum256(data) != digest {
 		return nil, errLocatorDamage
 	}
-	width := r.width(r.id)
-	first := int64(i) * locatorPageRows
-	ent, e := r.pageEntry(i)
-	if e != nil {
-		return nil, e
-	}
-	data := make([]byte, int(min(locatorPageRows, r.Rows-first))*width)
-	if _, err := r.file.ReadAt(data, int64(len(locatorMagic))+r.Data+first*int64(width)); err != nil || sha256.Sum256(data) != [32]byte(ent[8:]) {
-		return nil, errLocatorDamage
-	}
-	return data, nil
+	return r.expandPage(i, data, nil)
 }
 
 func (r *locatorPart) eachMatch(ctx context.Context, key []byte, visit func([]byte) error) error {
@@ -198,7 +213,7 @@ func (r *locatorPart) eachMatch(ctx context.Context, key []byte, visit func([]by
 		if err != nil {
 			return err
 		}
-		if bytes.Compare(bound[:4], key[:4]) > 0 {
+		if r.Packed == 0 && bytes.Compare(bound[:4], key[:4]) > 0 {
 			break
 		}
 		if err := ctx.Err(); err != nil {
@@ -231,40 +246,53 @@ func (r *locatorPart) eachMatch(ctx context.Context, key []byte, visit func([]by
 const locatorMergePages = 32
 
 type locatorCursor struct {
-	part            *locatorPart
-	minHeight       int64
-	row, page       int
-	buf, next       []byte
-	buffer, pending []byte
-	decoded         locatorKey
+	part                     *locatorPart
+	minHeight                int64
+	row, page                int
+	buf, next                []byte
+	buffer, pending, scratch []byte
+	decoded                  locatorKey
 }
 
 func (c *locatorCursor) readPage() error {
 	r := c.part
-	width := r.width(r.id)
-	if width == 0 || r.file == nil || c.page >= r.pages(r.id) {
-		return errLocatorDamage
+	start, end, digest, err := r.keySpan(c.page)
+	if err != nil {
+		return err
 	}
 	if len(c.pending) == 0 {
-		first := int64(c.page) * locatorPageRows
-		n := int(min(locatorMergePages*locatorPageRows, r.Rows-first)) * width
-		if cap(c.buffer) < n {
+		last := min(c.page+locatorMergePages, r.pages(r.id)) - 1
+		until := end
+		if last > c.page {
+			_, until, _, err = r.keySpan(last)
+			if err != nil {
+				return err
+			}
+		}
+		n := until - start
+		if n <= 0 || n > int64(locatorMergePages*locatorPageRows*r.width(r.id)) {
+			return errLocatorDamage
+		}
+		if int64(cap(c.buffer)) < n {
 			c.buffer = make([]byte, n)
 		}
 		c.pending = c.buffer[:n]
-		if _, e := r.file.ReadAt(c.pending, int64(len(locatorMagic))+r.Data+first*int64(width)); e != nil {
+		if _, e := r.file.ReadAt(c.pending, int64(len(locatorMagic))+r.Data+start); e != nil {
 			return errLocatorDamage
 		}
 	}
-	entry, e := r.pageEntry(c.page)
-	if e != nil {
-		return e
-	}
-	n := min(locatorPageRows*width, len(c.pending))
-	if sha256.Sum256(c.pending[:n]) != [32]byte(entry[8:]) {
+	n := end - start
+	if n > int64(len(c.pending)) || sha256.Sum256(c.pending[:n]) != digest {
 		return errLocatorDamage
 	}
-	c.buf, c.pending = c.pending[:n], c.pending[n:]
+	c.buf, err = r.expandPage(c.page, c.pending[:n], c.scratch)
+	if err != nil {
+		return err
+	}
+	if len(c.buf) > int(n) {
+		c.scratch = c.buf[:0]
+	}
+	c.pending = c.pending[n:]
 	c.page++
 	return nil
 }
@@ -358,9 +386,17 @@ func (r *locatorPiece) publishStream(ctx context.Context, p tableStorePin, id st
 	if (len(parts) == 0 && stream == nil) || r.To < r.From || !r.Search && r.To-r.From >= locatorMaxHeights || r.bytes(id) > locatorMaxPiece {
 		return errLocatorDamage
 	}
-	return p.publish(ctx, locatorPath(p, id, r.Name+".loc"), r.bytes(id), func(dst io.Writer) error {
+	if !r.Compact {
+		r.Compact = true
+		r.Data -= int64(r.omit(id) * r.count())
+	}
+	r.Packed = 0
+	if r.Data < 0 || r.bytes(id) > locatorMaxPiece {
+		return errLocatorDamage
+	}
+	return p.publishMeasured(ctx, locatorPath(p, id, r.Name+".loc"), r.bytes(id), func() int64 { return r.bytes(id) }, func(dst io.Writer) error {
 		w := bufio.NewWriterSize(dst, int(min(256<<10, r.bytes(id))))
-		if _, err := io.WriteString(w, locatorMagic); err != nil {
+		if _, err := io.WriteString(w, r.magic()); err != nil {
 			return err
 		}
 		footer := make([]byte, 0, r.directorySize(id))
@@ -386,11 +422,22 @@ func (r *locatorPiece) publishStream(ctx context.Context, p tableStorePin, id st
 					return errLocatorDamage
 				}
 				rows += int64(binary.LittleEndian.Uint32(data[72:]))
-				if _, e = w.Write(data); e != nil {
+				sum := sha256.Sum256(data) // include the original hash and both logical counts
+				if id == locatorTransactions {
+					if !bytes.Equal(data[68:72], data[72:76]) {
+						return errLocatorDamage
+					}
+					if _, e = w.Write(data[32:72]); e != nil {
+						return e
+					}
+					_, e = w.Write(data[76:])
+				} else {
+					_, e = w.Write(data[32:])
+				}
+				if e != nil {
 					return e
 				}
-				sum := sha256.Sum256(data)
-				pos += uint32(len(data))
+				pos += uint32(len(data) - r.omit(id))
 				footer = binary.LittleEndian.AppendUint32(footer, pos)
 				footer = append(footer, sum[:]...)
 				next++
@@ -411,6 +458,7 @@ func (r *locatorPiece) publishStream(ctx context.Context, p tableStorePin, id st
 				}
 			}
 			buf := make([]byte, 0, locatorPageRows*width)
+			var packing []byte
 			for i := int64(0); i < r.Rows; i++ {
 				if len(cursors) == 0 {
 					return errLocatorDamage
@@ -440,11 +488,21 @@ func (r *locatorPiece) publishStream(ctx context.Context, p tableStorePin, id st
 					if err := ctx.Err(); err != nil {
 						return err
 					}
-					if _, err := w.Write(buf); err != nil {
+					payload := buf
+					if id == locatorSpenders {
+						payload = packSpenderPage(buf, width, packing)
+						if len(payload) < len(buf) {
+							packing = payload[:0]
+						}
+						r.Packed += int64(len(payload))
+						footer = binary.LittleEndian.AppendUint32(footer, uint32(r.Packed))
+					} else {
+						footer = append(footer, buf[:4]...)
+					}
+					if _, err := w.Write(payload); err != nil {
 						return err
 					}
-					sum := sha256.Sum256(buf)
-					footer = append(footer, buf[:4]...)
+					sum := sha256.Sum256(payload)
 					footer = append(footer, buf[len(buf)-width:][:4]...)
 					footer = append(footer, sum[:]...)
 					buf = buf[:0]

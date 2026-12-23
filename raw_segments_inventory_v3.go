@@ -44,10 +44,11 @@ func rawSegmentInventoryFiltered(ctx context.Context, root string, filter *index
 		if entry.IsDir() || !strings.HasPrefix(entry.Name(), "catalog") || !strings.HasSuffix(entry.Name(), ".dat") {
 			continue
 		}
-		var shard uint32
-		if _, er := fmt.Sscanf(entry.Name(), "catalog%08d.dat", &shard); er != nil || entry.Name() != fmt.Sprintf("catalog%08d.dat", shard) {
+		shard, ok := rawHeightShard(entry.Name())
+		if !ok {
 			continue
 		}
+		width := int64(rawMapWidth(entry.Name()))
 		base := int64(shard) * rawSegmentMapRows
 		if filter != nil && (filter.From != nil && base+rawSegmentMapRows-1 < *filter.From || filter.To != nil && base > *filter.To) {
 			continue
@@ -61,37 +62,37 @@ func rawSegmentInventoryFiltered(ctx context.Context, root string, filter *index
 			return nil, false, e
 		}
 		st, e := f.Stat()
-		if e != nil || !st.Mode().IsRegular() || st.Size() > rawSegmentMapRows*rawSegmentMapBytes || st.Size()%rawSegmentMapBytes != 0 {
+		if e != nil || !st.Mode().IsRegular() || st.Size() > rawSegmentMapRows*width || st.Size()%width != 0 {
 			f.Close()
 			return nil, false, fmt.Errorf("invalid Raw inventory map")
 		}
 		start, stop := int64(0), st.Size()
 		if filter != nil {
 			if filter.From != nil && *filter.From > base {
-				start = (*filter.From - base) * rawSegmentMapBytes
+				start = (*filter.From - base) * width
 			}
-			if filter.To != nil && *filter.To-base+1 < stop/rawSegmentMapBytes {
-				stop = (*filter.To - base + 1) * rawSegmentMapBytes
+			if filter.To != nil && *filter.To-base+1 < stop/width {
+				stop = (*filter.To - base + 1) * width
 			}
 		}
-		for offset := start; offset < stop; offset += rawSegmentMapBytes {
+		for offset := start; offset < stop; offset += width {
 			if e = ctx.Err(); e != nil {
 				f.Close()
 				return nil, false, e
 			}
-			if remaining < rawSegmentMapBytes || len(out) >= timelineSourceLimit {
+			if remaining < width || len(out) >= timelineSourceLimit {
 				f.Close()
 				return out, false, nil
 			}
-			remaining -= rawSegmentMapBytes
-			raw := make([]byte, rawSegmentMapBytes)
+			remaining -= width
+			raw := make([]byte, width)
 			if _, e = f.ReadAt(raw, offset); e != nil {
 				f.Close()
 				return nil, false, e
 			}
 			r, valid := decodeRawBodyCatalog(raw)
 			if !valid {
-				if !bytes.Equal(raw, make([]byte, rawSegmentMapBytes)) {
+				if !bytes.Equal(raw, make([]byte, width)) {
 					complete = false
 				}
 				continue
@@ -99,7 +100,7 @@ func rawSegmentInventoryFiltered(ctx context.Context, root string, filter *index
 			if r.Height < 0 {
 				continue
 			}
-			if r.Height != base+offset/rawSegmentMapBytes {
+			if r.Height != base+offset/width {
 				complete = false
 				continue
 			}

@@ -28,6 +28,7 @@ func (r locatorPiece) band() int {
 }
 
 func (r *locatorPiece) include(other locatorPiece) {
+	r.Packed = 0 // plan against the uncompressed upper bound
 	r.From = min(r.From, other.From)
 	r.To = max(r.To, other.To)
 	r.Rows += other.Rows
@@ -89,7 +90,7 @@ func planLocatorSearch(runs []locatorPiece, fresh *locatorPart, splitAt int64) (
 
 // Find the ordinal of the first key with a prefix >= prefix. Count the
 // bands before writing so the existing storage budget can reserve each file
-// exactly. This reads at most one data page per cut per sorted source.
+// safely. This reads at most one data page per cut per sorted source.
 func (r *locatorPart) lowerBound(prefix uint32) (int64, error) {
 	if r.batch != nil {
 		if int64(len(r.batch.Keys)) != r.Rows {

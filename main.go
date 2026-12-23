@@ -226,6 +226,9 @@ func main() {
 	profileLock, lockErr := cleanup.Acquire(dataDir)
 	fatalIf(lockErr)
 	defer profileLock.Close()
+	if tableMobileBuild == "" && (tableSeedSHA256 == "" || *dataFlag != "") {
+		fatalIf(pinRC10Storage(dataDir))
+	}
 	if e := cleanup.Mark(dataDir, "profile"); e != nil {
 		fmt.Fprintln(os.Stderr, "Profile ownership warning:", e)
 	}

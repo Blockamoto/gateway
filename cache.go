@@ -163,8 +163,22 @@ func (idx *cacheIndex) reconcileBodies(dir string) {
 	}
 }
 
+// A fresh RC10 profile has neither an old block cache nor its inventory.
+// Do not schedule a recovery worker on startup or create an empty file at
+// shutdown. An existing inventory, even when explicitly empty, still wins
+// over any files left behind in the old cache tree.
+func (a *app) noCacheSource() bool {
+	_, err := os.Lstat(filepath.Join(a.dataDir, "blocks", "json"))
+	return os.IsNotExist(err)
+}
 func (a *app) loadCacheIndex() {
 	b, err := os.ReadFile(a.cacheIndexPath())
+	if os.IsNotExist(err) && a.noCacheSource() {
+		a.cacheMu.Lock()
+		a.cacheIndex = newCacheIndex()
+		a.cacheMu.Unlock()
+		return
+	}
 	if err != nil {
 		a.rebuildCacheIndex()
 		return
@@ -201,6 +215,13 @@ func (a *app) saveCacheIndex() error {
 	a.cacheSaveMu.Lock()
 	defer a.cacheSaveMu.Unlock()
 	a.cacheMu.RLock()
+	idx := &a.cacheIndex
+	if len(idx.Blocks) == 0 && len(idx.Heights) == 0 && len(idx.Tx) == 0 && len(idx.Spends) == 0 && len(idx.PrivateTx) == 0 && len(idx.PrivateSpends) == 0 {
+		if _, err := os.Lstat(a.cacheIndexPath()); os.IsNotExist(err) && a.noCacheSource() {
+			a.cacheMu.RUnlock()
+			return nil
+		}
+	}
 	b, err := json.MarshalIndent(a.cacheIndex, "", "  ")
 	a.cacheMu.RUnlock()
 	if err != nil {

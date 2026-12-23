@@ -249,6 +249,7 @@ type reflowHints struct {
 	base           int64
 	pages          int
 	catalog, heads []byte
+	catalogWidth   int64
 }
 
 func newReflowHints(ctx context.Context, a *app, id uint32, after, through int64) reflowHints {
@@ -276,14 +277,16 @@ func (w *reflowHints) digest(h, offset int64, frame []byte, n int) string {
 	if w.base != base {
 		// Sparse, out-of-order files must not cause unbounded read-ahead.
 		// Stop this optional pass after one segment's worth of catalog reads.
-		if w.pages >= int(rawSegmentBytes)/(rawSegmentMapRows*rawSegmentMapBytes) {
+		if w.pages >= int(rawSegmentBytes)/(rawSegmentMapRows*rawLegacyMapBytes) {
 			return ""
 		}
 		w.pages++
 		// One bounded directory and selected-header read per page. Do not
 		// hold the header lock while transforming or writing the segment.
 		w.base, w.heads = base, nil
-		w.catalog, _ = recipeStoreReadBounded(rawBodyCatalogHeightPath(w.app.dataDir, h), rawSegmentMapRows*rawSegmentMapBytes)
+		path := rawBodyCatalogHeightPath(w.app.dataDir, h)
+		w.catalogWidth = int64(rawMapWidth(path))
+		w.catalog, _ = recipeStoreReadBounded(path, rawSegmentMapRows*w.catalogWidth)
 		w.app.headerChainMu.RLock()
 		lookup, err := w.app.openBlockHashesLocked()
 		if err == nil {
@@ -298,10 +301,10 @@ func (w *reflowHints) digest(h, offset int64, frame []byte, n int) string {
 		w.app.headerChainMu.RUnlock()
 	}
 	index := h - base
-	if (index+1)*80 > int64(len(w.heads)) || (index+1)*rawSegmentMapBytes > int64(len(w.catalog)) {
+	if (index+1)*80 > int64(len(w.heads)) || (index+1)*w.catalogWidth > int64(len(w.catalog)) {
 		return ""
 	}
-	row, ok := decodeRawBodyCatalog(w.catalog[index*rawSegmentMapBytes : (index+1)*rawSegmentMapBytes])
+	row, ok := decodeRawBodyCatalog(w.catalog[index*w.catalogWidth : (index+1)*w.catalogWidth])
 	if !ok || row.Height != h || row.Location.File != w.file || row.Location.Offset != offset || row.Bytes != int64(n) {
 		return ""
 	}

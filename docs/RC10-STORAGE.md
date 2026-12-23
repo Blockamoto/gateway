@@ -20,11 +20,12 @@
 
 | Test data | Earlier | Storage 4 |
 | --- | ---: | ---: |
+| Two block directories and four lookup stores in an early-block sample | 92,260,965 B | 71,802,557 B |
 | Spender keys for 4,219,675 inputs, blocks 980,000–980,511 | 168,787,000 B | 127,132,936 B |
 | Transaction keys for the same 512 blocks | 81,657,864 B | 81,657,864 B |
 | One doubled-amount calculation, block 434,499 | 492,562 B | 148,575 B |
 
-Both search streams matched the earlier client after decoding. Search figures exclude the directories and manifests. The calculation includes its additional integrity digest. These are separate samples. No chain-wide saving or speedup is implied.
+The early sample saved **22.2%** across directories and lookup stores when re-encoded in a test folder. It excludes headers and the blocks themselves. All 205,695 directory rows, 411,336 lookup groups and 446,989 keys matched after decoding. The two later 512-block search figures exclude directories and manifests. Both key streams matched the earlier client. The calculation includes its additional integrity digest. These are separate samples. No chain-wide saving or speedup is implied.
 
 ## Using this build
 

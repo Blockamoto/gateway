@@ -23,7 +23,7 @@ func TestRC9ExpansionBatchesOnlyPublishedRows(t *testing.T) {
 		}
 		if h == 1 || h == 3 {
 			// Stop after syncing the record but before publishing any lookup.
-			// A resumed capture stores the same height again at a new offset.
+			// An older writer could then append a second copy before publication.
 			st, e := os.Stat(path)
 			if e != nil {
 				t.Fatal(e)
@@ -42,12 +42,21 @@ func TestRC9ExpansionBatchesOnlyPublishedRows(t *testing.T) {
 			if !errors.Is(err, context.Canceled) {
 				t.Fatalf("expected cancellation before publication, got %v", err)
 			}
+			// Reproduce that historical layout explicitly. A normal retry now
+			// recovers the pending frame and would leave no orphan to test.
+			if _, e = appendRawSegment(ctx, a.dataDir, v, rawSegmentBytes); e != nil {
+				t.Fatal(e)
+			}
+			rawRetryReset(t)
 		}
 		rec, err := retainVerifiedRawBlock(ctx, a.dataDir, v, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		positions[h] = rec.RawBody.Segment.Offset
+		if (h == 1 || h == 3) && positions[h] != orphans[len(orphans)-1][1] {
+			t.Fatal("expected the second copy to be published on restart")
+		}
 	}
 	before, err := os.ReadFile(path)
 	if err != nil {

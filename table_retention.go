@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -634,8 +633,6 @@ type retainedArchive struct {
 	unsafe        bool
 }
 
-var archiveName = regexp.MustCompile("^(?:(?:blk|catalog)[0-9]{8}[.]dat|hash[0-9a-f]{2}[.]dat|(?:coverage-v1|writer|pruned)[.]json)$")
-
 func reviewRetainedArchive(ctx context.Context, p tableStorePin) (*retainedArchive, error) {
 	dir := rawSegmentDir(p.app.dataDir)
 	if err := updateapply.CheckPath(dir); err != nil {
@@ -666,7 +663,7 @@ func reviewRetainedArchive(ctx context.Context, p tableStorePin) (*retainedArchi
 		if err != nil {
 			return nil, err
 		}
-		if !archiveName.MatchString(name) || !windowRegularFile(info) {
+		if !(rawArchiveMetadataName(name) || rawArchiveSegmentName(name)) || !windowRegularFile(info) {
 			a.unsafe = true
 			continue
 		}

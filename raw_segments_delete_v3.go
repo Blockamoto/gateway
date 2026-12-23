@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"./internal/updateapply"
 )
@@ -19,6 +20,23 @@ type indexDeleteRawSegments struct {
 	Rows          []rawSegmentInventoryRow
 	Before        rawSegmentPruneState
 	PhysicalBytes int64
+}
+
+// The review and the removal pass must classify the exact same names.
+// Compact directories change the slot width. Block files keep their names.
+func rawArchiveMetadataName(name string) bool {
+	switch name {
+	case "writer.json", "pruned.json", "coverage-v1.json":
+		return true
+	}
+	_, catalog := rawHeightShard(name)
+	return catalog || rawHashShard(name) && name == strings.ToLower(name)
+}
+
+func rawArchiveSegmentName(name string) bool {
+	var number uint32
+	_, err := fmt.Sscanf(name, "blk%08d.dat", &number)
+	return err == nil && name == fmt.Sprintf("blk%08d.dat", number)
 }
 
 // Whole-store removal may reclaim recognized, exclusively Raw-owned segment
@@ -49,14 +67,11 @@ func rawSegmentWholeDeletePaths(root string) ([]string, int64, int64, error) {
 		if !st.Mode().IsRegular() {
 			continue
 		}
-		_, catalog := rawHeightShard(name)
-		hash := rawHashShard(name)
-		if catalog || hash || name == "writer.json" || name == "pruned.json" || name == "coverage-v1.json" {
+		if rawArchiveMetadataName(name) {
 			paths = append(paths, p)
 			continue
 		}
-		var number uint32
-		if _, e = fmt.Sscanf(name, "blk%08d.dat", &number); e != nil || name != fmt.Sprintf("blk%08d.dat", number) {
+		if !rawArchiveSegmentName(name) {
 			continue
 		}
 		if st.Size() < rawSegmentFrameBytes+81 || st.Size() > rawSegmentBytes {

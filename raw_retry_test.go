@@ -208,6 +208,19 @@ func TestRawCatalogMixedRecordWidths(t *testing.T) {
 				if err != nil || len(names) != 4 {
 					t.Fatal("recognized files", names, err)
 				}
+				pin := tableStorePin{app: &app{dataDir: dir}}
+				review, err := reviewRetainedArchive(t.Context(), pin)
+				if err != nil || review == nil || review.unsafe || len(review.paths) != len(names) {
+					t.Fatal("review did not recognize the same files as removal", review, err)
+				}
+				foreign := filepath.Join(base, "blk00000000.c4.dat")
+				if err = os.WriteFile(foreign, []byte("foreign"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				changed, err := reviewRetainedArchive(t.Context(), pin)
+				if err != nil || changed == nil || !changed.unsafe || changed.bytes != review.bytes {
+					t.Fatal("unexpected filename was accepted", changed, err)
+				}
 			})
 		}
 	}

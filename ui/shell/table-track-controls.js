@@ -142,7 +142,7 @@
       network.hidden=inspect||!requiresBody;
       storage.hidden=inspect||!raw&&!dependent.length;
       const needs=dependent.length===1?' requires ':' require ';
-      storage.textContent=(raw?'Blocks keeps the full block on this device. ':'')+
+      storage.textContent=(raw?'Raw Blocks keeps the original bytes on this device. ':'')+
         (dependent.length?dependent.join(', ')+needs+(raw?'those bytes too.':'saving complete block bytes on this device.'):'');
       configuredPeers=false;
       if(network.hidden)return;
@@ -164,7 +164,7 @@
     const confirm=button(null,'Start',null,null,'tf-confirm-start');
     confirm.type='submit';
     const stop=button(null,'Stop indexing',()=>jobs.stop(),null,'tf-review-stop');
-    const fieldsOnly=button(null,'Stop fields only',()=>jobs.control('cancel',false),'Keep Blocks running','tf-review-fields-stop');
+    const fieldsOnly=button(null,'Stop fields only',()=>jobs.control('cancel',false),'Keep Raw Blocks running','tf-review-fields-stop');
     actions.append(dismiss,fieldsOnly,stop,confirm);
     const meter=win.GatewayTableScanProgress?.meter({doc,node,id:'tf-track-meter'});
     form.append(heading,description);
@@ -288,7 +288,7 @@
       const stale=tip===reviewTip&&reviewHash&&tipHash!==reviewHash;
       const latest=tip!==reviewTip&&requests.some(p=>!p.cap);
       const error=!s.armed?'Arm at least one field.':revision!==signature()?'The selection changed. Reopen the review.':
-        requests.some(p=>jobs.state(p.id).armLocked)?'Wait for the Blocks selection or active run to finish.':
+        requests.some(p=>jobs.state(p.id).armLocked)?'Wait for the Raw Blocks selection or active run to finish.':
         typed&&marks?.valid===false?marks.reason||'Clear or move the global marks.':
         !height(reviewTip)||!height(tip)?'Waiting for the selected chain. Reopen when it is ready.':
         history?rows.get(history.id).name+' · '+history.issue:
@@ -326,7 +326,7 @@
       let raw=false,lookups=0;
       for(const f of chosen){
         const row=node('li'),state=jobs.state(f.id);
-        const name=f.id==='source.block'?'Full blocks':titles[f.group]+' / '+f.name;
+        const name=f.id==='source.block'?f.name:titles[f.group]+' / '+f.name;
         const badge=node('strong'),range=node('small',null,'tf-review-range'),detail=node('small');
         rows.set(f.id,{name,range,badge,detail,body:state.fields.some(k=>k!=='header'),
           proposal:proposal(f.id,reviewTip,reviewHash)});
@@ -373,8 +373,7 @@
       box.close();
       jobs.start(request).catch(e=>layout.notice(e.message));
     };
-    // A category's field actions never change retention. Blocks has a
-    // dedicated shortcut to the one Raw blocks switch, even when collapsed.
+    // A category's field actions never change raw block retention.
     const fieldMenu=node('dialog',null,'tf-track-move tf-branch-menu');
     const menuTitle=node('h2'),menuNote=node('p'),buttons=node('div',null,'tf-move-actions');
     menuTitle.id='tf-branch-actions-title';
@@ -394,7 +393,7 @@
       const branch=activeMenu;
       fieldMenu.close();
       if(!branch?.row.isConnected)return;
-      setSelection(branch.fieldIds||branch.controlIds,on);
+      setSelection(branch.controlIds,on);
     }
     const armFields=button(null,'Arm fields below',()=>setFields(true));
     const disarmFields=button(null,'Disarm fields below',()=>setFields(false));
@@ -403,12 +402,12 @@
     function groupMenu(track){
       const menu=button(null,null,()=>{
         activeMenu=track;
-        const editable=(track.fieldIds||track.controlIds).map(id=>jobs.state(id)).filter(s=>s.available&&!s.armLocked);
+        const editable=track.controlIds.map(id=>jobs.state(id)).filter(s=>s.available&&!s.armLocked);
         armFields.textContent='Arm fields below';
         disarmFields.textContent='Disarm fields below';
         menuTitle.textContent=track.path||track.label;
         menuNote.textContent=editable.filter(s=>s.armed).length+' of '+editable.length+
-          ' available fields selected. Blocks and Headers stay unchanged. Play reviews your selection.';
+          ' available fields selected. Raw Blocks and Block Headers stay unchanged. Play reviews your selection.';
         armFields.disabled=editable.every(s=>s.armed);
         disarmFields.disabled=!editable.some(s=>s.armed);
         fieldMenu.showModal();
@@ -430,7 +429,7 @@
         if(key==='arm'){
           const columns=layout.icon(['M3 4h18v16H3zM9 4v16M15 4v16'],'M3 4h18v16H3zM9 4v16M15 4v16');
           columns.classList.add('tf-expand-icon');control.append(columns);
-          control.onchange=()=>setSelection(track.armIds||ids,control.checked);
+          control.onchange=()=>setSelection(ids,control.checked);
         }
         else{
           // The switch reflects the committed draft while the dialog is open.
@@ -446,16 +445,15 @@
     function sync(track,states){
       if(!track.controlIds)return;
       const members=track.controlIds.map(id=>states.get(id));
-      const armMembers=track.armIds?track.armIds.map(id=>states.get(id)):members;
-      const parent=states.get('source.block');
-      const followsBlocks=!!parent?.armed&&!track.armIds&&members.every(s=>!s.locator&&s.id!=='source.block'&&!s.id.startsWith('headers.'));
-      track.row.dataset.storage=track.armIds?'blocks':members.every(s=>s.locator)?'locator':'extract';
+      const raw=states.get('source.block');
+      const isRaw=members.length===1&&members[0].id==='source.block';
+      const followsBlocks=!!raw?.armed&&!isRaw&&members.every(s=>!s.locator&&!s.id.startsWith('headers.'));
+      track.row.dataset.storage=isRaw?'blocks':members.every(s=>s.locator)?'locator':'extract';
+      const available=members.filter(s=>s.available),label=track.label;
       if(track.range)ranges.updateButton(track);
       for(const key of ['arm','live']){
         const control=track[key],arm=key==='arm';
         if(!control)continue;
-        const available=(arm?armMembers:members).filter(s=>s.available);
-        const label=track.armIds?'Full blocks':track.label;
         const valid=arm?available:available.filter(s=>s.armed&&s.historyFrom==null);
         const history=!arm&&available.some(s=>s.historyFrom!=null);
         const selected=valid.filter(s=>active(s,key)).length;
@@ -476,17 +474,17 @@
           control.disabled=true;
           control.title='Use indexing status to stop this track before changing it.';
         }
-        if(arm&&available.length===1&&available[0].id==='blocks.transaction_count'&&(parent?.armed||parent?.coverage?.length)){
-          control.title='Included with Blocks. Arm to extract a separate count that survives block removal.';
+        if(arm&&available.length===1&&available[0].id==='blocks.transaction_count'&&(raw?.armed||raw?.coverage?.length)){
+          control.title='Included with Raw Blocks. Arm to extract a separate count that survives block removal.';
         }
         if(arm&&!track.group&&available[0]?.secondary?.length)
           control.title+=' · Indexes · '+available[0].secondary.join(', ');
         if(!arm&&followsBlocks){
           control.disabled=true;
           control.title=history&&!valid.length?win.GatewayTableTrackJobs.historyLiveIssue:
-            'Follows Live on Blocks · '+(parent.live?keepText(parent.keep):'Off')+'. Each column shows its own progress.';
+            'Follows Live on Raw Blocks · '+(raw.live?keepText(raw.keep):'Off')+'. Each column shows its own progress.';
         }
-        control.setAttribute('aria-label',(arm?'Arm ':followsBlocks?'Live with Blocks · ':'Live ')+label);
+        control.setAttribute('aria-label',(arm?'Arm ':followsBlocks?'Live with Raw Blocks · ':'Live ')+label);
         if(!arm){
           control.dataset.keep=n==null?'mixed':String(n);
           control.setAttribute('aria-description',control.title);
@@ -499,7 +497,7 @@
           }
         }
       }
-      track.row.dataset.armed=String(armMembers.some(s=>s.armed));
+      track.row.dataset.armed=String(members.some(s=>s.armed));
       const status=members.find(s=>s.state==='error'||s.state==='blocked')||members.find(s=>s.busy)||
         members.find(s=>s.following)||members.find(s=>s.armed);
       if(status)track.row.dataset.job=status.state;

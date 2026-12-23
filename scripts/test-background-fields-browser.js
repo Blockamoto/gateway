@@ -87,7 +87,7 @@ async function attach(){
   await page.goto(origin+'/?resolve=table.gateway');
   await el('.sheet-grid').first().waitFor({state:'attached'});
   if(await el('#timeline-collapse').getAttribute('aria-expanded')!=='true')await el('#timeline-collapse').click();
-  const blocks=row('source.block').locator('.tf-branch-toggle');
+  const blocks=el('[data-track-group="blocks"] .tf-branch-toggle');
   if(await blocks.getAttribute('aria-expanded')!=='true')await blocks.click();
   if((await run()).state==='idle')await addTrack('blocks.transaction_count');
   await tx().locator('.tf-arm').waitFor();
@@ -229,9 +229,16 @@ async function main(){
   }
   assert.equal(archive?.through,170);assert(archive.follow&&archive.local_only&&!archive.allow_peers);
   await rawRow.locator('.tf-arm:disabled').waitFor();
+  const branch=el('[data-track-group="blocks"]');
+  assert.equal(await branch.locator('.tf-arm,.tf-live,.tf-range').count(),0);
+  await branch.locator('.tf-branch-toggle').click();
+  assert(await rawRow.isHidden());
+  assert.equal((await api('index/progress')).raw_run.id,archive.id);
+  await branch.locator('.tf-branch-toggle').click();
+  await rawRow.locator('.tf-live[aria-pressed="true"]:disabled').waitFor();
   // RC10 keeps raw payloads intact. An independent TX count is an extraction.
   assert.equal(await tx().getAttribute('data-storage'),'extract');
-  assert.match(await tx().locator('.tf-arm').getAttribute('title'),/Included with Blocks/);
+  assert.match(await tx().locator('.tf-arm').getAttribute('title'),/Included with Raw Blocks/);
   await tx().locator('.tf-arm').click();
   assert.equal(await tx().locator('.tf-live').getAttribute('aria-pressed'),'true');
   assert.equal(await tx().locator('.tf-live').isDisabled(),true);

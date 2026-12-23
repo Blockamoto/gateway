@@ -23,7 +23,7 @@
     actions.append(cancel,remove,keep);box.append(title,explain,details,hint,actions);doc.body.append(box);
     box.oncancel=e=>{if(pending)e.preventDefault();};
     box.onclose=()=>{if(!box.open)controller?.abort();paint();};
-    const label=id=>id==='source.block'?'Full blocks':columns().find(f=>f.id===id)?.name||id;
+    const label=id=>columns().find(f=>f.id===id)?.name||id;
     function show(){
       if(!box.open)box.showModal();
       cancel.focus();
@@ -38,8 +38,8 @@
     function confirm(){
       confirming=true;
       const blocks=selection.tracks.includes('source.block');
-      title.textContent=blocks?'Remove saved full blocks?':'Remove the saved fields?';
-      remove.textContent=blocks?'Remove full blocks':'Remove saved data';
+      title.textContent=blocks?'Remove saved raw blocks?':'Remove the saved fields?';
+      remove.textContent=blocks?'Remove raw blocks':'Remove saved data';
       hint.textContent='This cannot be undone. '+(blocks?'You may need to download those blocks again.':'Rebuild the selected fields to restore their saved coverage.');
       keep.hidden=true;cancel.focus();
     }
@@ -70,7 +70,7 @@
       reset();paint();
       const ctl=controller;
       const blocks=selection.tracks.includes('source.block');
-      title.textContent=manage?'Review saved data':blocks?'Disarm Blocks?':'Stop saving '+(ids.length===1?label(ids[0]):ids.length+' fields')+'?';
+      title.textContent=manage?'Review saved data':blocks?'Disarm Raw Blocks?':'Stop saving '+(ids.length===1?label(ids[0]):ids.length+' fields')+'?';
       explain.textContent=blocks?'Locator tracks keep their positions. Reading the values later may require fetching the blocks again.':
         'Keeping data preserves the saved range for later use.';
       hint.textContent='Checking saved ranges and dependent lookups…';
@@ -94,7 +94,7 @@
         if(info.ranges.length>32)details.append(node('p','And '+(info.ranges.length-32)+' more ranges.'));
         hint.textContent=info.blockers.join(' ')||(info.ranges.length?'Only the selected data will be removed. Shared files may shrink by less than their listed size.':'No saved data for this selection.');
         remove.hidden=!!info.blockers.length||!info.ranges.length;
-        remove.textContent=blocks?'Remove blocks…':expanded?'Collapse expansion…':'Remove saved data…';
+        remove.textContent=blocks?'Remove raw blocks…':expanded?'Collapse expansion…':'Remove saved data…';
         if(!manage)keep.focus();
       }catch(e){if(!ctl.signal.aborted){keep.disabled=false;hint.textContent=e.message;}}
     }

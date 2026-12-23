@@ -18,14 +18,16 @@ Closing the browser leaves Gateway running. Use Gateway’s Quit command when te
 
 ## Timeline and Table
 
-The **Blocks** row controls raw block capture. Open it to see **Headers**, **Transaction Locators**, **Input Locators**, **Output Locators** and **TXO Spender Index**. Headers shows sync progress in one row. Use **Table** to browse header fields, transactions, inputs, outputs, scripts and witnesses.
+Open **Blocks** to see **Block Headers**, **Raw Blocks**, **Transaction Locators**, **Input Locators**, **Output Locators** and **TXO Spender Index**. Collapsing the group leaves every track running as before. **Block Headers** shows sync progress. Use **Table** to browse header fields, transactions, inputs, outputs, scripts and witnesses.
+
+Arm **Raw Blocks** to keep complete blocks on this device. Choose its range and Live setting on that row. Click the track name to inspect retained coverage. The locator tracks can run independently. With Raw Blocks off, a later lookup may need to fetch a block again.
 
 To save an individual field, open **Table → Fields**, find the field and choose **Add track**. Arm the new row and press **Play** to review the range. The checkbox beside a field only changes column visibility. **Hide track** removes an idle row from view. **View track** takes you to work already selected or saved. Custom fields appear when you create them. User-defined search indexes stay under **Indexes**.
 
 ## First exercise | Trace one real spend offline
 
 1. Launch the **Offline sample**. Open **Table**, expand Timeline at the bottom and open **Blocks**.
-2. Set the global range to **0–170**, inclusive. Arm **Full blocks**, **Transaction Locators**, **Input Locators**, **Output Locators** and **TXO Spender Index**. Leave Live off.
+2. Set the global range to **0–170**, inclusive. Arm **Raw Blocks**, **Transaction Locators**, **Input Locators**, **Output Locators** and **TXO Spender Index**. Leave Live off.
 3. Press **Play**, review the local coverage and press **Start**. The 171 source blocks are already in the example. Wait for the selected tracks to finish.
 4. Click the **Output Locators** name. Choose **Output amount**. Enter height **170**, transaction **1**, output **1**. Click **Look up**. Positions start at zero.
 5. Expect **4,000,000,000 sats** at byte **410** within the block. Choose **Verify full block** to check the underlying bytes. A missing spending match here means **unknown**. This sample ends at block 170.

@@ -1153,7 +1153,7 @@ window.GatewayIndexTimeline = (() => {
         connectControls:controls=>{
           tableControls=controls;
           instructions.textContent='Set the global range on the ruler or use the range button beside a field to override it. '+
-            'The Blocks circle controls Raw blocks. Use the menu beside a category name to select its fields. Play reviews your selection. '+
+            'Open Blocks and arm Raw Blocks to keep complete blocks. Arm each lookup separately. Play reviews your selection. '+
             'Choose a track colour by its symbol. Shorter layers appear in front. Green below a group means all armed tracks are covered. '+
             'A blank end lets Live follow new blocks after catch-up while the tab stays visible. '+
             'Drag a grip to move a field or tap it for placement options. Shift-click a lane to jump to a saved boundary. '+
@@ -1174,6 +1174,7 @@ window.GatewayIndexTimeline = (() => {
           transport?.update(snapshot);
         },
         host:tableRows,redraw,expand:()=>setCollapsed(false,false),
+        inspectRaw:()=>select('blocks','advanced'),
         drawLane:(canvas,d)=>window.GatewayTableTrackRanges.draw(canvas,d,{
           view:navView(),block:frame(),tip:tipHeight,healthy,
           marks:window.GatewayIndexTransport.project(transport?.getGlobalMarks())

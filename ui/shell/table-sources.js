@@ -3,7 +3,7 @@
 // and paging controls live in the browser. Reads always pin one revision.
 (function(host){
   const kinds=[
-    ['header','Headers'],['block','Raw blocks'],['transactions','Transactions'],
+    ['header','Headers'],['block','Raw Blocks'],['transactions','Transactions'],
     ['inputs','Inputs'],['outputs','Outputs'],['value_sats','Amounts'],
     ['script_pubkey','Locking scripts'],['script_sig','Input scripts'],
     ['witnesses','Witness items'],['operations','Instructions']

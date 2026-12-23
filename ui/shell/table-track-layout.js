@@ -121,7 +121,7 @@
       }
       for(const [id,values] of groups)collate(values,order.get(id)||[]);
     }
-    const title=id=>id==='sources-after'?'End of Blocks':id==='sources'?'After Headers':categories.get(id)?.name||titles[id];
+    const title=id=>id==='sources-after'?'End of Blocks':id==='sources'?'Blocks':categories.get(id)?.name||titles[id];
     function commit(id,group,before=null,after=false){
       const source=fields.get(id),target=fields.get(before);
       if(!source||before===id||!(group===source.f.group||categories.has(group)||id==='source.block'&&group==='sources-after')||
@@ -132,7 +132,9 @@
       for(const [parent,ids] of order)updated.set(parent,ids.filter(item=>item!==id));
       const items=updated.get(group)||[];
       for(const item of groups.get(group)||[])if(item.id!==id&&!items.includes(item.id))items.push(item.id);
-      const at=before?items.indexOf(before)+(after?1:0):items.length;
+      // The Raw Blocks home position precedes the locator tracks.
+      const at=before?items.indexOf(before)+(after?1:0):
+        id==='source.block'&&group==='sources'?0:items.length;
       items.splice(at,0,id);
       updated.set(group,items);order=updated;
       try{win.localStorage.setItem(preference,JSON.stringify([...order]));}
@@ -200,7 +202,7 @@
       function add(value,name){
         const opt=node('option',name);opt.value=value;choices.append(opt);
       }
-      if(id==='source.block'){add(home,'Blocks · after Headers');add('sources-after','Blocks · after all fields');}
+      if(id==='source.block'){add(home,'Blocks · after Block Headers');add('sources-after','Blocks · after all fields');}
       else add(home,cat?'Top level':titles[home]+' · original group');
       for(const [target,n] of categories){
         if(cat&&!canNest(id,n.id))continue;

@@ -474,7 +474,7 @@
     function live(id,on,keep=0){
       const r=rows.get(id);
       if(r?.remote||remotePending)return;
-      if(id==='source.block'&&(rawPending||r?.nativeRun))return say('error','Stop Blocks before changing Live.');
+      if(id==='source.block'&&(rawPending||r?.nativeRun))return say('error','Stop Raw Blocks before changing Live.');
       if(!r?.armed||r.live===!!on&&(!on||r.keep===keep))return;
       if(on){
         check(r.historyFrom==null,historyLiveIssue);

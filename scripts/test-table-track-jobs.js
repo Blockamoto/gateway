@@ -835,17 +835,17 @@ async function main(){
     // independent jobs appear in the Timeline presentation.
     const f=fixture(),j=f.jobs;
     const all=GatewayTableTimeline.catalogue({hidden:[],fields:[]});
-    const subset=all.filter(row=>['blocks.transaction_count','outputs.value_sats','blocks.height','blocks.block_hash'].includes(row.id));
+    const subset=all.filter(row=>['source.block','blocks.transaction_count','outputs.value_sats','blocks.height','blocks.block_hash'].includes(row.id));
     j.sync(subset);
     const visible=(...pins)=>GatewayTableTimeline.timelineRows(subset,new Set(pins),j.hasWork).map(f=>f.id);
     j.storedRaw([span(0,3)]);
     assert.deepEqual(j.state('blocks.transaction_count').coverage,[span(0,3)]);
-    assert.deepEqual(visible(),[]);
-    assert.deepEqual(visible('blocks.height','blocks.block_hash',amount.id),[amount.id]);
+    assert.deepEqual(visible(),['source.block']);
+    assert.deepEqual(visible('blocks.height','blocks.block_hash',amount.id),['source.block',amount.id]);
     j.arm(amount.id,true);
-    assert.deepEqual(visible(),[amount.id]);
+    assert.deepEqual(visible(),['source.block',amount.id]);
     j.arm(amount.id,false);
-    assert.deepEqual(visible(),[]);
+    assert.deepEqual(visible(),['source.block']);
     assert.equal(f.posts.length,0);
     j.destroy();
   }

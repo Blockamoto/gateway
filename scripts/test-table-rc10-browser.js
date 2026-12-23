@@ -73,10 +73,120 @@ async function run(){
     await toggle('blocks');
     const names=['transactions','inputs','outputs','spenders'].map(k=>'locators.'+k);
     const ids=()=>draft.locator('[data-track-id]').evaluateAll(ns=>ns.map(n=>n.dataset.trackId));
-    const base=['source.block','source.header',...names];
+    const base=['source.header','source.block',...names];
+    const blocks=draft.locator('[data-track-group="blocks"]');
+    const disclosure=blocks.locator('.tf-branch-toggle');
+    const rawArm=full.locator('.tf-arm'),rawLive=full.locator('.tf-live'),rawRange=full.locator('.tf-range');
+    const checkGroup=async()=>{
+      assert.equal(await blocks.count(),1);
+      assert.equal(await blocks.getAttribute('data-track-id'),null);
+      assert.equal(await blocks.getAttribute('data-armed'),null);
+      assert.equal(await blocks.locator('.tf-arm,.tf-live,.tf-range,.tf-branch-actions').count(),0);
+      assert.equal(await blocks.locator('button').count(),1);
+      assert.equal(await blocks.locator('canvas').count(),1);
+      assert.equal(await full.count(),1);
+      assert.equal(await full.getAttribute('data-source-field'),'block');
+      assert.equal(await full.getAttribute('data-storage'),'blocks');
+      assert.equal(await full.locator('.tf-track-name').textContent(),'Raw Blocks');
+      assert.equal(await track('source.header').locator('.tf-track-name').textContent(),'Block Headers');
+      assert.equal(await full.evaluate(el=>el.parentElement.dataset.trackChildren),'blocks');
+      assert.equal(await full.locator('canvas').count(),1);
+      assert.equal(await rawArm.getAttribute('aria-label'),'Arm Raw Blocks');
+      assert.equal(await rawLive.getAttribute('aria-label'),'Live Raw Blocks');
+      assert.match(await rawRange.getAttribute('aria-label'),/^Range for Raw Blocks/);
+    };
+    await checkGroup();
     await screenshot('-start');
     assert.equal(await track('transactions.offset').count(),0);
     for(const name of names)await track(name).waitFor({state:'visible'});
+    if(stage==='raw-move'){
+      const move=async dest=>{
+        await hit(full.locator('.tf-track-drag'));
+        const dialog=ws.locator('.tf-track-move[open]');
+        await dialog.locator('select').selectOption(dest);
+        await hit(dialog.getByRole('button',{name:'Move',exact:true}));
+        await dialog.waitFor({state:'hidden'});
+        await checkGroup();
+      };
+      await arm(full,true);
+      await move('sources-after');
+      assert.deepEqual(await ids(),['source.header',...names,'source.block']);
+      await page.reload();
+      await full.waitFor({state:'attached'});
+      if(await el('timeline-collapse').getAttribute('aria-expanded')!=='true')await hit(el('timeline-collapse'));
+      await toggle('blocks');
+      await until(async()=>await rawArm.getAttribute('aria-pressed')==='true');
+      assert.deepEqual(await ids(),['source.header',...names,'source.block']);
+      await move('sources');
+      assert.deepEqual(await ids(),base);
+      assert.equal(await rawArm.getAttribute('aria-pressed'),'true');
+      assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
+    }
+    if(stage==='raw'||stage==='raw-reopen'){
+      assert.deepEqual(await ids(),base);
+      assert.equal(await blocks.locator('.tf-branch-count').textContent(),'6');
+      if(width>=1000){
+        const divider=el('timeline-divider');
+        await divider.press('Shift+ArrowUp');await divider.press('Shift+ArrowUp');
+        await screenshot('-group');
+      }
+      const info=()=>api('index/progress');
+      const lookup=track('locators.outputs');
+      if(stage==='raw'){
+        await range(170,170);
+        await hit(rawRange);
+        await el('tf-track-from').fill('168');await el('tf-track-to').fill('169');
+        await hit(ws.locator('.tf-range-apply'));
+        assert.equal(await rawRange.getAttribute('data-local'),'true');
+        assert.equal(await lookup.locator('.tf-range').getAttribute('data-local'),'false');
+        await arm(full,true);
+        assert.equal((await status()).armed,1);
+        assert.equal(await rawLive.isEnabled(),true);
+        assert.equal(await lookup.locator('.tf-arm').getAttribute('aria-pressed'),'false');
+        await hit(disclosure);
+        assert(await full.isHidden());
+        assert.equal((await status()).armed,1);
+        await hit(disclosure);
+        assert.equal(await rawArm.getAttribute('aria-pressed'),'true');
+        await arm(lookup,true);
+        await play();
+        const run=(await info()).raw_run;
+        assert.deepEqual([run.from,run.to,run.through,run.follow],[168,169,169,false]);
+        assert.equal(run.local_only,true);
+        assert.equal(run.allow_peers,false);
+      }
+      await until(async()=>await full.getAttribute('data-state')==='ready');
+      assert.equal(await rawArm.getAttribute('aria-pressed'),'true');
+      assert.equal((await info()).raw_track.armed,true);
+      const saved=await api('table/locators');
+      assert.deepEqual(saved.tracks.find(t=>t.id==='locators.outputs').coverage,[{from:170,to:170}]);
+      await checkGroup();
+      await screenshot('-separate');
+      await hit(full.locator('.tf-track-name'));
+      const inspector=ws.locator('#timeline-inspector[data-index="blocks"][data-kind="track"]');
+      await inspector.waitFor({state:'visible'});
+      assert.match(await inspector.innerText(),/Raw blocks/i);
+      await until(async()=>/2 blocks saved/.test(await inspector.innerText()));
+      assert.equal(await ws.locator('dialog[open]').count(),0);
+      await screenshot('-inspector');
+      await hit(track('source.header').locator('.tf-track-name'));
+      await ws.locator('.sheet-grid').first().waitFor({state:'visible'});
+      if(stage==='raw-reopen'){
+        await hit(rawArm);
+        const prompt=el('tf-retention-dialog');
+        await prompt.waitFor();assert.equal(await el('tf-retention-title').textContent(),'Disarm Raw Blocks?');
+        await hit(el('tf-retention-cancel'));
+        await until(async()=>await rawArm.getAttribute('aria-pressed')==='true');
+        await hit(rawArm);await prompt.waitFor();
+        await until(()=>el('tf-retention-keep').isEnabled());
+        await hit(el('tf-retention-keep'));
+        await until(async()=>await rawArm.getAttribute('aria-pressed')==='false');
+        assert.equal((await info()).raw_track.armed,false);
+        assert.equal(await full.getAttribute('data-state'),'ready');
+        assert.deepEqual((await api('table/locators')).tracks,saved.tracks);
+      }
+      assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
+    }
     if(stage.startsWith('flat')){
       const chooser=el('tf-field-chooser');
       const header=track('source.header');
@@ -88,6 +198,7 @@ async function run(){
         return action;
       };
       const check=async()=>{
+        await checkGroup();
         for(const id of ['headers','transactions','inputs','outputs','witnesses','script']){
           assert.equal(await draft.locator('[data-track-group="'+id+'"], [data-track-children="'+id+'"]').count(),0,id);
         }

@@ -44,6 +44,10 @@ async function run(){
       if(url.origin!==origin)return unexpected();
       const post=request.method()==='POST';
       if(live&&post&&p==='/api/v1/navigate')return json({ok:true});
+      if(raw&&post&&p==='/api/v1/table/retention'){
+        assert.deepEqual(request.postDataJSON().tracks,['source.block']);
+        return json({ranges:[],blockers:[]});
+      }
       if(post&&!(stored&&p==='/api/v1/table/segments')&&!['/api/v1/table/raw-track','/api/v1/settings','/api/v1/setup','/api/v1/index/recipe-tracks','/api/v1/index/layout/hierarchy'].includes(p))return unexpected();
       const body=post?request.postDataJSON():null;
       if(p==='/'||p==='/indexes'){
@@ -100,7 +104,11 @@ async function run(){
         Object.assign(saved,{state:'ready',verified_through:3,checked_segments:1});
         return json(saved);
       }
-      if(geometry&&p.startsWith('/api/v1/table/'))return json({state:'empty',jobs:[],runs:[],items:[],rows:[]});
+      if(geometry&&p==='/api/v1/table/locators')return json({stride:3,
+        tracks:['transactions','inputs','outputs','spenders'].map(name=>({
+          id:'locators.'+name,state:'empty',coverage:[],permanent:[],rows:0,bytes:0,offset_bytes:0,search_bytes:0
+        }))});
+      if(geometry&&p.startsWith('/api/v1/table/'))return json({state:'empty',jobs:[],runs:[],sources:[],items:[],rows:[]});
       if(p==='/api/v1/settings/visited-blocks')return json({enabled:false});
       if(p==='/api/v1/network')return json({enabled:false,headers:{header_height:0,header_target_height:0}});
       if(p==='/api/v1/system/status')return json(system);
@@ -144,17 +152,17 @@ async function run(){
     if(raw){
       const frame=page.frameLocator('#indexes-module'),row=frame.locator('[data-track-id="source.block"]');
       const arm=row.locator('.tf-arm');
-      const blocksRow=frame.locator('[data-track-group="blocks"]'),shortcut=blocksRow.locator('.tf-arm');
+      const blocksRow=frame.locator('[data-track-group="blocks"]');
       const verify=async (top,armed)=>{
         await frame.locator('[data-track-id="source.block"][data-armed="'+armed+'"]').waitFor({state:'attached'});
         assert.equal(await row.count(),1);
         assert.equal(await arm.evaluate(el=>el.checked),armed);
-        assert.equal(await shortcut.evaluate(el=>el.checked),armed);
-        assert.equal(await shortcut.isDisabled(),await arm.isDisabled());
+        assert.equal(await row.locator('.tf-track-name').textContent(),'Raw Blocks');
+        assert.equal(await blocksRow.locator('.tf-arm,.tf-range,.tf-live,.tf-branch-actions').count(),0);
+        assert.equal(await blocksRow.getAttribute('data-track-id'),null);
         const position=await row.evaluate(el=>{
           const parent=el.closest('[data-track-children]');
-          return [parent.dataset.trackChildren,el.previousElementSibling?.dataset.trackChildren==='headers'&&
-            el.previousElementSibling.previousElementSibling?.dataset.trackId==='source.header',
+          return [parent.dataset.trackChildren,el.previousElementSibling?.dataset.trackId==='source.header',
             parent.lastElementChild===el];
         });
         assert.deepEqual(position,['blocks',top,!top]);
@@ -208,23 +216,22 @@ async function run(){
         return;
       }
       await verify(true,blocks);
-      const fieldArm=frame.locator('[data-track-id="transactions.txid"] .tf-arm');
-      const menu=frame.locator('.tf-branch-menu[open]');
-      for(const [action,on] of [['Arm fields below',true],['Disarm fields below',false]]){
-        await blocksRow.locator('.tf-branch-actions').click();
-        await menu.getByRole('button',{name:action,exact:true}).click();
-        assert.equal(await fieldArm.evaluate(n=>n.checked),on);
-        await verify(true,blocks);
-      }
-      await row.locator('.tf-track-drag').press('Alt+ArrowDown');
+      const fieldArm=frame.locator('[data-track-id="locators.outputs"] .tf-arm');
+      const move=async dest=>{
+        await row.locator('.tf-track-drag').click();
+        const dialog=frame.locator('.tf-track-move[open]');
+        await dialog.locator('select').selectOption(dest);
+        await dialog.getByRole('button',{name:'Move',exact:true}).click();
+      };
+      await move('sources-after');
       await verify(false,blocks);
-      await shortcut.click();
+      await arm.click();
       await verify(false,!blocks);
       assert.equal(await fieldArm.evaluate(n=>n.checked),false);
       await page.reload();
       await verify(false,!blocks);
       assert(await arm.isDisabled());
-      await row.locator('.tf-track-drag').press('Alt+ArrowUp');
+      await move('sources');
       await verify(true,!blocks);
       assert.deepEqual(errors,[]);
       console.log('Single native Raw Blocks track, initial arm, move, switch, reload, lock and move back passed:',progress.base_recipe_id);

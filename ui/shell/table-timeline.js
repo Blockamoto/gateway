@@ -9,7 +9,7 @@
   // Timeline shows independent work. The Bitcoin hierarchy and visibility
   // settings belong to Table. Optional extractions are flat under Blocks.
   function timelineRows(columns,pinned,hasWork){
-    return columns.filter(f=>f.id!=='source.block'&&f.group!=='headers'&&
+    return columns.filter(f=>f.group!=='headers'&&
       (f.sourceKey||f.member||f.child||pinned.has(f.id)||hasWork(f.id)));
   }
   // Work with exact saved spans, never the requested window or a peer tip.
@@ -239,18 +239,21 @@
       if(f.formula)row.dataset.formula='true';
       if(f.member){row.dataset.tableField=fieldKey(f.member);fields.set(fieldKey(f.member),row);}
       const origin=f.origin||f.group;
-      const description=titles[origin]+' · '+f.name;
+      const raw=f.sourceKey==='block';
+      const description=raw?f.name:titles[origin]+' · '+f.name;
       const display=f.key==='item_count'?'Witness count':
         f.key?.endsWith('_count')&&f.key!=='transaction_count'?f.name+' · count':f.name;
       const label=button(null,display,()=>{
         if(f.locator){locatorPanel.open(f);return;}
+        if(raw){layout.inspectRaw();return;}
         showTable();
         if(f.child)win.GatewayTableChildren.edit(f.child.name);
-        else if(f.sourceKey)open(true,{long:true});else inspect(f);
-      },f.locator?'Look up a saved position · '+f.name:f.sourceKey?'View saved ranges for '+f.name:'Inspect '+description+(f.formula?' formula':''),'tf-track-name');
+        else inspect(f);
+      },f.locator?'Look up a saved position · '+f.name:'Inspect '+description+(f.formula?' formula':''),'tf-track-name');
       const access=win.GatewayExpressions.access(f.member||f);
       const historyFrom=jobs.state(f.id).historyFrom;
-      const hint=f.locator?f.detail:access.label+' · '+access.detail;
+      const hint=raw?'Keep complete Bitcoin blocks for the selected range.':
+        f.locator?f.detail:access.label+' · '+access.detail;
       const badge=node('span',null,'tf-track-access');
       const glyph=historyFrom==null?'M14 2 4 14h7l-1 8 10-12h-7z':
         'M3 4v6h6M3 10a9 9 0 1 1 2 8M12 7v5l4 2';
@@ -289,8 +292,8 @@
       track.row.dataset.sourceField='header';
       track.row.dataset.scope='blocks';
       track.mode=button(null,'',()=>showTable(),'View headers in Table','tf-headers-view');
-      track.title.append(positions.swatch('source.header','Headers'),
-        button(null,'Headers',()=>showTable(),'View headers in Table','tf-track-name'),track.mode);
+      track.title.append(positions.swatch('source.header','Block Headers'),
+        button(null,'Block Headers',()=>showTable(),'View headers in Table','tf-track-name'),track.mode);
       // Header fields, Height and Block hash are available in Table without
       // a disclosure or field job. Preserve explicitly requested lookups.
       const ids=columns.filter(f=>f.group==='headers'&&jobs.state(f.id).secondary.length).map(f=>f.id);
@@ -298,7 +301,7 @@
         const names=ids.flatMap(id=>jobs.state(id).secondary);
         controls.make(track,'Header lookups · '+names.join(', '),ids,true);
       }
-      attachLane(track,'source.header','Headers');
+      attachLane(track,'source.header','Block Headers');
       tracks.set('source.header',track);
     }
     function addBlocks(parent){
@@ -317,6 +320,8 @@
         for(const f of rows)addField(section,f,2);
         total+=rows.length;
       }
+      // Honor the placement saved by the Raw Blocks move control.
+      for(const f of positions.rows('sources-after')){addField(items,f,1);total++;}
       summarize('blocks',total);
     }
     function addCategory(parent,cat,depth){
@@ -393,23 +398,14 @@
       for(const [id,branch] of branches){
         const children=[...branch.items.querySelectorAll('[data-track-id]')].map(n=>n.dataset.trackId);
         if(children.length){
-          // Keep source retention out of field batches, even if the Raw
-          // row was moved into a custom category in an earlier version.
-          const ids=children.filter(key=>key!=='source.header'&&key!=='source.block');
-          if(id==='blocks'&&columns.some(f=>f.id==='source.block')){
-            branch.armIds=['source.block'];
-            branch.fieldIds=ids;
-            branch.row.dataset.trackId='source.block';
-            branch.row.dataset.sourceField='block';
-            tracks.set('source.block',{row:branch.row,definition:{id:'table.source.block',name:'Full blocks',tableTrack:true,coverage:[]}});
-            children.push('source.block');
-          }
-          if(ids.length||branch.armIds)controls.make(branch,branch.toggle.textContent,branch.armIds||ids,true);
-          else branch.controlIds=[];
+          // Blocks only groups its tracks. Custom category actions must
+          // never change raw retention, even if Raw Blocks is moved there.
+          const ids=id==='blocks'?[]:children.filter(key=>key!=='source.header'&&key!=='source.block');
+          if(ids.length)controls.make(branch,branch.toggle.textContent,ids,true);
           branch.layerIds=children;
           const hint=branch.lane.querySelector('span');
           if(hint){branch.toggle.title+=' · '+hint.textContent;hint.remove();}
-          attachLane(branch,id==='blocks'?'source.block':'group.'+id,branch.toggle.textContent);
+          attachLane(branch,'group.'+id,branch.toggle.textContent);
           branch.definition.group=true;
           disclose(id,expanded.has(id));
         }
@@ -474,11 +470,11 @@
         definition.status=state.message;
         if(f.locator&&!definition.running)definition.status=win.GatewayLocators.describe(state.locatorInfo);
         if(f.id==='blocks.transaction_count'&&rawRanges.length)
-          definition.status='Included with Blocks. Extract to retain counts independently.';
+          definition.status='Included with Raw Blocks. Extract to retain counts independently.';
         let ranges=state?.verifiedCoverage||state?.coverage||[];
         if(f.id==='source.block'&&rawRanges.length){
           ranges=win.GatewayIndexTimeline.normalizeRanges([...ranges,...rawRanges]);
-          definition.status='Raw blocks retained by Gateway. Open a block to verify its complete bytes.';
+          if(!definition.status)definition.status='Raw blocks retained by Gateway. Open a block to verify its complete bytes.';
         }
         if(f.group!=='headers'&&f.member&&matching.length){
           // A whole-book run can include rows before a formula's starting
@@ -494,9 +490,8 @@
         definition.coverage=ranges.map(span);
       }
       for(const branch of branches.values()){
-        if(!branch.definition)continue;
-        if(!branch.controlIds)continue;
-        const summary=combine(branch.controlIds);
+        if(!branch.definition||!branch.layerIds)continue;
+        const summary=combine(branch.controlIds||branch.layerIds);
         const d=branch.definition;
         d.epoch=epoch;
         const summaryLayers=layerSummary(branch.layerIds.map(id=>{
@@ -505,7 +500,7 @@
         }));
         Object.assign(d,summaryLayers);
         d.coverage=summary.full.map(span);d.partial=summary.partial;
-        if(!branch.controlIds.length)continue;
+        if(!branch.controlIds)continue;
         const armed=branch.controlIds.filter(id=>states.get(id).armed);
         d.armed=armed.length>0;
         const ids=armed.length?armed:branch.controlIds;

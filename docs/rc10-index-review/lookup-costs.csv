@@ -1,0 +1,5 @@
+track,from_height,to_height,primary_rows,search_key_rows,loc_file_count,position_bytes,boundary_bytes,key_bytes,block_record_bytes,directory_and_framing_bytes,head_bytes,total_bytes
+Transaction Locators,0,102833,233978,233978,27,701934,0,8500112,7815384,3801848,7389,20826667
+Input Locators,0,102833,315845,0,16,947535,54871,0,7815384,3728008,4573,12550371
+Output Locators,0,102833,290074,0,16,870222,107926,0,7815384,3728008,4574,12526114
+TXO Spender Index,0,102833,213011,213011,23,0,0,8411619,7815384,3795384,6466,20028853

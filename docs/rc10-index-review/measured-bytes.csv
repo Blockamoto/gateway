@@ -1,0 +1,17 @@
+scope,store,component,file_count,logical_bytes,measured_utc
+active,Block Headers,headers.bin,1,78504400,2026-12-23T11:57:50.384764+00:00
+active,Raw Blocks,Block records,1,70196886,2026-12-23T11:57:50.384764+00:00
+active,Raw Blocks,Height directory,26,13164416,2026-12-23T11:57:50.384764+00:00
+active,Raw Blocks,Hash directory,256,13164544,2026-12-23T11:57:50.384764+00:00
+active,Raw Blocks,coverage-v1.json,1,25010,2026-12-23T11:57:50.384764+00:00
+active,Raw Blocks,writer.json,1,30,2026-12-23T11:57:50.384764+00:00
+active,Transaction Locators,All immutable .loc files,27,20819278,2026-12-23T11:57:50.384764+00:00
+active,Transaction Locators,head.json,1,7389,2026-12-23T11:57:50.384764+00:00
+active,Input Locators,All immutable .loc files,16,12545798,2026-12-23T11:57:50.384764+00:00
+active,Input Locators,head.json,1,4573,2026-12-23T11:57:50.384764+00:00
+active,Output Locators,All immutable .loc files,16,12521540,2026-12-23T11:57:50.384764+00:00
+active,Output Locators,head.json,1,4574,2026-12-23T11:57:50.384764+00:00
+active,TXO Spender Index,All immutable .loc files,23,20022387,2026-12-23T11:57:50.384764+00:00
+active,TXO Spender Index,head.json,1,6466,2026-12-23T11:57:50.384764+00:00
+package,Fresh bootstrap,headers-mainnet.bin,1,78494400,2026-12-23T11:57:50.384764+00:00
+package,Fresh bootstrap,headers-mainnet.json,1,263,2026-12-23T11:57:50.384764+00:00

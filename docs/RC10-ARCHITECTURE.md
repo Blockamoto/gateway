@@ -2,6 +2,10 @@
 
 **Bitcoin Core expanded** is the design goal. Preserve the original Bitcoin byte order, separate block retention from optional lookups and add direct input and output positions where a query would otherwise have to walk earlier variable-length records. A setting on one optional track should never silently arm the others.
 
+[Start with the consolidation audit](RC10-CONSOLIDATION-AUDIT.md) for the three jobs behind the six tracks and the first recovery issue to address.
+
+[Open the index review](rc10-index-review/README.md) for individual records, Table and custom field storage, [measured costs](rc10-index-review/48-size.md) and [two archive recovery cases](rc10-index-review/50-recovery.md). The [UTXO Set plan](RC10-UTXO-PLAN.md) describes a proposed seventh track.
+
 ## From a field to bytes
 
 For an output at height 170, transaction 1, output 1, start at the Output Locators track. Its entry for height 170 identifies the checked block and the start of that transaction’s output rows. Advance one row to get the second output. The saved offset is **410**. The first eight bytes at that position give **4,000,000,000 satoshis**. No script or previous transaction has to be walked to read the amount from a retained segment.
@@ -82,8 +86,8 @@ Rolling windows keep keys with positions so that expiry can discard their files 
 
 ## Design review still to come
 
-1. Audit the UTXO set, previous-output value coverage, duplicate transactions, reorgs and the evidence required to label an output unspent.
-2. Inventory every remaining stored index, file and background process. Start with the 52-byte frame, height and hash directories, interruption recovery and deletion space accounting.
+1. Review the [proposed UTXO Set](rc10-index-review/35-utxo.md), optional value and script retention, duplicate transaction IDs and offline rollback.
+2. Use the [index review agenda](rc10-index-review/52-review.md) to work through framing, directory recovery, shared ownership, background work and deletion space accounting.
 3. Compare large, fragmented lookup workloads, cache behavior, merge scratch requirements and locator-only retention. Assess packing and witness indexing only against measured access patterns.
 4. Review migration from each published 0.7 layout separately. Validate each rebuilt definition and keep conversion outside the main executable.
 5. Keep field-only Gateway peer service for later. It would require separate evidence and trust rules for transaction fields and witnesses. Current fetching uses complete blocks.

@@ -175,6 +175,13 @@ func TestLocatorSpenderPackedPages(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer part.close()
+	if _, e = part.pageEntry(locatorDirectoryFanout); e != nil {
+		t.Fatal(e)
+	}
+	targetLeaf := part.keys.data
+	if _, e = part.page(locatorDirectoryFanout); e != nil || &targetLeaf[0] != &part.keys.data[0] {
+		t.Fatal("boundary read evicted its checked target directory", e)
+	}
 	for i := 0; i < r.pages(id); i++ {
 		start, end, _, e := part.keySpan(i)
 		if e != nil || i == 0 && end-start != int64(locatorPageRows*r.width(id)) {
@@ -243,5 +250,76 @@ func TestLocatorSpenderMalformedMask(t *testing.T) {
 		packed[pos/8] ^= 1 << uint(pos&7)
 		bad(packed)
 		packed[pos/8] ^= 1 << uint(pos&7)
+	}
+}
+
+func TestLocatorSinglePageIntegrity(t *testing.T) {
+	a, _, _ := readyFixture(t, 1)
+	p := windowPin(t, a)
+	p.live = false
+	for _, id := range []string{locatorTransactions, locatorSpenders} {
+		t.Run(id, func(t *testing.T) {
+			b := &locatorBatch{ID: id}
+			for i := 0; i < locatorPageRows; i++ {
+				var key locatorKey
+				prefix := i
+				if id == locatorSpenders {
+					prefix = i / 3
+					binary.BigEndian.PutUint32(key[32:36], uint32(i%3))
+				}
+				binary.BigEndian.PutUint32(key[:4], uint32(prefix))
+				binary.BigEndian.PutUint16(key[locatorKeyWidth(id)+4:], uint16(i+1))
+				b.Keys = append(b.Keys, key)
+			}
+			r := locatorPiece{Search: true, Name: indexDigest("small" + id), Rows: locatorPageRows}
+			source := &locatorPart{locatorPiece: r, id: id, batch: b}
+			if err := r.publish(t.Context(), p, id, []*locatorPart{source}); err != nil {
+				t.Fatal(err)
+			}
+			func() {
+				part, err := r.open(p, id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer part.close()
+				if len(part.single) == 0 || int64(len(part.single)) != r.keyBytes(id) {
+					t.Fatal("single page was not read with directory")
+				}
+				c := locatorCursor{part: part}
+				for _, k := range b.Keys {
+					if err = c.advance(); err != nil || !bytes.Equal(c.next, k[:locatorRecordWidth(id)]) {
+						t.Fatal("merge cursor mismatch", err)
+					}
+				}
+			}()
+			h := locatorHead{ID: id, Runs: []locatorPiece{r}}
+			key := b.Keys[locatorPageRows-1]
+			search := func() error {
+				var got []byte
+				e := h.visitSearch(t.Context(), p, key[:locatorKeyWidth(id)], func(row []byte) error { got = append(got, row...); return nil })
+				if e == nil && !bytes.Equal(got, key[:locatorRecordWidth(id)]) {
+					t.Fatal("wrong search result")
+				}
+				return e
+			}
+			if err := search(); err != nil {
+				t.Fatal(err)
+			}
+			file := locatorPath(p, id, r.Name+".loc")
+			raw, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, at := range []int{0, len(locatorMagic), len(raw) - locatorPageEntry - 1, len(raw) - 1} {
+				raw[at] ^= 1
+				if err = os.WriteFile(file, raw, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err = search(); !errors.Is(err, errLocatorDamage) {
+					t.Fatalf("damaged byte %d accepted, got %v", at, err)
+				}
+				raw[at] ^= 1
+			}
+		})
 	}
 }

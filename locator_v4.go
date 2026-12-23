@@ -175,7 +175,13 @@ func (r *locatorPart) keySpan(i int) (start, end int64, digest [sha256.Size]byte
 	if r.Packed > 0 {
 		start = 0
 		if i > 0 {
+			// A point lookup may already have loaded the target leaf. Keep
+			// it while checking the previous leaf for the first page's start.
+			keys, middle := r.keys, r.middle
 			prev, e := r.pageEntry(i - 1)
+			if i%locatorDirectoryFanout == 0 && keys.data != nil && keys.number == i/locatorDirectoryFanout {
+				r.keys, r.middle = keys, middle
+			}
 			if e != nil {
 				err = e
 				return

@@ -89,6 +89,7 @@ type locatorPart struct {
 	file                 *os.File
 	batch                *locatorBatch
 	dir                  []byte
+	single               []byte // payload of a single-page search file, scoped to this read
 	groups, keys, middle locatorLeaf
 	headers              locatorHeaderWindow
 }
@@ -125,13 +126,29 @@ func (r locatorPiece) open(p tableStorePin, id string) (*locatorPart, error) {
 	if err != nil || !st.Mode().IsRegular() || st.Size() != r.bytes(id) {
 		return nil, errLocatorDamage
 	}
-	var magic [len(locatorMagic)]byte
-	if _, e := f.ReadAt(magic[:], 0); e != nil || string(magic[:]) != r.magic() {
-		return nil, errLocatorDamage
-	}
+	// A one-page search run fits in under 6 KiB. Read its magic, keys and
+	// directory together instead of seeking to opposite ends and back.
+	// The directory and the page keep their independent integrity checks.
 	n := r.initialBytes(id)
-	part.dir = make([]byte, n)
-	if _, e := f.ReadAt(part.dir, st.Size()-int64(len(part.dir))); e != nil || recipeStoreHash(part.dir) != r.Directory {
+	if r.Search && r.pages(id) == 1 {
+		buf := make([]byte, st.Size())
+		if _, e := f.ReadAt(buf, 0); e != nil || string(buf[:len(locatorMagic)]) != r.magic() {
+			return nil, errLocatorDamage
+		}
+		start := len(buf) - n
+		part.dir = buf[start:]
+		part.single = buf[len(locatorMagic):start:start]
+	} else {
+		var magic [len(locatorMagic)]byte
+		if _, e := f.ReadAt(magic[:], 0); e != nil || string(magic[:]) != r.magic() {
+			return nil, errLocatorDamage
+		}
+		part.dir = make([]byte, n)
+		if _, e := f.ReadAt(part.dir, st.Size()-int64(len(part.dir))); e != nil {
+			return nil, errLocatorDamage
+		}
+	}
+	if recipeStoreHash(part.dir) != r.Directory {
 		return nil, errLocatorDamage
 	}
 	ok = true
@@ -183,8 +200,14 @@ func (r *locatorPart) page(i int) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	data := make([]byte, end-start)
-	if _, err = r.file.ReadAt(data, int64(len(locatorMagic))+r.Data+start); err != nil || sha256.Sum256(data) != digest {
+	data := r.single
+	if data == nil {
+		data = make([]byte, end-start)
+		if _, err = r.file.ReadAt(data, int64(len(locatorMagic))+r.Data+start); err != nil {
+			return nil, errLocatorDamage
+		}
+	}
+	if int64(len(data)) != end-start || sha256.Sum256(data) != digest {
 		return nil, errLocatorDamage
 	}
 	return r.expandPage(i, data, nil)
@@ -259,6 +282,9 @@ func (c *locatorCursor) readPage() error {
 	start, end, digest, err := r.keySpan(c.page)
 	if err != nil {
 		return err
+	}
+	if c.page == 0 && r.single != nil {
+		c.pending = r.single
 	}
 	if len(c.pending) == 0 {
 		last := min(c.page+locatorMergePages, r.pages(r.id)) - 1

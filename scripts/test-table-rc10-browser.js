@@ -122,6 +122,26 @@ async function run(){
       assert.equal(await rawArm.getAttribute('aria-pressed'),'true');
       assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
     }
+    if(stage==='review-local'){
+      // Run immediately after the locators exercise. Simulate opening Play
+      // before the first periodic local-coverage projection reaches this tab.
+      await until(async()=>(await api('index/raw-coverage')).ranges.some(r=>r.from<=168&&r.to>=170));
+      await arm(track('locators.inputs'),true);
+      await range(168,170);
+      await ws.locator('body').evaluate(()=>{
+        const controls=timeline.tableControls();
+        controls.storedBlocks(null,[]);
+        if(controls.verifiedBodies().length)throw Error('Expected an empty initial projection');
+      });
+      await hit(tl.locator('.tf-track-start'));
+      const confirm=ws.locator('dialog.tf-track-confirm[open]');
+      await confirm.waitFor();
+      const plan=await confirm.locator('.tf-review-fields').innerText();
+      assert.match(plan,/3 local/);assert.doesNotMatch(plan,/may need download/);
+      await screenshot('-ready');
+      await confirm.getByRole('button',{name:'Cancel'}).click();
+      assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
+    }
     if(stage==='raw'||stage==='raw-reopen'){
       assert.deepEqual(await ids(),base);
       assert.equal(await blocks.locator('.tf-branch-count').textContent(),'6');

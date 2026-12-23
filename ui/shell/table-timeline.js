@@ -103,18 +103,38 @@
     let epoch=0,combined,rawRanges=[],rawRevision;
     function storedBlocks(view,inventory){
       jobs?.availableBlocks?.(inventory||[]);
+      applyRetained(view);
+    }
+    function applyRetained(view,force=false){
       const revision=JSON.stringify([view?.revision,view?.state,view?.observed_blocks]);
-      if(rawRevision===revision)return;
+      if(!force&&rawRevision===revision)return;
       rawRevision=revision;
       rawRanges=view?.scope==='gateway_retained_raw'&&['complete','partial','rebuilding'].includes(view.state)&&Array.isArray(view.ranges)?
         win.GatewayIndexTimeline.normalizeRanges(view.ranges):[];
       jobs?.storedRaw?.(rawRanges);
       paint();
     }
+    // Play can be opened before the first periodic Timeline response. Use
+    // the same retained-body projection on demand. Keep independent local
+    // sources and never replace a newer Timeline response with an older one.
+    async function refreshRetained(){
+      if(rawRanges.length&&jobs?.state('source.block').coverage.length)return;
+      const before=rawRevision;
+      let view;
+      try{
+        const res=await win.fetch('/api/v1/index/raw-coverage',{cache:'no-store',credentials:'same-origin',
+          signal:AbortSignal.timeout(2500)});
+        if(!res.ok)return;
+        view=await res.json();
+      }catch{return;}
+      if(before!==rawRevision||view?.scope!=='gateway_retained_raw'||!Array.isArray(view.ranges)||
+        !['complete','partial','rebuilding'].includes(view.state))return;
+      applyRetained(view,true);
+    }
     const jobs=win.GatewayTableTrackJobs?.create({doc,workbook,change:paint,refresh});
     const locatorPanel=win.GatewayLocators?.create({doc,jobs,node,button});
     const controls=win.GatewayTableTrackControls.create({
-      doc,button,node,jobs,layout,titles,columns:()=>columns,paint
+      doc,button,node,jobs,layout,titles,columns:()=>columns,paint,refreshRetained
     });
     const tools=node('div',null,'tf-ruler-tools');
     const fold=button('fold-tracks',null,()=>{

@@ -105,7 +105,7 @@
     form.onsubmit=event=>{event.preventDefault();commit(true);};
     return {show,validate,common};
   }
-  function create({doc,button,node,jobs,layout,titles,columns,paint}){
+  function create({doc,button,node,jobs,layout,titles,columns,paint,refreshRetained}){
     let tip,tipHash,redrawing=false,revision,reviewTip,reviewHash,inspect=false;
     const ranges=win.GatewayTableTrackRanges.editor({doc,node,button,layout,paint,jobs,tip:()=>tip});
     const effective=win.GatewayTableTrackRanges.effective;
@@ -306,8 +306,10 @@
       opening=true;
       const initial=stats();
       inspect=running(initial)&&(statusOnly===true||!initial.canAdd);
-      const info=!inspect&&needsBody()?await checkPeers():null;
-      opening=false;
+      let info=null;
+      try{
+        if(!inspect&&needsBody())[info]=await Promise.all([checkPeers(),refreshRetained?.()]);
+      }finally{opening=false;}
       if(box.open||doc.hidden)return;
       const s=stats(),chosen=enabled();
       reviewTip=tip;reviewHash=tipHash;revision=signature();

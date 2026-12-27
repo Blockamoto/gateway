@@ -141,7 +141,8 @@
           signal:AbortSignal.timeout(2500)});
         if(!answer.ok)return null;
         const data=await answer.json();
-        return {enabled:data.enabled===true&&data.table_peer_source===true,mode:data.enabled?data.provider_mode:null,count:Number.isSafeInteger(data.connected)?data.connected:0};
+        // A local Core mount can be used with peer networking switched off.
+        return {enabled:data.enabled===true&&data.table_peer_source===true,mode:data.provider_mode,count:Number.isSafeInteger(data.connected)?data.connected:0};
       }catch{return null;}
     }
     // This is a download estimate only. During recovery the engine has
@@ -292,7 +293,10 @@
             if(next<=to)missing.push({from:next,to});
             const label=r=>number(r.from)+(r.from===r.to?'':'–'+number(r.to));
             const needed=missing.reduce((v,r)=>v+r.to-r.from+1,0);
-            const plan=start>to?'':number(to-start+1-needed)+' local'+(needed?' · '+number(needed)+' may need download ('+
+            // Inventory is bounded. Unobserved heights can still exist on a
+            // mount, and an offline run never asks Bitcoin peers for them.
+            const estimate=configuredPeers?' may need download (':' unconfirmed locally (';
+            const plan=start>to?'':number(to-start+1-needed)+' local'+(needed?' · '+number(needed)+estimate+
               missing.slice(0,4).map(label).join(', ')+(missing.length>4?', …':'')+')':'');
             const bytes=id==='blocks.transaction_count'?number(n*4)+' bytes of counts plus receipts':
               id==='transactions.offset'?'4 bytes per transaction plus block counts and receipts':

@@ -21,6 +21,8 @@ Positions are zero-based. A saved position needs the original block bytes for a 
 
 The header file identifies the selected chain. A worker obtains the required block from the available sources and checks it against the selected header. Keeping raw blocks is an independent decision. The archive preserves Bitcoin's original byte order.
 
+**Reading the start review.** To keep the Timeline responsive, Gateway checks a limited number of local files before a run. A height marked **unconfirmed locally** can still be on a mounted drive. The worker checks each required block as it reaches it. With peer retrieval off, a missing block pauses that track. With peer retrieval enabled, the possible download count is an upper bound.
+
 The Table worker groups compatible requests at the same next height with matching retrieval permissions. It dispatches the transaction, its inputs, its outputs and an end-of-transaction event in order. Only the requested row types are walked. Each consumer chooses what it will store.
 
 | Consumer | Saved result | How it changes |

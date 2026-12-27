@@ -97,6 +97,9 @@ func (batch *stateBatch) coins(b *blockView) (tableProjection, error) {
 	if len(b.Transactions) == 0 {
 		return s, errStateData
 	}
+	// Each input except the coinbase can retire a row. Each output can
+	// add one. Eligibility and ordering are still checked for every row.
+	t.reserve(b.InputCount + b.OutputCount - 1)
 	var ins, outs, reward, fees uint64
 	s.transaction = func(tx *transactionView) error {
 		if tx.Coinbase != (tx.Index == 0) || tx.Index < 0 || tx.Index >= 1<<16 || len(tx.Inputs) == 0 || len(tx.Outputs) == 0 || tx.Coinbase && len(tx.Inputs) != 1 {

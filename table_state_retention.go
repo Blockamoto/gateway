@@ -164,10 +164,11 @@ type stateChange struct {
 	dirty  bool
 }
 type stateTransition struct {
-	batch   *stateBatch
-	frame   stateFrame
-	seen    map[string]bool
-	changes []stateChange
+	batch    *stateBatch
+	frame    stateFrame
+	seen     map[string]bool
+	changes  []stateChange
+	undoHint int
 }
 
 func (b *stateBatch) begin(height int64, hash, parent string) (*stateTransition, error) {
@@ -180,6 +181,21 @@ func (b *stateBatch) begin(height int64, hash, parent string) (*stateTransition,
 	}
 	b.pending = &stateTransition{batch: b, frame: stateFrame{Height: height, Hash: hash, Rows: tip.Rows, Total: tip.Total}, seen: make(map[string]bool)}
 	return b.pending, nil
+}
+
+// A projection can estimate the number of mutations from a parsed block.
+// Bound the hint independently of the staging budget. Repeated keys and
+// skipped rows are allowed, and neither the count nor the hint is persisted.
+func (t *stateTransition) reserve(rows int) {
+	if rows < 32 || rows > 1<<16 || len(t.changes) != 0 {
+		return
+	}
+	t.changes = make([]stateChange, 0, rows)
+	t.seen = make(map[string]bool, rows)
+	b := t.batch
+	if len(b.dirty) == 0 && len(b.logs) == 0 {
+		b.dirty = make(map[string]stateEdit, rows)
+	}
 }
 
 // Capture the before-image only once. A row created and consumed in the
@@ -196,6 +212,9 @@ func (t *stateTransition) set(k string, before, after []byte) error {
 	if !t.seen[k] {
 		t.seen[k] = true
 		t.changes = append(t.changes, stateChange{k, before, staged})
+		// Most length prefixes are one or two bytes. The encoder handles
+		// longer values and omits net-zero changes below.
+		t.undoHint += len(k) + len(before) + 2
 		b.charge += int64(len(k)*2 + len(before) + 32)
 	}
 	b.charge += int64(len(after))
@@ -243,7 +262,8 @@ func (t *stateTransition) finish() error {
 		return errStateChanged
 	}
 	d := changeReceipt(b.head.tip().Receipt, t.frame)
-	data := binary.BigEndian.AppendUint32(nil, uint32(t.frame.Height))
+	data := make([]byte, 4, 4+t.undoHint)
+	binary.BigEndian.PutUint32(data, uint32(t.frame.Height))
 	for _, c := range t.changes {
 		edit := b.dirty[c.key]
 		if bytes.Equal(edit.value, c.before) {

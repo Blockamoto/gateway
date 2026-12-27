@@ -45,6 +45,75 @@ func stateViewTest(t *testing.T, bodies [][]byte, h int64) *blockView {
 	}
 	return &v
 }
+
+func TestRetentionCapacityHintsDoNotChangeRecovery(t *testing.T) {
+	p := statePolicy{ID: "custom.key", KeyBytes: 8, Depth: 288}
+	var wantLog []byte
+	var wantRevision string
+	for _, hint := range []int{0, 32, 64, 500, 1<<16 + 1} {
+		db := stateMemory(t)
+		b, err := newStateBatch(db, stateHead{}, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		put := func(step *stateTransition, k string, v []byte) {
+			t.Helper()
+			prev, err := b.read(k)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = step.set(k, prev, v); err != nil {
+				t.Fatal(err)
+			}
+		}
+		large := bytes.Repeat([]byte{3}, 1<<15)
+		step, err := b.begin(0, genesisHashDisplay, zeroHashDisplay)
+		if err != nil {
+			t.Fatal(err)
+		}
+		step.reserve(hint)
+		if hint > 1<<16 && cap(step.changes) != 0 {
+			t.Fatal("large hint reserved unbounded space")
+		}
+		put(step, "base-key", large)
+		if err = step.finish(); err != nil {
+			t.Fatal(err)
+		}
+		step, err = b.begin(1, stateTestID(1), genesisHashDisplay)
+		if err != nil {
+			t.Fatal(err)
+		}
+		step.reserve(hint)
+		put(step, "base-key", []byte("intermediate"))
+		step.reserve(100) // A late estimate must never replace an existing change.
+		put(step, "base-key", nil)
+		for i := 0; i < 63; i++ {
+			k := fmt.Sprintf("%08d", i)
+			put(step, k, []byte{byte(i)})
+			if i%2 == 0 {
+				put(step, k, nil)
+			}
+		}
+		if err = step.finish(); err != nil {
+			t.Fatal(err)
+		}
+		head := stateCommitTest(t, db, b)
+		if hint == 0 {
+			wantLog, wantRevision = b.logs[1], head.Revision
+		}
+		if !bytes.Equal(wantLog, b.logs[1]) || wantRevision != head.Revision || head.tip().Rows != 31 {
+			t.Fatalf("hint %d changed the saved state", hint)
+		}
+		b, err = newStateBatch(db, head, p)
+		if err != nil || b.rewind(t.Context()) != nil {
+			t.Fatalf("hint %d failed recovery", hint)
+		}
+		if got, err := b.read("base-key"); err != nil || !bytes.Equal(got, large) || b.head.tip().Rows != 1 {
+			t.Fatalf("hint %d failed to restore original row", hint)
+		}
+	}
+}
+
 func TestRetentionCrossBlockNetWrite(t *testing.T) {
 	db := stateMemory(t)
 	p := statePolicy{ID: "custom.key", KeyBytes: 8, Depth: 288}

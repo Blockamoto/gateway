@@ -191,6 +191,11 @@ func (q *locatorBatch) projection(b *blockView, raw []byte, proof *verifiedBlock
 	binary.LittleEndian.PutUint32(data[64:], uint32(len(raw)))
 	binary.LittleEndian.PutUint32(data[68:], uint32(len(txs)))
 	binary.LittleEndian.PutUint32(data[72:], uint32(rows))
+	// The parser already counted these rows. Avoid growing and copying
+	// the search keys repeatedly while traversing a large block.
+	if (q.ID == locatorTransactions || q.ID == locatorSpenders) && rows <= 1<<16 {
+		q.Keys = slices.Grow(q.Keys, rows)
+	}
 	startKeys, n := len(q.Keys), 0
 	s.transaction = func(tx *transactionView) error {
 		i := tx.Index

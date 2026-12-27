@@ -289,6 +289,34 @@ async function run(){
       assert.equal(await rawArm.getAttribute('aria-pressed'),'true');
       assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
     }
+    if(stage==='review-offline'){
+      // Withhold the sample bodies. A missing or incomplete local inventory
+      // must not promise any downloads while the peer source is disabled.
+      await arm(current,true);await range(0,170);
+      const review=async()=>{
+        await hit(tl.locator('.tf-track-start'));
+        const confirm=ws.locator('dialog.tf-track-confirm[open]');await confirm.waitFor();
+        const plan=await confirm.innerText();
+        await hit(confirm.getByRole('button',{name:'Cancel'}));await confirm.waitFor({state:'hidden'});
+        return plan;
+      };
+      const local=await review();
+      assert.match(local,/171 unconfirmed locally/);assert.match(local,/Local data only/);
+      assert.doesNotMatch(local,/may need download/);
+      // Simulate provider changes for review only. Never start a network job.
+      let mount=true;
+      await page.route('**/api/v1/network',r=>r.fulfill({json:{
+        enabled:!mount,table_peer_source:!mount,provider_mode:mount?'mounted-storage':'standalone'
+      }}));
+      const mounted=await review();
+      assert.match(mounted,/mounted Core files/);assert.match(mounted,/171 unconfirmed locally/);
+      assert.doesNotMatch(mounted,/may need download/);
+      mount=false;
+      const peers=await review();
+      assert.match(peers,/171 may need download/);assert.match(peers,/Bitcoin peers/);
+      assert.equal((await api('table/utxo')).state,'empty');
+      assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
+    }
     if(stage==='review-local'){
       // Run immediately after the locators exercise. Simulate opening Play
       // before the first periodic local-coverage projection reaches this tab.

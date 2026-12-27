@@ -14,17 +14,20 @@ import (
 // Positional metadata is regenerated on read. The calculation itself, its
 // typed values and all bytes after the output ordinal vector stay untouched.
 const (
-	tableRunOutputMagic        = "GWTCAL03"
-	tableRunSegmentOutputMagic = "GWTCAL04"
-	outputVectorStart          = `{"tables":{"outputs":{"layout":"columns","length":`
-	outputParentsStart         = `,"parents":[`
-	outputOrdinalsStart        = `],"fields":{"output_index":[`
+	tableRunOutputMagic           = "GWTCAL03"
+	tableRunSegmentOutputMagic    = "GWTCAL04"
+	tableRunOutputIDsMagic        = "GWTCAL05"
+	tableRunSegmentOutputIDsMagic = "GWTCAL06"
+	outputVectorStart             = `{"tables":{"outputs":{"layout":"columns","length":`
+	outputParentsStart            = `,"parents":[`
+	outputOrdinalsStart           = `],"fields":{"output_index":[`
 )
 
 type outputVectorParent struct {
 	Start  int    `json:"start"`
 	Height int64  `json:"height"`
 	Hash   string `json:"block_hash"`
+	TxID   string `json:"txid"`
 	Tx     int    `json:"tx_index"`
 }
 
@@ -34,7 +37,12 @@ type outputVectorCell struct{}
 
 func (*outputVectorCell) UnmarshalJSON([]byte) error { return nil }
 
-func (s tableRunSummary) compactOutputs() []byte {
+type packedOutputGroups struct {
+	data    []byte
+	withIDs bool
+}
+
+func (s tableRunSummary) compactOutputs() *packedOutputGroups {
 	raw := s.Values
 	if len(raw) > tableRunRequestBytes || !bytes.HasPrefix(raw, []byte(outputVectorStart)) || s.From < 0 || s.To < s.From || s.To > 1<<31-1 {
 		return nil
@@ -82,6 +90,8 @@ func (s tableRunSummary) compactOutputs() []byte {
 
 	// Original byte length, row count, then for each consecutive height
 	// a 32-byte hash, a transaction count and one cumulative end per tx.
+	// Preserve a worker-supplied ID once per transaction, directly before
+	// its end. Do not require a separate transaction index for reassembly.
 	data := binary.LittleEndian.AppendUint32(nil, uint32(len(raw)))
 	data = binary.LittleEndian.AppendUint32(data, uint32(out.Length))
 	dec := json.NewDecoder(bytes.NewReader(raw[left+len(outputParentsStart)-1 : right+1]))
@@ -90,6 +100,7 @@ func (s tableRunSummary) compactOutputs() []byte {
 	}
 	height := s.From - 1
 	var hash string
+	var withIDs bool
 	countAt, tx, start := 0, 0, -1
 	for dec.More() {
 		var p outputVectorParent
@@ -97,6 +108,7 @@ func (s tableRunSummary) compactOutputs() []byte {
 			return nil
 		}
 		if start < 0 {
+			withIDs = p.TxID != ""
 			if p.Start != 0 {
 				return nil
 			}
@@ -122,6 +134,19 @@ func (s tableRunSummary) compactOutputs() []byte {
 		if p.Tx != tx || p.Hash != hash {
 			return nil
 		}
+		if withIDs != (p.TxID != "") {
+			return nil
+		}
+		if withIDs {
+			if !recipeStoreHashValid(p.TxID) {
+				return nil
+			}
+			var err error
+			data, err = hex.AppendDecode(data, []byte(p.TxID))
+			if err != nil {
+				return nil
+			}
+		}
 		start = p.Start
 		tx++
 	}
@@ -137,16 +162,20 @@ func (s tableRunSummary) compactOutputs() []byte {
 	// This verifies every implied ordinal, name, property order, hash and
 	// numeric spelling. A sparse or rearranged result must round-trip exactly
 	// or use its original representation.
-	if !bytes.Equal(raw, restoreOutputGroups(data, s.From, s.To)) {
+	if !bytes.Equal(raw, restoreOutputGroups(data, s.From, s.To, withIDs)) {
 		return nil
 	}
-	return data
+	return &packedOutputGroups{data: data, withIDs: withIDs}
 }
 
 // Fail closed before expanding corrupt row counts. The first pass emits
 // parents, the second emits the output numbers. No Bitcoin data is needed.
-func restoreOutputGroups(data []byte, from, to int64) []byte {
-	if len(data) < 8 || from < 0 || to < from || to > 1<<31-1 || to-from+1 > int64((len(data)-8)/40) {
+func restoreOutputGroups(data []byte, from, to int64, withIDs bool) []byte {
+	stride := 4
+	if withIDs {
+		stride += 32
+	}
+	if len(data) < 8 || from < 0 || to < from || to > 1<<31-1 || to-from+1 > int64((len(data)-8)/(36+stride)) {
 		return nil
 	}
 	size := int(binary.LittleEndian.Uint32(data))
@@ -168,12 +197,13 @@ func restoreOutputGroups(data []byte, from, to int64) []byte {
 			hash := src[:32]
 			count := int(binary.LittleEndian.Uint32(src[32:]))
 			src = src[36:]
-			if count <= 0 || count > len(src)/4 || count > rows-start {
+			if count <= 0 || count > len(src)/stride || count > rows-start {
 				return nil
 			}
 			for tx := 0; tx < count; tx++ {
-				end := int(binary.LittleEndian.Uint32(src))
-				src = src[4:]
+				id := src[:stride-4]
+				end := int(binary.LittleEndian.Uint32(src[stride-4:]))
+				src = src[stride:]
 				if end <= start || end > rows || len(out) > size {
 					return nil
 				}
@@ -187,6 +217,10 @@ func restoreOutputGroups(data []byte, from, to int64) []byte {
 					out = strconv.AppendInt(out, h, 10)
 					out = append(out, `,"block_hash":"`...)
 					out = hex.AppendEncode(out, hash)
+					if withIDs {
+						out = append(out, `","txid":"`...)
+						out = hex.AppendEncode(out, id)
+					}
 					out = append(out, `","tx_index":`...)
 					out = strconv.AppendInt(out, int64(tx), 10)
 					out = append(out, '}')

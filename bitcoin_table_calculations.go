@@ -284,13 +284,18 @@ func (s tableRunSummary) encode() ([]byte, error) {
 	values := s.Values
 	var storedHash []byte
 	if packed := s.compactOutputs(); packed != nil {
-		values = packed
-		sum := sha256.Sum256(packed)
+		values = packed.data
+		sum := sha256.Sum256(values)
 		storedHash = sum[:]
-		h.ValuesBytes = uint32(len(packed))
-		h.Magic = [8]byte([]byte(tableRunOutputMagic))
+		h.ValuesBytes = uint32(len(values))
+		single, segmented := tableRunOutputMagic, tableRunSegmentOutputMagic
+		if packed.withIDs {
+			single, segmented = tableRunOutputIDsMagic, tableRunSegmentOutputIDsMagic
+		}
 		if len(sourceID) > 0 {
-			h.Magic = [8]byte([]byte(tableRunSegmentOutputMagic))
+			h.Magic = [8]byte([]byte(segmented))
+		} else {
+			h.Magic = [8]byte([]byte(single))
 		}
 	}
 	size := binary.Size(h) + len(sourceID) + len(storedHash) + sha256.Size + len(s.Definition) + len(values)
@@ -353,10 +358,11 @@ func readOpenTableRun(f *os.File, id string, withValues bool) (tableRunSummary, 
 		return damaged()
 	}
 	magic := string(h.Magic[:])
-	packed := magic == tableRunOutputMagic || magic == tableRunSegmentOutputMagic
+	withIDs := magic == tableRunOutputIDsMagic || magic == tableRunSegmentOutputIDsMagic
+	packed := withIDs || magic == tableRunOutputMagic || magic == tableRunSegmentOutputMagic
 	switch magic {
-	case tableRunMagic, tableRunOutputMagic:
-	case tableRunSegmentsMagic, tableRunSegmentOutputMagic:
+	case tableRunMagic, tableRunOutputMagic, tableRunOutputIDsMagic:
+	case tableRunSegmentsMagic, tableRunSegmentOutputMagic, tableRunSegmentOutputIDsMagic:
 		var sourceID [32]byte
 		if _, err = io.ReadFull(input, sourceID[:]); err != nil {
 			return damaged()
@@ -396,7 +402,7 @@ func readOpenTableRun(f *os.File, id string, withValues bool) (tableRunSummary, 
 			return damaged()
 		}
 		if packed {
-			s.Values = restoreOutputGroups(s.Values, h.From, h.To)
+			s.Values = restoreOutputGroups(s.Values, h.From, h.To, withIDs)
 			if s.Values == nil || sha256.Sum256(s.Values) != h.ValuesHash {
 				return damaged()
 			}

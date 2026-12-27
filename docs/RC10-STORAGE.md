@@ -18,7 +18,7 @@ The [shared engine](RC10-ENGINE.md) sends ordered rows to compatible Table colum
 - **Raw Blocks.** A new directory file uses 100 bytes per entry, down from 128. The two ways to find a block still work independently. An interrupted save can reuse a verified complete frame. Recovery checks the target, original bytes, pruning status and frame boundary before it publishes a location.
 - **Locators.** Each saved group omits the repeated block hash. Transaction groups also omit a duplicate count. A read restores those bytes from the selected header and the transaction count, then checks the original logical record. Each track keeps its own ranges, checksums and Live window.
 - **TXO Spender Index.** Within each page, adjacent outpoints can share their previous transaction ID. Every output number and spending input remains exact. An incomplete history still reports a missing spend as unknown.
-- **Custom fields.** An ordered output calculation can keep one identity per block and one row end per transaction. Gateway uses this form only when the original worker result can be reconstructed byte for byte. Other shapes retain explicit row identities.
+- **Custom fields.** An ordered output calculation can keep one identity per block and one row end per transaction. If the calculation includes transaction IDs, each takes 32 bytes alongside its row end. Gateway uses these formats only when the original worker result can be reconstructed byte for byte. Other shapes retain explicit row identities.
 - **Fresh setup.** With no earlier cache or inventory, startup and shutdown skip the empty cache file.
 
 ## Earlier Storage 4 measurements

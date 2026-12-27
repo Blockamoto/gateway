@@ -25,10 +25,10 @@ assert.deepEqual(build([field,{...tx,armed:true,ranges:[r(0,1),r(3,45)]},header]
   [r(0,1),r(3,39),r(42,45)]);
 const group={name:'Blocks',group:true,layers,completed:field.ranges,partial:[r(40,41),r(100,199)],
   coverage:field.ranges.map(({from,to})=>({start_height:from,end_height:to}))};
-function render(d,{view=r(0,219),width=220,dpr=1,block=null,healthy=true}={}){
-  const rects=[],labels={};
+function render(d,{view=r(0,219),width=220,dpr=1,block=null,healthy=true,selection}={}){
+  const rects=[],labels={},outlines=[];
   const ctx={
-    scale(){},setLineDash(){},strokeRect(){},
+    scale(){},setLineDash(){},strokeRect(...bounds){outlines.push(bounds);},
     fillRect(x,y,w,h){rects.push({x,y,w,h,color:this.fillStyle,alpha:this.globalAlpha});}
   };
   const canvas={
@@ -37,9 +37,9 @@ function render(d,{view=r(0,219),width=220,dpr=1,block=null,healthy=true}={}){
     setAttribute:(k,v)=>{labels[k]=v;},removeAttribute:k=>{delete canvas[k];}
   };
   window.devicePixelRatio=dpr;
-  draw(canvas,d,{view,block,healthy,tip:view.to});
+  draw(canvas,d,{view,block,healthy,tip:view.to,marks:selection});
   const at=(x,y)=>rects.filter(t=>t.x<=x&&x<t.x+t.w&&t.y<=y&&y<t.y+t.h).map(t=>t.color);
-  return {at,rects,labels,canvas};
+  return {at,rects,labels,canvas,outlines};
 }
 const paint=render(group);
 const green='#5ed694';
@@ -94,6 +94,26 @@ for(const block of [null,{kind:'output',height:0}]){
 assert.deepEqual(render(single).at(40.5,5),['#4a626b'],'Pending is not verified');
 const requested=render({...group,armed:true,local:r(5,10)},{healthy:false});
 assert.deepEqual(JSON.parse(requested.canvas.dataset.requested),r(5,10));
+// A required origin describes a dependency. It does not request a scan.
+const coin={name:'UTXO Set',historyFrom:0,armed:false,coverage:[]};
+const selection={valid:true,in:168,out:170};
+for(const local of [null,r(0,42)]){
+  const idle=render({...coin,local},{selection});
+  assert.equal(idle.canvas.dataset.requested,undefined,'idle UTXO should have no requested range');
+  assert.equal(idle.outlines.length,0);
+  assert.doesNotMatch(idle.labels['aria-label'],/Required history|Indexing/);
+  const active=render({...coin,armed:true,local},{selection});
+  assert.equal(active.outlines.length,1);
+  assert.deepEqual(JSON.parse(active.canvas.dataset.requested),r(0,local?.to??170));
+}
+assert.equal(render(coin).outlines.length,0);
+assert.deepEqual(JSON.parse(render({...coin,armed:true}).canvas.dataset.requested),r(0,219));
+assert.deepEqual(JSON.parse(render({...coin,running:r(5,10)}).canvas.dataset.requested),r(5,10));
+assert.equal(render({...coin,historyFrom:12}).outlines.length,0);
+assert.deepEqual(JSON.parse(render({...single,local:r(2,2)}).canvas.dataset.requested),r(2,2));
+const savedCoin=render({...coin,coverage:[{start_height:0,end_height:170}]});
+assert.equal(savedCoin.outlines.length,0);
+assert.deepEqual(JSON.parse(savedCoin.canvas.dataset.coverage),[r(0,170)]);
 assert(requested.rects.every(item=>item.alpha<=.45));
 // Four cells have three internal boundaries, independent of the first
 // visible height. Keep marks, the completion stripe and data spans intact.

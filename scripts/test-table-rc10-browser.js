@@ -99,6 +99,45 @@ async function run(){
     await screenshot('-start');
     assert.equal(await track('transactions.offset').count(),0);
     for(const name of names)await track(name).waitFor({state:'visible'});
+    if(stage==='utxo-request'){
+      const canvas=current.locator('canvas'),key=current.locator('.tf-arm');
+      const tip=(await api('index/progress')).header_fields.through;
+      assert(tip>=170);
+      const initial=await api('table/utxo');
+      await current.scrollIntoViewIfNeeded();
+      await until(async()=>await canvas.getAttribute('data-coverage')!==null);
+      const coverage=await canvas.getAttribute('data-coverage');
+      const outline=async to=>{
+        await until(async()=>await canvas.getAttribute('data-requested')===(to==null?null:JSON.stringify({from:0,to})));
+        assert.equal(await key.getAttribute('aria-pressed'),String(to!=null));
+        assert.equal(await canvas.getAttribute('data-coverage'),coverage);
+        assert.equal((await canvas.getAttribute('aria-label')).includes('Required history'),to!=null);
+      };
+      await outline(null);
+      await screenshot('-idle');
+      await arm(current,true);await outline(tip);
+      await screenshot('-armed');
+      await arm(current,false);await outline(null);
+      await range(168,170);await outline(null);
+      await arm(current,true);await outline(170);
+      await arm(current,false);await outline(null);
+      await hit(current.locator('.tf-range'));
+      assert(await el('tf-track-from').evaluate(x=>x.readOnly&&x.value==='0'));
+      await el('tf-track-to').fill('100');
+      await hit(ws.locator('.tf-range-apply'));
+      await outline(null);
+      await arm(current,true);await outline(100);
+      await arm(current,false);await outline(null);
+      await hit(current.locator('.tf-range'));await hit(ws.locator('.tf-range-reset'));
+      await hit(el('tf-global-range'));await hit(ws.locator('.tf-range-reset'));
+      await outline(null);await screenshot('-disarmed');
+      const after=await api('table/utxo');
+      assert.equal(after.state,initial.state);
+      assert.equal(after.revision,initial.revision);
+      assert.equal(after.height,initial.height);
+      assert.deepEqual(errors,[]);
+      console.log('PASS UTXO requested outline',width,initial.state,'idle, tip, global, local, disarmed');return;
+    }
     if(stage.startsWith('engine')){
       const coin=el('tf-coins-dialog'),open=()=>hit(current.locator('.tf-track-name'));
       const funding='0437cd7f8525ceed2324359c2d0ba26006d92d856a9c20fa0241106ee5a597c9';

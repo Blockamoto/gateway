@@ -108,10 +108,12 @@
     return {from:keep&&Number.isSafeInteger(to)?Math.max(from,to-keep+1):from,to};
   }
   function requestWindow(marks,d,tip){
-    if(!d.armed&&!d.local&&d.historyFrom==null)return null;
     if(d.running&&Number.isSafeInteger(d.running.from)&&Number.isSafeInteger(d.running.to))
       return effective(d.running);
     if(d.running)return null;
+    // A history origin (including UTXO genesis) is only a prerequisite.
+    // Ordinary fields can still preview an explicit local range before arming.
+    if(!d.armed&&(d.historyFrom!=null||!d.local))return null;
     if(d.mixed||d.mixedKeep||!d.local&&d.mixedLive&&marks?.out!=null)return null;
     if(d.historyFrom!=null){
       if(!d.local&&marks?.valid===false)return null;

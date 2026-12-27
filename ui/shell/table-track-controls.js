@@ -131,8 +131,9 @@
     const detailed=node('details'),requirements=node('p');
     detailed.append(node('summary','Data required'),requirements);
     const network=node('div',null,'tf-peer-review'),peerNote=node('p'),storage=node('p',null,'tf-raw-warning');
-    let configuredPeers=false;
-    network.append(peerNote);
+    const sourceNote=node('p',null,'tf-gateway-source');
+    let configuredPeers=false,sourceRanges=[];
+    network.append(peerNote,sourceNote);
     const rows=new Map();
     let opening=false;
     async function checkPeers(){
@@ -141,8 +142,15 @@
           signal:AbortSignal.timeout(2500)});
         if(!answer.ok)return null;
         const data=await answer.json();
+        let archive=null;
+        if(data.gateway_block_source){
+          try{
+            const response=await win.fetch('/api/v1/settings/gateway-source',{cache:'no-store',credentials:'same-origin',signal:AbortSignal.timeout(15000)});
+            archive=await response.json();
+          }catch{archive={error:'Check the connection in Storage & privacy.'}}
+        }
         // A local Core mount can be used with peer networking switched off.
-        return {enabled:data.enabled===true&&data.table_peer_source===true,mode:data.provider_mode,count:Number.isSafeInteger(data.connected)?data.connected:0};
+        return {archive,enabled:data.enabled===true&&data.table_peer_source===true,mode:data.provider_mode,count:Number.isSafeInteger(data.connected)?data.connected:0};
       }catch{return null;}
     }
     // This is a download estimate only. During recovery the engine has
@@ -169,6 +177,13 @@
       storage.textContent=(raw?'Raw Blocks keeps the original bytes on this device. ':'')+
         (dependent.length?dependent.join(', ')+needs+(raw?'those bytes too.':'saving complete block bytes on this device.'):'');
       configuredPeers=false;
+      const archive=info?.archive;
+      sourceRanges=archive?.ranges||[];
+      sourceNote.hidden=!archive;
+      sourceNote.textContent=!archive?'':archive.connected?
+        'Earlier Gateway blocks (read-only) · '+number(archive.count)+' catalogued. Each block is checked on use.'+
+        (raw?' Raw Blocks will save another local copy. Leave it off to use the source in place.':''):
+        'Earlier Gateway source unavailable. '+(archive.error||'Check Storage & privacy.')+' A failed source read pauses indexing.';
       if(network.hidden)return;
       const following=enabled().some(f=>rows.get(f.id).body&&jobs.state(f.id).live&&!rows.get(f.id).proposal.cap);
       const sizes=[...rows].filter(([,r])=>r.body).map(([id,r])=>bodyRange(jobs.state(id),effective(r.proposal)))
@@ -281,7 +296,7 @@
             state.saved.some(r=>r.to>=from&&r.from<=to)?'Saved · needs a recheck':'';
           if(entry.body){
             const local=jobs.state('source.block').coverage;
-            const available=win.GatewayIndexTimeline.normalizeRanges([...local,...(jobs.availableRanges?.()||[]),...(jobs.localInputs?.(id)||[]),...(state.retained||[])]);
+            const available=win.GatewayIndexTimeline.normalizeRanges([...local,...sourceRanges,...(jobs.availableRanges?.()||[]),...(jobs.localInputs?.(id)||[]),...(state.retained||[])]);
             const start=bodyRange(state,{from,to}).from;
             let next=start;
             const missing=[];
@@ -296,7 +311,7 @@
             // Inventory is bounded. Unobserved heights can still exist on a
             // mount, and an offline run never asks Bitcoin peers for them.
             const estimate=configuredPeers?' may need download (':' unconfirmed locally (';
-            const plan=start>to?'':number(to-start+1-needed)+' local'+(needed?' · '+number(needed)+estimate+
+            const plan=start>to?'':number(to-start+1-needed)+(sourceRanges.length?' estimated local':' local')+(needed?' · '+number(needed)+estimate+
               missing.slice(0,4).map(label).join(', ')+(missing.length>4?', …':'')+')':'');
             const bytes=id==='blocks.transaction_count'?number(n*4)+' bytes of counts plus receipts':
               id==='transactions.offset'?'4 bytes per transaction plus block counts and receipts':

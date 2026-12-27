@@ -157,7 +157,7 @@
       if(data.source==='location_only'){
         action('Fetch block and verify',()=>lookup({...q,block_hash:data.block_hash,fetch:true,verify:true}));return;
       }
-      const sources={'gateway-raw-segment-v3':'Gateway raw blocks','gateway-retained-source':'Retained block',
+      const sources={'gateway-readonly':'Earlier Gateway blocks (read-only)','gateway-raw-segment-v3':'Gateway raw blocks','gateway-retained-source':'Retained block',
         'table-segment-fields':'Saved Table fields','bitcoin-peer':'Bitcoin peer','temporary':'Temporary block',
         'bitcoin-core':'Bitcoin Core','gateway-archive':'Gateway archive'};
       add('Read from',sources[data.source]||data.source.replaceAll('-',' '));

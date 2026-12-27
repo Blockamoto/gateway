@@ -482,6 +482,58 @@ async function run(){
       await check();assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
     }
     const dialog=el('tf-locator-dialog');
+    if(stage==='source-attach'||stage==='source-detach'){
+      // An isolated offline client with headers only. No source path is
+      // embedded in the client, test data, or release archives.
+      const source=process.env.GATEWAY_READONLY_SOURCE_TEST;
+      assert(source&&path.isAbsolute(source));
+      assert.equal((await api('settings')).settings.network_disabled,true);
+      await page.goto('/?resolve=settings.gateway',{waitUntil:'domcontentloaded'});
+      let panel;
+      await until(async()=>{
+        for(const frame of page.frames())if(await frame.locator('#settings-storage').count()){panel=frame;return true;}
+      });
+      await hit(panel.locator('[data-settings-section="storage"]').first());
+      const input=panel.locator('#gateway-source'),result=panel.locator('#gateway-source-status');
+      await input.waitFor({state:'visible'});
+      const attach=stage==='source-attach';
+      if(attach){
+        assert.equal(await input.inputValue(),'');
+        await input.fill(source);
+      }else{
+        assert.equal(await input.inputValue(),source);
+        await hit(panel.locator('#gateway-source-clear'));
+      }
+      await hit(panel.locator('#settings-form button[type="submit"]'));
+      await result.getByText(attach?/blocks catalogued/:/No earlier profile connected/).waitFor({timeout:45000});
+      assert.equal((await api('settings')).settings.gateway_block_source||'',attach?source:'');
+      await result.scrollIntoViewIfNeeded();
+      await screenshot('-storage');
+      assert.deepEqual(errors,[]);
+      console.log('PASS',width,stage,await result.innerText());return;
+    }
+    if(stage==='source-build'){
+      assert.equal((await api('settings')).settings.network_disabled,true);
+      assert.equal(await rawArm.getAttribute('aria-pressed'),'false');
+      for(const name of names)await arm(track(name),true);
+      await arm(current,true);
+      await range(0,170);
+      await hit(tl.locator('.tf-track-start'));
+      const box=ws.locator('dialog.tf-track-confirm[open]');
+      await box.waitFor({timeout:30000});
+      const text=await box.innerText();
+      assert.match(text,/Earlier Gateway blocks \(read-only\)/);
+      assert.match(text,/171 estimated local/);
+      assert.doesNotMatch(text,/may need download|unconfirmed locally/);
+      await screenshot('-review');
+      await hit(box.locator('.tf-confirm-start'));
+      await box.waitFor({state:'hidden'});
+      await until(async()=>['complete','ready'].includes((await status()).state));
+      const coins=await api('table/utxo');
+      assert.equal(coins.height,170);
+      assert.equal(coins.rows,171);
+      assert.equal(coins.total_sats,850000000000);
+    }
     if(stage==='settings'){
       await page.goto('/?resolve=settings.gateway',{waitUntil:'domcontentloaded'});
       let panel;
@@ -540,6 +592,13 @@ async function run(){
     for(const [k,v] of Object.entries({height:170,tx:1,child:1}))await el('tf-locator-'+k).fill(String(v));
     await hit(dialog.getByRole('button',{name:'Look up'}));
     await dialog.locator('.tf-locator-result').getByText(stage==='offline'?/Fetch block/:/4,000,000,000 sats/).first().waitFor();
+    if(stage==='source-build'||stage==='source-reopen'){
+      const result=dialog.locator('.tf-locator-result');
+      assert.match(await result.innerText(),/Earlier Gateway blocks \(read-only\)/);
+      await hit(dialog.getByRole('button',{name:'Verify full block'}));
+      await result.getByText(/Checked the full block/).first().waitFor();
+      assert.match(await result.innerText(),/4,000,000,000 sats/);
+    }
     assert.equal(info.stride,3);
     assert.deepEqual(info.tracks.map(s=>s.state),names.map(key=>stage==='just-output'&&key!=='locators.outputs'?'empty':'ready'));
     if(stage==='just-output'){

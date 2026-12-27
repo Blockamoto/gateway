@@ -340,7 +340,11 @@ func (a *app) applySettingsRequest(w http.ResponseWriter, r *http.Request, paylo
 			return
 		}
 	}
-	if old.ArchiveDir != s.ArchiveDir || old.BitcoinDataDir != s.BitcoinDataDir || old.BitcoinBlocksDir != s.BitcoinBlocksDir || old.RPCPort != s.RPCPort || old.GraphIndex != s.GraphIndex {
+	if e := a.checkGatewaySourceSetting(r, &s, old); e != nil {
+		jsonError(w, 400, e)
+		return
+	}
+	if old.GatewaySourceDir != s.GatewaySourceDir || old.ArchiveDir != s.ArchiveDir || old.BitcoinDataDir != s.BitcoinDataDir || old.BitcoinBlocksDir != s.BitcoinBlocksDir || old.RPCPort != s.RPCPort || old.GraphIndex != s.GraphIndex {
 		a.migrationMu.Lock()
 		busy := a.migration.Running
 		a.migrationMu.Unlock()

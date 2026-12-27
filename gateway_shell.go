@@ -30,6 +30,7 @@ func writeJSON(w http.ResponseWriter, v any) { satlineReply(w, v) }
 func (a *app) registerGatewayRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/appearance", a.handleAppearance)
 	mux.HandleFunc("/api/v1/settings/visited-blocks", a.handleVisitedBlocks)
+	mux.HandleFunc("/api/v1/settings/gateway-source", a.handleGatewaySource)
 	mux.HandleFunc("/api/v1/setup", a.handleSetup)
 	mux.HandleFunc("/api/v1/setup/folder", a.handleSetupFolder)
 	mux.HandleFunc("/api/v1/setup/index-folder", a.handleIndexFolder)

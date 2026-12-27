@@ -36,6 +36,11 @@ func (a *app) localStorageBlockProvidersContext(ctx context.Context, target bloc
 		if raw, decoded, err := readIndexedRawBody(a.dataDir, target, nil); err == nil {
 			return storageHit{Raw: raw, Decoded: &decoded, Source: "Gateway durable raw Blocks body", Network: "index_retained", Height: target.Height}, nil
 		}
+		if raw, decoded, err := a.gatewaySourceBlock(ctx, target); err != nil {
+			return storageHit{}, err
+		} else if raw != nil {
+			return storageHit{Raw: raw, Decoded: &decoded, Source: decoded.SourcePeer, Network: gatewaySourceKey, Height: target.Height}, nil
+		}
 	}
 	// 0.4.0 presents one logical local Bitcoin data space. Existing BOD-owned
 	// cache objects are checked first, then a live Core RPC backend, then Core's

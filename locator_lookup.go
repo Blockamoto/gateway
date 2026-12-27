@@ -282,7 +282,15 @@ func (r *locatorRead) decode(src io.ReaderAt, upper int, amountOnly bool) error 
 }
 
 func (r *locatorRead) direct(ctx context.Context, a *app, t blockTarget, b locatorBlock, end int, amountOnly bool) (bool, error) {
-	receipt, err := rawBodyCatalogReceipt(ctx, a.dataDir, t)
+	root, source := a.dataDir, "gateway-raw-segment-v3"
+	receipt, err := rawBodyCatalogReceipt(ctx, root, t)
+	if err == nil && receipt == nil {
+		root, source = a.gatewaySourceRoot(), gatewaySourceKey
+		receipt, err = gatewaySourceReceipt(ctx, root, t)
+		if err != nil {
+			return false, fmt.Errorf("%w: %w", errGatewaySource, err)
+		}
+	}
 	if err != nil || receipt == nil {
 		return false, err
 	}
@@ -293,10 +301,10 @@ func (r *locatorRead) direct(ctx context.Context, a *app, t blockTarget, b locat
 		receipt.SHA256 != hex.EncodeToString(b.digest[:]) || receipt.Header != hex.EncodeToString(t.ExpectedHeader) {
 		return false, errLocatorDamage
 	}
-	if removed, e := rawSegmentPruned(ctx, a.dataDir, *pos); removed || e != nil {
+	if removed, e := rawSegmentPruned(ctx, root, *pos); removed || e != nil {
 		return false, e
 	}
-	path := rawSegmentPath(a.dataDir, pos.File)
+	path := rawSegmentPath(root, pos.File)
 	if err = updateapply.CheckPath(path); err != nil {
 		return false, err
 	}
@@ -319,7 +327,10 @@ func (r *locatorRead) direct(ctx context.Context, a *app, t blockTarget, b locat
 	if err = r.decode(body, end, amountOnly); err != nil {
 		return false, err
 	}
-	r.Source = "gateway-raw-segment-v3"
+	if source == gatewaySourceKey && a.gatewaySourceRoot() != root {
+		return false, fmt.Errorf("%w changed during read", errGatewaySource)
+	}
+	r.Source = source
 	r.Verification = "position_checked"
 	r.Message = "Read directly from the local block. The header and locator match. Verify the full block to recheck its contents."
 	return true, nil

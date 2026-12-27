@@ -596,6 +596,7 @@ func (a *app) handleNetworkStatus(w http.ResponseWriter, r *http.Request) {
 	network["table_peer_source"] = s.tablePeerSource()
 	network["core_enabled"] = !s.CoreDisabled
 	network["core_mount_enabled"] = !s.CoreMountDisabled
+	network["gateway_block_source"] = s.GatewaySourceDir != ""
 	network["data_directory"] = filepath.Clean(a.dataDir)
 	writeJSON(w, network)
 }

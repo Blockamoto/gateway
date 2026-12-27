@@ -41,6 +41,8 @@ func serveSetupFolder(w http.ResponseWriter, r *http.Request, pick func(string) 
 	switch req.Kind {
 	case "gateway":
 		title = "Choose a folder for Gateway indexes"
+	case "gateway-source":
+		title = "Choose the earlier Gateway Data folder for read-only block access"
 	case "core":
 		title = "Choose your Bitcoin Core data folder"
 	case "blocks":

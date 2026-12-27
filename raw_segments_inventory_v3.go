@@ -208,6 +208,13 @@ func (a *app) hasLocalBlockSource(target blockTarget) bool {
 	a.settingsMu.RLock()
 	settings := a.settings
 	a.settingsMu.RUnlock()
+	if settings.GatewaySourceDir != "" {
+		// Only prefetch peers for genuine gaps. Let the foreground read
+		// diagnose a disconnected archive or a damaged row.
+		if r, e := gatewaySourceReceipt(context.Background(), settings.GatewaySourceDir, target); r != nil || e != nil {
+			return true
+		}
+	}
 	if !settings.CoreMountDisabled {
 		if _, e := a.mountedCoreLocationByHash(target.HashDisplay); e == nil {
 			return true

@@ -151,7 +151,13 @@
     <p role="status" id="folder-result"></p>
    </div>
    ${field('index-limit','Index budget (MiB)',settings.index_limit_mb||0,'number','One budget for full blocks, columns and lookups. Use 0 for available space. A limit pauses new writes and never prunes a permanent archive.')}
-   ${field('archive-dir','Gateway archive',settings.archive_dir||'','text','Separate block source for local reads. Changing this leaves Timeline and Bitcoin Core blocks in place.')}
+   <div id="gateway-source-panel"${boot.mobile?' hidden':''}>
+    ${field('gateway-source','Earlier Gateway blocks (read-only)',settings.gateway_block_source||'','text','Choose the earlier Gateway Data folder, then save settings. Keep that client closed while indexing.')}
+    <div class="actions">${browse('gateway-source','Browse source')}<button type="button" id="gateway-source-clear">Disconnect</button><button type="button" id="gateway-source-check">Check source</button></div>
+    <p id="gateway-source-status" class="small muted" role="status"></p>
+    <p class="small muted">Leave Raw Blocks off to build indexes without copying blocks. Disconnecting keeps both profiles and their indexes intact.</p>
+   </div>
+   ${field('archive-dir','Legacy block archive',settings.archive_dir||'','text','Separate block source for local reads. Changing this leaves Timeline and Bitcoin Core blocks in place.')}
    ${field('cache-cap','Cache limit (MiB)',settings.storage_cap_mb,'number','Use 0 for unlimited storage. This limit excludes retained raw blocks.')}
    <p class="small muted" id="raw-storage-authority">Full blocks follow Timeline. Explorer and index requests use this setting. Blocks already saved stay until you remove them or the selected rolling window expires. Bitcoin Core files stay untouched.</p>
    ${toggle('private-mode','Private cache',settings.privacy_mode,'Keep newly cached blocks private. Existing private blocks stay private.')}
@@ -215,6 +221,27 @@
   finally{base.disabled=apply.disabled=!!baseInfo?.retention.locked}
  };
  const profileFolder=$('data-folder'),archiveFolder=$('archive-dir');
+ const oldSource=$('gateway-source'),sourceStatus=$('gateway-source-status');
+ let sourceRevision=0;
+ async function showSource(){
+  const revision=++sourceRevision,path=oldSource.value.trim();
+  if(path!==(settings.gateway_block_source||'')){
+   sourceStatus.textContent=path?'Save settings to check and connect this source.':'Save settings to disconnect the source.';
+   return;
+  }
+  if(!path){sourceStatus.textContent='No earlier profile connected.';return}
+  sourceStatus.textContent='Reading the block catalog…';
+  try{
+   const state=await api('/api/v1/settings/gateway-source');
+   if(revision!==sourceRevision||!body.isConnected)return;
+   const ranges=state.ranges||[],span=ranges.slice(0,3).map(r=>num(r.from)+(r.from===r.to?'':'–'+num(r.to))).join(', ');
+   sourceStatus.textContent=state.connected?num(state.count)+' blocks catalogued · '+span+(ranges.length>3||state.truncated?', …':'')+'. Blocks are checked on use.':'No earlier profile connected.';
+  }catch(err){if(revision===sourceRevision&&body.isConnected)sourceStatus.textContent='Source unavailable. '+err.message}
+ }
+ oldSource.oninput=showSource;
+ $('gateway-source-clear').onclick=()=>{oldSource.value='';showSource()};
+ $('gateway-source-check').onclick=showSource;
+ if(!boot.mobile)showSource();
  profileFolder.readOnly=true;
  folder.placeholder='Uses Gateway data folder';
  let edited=false;
@@ -231,9 +258,9 @@
  }
  loadLocations();
  for(const btn of body.querySelectorAll('[data-folder]'))btn.onclick=()=>actionError((async()=>{
-  const kind=btn.dataset.folder,target={gateway:folder,core:$('core-dir'),blocks:$('blocks-dir')}[kind];
+  const kind=btn.dataset.folder,target={gateway:folder,core:$('core-dir'),blocks:$('blocks-dir'),'gateway-source':oldSource}[kind];
   const picked=boot.mobile&&kind==='gateway'?await window.GatewayFirstRecipe.chooseVolume():await api('/api/v1/setup/folder',{kind});
-  if(picked.path)target.value=picked.path;
+  if(picked.path){target.value=picked.path;if(target===oldSource)showSource()}
  })());
  $('apply-index-folder').onclick=async e=>{
   const button=e.currentTarget,result=$('folder-result');button.disabled=true;
@@ -263,7 +290,7 @@
   bitcoin_data_dir:$('core-dir').value,bitcoin_blocks_dir:$('blocks-dir').value,
   rpc_port:Number($('rpc-port').value),rpc_auth_mode:$('rpc-mode').value,
   rpc_user:$('rpc-user').value,rpc_password:$('rpc-password').value,
-  maintain_header_mirror:$('mirror').checked,archive_dir:$('archive-dir').value,
+  maintain_header_mirror:$('mirror').checked,archive_dir:$('archive-dir').value,gateway_block_source:oldSource.value.trim(),
   index_limit_mb:limit.valueAsNumber,storage_cap_mb:cap.valueAsNumber,prepare_mounted_files:$('prepare-mount').checked,
   privacy_mode:$('private-mode').checked,...(canServe?{share_cache:$('share-cache').checked,serve_data:$('serve-data').checked}:{})
  });
@@ -298,6 +325,8 @@
    if(settings.rpc_password_set)$('rpc-password').closest('.field').querySelector('small').textContent='Leave blank to retain the stored password.';
    const label=form.querySelector('#settings-providers .section-head');
    if(response.core)label.innerHTML='<h2>Bitcoin connection</h2>'+badge(response.core.connected?'Core connected':settings.network_disabled?'Offline':'Bitcoin peers',false);
+   oldSource.value=settings.gateway_block_source||'';
+   if(!boot.mobile&&'gateway_block_source' in changes)showSource();
    Object.assign(initial,values());
    if(canServe&&response.bitcoin_p2p){
     const status=form.querySelector('[data-bitcoin-serving-status]');

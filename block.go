@@ -388,7 +388,7 @@ func (a *app) fetchBlockWithPolicyContext(ctx context.Context, target blockTarge
 		target.Height = view.Height
 	}
 
-	if target.ChainAuthority == shippedHashAuthority || savedTable {
+	if target.ChainAuthority == shippedHashAuthority || savedTable || (view.SourceNetwork == gatewaySourceKey && target.Height >= 0 && target.LocalHeader) {
 		if err := a.checkWorkbenchSelectedTarget(ctx, target); err != nil {
 			return blockView{}, err
 		}
@@ -414,7 +414,7 @@ func (a *app) fetchBlockWithPolicyContext(ctx context.Context, target blockTarge
 			view.CacheVisibility = "public"
 		}
 	}
-	if savedTable || view.SourceNetwork == "index_retained" || view.SourceNetwork == "local_index" {
+	if savedTable || view.SourceNetwork == gatewaySourceKey || view.SourceNetwork == "index_retained" || view.SourceNetwork == "local_index" {
 		view.CacheVisibility = "private"
 	}
 	if target.ConsensusAuthority {
@@ -432,7 +432,7 @@ func (a *app) fetchBlockWithPolicyContext(ctx context.Context, target blockTarge
 	}
 	// An explorer read of an already retained Table body is not an
 	// instruction to publish a second copy into the native Raw store.
-	if savedTable && (view.SourceNetwork == "table-segment-block" || view.SourceNetwork == "table-block") {
+	if view.SourceNetwork == gatewaySourceKey || savedTable && (view.SourceNetwork == "table-segment-block" || view.SourceNetwork == "table-block") {
 		return view, ctx.Err()
 	}
 	// Legacy call signatures remain source-compatible. Their retention string
@@ -515,6 +515,8 @@ func (a *app) acquireBlockBaseContext(ctx context.Context, target blockTarget, s
 					target.Height = hit.Height
 				}
 			}
+		} else if errors.Is(err, errGatewaySource) {
+			return blockView{}, err
 		}
 	}
 	if payload == nil {

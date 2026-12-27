@@ -1,4 +1,4 @@
-# Gateway 0.8.0 RC10 · Engine 5 | Testing guide
+# Gateway 0.8.0 RC10 · Engine 5.1 | Testing guide
 
 [Engine and retention](RC10-ENGINE.md) · [Storage summary](RC10-STORAGE.md) · [File map](RC10-ARCHITECTURE.md)
 
@@ -19,6 +19,18 @@ Use a different writable folder for each package. Extract the **whole** ZIP befo
 For a normal first run, keep the default **Gateway Data** beside the executable. Select **Headers only** to avoid starting a full block download. The Fresh package validates its snapshot when headers start. Your header file can grow beyond that snapshot. **Raw blocks** in setup requests full history and can use hundreds of gigabytes.
 
 Closing the browser leaves Gateway running. Use Gateway’s Quit command when testing a restart. Keep each candidate in its own folder. The included checksums describe the original files before first launch.
+
+## Use an earlier Gateway archive in place
+
+1. Quit the older client and leave its files where they are. Use a separate RC10 profile with its own headers. A fresh install can start with **Headers only**.
+2. In **Settings > Storage**, find **Earlier Gateway blocks (read-only)**. Choose **Browse source**, select the earlier **Gateway Data** folder, then **Save settings**. The release folder and its `indexes/blocks/segments-v3` folder also work. **Check source** refreshes the catalog count and ranges.
+3. In **Timeline > Blocks**, leave **Raw Blocks** off. Arm the locators, TXO Spender Index or UTXO Set you want. Press **Play** and check the estimated local coverage before **Start**. For an offline trial use heights **0–170** with peers off. The checks in the exercises below work without arming Raw Blocks if your source covers that range.
+4. **Raw Blocks** shows copies retained by this RC10 profile. Its count can be zero while the earlier source supplies every block. Arming it explicitly saves another local copy of the requested blocks and can consume substantial space.
+5. To disconnect, pause indexing, choose **Disconnect** and **Save settings**. Both profiles and the newly built indexes stay in place. A lookup that needs the original bytes will need that archive or another source again.
+
+This connection reads compatible mainnet segment catalogs, including RC8 and RC9. RC10 reconstructs expanded records in memory. It leaves the earlier settings, locators and other indexes alone. Keep the old client closed during use. There is no snapshot lock across two running versions.
+
+The count describes catalog entries. Gateway checks the selected header, digest and block contents during indexing. Missing or pruned heights may use other approved sources. A disconnected drive or a failed archive check stops that read. Reconnect or detach the source before retrying. The UTXO Set needs an unbroken history from genesis through the requested height.
 
 ## Timeline and Table
 

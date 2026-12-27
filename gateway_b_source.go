@@ -44,6 +44,8 @@ func (a *app) bSourceRequest(ctx context.Context, op string, height int64) (any,
 	source := "retained"
 	if storage == "" {
 		source = "bitcoin-peer"
+	} else if storage == gatewaySourceKey {
+		source = gatewaySourceKey
 	}
 	raw, proof, err := exactVerifiedBlockPayload(view)
 	if err != nil {
@@ -52,7 +54,7 @@ func (a *app) bSourceRequest(ctx context.Context, op string, height int64) (any,
 	// A reorg while waiting for the peer or reading storage must invalidate
 	// this read. The same check guards segment/catalog publication.
 	checkSelected := func() error { return a.checkWorkbenchSelectedTarget(ctx, target) }
-	retained := storage != ""
+	retained := storage != "" && storage != gatewaySourceKey
 	if source == "bitcoin-peer" {
 		guarded := context.WithValue(ctx, indexRunPublicationKey{}, checkSelected)
 		retained, err = a.rawProducerReceiptContext(guarded, view)
@@ -116,6 +118,9 @@ func (a *app) acquireCheckedPeerBlock(ctx context.Context, target blockTarget, d
 // happens separately after verification.
 func (a *app) acquireWorkbenchSourceBlock(ctx context.Context, target blockTarget) (workbenchSourceBlock, error) {
 	view, storage, err := a.bRetainedBlock(ctx, target)
+	if errors.Is(err, errGatewaySource) {
+		return workbenchSourceBlock{}, err
+	}
 	if storage == "" {
 		// Core RPC and its read-only block mount are also primary Gateway
 		// sources. Always verify the original serialization against the selected header.
@@ -269,6 +274,11 @@ func (a *app) bRetainedBlock(ctx context.Context, target blockTarget) (blockView
 // The raw writer has already checked the current segment before falling
 // back to these providers. Preserve the original order and error priority.
 func (a *app) otherRetainedBlock(ctx context.Context, target blockTarget, firstErr error) (blockView, string, error) {
+	if raw, view, err := a.gatewaySourceBlock(ctx, target); err != nil {
+		return blockView{}, "", err
+	} else if raw != nil {
+		return view, gatewaySourceKey, nil
+	}
 	hash := target.HashDisplay
 	legacy, err := indexedRawBodyPath(a.dataDir, hash)
 	if err != nil {

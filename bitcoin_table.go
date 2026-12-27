@@ -124,7 +124,7 @@ func (a *app) tableOpenWithRetained(ctx context.Context, target blockTarget, fet
 	}
 	// Keep Table-backed views bound to their source. Do not let the temporary
 	// cache survive withdrawal or damage of the inspected Table range.
-	if strings.HasPrefix(body.storage, "table-") {
+	if body.storage == gatewaySourceKey || strings.HasPrefix(body.storage, "table-") {
 		return body, nil
 	}
 	if fetch && body.storage != "gateway-raw-segment-v3" {

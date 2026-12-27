@@ -74,6 +74,11 @@ func (a *app) handleVisitedBlocks(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) retainVisitedBlock(ctx context.Context, view blockView) (bool, error) {
+	// The earlier archive is already a durable source. Only an explicit
+	// Raw Blocks selection should request another copy in this profile.
+	if view.SourceNetwork == gatewaySourceKey {
+		return false, nil
+	}
 	p, err := a.readVisitPolicy()
 	if err != nil || !p.Enabled {
 		return false, err

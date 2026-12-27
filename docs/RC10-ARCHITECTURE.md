@@ -1,4 +1,4 @@
-# Gateway 0.8.0 RC10 · Engine 5 | Block storage and lookups
+# Gateway 0.8.0 RC10 · Engine 5.1 | Block storage and lookups
 
 **Bitcoin Core expanded** is the design goal. Preserve the original Bitcoin byte order, separate block retention from optional lookups and add direct input and output positions where a query would otherwise have to walk earlier variable-length records. A setting on one optional track should never silently arm the others.
 
@@ -22,6 +22,12 @@ Positions count from zero. A block hash identifies the specific block at a heigh
 | Which transaction created an output? | Use the input’s previous transaction ID, then its previous output number |
 | Is an output unspent at the saved height? | Check the UTXO Set by transaction ID and output number. Inspect the selected header and coverage before using the result. |
 | Which input spent an output? | Look up the full previous transaction ID and output number in the independent TXO Spender Index |
+
+## Read-only Gateway source
+
+The optional desktop setting `gateway_block_source` names a separate local profile. It is independent of the writable archive setting, the Bitcoin Core mount and the index destination. The reader opens the height catalog directly. It accepts both 128-byte and 100-byte rows, respects logical pruning and uses the original Bitcoin serialization for three-byte locators. Expanded records go through full reconstruction. Ordinary records also support the faster position-only read. Use **Verify full block** when the complete body needs checking.
+
+A catalog review checks row checksums, locations and file bounds. The source cannot establish the selected chain. The active profile supplies that anchor. Only a matching body can feed the indexing engine. Borrowed blocks do not enter owned coverage, removal, rolling retention, automatic visited-block copies or peer serving. A deliberate Raw Blocks run can write an independent copy to the active profile. Removing that copy leaves the source intact.
 
 ## Files in a new profile
 

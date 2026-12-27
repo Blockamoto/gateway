@@ -1,8 +1,8 @@
-# Gateway 0.8.0 RC10 · Storage 4 | Testing guide
+# Gateway 0.8.0 RC10 · Engine 5 | Testing guide
 
-[What changed in Storage 4](RC10-STORAGE.md) · [Storage architecture](RC10-ARCHITECTURE.md)
+[Engine and retention](RC10-ENGINE.md) · [Storage summary](RC10-STORAGE.md) · [File map](RC10-ARCHITECTURE.md)
 
-**Use a separate test folder.** If you test with a previous RC10 profile, use a disposable copy with its own index folder. Opening that copy for writing marks it for Storage 4. Earlier RC10 executables will refuse the marked copy. Existing block and lookup files stay readable without a bulk rewrite.
+**Use a separate test folder.** If you test with a previous RC10 profile, use a disposable copy with its own index folder. Opening that copy for writing marks it for storage revision 5. Earlier RC10 executables will refuse the marked copy. Existing block and lookup files stay readable without a bulk rewrite.
 
 **Fresh installation only.** Keep earlier Gateway clients, profiles and archives intact. RC10 requires a new empty folder or a profile it created. A separate migration tool is planned. This unsigned candidate has no automatic upgrade, browser registration or legacy importer.
 
@@ -22,7 +22,7 @@ Closing the browser leaves Gateway running. Use Gateway’s Quit command when te
 
 ## Timeline and Table
 
-Open **Blocks** to see **Block Headers**, **Raw Blocks**, **Transaction Locators**, **Input Locators**, **Output Locators** and **TXO Spender Index**. Collapsing the group leaves every track running as before. **Block Headers** shows sync progress. Use **Table** to browse header fields, transactions, inputs, outputs, scripts and witnesses.
+Open **Blocks** to see **Block Headers**, **Raw Blocks**, **Transaction Locators**, **Input Locators**, **Output Locators**, **TXO Spender Index** and **UTXO Set**. Collapsing the group leaves every track running as before. **Block Headers** shows sync progress. Use **Table** to browse header fields, transactions, inputs, outputs, scripts and witnesses.
 
 Arm **Raw Blocks** to keep complete blocks on this device. Choose its range and Live setting on that row. Click the track name to inspect retained coverage. The locator tracks can run independently. With Raw Blocks off, a later lookup may need to fetch a block again.
 
@@ -40,6 +40,17 @@ To save an individual field, open **Table → Fields**, find the field and choos
 8. Quit Gateway and reopen the same copy. Repeat step 4 without pressing Play. The value and byte position should agree.
 
 The sample contains public data and offline settings. It has no saved locators, historical user data or credentials. Extract a new copy to repeat from scratch.
+
+## Second exercise | Check the live set
+
+1. Use the **Offline sample**. Leave the local block source available. Disarm the other tracks and arm **UTXO Set**. Leave Live off. Choose a final block of **170**.
+2. Press **Play**. The range starts at genesis regardless of Global In. Leave **Amounts** on and select **Locking scripts** for this exercise. Press **Start**.
+3. Open **UTXO Set**. Expect **171** entries, **850,000,000,000 sats** and **170** reversible block changes. These are results for the sample’s last block.
+4. Open transaction `1.170.bitcoin` in Explorer and select **Check UTXO** on output 1. The saved amount is **4,000,000,000 sats**. If you kept the locators from the first exercise, **Check UTXO** is also available from that output lookup.
+5. Compare block 9’s first output. It has left this set. A missing entry by itself gives no reason. Use the separate spender lookup from the first exercise to identify the spending input.
+6. Quit and reopen. Query an output using its transaction ID and output number. Membership and the chosen facts are available from the checkpoint even if you later release the raw block.
+
+For membership only, clear both options on the first run of a new set. Changing the selection requires reviewing removal of that set and building it again. Each set has one continuous history and one saved height. Leave Live off to stop at the chosen block. Turn it on to follow new blocks. The most recent 288 changes remain reversible either way, subject to the available history.
 
 ## More checks
 
@@ -63,7 +74,7 @@ Use full verification when checking data integrity. Gateway does not independent
 
 ## Data locations
 
-**Gateway data folder** holds the profile, headers and Timeline’s own retained raw blocks. **Index folder** holds Table data and locators. **Gateway archive** configures a separate block source. Changing the archive selection does not move already retained blocks. Leave an earlier client’s folders alone.
+**Gateway data folder** holds the profile, headers and Timeline’s own retained raw blocks. **Index folder** holds Table columns, locators, the spender index and the optional UTXO Set with its recovery data. **Gateway archive** configures a separate block source. Changing the archive selection does not move already retained blocks. Leave an earlier client’s folders alone.
 
 The candidate keeps native Bitcoin fields, user-defined formulas, child tables and optional indexes. Earlier custom field libraries, protocol presets and prepared indexes are excluded. Witnesses are readable in the transaction. Direct witness-stack and individual-item indexes are deferred.
 

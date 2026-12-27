@@ -184,16 +184,30 @@
       if(data.verification==='position_checked')
         action('Verify full block',()=>lookup({...q,block_hash:data.block_hash,verify:true}));
       if(data.output||data.value_sats!=null){
+        const canIdentify=available(tracks[0],data.height);
+        const identify=async()=>{
+          const id=await query({id:tracks[0].id,height:data.height,tx_index:data.tx_index,block_hash:data.block_hash});
+          if(!id)return;
+          if(!id.transaction)throw Error('The funding transaction needs its Transaction Locators and block bytes. You can also enter its ID directly.');
+          return id.transaction.txid;
+        };
+        if(canIdentify&&win.GatewayCoins)action('Check UTXO',async()=>{
+          const txid=await identify();
+          if(!txid||!box.open)return;
+          // Restore the source result before opening the second dialog.
+          show(data,q);
+          doc.dispatchEvent(new win.CustomEvent('gateway:utxo-lookup',{detail:{
+            txid,vout:data.child_index,height:data.height,tx_index:data.tx_index,block_hash:data.block_hash}}));
+        });
         if(!available(tracks[3])){need(tracks[3],null,'Finding the spending input');return;}
-        if(!available(tracks[0],data.height)){
+        if(!canIdentify){
           result.append(node('p','To trace this output here, add Transaction Locators for this block. You can also search by transaction ID and output number in the TXO Spender Index.','tf-locator-hint'));
           return;
         }
         action('Find spending input',async()=>{
-          const id=await query({id:tracks[0].id,height:data.height,tx_index:data.tx_index,block_hash:data.block_hash});
+          const id=await identify();
           if(!id)return;
-          if(!id.transaction)throw Error('The funding transaction needs its Transaction Locators and block bytes. You can also enter its ID directly.');
-          method.value='spender';setup(false);txid.value=id.transaction.txid;vout.value=String(data.child_index);
+          method.value='spender';setup(false);txid.value=id;vout.value=String(data.child_index);
           await lookup(request());
         });
       }

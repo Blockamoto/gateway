@@ -20,7 +20,7 @@
           saved.set(item[0],item[1]);
       }
     }catch{}
-    const choice=s=>s.live?s.keep||0:saved.get(ranges.token(s.id))||0;
+    const choice=s=>s.coin?0:s.live?s.keep||0:saved.get(ranges.token(s.id))||0;
     const common=states=>{
       const first=choice(states[0]);
       return states.every(s=>choice(s)===first)?first:null;
@@ -69,7 +69,7 @@
       const message=error||preview+pastOut+follow;
       if(hint.textContent!==message)hint.textContent=message;
       hint.dataset.error=String(!!error);field.setAttribute('aria-invalid',String(!!invalid||!!n&&fixed));
-      field.disabled=changed||busy;off.disabled=changed;save.disabled=!!error;
+      field.disabled=changed||busy||label.hidden;off.disabled=changed;save.disabled=!!error;
       return !error;
     }
     function show(track){
@@ -84,10 +84,16 @@
         (states.length!==armed.length?'Fields that need continuous history stay off. ':'')+
         (n==null?'These fields have different limits. Saving applies one setting to all of them.':'');
       context.hidden=!context.textContent;
+      label.hidden=help.hidden=states.every(s=>s.coin);
+      if(states.some(s=>s.coin)){
+        context.hidden=false;
+        context.textContent+=(context.textContent?' ':'')+'UTXO Set follows new blocks in order and keeps 288 changes for recovery.'+
+          (label.hidden?'':' The block limit applies only to other tracks.');
+      }
       field.placeholder='Keep all';field.value=n?String(n):'';
       off.hidden=!any;save.textContent=any?'Save Live':'Turn on Live';
       popup.showModal();validate();
-      if(field.disabled)cancel.focus();else{field.focus();field.select();}
+      if(label.hidden)save.focus();else if(field.disabled)cancel.focus();else{field.focus();field.select();}
     }
     function commit(on){
       if(!popup.open)return;
@@ -172,7 +178,10 @@
       form.append(meter.panel);
       box.addEventListener('close',()=>{if(!box.open)meter.stop();});
     }
-    form.append(list,network,storage,detailed,hint,actions);
+    const coinOptions=win.GatewayCoins?.options({node});
+    form.append(list);
+    if(coinOptions)form.append(coinOptions.element);
+    form.append(network,storage,detailed,hint,actions);
     box.append(form);doc.body.append(box);
     const enabled=()=>columns().filter(f=>{const r=jobs.state(f.id);return r.armed&&(inspect||!r.managed);});
     const proposal=(id,end,digest)=>{
@@ -217,9 +226,10 @@
         const n=to-from+1;
         const source=ranges.local(id)?'Local':'Global';
         const history=state.historyFrom!=null;
-        const label=(inspect?'':history?'Required · ':source+' · ')+displayRange({...p,from});
+        const label=!inspect&&state.coin&&height(to)?'From genesis to '+(p.cap?'block '+number(to):'tip ('+number(to)+')'):
+          (inspect?'':history?'Required · ':source+' · ')+displayRange({...p,from});
         if(entry.range.textContent!==label)entry.range.textContent=label;
-        const badge=history?'Needs history':state.live?(p.cap?'Live capped':'Live')+' · '+keepText(p.keep):'';
+        const badge=state.coin?(state.live&&!p.cap?'Live · current set':'Current set'):history?'Needs history':state.live?(p.cap?'Live capped':'Live')+' · '+keepText(p.keep):'';
         if(entry.badge.textContent!==badge)entry.badge.textContent=badge;
         let note=inspect?state.message:'';
         const issue=['blocked','error'].includes(state.state)&&state.message&&
@@ -262,7 +272,7 @@
             const bytes=id==='blocks.transaction_count'?number(n*4)+' bytes of counts plus receipts':
               id==='transactions.offset'?'4 bytes per transaction plus block counts and receipts':
               id==='transactions.txid'?'32 bytes per transaction plus block counts and receipts':'';
-            const mode=id==='source.block'?'':state.locator?win.GatewayLocators.tracks.find(t=>t.id===id)?.detail:bytes;
+            const mode=state.coin?win.GatewayCoins.track.detail:id==='source.block'?'':state.locator?win.GatewayLocators.tracks.find(t=>t.id===id)?.detail:bytes;
             note=[note,plan,mode].filter(Boolean).join(' · ');
           }
           if(issue&&(count<n||state.secondaryIssue))note=[note,state.message].filter(Boolean).join(' · ');
@@ -283,7 +293,7 @@
       const typed=requests.some(p=>!ranges.local(p.id));
       const history=requests.map(p=>({id:p.id,issue:win.GatewayTableTrackJobs.historyIssue(jobs.state(p.id),p)}))
         .find(r=>r.issue);
-      const bad=requests.find(p=>!height(p.from)||!height(p.to)||p.from>p.to||p.to-p.from>=1048576||p.to>tip||
+      const bad=requests.find(p=>!height(p.from)||!height(p.to)||p.from>p.to||(!jobs.state(p.id).coin&&p.to-p.from>=1048576)||p.to>tip||
         p.backfill!=null&&(!height(p.backfill)||p.backfill<p.from||p.backfill>p.to));
       const stale=tip===reviewTip&&reviewHash&&tipHash!==reviewHash;
       const latest=tip!==reviewTip&&requests.some(p=>!p.cap);
@@ -293,7 +303,7 @@
         !height(reviewTip)||!height(tip)?'Waiting for the selected chain. Reopen when it is ready.':
         history?rows.get(history.id).name+' · '+history.issue:
         bad?'Check the range for '+rows.get(bad.id).name+' on the Timeline.':
-        stale||latest?'The chain changed. Reopen to check the latest block.':'';
+        stale||latest?'The chain changed. Reopen to check the latest block.':coinOptions?.problem(requests)||'';
       const distinct=new Set(requests.map(p=>[effective(p).from,p.to,p.cap].join('/')));
       hint.textContent=error||s.choices+(distinct.size>1?' · '+number(distinct.size)+' ranges':'');
       hint.dataset.error=String(!!error);
@@ -313,8 +323,12 @@
       if(box.open||doc.hidden)return;
       const s=stats(),chosen=enabled();
       reviewTip=tip;reviewHash=tipHash;revision=signature();
+      const coin=chosen.find(f=>f.coin);
+      coinOptions?.load(!!coin&&!inspect,coin&&jobs.state(coin.id).locatorInfo);
       heading.textContent=inspect?'Indexing status':'Index fields';
-      description.textContent=inspect?s.summary:chosen.some(f=>jobs.state(f.id).historyFrom!=null)?
+      description.textContent=inspect?s.summary:coin?
+        'UTXO Set processes every block from genesis, even with a later Global In. A gap pauses the set. Other tracks keep their own ranges.':
+        chosen.some(f=>jobs.state(f.id).historyFrom!=null)?
         'History fields start at their required first block, even when Global In is later. Check each range before starting. A gap pauses that field.':chosen.length?
         chosen.some(f=>f.locator)?
           (jobs.state('source.block').armed?'Keep raw blocks in their original order. ':'Positions alone do not retain block bytes. ')+
@@ -372,6 +386,7 @@
       event.preventDefault();
       if(confirm.hidden||!validate())return;
       const request={ranges:selected(),allow_peers:!network.hidden&&configuredPeers};
+      if(coinOptions?.selection())request.coins=coinOptions.selection();
       box.close();
       jobs.start(request).catch(e=>layout.notice(e.message));
     };
@@ -449,8 +464,8 @@
       const members=track.controlIds.map(id=>states.get(id));
       const raw=states.get('source.block');
       const isRaw=members.length===1&&members[0].id==='source.block';
-      const followsBlocks=!!raw?.armed&&!isRaw&&members.every(s=>!s.locator&&!s.id.startsWith('headers.'));
-      track.row.dataset.storage=isRaw?'blocks':members.every(s=>s.locator)?'locator':'extract';
+      const followsBlocks=!!raw?.armed&&!isRaw&&members.every(s=>!s.locator&&!s.coin&&!s.id.startsWith('headers.'));
+      track.row.dataset.storage=isRaw?'blocks':members.every(s=>s.coin)?'state':members.every(s=>s.locator)?'locator':'extract';
       const available=members.filter(s=>s.available),label=track.label;
       if(track.range)ranges.updateButton(track);
       for(const key of ['arm','live']){

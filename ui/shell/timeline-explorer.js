@@ -299,6 +299,16 @@ window.GatewayTimelineExplorer = (() => {
       const sections=[...detail.querySelectorAll('.io-grid>section')];
       sections[0]?.querySelectorAll('.io').forEach((article,index)=>{const input=tx.inputs[index],position=element('p','Input position · i'+input.n+'.'+tx.index+'.'+block.height,'small mono muted');article.insertBefore(position,article.querySelector('p'));if(!input.coinbase){article.querySelector('p.mono:not(.small)')?.setAttribute('data-native-prevout','');showPreviousPosition(article,input);}});
       detail.querySelector('#timeline-explorer-close-tx').onclick=()=>{onNavigateIntent?.({kind:'block',height:block.height});txGeneration++;for(const request of txRequests)request.abort();txRequests.clear();if(!Number.isSafeInteger(block.transaction_count))return focus({...focused,immediate:true,refresh:true});detail.hidden=true;detail.replaceChildren();viewKind='block';explorer.dataset.resource='block';if(loaded?.map)painter?.block(loaded.map);else if(loaded?.block)loadMap(loaded.block,generation);onEntity?.({kind:'block',height:block.height,address:block.height+'.bitcoin',resolved:true,metadata:metadata({kind:'block',height:block.height},block)});};
+      if(win.GatewayCoins){
+        const rows=detail.querySelectorAll('.io-grid>section:last-child .io-actions');
+        rows.forEach((row,i)=>{
+          const out=tx.outputs[i],check=element('button','Check UTXO');
+          check.type='button';check.setAttribute('aria-label','Check UTXO for output '+out.n);
+          check.addEventListener('click',()=>doc.dispatchEvent(new win.CustomEvent('gateway:utxo-lookup',
+            {detail:{txid:tx.txid,vout:out.n,tx_index:tx.index,height:block.height,block_hash:block.hash}})));
+          row.append(check);
+        });
+      }
       if(pendingEntity?.height===block.height&&pendingEntity.txIndex===tx.index){const value=pendingEntity;detail.dataset.focusKind=value.kind||'transaction';if(validHeight(value.inputIndex)){const articles=[...detail.querySelectorAll('.io-grid>section:first-child .io')];articles.find((item,index)=>tx.inputs[index]?.n===value.inputIndex)?.classList.add('focused');}if(validHeight(value.outputIndex)){const articles=[...detail.querySelectorAll('.io-grid>section:last-child .io')],output=articles.find((item,index)=>tx.outputs[index]?.n===value.outputIndex);output?.classList.add('focused');if(validHeight(value.satOffset))output?.append(element('p','Output-local sat offset: '+number(value.satOffset),'sat-focus'));}pendingEntity=null;}
       detail.querySelectorAll('[data-explorer-copy]').forEach(button=>button.onclick=async()=>{try{await win.navigator.clipboard.writeText(button.dataset.explorerCopy);notify?.('Copied to clipboard.');}catch{notify?.('Clipboard access is unavailable. Select the displayed text to copy it.',true);}});
       const flowButton=detail.querySelector('#timeline-explorer-flow'),flow=detail.querySelector('#timeline-explorer-flow-result'),flowNote=detail.querySelector('#timeline-explorer-flow-note');

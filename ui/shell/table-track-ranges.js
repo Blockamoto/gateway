@@ -247,7 +247,8 @@
       for(const f of fields){
         ids.set(f.id,identity(f));
         const {historyFrom,historyLimit}=jobs.state(f.id);
-        if(historyFrom!=null)history.set(f.id,{historyFrom,historyLimit});
+        if(f.coin)history.set(f.id,{coin:true,historyFrom:0,historyLimit:2147483648});
+        else if(historyFrom!=null)history.set(f.id,{historyFrom,historyLimit});
       }
     };
     function origin(keys){
@@ -330,17 +331,19 @@
     function validate(){
       if(!popup.open)return false;
       const p=value(),last=tip(),end=p.to??last;
+      const stateOnly=editing?.length>0&&editing.every(([id])=>history.get(id)?.coin);
       const issue=editing?.map(([id])=>history.get(id)).filter(Boolean)
         .map(row=>win.GatewayTableTrackJobs.historyIssue(row,{from:start==null?row.historyFrom:p.from,to:end})).find(Boolean);
       const error=!valid(last)?'Waiting for the current chain tip.':
         valid(end)&&issue?issue:
         !validChoice(p)||inputs.to.validity.badInput?'Choose whole block heights with From at or before Through.':
         end>last||p.from>last?'The latest available block is '+fmt(last)+'.':
-        end-p.from>=1048576?'Choose up to 1,048,576 consecutive blocks.':'';
+        !stateOnly&&end-p.from>=1048576?'Choose up to 1,048,576 consecutive blocks.':'';
       const n=end-p.from+1;
       hint.textContent=error||fmt(n)+' block'+(n===1?'':'s')+' · '+text(p);
       hint.dataset.error=String(!!error);apply.disabled=!!error;
-      explain.textContent=start!=null?'A blank end uses the current tip for one run. '+win.GatewayTableTrackJobs.historyLiveIssue:
+      explain.textContent=stateOnly?'Leave Through blank to follow new blocks with Live on. A fixed end stops the set at that block.':
+        start!=null?'A blank end uses the current tip for one run. '+win.GatewayTableTrackJobs.historyLiveIssue:
         p.to===null?
         'A blank end uses the current tip. Only fields with Live on will follow new blocks.':
         editing?'A local Through stops this field there, even with Live on. Clear it to follow the tip.':

@@ -1,6 +1,6 @@
 # Gateway 0.8.0 RC10 index review
 
-**Historical review.** See [RC10 Storage 4](../RC10-STORAGE.md) for the implemented changes and new measurements.
+**Historical review.** [Engine 5](../RC10-ENGINE.md) covers the seventh track, shared projections and retention. The [storage summary](../RC10-STORAGE.md) includes the earlier Storage 4 measurements.
 
 23 December 2026 · Portable client c4f8443 · Read-only review
 

@@ -27,6 +27,9 @@ type fieldRunner struct {
 	snapshots  bitcoinFieldResult
 	shortStamp os.FileInfo
 	locators   map[string]locatorHead
+	coinStore  *tableStateDB
+	coinHead   stateHead
+	coinFork   int64
 }
 type fieldShare struct {
 	id          string
@@ -42,13 +45,15 @@ type fieldCandidate struct {
 	cold             *tableSegmentStatus
 	lookup           *secondarySource
 	peers            bool
-	locatorTracks    []int
+	projections      []int
+	rewindState      bool
 }
 type fieldWorkKey struct{}
 type fieldWorkBoundary struct {
 	pin           tableStorePin
 	deadline      time.Time
 	layoutThrough int64
+	group         *fieldProjectionGroup
 }
 
 // The range can outlive an open settings panel. Check the original root
@@ -83,17 +88,44 @@ func (f *fieldRunner) readSources(ctx context.Context) ([]tableSegmentStatus, er
 		}
 		return nil
 	}
-	if f.anchor != "" {
+	// Current state can detach recent blocks without their bodies. Other
+	// consumers still have to prove their own selected ranges independently.
+	hasState := slices.ContainsFunc(f.view.Tracks, func(t fieldRunProgress) bool { return t.ID == coinTrack && t.State != "error" })
+	if f.anchor != "" && !hasState {
 		if e = check(f.tip, f.anchor); e != nil {
 			return nil, e
 		}
 	}
-	for _, t := range f.view.Tracks {
+	for i := range f.view.Tracks {
+		t := &f.view.Tracks[i]
+		if t.State == "error" {
+			continue
+		}
 		if e = check(t.From, t.FromHash); e != nil {
+			if hasState && t.ID != coinTrack {
+				t.State, t.Message = "error", e.Error()
+				continue
+			}
 			return nil, e
 		}
+		if t.ID == coinTrack {
+			if e = f.readCoinSource(ctx, v, t); e != nil {
+				t.State = "error"
+				t.Message = e.Error()
+				t.Through = -1
+				continue
+			}
+			if t.Follow {
+				continue
+			}
+		}
 		if e = check(t.To, t.ToHash); e != nil {
-			return nil, e
+			if !hasState {
+				return nil, e
+			}
+			t.State = "error"
+			t.Message = e.Error()
+			continue
 		}
 	}
 	tip := v.headerCount - 1
@@ -104,6 +136,15 @@ func (f *fieldRunner) readSources(ctx context.Context) ([]tableSegmentStatus, er
 	f.tip, f.anchor = tip, x.HashDisplay
 	if e = f.readLocatorSources(ctx, v); e != nil {
 		return nil, e
+	}
+	// A state or position run has its own cursor. Do not inventory unrelated
+	// saved column plans on each turn. The block reader still validates any
+	// source it actually uses, including a retained Table segment.
+	needsPlan := func(t fieldRunProgress) bool {
+		return t.State != "error" && t.Formula == "" && !isLocator(t.ID) && t.ID != coinTrack
+	}
+	if !slices.ContainsFunc(f.view.Tracks, needsPlan) {
+		return nil, nil
 	}
 	var list []tableSegmentStatus
 	for _, live := range []bool{false, true} {
@@ -123,7 +164,7 @@ func (f *fieldRunner) readSources(ctx context.Context) ([]tableSegmentStatus, er
 			}
 			used := false
 			for _, t := range f.view.Tracks {
-				if t.Formula != "" || isLocator(t.ID) {
+				if !needsPlan(t) {
 					continue
 				}
 				if t.Owner != "" && (h.Window == nil || h.Window.Owner != t.Owner) || t.Owner == "" && h.Window != nil {
@@ -292,6 +333,9 @@ func (f *fieldRunner) candidate(index int, list []tableSegmentStatus) (fieldCand
 		first = max(first, end-int64(t.Keep)+1)
 	}
 	row.Target, row.First = end, first
+	if t.ID == coinTrack {
+		return f.coinCandidate(index, end)
+	}
 	if isLocator(t.ID) {
 		return f.locatorCandidate(index, first, end)
 	}
@@ -577,8 +621,20 @@ func (f *fieldRunner) choose(list []tableSegmentStatus) *fieldCandidate {
 		}
 		return 0
 	})
+	// Use the same checked input for a compatible native column, locators
+	// and current state. Prefer the column collector when the earliest
+	// candidate happens to be a position or state track. Rolling ownership,
+	// peer permissions, gaps and checkpoint verification still take priority.
+	if len(work[0].projections) > 0 {
+		for i, c := range work[1:] {
+			if c.canProject() && c.at == work[0].at && c.peers == work[0].peers && c.ahead == work[0].ahead {
+				work[0], work[i+1] = work[i+1], work[0]
+				break
+			}
+		}
+	}
 	pick := &work[0]
-	if pick.cold != nil || pick.lookup != nil {
+	if pick.cold != nil || pick.lookup != nil || pick.rewindState {
 		return pick
 	}
 	// A finite plan keeps its original end; only the size of its next step
@@ -591,9 +647,12 @@ func (f *fieldRunner) choose(list []tableSegmentStatus) *fieldCandidate {
 	for _, other := range work[1:] {
 		// A fresh joint selection owns one set of row boundaries. A prior
 		// plan keeps its original identity until its last acknowledged chunk.
+		if other.rewindState {
+			continue
+		}
 		peer := f.view.Tracks[other.index].fieldRunTrack
-		if len(pick.locatorTracks) > 0 && len(other.locatorTracks) > 0 && pick.at == other.at && pick.peers == other.peers {
-			pick.locatorTracks = append(pick.locatorTracks, other.index)
+		if (len(pick.projections) > 0 || pick.canProject()) && len(other.projections) > 0 && pick.at == other.at && pick.peers == other.peers {
+			pick.projections = append(pick.projections, other.index)
 			pick.end = min(pick.end, other.end)
 			continue
 		}
@@ -625,10 +684,22 @@ func (f *fieldRunner) choose(list []tableSegmentStatus) *fieldCandidate {
 	return pick
 }
 
+func (c fieldCandidate) canProject() bool {
+	return c.cold == nil && c.lookup == nil && !c.rewindState && c.need.columnar() &&
+		c.need.scope("transactions") && !c.need.has("expanded") && !c.need.has("block")
+}
+
 func (f *fieldRunner) step(ctx context.Context, c fieldCandidate) error {
-	if len(c.locatorTracks) > 0 {
-		return f.advanceLocators(ctx, c)
+	if c.rewindState {
+		return f.rewindCoins(ctx, c)
 	}
+	if len(c.projections) > 0 {
+		return f.advanceProjections(ctx, c)
+	}
+	return f.stepColumn(ctx, c)
+}
+
+func (f *fieldRunner) stepColumn(ctx context.Context, c fieldCandidate) error {
 	s := f.service
 	t := &f.view.Tracks[c.index]
 	if c.lookup != nil {
@@ -783,7 +854,9 @@ func (f *fieldRunner) turn(ctx context.Context) (bool, error) {
 	defer done()
 	err = f.step(step, *c)
 	if err == nil {
-		delete(f.retry, t.ID)
+		if t.State != "waiting" {
+			delete(f.retry, t.ID)
+		}
 		return true, nil
 	}
 	if ctx.Err() != nil {
@@ -806,6 +879,7 @@ func (f *fieldRunner) turn(ctx context.Context) (bool, error) {
 	return true, nil
 }
 func (f *fieldRunner) work(ctx context.Context, publish func(fieldRunView)) error {
+	defer f.closeCoins()
 	f.engine = f.startRuntime(ctx)
 	defer f.engine.close()
 	f.phase = map[string]bool{}

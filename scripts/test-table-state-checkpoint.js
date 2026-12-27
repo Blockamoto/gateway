@@ -3,28 +3,16 @@
 // Pure local reproduction. A new thread receives the bytes and metadata only.
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
-const path=require('node:path');
 const vm=require('node:vm');
 const {createHash}=require('node:crypto');
 const {Worker,isMainThread,parentPort,workerData}=require('node:worker_threads');
 if(!globalThis.crypto)globalThis.crypto=require('node:crypto').webcrypto;
-const {decode}=require('./test-table-state-reference.js');
+const {decode,packedSample}=require('./test-table-state-reference.js');
 require('../ui/shell/table-scan.js');
 const sha=bytes=>createHash('sha256').update(bytes).digest();
 const digest=bytes=>sha(bytes).toString('hex');
-const sample=fs.readFileSync(path.resolve(__dirname,'../testdata/table-0-170.bin'));
-const revision=digest(sample);
-assert.equal(revision,'5f0d9cc64990bd7aad800b9025f058bb6a1748176cc080619090d707a98cbe4f');
-const blocks=[];
-for(let i=0;i<sample.length;){
-  assert.equal(sample.readUInt32BE(i),0xf9beb4d9);
-  const size=sample.readUInt32LE(i+4),bytes=sample.subarray(i+8,i+8+size);
-  const selected=sha(sha(bytes.subarray(0,80))).reverse().toString('hex');
-  const block=decode({bytes,selected},blocks.length);
-  assert.equal(block.previous_hash,blocks.at(-1)?.block_hash??'0'.repeat(64));
-  blocks.push(block);
-  i+=8+size;
-}
+const {rows,revision}=packedSample();
+const blocks=rows.map(decode);
 assert.equal(blocks.length,171);
 assert.equal(blocks[170].block_hash,'00000000d1145790a8694403d4063f323d499e655c83426834d4ce2f8dd4a2ee');
 const example=name=>require('../examples/table-state-'+name+'.json');
@@ -92,6 +80,39 @@ async function isolated(){
   parentPort.postMessage(hash);
 }
 async function main(){
+  for(const name of ['utxo','address','ranges']){
+    const base=structuredClone(example(name));
+    delete base.savepoints; // Exercise a deliberately short one-block undo window.
+    if(base.allocation)base.allocation.retain=false;
+    const policy={...base,retention:'current',undo:1},engine=GatewayTableState.create(policy);
+    const original=GatewayTableState.create({...base,undo:1});
+    assert.notEqual(original.revision,engine.revision);
+    const funding=blocks[9].transactions[0].txid;
+    let prior,tip;
+    for(const b of blocks){
+      prior=tip;
+      tip=engine.apply(b,b.block_hash);original.apply(b,b.block_hash);
+    }
+    assert.equal(engine.status(funding,0,tip),'unknown');
+    assert(!engine.tables().some(t=>['history','spends'].includes(t)));
+    const records=JSON.parse(JSON.stringify([...engine.checkpoint(tip)]));
+    assert.throws(()=>GatewayTableState.create(base,{head:tip,records:records.values()}),/recipe changed/i);
+    const restart=GatewayTableState.create(policy,{head:tip,records:records.values()});
+    for(const table of engine.tables()){
+      assert.deepEqual(restart.entries(table,tip),engine.entries(table,tip));
+      if(table!=='anchors')assert.deepEqual(engine.entries(table,tip),original.entries(table,original.head()));
+    }
+    if(base.allocation)assert.deepEqual(restart.intervals([170,1,0],tip),engine.intervals([170,1,0],tip));
+    restart.rewind(prior);
+    assert.equal(restart.status(funding,0,prior),'unspent');
+    assert.throws(()=>restart.rewind(restart.get('anchors',[168],prior)),/window exceeded/i);
+    assert.deepEqual(restart.apply(blocks[170],tip.block_hash),tip);
+    for(const table of engine.tables())assert.deepEqual(restart.entries(table,tip),engine.entries(table,tip));
+    console.log('PASS current-only, rewind and sibling tables',name,'checkpoint bytes',Buffer.byteLength(JSON.stringify(records)),
+      'with history',Buffer.byteLength(JSON.stringify([...original.checkpoint(original.head())])));
+  }
+  assert.throws(()=>GatewayTableState.create({...example('ranges'),retention:'current'}),/retain/);
+  assert.throws(()=>GatewayTableState.create({...example('utxo'),retention:'sometimes'}),/retention/);
   const names=['utxo','address','ranges','movements','counters','distribution','mark','colours','custom-colours','spent-mark'];
   const changed=['HASH256','SHA256','LEFT','SHA256_TEXT','BIT_RSHIFT','UPPER'].map(name=>[name,workerVariant(name)]);
   let movement,expected;

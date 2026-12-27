@@ -5,6 +5,7 @@ package main
 // An address never changes when a file is moved or the block is fetched again.
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -121,6 +122,10 @@ func appendLocatorBoundary(dst []byte, width, n int) []byte {
 // Children stay addressable even without the Transaction track.
 // Check a shared source once per block, regardless of the number of tracks.
 func appendLocatorBlock(b *blockView, batches ...*locatorBatch) error {
+	return projectCheckedBlock(context.Background(), b, batches)
+}
+
+func projectCheckedBlock(ctx context.Context, b *blockView, batches []*locatorBatch, sinks ...tableProjection) error {
 	if b == nil || b.Height < 0 || b.Height > 1<<31-1 || b.verifiedRawProof == nil || !b.Verification.HeaderChainMatch {
 		return errLocatorDamage
 	}
@@ -136,18 +141,22 @@ func appendLocatorBlock(b *blockView, batches ...*locatorBatch) error {
 		if q == nil || !isLocator(q.ID) || b.Height != q.From+int64(len(q.Blocks)) {
 			return errLocatorDamage
 		}
-		if err = q.appendVerified(b, raw, proof, hash); err != nil {
-			return err
+		sink, e := q.projection(b, raw, proof, hash)
+		if e != nil {
+			return e
 		}
+		sinks = append(sinks, sink)
 	}
-	return nil
+	return projectTableRows(ctx, b, sinks...)
 }
 
-func (q *locatorBatch) appendVerified(b *blockView, raw []byte, proof *verifiedBlockBytes, hash [32]byte) error {
-	var err error
+// Fill the boundary band in place. This avoids a separate counting pass for
+// each child kind and preserves the existing three-byte position format.
+func (q *locatorBatch) projection(b *blockView, raw []byte, proof *verifiedBlockBytes, hash [32]byte) (tableProjection, error) {
+	var s tableProjection
 	txs := b.Transactions
 	if len(raw) < 81 || len(raw) > coreBlockMessageBytes || len(raw) >= 1<<24 || len(txs) == 0 || uint64(len(txs)) != b.TransactionCount {
-		return errLocatorDamage
+		return s, errLocatorDamage
 	}
 	rows := len(txs)
 	switch q.ID {
@@ -159,14 +168,14 @@ func (q *locatorBatch) appendVerified(b *blockView, raw []byte, proof *verifiedB
 		rows = b.InputCount - 1 // exclude the synthetic coinbase input
 	}
 	if rows < 0 || rows >= 1<<24 {
-		return errLocatorDamage
+		return s, errLocatorDamage
 	}
 	capBytes := locatorBlockHeader
 	children := q.ID == locatorInputs || q.ID == locatorOutputs
 	width := 0
 	if children {
 		if rows < len(txs) {
-			return errLocatorDamage
+			return s, errLocatorDamage
 		}
 		width = locatorBoundaryWidth(rows, len(txs))
 		capBytes += width * (len(txs) - 1)
@@ -174,79 +183,89 @@ func (q *locatorBatch) appendVerified(b *blockView, raw []byte, proof *verifiedB
 	if q.ID != locatorSpenders {
 		capBytes += 3 * rows
 	}
-	data := make([]byte, locatorBlockHeader, capBytes)
+
+	boundaries := width * (len(txs) - 1)
+	data := make([]byte, locatorBlockHeader+boundaries, capBytes)
 	copy(data[:32], hash[:])
 	copy(data[32:64], proof.SHA[:])
 	binary.LittleEndian.PutUint32(data[64:], uint32(len(raw)))
 	binary.LittleEndian.PutUint32(data[68:], uint32(len(txs)))
 	binary.LittleEndian.PutUint32(data[72:], uint32(rows))
-	if children {
-		n := 0
-		for i := range txs {
+	startKeys, n := len(q.Keys), 0
+	s.transaction = func(tx *transactionView) error {
+		i := tx.Index
+		if tx.wireOffset < 81 || tx.Size < 10 || tx.wireOffset > len(raw)-tx.Size {
+			return errLocatorDamage
+		}
+		if children {
 			if i > 0 {
-				data = appendLocatorBoundary(data, width, n-i)
+				at := locatorBlockHeader + (i-1)*width
+				appendLocatorBoundary(data[:at], width, n-i)
 			}
-			count := len(txs[i].Outputs)
+			count := len(tx.Outputs)
 			if q.ID == locatorInputs {
-				count = len(txs[i].Inputs)
+				count = len(tx.Inputs)
 			}
 			if count < 1 || count > rows-n {
 				return errLocatorDamage
 			}
 			n += count
 		}
-		if n != rows {
-			return errLocatorDamage
-		}
-	}
-	startKeys := len(q.Keys)
-	for i := range txs {
-		tx := &txs[i]
-		if tx.Index != i || tx.wireOffset < 81 || tx.wireOffset+tx.Size > len(raw) || tx.Size < 10 {
-			return errLocatorDamage
-		}
-		switch q.ID {
-		case locatorTransactions:
+		if q.ID == locatorTransactions {
 			data = addLocator(data, tx.wireOffset)
 			key, e := newLocatorKey(tx.TxID, 0, b.Height, i, 0, false)
 			if e != nil {
 				return e
 			}
 			q.Keys = append(q.Keys, key)
-		case locatorInputs:
-			for j := range tx.Inputs {
-				data = addLocator(data, tx.Inputs[j].wireOffset)
+		}
+		return nil
+	}
+	switch q.ID {
+	case locatorInputs:
+		s.input = func(_ *transactionView, _ int, in *inputView) error {
+			if in.wireOffset < 81 || in.wireOffset >= len(raw) {
+				return errLocatorDamage
 			}
-		case locatorOutputs:
-			for j := range tx.Outputs {
-				data = addLocator(data, tx.Outputs[j].wireOffset)
+			data = addLocator(data, in.wireOffset)
+			return nil
+		}
+	case locatorOutputs:
+		s.output = func(_ *transactionView, _ int, out *outputView) error {
+			if out.wireOffset < 81 || out.wireOffset >= len(raw) {
+				return errLocatorDamage
 			}
-		case locatorSpenders:
+			data = addLocator(data, out.wireOffset)
+			return nil
+		}
+	case locatorSpenders:
+		s.input = func(tx *transactionView, j int, in *inputView) error {
 			if tx.Coinbase {
-				continue
+				return nil
 			}
-			for j := range tx.Inputs {
-				in := &tx.Inputs[j]
-				key, e := newLocatorKey(in.PrevTxID, in.PrevVout, b.Height, i, j, true)
-				if e != nil {
-					return e
-				}
-				q.Keys = append(q.Keys, key)
+			key, e := newLocatorKey(in.PrevTxID, in.PrevVout, b.Height, tx.Index, j, true)
+			if e != nil {
+				return e
 			}
+			q.Keys = append(q.Keys, key)
+			return nil
 		}
 	}
-	if len(data) != capBytes || locatorKeyWidth(q.ID) > 0 && len(q.Keys)-startKeys != rows {
-		return errLocatorDamage
+	s.finish = func() error {
+		if children && n != rows || len(data) != capBytes || locatorKeyWidth(q.ID) > 0 && len(q.Keys)-startKeys != rows {
+			return errLocatorDamage
+		}
+		decoded, e := decodeLocatorBlock(q.ID, data)
+		if e != nil {
+			return e
+		}
+		if e = decoded.checkOrder(q.ID); e != nil {
+			return e
+		}
+		q.Blocks = append(q.Blocks, data)
+		return nil
 	}
-	decoded, err := decodeLocatorBlock(q.ID, data)
-	if err != nil {
-		return err
-	}
-	if err = decoded.checkOrder(q.ID); err != nil {
-		return err
-	}
-	q.Blocks = append(q.Blocks, data)
-	return nil
+	return s, nil
 }
 
 type locatorBlock struct {

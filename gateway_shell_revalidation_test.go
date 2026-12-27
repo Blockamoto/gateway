@@ -12,7 +12,7 @@ import (
 
 func TestShellAssetRevalidation(t *testing.T) {
 	a := &app{}
-	for _, name := range []string{"table-formulas.js", "table-locators.js", "table-track-jobs.js", "table-scan.js", "table-calculations.js", "theme.css", "gateway-mark.svg", "recipe-help.html"} {
+	for _, name := range []string{"table-formulas.js", "table-locators.js", "table-coins.js", "table-track-jobs.js", "table-scan.js", "table-calculations.js", "theme.css", "gateway-mark.svg", "recipe-help.html"} {
 		t.Run(name, func(t *testing.T) {
 			file := "ui/shell/" + name
 			assets := gatewayShell

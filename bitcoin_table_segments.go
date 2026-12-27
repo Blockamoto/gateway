@@ -376,9 +376,17 @@ func (a *app) collectSegment(ctx context.Context, h tableSegmentHead, limit, max
 	s := &bitcoinFieldSet{meta: newBitcoinFieldMeta(from, to, h.Plan.Fields)}
 	blocked := ""
 	work, background := ctx.Value(fieldWorkKey{}).(fieldWorkBoundary)
+	group := work.group
+	if group != nil {
+		if group.from != from || to > group.end || group.used {
+			return nil, "", errStateChanged
+		}
+		group.used = true
+		group.peers = peers
+	}
 	for height := from; height <= to; height++ {
 		prior := *s
-		err := a.appendBitcoinHeight(ctx, s, height, headers, nil, peers)
+		err := a.appendBitcoinHeight(ctx, s, height, headers, nil, peers, group)
 		if ctx.Err() != nil {
 			return nil, "", ctx.Err()
 		}
@@ -388,12 +396,18 @@ func (a *app) collectSegment(ctx context.Context, h tableSegmentHead, limit, max
 				blocked = fmt.Sprintf("Missing local block %d. %s", height, peers.issue)
 			}
 		} else if errors.Is(err, errBitcoinFieldSize) || err == nil && s.size() > limit {
+			// The last staged body did not fit this column. The original
+			// column may publish its prefix. Sibling tracks retry from
+			// their own durable cursors without exposing a partial record.
+			if group != nil {
+				group.spilled = true
+			}
 			if height == from {
 				return nil, "", errBitcoinFieldSize
 			}
 		} else if err != nil {
 			return nil, "", err
-		} else if peers.full() || background && time.Now().After(work.deadline) {
+		} else if peers.full() || background && time.Now().After(work.deadline) || group.full() {
 			s.meta.To = height
 			break
 		} else {

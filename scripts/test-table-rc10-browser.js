@@ -73,7 +73,7 @@ async function run(){
     await toggle('blocks');
     const names=['transactions','inputs','outputs','spenders'].map(k=>'locators.'+k);
     const ids=()=>draft.locator('[data-track-id]').evaluateAll(ns=>ns.map(n=>n.dataset.trackId));
-    const base=['source.header','source.block',...names];
+    const current=track('state.utxo'),base=['source.header','source.block',...names,'state.utxo'];
     const blocks=draft.locator('[data-track-group="blocks"]');
     const disclosure=blocks.locator('.tf-branch-toggle');
     const rawArm=full.locator('.tf-arm'),rawLive=full.locator('.tf-live'),rawRange=full.locator('.tf-range');
@@ -99,6 +99,144 @@ async function run(){
     await screenshot('-start');
     assert.equal(await track('transactions.offset').count(),0);
     for(const name of names)await track(name).waitFor({state:'visible'});
+    if(stage.startsWith('engine')){
+      const coin=el('tf-coins-dialog'),open=()=>hit(current.locator('.tf-track-name'));
+      const funding='0437cd7f8525ceed2324359c2d0ba26006d92d856a9c20fa0241106ee5a597c9';
+      const payment='f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16';
+      const inspect=async(txid,vout,state)=>{
+        await el('tf-coins-txid').fill(txid);await el('tf-coins-vout').fill(String(vout));
+        await hit(coin.getByRole('button',{name:'Check output'}));
+        await coin.locator('[data-status="'+state+'"]').waitFor({state:'visible'});
+      };
+      const member=stage.includes('member');
+      const fresh=!stage.endsWith('reopen');
+      await current.waitFor({state:'visible'});
+      assert.equal(await current.locator('.tf-track-name').textContent(),'UTXO Set');
+      assert.equal(await current.getAttribute('data-history-from'),'0');
+      assert.deepEqual(await ids(),base);
+      assert.equal(await current.locator('.tf-arm').getAttribute('aria-pressed'),'false');
+      if(fresh){
+        await open();await coin.waitFor();
+        await inspect(payment,1,'unknown');await hit(coin.getByRole('button',{name:'Close'}));
+        await arm(current,true);
+        if(!member)for(const name of names)await arm(track(name),true);
+        // A Global In mark must not silently create a partial UTXO set.
+        await range(member?168:0,170);
+        await hit(current.locator('.tf-live'));
+        const live=el('tf-live-dialog');await live.waitFor();
+        assert.equal(await el('tf-live-keep').isVisible(),false);
+        assert.match(await live.innerText(),/288/);
+        await hit(live.getByRole('button',{name:'Cancel'}));
+      }else await arm(current,true);
+      await hit(tl.locator('.tf-track-start'));
+      const box=ws.locator('dialog.tf-track-confirm[open]');await box.waitFor();
+      const checks=el('tf-coin-settings'),amounts=el('tf-coin-amounts'),scripts=el('tf-coin-scripts');
+      await checks.waitFor({state:'visible'});
+      assert.equal(await amounts.isDisabled(),!fresh);assert.equal(await scripts.isDisabled(),!fresh);
+      if(fresh){
+        assert(await amounts.isChecked());assert(!await scripts.isChecked());
+        if(member)await hit(amounts);else await hit(scripts);
+      }
+      assert.equal(await amounts.isChecked(),!member);assert.equal(await scripts.isChecked(),!member);
+      assert.match(await box.innerText(),/From genesis/);
+      await screenshot('-review');
+      if(fresh){
+        const start=box.locator('.tf-confirm-start');assert(await start.isEnabled(),await box.innerText());
+        await hit(start);await box.waitFor({state:'hidden'});
+        await until(async()=>['complete','ready'].includes((await status()).state));
+      }else await page.keyboard.press('Escape');
+      const state=await api('table/utxo');
+      assert.equal(state.rows,171);assert.equal(state.height,170);assert.equal(state.undo,170);
+      assert.equal(state.current,true);assert.equal(state.amounts,!member);assert.equal(state.scripts,!member);
+      assert.equal(state.total_sats,member?undefined:850000000000);
+      assert.equal((await api('table/locators')).tracks.every(t=>t.state===(member?'empty':'ready')),true);
+      await open();await coin.waitFor();
+      await inspect(payment,1,'unspent');
+      const result=coin.locator('.tf-locator-result');
+      assert.match(await result.innerText(),member?/Not retained/:/4,000,000,000 sats/);
+      assert(await coin.evaluate(n=>n.scrollWidth<=n.clientWidth+1),'dialog horizontal overflow');
+      await screenshot('-lookup');
+      await inspect(funding,0,'absent');assert.match(await coin.innerText(),/does not prove a spend/);
+      await page.keyboard.press('Escape');await coin.waitFor({state:'hidden'});
+      if(stage==='engine-rebuild'){
+        const saved=el('tf-retention-dialog'),key=current.locator('.tf-arm');
+        const review=async()=>{
+          await hit(key);await saved.waitFor();
+          await saved.getByRole('button',{name:'Remove saved data…',exact:true}).waitFor();
+          assert.match(await saved.innerText(),/UTXO Set and its recovery records/);
+          assert.match(await saved.innerText(),/from genesis/);
+        };
+        const unchanged=async()=>assert.equal((await api('table/utxo')).revision,state.revision);
+        const locators=async()=>(await api('table/locators')).tracks.map(t=>[t.id,t.revision,t.coverage]);
+        const original=await locators();
+        await review();await hit(saved.getByRole('button',{name:'Keep existing data'}));
+        await saved.waitFor({state:'hidden'});assert.equal(await key.getAttribute('aria-pressed'),'false');
+        await unchanged();await arm(current,true);
+        const confirmRemoval=async()=>{
+          await review();
+          await hit(saved.getByRole('button',{name:'Remove saved data…',exact:true}));
+          assert.match(await saved.innerText(),/Remove the UTXO Set and recovery records/);
+        };
+        await confirmRemoval();await screenshot('-confirm-removal');
+        await hit(saved.getByRole('button',{name:'Cancel'}));await saved.waitFor({state:'hidden'});
+        await unchanged();assert.equal(await key.getAttribute('aria-pressed'),'true');
+        await confirmRemoval();await hit(saved.getByRole('button',{name:'Remove saved data',exact:true}));
+        await saved.waitFor({state:'hidden'});
+        await until(async()=>(await api('table/utxo')).state==='empty');
+        assert.deepEqual(await locators(),original);
+        await arm(current,true);await hit(current.locator('.tf-live'));
+        const live=el('tf-live-dialog');await live.waitFor();
+        await hit(live.getByRole('button',{name:'Turn on Live'}));await live.waitFor({state:'hidden'});
+        await hit(tl.locator('.tf-track-start'));await box.waitFor();await checks.waitFor();
+        assert(!await scripts.isDisabled()&&!await amounts.isDisabled(),await box.innerText());
+        await hit(amounts);await hit(scripts);await hit(box.locator('.tf-confirm-start'));
+        await box.waitFor({state:'hidden'});
+        await until(async()=>(await status()).following);
+        await hit(tl.locator('.tf-track-stop'));
+        await until(async()=>!(await status()).managed&&!(await status()).following);
+        const rebuilt=await api('table/utxo');
+        assert.equal(rebuilt.current,true);assert.equal(rebuilt.rows,171);assert.equal(rebuilt.undo,170);
+        assert.equal(rebuilt.scripts,true);assert.equal(rebuilt.amounts,false);assert.equal(rebuilt.total_sats,undefined);
+        assert.deepEqual(await locators(),original);
+        await open();await inspect(payment,1,'unspent');
+        assert.match(await result.innerText(),/Not retained/);assert.match(await result.innerText(),/[0-9a-f]{32}/);
+        await screenshot('-scripts-only');
+        assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
+      }
+      if(fresh&&!member){
+        await hit(track('locators.outputs').locator('.tf-track-name'));
+        const lookup=el('tf-locator-dialog');
+        await el('tf-locator-kind').selectOption('amount');
+        for(const [k,v] of Object.entries({height:170,tx:1,child:1}))await el('tf-locator-'+k).fill(String(v));
+        await hit(lookup.getByRole('button',{name:'Look up'}));
+        await hit(lookup.getByRole('button',{name:'Check UTXO'}));
+        await coin.locator('[data-status="unspent"]').waitFor();
+        assert.equal(await el('tf-coins-txid').inputValue(),payment);
+        assert.equal(await el('tf-coins-vout').inputValue(),'1');
+        assert.match(await result.innerText(),/4,000,000,000 sats/);
+        await page.keyboard.press('Escape');await coin.waitFor({state:'hidden'});
+        assert.match(await lookup.innerText(),/4,000,000,000 sats/);
+        await page.keyboard.press('Escape');await lookup.waitFor({state:'hidden'});
+      }
+      if(fresh){
+        await page.goto('/?resolve=1.170.bitcoin',{waitUntil:'domcontentloaded'});
+        const pick=ws.getByRole('button',{name:'Check UTXO for output 1',exact:true});
+        await hit(pick);
+        await coin.locator('[data-status="unspent"]').waitFor();
+        assert.equal(await el('tf-coins-txid').inputValue(),payment);
+        assert.equal(await el('tf-coins-vout').inputValue(),'1');
+        assert.match(await result.innerText(),member?/Not retained/:/4,000,000,000 sats/);
+        await screenshot('-explorer');
+        await page.keyboard.press('Escape');await coin.waitFor({state:'hidden'});
+      }
+      await page.goto('/?resolve=indexes.gateway',{waitUntil:'domcontentloaded'});
+      const card=ws.locator('[data-index-progress="state.utxo"]');await card.waitFor({state:'visible'});
+      await until(async()=>/171 unspent/.test(await card.innerText()));
+      await screenshot('-overview');
+      await hit(card.locator('[data-index-inspect]'));await coin.waitFor();
+      await inspect(payment,0,'unspent');
+      assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
+    }
     if(stage==='raw-move'){
       const move=async dest=>{
         await hit(full.locator('.tf-track-drag'));
@@ -110,13 +248,13 @@ async function run(){
       };
       await arm(full,true);
       await move('sources-after');
-      assert.deepEqual(await ids(),['source.header',...names,'source.block']);
+      assert.deepEqual(await ids(),['source.header',...names,'state.utxo','source.block']);
       await page.reload();
       await full.waitFor({state:'attached'});
       if(await el('timeline-collapse').getAttribute('aria-expanded')!=='true')await hit(el('timeline-collapse'));
       await toggle('blocks');
       await until(async()=>await rawArm.getAttribute('aria-pressed')==='true');
-      assert.deepEqual(await ids(),['source.header',...names,'source.block']);
+      assert.deepEqual(await ids(),['source.header',...names,'state.utxo','source.block']);
       await move('sources');
       assert.deepEqual(await ids(),base);
       assert.equal(await rawArm.getAttribute('aria-pressed'),'true');

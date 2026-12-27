@@ -43,9 +43,14 @@
       else map.set(k, prior);
     }
   }
-  function writer(log) {
+  function writer(log,firstOnly=false) {
+    // Current-only rules need at most the value before this block. A live
+    // row created and spent here must never leak into a saved undo entry.
+    const seen=firstOnly?new Map():null;
     return (map, k, row) => {
-      log.push([map, k, map.get(k)]);
+      if(seen&&!seen.has(map))seen.set(map,new Set());
+      if(!seen?.get(map).has(k))log.push([map, k, map.get(k)]);
+      seen?.get(map).add(k);
       if (row === undefined) map.delete(k);
       else map.set(k, row);
     };
@@ -461,7 +466,13 @@
     for (const name of Object.keys(source)) requireThat(keys.includes(name), 'Unknown rule option ' + name);
   }
   function checkDefinitions(recipe, engine) {
-    declaration(recipe,'format name genesis undo formulas functions insert remove classify aggregate allocation savepoints counters distribution mark propagate');
+    declaration(recipe,'format name genesis undo formulas functions insert remove classify aggregate allocation savepoints counters distribution mark propagate retention');
+    if(Object.hasOwn(recipe,'retention')){
+      requireThat(recipe.insert&&(recipe.retention==='history'||recipe.retention==='current'),
+        'Choose history or current retention for a keyed state rule.');
+      requireThat(recipe.retention!=='current'||!recipe.allocation?.retain,
+        'Current-only outputs need allocation.retain set to false for spent ranges.');
+    }
     requireThat(Array.isArray(recipe.formulas), 'Expected state field formulas');
     for (const row of recipe.formulas) declaration(row,'source scope');
     if (recipe.insert) {
@@ -775,7 +786,13 @@
   function create(source, restore, limits) {
     const {recipe, derive, classify, revision} = prepare(source);
     const maps = {anchors:new Map()};
-    if (recipe.insert) Object.assign(maps,{live:new Map(),history:new Map(),spends:new Map()});
+    // Historic spends and creation rows are optional. Explicit sibling
+    // results, e.g. payments and balance groups, have independent lifetimes.
+    const currentOnly=recipe.retention==='current';
+    if(recipe.insert){
+      maps.live=new Map();
+      if(!currentOnly)Object.assign(maps,{history:new Map(),spends:new Map()});
+    }
     if (classify) maps.payments = new Map();
     if (recipe.aggregate) maps.balances = new Map();
     if (recipe.allocation) Object.assign(maps,{ranges:new Map(),locations:new Map(),losses:new Map()});
@@ -823,7 +840,13 @@
       }
       for (const [k,row] of maps.live || []) {
         check(k===key(fields(row,recipe.insert.key)) && row.status==='unspent' &&
-          maps.history.get(key(position(row)))?.status==='unspent');
+          (currentOnly||maps.history.get(key(position(row)))?.status==='unspent'));
+        if(currentOnly){
+          const out=key([row.txid,row.output_index]);
+          check(hash(row.txid)&&!current.has(out));
+          current.set(out,k);
+          if(recipe.allocation)byOutput.set(key(position(row)),[]);
+        }
         count.set(row.txid,(count.get(row.txid)||0)+1);
         if (!recipe.aggregate || row[recipe.aggregate.group]===null) continue;
         const bucket=key([row[recipe.aggregate.group]]);
@@ -848,6 +871,11 @@
         for (const [k,row] of table) {
           const id=key(position(row));
           check(k===key([...position(row),row.range_index]));
+          if(currentOnly&&by===byOutput){
+            const loc=maps.locations.get(key([row.start]));
+            check(loc&&key(position(loc))===id&&loc.range_index===row.range_index);
+            if(!by.has(id)&&loc.status!=='unspent')by.set(id,[]);
+          }
           if (by===byCoin && !by.has(id)) by.set(id,[]);
           check(by.has(id));
           by.get(id).push(row);
@@ -937,7 +965,7 @@
       requireThat(tip ? height === tip.height + 1 && previous_hash === tip.block_hash :
         height === 0 && block_hash === recipe.genesis && previous_hash === zero,
         'Missing or disconnected history. Apply complete blocks from Genesis in order');
-      const log = [], write = writer(log), pending={...usage};
+      const log = [], write = writer(log,currentOnly), pending={...usage};
       const put = !limits ? write : (table,k,row)=>{
         if (primary.has(table)) {
           measure(pending,table.get(k),-1);
@@ -952,6 +980,7 @@
       const assignment = ranges || carry;
       const change = (k, output, add) => {
         put(maps.live, k, add ? output : undefined);
+        if(currentOnly)put(current,key([output.txid,output.output_index]),add?k:undefined);
         const n = (count.get(output.txid) || 0) + (add ? 1 : -1);
         put(count, output.txid, n || undefined);
         if (!recipe.aggregate) return;
@@ -970,7 +999,7 @@
       };
       const retire = (k, old, reason, details) => {
         change(k, old, false);
-        put(maps.history, key(position(old)), {...old, status:reason, ...details});
+        if(!currentOnly)put(maps.history, key(position(old)), {...old, status:reason, ...details});
       };
       const process = tx => {
         const {shared,inputs,outputs,total} = tx;
@@ -989,7 +1018,7 @@
           const spent_by = {height,block_hash,tx_index,txid,input_index:input.input_index};
           if (assignment) incoming.push(assignment.remove(previous,input));
           retire(k, previous, 'spent', {spent_by});
-          put(maps.spends, key([height,tx_index,input.input_index]), {
+          if(!currentOnly)put(maps.spends, key([height,tx_index,input.input_index]), {
             ...input, funding_height:previous.height, funding_block_hash:previous.block_hash,
             funding_tx_index:previous.tx_index, funding_output_index:previous.output_index,
             value_sats:previous.value_sats,script_pubkey:previous.script_pubkey,
@@ -1016,11 +1045,14 @@
           }
           const row = {...output, status:admitted ? 'unspent' : 'excluded'};
           const id = key(position(row));
-          put(maps.history, id, row);
-          put(current, key([row.txid,row.output_index]), id);
+          if(!currentOnly){
+            put(maps.history, id, row);
+            put(current, key([row.txid,row.output_index]), id);
+          }
           if (classify && output.destination !== null) put(maps.payments, id, output);
           if (admitted) change(k, row, true);
           if (assignment) assignment.store(row,allocation[output.output_index]);
+          if(currentOnly&&ranges&&!admitted&&!byOutput.get(id)?.length)put(byOutput,id);
         }
         requireThat(!remaining, 'Incomplete replacement of older transaction');
       };
@@ -1179,6 +1211,11 @@
         checked('ranges',at);
         const k = key(outputPosition);
         const parts = byOutput.get(k);
+        if(currentOnly){
+          if(!parts)return {state:'unknown',retained:false,ranges:[]};
+          const state=parts.length?maps.locations.get(key([parts[0].start]))?.status:'unspent';
+          return {state:state??'unknown',retained:false,ranges:clone(parts)};
+        }
         const row = maps.history.get(k);
         if (!row || !parts) return {state:'unknown',retained:false,ranges:[]};
         const state = row.status === 'excluded' ? row[recipe.allocation.terminal] :
@@ -1197,9 +1234,9 @@
         return clone([...(holdings.get(key([value]))?.values() || [])].sort(rowOrder));
       },
       status(txid, outputIndex, at) {
-        if (!maps.history || !equal(tip,at)) return 'unknown';
+        if (!maps.live || !equal(tip,at)) return 'unknown';
         const id = current.get(key([txid,outputIndex]));
-        return maps.history.get(id)?.status ?? 'unknown';
+        return (currentOnly?maps.live:maps.history).get(id)?.status ?? 'unknown';
       }
     });
   }

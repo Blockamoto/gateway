@@ -1,6 +1,6 @@
 'use strict';
 // node scripts/test-table-state-reference.js [--legacy] [--fixtures DIR]
-// Without fixtures this is a quick, explicit skip. With --legacy the pinned
+// Defaults to the checked-in public fixture. With --legacy the pinned
 // release is compiled offline. No stored profile data or downloads are used.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -30,7 +30,30 @@ const hash = bytes => digest(digest(bytes)).reverse().toString('hex');
 const reversed = bytes => Buffer.from(bytes).reverse().toString('hex');
 const start = Date.now();
 
+function packedSample() {
+  const data=fs.readFileSync(path.join(root,'testdata/table-0-170.bin'));
+  const revision=digest(data).toString('hex');
+  assert.equal(revision,'5f0d9cc64990bd7aad800b9025f058bb6a1748176cc080619090d707a98cbe4f');
+  const rows=[];
+  let previous='0'.repeat(64);
+  for(let i=0;i<data.length;){
+    assert.equal(data.readUInt32BE(i),0xf9beb4d9);
+    const n=data.readUInt32LE(i+4);
+    assert(n>=81&&i+8+n<=data.length);
+    const bytes=data.subarray(i+8,i+8+n);
+    assert.equal(reversed(bytes.subarray(4,36)),previous);
+    previous=hash(bytes.subarray(0,80));
+    rows.push({bytes,selected:previous});
+    i+=8+n;
+  }
+  assert.equal(rows.length,171);
+  assert.equal(rows[0].selected,genesis);
+  assert.equal(rows[170].selected,known.find(r=>r.height===170).block_hash);
+  return {rows,revision};
+}
+
 function load(dir) {
+  if(dir===path.join(review,'table-sample')&&!fs.existsSync(dir))return packedSample().rows;
   const rows = Array(171);
   let selected = known.find(r=>r.height===170).block_hash;
   for(let i=170; i>=0; i--) {
@@ -218,4 +241,4 @@ function test() {
   console.log('PASS 171 archived blocks. Replay and checks '+(Date.now()-replayStart)+'ms, total '+(Date.now()-start)+'ms.');
 }
 if(require.main===module)test();
-module.exports={load,decode};
+module.exports={load,decode,packedSample};

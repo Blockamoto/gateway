@@ -1,10 +1,10 @@
-# Gateway 0.8.0 RC10 · Storage 4 | Block storage and lookups
+# Gateway 0.8.0 RC10 · Engine 5 | Block storage and lookups
 
 **Bitcoin Core expanded** is the design goal. Preserve the original Bitcoin byte order, separate block retention from optional lookups and add direct input and output positions where a query would otherwise have to walk earlier variable-length records. A setting on one optional track should never silently arm the others.
 
-[Start with the Storage 4 summary](RC10-STORAGE.md) for the three jobs behind the six tracks. The [earlier consolidation audit](RC10-CONSOLIDATION-AUDIT.md) records the original samples, prototypes and deferred alternatives.
+[Start with the storage summary](RC10-STORAGE.md) for the seven tracks and [shared engine](RC10-ENGINE.md) for current state and undo. The [earlier consolidation audit](RC10-CONSOLIDATION-AUDIT.md) records the original samples, prototypes and deferred alternatives.
 
-[Open the index review](rc10-index-review/README.md) for individual records, Table and custom field storage, [measured costs](rc10-index-review/48-size.md) and [two archive recovery cases](rc10-index-review/50-recovery.md). The [UTXO Set plan](RC10-UTXO-PLAN.md) describes a proposed seventh track.
+[Open the index review](rc10-index-review/README.md) for individual records, Table and custom field storage, [measured costs](rc10-index-review/48-size.md) and [two archive recovery cases](rc10-index-review/50-recovery.md). The [UTXO Set plan](RC10-UTXO-PLAN.md) preserves the original design discussion.
 
 ## From a field to bytes
 
@@ -20,6 +20,7 @@ Positions count from zero. A block hash identifies the specific block at a heigh
 | Where does transaction T start? | One three-byte offset in the block’s transaction group |
 | Where is input or output C in T? | Read the two adjacent child boundaries for T, check C, then read offset number base + C |
 | Which transaction created an output? | Use the input’s previous transaction ID, then its previous output number |
+| Is an output unspent at the saved height? | Check the UTXO Set by transaction ID and output number. Inspect the selected header and coverage before using the result. |
 | Which input spent an output? | Look up the full previous transaction ID and output number in the independent TXO Spender Index |
 
 ## Files in a new profile
@@ -37,7 +38,8 @@ The portable client creates **Gateway Data** beside the executable by default. T
 | `timeline/table-fields-v1/locators-v1/` under the index root | Four independent folders named `transactions`, `inputs`, `outputs` and `spenders`. |
 | `head.json` within each track | Checked version 4 manifest, also readable when still at version 3, of the visible immutable files, their coverage, sizes, owner and revision. The directory name is a storage namespace. The file format version is a separate value. |
 | `*.loc` within each track | Block groups, search keys or both, with checked directories. Permanent search files can span multiple disjoint height ranges. |
-| `pending.json` during a change | Names of old and new files for recovery. The next successful write reconciles this list against the manifest. |
+| `timeline/table-fields-v1/utxo-v1/` under the index root | A single owned LevelDB result with the current outpoints, selected facts, checkpoint manifest, recent block summaries and undo. Removing it leaves the locator and historical stores alone. |
+| `pending.json` during a locator change | Names of old and new files for recovery. The next successful write reconciles this list against the manifest. |
 
 Each new directory row holds a 4-byte format tag, 8-byte height, 32-byte hash, 4-byte transaction count, 4-byte file number, 8-byte start, 4-byte block size, 32-byte body digest and 4-byte checksum. The old row carried 28 reserved bytes. Shard names identify the width even when the leading rows are empty.
 
@@ -60,6 +62,7 @@ The application still has the Gateway segment envelope. Each record begins with 
 | Transaction Locators | 3 per transaction | 32-byte transaction ID + 2-byte transaction number + 0–4 bytes for height |
 | Input Locators | 3 per input + 0–3 per interior transaction boundary | None |
 | Output Locators | 3 per output + 0–3 per interior transaction boundary | None |
+| UTXO Set | 36-byte outpoint + 6-byte creation position per live output | Optional 8-byte amount and exact script bytes, plus undo, checkpoints and database overhead. No separate search array. |
 | TXO Spender Index | No separate input-position array | 32-byte previous transaction ID when needed + 0–4 bytes for the output number + 2-byte spending transaction number + 2-byte input number + 0–4 bytes for height |
 
 A transaction has at least one input and one output. For each child track, each interior boundary records how many extra children preceded it. The transaction number supplies the rest. The first boundary is zero. The last is the block’s child count. For N transactions and R children the vector occupies (N − 1) × W bytes. W is the smallest whole-byte width that holds R − N. If every transaction has one child, there is no vector. With input counts 1, 3, 1 and 4, the four transactions have nine inputs. The three stored entries are 0, 2 and 2. Adding their transaction numbers gives starting rows 1, 4 and 5. Reading any one boundary costs a single fixed-position read or simple arithmetic.
@@ -96,11 +99,11 @@ Rolling windows keep keys with positions so that expiry can discard their files 
 
 Calculation files `GWTCAL01` and `GWTCAL02` remain readable. Fields results may use `GWTCAL03` for a single range or `GWTCAL04` for a segmented source. The compact result begins with its logical byte length and row count. Each height has one 32-byte block identity, a transaction count and the cumulative end of every transaction’s rows. All counts and ends use four little-endian bytes. Output ordinals restart at zero for each parent. The worker’s remaining JSON bytes are unchanged. A digest under the header seal protects the stored payload. Reading the full result also checks the reconstructed worker document against its original values hash. Any result that fails the round-trip test keeps explicit row identities.
 
-The writable desktop profile marker records storage revision 4 under the exclusive profile lock. Earlier RC10 readers reject that marker. Selecting a new profile never converts data in other profiles. Keep external index folders separate. An empty profile without older cache data skips the old inventory save.
+The writable desktop profile marker records storage revision 5 under the exclusive profile lock. Earlier RC10 readers reject that marker. Selecting a new profile never converts data in other profiles. Keep external index folders separate. An empty profile without older cache data skips the old inventory save.
 
 ## Design review still to come
 
-1. Review the [proposed UTXO Set](rc10-index-review/35-utxo.md), optional value and script retention, duplicate transaction IDs and offline rollback.
+1. Review the [implemented UTXO Set](RC10-ENGINE.md), optional amount and script defaults, duplicate IDs, long-run database growth and offline rollback.
 2. Use the [index review agenda](rc10-index-review/52-review.md) to work through framing, directory recovery, shared ownership, background work and deletion space accounting.
 3. Compare large, fragmented lookup workloads, cache behavior, merge scratch requirements and locator-only retention. Assess packing and witness indexing only against measured access patterns.
 4. Review migration from each published 0.7 layout separately. Validate each rebuilt definition and keep conversion outside the main executable.

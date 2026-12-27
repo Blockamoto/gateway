@@ -124,6 +124,12 @@
     return name===api.name({...part,rules});
   }
   function plan(field,book){
+    if(field.coin){
+      const selected=host.GatewayCoins?.track;
+      check(selected?.id===field.id,'Unknown state track.');
+      const fields=[...selected.fields];
+      return {book:null,fields,pins:[],historyFrom:null,needs:()=>fields,coin:true};
+    }
     if(field.locator){
       const selected=host.GatewayLocators?.tracks.find(t=>t.id===field.id);
       check(selected,'Unknown locator track.');
@@ -432,6 +438,7 @@
             books[r.id]=JSON.stringify({data:r.book.data,base:r.childBook?.data,scope:r.scope,key:r.key,
               name:r.name,group:r.group,secondary:r.secondary,originHash:t.originHash});
           }
+          if(r.coin)Object.assign(item,t.coins);
           const fields=r.fields;
           tracks.push({...item,id:r.id,fields,keep:t.keep,owner:t.owner||undefined,secondary:r.secondary.length>0});
         }
@@ -460,7 +467,7 @@
       const parent=rows.get('source.block');
       if(!parent?.armed)return;
       for(const child of rows.values()){
-        if(child===parent||child.locator||child.headerIdentity||child.group==='headers'||!child.armed||
+        if(child===parent||child.locator||child.coin||child.headerIdentity||child.group==='headers'||!child.armed||
            child.historyFrom!=null||child.remote||active(child)||child.watch)continue;
         if(child.live!==parent.live||child.keep!==parent.keep){
           child.live=parent.live;child.keep=parent.keep;child.cache=null;
@@ -487,7 +494,7 @@
         check(!active(r)&&!r.watch,'Stop this track before changing how much it keeps.');
         check(keep===0||tail?.keepValid(keep),'Keep all or enter a positive whole number of recent blocks.');
       }
-      r.live=!!on;r.keep=on?keep:0;
+      r.live=!!on;r.keep=on&&!r.coin?keep:0;
       inheritLive();
       if(!on){
         r.watch=null;
@@ -524,9 +531,9 @@
     }
     const locatorReports=new Map();
     function inventory(r){
-      if(r.locator){
+      if(r.locator||r.coin){
         const info=locatorReports.get(r.id);
-        const saved=info?.coverage||[],checked=r.owner?info?.windows?.[r.owner]||[]:r.armed?info?.permanent||[]:saved;
+        const saved=info?.coverage||[],checked=r.coin?saved:r.owner?info?.windows?.[r.owner]||[]:r.armed?info?.permanent||[]:saved;
         return {saved,checked,retained:checked,reused:[],items:[],from:checked[0]?.from,to:checked.at(-1)?.to};
       }
       if(r.cache?.sources===sources&&r.cache.runs===runs)return r.cache;
@@ -640,7 +647,7 @@
       const through=missing.length?missing[0].from-1:to;
       const total=r.from==null?0:r.to-r.from+1;
       return {id,managed:!!(r.remote||r.nativeRun),background:eligible(r),armLocked:!!r.remote||id==='source.block'&&(rawPending||rawPolicy?.locked),liveLocked:!!(r.nativeRun||r.remote),armed:r.armed,live:r.live,keep:r.keep,historyFrom:r.historyFrom??null,historyLimit:r.historyLimit??null,streaming:!!r.streaming,
-        locator:!!r.locator,locatorInfo:locatorReports.get(r.id),column:!!r.column,wire:!!r.wire,retained:info?.retained||[],reused:info?.reused||[],verifiedCoverage:info?.reused.length?info.checked:checked,secondary:r.secondary.map(d=>d.name),secondaryToken:r.secondaryToken,secondaryIssue:r.secondaryIssue,
+        coin:!!r.coin,locator:!!r.locator,locatorInfo:locatorReports.get(r.id),column:!!r.column,wire:!!r.wire,retained:info?.retained||[],reused:info?.reused||[],verifiedCoverage:info?.reused.length?info.checked:checked,secondary:r.secondary.map(d=>d.name),secondaryToken:r.secondaryToken,secondaryIssue:r.secondaryIssue,
         fixedInputs:!!r.pins?.length,following:r.state==='following'||caughtUp(r)&&!active(r),busy:active(r)||!!r.remote&&r.state==='indexing',available:!!r.needs,
         from:r.from??null,to:r.to??null,cap:!!r.cap,allowPeers:!!r.allowPeers,total,
         completed:total?total-missing.reduce((n,s)=>n+s.to-s.from+1,0):0,
@@ -736,8 +743,9 @@
       return data;
     }
     async function catalogue(signal){
-      const [short,long,results,live,locations]=await Promise.all([request('bitcoin-fields',signal),request('segments',signal),
-        request('calculations',signal),tail?.catalogue(request,signal),all().some(f=>f.locator)?request('locators',signal):null]);
+      const [short,long,results,live,locations,coins]=await Promise.all([request('bitcoin-fields',signal),request('segments',signal),
+        request('calculations',signal),tail?.catalogue(request,signal),all().some(f=>f.locator)?request('locators',signal):null,
+        all().some(f=>f.coin)?request('utxo',signal).catch(e=>({id:host.GatewayCoins.track.id,coverage:[],state:'unavailable',message:reason(e)})):null]);
       if(locations){
         signal.throwIfAborted();
         check(locations.stride===3&&Array.isArray(locations.tracks),'Invalid locator catalogue.');
@@ -748,6 +756,11 @@
         }
       }
       signal.throwIfAborted();
+      if(coins){
+        check(coins.id===host.GatewayCoins.track.id&&Array.isArray(coins.coverage)&&coins.coverage.length<=1&&
+          coins.coverage.every(s=>s.from===0&&height(s.to)&&s.to===coins.height),'Invalid UTXO coverage.');
+        locatorReports.set(coins.id,coins);
+      }
       const single=host.GatewayTableSources.validate(short);
       check(Array.isArray(long.runs)&&Array.isArray(results.runs),'Invalid Table catalogue.');
       const list=long.runs.map(host.GatewayTableSegments.validate).filter(r=>['ready','active','resume','blocked'].includes(r.state));
@@ -1455,16 +1468,20 @@
         check(item.keep===undefined||item.keep===keep,'The Live window changed. Review it again.');
         check(!keep||tail.keepValid(keep)&&!r.pins.length,
           r.name+' · Fixed block references require Keep all.');
-        check(height(from)&&height(to)&&from<=to&&to-from<1048576&&typeof cap==='boolean',
-          r.name+' · Choose an ordered range of up to 1,048,576 local blocks.');
+        check(height(from)&&height(to)&&from<=to&&(r.coin?to<=2147483647:to-from<1048576)&&typeof cap==='boolean',
+          r.name+(r.coin?' · Choose a checked end block.':' · Choose an ordered range of up to 1,048,576 local blocks.'));
         check(!tipNow||to<=tipNow.height,r.name+' · Choose an end on the selected chain.');
         check((from_hash==null||hash(from_hash))&&(to_hash==null||hash(to_hash)),
           r.name+' · Check the saved block hashes.');
         check(backfill==null||r.live&&!cap&&height(backfill)&&backfill>=from&&backfill<=to&&
           (backfill_hash==null||hash(backfill_hash)),r.name+' · Check Global Out before following.');
+        if(r.coin){
+          check(from===0&&!keep,'UTXO Set requires all blocks in order from genesis.');
+          check(typeof options.coins?.amounts==='boolean'&&typeof options.coins?.scripts==='boolean','Review UTXO retention before starting.');
+        }
         const first=keep?Math.max(from,to-keep+1):from;
         const owner=keep?tail.ownerFor(r.windowTag,keep,from,cap?to:null):null;
-        selected.set(r,{from:first,to,from_hash:first===from?from_hash:null,to_hash,cap,keep,owner,
+        selected.set(r,{...(r.coin?{coins:{amounts:options.coins.amounts,scripts:options.coins.scripts}}:{}),from:first,to,from_hash:first===from?from_hash:null,to_hash,cap,keep,owner,
           origin:from,originHash:from_hash,backfill,backfill_hash,follow:!cap&&r.live,allowPeers:options.allow_peers===true});
       }
       projectChildren(selected);
@@ -1614,7 +1631,7 @@
           await startManaged(selected);
           return;
         }
-        check(![...selected.keys()].some(r=>r.locator),'Locator jobs require the Gateway background worker. Check its status before starting.');
+        check(![...selected.keys()].some(r=>r.locator||r.coin),'Locator and state jobs require the Gateway background worker. Check its status before starting.');
         if(!following&&selected.size===1&&policy){
           const [[r,target]]=selected;
           if(r.id==='source.block'&&(target.allowPeers||remote)&&!target.owner&&!r.secondary.length){
@@ -1857,7 +1874,7 @@
             if(row.child)(members[r.id]??=[]).push(row.name);
           }
         }
-        else if(id==='source.block'||row?.column||row?.locator)tracks.push(id);
+        else if(id==='source.block'||row?.column||row?.locator||row?.coin)tracks.push(id);
       }
       return {tracks:[...new Set(tracks)],results:[...new Set(results)],...(Object.keys(members).length?{members}:{})};
     }

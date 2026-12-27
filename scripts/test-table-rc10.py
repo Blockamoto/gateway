@@ -40,7 +40,7 @@ def run(source, width, stages, report):
         assert probe.returncode and old == digest(profile), "Unmarked existing profile was changed"
         (profile / MARKER).write_bytes(b'{"format":"gateway.profile/rc10","network":"mainnet"}\n')
         for stage in stages:
-            if stage == "offline" and bodies.exists():
+            if (stage == "offline" or stage.startswith("engine") and stage.endswith("reopen")) and bodies.exists():
                 bodies.rename(root / "offline")
             if stage == "restore":
                 (root / "offline").rename(bodies)

@@ -30,6 +30,7 @@
   function catalogue(book,lookups=[]){
     const sheet=win.GatewayBitcoinSheet,formulas=win.GatewayBitcoinFormulas;
     const hidden=new Set(book.hidden),all=[...(win.GatewayTableSources?.tracks||[]),...(win.GatewayLocators?.tracks||[])];
+    if(win.GatewayCoins)all.push(win.GatewayCoins.track);
     for(const group of sheet.fieldGroups){
       const scope=group==='headers'?'blocks':group;
       const native=[];
@@ -133,6 +134,7 @@
     }
     const jobs=win.GatewayTableTrackJobs?.create({doc,workbook,change:paint,refresh});
     const locatorPanel=win.GatewayLocators?.create({doc,jobs,node,button});
+    const coinPanel=win.GatewayCoins?.create({doc,node,button});
     const controls=win.GatewayTableTrackControls.create({
       doc,button,node,jobs,layout,titles,columns:()=>columns,paint,refreshRetained
     });
@@ -264,16 +266,17 @@
       const display=f.key==='item_count'?'Witness count':
         f.key?.endsWith('_count')&&f.key!=='transaction_count'?f.name+' · count':f.name;
       const label=button(null,display,()=>{
+        if(f.coin){coinPanel.open();return;}
         if(f.locator){locatorPanel.open(f);return;}
         if(raw){layout.inspectRaw();return;}
         showTable();
         if(f.child)win.GatewayTableChildren.edit(f.child.name);
         else inspect(f);
-      },f.locator?'Look up a saved position · '+f.name:'Inspect '+description+(f.formula?' formula':''),'tf-track-name');
+      },f.coin?'Check unspent outputs':f.locator?'Look up a saved position · '+f.name:'Inspect '+description+(f.formula?' formula':''),'tf-track-name');
       const access=win.GatewayExpressions.access(f.member||f);
-      const historyFrom=jobs.state(f.id).historyFrom;
+      const historyFrom=f.coin?0:jobs.state(f.id).historyFrom;
       const hint=raw?'Keep complete Bitcoin blocks for the selected range.':
-        f.locator?f.detail:access.label+' · '+access.detail;
+        f.locator||f.coin?f.detail:access.label+' · '+access.detail;
       const badge=node('span',null,'tf-track-access');
       const glyph=historyFrom==null?'M14 2 4 14h7l-1 8 10-12h-7z':
         'M3 4v6h6M3 10a9 9 0 1 1 2 8M12 7v5l4 2';
@@ -291,9 +294,9 @@
         formula.setAttribute('aria-hidden','true');title.append(formula);
       }
       title.append(label);
-      if(f.locator){
+      if(f.locator||f.coin){
         label.setAttribute('aria-haspopup','dialog');
-        row.dataset.locator='true';
+        if(f.coin)row.dataset.coin='true';else row.dataset.locator='true';
       }
       if(relocated||f.origin){
         const path=node('small',titles[origin],'tf-origin');
@@ -488,6 +491,7 @@
         definition.running=state.busy||state.following?state:null;
         definition.epoch=epoch;
         definition.status=state.message;
+        if(f.coin&&!definition.running)definition.status=win.GatewayCoins.describe(state.locatorInfo);
         if(f.locator&&!definition.running)definition.status=win.GatewayLocators.describe(state.locatorInfo);
         if(f.id==='blocks.transaction_count'&&rawRanges.length)
           definition.status='Included with Raw Blocks. Extract to retain counts independently.';
@@ -569,7 +573,7 @@
       // intervals, header coverage or unverified saved receipts.
       refreshSources:()=>jobs?.refresh(),
       verifiedBodies:()=>jobs?.state('source.block').coverage,
-      locatorState:id=>jobs?.state(id),openLocator:track=>locatorPanel?.open(track),
+      locatorState:id=>jobs?.state(id),openLocator:track=>track.coin?coinPanel?.open():locatorPanel?.open(track),
       storedBlocks,rawTrack:jobs?.rawTrack,headerFields:jobs?.headerFields,tip:controls.tip,stats:controls.stats,review:controls.review,stop:controls.stop,control:controls.control
     });
     return {draw,show,trackChoice,chooseTrack,update,reveal,markedRange,viewRange,refresh:()=>jobs?.refresh(),replayed:revision=>jobs?.replayed(revision)};

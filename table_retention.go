@@ -62,6 +62,7 @@ type retentionPlan struct {
 	raw        *retainedArchive
 	locatorPin tableStorePin
 	locators   []locatorHead
+	coins      *stateInventory
 }
 
 func (p *retentionPlan) block(reason string) {
@@ -114,7 +115,7 @@ func (s *tableSegments) retention(ctx context.Context, q retentionRequest) (rete
 	}
 	var mask bitcoinFields
 	for _, id := range q.Tracks {
-		if isLocator(id) {
+		if isLocator(id) || id == coinTrack {
 			continue
 		}
 		if id == "source.block" {
@@ -209,6 +210,24 @@ func (p tableStorePin) planRetention(ctx context.Context, q retentionRequest, ma
 	out.Blockers = []string{}
 	list := q.Action == "list"
 	out.locatorPin = p
+	if list || slices.Contains(q.Tracks, coinTrack) {
+		d, e := inspectState(ctx, p)
+		if e != nil {
+			if !list {
+				return out, e
+			}
+			out.block("UTXO Set inventory unavailable. Check the selected folder.")
+		} else if len(d.Names) > 0 {
+			last := int64(-1)
+			if !d.Removing {
+				_ = p.readCoins(ctx, func(_ *tableStateDB, h stateHead) error { last = h.tip().Height; return nil })
+			}
+			out.add(retainedRange{Kind: "state", ID: coinTrack, Revision: d.revision(), From: 0, To: last, Bytes: d.Size, Fields: []string{coinTrack}, Label: "UTXO Set and recovery"})
+			if !list {
+				out.coins = &d
+			}
+		}
+	}
 	for _, id := range locatorIDs {
 		if !list && !slices.Contains(q.Tracks, id) {
 			continue
@@ -585,6 +604,11 @@ func (p *retentionPlan) commit(ctx context.Context, s *tableSegments) error {
 	}
 	for _, track := range p.locators {
 		if err := track.replace(ctx, p.locatorPin, nil, nil); err != nil {
+			return err
+		}
+	}
+	if p.coins != nil {
+		if err := p.coins.remove(ctx, p.locatorPin); err != nil {
 			return err
 		}
 	}

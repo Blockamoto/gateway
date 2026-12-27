@@ -26,6 +26,14 @@ The archive sample is optional. On blocks 0 and 1 alone the original mark exampl
 | [Custom coloured coins](table-state-custom-colours.json) | Reserve the fee from the head of the stream, read the remaining units in reverse, and fill destinations in forward order. Reversal applies to individual positions within each interval. |
 | [Block 9 split](table-state-spent-mark.json) | A real spend showing how origin and current offsets differ. |
 
+## Choose historical or current rows
+
+A keyed rule with `insert` can set `"retention": "current"` at the top level. Omit that setting or use `"history"` to retain the existing creation and spend maps. A range rule that selects current rows must also set `allocation.retain` to `false`.
+
+Current mode keeps admitted live keys and retires them on a matching removal. Undo records the first previous value for each affected key in a block. Reopening reconstructs the lookup maps from live rows. The historical `history` and `spends` maps are unavailable in this mode. Explicit payments, aggregate balances, movement data and other independent results keep their own rules. A formula returning null can leave an empty cell in an existing row.
+
+This policy runs in the bounded Table state worker. It has its own recipe revision, checkpoint and limits. For ongoing native membership, use the [UTXO Set track](../docs/RC10-ENGINE.md).
+
 ## Evidence and execution
 
 The in-memory runner in [table-state.js](../ui/shell/table-state.js) takes verified source rows from the selected chain. It checks contiguous heights, parent hashes, identities and original order. When exact header bytes are supplied it also checks the header hash and transaction Merkle root against the supplied TXIDs. Complete transaction parsing and source verification remain the host's responsibility. This comparison does not establish full Bitcoin consensus validation or script execution.

@@ -169,6 +169,16 @@
 #index-timeline .tf-tracks .tf-track[data-job=indexing] .tf-track-name{color:var(--accent)}
 #index-timeline .tf-tracks .tf-track:is([data-job=blocked],[data-job=error]) .tf-track-name{color:var(--bad,#c76247)}
 .tf-track-confirm{width:min(424px,94vw)}
+#tf-coin-settings{margin:0 0 12px;padding:9px 12px 11px;min-width:0;border:1px solid var(--line);border-radius:6px}
+#tf-coin-settings legend{padding:0 5px;font-size:13px;font-weight:600}
+#tf-coin-settings p{font-size:12px;margin:0 0 6px}
+#tf-coin-settings>div{display:flex;align-items:center;gap:6px 18px;flex-wrap:wrap}
+#tf-coin-settings label{display:inline-flex;gap:6px;align-items:center;margin:0;font-size:12px}
+#tf-coin-settings input{margin:0;accent-color:var(--accent);width:15px;height:15px}
+#tf-coin-settings small{display:block;margin-top:7px;color:var(--muted);font-size:11px;line-height:1.4}
+#tf-coins-dialog p{overflow-wrap:anywhere}
+#tf-coins-status[data-status=unspent]{color:var(--accent)}
+#tf-coins-status[data-error=true]{color:var(--danger,var(--accent))}
 .tf-review-fields{list-style:none;margin:0 0 12px;padding:4px 10px;max-height:24dvh;overflow:auto;border-radius:5px;background:var(--bg)}
 .tf-review-fields li{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:5px 0;font-size:12px}
 .tf-review-fields li+li{border-top:1px solid var(--line)}
@@ -345,17 +355,17 @@ button.tf-rc9-danger,.tf-index-options button.tf-rc9-danger,.tf-index-confirm bu
 button.tf-rc9-danger:hover{background:#ab1616!important}
 
 /* Native locator tracks use the same range controls as Bitcoin fields. */
-#tf-locator-dialog{width:min(510px,94vw);max-height:88vh;overflow:auto}
-#tf-locator-dialog [hidden]{display:none!important}
-#tf-locator-dialog select{width:100%;margin:7px 0 0;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:6px}
-#tf-locator-dialog .tf-locator-coverage{color:var(--text);font-variant-numeric:tabular-nums}
-#tf-locator-dialog .tf-locator-fields label{margin-top:8px}
-#tf-locator-dialog .tf-locator-fields input{width:58%;font-variant-numeric:tabular-nums}
-#tf-locator-dialog #tf-locator-txid{font-family:ui-monospace,monospace}
-#tf-locator-dialog .tf-locator-hint{font-size:11px}
-#tf-locator-dialog .tf-locator-result{font-size:12px;overflow-wrap:anywhere;display:flex;gap:6px;flex-wrap:wrap}
-#tf-locator-dialog .tf-locator-pair{width:100%;display:grid;grid-template-columns:minmax(87px,29%) minmax(0,1fr);gap:8px;align-items:baseline;line-height:1.45;padding:6px 0;border-top:1px solid var(--line)}
-#tf-locator-dialog .tf-locator-pair span{color:var(--muted)}
-#tf-locator-dialog .tf-locator-pair code{font-size:11px;overflow-y:auto;max-height:100px}
-#tf-locator-dialog .tf-locator-pair strong{font-variant-numeric:tabular-nums;font-weight:600}
-#tf-locator-dialog .tf-locator-result button{font-size:11px}
+:is(#tf-locator-dialog,#tf-coins-dialog){width:min(510px,94vw);max-height:88vh;overflow:auto}
+:is(#tf-locator-dialog,#tf-coins-dialog) [hidden]{display:none!important}
+:is(#tf-locator-dialog,#tf-coins-dialog) select{width:100%;margin:7px 0 0;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:6px}
+:is(#tf-locator-dialog,#tf-coins-dialog) .tf-locator-coverage{color:var(--text);font-variant-numeric:tabular-nums}
+:is(#tf-locator-dialog,#tf-coins-dialog) .tf-locator-fields label{margin-top:8px}
+:is(#tf-locator-dialog,#tf-coins-dialog) .tf-locator-fields input{width:58%;font-variant-numeric:tabular-nums}
+:is(#tf-locator-dialog,#tf-coins-dialog) :is(#tf-locator-txid,#tf-coins-txid){font-family:ui-monospace,monospace}
+:is(#tf-locator-dialog,#tf-coins-dialog) .tf-locator-hint{font-size:11px}
+:is(#tf-locator-dialog,#tf-coins-dialog) .tf-locator-result{font-size:12px;overflow-wrap:anywhere;display:flex;gap:6px;flex-wrap:wrap}
+:is(#tf-locator-dialog,#tf-coins-dialog) .tf-locator-pair{width:100%;display:grid;grid-template-columns:minmax(87px,29%) minmax(0,1fr);gap:8px;align-items:baseline;line-height:1.45;padding:6px 0;border-top:1px solid var(--line)}
+:is(#tf-locator-dialog,#tf-coins-dialog) .tf-locator-pair span{color:var(--muted)}
+:is(#tf-locator-dialog,#tf-coins-dialog) .tf-locator-pair code{font-size:11px;overflow-y:auto;max-height:100px}
+:is(#tf-locator-dialog,#tf-coins-dialog) .tf-locator-pair strong{font-variant-numeric:tabular-nums;font-weight:600}
+:is(#tf-locator-dialog,#tf-coins-dialog) .tf-locator-result button{font-size:11px}

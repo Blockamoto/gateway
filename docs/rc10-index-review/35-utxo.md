@@ -1,6 +1,8 @@
 # UTXO Set
 
-[Gateway RC10 review](README.md) · 35 of 52 · Proposed UTXO Set · **Proposal only**
+[Gateway RC10 review](README.md) · 35 of 52 · Proposed UTXO Set · **Historical proposal**
+
+See [Engine 5](../RC10-ENGINE.md) for the implemented track, supported options, storage layout and remaining limits.
 
 A UTXO is an eligible transaction output still unspent at a specified block. The set answers whether an output is a current member at that block. A locator answers where the output was created. A spender lookup reports a recorded spend.
 

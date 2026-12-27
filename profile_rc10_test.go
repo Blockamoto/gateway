@@ -127,18 +127,20 @@ func TestRC10StoragePin(t *testing.T) {
 		}
 		return string(b)
 	}
-	if err := os.WriteFile(marker, []byte(rc10ProfileV3), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := rc10Profile(t.TempDir(), dir); err != nil || read() != rc10ProfileV3 {
-		t.Fatal("probing changed a profile", err)
-	}
-	for i := 0; i < 2; i++ {
-		if err := pinRC10Storage(dir); err != nil || read() != rc10ProfileData || read() == rc10ProfileV3 {
-			t.Fatal("failed to protect current profile", err)
+	for _, before := range []string{rc10ProfileV3, rc10ProfileV4} {
+		if err := os.WriteFile(marker, []byte(before), 0600); err != nil {
+			t.Fatal(err)
 		}
-		if _, err := rc10Profile(t.TempDir(), dir); err != nil {
-			t.Fatal("current reader", err)
+		if _, err := rc10Profile(t.TempDir(), dir); err != nil || read() != before {
+			t.Fatal("probing changed a profile", err)
+		}
+		for i := 0; i < 2; i++ {
+			if err := pinRC10Storage(dir); err != nil || read() != rc10ProfileData || read() == before {
+				t.Fatal("failed to protect current profile", err)
+			}
+			if _, err := rc10Profile(t.TempDir(), dir); err != nil {
+				t.Fatal("current reader", err)
+			}
 		}
 	}
 	if err := os.WriteFile(marker, []byte("{}"), 0600); err != nil {

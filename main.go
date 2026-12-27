@@ -21,6 +21,7 @@ type app struct {
 	indexSpace             indexBudget
 	rawRange               rawRangeController
 	fieldRun               fieldRunController
+	currentOutputs         tableStateSlot
 	mobileDNS              *mobileResolver
 	shippedHashes          []byte // immutable before workers start
 	tableBlockCache        tableBlockCache

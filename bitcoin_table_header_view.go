@@ -49,7 +49,7 @@ func (p tableStorePin) openHeaderViewLocked(ctx context.Context, f *os.File, r t
 	}
 	s := &bitcoinFieldSet{meta: newBitcoinFieldMeta(r.From, r.To, fields)}
 	for i := r.From; i <= r.To; i++ {
-		if err := p.app.appendBitcoinHeight(ctx, s, i, b, nil, nil); err != nil {
+		if err := p.app.appendBitcoinHeight(ctx, s, i, b, nil, nil, nil); err != nil {
 			return nil, err
 		}
 	}

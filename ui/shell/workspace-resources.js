@@ -194,6 +194,7 @@ window.GatewayWorkspaceResources=(()=>{
       const value=status()||{},definitions=(value.definitions||[]).filter(d=>d.id!=='block-height');
       const controls=timeline.tableControls?.(),locations=window.GatewayLocators;
       if(controls?.openLocator&&locations&&definitions.length)definitions.push(...locations.tracks);
+      if(controls?.openLocator&&locations&&definitions.length&&window.GatewayCoins)definitions.push(window.GatewayCoins.track);
       let box=record.panel.querySelector('.workspace-index-progress');
       if(!box){box=el('section',undefined,'workspace-index-progress');box.setAttribute('aria-label','Indexes and progress');record.panel.append(box);record.indexRows=new Map();}
       const entries=record.indexRows,ids=new Set(definitions.map(d=>d.id));
@@ -207,22 +208,23 @@ window.GatewayWorkspaceResources=(()=>{
         if(!entry){
           const article=el('article',undefined,'workspace-index-progress-row'),heading=el('div',undefined,'workspace-index-progress-heading'),title=el('h2',name);
           article.dataset.index=id;article.dataset.indexProgress=id;
-          const inspectButton=el('button',definition.locator?'Look up':'Inspect','text-button');inspectButton.type='button';inspectButton.dataset.indexInspect=id;inspectButton.onclick=()=>definition.locator?timeline.tableControls()?.openLocator(definition):inspect(id);
+          const inspectButton=el('button',definition.coin?'Check output':definition.locator?'Look up':'Inspect','text-button');inspectButton.type='button';inspectButton.dataset.indexInspect=id;inspectButton.onclick=()=>definition.locator||definition.coin?timeline.tableControls()?.openLocator(definition):inspect(id);
           heading.append(title,inspectButton);
           const coverage=progressMetric('coverage',name),run=progressMetric('run',name),noRun=el('p','No current run.','index-progress-no-run');run.element.hidden=true;
           const notes=el('details',undefined,'index-progress-notes'),notesLabel=el('summary'),notesText=el('p');notes.append(notesLabel,notesText);notes.hidden=true;
           article.append(heading,coverage.element,run.element,noRun,notes);entry={article,title,inspectButton,coverage,run,noRun,notes,notesLabel,notesText};entries.set(id,entry);
         }
         if(box.children[position]!==entry.article)box.insertBefore(entry.article,box.children[position]||null);
-        const model=definition.locator?locations.overview(definition,controls.locatorState(id),value.header_fields?.through,indexHealthy):
+        const model=definition.coin?window.GatewayCoins.overview(definition,controls.locatorState(id),value.header_fields?.through,indexHealthy):
+          definition.locator?locations.overview(definition,controls.locatorState(id),value.header_fields?.through,indexHealthy):
           window.GatewayIndexProgress?.describe(definition,value,{healthy:indexHealthy})||{coverage:{known:false,label:'Indexed coverage',state:'unavailable',detail:'Progress information is unavailable.'},run:{known:false,label:'Run window',state:'unavailable',detail:'Run information is unavailable.'}};
         const verification=[...new Set((value.instances||[]).filter(item=>item.definition===id&&item.verification&&item.verification!=='selected_chain').map(item=>item.verification))];
         // Compare the small display model, leaving open details and focused
         // controls untouched when polling returns the same observation.
         const signature=JSON.stringify([name,indexHealthy,model,definition.locked,definition.lock_reason,verification]);
         if(signature===entry.signature)continue;
-        entry.title.textContent=name;entry.inspectButton.setAttribute('aria-label',(definition.locator?'Look up · ':'Inspect ')+name);
-        entry.coverage.update(model.coverage,name);entry.run.element.hidden=!model.run;entry.noRun.hidden=!!model.run||id==='headers'||!!definition.locator;entry.noRun.textContent=indexHealthy?'No current run.':'Run status unavailable.';
+        entry.title.textContent=name;entry.inspectButton.setAttribute('aria-label',(definition.coin?'Check output · ':definition.locator?'Look up · ':'Inspect ')+name);
+        entry.coverage.update(model.coverage,name);entry.run.element.hidden=!model.run;entry.noRun.hidden=!!model.run||id==='headers'||!!definition.locator||!!definition.coin;entry.noRun.textContent=indexHealthy?'No current run.':'Run status unavailable.';
         if(model.run)entry.run.update(model.run,name);
         entry.notes.hidden=!definition.locked&&!verification.length;entry.notesLabel.textContent=definition.locked?'Index unavailable':'Verification details';
         entry.notesText.textContent=[...(definition.locked?[definition.lock_reason||'This index is unavailable.']:[]),...(verification.length?['Verification: '+verification.join(', ')+'.']:[])].join(' ');

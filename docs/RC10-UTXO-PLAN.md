@@ -1,6 +1,6 @@
 # Gateway RC10 · UTXO Set plan
 
-**Design under review · 23 December 2026.** The current client has [six core tracks](RC10-ARCHITECTURE.md). The UTXO Set is a proposed seventh track. The [index review](rc10-index-review/README.md) distinguishes active stores from this proposal. No feature, migration or scan is enabled by this document.
+**Historical proposal · 23 December 2026.** [Engine 5](RC10-ENGINE.md) implements the seventh track. Its review defaults to amounts on and scripts off, with 288 reversible changes independent of Live. The original questions below remain for comparison.
 
 ## Decisions and open points
 

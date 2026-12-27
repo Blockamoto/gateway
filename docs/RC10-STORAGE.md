@@ -1,14 +1,19 @@
-# Gateway 0.8.0 RC10 · Storage 4
+# Gateway 0.8.0 RC10 · Engine 5
 
-**Six tracks, three questions.** This build keeps all six controls independent. Saving lookups leaves the Bitcoin block bytes in their original order.
+**Seven tracks, four questions.** Each track has its own controls. Saving lookups leaves the Bitcoin block bytes in their original order.
 
 | Question | Timeline tracks | What is stored |
 | --- | --- | --- |
 | Which block belongs at a height? | Block Headers | One 80-byte header per height. Its position and hash are derived. |
 | Where can I read the block? | Raw Blocks | Original payloads, location by height, fallback by hash and a rebuildable coverage summary. |
 | How can I follow a transaction? | Transaction Locators, Input Locators, Output Locators, TXO Spender Index | Three-byte starts, child boundaries and exact searches by transaction ID and previous output. |
+| Which outputs are still unspent at a given checkpoint? | UTXO Set | Live outpoints, creation coordinates, optional amounts and locking scripts, and up to 288 reversible changes. |
 
-## What changes when Gateway saves data
+## Engine 5
+
+The [shared engine](RC10-ENGINE.md) sends ordered rows to compatible Table columns, all four lookups and the UTXO Set. Raw Blocks retains the original payload separately. The state track starts idle. Its default review selects amounts and leaves scripts off. It can be the only armed track.
+
+## Inherited storage formats
 
 - **Raw Blocks.** A new directory file uses 100 bytes per entry, down from 128. The two ways to find a block still work independently. An interrupted save can reuse a verified complete frame. Recovery checks the target, original bytes, pruning status and frame boundary before it publishes a location.
 - **Locators.** Each saved group omits the repeated block hash. Transaction groups also omit a duplicate count. A read restores those bytes from the selected header and the transaction count, then checks the original logical record. Each track keeps its own ranges, checksums and Live window.
@@ -16,7 +21,7 @@
 - **Custom fields.** An ordered output calculation can keep one identity per block and one row end per transaction. Gateway uses this form only when the original worker result can be reconstructed byte for byte. Other shapes retain explicit row identities.
 - **Fresh setup.** With no earlier cache or inventory, startup and shutdown skip the empty cache file.
 
-## What the measurements cover
+## Earlier Storage 4 measurements
 
 | Test data | Earlier | Storage 4 |
 | --- | ---: | ---: |
@@ -31,6 +36,6 @@ The early sample saved **22.2%** across directories and lookup stores when re-en
 
 Start with the [testing guide](RC10-GUIDE.md) and a separate folder. The **Offline sample** is the quickest first check. Use a copy for any test with earlier RC10 data. When this client opens a writable RC10 profile it marks the storage revision so an older RC10 client will refuse to write there. Keep the original profile, external index folder and client together. Copying a profile alone may preserve a setting that points to the original external index folder.
 
-Existing RC10 files remain readable. Existing directory files keep their width. Newly written locator groups use the compact format, including during ordinary merges. Existing calculation files keep their format until replaced. There is no bulk rewrite, automatic historical repair or 0.7 migration. The UTXO Set remains a separate proposal.
+Existing RC10 files remain readable. Existing directory files keep their width. Newly written locator groups use the compact format, including during ordinary merges. Existing calculation files keep their format until replaced. There is no bulk rewrite, automatic historical repair or 0.7 migration. The new UTXO Set starts empty. It can resume its own checkpoint.
 
 See [storage architecture](RC10-ARCHITECTURE.md) for the byte layout and remaining decisions.

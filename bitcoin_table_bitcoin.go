@@ -221,6 +221,9 @@ func bitcoinOutputEligible(height int64, script []byte) bool {
 }
 
 func (s *bitcoinFieldSet) addBody(ctx context.Context, b *blockView) error {
+	return s.addProjectedBody(ctx, b, nil)
+}
+func (s *bitcoinFieldSet) addProjectedBody(ctx context.Context, b *blockView, group *fieldProjectionGroup) error {
 	fields := s.meta.Fields.readMask()
 	slot := len(s.headers) - 1
 	h := &s.headers[slot]
@@ -229,6 +232,9 @@ func (s *bitcoinFieldSet) addBody(ctx context.Context, b *blockView) error {
 	}
 	h.Length = uint32(len(b.verifiedRaw))
 	h.TxCount = uint32(len(b.Transactions))
+	if group != nil && group.only {
+		return group.project(ctx, b)
+	}
 	if s.meta.Fields.has("expanded") {
 		sum := sha256.Sum256(b.verifiedRaw)
 		s.columnDigests = append(s.columnDigests, sum[:]...)
@@ -240,71 +246,87 @@ func (s *bitcoinFieldSet) addBody(ctx context.Context, b *blockView) error {
 	if !fields.has("transactions") {
 		return nil
 	}
-	for j := range b.Transactions {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
+	column := s.columnProjection(ctx, b, slot, fields)
+	if group != nil {
+		return group.project(ctx, b, column)
+	}
+	return projectTableRows(ctx, b, column)
+}
+
+func (s *bitcoinFieldSet) columnProjection(ctx context.Context, b *blockView, slot int, fields bitcoinFields) tableProjection {
+	var ordinal uint32
+	var field tableProjection
+	field.transaction = func(tx *transactionView) error {
 		if s.size() > bitcoinFieldMaxBytes {
 			return errBitcoinFieldSize
 		}
-		tx := &b.Transactions[j]
+		j := tx.Index
 		id, err := displayHashRaw(tx.TxID)
 		if err != nil {
 			return err
 		}
-		ordinal := uint32(len(s.transactions))
+		ordinal = uint32(len(s.transactions))
 		s.transactions = append(s.transactions, bitcoinTxRecord{
 			TxID: id, Block: uint32(slot), Index: uint32(j), Offset: uint32(tx.wireOffset), Length: uint32(tx.Size), Stripped: uint32(tx.StrippedSize),
 			Version: tx.Version, Locktime: tx.LockTime, InputCount: uint32(len(tx.Inputs)), OutputCount: uint32(len(tx.Outputs)),
 			InputStart: uint32(len(s.inputs)), OutputStart: uint32(len(s.outputs)),
 		})
-		if fields.has("inputs") {
-			for i := range tx.Inputs {
-				in := &tx.Inputs[i]
-				row := bitcoinInputRecord{Tx: ordinal, Index: uint32(i), Offset: uint32(in.wireOffset), Length: uint32(tableInputBytes(in)), Vout: in.PrevVout, Sequence: in.Sequence, Items: uint32(len(in.Witness))}
-				if in.Coinbase {
-					row.Vout = math.MaxUint32
-				} else {
-					row.Prev, err = displayHashRaw(in.PrevTxID)
-					if err != nil {
+		return nil
+	}
+	if fields.has("inputs") {
+		field.input = func(tx *transactionView, i int, in *inputView) error {
+			var err error
+			row := bitcoinInputRecord{Tx: ordinal, Index: uint32(i), Offset: uint32(in.wireOffset), Length: uint32(tableInputBytes(in)), Vout: in.PrevVout, Sequence: in.Sequence, Items: uint32(len(in.Witness))}
+			if in.Coinbase {
+				row.Vout = math.MaxUint32
+			} else {
+				row.Prev, err = displayHashRaw(in.PrevTxID)
+				if err != nil {
+					return err
+				}
+			}
+			row.Script, err = s.script(ctx, b, in.scriptOffset, len(in.ScriptSig)/2, bitcoinOpInput, uint32(len(s.inputs)), fields.has("script_sig"))
+			if err != nil {
+				return err
+			}
+			s.inputs = append(s.inputs, row)
+			return nil
+		}
+	}
+	if fields.has("outputs") {
+		field.output = func(tx *transactionView, i int, out *outputView) error {
+			var err error
+			row := bitcoinOutputRecord{Tx: ordinal, Index: uint32(i), Offset: uint32(out.wireOffset), Length: uint32(8 + tableScriptBytes(out.ScriptPubKey))}
+			row.Script, err = s.script(ctx, b, out.scriptOffset, len(out.ScriptPubKey)/2, bitcoinOpOutput, uint32(len(s.outputs)), fields.has("script_pubkey"))
+			if err != nil {
+				return err
+			}
+			// Eligibility only. The script may still enforce additional conditions.
+			if bitcoinOutputEligible(b.Height, b.verifiedRaw[row.Script.Offset:row.Script.Offset+row.Script.Size]) {
+				row.Eligible = 1
+			}
+			s.outputs = append(s.outputs, row)
+			if fields.has("value_sats") {
+				s.amounts = append(s.amounts, out.ValueSats)
+			}
+
+			return nil
+		}
+	}
+	if fields.has("witnesses") {
+		field.endTx = func(tx *transactionView) error {
+			// Witness vectors follow all outputs on the wire.
+			if fields.has("witnesses") && tx.Segwit {
+				for i := range tx.Inputs {
+					if err := s.addWitness(ctx, b, &tx.Inputs[i], s.transactions[ordinal].InputStart+uint32(i)); err != nil {
 						return err
 					}
 				}
-				row.Script, err = s.script(ctx, b, in.scriptOffset, len(in.ScriptSig)/2, bitcoinOpInput, uint32(len(s.inputs)), fields.has("script_sig"))
-				if err != nil {
-					return err
-				}
-				s.inputs = append(s.inputs, row)
 			}
-		}
-		if fields.has("outputs") {
-			for i := range tx.Outputs {
-				out := &tx.Outputs[i]
-				row := bitcoinOutputRecord{Tx: ordinal, Index: uint32(i), Offset: uint32(out.wireOffset), Length: uint32(8 + tableScriptBytes(out.ScriptPubKey))}
-				row.Script, err = s.script(ctx, b, out.scriptOffset, len(out.ScriptPubKey)/2, bitcoinOpOutput, uint32(len(s.outputs)), fields.has("script_pubkey"))
-				if err != nil {
-					return err
-				}
-				// Eligibility only. The script may still enforce additional conditions.
-				if bitcoinOutputEligible(b.Height, b.verifiedRaw[row.Script.Offset:row.Script.Offset+row.Script.Size]) {
-					row.Eligible = 1
-				}
-				s.outputs = append(s.outputs, row)
-				if fields.has("value_sats") {
-					s.amounts = append(s.amounts, out.ValueSats)
-				}
-			}
-		}
-		// Witness vectors follow all outputs on the wire.
-		if fields.has("witnesses") && tx.Segwit {
-			for i := range tx.Inputs {
-				if err := s.addWitness(ctx, b, &tx.Inputs[i], s.transactions[ordinal].InputStart+uint32(i)); err != nil {
-					return err
-				}
-			}
+			return nil
 		}
 	}
-	return nil
+	return field
 }
 
 func (s *bitcoinFieldSet) txLess(a, b uint32) bool {
@@ -368,7 +390,7 @@ func (a *app) tableHeaderBatchLocked(from, to int64) ([]byte, error) {
 // appendBitcoinHeight stages one height. The ordinary Table view can retain
 // sparse header-only rows. A segmented run instead stops before the first
 // gap or over-budget row, without retrying an entire chunk.
-func (a *app) appendBitcoinHeight(ctx context.Context, s *bitcoinFieldSet, h int64, headers []byte, saved *bitcoinFieldSet, peers *tablePeerBudget) error {
+func (a *app) appendBitcoinHeight(ctx context.Context, s *bitcoinFieldSet, h int64, headers []byte, saved *bitcoinFieldSet, peers *tablePeerBudget, group *fieldProjectionGroup) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -401,7 +423,7 @@ func (a *app) appendBitcoinHeight(ctx context.Context, s *bitcoinFieldSet, h int
 				}
 			}
 		}
-		if errors.Is(err, errTableMissing) && (s.meta.Fields.columnar() || peers != nil && peers.sharedActive()) {
+		if errors.Is(err, errTableMissing) && (group != nil || s.meta.Fields.columnar() || peers != nil && peers.sharedActive()) {
 			body, err = a.openSavedBitcoinTableBlock(ctx, target, new(nativeTableHint))
 		}
 		if errors.Is(err, errTableMissing) && peers != nil {
@@ -411,7 +433,7 @@ func (a *app) appendBitcoinHeight(ctx context.Context, s *bitcoinFieldSet, h int
 			return errTableMissing
 		}
 		if err == nil {
-			err = s.addBody(ctx, &body.view)
+			err = s.addProjectedBody(ctx, &body.view, group)
 		}
 		if err != nil {
 			return fmt.Errorf("block %d: %w", h, err)
@@ -438,7 +460,7 @@ func (a *app) collectBitcoinFields(ctx context.Context, m bitcoinFieldMeta, save
 	}
 	s := &bitcoinFieldSet{meta: m}
 	for h := m.From; h <= m.To; h++ {
-		if err := a.appendBitcoinHeight(ctx, s, h, headers, saved, nil); err != nil && !errors.Is(err, errTableMissing) {
+		if err := a.appendBitcoinHeight(ctx, s, h, headers, saved, nil, nil); err != nil && !errors.Is(err, errTableMissing) {
 			return nil, err
 		}
 	}

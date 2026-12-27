@@ -33,6 +33,7 @@ func (a *app) registerIndexRoutes(mux *http.ServeMux) {
 	a.fieldRun.service = service
 	mux.HandleFunc("/api/v1/table/field-run", a.handleFieldRun)
 	mux.HandleFunc(locatorRoute, a.handleLocators)
+	mux.HandleFunc(coinRoute, a.handleCurrentOutputs)
 	mux.HandleFunc("/api/v1/table/raw-track/release", service.releaseShared)
 	mux.HandleFunc(tableRunsRoute, service.handleRuns)
 	mux.HandleFunc(tableSpaceRoute, service.handleTableSpace)

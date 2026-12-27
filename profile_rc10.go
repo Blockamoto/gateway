@@ -12,13 +12,12 @@ import (
 
 const rc10ProfileFile = "gateway-profile-rc10.json"
 const rc10ProfileV3 = "{\"format\":\"gateway.profile/rc10\",\"network\":\"mainnet\"}\n"
-const rc10ProfileData = "{\"format\":\"gateway.profile/rc10\",\"network\":\"mainnet\",\"storage\":4}\n"
+const rc10ProfileData = "{\"format\":\"gateway.profile/rc10\",\"network\":\"mainnet\",\"storage\":5}\n"
+const rc10ProfileV4 = "{\"format\":\"gateway.profile/rc10\",\"network\":\"mainnet\",\"storage\":4}\n"
 
-// An older RC10 process would ignore a compact raw catalogue and start a
-// second directory for the same shard. Advance the marker under the exclusive
-// profile lock before this build can publish anything. Read-only planning,
-// forwarding to another process and failed attempts to lock never stamp it.
-// The old RC10 reader requires the exact v3 marker, so it rejects this one.
+// A prior RC10 reader cannot resume current-state jobs or account for
+// their recovery data. Advance the marker only under the exclusive lock.
+// Probing, forwarding and failed attempts to lock never stamp a profile.
 func pinRC10Storage(root string) error {
 	path := filepath.Join(root, rc10ProfileFile)
 	if err := updateapply.CheckPath(path); err != nil {
@@ -31,7 +30,7 @@ func pinRC10Storage(root string) error {
 	switch string(data) {
 	case rc10ProfileData:
 		return nil
-	case rc10ProfileV3:
+	case rc10ProfileV3, rc10ProfileV4:
 		return atomicWriteFile(path, func(f *os.File) error { _, err := f.WriteString(rc10ProfileData); return err })
 	default:
 		return fmt.Errorf("Gateway profile marker changed before startup. Reopen the intended RC10 data folder")
@@ -96,7 +95,7 @@ func rc10Profile(install, choice string) (string, error) {
 	reject := fmt.Errorf("Gateway RC10 needs a new, empty data folder or an existing RC10 profile. Keep your earlier profile for the separate migration tool. No files were converted")
 	data, e := recipeStoreReadBounded(marker, 1024)
 	if e == nil {
-		if string(data) != rc10ProfileData && string(data) != rc10ProfileV3 {
+		if string(data) != rc10ProfileData && string(data) != rc10ProfileV4 && string(data) != rc10ProfileV3 {
 			return "", reject
 		}
 		return root, nil

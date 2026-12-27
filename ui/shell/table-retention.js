@@ -1,7 +1,7 @@
 'use strict';
 (function(host){
   const human=n=>{const u=['B','KiB','MiB','GiB','TiB'];let i=0;while(n>=1024&&i<4){n/=1024;++i;}return n.toLocaleString('en-US',{maximumFractionDigits:i?2:0})+' '+u[i];};
-  const range=r=>r.from<0?'Full archive':r.to<r.from?'Empty plan':'Blocks '+r.from.toLocaleString('en-US')+'–'+r.to.toLocaleString('en-US');
+  const range=r=>r.from<0?'Full archive':r.to<r.from?(r.kind==='state'?'No readable checkpoint':'Empty plan'):'Blocks '+r.from.toLocaleString('en-US')+'–'+r.to.toLocaleString('en-US');
   async function request(body,signal){
     const r=await host.fetch('/api/v1/table/retention',{method:'POST',cache:'no-store',credentials:'same-origin',
       signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -38,9 +38,12 @@
     function confirm(){
       confirming=true;
       const blocks=selection.tracks.includes('source.block');
-      title.textContent=blocks?'Remove saved raw blocks?':'Remove the saved fields?';
-      remove.textContent=blocks?'Remove raw blocks':'Remove saved data';
-      hint.textContent='This cannot be undone. '+(blocks?'You may need to download those blocks again.':'Rebuild the selected fields to restore their saved coverage.');
+      const state=review.ranges.some(r=>r.kind==='state');
+      title.textContent=state?(review.ranges.length===1?'Remove the UTXO Set and recovery records?':'Remove selected data including the UTXO Set?'):
+        blocks?'Remove saved raw blocks?':'Remove the saved fields?';
+      remove.textContent=blocks&&!state?'Remove raw blocks':'Remove saved data';
+      hint.textContent='This cannot be undone. '+(state?'Rebuilding the UTXO Set requires every block from genesis through your chosen height.':
+        blocks?'You may need to download those blocks again.':'Rebuild the selected fields to restore their saved coverage.');
       keep.hidden=true;cancel.focus();
     }
     async function finish(destroy){
@@ -81,7 +84,11 @@
         review=info;keep.disabled=false;
         if(!info.ranges.length&&!manage){await finish(false);return;}
         const expanded=info.ranges.some(r=>r.fields?.includes('expanded')||r.fields?.includes('block'));
-        if(!blocks&&info.ranges.length&&info.ranges.every(r=>r.kind==='locator'))
+        const state=info.ranges.some(r=>r.kind==='state');
+        if(state)
+          explain.textContent='Removal includes the current UTXO Set and its recovery records. Rebuilding requires access to every block from genesis. '+
+            (blocks?'The selected raw blocks will also be removed and may need to be downloaded again. ':'')+'Unselected tracks stay in place.';
+        else if(!blocks&&info.ranges.length&&info.ranges.every(r=>r.kind==='locator'))
           explain.textContent='Remove the selected positions and their lookup data. Raw blocks, saved fields and other locator tracks stay in place.';
         else if(!blocks&&expanded)explain.textContent='Collapsing this expansion returns its bytes to the full block. The block stays available. Rebuilding the column takes another indexing pass.';
         else if(!blocks&&info.ranges.length&&info.ranges.every(r=>r.kind.endsWith('calculation')))
@@ -89,12 +96,13 @@
         else if(!blocks)explain.textContent='Removing an extraction discards its saved values. Rebuilding may require downloading the original blocks.';
         for(const r of info.ranges.slice(0,32)){
           const left=(r.retain||[]).filter(k=>k!=='header'&&k!=='expanded');
-          details.append(node('div',range(r)+' · '+human(r.bytes)+' source'+(r.members?.length?' · '+r.label+' / '+r.members.join(', '):'')+(left.length?' · Keep '+left.map(label).join(', '):''),'tf-index-range'));
+          const summary=r.kind==='state'?r.label+' · '+range(r)+' · '+human(r.bytes):range(r)+' · '+human(r.bytes)+' source';
+          details.append(node('div',summary+(r.members?.length?' · '+r.label+' / '+r.members.join(', '):'')+(left.length?' · Keep '+left.map(label).join(', '):''),'tf-index-range'));
         }
         if(info.ranges.length>32)details.append(node('p','And '+(info.ranges.length-32)+' more ranges.'));
         hint.textContent=info.blockers.join(' ')||(info.ranges.length?'Only the selected data will be removed. Shared files may shrink by less than their listed size.':'No saved data for this selection.');
         remove.hidden=!!info.blockers.length||!info.ranges.length;
-        remove.textContent=blocks?'Remove raw blocks…':expanded?'Collapse expansion…':'Remove saved data…';
+        remove.textContent=state?'Remove saved data…':blocks?'Remove raw blocks…':expanded?'Collapse expansion…':'Remove saved data…';
         if(!manage)keep.focus();
       }catch(e){if(!ctl.signal.aborted){keep.disabled=false;hint.textContent=e.message;}}
     }

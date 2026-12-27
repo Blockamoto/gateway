@@ -2,13 +2,10 @@ package main
 
 import (
 	"./internal/updateapply"
-	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"slices"
-	"time"
 )
 
 // The existing field-run controller owns Play, pause, restart, Live, permission
@@ -63,7 +60,7 @@ func (f *fieldRunner) readLocatorSources(ctx context.Context, v blockHashLookup)
 func (f *fieldRunner) locatorCandidate(index int, first, end int64) (fieldCandidate, error) {
 	t := &f.view.Tracks[index]
 	h, ok := f.locators[t.ID]
-	c := fieldCandidate{index: index, need: 3, peers: t.AllowPeers, live: t.Follow || t.Keep > 0, locatorTracks: []int{index}}
+	c := fieldCandidate{index: index, need: 3, peers: t.AllowPeers, live: t.Follow || t.Keep > 0, projections: []int{index}}
 	if !ok {
 		return c, errLocatorDamage
 	}
@@ -86,6 +83,10 @@ func (f *fieldRunner) locatorCandidate(index int, first, end int64) (fieldCandid
 	if t.Keep > 0 && len(spans) > 0 && spans[len(spans)-1].To >= c.at {
 		return c, fmt.Errorf("the rolling locator window has already passed this range. Choose a permanent range or review the saved window")
 	}
+	return f.waitForBody(c, t), nil
+}
+
+func (f *fieldRunner) waitForBody(c fieldCandidate, t *fieldRunProgress) fieldCandidate {
 	raw := f.raw
 	if raw.locked() && (raw.Follow || c.at <= raw.To) {
 		if c.at < raw.From {
@@ -122,118 +123,5 @@ func (f *fieldRunner) locatorCandidate(index int, first, end int64) (fieldCandid
 			c.end = min(c.end, src.Through)
 		}
 	}
-	return c, nil
-}
-
-func (f *fieldRunner) advanceLocators(ctx context.Context, c fieldCandidate) error {
-	a := f.service.app
-	n := int(min(int64(bitcoinFieldMaxBlocks), c.end-c.at+1))
-	if n <= 0 {
-		return fmt.Errorf("locator range changed. Review the selected fields")
-	}
-	req := tableSegmentRequest{Action: "advance", AllowPeers: c.peers}
-	for _, share := range f.shares {
-		if c.peers && c.at >= share.first && c.at <= share.last {
-			req.ShareID, req.ShareFrom, req.ShareTo = share.id, &share.first, &share.last
-			break
-		}
-	}
-	plan := tableSegmentHead{Plan: tableSegmentPlan{Fields: 3, From: c.at, To: c.end}, Through: c.at - 1}
-	peers, n, err := f.service.requestBudget(f.pin, plan, n, req)
-	if err != nil {
-		return err
-	}
-	headers, err := a.tableHeaderBatch(ctx, c.at, c.at+int64(n)-1)
-	if err != nil {
-		return err
-	}
-	batches := make([]*locatorBatch, len(c.locatorTracks))
-	for j, i := range c.locatorTracks {
-		batches[j] = &locatorBatch{ID: f.view.Tracks[i].ID, From: c.at}
-	}
-	deadline := time.Now().Add(1200 * time.Millisecond)
-	rawBytes := 0
-	for j := 0; j < n; j++ {
-		if err = ctx.Err(); err != nil {
-			return err
-		}
-		if j > 0 && (rawBytes >= 64<<20 || time.Now().After(deadline) || peers.full()) {
-			break
-		}
-		height := c.at + int64(j)
-		target := columnTarget(height, headers[j*80:(j+1)*80])
-		body, e := a.tableOpenBlock(ctx, target, false)
-		if errors.Is(e, errTableMissing) {
-			body, e = a.openSavedBitcoinTableBlock(ctx, target, new(nativeTableHint))
-		}
-		if errors.Is(e, errTableMissing) && peers != nil {
-			body, e = peers.open(ctx, a, target)
-		}
-		if errors.Is(e, errTableMissing) {
-			if j > 0 {
-				break
-			}
-			message := "Supply it locally or stop and allow peer retrieval."
-			if peers != nil && peers.issue != "" {
-				message = peers.issue
-			}
-			return fmt.Errorf("Missing local block %d. %s", height, message)
-		}
-		if e != nil {
-			return fmt.Errorf("block %d: %w", height, e)
-		}
-		if !bytes.Equal(body.view.verifiedRaw[:min(80, len(body.view.verifiedRaw))], target.ExpectedHeader) {
-			return errLocatorStale
-		}
-		rawBytes += len(body.view.verifiedRaw)
-		if e = appendLocatorBlock(&body.view, batches...); e != nil {
-			return fmt.Errorf("block %d: %w", height, e)
-		}
-	}
-	count := len(batches[0].Blocks)
-	if count == 0 {
-		return errLocatorDamage
-	}
-	last := c.at + int64(count) - 1
-	a.headerChainMu.RLock()
-	defer a.headerChainMu.RUnlock()
-	gatewayIndexFolderMu.Lock()
-	defer gatewayIndexFolderMu.Unlock()
-	if err = checkFieldPin(ctx, f.pin); err != nil {
-		return err
-	}
-	if err = peers.check(ctx, f.pin); err != nil {
-		return err
-	}
-	// Compare every height with the checked chain at publication time.
-	display := make([]byte, 0, count*32)
-	for _, data := range batches[0].Blocks {
-		for i := 31; i >= 0; i-- {
-			display = append(display, data[i])
-		}
-	}
-	span := tableFieldRange{tableFieldSpec: tableBlockHashSpec(), From: c.at, To: last}
-	if _, err = a.verifyTableHashesLocked(ctx, span, display); err != nil {
-		return err
-	}
-	for j, i := range c.locatorTracks {
-		t := &f.view.Tracks[i]
-		h := f.locators[t.ID]
-		if err = h.append(ctx, f.pin, t.fieldRunTrack, batches[j]); err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if tableStorageFull(err) {
-				return err
-			}
-			t.State = "error"
-			t.Message = err.Error()
-			continue
-		}
-		t.Through = last
-		t.Message = fmt.Sprintf("Saved positions through block %d.", last)
-		delete(f.retry, t.ID)
-	}
-	peers.published(ctx, f.pin, tableSegmentStatus{State: "active", Through: last, VerifiedThrough: last})
-	return nil
+	return c
 }

@@ -110,6 +110,8 @@
     }else if(positive(archive)){
       more=archive;
       detail='Full blocks only, estimated from historical block sizes. Columns, lookups and temporary writes may need more.';
+    }else if(plan?.utxo&&!plan.complete&&!stats?.phase){
+      detail='Space depends on how many outputs remain unspent. Allow extra room for undo and temporary database files.';
     }else if(plan?.headers&&positive(plan.remaining)&&positive(header)&&positive(chunk)&&positive(blocks)){
       const receipt=positive(space?.receipt_bytes);
       const size=receipt?Math.ceil(plan.remaining/blocks)*space.receipt_bytes:header*plan.remaining+Math.ceil(plan.remaining/blocks)*chunk;

@@ -139,6 +139,13 @@ async function run(){
       }
       assert.equal(await amounts.isChecked(),!member);assert.equal(await scripts.isChecked(),!member);
       assert.match(await box.innerText(),/From genesis/);
+      if(!fresh){
+        const review=await box.innerText();
+        assert.match(review,/resumes from the saved checkpoint/);
+        assert.match(review,/Already verified/);
+        assert.match(review,/No additional blocks required for this range/);
+        assert.doesNotMatch(review,/may need download|171 local/);
+      }
       await screenshot('-review');
       if(fresh){
         const start=box.locator('.tf-confirm-start');assert(await start.isEnabled(),await box.innerText());
@@ -297,7 +304,7 @@ async function run(){
     }
     if(stage==='raw'||stage==='raw-reopen'){
       assert.deepEqual(await ids(),base);
-      assert.equal(await blocks.locator('.tf-branch-count').textContent(),'6');
+      assert.equal(await blocks.locator('.tf-branch-count').textContent(),String(base.length));
       if(width>=1000){
         const divider=el('timeline-divider');
         await divider.press('Shift+ArrowUp');await divider.press('Shift+ArrowUp');

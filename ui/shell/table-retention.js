@@ -42,7 +42,7 @@
       title.textContent=state?(review.ranges.length===1?'Remove the UTXO Set and recovery records?':'Remove selected data including the UTXO Set?'):
         blocks?'Remove saved raw blocks?':'Remove the saved fields?';
       remove.textContent=blocks&&!state?'Remove raw blocks':'Remove saved data';
-      hint.textContent='This cannot be undone. '+(state?'Rebuilding the UTXO Set requires every block from genesis through your chosen height.':
+      hint.textContent='This cannot be undone. '+(state?'The saved checkpoint and up to 288 undo records will be lost.':
         blocks?'You may need to download those blocks again.':'Rebuild the selected fields to restore their saved coverage.');
       keep.hidden=true;cancel.focus();
     }

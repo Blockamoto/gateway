@@ -144,6 +144,15 @@
         return {enabled:data.enabled===true&&data.table_peer_source===true,mode:data.enabled?data.provider_mode:null,count:Number.isSafeInteger(data.connected)?data.connected:0};
       }catch{return null;}
     }
+    // An applied UTXO prefix is state, not a local copy of those blocks.
+    // A stale checkpoint has no checked coverage and cannot grant a skip.
+    function bodyRange(state,range){
+      const first=state.coin&&state.coverage[0];
+      if(first&&first.from===0&&state.locatorInfo?.state==='ready'){
+        return {from:Math.max(range.from,first.to+1),to:range.to};
+      }
+      return range;
+    }
     function peerOptions(info,requiresBody,raw,dependent){
       network.hidden=inspect||!requiresBody;
       storage.hidden=inspect||!raw&&!dependent.length;
@@ -153,10 +162,15 @@
       configuredPeers=false;
       if(network.hidden)return;
       const following=enabled().some(f=>rows.get(f.id).body&&jobs.state(f.id).live&&!rows.get(f.id).proposal.cap);
-      const sizes=[...rows.values()].filter(r=>r.body).map(r=>effective(r.proposal));
+      const sizes=[...rows].filter(([,r])=>r.body).map(([id,r])=>bodyRange(jobs.state(id),effective(r.proposal)))
+        .filter(p=>p.from<=p.to);
       const total=win.GatewayIndexTimeline.normalizeRanges(sizes).reduce((n,p)=>n+p.to-p.from+1,0);
       configuredPeers=info?.enabled===true;
-      const size=number(total)+(total===1?' block. ':' blocks. ');
+      if(!total&&!following){
+        peerNote.textContent='No additional blocks required for this range.';
+        return;
+      }
+      const size=total?number(total)+(total===1?' block. ':' blocks. '):'Caught up. Live will follow new blocks. ';
       const source=!info?'Source unavailable. Local data only. ':info.mode==='core-assisted'?'Local data and Bitcoin Core. ':
         info.mode==='mounted-storage'?'Local data and mounted Core files. ':'Local data only. ';
       peerNote.textContent=size+(configuredPeers?
@@ -257,7 +271,8 @@
           if(entry.body){
             const local=jobs.state('source.block').coverage;
             const available=win.GatewayIndexTimeline.normalizeRanges([...local,...(jobs.availableRanges?.()||[]),...(jobs.localInputs?.(id)||[]),...(state.retained||[])]);
-            let next=from;
+            const start=bodyRange(state,{from,to}).from;
+            let next=start;
             const missing=[];
             for(const r of available){
               if(r.to<next||r.from>to)continue;
@@ -267,7 +282,7 @@
             if(next<=to)missing.push({from:next,to});
             const label=r=>number(r.from)+(r.from===r.to?'':'–'+number(r.to));
             const needed=missing.reduce((v,r)=>v+r.to-r.from+1,0);
-            const plan=number(n-needed)+' local'+(needed?' · '+number(needed)+' may need download ('+
+            const plan=start>to?'':number(to-start+1-needed)+' local'+(needed?' · '+number(needed)+' may need download ('+
               missing.slice(0,4).map(label).join(', ')+(missing.length>4?', …':'')+')':'');
             const bytes=id==='blocks.transaction_count'?number(n*4)+' bytes of counts plus receipts':
               id==='transactions.offset'?'4 bytes per transaction plus block counts and receipts':
@@ -283,7 +298,7 @@
         if(entry.detail.textContent!==note)entry.detail.textContent=note;
       }
       const remaining=needed.length&&headers?win.GatewayIndexTimeline.normalizeRanges(needed).reduce((s,p)=>s+p.to-p.from+1,0):0;
-      return {headers,remaining,complete:!needed.length,archive};
+      return {headers,remaining,complete:!needed.length,archive,utxo:rows.has('state.utxo')};
     }
     const tabHint='This calculation uses the Table worker. Keep this page open until it finishes.';
     const backgroundHint='Gateway continues with the browser closed. Reopen the Timeline to check progress, pause or stop.';
@@ -326,7 +341,8 @@
       const coin=chosen.find(f=>f.coin);
       coinOptions?.load(!!coin&&!inspect,coin&&jobs.state(coin.id).locatorInfo);
       heading.textContent=inspect?'Indexing status':'Index fields';
-      description.textContent=inspect?s.summary:coin?
+      description.textContent=inspect?s.summary:coin&&jobs.state(coin.id).locatorInfo?.state==='ready'?
+        'UTXO Set resumes from the saved checkpoint. Other tracks keep their own ranges.':coin?
         'UTXO Set processes every block from genesis, even with a later Global In. A gap pauses the set. Other tracks keep their own ranges.':
         chosen.some(f=>jobs.state(f.id).historyFrom!=null)?
         'History fields start at their required first block, even when Global In is later. Check each range before starting. A gap pauses that field.':chosen.length?

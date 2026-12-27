@@ -108,6 +108,22 @@ async function main(){
     assert.throws(()=>restart.rewind(restart.get('anchors',[168],prior)),/window exceeded/i);
     assert.deepEqual(restart.apply(blocks[170],tip.block_hash),tip);
     for(const table of engine.tables())assert.deepEqual(restart.entries(table,tip),engine.entries(table,tip));
+    // Exercise the worker's portable checkpoint format too. The restart
+    // must drop the spent row and retain the same current state as direct apply.
+    await run(policy);
+    await feed(0,169);
+    const saved=await send('checkpoint');
+    await run(policy,{checkpoint:saved,longRun:true,previous:blocks[169].block_hash,from:170});
+    await feed(170,170);
+    assert.equal((await send('finish')).partial,false);
+    const final=await send('checkpoint');
+    const lines=new TextDecoder().decode(final.bytes).trimEnd().split('\n').map(line=>JSON.parse(line));
+    assert.deepEqual(lines.shift().head,tip);
+    const loaded=GatewayTableState.create(policy,{head:tip,records:lines.values()});
+    assert.equal(loaded.status(funding,0,tip),'unknown');
+    for(const table of engine.tables())assert.deepEqual(loaded.entries(table,tip),engine.entries(table,tip));
+    loaded.rewind(prior);
+    assert.equal(loaded.status(funding,0,prior),'unspent');
     console.log('PASS current-only, rewind and sibling tables',name,'checkpoint bytes',Buffer.byteLength(JSON.stringify(records)),
       'with history',Buffer.byteLength(JSON.stringify([...original.checkpoint(original.head())])));
   }

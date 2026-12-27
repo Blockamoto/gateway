@@ -54,6 +54,10 @@ body.indexes-workspace .index-timeline[data-timeline-collapsed=true]{--track-lab
   background:var(--panel);color:var(--text);font-size:11px;line-height:18px;font-variant-numeric:tabular-nums
 }
 .timeline-layer-head{display:flex;align-items:center;justify-content:space-between;gap:6px;border-bottom:1px solid var(--line);padding-bottom:4px;margin-bottom:4px}
+:root{--earlier-source:#7853b2}
+:root:is([data-theme="dark"],[data-theme="observatory"]){--earlier-source:#bda4ff}
+.timeline-legend .timeline-swatch.earlier{background:var(--earlier-source)}
+.timeline-legend-item[hidden]{display:none}
 .timeline-layer-row{display:grid;grid-template-columns:8px minmax(0,1fr) auto;gap:6px;align-items:center}
 .timeline-layer-row::before{content:"";display:block;width:8px;height:8px;border-radius:2px;background:var(--layer-color)}
 .timeline-layer-row>span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}

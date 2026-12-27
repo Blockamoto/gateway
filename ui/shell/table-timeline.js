@@ -17,8 +17,9 @@
   // a shorter layer cannot disappear behind a longer one with the same start.
   function layerSummary(rows){
     const {normalizeRanges,combineCoverage}=win.GatewayIndexTimeline;
-    const layers=rows.map(({id,name,color,armed,coverage})=>({
+    const layers=rows.map(({id,name,color,armed,coverage,readOnly})=>({
       id,name,color,armed:!!armed,
+      ...(readOnly?.length?{readOnly}:{}),
       ranges:normalizeRanges(coverage.map(r=>({from:r.start_height,to:r.end_height})))
     }));
     const priority=l=>l.id==='source.header'?0:l.id==='source.block'?1:2;
@@ -101,14 +102,22 @@
         row.querySelector('.tf-track-drag')?.focus({preventScroll:true});
       }
     });
-    let epoch=0,combined,rawRanges=[],rawRevision;
-    function storedBlocks(view,inventory){
+    let epoch=0,combined,rawRanges=[],rawRevision,earlier=[],archiveKey='';
+    function storedBlocks(view,inventory,source){
       jobs?.availableBlocks?.(inventory||[]);
-      applyRetained(view);
+      // The archive is a display layer and an available input only. It can
+      // never finish the writable Raw Blocks track or advance its cursor.
+      const spans=source?.verification==='catalog_header_match'?source.ranges:[];
+      const key=JSON.stringify(spans),changed=key!==archiveKey;
+      if(changed){
+        archiveKey=key;
+        earlier=win.GatewayIndexTimeline.normalizeRanges(spans);
+      }
+      applyRetained(view,false,changed);
     }
-    function applyRetained(view,force=false){
+    function applyRetained(view,force=false,displayChanged=false){
       const revision=JSON.stringify([view?.revision,view?.state,view?.observed_blocks]);
-      if(!force&&rawRevision===revision)return;
+      if(!force&&rawRevision===revision){if(displayChanged)paint();return;}
       rawRevision=revision;
       rawRanges=view?.scope==='gateway_retained_raw'&&['complete','partial','rebuilding'].includes(view.state)&&Array.isArray(view.ranges)?
         win.GatewayIndexTimeline.normalizeRanges(view.ranges):[];
@@ -508,7 +517,13 @@
           ranges=[...ranges,...eligible.filter(r=>r.verified)];
           definition.pending.push(...eligible.filter(r=>!r.verified));
         }
-        row.dataset.state=ranges.length?'ready':'empty';
+        if(f.id==='source.block'){
+          definition.readOnly=earlier;
+          if(earlier.length&&!state.busy&&!state.armed)
+            definition.access='Read-only blocks can be used in place. Arming Raw Blocks saves a separate copy.';
+          else definition.access='Keep complete Bitcoin blocks for the selected range.';
+        }
+        row.dataset.state=ranges.length?'ready':definition.readOnly?.length?'read-only':'empty';
         if(selected&&f.member&&fieldKey(f.member)===fieldKey(selected))row.dataset.selected='true';
         else delete row.dataset.selected;
         definition.coverage=ranges.map(span);
@@ -520,7 +535,7 @@
         d.epoch=epoch;
         const summaryLayers=layerSummary(branch.layerIds.map(id=>{
           const field=tracks.get(id).definition;
-          return {id,name:field.layerName||field.name,color:field.color,coverage:field.coverage,armed:field.armed};
+          return {id,name:field.layerName||field.name,color:field.color,coverage:field.coverage,readOnly:field.readOnly,armed:field.armed};
         }));
         Object.assign(d,summaryLayers);
         d.coverage=summary.full.map(span);d.partial=summary.partial;

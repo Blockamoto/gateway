@@ -44,6 +44,15 @@ func TestGatewaySourceMainnet(t *testing.T) {
 		t.Fatal(info, err)
 	}
 	t.Log("review", time.Since(start), "blocks", info.Count, "bytes", info.Bytes, "spans", len(info.Ranges), "first", info.Ranges[0])
+	covered := gatewaySourceProjectedTest(t, a, "catalog_header_match")
+	if len(covered.Coverage) != len(info.Ranges) || covered.RetainedCoverage == nil || covered.RetainedCoverage.Total == nil || *covered.RetainedCoverage.Total != 0 {
+		t.Fatalf("availability/retention mix-up: %d ranges, retained %v", len(covered.Coverage), covered.RetainedCoverage)
+	}
+	for i, r := range info.Ranges {
+		if (heightInterval{r.From, r.To}) != covered.Coverage[i] {
+			t.Fatalf("range %d: %+v, expected %+v", i, covered.Coverage[i], r)
+		}
+	}
 	mux := fieldTest(t, a)
 	req := fieldRunRequest{Action: "start"}
 	for _, id := range append([]string{coinTrack}, locatorIDs[:]...) {
@@ -84,6 +93,117 @@ func TestGatewaySourceMainnet(t *testing.T) {
 	}
 	if _, e := os.Stat(rawSegmentPath(a.dataDir, 0)); !os.IsNotExist(e) {
 		t.Fatal("unexpected copy", e)
+	}
+}
+
+// Exercise the actual progress route. It reuses details between polls, so
+// source changes cannot rely on a new full status snapshot.
+func gatewaySourceProjectedTest(t *testing.T, a *app, want string) indexTimelineTrack {
+	t.Helper()
+	mux := indexInterfaceHandler(a)
+	var last string
+	until := time.Now().Add(30 * time.Second)
+	for {
+		r := sourceRequest()
+		r.Method = http.MethodGet
+		r.URL.Path = "/api/v1/index/progress"
+		r.RequestURI = r.URL.Path
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, r)
+		var view indexStatusView
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &view) != nil {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		for _, track := range view.Timeline.Tracks {
+			if track.ID != "blocks" {
+				continue
+			}
+			last = ""
+			for _, s := range track.Sources {
+				if s.ID == gatewaySourceKey {
+					if last != "" {
+						t.Fatal("duplicate archive source")
+					}
+					last = s.Verification
+				}
+			}
+			if last == want && view.Timeline.GatewaySource == (want != "") {
+				return track
+			}
+			if last != "checking" || time.Now().After(until) {
+				t.Fatalf("source state %q, want %q; selected header %+v", last, want, view.HeaderFields)
+			}
+		}
+		if time.Now().After(until) {
+			t.Fatal("no Raw Blocks track", last)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+func TestGatewaySourceVisibleWithoutOwnership(t *testing.T) {
+	a, root, blocks := sourceFixture(t, true, 168, 170)
+	check := func(got indexTimelineTrack, want []heightInterval, owned int64) {
+		t.Helper()
+		if !reflect.DeepEqual(got.Coverage, want) || got.RetainedCoverage == nil || got.RetainedCoverage.Total == nil || *got.RetainedCoverage.Total != owned {
+			t.Fatalf("local availability %v, retained %+v, want %v and %d", got.Coverage, got.RetainedCoverage, want, owned)
+		}
+	}
+	original := sourceFiles(t, root)
+	check(gatewaySourceProjectedTest(t, a, ""), []heightInterval{}, 0)
+	useSource(t, a, root)
+	track := gatewaySourceProjectedTest(t, a, "catalog_header_match")
+	check(track, []heightInterval{{168, 168}, {170, 170}}, 0)
+	if !reflect.DeepEqual(track.Gaps, []heightInterval{{0, 167}, {169, 169}}) {
+		t.Fatal("bad sparse gap", track.Gaps)
+	}
+	if !reflect.DeepEqual(original, sourceFiles(t, root)) {
+		t.Fatal("read-only inventory altered the source")
+	}
+	// Simulate a local copy overlapping the connected archive. The union
+	// contains two distinct blocks, while owned data covers just one.
+	if _, e := retainVerifiedRawBlock(t.Context(), a.dataDir, *stateViewTest(t, blocks, 170), nil); e != nil {
+		t.Fatal(e)
+	}
+	a.rawCoverageState()
+	a.indexStatusSnapshot()
+	check(gatewaySourceProjectedTest(t, a, "catalog_header_match"), []heightInterval{{168, 168}, {170, 170}}, 1)
+	if e := os.Rename(root, root+"-offline"); e != nil {
+		t.Fatal(e)
+	}
+	check(gatewaySourceProjectedTest(t, a, "unavailable"), []heightInterval{{170, 170}}, 1)
+	if e := os.Rename(root+"-offline", root); e != nil {
+		t.Fatal(e)
+	}
+	check(gatewaySourceProjectedTest(t, a, "catalog_header_match"), []heightInterval{{168, 168}, {170, 170}}, 1)
+	useSource(t, a, "")
+	check(gatewaySourceProjectedTest(t, a, ""), []heightInterval{{170, 170}}, 1)
+}
+
+func TestGatewaySourceAvailabilityExcludesOtherChain(t *testing.T) {
+	a, root, _ := sourceFixture(t, false, 168, 170)
+	headers, e := os.ReadFile(a.headersPath)
+	if e != nil {
+		t.Fatal(e)
+	}
+	headers[168*80+22] ^= 1
+	// The selected chain here is a synthetic header fixture, not a node.
+	p := filepath.Join(t.TempDir(), "chosen.bin")
+	if e = os.WriteFile(p, headers, 0600); e != nil {
+		t.Fatal(e)
+	}
+	h := hash256(headers[170*80 : 171*80])
+	key, e := gatewayInventoryStamp(root, 170, reverseHex(h[:]))
+	if e != nil {
+		t.Fatal(e)
+	}
+	v, e := checkedGatewayInventory(t.Context(), key, p)
+	if e != nil || !reflect.DeepEqual(v.Ranges, []heightInterval{{170, 170}}) {
+		t.Fatal(v, e)
+	}
+	key.hash = genesisHashDisplay
+	if _, e = checkedGatewayInventory(t.Context(), key, p); e == nil {
+		t.Fatal("accepted stale tip")
 	}
 }
 

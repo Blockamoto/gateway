@@ -512,6 +512,38 @@ async function run(){
       assert.deepEqual(errors,[]);
       console.log('PASS',width,stage,await result.innerText());return;
     }
+    if(stage==='source-overview'){
+      const info=await api('settings/gateway-source');
+      assert(info.connected&&!info.truncated);
+      const number=n=>n.toLocaleString('en-GB');
+      await page.goto('/?resolve=indexes.gateway',{waitUntil:'domcontentloaded'});
+      const card=ws.locator('[data-index-progress="blocks"]');
+      await card.waitFor({state:'visible'});
+      await until(async()=>await card.locator('[role="progressbar"]').first().getAttribute('aria-valuenow')===String(info.count),280);
+      assert.match(await card.innerText(),/Available raw blocks/);
+      assert((await card.innerText()).includes(number(info.count)+' read-only'));
+      assert.match(await card.innerText(),/0 stored in this profile/);
+      const feature=ws.locator('[data-feature="block-browsing"]');
+      assert.equal(await feature.getAttribute('data-state'),'scoped');
+      assert.match(await feature.innerText(),/earlier Gateway archive/);
+      assert.equal(await rawArm.getAttribute('aria-pressed'),'false');
+      const lane=full.locator('canvas').first();
+      if(!(await full.isVisible()))await toggle('blocks');
+      await until(async()=>!!(await lane.getAttribute('data-read-only')));
+      assert.deepEqual(JSON.parse(await lane.getAttribute('data-read-only')),info.ranges);
+      assert.deepEqual(JSON.parse(await lane.getAttribute('data-coverage')),[]);
+      assert((await el('timeline-viewport-label').textContent()).includes(number(info.count)+' read-only'));
+      await screenshot('-available');
+      await hit(full.locator('.tf-track-name'));
+      const inspector=ws.locator('#timeline-inspector[data-index="blocks"][data-kind="track"]');
+      await inspector.waitFor({state:'visible'});
+      assert.match(await inspector.innerText(),/Earlier Gateway archive/);
+      assert.match(await inspector.innerText(),/Available raw blocks/);
+      assert((await inspector.innerText()).includes(number(info.count)+' read-only'));
+      await screenshot('-inspector');
+      assert.deepEqual(errors,[]);
+      console.log('PASS Overview, checklist, Timeline, Inspector',width,info.count);return;
+    }
     if(stage==='source-build'){
       assert.equal((await api('settings')).settings.network_disabled,true);
       const one=await api('table/blocks?from=170&to=170');

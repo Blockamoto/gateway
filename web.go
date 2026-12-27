@@ -385,6 +385,9 @@ func (a *app) applySettingsRequest(w http.ResponseWriter, r *http.Request, paylo
 		jsonError(w, 500, err)
 		return
 	}
+	if old.GatewaySourceDir != s.GatewaySourceDir {
+		a.earlierCoverage.invalidate()
+	}
 	if !bitcoinListenerEnabled(s) {
 		a.source.stopServer()
 	}

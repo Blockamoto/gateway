@@ -255,12 +255,19 @@ func (a *app) handleIndexAPI(w http.ResponseWriter, r *http.Request) {
 		if !indexMethod(w, r, http.MethodGet) {
 			return
 		}
-		result = a.indexStatusSnapshot()
+		status := a.indexStatusSnapshot()
+		a.projectGatewaySource(&status)
+		result = status
 	case "progress":
 		if !indexMethod(w, r, http.MethodGet) {
 			return
 		}
-		result, err = a.indexProgressStatus(r.Context())
+		var status indexStatusView
+		status, err = a.indexProgressStatus(r.Context())
+		if err == nil {
+			a.projectGatewaySource(&status)
+			result = status
+		}
 	case "storage":
 		if !indexMethod(w, r, http.MethodGet) {
 			return

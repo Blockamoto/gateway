@@ -34,6 +34,7 @@ type app struct {
 	indexMu                sync.Mutex
 	indexRunMu             sync.Mutex
 	indexStatusPoll        indexStatusPollCache
+	earlierCoverage        gatewaySourceInventory
 	indexRunLoaded         bool
 	indexRunState          indexRunDocument
 	indexRunError          error

@@ -9,6 +9,7 @@
   const describe=rs=>rs.slice(0,4).map(range).join(', ')+(rs.length>4?' and '+(rs.length-4)+' other ranges':'');
   const savedColor=dark=>dark?'#83cbbb':'#347b6a';
   const mixedColor=dark=>dark?'#dcb97c':'#896024';
+  const archiveColor=dark=>dark?'#bda4ff':'#7853b2';
   // Shade verified intervals lightly so the selection and playhead remain
   // readable. Narrow intervals still get a solid edge at full-chain zoom.
   function band(ctx,x,y,width,h){
@@ -137,6 +138,7 @@
     const {normalizeRanges,subtractRanges}=win.GatewayIndexTimeline;
     const spans=normalizeRanges(d.coverage.map(r=>({from:r.start_height,to:r.end_height})));
     const unverified=subtractRanges(d.pending||[],spans);
+    const readOnly=subtractRanges(d.readOnly||[],spans);
     const axis=sub?'containing-block':'blocks';
     canvas.width=Math.max(1,Math.round(w*dpr));canvas.height=Math.max(1,Math.round(h*dpr));
     const ctx=canvas.getContext('2d');
@@ -149,6 +151,8 @@
     canvas.dataset.potential='[]';
     canvas.dataset.coverage=JSON.stringify(sub?[]:spans);
     canvas.dataset.saved=JSON.stringify(sub?[]:unverified);
+    if(readOnly.length)canvas.dataset.readOnly=JSON.stringify(readOnly);
+    else delete canvas.dataset.readOnly;
     const shown=sub?{from:block.height,to:block.height}:view;
     const layered=Array.isArray(d.layers);
     const description=[d.name];
@@ -156,14 +160,15 @@
     if(sub){
       const contains=r=>r.from<=block.height&&block.height<=r.to;
       const local=spans.some(contains);
+      const earlier=readOnly.some(contains);
       const partial=d.partial?.some(contains);
       canvas.dataset.containingHeight=String(block.height);
       canvas.dataset.local=String(local);
       description.push('Containing block '+fmt(block.height));
-      if(!layered)description.push(local?'verified':partial?'some fields only':
+      if(!layered)description.push(local?'verified':earlier?'available read-only':partial?'some fields only':
         unverified.some(contains)?'saved, needs recheck':'no verified range');
-      if(!layered&&(local||partial||unverified.some(contains))){
-        ctx.fillStyle=local?(d.color||savedColor(dark)):partial?mixedColor(dark):dark?'#40615b':'#b7cbc6';
+      if(!layered&&(local||earlier||partial||unverified.some(contains))){
+        ctx.fillStyle=local?(d.color||savedColor(dark)):earlier?archiveColor(dark):partial?mixedColor(dark):dark?'#40615b':'#b7cbc6';
         band(ctx,0,0,w,h);
       }
     }else{
@@ -178,15 +183,22 @@
         paint(ctx,w,y,size,view,d.partial,mixedColor(dark),mixedColor(dark));
         description.push('Some fields '+describe(d.partial));
       }
+      if(readOnly.length){
+        paint(ctx,w,y,size,view,readOnly,archiveColor(dark),archiveColor(dark));
+        description.push('Read-only · earlier Gateway blocks '+describe(readOnly));
+      }
       if(!layered&&spans.length){
         paint(ctx,w,y,size,view,spans,d.color||savedColor(dark),d.color||mixedColor(dark));
         description.push('Verified '+describe(spans));
-      }else if(!layered&&!unverified.length&&!d.partial?.length)description.push('No verified range');
+      }else if(!layered&&!readOnly.length&&!unverified.length&&!d.partial?.length)description.push('No verified range');
     }
     if(layered){
       const completed=d.completed||[];
       canvas.dataset.completed=JSON.stringify(sub?[]:completed);
-      paintLayers(ctx,canvas.width,h,dpr,shown,d.layers,completed,dark);
+      const display=d.layers.flatMap(layer=>layer.readOnly?.length?
+        [{ranges:layer.readOnly,color:archiveColor(dark)},layer]:[layer]);
+      paintLayers(ctx,canvas.width,h,dpr,shown,display,completed,dark);
+      if(display.length!==d.layers.length)description.push('Earlier archive · read-only');
       const visible=d.layers.filter(layer=>layer.ranges.some(r=>r.from<=shown.to&&r.to>=shown.from));
       if(visible.length){
         const names=visible.slice(-4).reverse().map(layer=>layer.name);

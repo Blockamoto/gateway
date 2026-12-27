@@ -60,6 +60,30 @@
     return measured('Checked headers',0,at,at+1,'recorded',h.offline?'Offline · local coverage':h.paused?'Paused · local coverage':'Local coverage',
       'Verified through block '+at.toLocaleString()+'. This measures the local chain only.');
   }
+  // The primary Raw Blocks card answers "what can I read?". Keep both
+  // storage counts visible, and keep the actual run/retention metric separate.
+  function withEarlierArchive(owned,snapshot) {
+    const track=snapshot.timeline?.tracks?.find(t=>t.id==='blocks');
+    const source=track?.sources?.find(s=>s.id==='gateway-readonly'&&s.kind==='local_raw_blocks');
+    if(!source||track.locked)return owned;
+    const label='Available raw blocks';
+    if(source.verification!=='catalog_header_match'){
+      const checking=source.verification==='checking';
+      if(!checking&&owned.known&&owned.completed>0)return {...owned,statusLabel:'Earlier archive unavailable · saved copies only'};
+      return unknown(label,checking?'checking':'unavailable',checking?'Checking earlier archive…':'Earlier archive unavailable',source.note);
+    }
+    if(!owned.known)return owned;
+    const archive=ranges(source.ranges),local=ranges(track.retained_coverage?.ranges);
+    if(!archive||!local)return unknown(label,'unknown','Inventory incomplete','Check the earlier archive in Settings.');
+    const {from,to}=owned;
+    const n=countCovered(archive,[],from,to),available=countCovered(ranges([...archive,...local]),[],from,to);
+    const fmt=v=>v.toLocaleString('en-GB');
+    const span=archive.length===1?' ('+fmt(archive[0].from)+'–'+fmt(archive[0].to)+')':'';
+    const status=(source.complete?'':'At least ')+fmt(n)+' read-only'+span+' · '+fmt(owned.completed)+' stored in this profile';
+    if(!source.complete)return unknown(label,'partial',status,'The source has more ranges than can be displayed. Check the source in Storage.');
+    return measured(label,from,to,available,'available',status,
+      'Counts each block once across this profile and the earlier Gateway archive. Leave Raw Blocks off to read the archive in place. Arming it saves a local copy. Each block is checked when opened.');
+  }
   function coverage(def,snapshot){
     const id=def.id,label=id==='headers'?'Local headers':id==='block-height'?'Mapped heights':id==='blocks'?'Retained Raw coverage':'Indexed coverage';
     if(def.locked===true||(def.buildable===false&&id!=='headers'&&id!=='block-height'))return unknown(label,'unavailable','Unavailable',def.lock_reason||'This index does not expose an available block inventory.');
@@ -213,7 +237,8 @@
     if(options.healthy===false||!snapshot||value.error||relevantError||observation?.progress_error||observation?.details_error){
       return {coverage:unknown('Indexed coverage','unavailable','Status unavailable','A successful local status observation is required.'),run:unknown('Run window','unavailable','Status unavailable','Current run status could not be observed.')};
     }
-    return {coverage:coverage(def,value),run:runProgress(def,value)};
+    const own=coverage(def,value);
+    return {coverage:def.id==='blocks'&&!def.locked?withEarlierArchive(own,value):own,run:runProgress(def,value)};
   }
   return {describe,runProgress,detailsAgeSeconds,headerProgress};
 });

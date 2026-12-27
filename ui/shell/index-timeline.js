@@ -7,6 +7,14 @@ window.GatewayIndexTimeline = (() => {
   const blockCount = n => format(n) + (n === 1 ? ' block' : ' blocks');
   const count = ranges => ranges.reduce((n, r) => n + r.to - r.from + 1, 0);
   const labelRange = r => r.from === r.to ? format(r.from) : format(r.from) + '–' + format(r.to);
+  const earlierSource=track=>track?.sources?.find(s=>s.kind==='local_raw_blocks'&&s.id==='gateway-readonly');
+  const earlierRanges=source=>source?.verification==='catalog_header_match'?source.ranges||[]:[];
+  function earlierSummary(source){
+    if(!source)return '';
+    if(source.verification==='checking')return 'Checking earlier archive…';
+    if(source.verification!=='catalog_header_match')return 'Earlier archive unavailable';
+    return (source.complete?'':'At least ')+format(count(earlierRanges(source)))+' read-only';
+  }
   function normalizeRanges(ranges) {
     const result = [];
     for (const r of (Array.isArray(ranges) ? ranges : []).filter(r => r && height(r.from) && height(r.to) && r.to >= r.from).map(r => ({from:r.from, to:r.to})).sort((a,b) => a.from-b.from || a.to-b.to)) {
@@ -78,7 +86,7 @@ window.GatewayIndexTimeline = (() => {
     const selected=normalizeRanges(picks),length=count(selected);
     if(!model||!length)return [];
     const names={gateway_indexed_raw_bodies:'Saved Raw bodies',gateway_retained_sources:'Private source blocks',
-      gateway_cache:'Temporary cache',gateway_archive:'Local archive',core_mount:'Mounted Bitcoin files'};
+      gateway_cache:'Temporary cache',gateway_archive:'Local archive',core_mount:'Mounted Bitcoin files','gateway-readonly':'Earlier Gateway (read-only)'};
     const rows=[];
     for(const source of model.sources||[]){
       if(source.kind!=='local_raw_blocks'||!Object.hasOwn(names,source.id))continue;
@@ -453,6 +461,11 @@ window.GatewayIndexTimeline = (() => {
     rangeTools.append(previousButton,fullButton);
     scrollbarRow.append(rangeTools,horizontal.bar);trackArea.append(trackViewport,vertical.bar,playheadOverlay,hoverOverlay);
     const footer=el('div',undefined,'timeline-footer'),legend=el('div',undefined,'timeline-legend');
+    const earlierKey=el('span',undefined,'timeline-legend-item');
+    earlierKey.append(el('i',undefined,'timeline-swatch earlier'),el('span','Read-only'));
+    earlierKey.title='Blocks available from the earlier Gateway archive. Arming Raw Blocks saves a separate copy.';
+    earlierKey.hidden=true;
+    legend.append(earlierKey);
     for(const [cls,text] of [['saved','Available locally'],['potential','Potential · not stored'],['partial','Mixed coverage · zoom in'],['requested','Requested work']]){const item=el('span',undefined,'timeline-legend-item'),swatch=el('i',undefined,'timeline-swatch '+cls);swatch.setAttribute('aria-hidden','true');item.append(swatch,el('span',text));legend.append(item);}
     const viewportLabel=el('span','','timeline-viewport-label');viewportLabel.id='timeline-viewport-label';footer.append(legend,viewportLabel);
     const help=el('details',undefined,'timeline-help');help.append(el('summary','Navigation help'));
@@ -775,10 +788,11 @@ window.GatewayIndexTimeline = (() => {
       for(const layer of d.layers){
         const source=layer.id==='source.header'||layer.id==='source.block';
         const saved=covered(layer.ranges);
-        if(saved)present++;
+        const earlier=!saved&&covered(layer.readOnly);
+        if(saved||earlier)present++;
         if(layer.armed){armed++;if(!saved)missing++;}
         const list=buckets[source?0:layer.armed?(saved?2:1):(saved?3:4)];
-        if(list.length<limit)list.push({layer,saved});
+        if(list.length<limit)list.push({layer,saved,earlier});
       }
       const complete=armed&&!missing&&covered(d.completed);
       const summary=!armed?'No armed tracks':complete?'All armed tracks complete':format(armed-missing)+' of '+format(armed)+' armed tracks ready';
@@ -787,14 +801,14 @@ window.GatewayIndexTimeline = (() => {
       tooltip.replaceChildren(header);
       tooltip.dataset.height=String(block);
       const rows=buckets.flat().slice(0,limit);
-      for(const {layer,saved} of rows){
+      for(const {layer,saved,earlier} of rows){
         const row=el('div',undefined,'timeline-layer-row');
-        row.dataset.layer=layer.id;row.dataset.covered=String(saved);
-        row.style.setProperty('--layer-color',layer.color);
-        const state=!saved?'No coverage':layer.id==='source.header'?'Checked':layer.id==='source.block'?'Retained':'Indexed';
+        row.dataset.layer=layer.id;row.dataset.covered=String(saved||earlier);
+        row.style.setProperty('--layer-color',earlier?'var(--earlier-source)':layer.color);
+        const state=earlier?'Read-only':!saved?'No coverage':layer.id==='source.header'?'Checked':layer.id==='source.block'?'Retained':'Indexed';
         row.append(el('span',layer.name),el('small',(layer.armed?'Armed · ':'')+state));
         tooltip.append(row);
-        if(saved)present--;
+        if(saved||earlier)present--;
       }
       const rest=d.layers.length-rows.length;
       if(rest)tooltip.append(el('div',format(rest)+' more · '+format(present)+' covered · '+format(rest-present)+' without coverage','timeline-layer-more'));
@@ -975,12 +989,13 @@ window.GatewayIndexTimeline = (() => {
     let lastMap='';
     function drawInspectorMap(m){
       const id=m.definition.id,raw=id==='blocks'?m.projection?.retained_coverage:null;
-      const ranges=raw?normalizeRanges(raw.ranges):m.coverage;
-      const complete=raw?raw.state==='complete'&&raw.complete===true:m.complete;
-      const end=Math.max(extent,ranges.at(-1)?.to??0),key=JSON.stringify([id,end,complete,ranges]);
+      const earlier=earlierSource(m.projection);
+      const ranges=raw&&!earlier?normalizeRanges(raw.ranges):m.coverage;
+      const complete=raw&&!earlier?raw.state==='complete'&&raw.complete===true:m.complete;
+      const end=Math.max(extent,ranges.at(-1)?.to??0),key=JSON.stringify([id,end,complete,ranges,!!earlier]);
       if(key===lastMap)return;
       lastMap=key;
-      const label=raw?'Saved Raw bodies':id==='headers'?'Local headers':id==='block-height'?'Local block hashes':id==='blocks'?'Local block files':'Saved coverage';
+      const label=earlier?'Available raw blocks':raw?'Saved Raw bodies':id==='headers'?'Local headers':id==='block-height'?'Local block hashes':id==='blocks'?'Local block files':'Saved coverage';
       const summary=format(ranges.length)+(ranges.length===1?' range':' ranges')+(complete?'':' · mapping incomplete');
       mapTitle.textContent=label;mapSummary.textContent=summary;
       const segments=[];
@@ -1010,6 +1025,7 @@ window.GatewayIndexTimeline = (() => {
       for(const node of [status,subtitle,meta,notice,coverageDetails])node.hidden=!m;
       if(!m){eyebrow.textContent='TRACK INSPECTOR';title.textContent='Select a track';map.hidden=activity.hidden=advanced.hidden=controls.hidden=selectionList.hidden=true;return;}
       const s=selection||{id:selected,kind:'track'},d=m.definition,isTrack=s.kind==='track';
+      const earlier=earlierSource(m.projection);
       inspector.dataset.index=selected;inspector.dataset.kind=s.kind;eyebrow.textContent=isTrack?'TRACK INSPECTOR':s.kind==='block'?'BLOCK INSPECTOR':'RANGE INSPECTOR';
       const picks=selectedRanges();title.textContent=selectedTracks.size>1?selectedTracks.size+' selected tracks':isTrack?d.name:s.kind==='multi'?format(picks.length)+' selected ranges':s.kind==='block'?'Block '+format(s.from):'Blocks '+labelRange(s);
       status.textContent=!healthy?'Status unavailable':m.locked?'Locked':d.id==='headers'?(snapshot.timeline?.syncing?'Syncing headers':m.total?'Headers available':'Waiting for headers'):m.state;
@@ -1017,6 +1033,7 @@ window.GatewayIndexTimeline = (() => {
       const run=snapshot.run?.run,consumer=run?.consumers?.find(c=>c.index===(d.owner||d.id));
       const active=consumer&&['running','queued','paused','waiting','pausing'].includes(run.state);
       if(healthy&&!m.locked&&m.state==='Not built'&&m.total)status.textContent='Local data available';
+      if(healthy&&!m.locked&&earlier)status.textContent=m.total?'Local data available':earlierSummary(earlier);
       const purpose=help?.paragraphs?.[0]||d.theory||'Local index coverage';
       map.hidden=activity.hidden=!isTrack||m.locked;
       if(!map.hidden){
@@ -1030,6 +1047,10 @@ window.GatewayIndexTimeline = (() => {
       const coverageRanges=isTrack?m.coverage:normalizeRanges(picks.flatMap(r=>intersect(m.coverage,r))),available=count(coverageRanges),length=isTrack?extent+1:count(picks);
       if(isTrack){
         const backfill=m.projection?.backfill,observation=snapshot.observation,rows=[];
+        if(earlier){
+          const spans=earlierRanges(earlier),range=spans.length===1?' · blocks '+labelRange(spans[0]):'';
+          rows.push(['Earlier Gateway archive',earlierSummary(earlier)+range]);
+        }
         if(m.projection?.retained_coverage){
           rows.push(['Saved Raw bodies',coverageLabel(m)],['Backfill cursor',height(backfill?.height)?'Through block '+format(backfill.height)+' · next '+format(backfill.next)+' · target '+format(backfill.target)+' · '+(backfill.state||'unknown'):'No saved backfill cursor']);
         }
@@ -1064,6 +1085,7 @@ window.GatewayIndexTimeline = (() => {
       if(s.kind==='block'&&!bodyAvailable)inspect.textContent='Fetch & open in Explorer';else inspect.textContent='Open in Explorer';
       advanced.hidden=m.locked;summary.textContent='Dependencies and source evidence';if(workspace)workspace.hidden=m.locked;
       notice.textContent=m.locked?d.lock_reason||'This index is locked while Headers and Blocks are tested.':!healthy?'Showing the last known coverage. Controls are paused until local status is available.':d.id==='headers'?'A header identifies a block without storing its transactions.':d.id==='block-height'?'A mapped hash identifies a block. Opening it may require a download.':d.id==='blocks'?(isTrack&&m.projection?.retained_coverage?'The map shows bodies saved by Gateway. Other local sources can supply additional blocks.':'Local files are checked again when opened.'):m.note||'Filled ranges show committed local results. They do not imply that source block files are retained.';
+      if(earlier&&healthy&&!m.locked&&isTrack)notice.textContent=earlier.note+' Leave Raw Blocks off to use the archive in place. Arming this track saves another copy.';
       if(m.staged)notice.textContent+=' '+m.staged.note;
       if(!m.locked&&(!m.complete||isTrack&&m.projection?.retained_coverage?.complete===false))notice.textContent+=' Coverage is partial: blank areas may contain data that has not been mapped yet.';
       if(isTrack&&coveragePartitionRows(m).length>1)notice.textContent+=' Committed run coverage and viewed block facts may overlap; Available locally counts each block once.';
@@ -1085,10 +1107,12 @@ window.GatewayIndexTimeline = (() => {
       if(position!==null&&position>=v.from&&position<=v.to){const marker=el('span',undefined,'timeline-playhead-marker');marker.dataset.height=String(position);marker.title='Playhead · '+positionLabel(position);marker.style.left=((position-v.from+.5)/span*100)+'%';marker.setAttribute('aria-hidden','true');ruler.append(marker);}
       const tip=snapshot.timeline?.tip_height,target=snapshot.timeline?.target_height;
       const estimated=height(target)&&target>tip;
-      const bodies=snapshot.timeline?.tracks?.find(t=>t.id==='blocks')?.retained_coverage;
+      const blockTrack=snapshot.timeline?.tracks?.find(t=>t.id==='blocks');
+      const bodies=blockTrack?.retained_coverage,earlier=earlierSource(blockTrack);
+      earlierKey.hidden=!earlierRanges(earlier).length;
       const saved=healthy?storedBodies(bodies,tableControls?.verifiedBodies?.()):'unknown';
       const checked=snapshot.header_fields?.through??tip;
-      const summary='Checked header tip '+(height(checked)?format(checked):'unavailable')+' · Stored bodies '+saved+(snapshot.timeline?.gateway_block_source?' in this profile · Earlier archive (read-only)':'')+(estimated?' · Peer estimate '+format(target)+' (unverified)':'');
+      const summary='Checked header tip '+(height(checked)?format(checked):'unavailable')+' · Stored bodies '+saved+(earlier?' in this profile · '+earlierSummary(earlier):'')+(estimated?' · Peer estimate '+format(target)+' (unverified)':'');
       fullButton.title='Full chain · '+summary;
       viewportLabel.textContent=format(v.from)+'–'+format(v.to)+' · '+(p?format(span)+' positions':blockCount(span))+(fit&&!p?' · Fit chain':' · Focused view')+(p?'':' · '+summary);
       fitButton.setAttribute('aria-pressed',String(fit&&!p));
@@ -1104,6 +1128,10 @@ window.GatewayIndexTimeline = (() => {
     function redraw(){tooltip.hidden=true;draw();}
     function cancelPendingNavigation(){if(focusedResource?.fromTable)focusedResource=null;cancelHierarchy();endDrag();pinch=null;pointers.clear();spaceHeld=false;delete root.dataset.hand;hierarchyError='';paintHierarchy();}
     function validateFocusedAnchor(){const p=frame();if(!p||!loadHierarchy||hierarchyBusy)return;validationRequest?.abort();const controller=doc.defaultView.AbortController?new doc.defaultView.AbortController():null,ticket=hierarchySerial;validationRequest=controller;Promise.resolve(loadHierarchy(p,{signal:controller?.signal})).then(metadata=>{if(ticket===hierarchySerial&&frame()===p)acceptResource({kind:p.kind,height:p.height},metadata);}).catch(error=>{if(ticket===hierarchySerial&&error.name!=='AbortError'){invalidateAnchor(p.height,'Current block evidence is unavailable. Child positions need revalidation.');redraw();}}).finally(()=>{if(validationRequest===controller)validationRequest=null;});}
+    function syncBlocks(controls){
+      const track=snapshot.timeline?.tracks?.find(t=>t.id==='blocks');
+      controls?.storedBlocks?.(track?.retained_coverage,track?.coverage,earlierSource(track));
+    }
     function render(value=snapshot) {
       const tip=value.timeline?.tip_hash,nextHeight=value.timeline?.tip_height,changed=!!observedStale&&(tip||'')!==observedTip,stale=JSON.stringify((value.instances||[]).filter(i=>/stale_reorg|anchor_unavailable/.test(i.verification||'')).map(i=>[i.definition,i.verification,i.checkpoint]));
       const verificationChanged=!!observedStale&&stale!==observedStale;
@@ -1112,7 +1140,7 @@ window.GatewayIndexTimeline = (() => {
       if(changed||lostTip||verificationChanged)tableFields?.chainChanged();
       snapshot=value;
       tableControls?.tip(nextHeight,tip);
-      tableControls?.storedBlocks?.(value.timeline?.tracks?.find(t=>t.id==='blocks')?.retained_coverage,value.timeline?.tracks?.find(t=>t.id==='blocks')?.coverage);
+      syncBlocks(tableControls);
       refreshRunCoverage();dimensions();root.dataset.healthy=String(healthy);draw();transport?.update(snapshot);
     }
     async function change(control,checked) {
@@ -1160,7 +1188,7 @@ window.GatewayIndexTimeline = (() => {
             'I and O set the global boundaries at the playhead. Drag a boundary to move it or right-click to clear it. '+
             'Use + or − to zoom, Previous view to return, and Full chain to see every block. Move up or down a level with the arrow keys.';
           controls.tip(snapshot.timeline?.tip_height,snapshot.timeline?.tip_hash);
-          controls.storedBlocks?.(snapshot.timeline?.tracks?.find(t=>t.id==='blocks')?.retained_coverage,snapshot.timeline?.tracks?.find(t=>t.id==='blocks')?.coverage);
+          syncBlocks(controls);
           pickRecipe.hidden=registryStatus.hidden=true;
           createRecipe.textContent='Open Table';
           for(const [cls,text] of [['saved','All armed'],['potential','Saved · recheck'],['partial','Partial'],['requested','Requested']]){

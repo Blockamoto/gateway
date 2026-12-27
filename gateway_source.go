@@ -199,6 +199,12 @@ type gatewaySourceStatus struct {
 // This is an estimate for Start review, never verification or deletion
 // authority. Scan only bounded height shards, not block bodies or hash shards.
 func inspectGatewaySource(ctx context.Context, root string, probe bool) (gatewaySourceStatus, error) {
+	return scanGatewaySource(ctx, root, probe, nil)
+}
+
+// For display, admit only catalog rows whose hash matches the selected header
+// at that height. Settings can inspect a source before header sync starts.
+func scanGatewaySource(ctx context.Context, root string, probe bool, selected *gatewaySelectedChain) (gatewaySourceStatus, error) {
 	var out gatewaySourceStatus
 	if root == "" {
 		return out, nil
@@ -275,6 +281,11 @@ func inspectGatewaySource(ctx context.Context, root string, probe bool) (gateway
 		if len(data)%width != 0 {
 			return out, fmt.Errorf("incomplete Gateway catalog shard %d", shard)
 		}
+		if selected != nil {
+			if err := selected.load(base, len(data)/width); err != nil {
+				return out, err
+			}
+		}
 		for at := 0; at < len(data); at += width {
 			slot := data[at : at+width]
 			if bytes.Equal(slot, zero[:width]) {
@@ -286,6 +297,9 @@ func inspectGatewaySource(ctx context.Context, root string, probe bool) (gateway
 				return out, fmt.Errorf("invalid catalog entry at height %d", height)
 			}
 			if removed[row.Location] {
+				continue
+			}
+			if selected != nil && !selected.matches(at/width, row.Hash) {
 				continue
 			}
 			id := row.Location.File
@@ -329,7 +343,7 @@ func inspectGatewaySource(ctx context.Context, root string, probe bool) (gateway
 			}
 		}
 	}
-	if out.Count == 0 {
+	if out.Count == 0 && selected == nil {
 		return out, fmt.Errorf("no retained Gateway blocks found in this profile")
 	}
 	out.Connected = true

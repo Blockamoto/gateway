@@ -113,21 +113,32 @@ async function run(){
         assert.equal(await canvas.getAttribute('data-coverage'),coverage);
         assert.equal((await canvas.getAttribute('aria-label')).includes('Required history'),to!=null);
       };
+      const disarm=async()=>{
+        if(initial.state==='empty')await arm(current,false);
+        else{
+          const saved=el('tf-retention-dialog');
+          await hit(key);await saved.waitFor();
+          await hit(saved.getByRole('button',{name:'Keep existing data'}));
+          await saved.waitFor({state:'hidden'});
+          assert.equal((await api('table/utxo')).revision,initial.revision);
+        }
+        await outline(null);
+      };
       await outline(null);
       await screenshot('-idle');
       await arm(current,true);await outline(tip);
       await screenshot('-armed');
-      await arm(current,false);await outline(null);
+      await disarm();
       await range(168,170);await outline(null);
       await arm(current,true);await outline(170);
-      await arm(current,false);await outline(null);
+      await disarm();
       await hit(current.locator('.tf-range'));
       assert(await el('tf-track-from').evaluate(x=>x.readOnly&&x.value==='0'));
       await el('tf-track-to').fill('100');
       await hit(ws.locator('.tf-range-apply'));
       await outline(null);
       await arm(current,true);await outline(100);
-      await arm(current,false);await outline(null);
+      await disarm();
       await hit(current.locator('.tf-range'));await hit(ws.locator('.tf-range-reset'));
       await hit(el('tf-global-range'));await hit(ws.locator('.tf-range-reset'));
       await outline(null);await screenshot('-disarmed');

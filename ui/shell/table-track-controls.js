@@ -144,13 +144,21 @@
         return {enabled:data.enabled===true&&data.table_peer_source===true,mode:data.enabled?data.provider_mode:null,count:Number.isSafeInteger(data.connected)?data.connected:0};
       }catch{return null;}
     }
-    // An applied UTXO prefix is state, not a local copy of those blocks.
-    // A stale checkpoint has no checked coverage and cannot grant a skip.
+    // This is a download estimate only. During recovery the engine has
+    // enough undo data to return to the common block without old bodies.
+    // Never add this estimate to verified coverage or a track's start.
+    function recoveryHeight(state){
+      const info=state.coin&&state.locatorInfo;
+      return info?.state==='recovery'&&height(info.recover_to)&&info.recover_to<info.height&&
+        info.recover_to>=info.earliest&&info.recover_to<=info.tip?info.recover_to:null;
+    }
     function bodyRange(state,range){
       const first=state.coin&&state.coverage[0];
       if(first&&first.from===0&&state.locatorInfo?.state==='ready'){
         return {from:Math.max(range.from,first.to+1),to:range.to};
       }
+      const restore=recoveryHeight(state);
+      if(restore!==null)return {from:Math.max(range.from,restore+1),to:range.to};
       return range;
     }
     function peerOptions(info,requiresBody,raw,dependent){
@@ -240,7 +248,9 @@
         const n=to-from+1;
         const source=ranges.local(id)?'Local':'Global';
         const history=state.historyFrom!=null;
-        const label=!inspect&&state.coin&&height(to)?'From genesis to '+(p.cap?'block '+number(to):'tip ('+number(to)+')'):
+        const restore=inspect?null:recoveryHeight(state);
+        const label=restore!==null&&height(to)?'Restore block '+number(restore)+(to>restore?' then apply through '+number(to):''):
+          !inspect&&state.coin&&height(to)?'From genesis to '+(p.cap?'block '+number(to):'tip ('+number(to)+')'):
           (inspect?'':history?'Required · ':source+' · ')+displayRange({...p,from});
         if(entry.range.textContent!==label)entry.range.textContent=label;
         const badge=state.coin?(state.live&&!p.cap?'Live · current set':'Current set'):history?'Needs history':state.live?(p.cap?'Live capped':'Live')+' · '+keepText(p.keep):'';
@@ -287,7 +297,8 @@
             const bytes=id==='blocks.transaction_count'?number(n*4)+' bytes of counts plus receipts':
               id==='transactions.offset'?'4 bytes per transaction plus block counts and receipts':
               id==='transactions.txid'?'32 bytes per transaction plus block counts and receipts':'';
-            const mode=state.coin?win.GatewayCoins.track.detail:id==='source.block'?'':state.locator?win.GatewayLocators.tracks.find(t=>t.id===id)?.detail:bytes;
+            const mode=restore!==null?'Saved undo restores this checkpoint without downloading earlier blocks.':
+              state.coin?win.GatewayCoins.track.detail:id==='source.block'?'':state.locator?win.GatewayLocators.tracks.find(t=>t.id===id)?.detail:bytes;
             note=[note,plan,mode].filter(Boolean).join(' · ');
           }
           if(issue&&(count<n||state.secondaryIssue))note=[note,state.message].filter(Boolean).join(' · ');
@@ -341,7 +352,9 @@
       const coin=chosen.find(f=>f.coin);
       coinOptions?.load(!!coin&&!inspect,coin&&jobs.state(coin.id).locatorInfo);
       heading.textContent=inspect?'Indexing status':'Index fields';
-      description.textContent=inspect?s.summary:coin&&jobs.state(coin.id).locatorInfo?.state==='ready'?
+      description.textContent=inspect?s.summary:coin&&recoveryHeight(jobs.state(coin.id))!==null?
+        'UTXO Set uses saved undo to restore the last common block. Membership is unknown until recovery. Other tracks keep their own ranges.':
+        coin&&jobs.state(coin.id).locatorInfo?.state==='ready'?
         'UTXO Set resumes from the saved checkpoint. Other tracks keep their own ranges.':coin?
         'UTXO Set processes every block from genesis, even with a later Global In. A gap pauses the set. Other tracks keep their own ranges.':
         chosen.some(f=>jobs.state(f.id).historyFrom!=null)?

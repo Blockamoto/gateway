@@ -29,6 +29,19 @@ type liveAppendProof struct {
 	invalid       bool
 }
 
+// Windows can report the containing directory's last write *after* our
+// named writes were fenced. A parent refresh checks every bucket's path,
+// identity and signal again in liveSegmentWatches. It can preserve the
+// append proof only if the parent directory itself is the same object
+// and every child guard and the header guard stayed in place. Keep the
+// original parent generation in the mark so progress still rechecks the
+// header trace in this case. No file-content guard is interchangeable.
+func sameLiveGuards(before, after segmentSeal) bool {
+	return before.data != nil && after.data != nil && before.headers != nil &&
+		before.headers == after.headers && before.live == after.live &&
+		(before.data == after.data || os.SameFile(before.data.dir, after.data.dir))
+}
+
 func (s *tableSegments) beginLiveAppend(p tableStorePin, h *tableSegmentHead, mark tableSegmentCheck) *liveAppendProof {
 	if !p.live || h.Window != nil || h.segments() < 8 || mark.seal.data == nil || mark.seal.headers == nil || mark.checked != h.segments() || mark.revision != h.Checksum || mark.through != h.Through || mark.live != h.Live || mark.bytes != h.Bytes || mark.damaged != "" {
 		return nil
@@ -37,7 +50,7 @@ func (s *tableSegments) beginLiveAppend(p tableStorePin, h *tableSegmentHead, ma
 	if watch == nil {
 		return nil
 	}
-	if s.segmentWatches(p) != mark.seal {
+	if !sameLiveGuards(mark.seal, s.segmentWatches(p)) {
 		watch.close()
 		return nil
 	}
@@ -120,5 +133,5 @@ func (b *liveAppendProof) confirm(ctx context.Context, h *tableSegmentHead, ref 
 		return false
 	}
 	saved, e := b.pin.readHead(b.id)
-	return e == nil && saved.Checksum == h.Checksum && ctx.Err() == nil && b.service.segmentWatches(b.pin) == b.after
+	return e == nil && saved.Checksum == h.Checksum && ctx.Err() == nil && sameLiveGuards(b.after, b.service.segmentWatches(b.pin))
 }

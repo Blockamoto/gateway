@@ -86,12 +86,20 @@ func TestRetentionOnDisk(t *testing.T) {
 	for _, raw := range bodies {
 		headers = append(headers, raw[:80]...)
 	}
-	if r := currentReply(t, mux, ""); !r.Current || r.Revision != h.Revision {
+	if r := currentReply(t, mux, ""); !r.Current || r.Revision != h.Revision || r.RecoverTo != nil {
 		t.Fatal("could not preview saved tip", r)
 	}
 	fieldHeaders(t, a, headers, 169)
-	if r := currentReply(t, mux, ""); r.Current || r.State != "recovery" || r.Total != nil {
+	if r := currentReply(t, mux, ""); r.Current || r.State != "recovery" || r.Total != nil || r.RecoverTo == nil || *r.RecoverTo != 169 || len(r.Coverage) != 0 {
 		t.Fatal("cached preview did not check the new branch", r)
+	}
+	runner := &fieldRunner{coinHead: h, coinFork: 169}
+	runner.view.Tracks = []fieldRunProgress{{}}
+	if _, err := runner.coinCandidate(0, 168); err == nil {
+		t.Fatal("approved a rollback below the common ancestor")
+	}
+	if c, err := runner.coinCandidate(0, 169); err != nil || !c.rewindState {
+		t.Fatal("expected a rollback to the common ancestor", c, err)
 	}
 	lookup := fmt.Sprintf(`{"txid":"%s","vout":1,"height":170,"tx_index":1}`, stateViewTest(t, bodies, 170).Transactions[1].TxID)
 	if r := currentReply(t, mux, lookup); r.State != "recovery" || r.Current || r.Total != nil || r.Match.Status != "unknown" || r.Revision != h.Revision || len(r.Coverage) != 0 {

@@ -53,6 +53,9 @@ func (f *fieldRunner) coinCandidate(index int, end int64) (fieldCandidate, error
 	tip := f.coinHead.tip()
 	c := fieldCandidate{index: index, at: tip.Height + 1, end: end, planEnd: end, peers: t.AllowPeers, need: 3, live: t.Follow}
 	if f.coinFork < tip.Height {
+		if end < f.coinFork {
+			return c, fmt.Errorf("the UTXO Set will recover to block %d. Choose that height or a later target", f.coinFork)
+		}
 		c.at, c.end, c.rewindState, c.ahead = 0, 0, true, true
 		t.State = "indexing"
 		t.Message = fmt.Sprintf("Restoring the selected chain at block %d.", f.coinFork)

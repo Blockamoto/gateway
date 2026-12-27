@@ -115,6 +115,28 @@ async function run(){
       assert.equal(await current.getAttribute('data-history-from'),'0');
       assert.deepEqual(await ids(),base);
       assert.equal(await current.locator('.tf-arm').getAttribute('aria-pressed'),'false');
+      if(stage==='engine-rollback'){
+        const prior=await api('table/utxo');
+        assert.equal(prior.state,'recovery');assert.equal(prior.recover_to,169);
+        assert.deepEqual(prior.coverage,[]);assert.equal(prior.total_sats,undefined);
+        await open();await coin.waitFor();
+        await inspect(funding,0,'unknown');await hit(coin.getByRole('button',{name:'Close'}));
+        await arm(current,true);await range(0,169);await hit(tl.locator('.tf-track-start'));
+        const confirm=ws.locator('dialog.tf-track-confirm[open]');await confirm.waitFor();
+        const review=await confirm.innerText();
+        assert.match(review,/Restore block 169/);
+        assert.match(review,/No additional blocks required/);
+        assert.doesNotMatch(review,/may need download|Already verified|From genesis/);
+        await screenshot('-review');
+        await hit(confirm.locator('.tf-confirm-start'));await confirm.waitFor({state:'hidden'});
+        await until(async()=>(await api('table/utxo')).current);
+        const restored=await api('table/utxo');
+        assert.equal(restored.height,169);assert.equal(restored.rows,169);
+        assert.equal(restored.recover_to,undefined);
+        await open();await coin.waitFor();
+        await inspect(funding,0,'unspent');await inspect(payment,1,'absent');
+        assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
+      }
       if(fresh){
         await open();await coin.waitFor();
         await inspect(payment,1,'unknown');await hit(coin.getByRole('button',{name:'Close'}));

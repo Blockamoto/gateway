@@ -55,7 +55,10 @@ type coinReport struct {
 	Total    *uint64       `json:"total_sats,omitempty"`
 	Earliest int64         `json:"earliest"`
 	Depth    int64         `json:"undo"`
-	Match    *coinLookup   `json:"match,omitempty"`
+	// Only a recovery preview. Membership and coverage stay unknown until
+	// the worker has checked the branch again and committed the rewind.
+	RecoverTo *int64      `json:"recover_to,omitempty"`
+	Match     *coinLookup `json:"match,omitempty"`
 }
 
 func (a *app) coinReport(ctx context.Context, q *coinRequest) coinReport {
@@ -67,6 +70,7 @@ func (a *app) coinReport(ctx context.Context, q *coinRequest) coinReport {
 		r.State = "unavailable"
 		r.Message = e.Error()
 		r.Coverage = []bitcoinSpan{}
+		r.RecoverTo = nil
 		r.Total = nil
 		r.Current = false
 		if r.Match != nil {
@@ -123,7 +127,8 @@ func (a *app) coinReport(ctx context.Context, q *coinRequest) coinReport {
 		}
 		if common < tip.Height {
 			r.State = "recovery"
-			r.Message = fmt.Sprintf("Branch changed. Resume UTXO Set to undo through block %d. Membership is unknown until recovery.", common)
+			r.RecoverTo = &common
+			r.Message = fmt.Sprintf("Branch changed. Resume UTXO Set to restore the end of block %d. Membership is unknown until recovery.", common)
 			if r.Match != nil {
 				r.Match.Message = r.Message
 			}

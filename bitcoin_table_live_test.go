@@ -346,6 +346,40 @@ func TestTableLiveDamageAndChainChange(t *testing.T) {
 	}
 }
 
+func TestTableLiveParentGuard(t *testing.T) {
+	dir := t.TempDir()
+	watch := func(path string) *segmentWatch {
+		t.Helper()
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &segmentWatch{dir: info}
+	}
+	start := segmentSeal{data: watch(dir), headers: &segmentWatch{}}
+	start.live[4] = &segmentWatch{}
+	fresh := start
+	fresh.data = watch(dir)
+	if !sameLiveGuards(start, start) || !sameLiveGuards(start, fresh) {
+		t.Fatal("refreshing only the same parent invalidated all unchanged buckets")
+	}
+	for _, change := range []func(*segmentSeal){
+		func(s *segmentSeal) { s.data = watch(t.TempDir()) },
+		func(s *segmentSeal) { s.data = nil },
+		func(s *segmentSeal) { s.headers = &segmentWatch{} },
+		func(s *segmentSeal) { s.headers = nil },
+		func(s *segmentSeal) { s.live[4] = &segmentWatch{} },
+		func(s *segmentSeal) { s.live[4] = nil },
+		func(s *segmentSeal) { s.live[8] = &segmentWatch{} },
+	} {
+		changed := fresh
+		change(&changed)
+		if sameLiveGuards(start, changed) || sameLiveGuards(changed, start) {
+			t.Fatal("accepted a changed or missing guard")
+		}
+	}
+}
+
 func TestTableLiveWatchBudget(t *testing.T) {
 	a, headers := tableBodyFixture(t, 0)
 	s := newTableSegments(a)

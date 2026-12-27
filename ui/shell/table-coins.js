@@ -50,6 +50,7 @@
       if(!active)return '';
       if(!info||info.state==='unavailable')return info?.message||'Check UTXO Set status before starting.';
       const p=ranges.find(p=>p.id===track.id);
+      if(p&&info.state==='recovery'&&p.to<info.recover_to)return 'UTXO Set will recover to block '+fmt(info.recover_to)+'. Choose that block or a later one.';
       if(p&&info.state==='ready'&&p.to<info.height)return 'UTXO Set already covers block '+fmt(info.height)+'. Choose that block or a later one.';
       return '';
     }

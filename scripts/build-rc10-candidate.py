@@ -228,7 +228,7 @@ def build(stage, headers):
                             locator_format=4, readable_locator_formats=[3, 4],
                             locator_bytes=3, raw_block_format="bitcoin-serialized-block",
                             raw_directory_format=4, raw_directory_bytes=100,
-                            readable_raw_directory_formats=[3, 4], calculation_formats=[1, 2, 3, 4],
+                            readable_raw_directory_formats=[3, 4], calculation_formats=[1, 2, 3, 4, 5, 6],
                             block_body_schema=3, header_schema=1, network="mainnet",
                             install_mode=mode, auto_update=False, legacy_import=False, note=note))
             if mode == "Fresh":

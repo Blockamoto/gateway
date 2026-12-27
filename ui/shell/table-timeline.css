@@ -169,6 +169,9 @@
 #index-timeline .tf-tracks .tf-track[data-job=indexing] .tf-track-name{color:var(--accent)}
 #index-timeline .tf-tracks .tf-track:is([data-job=blocked],[data-job=error]) .tf-track-name{color:var(--bad,#c76247)}
 .tf-track-confirm{width:min(424px,94vw)}
+.tf-track-confirm:has(.tf-gateway-source:not([hidden])){width:min(530px,94vw)}
+.tf-track-confirm:has(.tf-gateway-source:not([hidden])) .tf-review-fields{max-height:21dvh}
+.tf-track-confirm .tf-peer-review .tf-gateway-source:not([hidden]){margin-top:4px;color:var(--text)}
 #tf-coin-settings{margin:0 0 12px;padding:9px 12px 11px;min-width:0;border:1px solid var(--line);border-radius:6px}
 #tf-coin-settings legend{padding:0 5px;font-size:13px;font-weight:600}
 #tf-coin-settings p{font-size:12px;margin:0 0 6px}

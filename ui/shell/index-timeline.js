@@ -1088,7 +1088,7 @@ window.GatewayIndexTimeline = (() => {
       const bodies=snapshot.timeline?.tracks?.find(t=>t.id==='blocks')?.retained_coverage;
       const saved=healthy?storedBodies(bodies,tableControls?.verifiedBodies?.()):'unknown';
       const checked=snapshot.header_fields?.through??tip;
-      const summary='Checked header tip '+(height(checked)?format(checked):'unavailable')+' · Stored bodies '+saved+(estimated?' · Peer estimate '+format(target)+' (unverified)':'');
+      const summary='Checked header tip '+(height(checked)?format(checked):'unavailable')+' · Stored bodies '+saved+(snapshot.timeline?.gateway_block_source?' in this profile · Earlier archive (read-only)':'')+(estimated?' · Peer estimate '+format(target)+' (unverified)':'');
       fullButton.title='Full chain · '+summary;
       viewportLabel.textContent=format(v.from)+'–'+format(v.to)+' · '+(p?format(span)+' positions':blockCount(span))+(fit&&!p?' · Fit chain':' · Focused view')+(p?'':' · '+summary);
       fitButton.setAttribute('aria-pressed',String(fit&&!p));

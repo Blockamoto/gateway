@@ -258,6 +258,18 @@ func TestGatewaySourceSparseAndDisconnected(t *testing.T) {
 	ctx := t.Context()
 	previous := a.settings
 	useSource(t, a, rawSegmentDir(root))
+	mux := indexInterfaceHandler(a)
+	page := sheetBlocksGET(t, mux, "from=168&to=170")
+	if len(page.Rows) != 3 || page.Rows[0].SheetBody == nil || page.Rows[1].SheetBody != nil || page.Rows[2].SheetBody == nil || page.Rows[2].Count != 2 || page.Rows[2].Source != "Earlier Gateway (read-only)" {
+		t.Fatal("incorrect sparse source metadata", page)
+	}
+	if p := sheetBlocksGET(t, mux, "field=transaction_count&min=2&sort=length"); p.Total != 1 || p.Rows[0].Height != 170 {
+		t.Fatal("source metadata scan", p)
+	}
+	if p := sheetBlocksGET(t, mux, "from=170&to=170&headers_only=1"); p.Rows[0].SheetBody != nil {
+		t.Fatal("header-only page borrowed metadata")
+	}
+
 	if _, e := rc10Profile(t.TempDir(), root); e == nil {
 		t.Fatal("mounted archive became writable")
 	}
@@ -304,6 +316,9 @@ func TestGatewaySourceSparseAndDisconnected(t *testing.T) {
 	useSource(t, a, "")
 	if _, e := a.tableOpenBlock(ctx, t170, false); !errors.Is(e, errTableMissing) {
 		t.Fatal("source still connected", e)
+	}
+	if p := sheetBlocksGET(t, mux, "from=170&to=170"); p.Rows[0].SheetBody != nil {
+		t.Fatal("stale metadata after disconnect")
 	}
 }
 

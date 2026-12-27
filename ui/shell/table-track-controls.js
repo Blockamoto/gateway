@@ -428,7 +428,7 @@
       fieldsOnly.hidden=!inspect||!s.managed||!jobs.state('source.block').managed;
       dismiss.textContent=confirm.hidden?'Close':'Cancel';
       box.showModal();update();
-      dismiss.focus();
+      dismiss.focus({preventScroll:true});box.scrollTop=0;
     }
     form.onsubmit=event=>{
       event.preventDefault();

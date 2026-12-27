@@ -21,19 +21,20 @@ const timelineSourceLimit = 4096
 const timelineHeaderSearchLimit = 2000000
 
 type indexTimelineView struct {
-	Schema       int                  `json:"schema"`
-	ObservedAt   string               `json:"observed_at"`
-	TipKnown     bool                 `json:"tip_known"`
-	TipHeight    int64                `json:"tip_height"`
-	TipHash      string               `json:"tip_hash,omitempty"`
-	TipTime      string               `json:"tip_time,omitempty"`
-	TargetHeight int64                `json:"target_height"`
-	TargetSource string               `json:"target_source,omitempty"`
-	HeaderState  string               `json:"header_state"`
-	Syncing      bool                 `json:"syncing"`
-	LastProgress string               `json:"last_progress,omitempty"`
-	Tracks       []indexTimelineTrack `json:"tracks"`
-	Errors       []string             `json:"errors,omitempty"`
+	Schema        int                  `json:"schema"`
+	GatewaySource bool                 `json:"gateway_block_source,omitempty"`
+	ObservedAt    string               `json:"observed_at"`
+	TipKnown      bool                 `json:"tip_known"`
+	TipHeight     int64                `json:"tip_height"`
+	TipHash       string               `json:"tip_hash,omitempty"`
+	TipTime       string               `json:"tip_time,omitempty"`
+	TargetHeight  int64                `json:"target_height"`
+	TargetSource  string               `json:"target_source,omitempty"`
+	HeaderState   string               `json:"header_state"`
+	Syncing       bool                 `json:"syncing"`
+	LastProgress  string               `json:"last_progress,omitempty"`
+	Tracks        []indexTimelineTrack `json:"tracks"`
+	Errors        []string             `json:"errors,omitempty"`
 }
 
 type indexTimelineTrack struct {
@@ -112,6 +113,7 @@ func (a *app) indexTimelineWithBrowseSources(defs []indexDefinition, providers [
 	settings := a.settings
 	a.settingsMu.RUnlock()
 	out := indexTimelineView{Schema: 1, ObservedAt: time.Now().UTC().Format(time.RFC3339), TipHeight: -1, TargetHeight: -1, HeaderState: st.HeaderState, Syncing: st.Syncing, LastProgress: st.HeaderLastProgress, Tracks: []indexTimelineTrack{}}
+	out.GatewaySource = settings.GatewaySourceDir != ""
 	if st.HeaderTargetHeight >= 0 && (st.HeaderTargetSource != "" || st.HeaderTargetHeight > 0) {
 		out.TargetHeight, out.TargetSource = st.HeaderTargetHeight, st.HeaderTargetSource
 	}

@@ -64,6 +64,8 @@ type sheetLocal struct {
 	catalogWidth            int
 	segmentSizes            map[uint32]int64
 	saved                   *nativeTablePage
+	borrowed                *sheetLocal
+	borrowedHit             bool
 }
 
 func (a *app) sheetLocalMetadata(ctx context.Context) *sheetLocal {
@@ -88,20 +90,30 @@ func (a *app) sheetLocalMetadata(ctx context.Context) *sheetLocal {
 		return m
 	}
 	m.saved = a.sheetSavedBodies(ctx)
-	if _, err := os.Stat(rawSegmentDir(a.dataDir)); err != nil {
-		return m
+	// Each catalog has its own file numbers, shard stride and prune set.
+	// Availability in the grid must never grant removal or retention rights.
+	m.attachCatalog(ctx, a.dataDir)
+	if prior := a.gatewaySourceRoot(); prior != "" && gatewaySourceLocal(prior) && checkGatewaySourceDir(prior) == nil {
+		m.borrowed = &sheetLocal{}
+		m.borrowed.attachCatalog(ctx, prior)
 	}
-	p, err := readRawSegmentPrunes(ctx, a.dataDir)
+	return m
+}
+
+func (m *sheetLocal) attachCatalog(ctx context.Context, root string) {
+	if _, err := os.Stat(rawSegmentDir(root)); err != nil {
+		return
+	}
+	p, err := readRawSegmentPrunes(ctx, root)
 	if err != nil {
-		return m
+		return
 	}
-	m.root = a.dataDir
+	m.root = root
 	m.pruned = make(map[rawSegmentLocation]bool, len(p.Locations))
 	for _, loc := range p.Locations {
 		m.pruned[loc] = true
 	}
 	m.segmentSizes = make(map[uint32]int64)
-	return m
 }
 
 func (m *sheetLocal) loadShard(h int64) {
@@ -146,6 +158,7 @@ func (m *sheetLocal) loadShard(h int64) {
 }
 
 func (m *sheetLocal) at(h int64, hash [32]byte, header []byte, needHeader bool) ([]byte, *SheetBody) {
+	m.borrowedHit = false
 	if p := m.temporary[h]; p != nil && hash256(p.Header[:]) == hash {
 		return p.Header[:], sheetBodySize(p.Transactions, p.Bytes)
 	}
@@ -164,6 +177,13 @@ func (m *sheetLocal) at(h int64, hash [32]byte, header []byte, needHeader bool) 
 	}
 	if m.root != "" {
 		if hdr, body := m.rawAt(h, hash, header, needHeader); body != nil {
+			return hdr, body
+		}
+	}
+	if prior := m.borrowed; prior != nil && prior.root != "" {
+		prior.scanEnd = m.scanEnd
+		if hdr, body := prior.rawAt(h, hash, header, needHeader); body != nil {
+			m.borrowedHit = true
 			return hdr, body
 		}
 	}

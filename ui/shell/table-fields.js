@@ -330,7 +330,7 @@ window.GatewayTableFields=(()=>{
         feedback.replaceChildren();
         feedback.hidden=true;
         const {offset:header_offset,length:header_length,...header}=data.header;
-        view.update({...header,body_source:data.storage==='temporary'?'Temporary':'Local',header_offset,header_length,offset:0,length:data.length,
+        view.update({...header,body_source:data.storage==='temporary'?'Temporary':data.storage==='gateway-readonly'?'Earlier Gateway (read-only)':'Local',header_offset,header_length,offset:0,length:data.length,
           transaction_count:data.transaction_count,count_offset:data.count_offset,count_length:data.count_length,body_end:data.body_end});
         nested(tree,'transactions',{});
       }

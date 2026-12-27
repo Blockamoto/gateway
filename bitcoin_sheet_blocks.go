@@ -318,7 +318,9 @@ func (a *app) sheetBlocksPage(ctx context.Context, q sheetBlocksQuery) (sheetBlo
 				row.BodyEnd = body.Length
 			}
 			row.Source = "Local"
-			if body.Length == 0 {
+			if local.borrowedHit {
+				row.Source = "Earlier Gateway (read-only)"
+			} else if body.Length == 0 {
 				row.Source = "Saved column"
 			}
 			if p := local.temporary[h]; p != nil && hash256(p.Header[:]) == target.HashRaw {

@@ -514,6 +514,10 @@ async function run(){
     }
     if(stage==='source-build'){
       assert.equal((await api('settings')).settings.network_disabled,true);
+      const one=await api('table/blocks?from=170&to=170');
+      assert.equal(one.rows[0].transaction_count,2);
+      assert.equal(one.rows[0].body_source,'Earlier Gateway (read-only)');
+      await el('timeline-viewport-label').filter({hasText:/Stored bodies 0 in this profile/}).waitFor({state:'attached'});
       assert.equal(await rawArm.getAttribute('aria-pressed'),'false');
       for(const name of names)await arm(track(name),true);
       await arm(current,true);
@@ -596,7 +600,7 @@ async function run(){
       const result=dialog.locator('.tf-locator-result');
       assert.match(await result.innerText(),/Earlier Gateway blocks \(read-only\)/);
       await hit(dialog.getByRole('button',{name:'Verify full block'}));
-      await result.getByText(/Checked the full block/).first().waitFor();
+      await dialog.getByText(/Checked the full block/).first().waitFor();
       assert.match(await result.innerText(),/4,000,000,000 sats/);
     }
     assert.equal(info.stride,3);

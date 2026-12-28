@@ -80,6 +80,10 @@ def snapshot(stage):
     with sp.Popen(["git", "archive", "--format=tar", head], cwd=ROOT, stdout=sp.PIPE) as archive:
         with tarfile.open(fileobj=archive.stdout, mode="r|") as tf:
             tf.extractall(src, filter="data")
+        # Git may finish with a full record of zero padding after tarfile
+        # has seen the end marker. Drain it before waiting so a small Windows
+        # pipe cannot leave the writer and the build waiting on each other.
+        archive.stdout.read()
         require(archive.wait() == 0, "Git export failed")
     require((src / "VERSION.txt").read_text().strip() == "0.8.0", "Unexpected version")
     write(stage / "tree.txt", tree + "\n")

@@ -903,10 +903,13 @@ func (f *fieldRunner) work(ctx context.Context, publish func(fieldRunView)) erro
 		if err != nil {
 			return err
 		}
-		publish(f.view)
 		if !f.view.active() {
+			// launchFieldRun publishes the terminal state after the writer
+			// has closed and the final intent is durable. Advertising completion
+			// here let a quit cancel that save and relaunch the job on restart.
 			return nil
 		}
+		publish(f.view)
 		if !advanced {
 			select {
 			case <-ctx.Done():

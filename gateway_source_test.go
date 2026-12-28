@@ -306,7 +306,14 @@ func TestGatewaySourceSharedEngine(t *testing.T) {
 	}
 	fieldPost(t, mux, req, 200)
 	fieldWait(t, a, func(v *fieldRunView) bool { return v.State == "complete" })
+	var saved fieldRunIntent
+	if err := utxoReadJSON(ctx, fieldIntentPath(a.dataDir), 12<<20, &saved); err != nil || saved.Run.State != "complete" {
+		t.Fatalf("completion before the final checkpoint: state=%q error=%v", saved.Run.State, err)
+	}
 	fieldRestart(t, a)
+	if got := a.fieldRun.snapshot(); got.State != "complete" || got.ID != saved.Run.ID {
+		t.Fatalf("finished scan restarted on reopen: %+v", got)
+	}
 	if h := checkedTipTest(t, a).tip(); h.Rows != 171 || h.Total != 850000000000 || h.Height != 170 {
 		t.Fatal(h)
 	}

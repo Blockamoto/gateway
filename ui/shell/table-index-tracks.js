@@ -67,7 +67,8 @@
       r.live.setAttribute('aria-checked',String(d.automatic));
       const def=r.definition;
       def.coverage=checked.map(x=>({start_height:x.from,end_height:x.to}));
-      def.pending=pending;def.armed=d.automatic;
+      // Automatic lookups follow saved rows. They have no armed block range.
+      def.pending=pending;
       def.epoch=(def.epoch||0)+1;
       redraw();
     }

@@ -99,6 +99,63 @@ async function run(){
     await screenshot('-start');
     assert.equal(await track('transactions.offset').count(),0);
     for(const name of names)await track(name).waitFor({state:'visible'});
+    if(stage==='armed-ranges'){
+      const tip=(await api('index/progress')).header_fields.through;
+      assert(tip>170);
+      const selected=[...names,'state.utxo'];
+      const request=async id=>JSON.parse(await track(id).locator('canvas').getAttribute('data-requested')||'null');
+      const waitForRange=async(id,expected)=>{
+        await until(async()=>JSON.stringify(await request(id))===JSON.stringify(expected));
+      };
+      const review=async(from,to)=>{
+        await hit(tl.locator('.tf-track-start'));
+        const box=ws.locator('dialog.tf-track-confirm[open]');await box.waitFor();
+        const rows=box.locator('.tf-review-fields li');
+        assert.equal(await rows.count(),selected.length);
+        const limit=to===tip?'tip ('+tip.toLocaleString('en-US')+')':String(to);
+        for(const id of selected){
+          const name=await track(id).locator('.tf-track-name').textContent();
+          const row=rows.filter({hasText:name});
+          const label=id==='state.utxo'?'From genesis to '+(to===tip?limit:'block '+limit):
+            'Global · '+from+' – '+limit;
+          assert.equal(await row.locator('.tf-review-range').textContent(),label,name);
+        }
+        await screenshot('-review-'+from);
+        await hit(box.getByRole('button',{name:'Cancel',exact:true}));
+        await box.waitFor({state:'hidden'});
+        console.log('PASS five tracks in Play review',width,from,to);
+      };
+      const check=async(from,to)=>{
+        assert.equal((await status()).armed,selected.length);
+        for(const id of selected){
+          const expected={from:id==='state.utxo'?0:from,to};
+          await waitForRange(id,expected);
+        }
+        for(const id of ['source.block','source.header'])assert.equal(await request(id),null);
+      };
+      for(const id of selected)await arm(track(id),true);
+      await current.scrollIntoViewIfNeeded();await screenshot('-armed');
+      await review(0,tip);await check(0,tip);
+      await range(168,170);await review(168,170);await check(168,170);
+      // UTXO always starts at genesis. Live extends its end past Global Out.
+      const setLive=async name=>{
+        await hit(current.locator('.tf-live'));
+        await hit(el('tf-live-dialog').getByRole('button',{name,exact:true}));
+      };
+      await setLive('Turn on Live');
+      await waitForRange('state.utxo',{from:0,to:tip});
+      await waitForRange('locators.inputs',{from:168,to:170});
+      await setLive('Turn off Live');await check(168,170);
+      await hit(el('tf-global-range'));await hit(ws.locator('.tf-range-reset'));
+      await check(0,tip);
+      await arm(full,true);await waitForRange('source.block',{from:0,to:tip});
+      await arm(full,false);
+      await arm(track('locators.inputs'),false);
+      await waitForRange('locators.inputs',null);
+      assert.deepEqual(await request('locators.outputs'),{from:0,to:tip});
+      await arm(track('locators.inputs'),true);await check(0,tip);
+      assert.deepEqual(errors,[]);console.log('PASS mixed UTXO and lookup selection',width);return;
+    }
     if(stage==='utxo-request'){
       const canvas=current.locator('canvas'),key=current.locator('.tf-arm');
       const tip=(await api('index/progress')).header_fields.through;

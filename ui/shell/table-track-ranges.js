@@ -107,6 +107,15 @@
   function effective({from,to,keep}){
     return {from:keep&&Number.isSafeInteger(to)?Math.max(from,to-keep+1):from,to};
   }
+  // Timeline and Play share the same bounds, including the implicit 0–tip
+  // selection. Live can pass a global Out, but a local Through is a hard stop.
+  function resolveRange(marks,local,historyFrom,live,tip){
+    const from=historyFrom??local?.from??marks?.in??0;
+    const limit=local?local.to:marks?.out;
+    const pastOut=!local&&live&&limit!=null;
+    return {from,to:pastOut?tip:limit??tip,cap:limit!=null&&!pastOut,
+      ...(pastOut?{backfill:limit}:{})};
+  }
   function requestWindow(marks,d,tip){
     if(d.running&&Number.isSafeInteger(d.running.from)&&Number.isSafeInteger(d.running.to))
       return effective(d.running);
@@ -115,17 +124,8 @@
     // Ordinary fields can still preview an explicit local range before arming.
     if(!d.armed&&(d.historyFrom!=null||!d.local))return null;
     if(d.mixed||d.mixedKeep||!d.local&&d.mixedLive&&marks?.out!=null)return null;
-    if(d.historyFrom!=null){
-      if(!d.local&&marks?.valid===false)return null;
-      const to=(d.local?d.local.to:marks?.out)??tip;
-      return Number.isSafeInteger(to)&&d.historyFrom<=to?{from:d.historyFrom,to}:null;
-    }
-    if(d.local){
-      const {from,to}=d.local,end=to??tip;
-      return Number.isSafeInteger(end)&&from<=end?effective({from,to:end,keep:d.keep}):null;
-    }
-    if(marks?.valid===false||!d.keep&&(!marks?.valid||marks.in==null&&marks.out==null))return null;
-    const from=marks?.in??0,to=d.live?tip:marks?.out??tip;
+    if(!d.local&&marks?.valid===false)return null;
+    const {from,to}=resolveRange(marks,d.local,d.historyFrom,d.live,tip);
     return Number.isSafeInteger(to)&&from<=to?effective({from,to,keep:d.keep}):null;
   }
   function draw(canvas,d,{view,block,marks,healthy,tip}){
@@ -282,13 +282,10 @@
     const text=p=>fmt(p.from)+' – '+(p.to===null?'tip':fmt(p.to));
     function proposal(id,end,endHash,live=false){
       const own=local(id),marks=layout.markedRange()||{};
-      // An explicit local Through remains a hard stop. Live follows beyond a
-      // global Out. Keep the selected historical boundary for verification.
-      const choice=own||global(),from=history.get(id)?.historyFrom??choice.from;
-      const limit=choice.to,pastOut=!own&&live&&limit!==null;
-      const to=pastOut?end:limit??end;
-      return {id,from,to,cap:limit!==null&&!pastOut,
-        ...(pastOut?{backfill:limit,backfill_hash:marks.out_hash||undefined}:{}),
+      const bounds=resolveRange(marks,own,history.get(id)?.historyFrom,live,end);
+      const {from,to}=bounds;
+      return {id,...bounds,
+        ...(bounds.backfill!=null?{backfill_hash:marks.out_hash||undefined}:{}),
         from_hash:!own&&from===marks.in&&marks.in_hash|| (from===end?endHash:undefined),
         to_hash:!own&&to===marks.out&&marks.out_hash|| (to===end?endHash:undefined)};
     }

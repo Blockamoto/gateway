@@ -97,6 +97,24 @@ assert.deepEqual(JSON.parse(requested.canvas.dataset.requested),r(5,10));
 // A required origin describes a dependency. It does not request a scan.
 const coin={name:'UTXO Set',historyFrom:0,armed:false,coverage:[]};
 const selection={valid:true,in:168,out:170};
+// The default is a real Play range. A mark is optional.
+const defaultSelection={valid:true,in:null,out:null};
+for(const track of [single,coin]){
+  const armed={...track,armed:true};
+  for(const marks of [undefined,defaultSelection]){
+    const preview=render(armed,{selection:marks});
+    assert.equal(preview.outlines.length,1,track.name+' should preview the default range when armed');
+    assert.deepEqual(JSON.parse(preview.canvas.dataset.requested),r(0,219));
+    assert.equal(render({...track,armed:false},{selection:marks}).outlines.length,0);
+  }
+  assert.equal(render(armed,{selection:{valid:false}}).outlines.length,0);
+  assert.deepEqual(JSON.parse(render({...armed,live:true},{selection}).canvas.dataset.requested),
+    r(track.historyFrom??168,219),'Live follows beyond a global Out');
+  assert.deepEqual(JSON.parse(render({...armed,live:true,local:r(0,100)},{selection}).canvas.dataset.requested),
+    r(0,100),'A local Through still caps Live');
+}
+assert.deepEqual(JSON.parse(render({...single,armed:true,keep:12,live:true},{selection:defaultSelection}).canvas.dataset.requested),r(208,219));
+assert.equal(render({...single,armed:true,mixed:true},{selection:defaultSelection}).outlines.length,0);
 for(const local of [null,r(0,42)]){
   const idle=render({...coin,local},{selection});
   assert.equal(idle.canvas.dataset.requested,undefined,'idle UTXO should have no requested range');

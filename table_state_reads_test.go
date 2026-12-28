@@ -8,11 +8,63 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
+
+	"./internal/leveldb"
+	"./internal/leveldb/util"
 )
 
 // Hide the concrete database to use the serialized fallback on exactly
 // the same state and rows, regardless of the test machine's CPU count.
 type serialStateReader struct{ stateReader }
+
+// A full catch-up rewrites many more tables than survive at the tip. Once
+// compaction drops the last coin, the table's cached filters and index should
+// also disappear, even when the cache has spare capacity.
+func TestStateReadRetiresObsoleteTables(t *testing.T) {
+	a, _, _ := readyFixture(t, 1)
+	fieldTest(t, a)
+	p := windowPin(t, a)
+	p.live = false
+	store, err := openTableState(t.Context(), p, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.close()
+	db := store.db
+	cacheBytes := func() int {
+		t.Helper()
+		var s leveldb.DBStats
+		if err := db.Stats(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s.BlockCacheSize
+	}
+	key := []byte("compaction-test")
+	if err := db.Put(key, []byte("present"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CompactRange(util.Range{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := db.Get(key, stateIngestRead); err != nil || string(got) != "present" || cacheBytes() == 0 {
+		t.Fatalf("failed to warm table metadata, got %q, error %v", got, err)
+	}
+	if err := db.Delete(key, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CompactRange(util.Range{}); err != nil {
+		t.Fatal(err)
+	}
+	// LevelDB frees obsolete table references asynchronously.
+	deadline := time.Now().Add(5 * time.Second)
+	for cacheBytes() > 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("retired tables still occupy %d cache bytes", cacheBytes())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
 
 func TestStateReadResourceLimits(t *testing.T) {
 	for _, c := range []struct {

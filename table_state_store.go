@@ -289,6 +289,10 @@ func openTableState(ctx context.Context, p tableStorePin, write bool) (*tableSta
 	if write {
 		available, limit := stateSystemResources()
 		opts.BlockCacheCapacity, opts.OpenFilesCacheCapacity = stateWriterCache(available, debug.SetMemoryLimit(-1), limit)
+		// Compaction replaces tables continually during catch-up. Retire
+		// their filters and indexes when the last table reference is gone
+		// so the cache budget stays available to the current set.
+		opts.BlockCacheEvictRemoved = true
 	}
 	db, e := leveldb.Open(st, opts)
 	if e != nil {

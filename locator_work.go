@@ -4,34 +4,83 @@ import (
 	"./internal/updateapply"
 	"context"
 	"fmt"
+	"io"
 	"os"
-	"slices"
 )
 
 // The existing field-run controller owns Play, pause, restart, Live, permission
 // to fetch and retention. There is no autonomous locator crawler. Input bytes
 // are shared by the tracks that actually approved this range and source.
 func (h locatorHead) checkCoverage(ctx context.Context, p tableStorePin, v blockHashLookup) error {
-	for _, part := range slices.Concat(h.Pieces, h.Runs) {
+	for _, part := range h.Pieces {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if !part.Search {
-			t, err := v.at(part.To)
-			if err != nil || !t.LocalHeader || t.HashDisplay != part.Tip {
-				return errLocatorStale
-			}
+		t, err := v.at(part.To)
+		if err != nil || !t.LocalHeader || t.HashDisplay != part.Tip {
+			return errLocatorStale
 		}
-		path := locatorPath(p, h.ID, part.Name+".loc")
-		if err := updateapply.CheckPath(path); err != nil {
+	}
+	return h.checkFiles(ctx, p)
+}
+
+// Validate one directory snapshot per track. Rewalking every parent of
+// every piece on each turn gets progressively more expensive during catch-up.
+// The actual piece reader still checks its own path and verifies its bytes.
+func (h locatorHead) checkFiles(ctx context.Context, p tableStorePin) error {
+	if len(h.Pieces)+len(h.Runs) == 0 {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	path := locatorPath(p, h.ID, "")
+	if err := updateapply.CheckPath(path); err != nil {
+		return err
+	}
+	dir, err := os.Open(path)
+	if err != nil {
+		return errLocatorDamage
+	}
+	defer dir.Close()
+	opened, err := dir.Stat()
+	if err != nil || !opened.IsDir() {
+		return errLocatorDamage
+	}
+	want := make(map[string]int64, len(h.Pieces)+len(h.Runs))
+	for _, parts := range [][]locatorPiece{h.Pieces, h.Runs} {
+		for _, part := range parts {
+			want[part.Name+".loc"] = part.bytes(h.ID)
+		}
+	}
+	for len(want) > 0 {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-		info, err := os.Lstat(path)
-		if err != nil || !info.Mode().IsRegular() || info.Size() != part.bytes(h.ID) {
+		entries, e := dir.ReadDir(256)
+		for _, entry := range entries {
+			size, ok := want[entry.Name()]
+			if !ok {
+				continue
+			}
+			info, err := entry.Info()
+			if err != nil || !windowRegularFile(info) || info.Size() != size {
+				return errLocatorDamage
+			}
+			delete(want, entry.Name())
+		}
+		if e != nil && (e != io.EOF || len(want) > 0) {
 			return errLocatorDamage
 		}
 	}
-	return nil
+	if err := updateapply.CheckPath(path); err != nil {
+		return err
+	}
+	current, err := os.Lstat(path)
+	if err != nil || !os.SameFile(opened, current) {
+		return errLocatorDamage
+	}
+	return ctx.Err()
 }
 
 func (f *fieldRunner) readLocatorSources(ctx context.Context, v blockHashLookup) error {

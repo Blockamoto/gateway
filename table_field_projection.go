@@ -15,6 +15,7 @@ import (
 type fieldProjectionGroup struct {
 	from, end           int64
 	only, used, spilled bool
+	bulkState           bool
 	peers               *tablePeerBudget
 	batches             []*locatorBatch
 	indices             []int
@@ -26,14 +27,21 @@ type fieldProjectionGroup struct {
 }
 
 func (g *fieldProjectionGroup) full() bool {
-	return g != nil && (g.rawBytes >= 64<<20 || g.state != nil && g.state.charge >= 12<<20)
+	if g == nil {
+		return false
+	}
+	limit := int64(12 << 20)
+	if g.bulkState {
+		limit = 24 << 20
+	}
+	return g.rawBytes >= 64<<20 || g.state != nil && g.state.charge >= limit
 }
 func (g *fieldProjectionGroup) project(ctx context.Context, b *blockView, columns ...tableProjection) error {
 	if b.Height != g.from+int64(len(g.display)/32) || b.Height > g.end {
 		return errStateChanged
 	}
 	if g.state != nil {
-		rule, err := g.state.coins(b)
+		rule, err := g.state.coinProjection(ctx, b)
 		if err != nil {
 			g.stateErr = err
 			return err
@@ -88,6 +96,13 @@ func (f *fieldRunner) advanceProjections(ctx context.Context, c fieldCandidate) 
 		g.batches = append(g.batches, &locatorBatch{ID: id, From: c.at})
 	}
 	task, _ := ctx.Value(fieldWorkKey{}).(fieldWorkBoundary)
+	// Amortize synchronous state and locator publishes during local catch-up.
+	// Leave peer, live-edge and column scheduling at their usual limits.
+	// The per-block cancellation checks and staging ceiling still apply.
+	if g.state != nil && g.only && !c.peers && !c.live && !c.ahead && !task.deadline.IsZero() {
+		g.bulkState = true
+		task.deadline = task.deadline.Add(550 * time.Millisecond)
+	}
 	task.group = g
 	ctx = context.WithValue(ctx, fieldWorkKey{}, task)
 	var err error

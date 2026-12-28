@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -190,6 +191,23 @@ func (d *tableStateDB) check(p tableStorePin) error {
 	return d.files.check()
 }
 
+// These are lazy ceilings for the single active writer. A read-only preview
+// keeps the small defaults. BlockCacheCapacity counts cached bytes, not the
+// total process heap. Leave headroom for the parser, write buffers and GC.
+func stateWriterCache(available uint64, memoryLimit int64, fileLimit uint64) (int, int) {
+	if available == 0 {
+		available = 2 << 30
+	}
+	if memoryLimit > 0 {
+		available = min(available, uint64(memoryLimit))
+	}
+	mb := max(uint64(32), min(uint64(1536), available>>23))
+	// Leave at least half the OS limit for the archive, locator merges,
+	// journals, other concurrent queries and the rest of the client.
+	files := max(uint64(1), min(uint64(4096), fileLimit/2))
+	return int(mb) << 20, int(files)
+}
+
 func openTableState(ctx context.Context, p tableStorePin, write bool) (*tableStateDB, error) {
 	inv, e := inspectState(ctx, p)
 	if e != nil {
@@ -267,6 +285,10 @@ func openTableState(ctx context.Context, p tableStorePin, write bool) (*tableSta
 		// but make opening an inactive set for one lookup more expensive.
 		WriteBuffer: 32 << 20, CompactionTableSize: 8 << 20, DisableLargeBatchTransaction: true,
 		CompactionTotalSize: 48 << 20, CompactionTotalSizeMultiplier: 5,
+	}
+	if write {
+		available, limit := stateSystemResources()
+		opts.BlockCacheCapacity, opts.OpenFilesCacheCapacity = stateWriterCache(available, debug.SetMemoryLimit(-1), limit)
 	}
 	db, e := leveldb.Open(st, opts)
 	if e != nil {

@@ -29,8 +29,10 @@ var stateHeadKey = []byte("head")
 
 // Every new key needs an absence check. These effectively random probes
 // across overlapping key ranges do not identify reusable read hotspots.
-// Keep ordinary size-based compaction and all integrity checks enabled.
-var stateIngestRead = &opt.ReadOptions{NoSeekCompaction: true}
+// Reserve the block cache for table indexes and Bloom filters. Filling it
+// with one-off data pages displaces the metadata needed by every probe.
+// This reader still verifies checksums and uses existing cached pages.
+var stateIngestRead = &opt.ReadOptions{NoSeekCompaction: true, DontFillCache: true}
 
 // Frames contains one base plus at most Depth reversible changes. The first
 // frame is never itself undone. No funding transaction is needed for a rewind.

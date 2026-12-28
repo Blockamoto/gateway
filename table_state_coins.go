@@ -3,6 +3,7 @@ package main
 // The Bitcoin-specific rule. It only decides what state a transaction
 // creates or retires. The Table engine owns order, undo and persistence.
 import (
+	"context"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
@@ -88,6 +89,10 @@ func decodeCurrentCoin(p statePolicy, d []byte, height int64) (currentCoin, erro
 }
 
 func (batch *stateBatch) coins(b *blockView) (tableProjection, error) {
+	return batch.coinProjection(context.Background(), b)
+}
+
+func (batch *stateBatch) coinProjection(ctx context.Context, b *blockView) (tableProjection, error) {
 	var s tableProjection
 	p := batch.head.Policy
 	t, e := batch.begin(b.Height, b.Hash, b.PreviousBlockHash)
@@ -99,13 +104,15 @@ func (batch *stateBatch) coins(b *blockView) (tableProjection, error) {
 	}
 	// Each input except the coinbase can retire a row. Each output can
 	// add one. Eligibility and ordering are still checked for every row.
-	t.reserve(b.InputCount + b.OutputCount - 1)
+	rows := b.InputCount + b.OutputCount - 1
+	t.reserve(rows)
+	q := batch.readQueue(ctx, rows)
 	var ins, outs, reward, fees uint64
 	s.transaction = func(tx *transactionView) error {
 		if tx.Coinbase != (tx.Index == 0) || tx.Index < 0 || tx.Index >= 1<<16 || len(tx.Inputs) == 0 || len(tx.Outputs) == 0 || tx.Coinbase && len(tx.Inputs) != 1 {
 			return fmt.Errorf("unexpected transaction structure at block %d", b.Height)
 		}
-		ins, outs = 0, 0
+		outs = 0
 		return nil
 	}
 	s.input = func(tx *transactionView, i int, in *inputView) error {
@@ -119,26 +126,24 @@ func (batch *stateBatch) coins(b *blockView) (tableProjection, error) {
 		if e != nil {
 			return e
 		}
-		v, e := batch.read(k)
-		if e != nil {
-			return e
-		}
-		if v == nil {
-			return fmt.Errorf("transaction %d input %d has no live previous output or spends it twice", tx.Index, i)
-		}
-		old, e := decodeCurrentCoin(p, v, b.Height)
-		if e != nil {
-			return e
-		}
-		if old.Tx == 0 && b.Height-old.Height < 100 {
-			return fmt.Errorf("immature coinbase in transaction %d, input %d", tx.Index, i)
-		}
-		if old.Amount > utxoMaxMoney-ins || old.Amount > t.frame.Total {
-			return fmt.Errorf("invalid previous amount in transaction %d", tx.Index)
-		}
-		ins += old.Amount
-		t.frame.Total -= old.Amount
-		return t.set(k, v, nil)
+		return q.add(k, func(v []byte) error {
+			if v == nil {
+				return fmt.Errorf("transaction %d input %d has no live previous output or spends it twice", tx.Index, i)
+			}
+			old, e := decodeCurrentCoin(p, v, b.Height)
+			if e != nil {
+				return e
+			}
+			if old.Tx == 0 && b.Height-old.Height < 100 {
+				return fmt.Errorf("immature coinbase in transaction %d, input %d", tx.Index, i)
+			}
+			if old.Amount > utxoMaxMoney-ins || old.Amount > t.frame.Total {
+				return fmt.Errorf("invalid previous amount in transaction %d", tx.Index)
+			}
+			ins += old.Amount
+			t.frame.Total -= old.Amount
+			return t.set(k, v, nil)
+		})
 	}
 	s.output = func(tx *transactionView, i int, out *outputView) error {
 		if out.N != i || out.ValueSats > utxoMaxMoney-outs {
@@ -157,43 +162,51 @@ func (batch *stateBatch) coins(b *blockView) (tableProjection, error) {
 		if e != nil {
 			return e
 		}
-		old, e := batch.read(k)
-		if e != nil {
-			return e
-		}
-		if old != nil {
-			prior, e := decodeCurrentCoin(p, old, b.Height)
-			if e != nil {
-				return e
+		return q.add(k, func(old []byte) error {
+			if old != nil {
+				prior, e := decodeCurrentCoin(p, old, b.Height)
+				if e != nil {
+					return e
+				}
+				h, ok := bip30ReplacementHeight(prior.Height)
+				if !ok || !tx.Coinbase || prior.Tx != 0 || h != b.Height || !bitcoinBIP30Repeat(b.Height, b.Hash) || prior.Amount > t.frame.Total {
+					return fmt.Errorf("a live outpoint would be overwritten at transaction %d, output %d", tx.Index, i)
+				}
+				t.frame.Total -= prior.Amount
 			}
-			h, ok := bip30ReplacementHeight(prior.Height)
-			if !ok || !tx.Coinbase || prior.Tx != 0 || h != b.Height || !bitcoinBIP30Repeat(b.Height, b.Hash) || prior.Amount > t.frame.Total {
-				return fmt.Errorf("a live outpoint would be overwritten at transaction %d, output %d", tx.Index, i)
+			// A miner's fees may be credited before the inputs are debited. Check
+			// the aggregate bound at the end of the block, after processing all fees.
+			if p.Amounts {
+				t.frame.Total += out.ValueSats
 			}
-			t.frame.Total -= prior.Amount
-		}
-		// A miner's fees may be credited before the inputs are debited. Check
-		// the aggregate bound at the end of the block, after processing all fees.
-		if p.Amounts {
-			t.frame.Total += out.ValueSats
-		}
-		coin := currentCoin{b.Height, tx.Index, out.ValueSats, script}
-		return t.set(k, old, coin.encode(p))
+			coin := currentCoin{b.Height, tx.Index, out.ValueSats, script}
+			return t.set(k, old, coin.encode(p))
+		})
 	}
 	s.endTx = func(tx *transactionView) error {
 		if tx.Coinbase {
 			reward = outs
 			return nil
 		}
-		if p.Amounts {
-			if outs > ins || ins-outs > utxoMaxMoney-fees {
+		if !p.Amounts {
+			return nil
+		}
+		// Output totals are known as soon as the row is visited. Input
+		// totals are known only after its queued lookups have been applied.
+		total := outs
+		return q.add("", func([]byte) error {
+			if total > ins || ins-total > utxoMaxMoney-fees {
 				return fmt.Errorf("transaction %d spends more than its inputs or exceeds the fee limit", tx.Index)
 			}
-			fees += ins - outs
-		}
-		return nil
+			fees += ins - total
+			ins = 0
+			return nil
+		})
 	}
 	s.finish = func() error {
+		if e := q.flush(); e != nil {
+			return e
+		}
 		if p.Amounts && (reward > subsidyAtHeight(b.Height)+fees || t.frame.Total > utxoMaxMoney) {
 			return fmt.Errorf("invalid block reward or unspent total")
 		}

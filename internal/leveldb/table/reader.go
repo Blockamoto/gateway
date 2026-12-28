@@ -844,8 +844,9 @@ func (r *Reader) find(key []byte, filtered bool, ro *opt.ReadOptions, noValue bo
 
 	dataBH, n := decodeBlockHandle(index.Value())
 	if n == 0 {
-		r.err = r.newErrCorruptedBH(r.indexBH, "bad data block handle")
-		return nil, nil, r.err
+		// find holds only a read lock. Keep the failure local to this
+		// lookup so parallel readers cannot race on the shared error.
+		return nil, nil, r.newErrCorruptedBH(r.indexBH, "bad data block handle")
 	}
 
 	// The filter should only used for exact match.
@@ -879,8 +880,7 @@ func (r *Reader) find(key []byte, filtered bool, ro *opt.ReadOptions, noValue bo
 
 		dataBH, n = decodeBlockHandle(index.Value())
 		if n == 0 {
-			r.err = r.newErrCorruptedBH(r.indexBH, "bad data block handle")
-			return nil, nil, r.err
+			return nil, nil, r.newErrCorruptedBH(r.indexBH, "bad data block handle")
 		}
 
 		data = r.getDataIter(dataBH, nil, r.verifyChecksum, !ro.GetDontFillCache())
@@ -982,8 +982,7 @@ func (r *Reader) OffsetOf(key []byte) (offset int64, err error) {
 	if index.Seek(key) {
 		dataBH, n := decodeBlockHandle(index.Value())
 		if n == 0 {
-			r.err = r.newErrCorruptedBH(r.indexBH, "bad data block handle")
-			return
+			return 0, r.newErrCorruptedBH(r.indexBH, "bad data block handle")
 		}
 		offset = int64(dataBH.offset)
 		return

@@ -250,10 +250,13 @@ func (r *indexRows) uint32(fn tableexpr.Formula) (uint32, error) {
 	}
 	return uint32(n), nil
 }
-func (r *indexRows) position(data []byte, verified int, pinned bool) ([]byte, error) {
+func (r *indexRows) position(data []byte, verified, size int, pinned bool) ([]byte, error) {
 	n := r.program.start(&r.Row)
 	if r.Err != nil {
 		return nil, r.Err
+	}
+	if !pinned && (verified < 81 || size <= 0 || n < uint64(verified) || n-uint64(verified) >= uint64(size)) {
+		return nil, errors.New("the position formula must return a byte inside its own row")
 	}
 	if n < 81 || n >= uint64(len(r.Raw)) || pinned && int(n) != verified {
 		return nil, errLocatorDamage

@@ -354,7 +354,9 @@
               missing.slice(0,4).map(label).join(', ')+(missing.length>4?', …':'')+')':'');
             const bytes=id==='blocks.transaction_count'?number(n*4)+' bytes of counts plus receipts':
               id==='transactions.offset'?'4 bytes per transaction plus block counts and receipts':
-              id==='transactions.txid'?'32 bytes per transaction plus block counts and receipts':'';
+              id==='transactions.txid'?'32 bytes per transaction plus block counts and receipts':
+              id==='outputs.value_sats'?'Output history · 8 bytes per value plus shared boundaries and receipts. Spends keep their original values.':
+              id==='outputs.script_pubkey'?'Output history · raw locking scripts with lengths and shared boundaries. Spends keep their original scripts.':'';
             const mode=restore!==null?'Saved undo restores this checkpoint without downloading earlier blocks.':
               state.coin?win.GatewayCoins.track.detail:id==='source.block'?'':state.locator?win.GatewayLocators.tracks.find(t=>t.id===id)?.detail:bytes;
             note=[note,plan,mode].filter(Boolean).join(' · ');
@@ -521,6 +523,78 @@
       track.summary.replaceWith(menu);
       menu.append(track.summary,node('span','⋯'));
     }
+    // The parent's scope is the rendered hierarchy, including collapsed
+    // descendants. Keep it out of range calculations. Header sync has its
+    // own receipt and Raw Blocks still needs a reviewed Play request.
+    let groupPending=false;
+    function blockStates(track,key,states){
+      const members=track.blockIds.map(id=>{
+        if(id!=='source.header')return states?.get(id)||jobs.state(id);
+        const h=jobs.headerView();
+        return {id,...h,armLocked:h.pending,liveLocked:h.pending};
+      }).filter(s=>s.available);
+      const applicable=members.filter(s=>key==='arm'||s.historyFrom==null&&s.armed);
+      const editable=applicable.filter(s=>!(key==='arm'?s.armLocked:s.liveLocked||s.busy));
+      const selected=applicable.filter(s=>active(s,key)).length;
+      return {applicable,editable,selected};
+    }
+    async function toggleBlocks(track,key){
+      if(groupPending||jobs.admitting?.())return;
+      const {editable}=blockStates(track,key);
+      if(!editable.length){paint();return;}
+      const on=editable.some(s=>!active(s,key));
+      const changes=editable.filter(s=>active(s,key)!==on);
+      const applies=id=>changes.some(s=>s.id===id);
+      groupPending=true;paint();
+      try{
+        if(applies('source.header'))await jobs.setHeaders(key==='arm'?(on?'once':'pause'):(on?'resume':'once'));
+        const change=id=>{
+          const s=jobs.state(id);
+          if(!s.available||active(s,key)===on)return;
+          if(key==='arm'){if(!s.armLocked)return jobs.arm(id,on);}
+          else if(s.armed&&!s.liveLocked&&!s.busy)return jobs.live(id,on,on?s.keep:0);
+        };
+        if(applies('source.block')){
+          await change('source.block');
+          if(active(jobs.state('source.block'),key)!==on)throw Error('Raw Blocks changed. Check the track and try again.');
+        }
+        // A parent disarm is selection only. It never deletes saved bytes.
+        batch(changes.map(s=>s.id).filter(id=>id!=='source.header'&&id!=='source.block'),change);
+      }catch(e){layout.notice(e.message);}
+      finally{groupPending=false;paint();}
+    }
+    function makeBlocks(track,ids){
+      track.blockIds=ids;
+      const actions=node('div',null,'tf-track-actions');
+      for(const key of ['arm','live']){
+        const control=layout.switchButton(key,key==='arm'?'Arm Blocks':'Live Blocks');
+        control.classList.add('tf-'+key);
+        control.onchange=()=>toggleBlocks(track,key);
+        track[key]=control;
+        actions.append(control);
+      }
+      track.title.append(actions);
+    }
+    function syncBlocks(track,states){
+      for(const key of ['arm','live']){
+        const control=track[key],arm=key==='arm';
+        const {applicable,editable,selected}=blockStates(track,key,states);
+        const all=selected>0&&selected===applicable.length;
+        control.checked=all;
+        control.indeterminate=selected>0&&!all;
+        control.disabled=groupPending||jobs.admitting?.()||!editable.length;
+        const on=editable.some(s=>!active(s,key));
+        const action=arm?(on?'Arm':'Disarm'):(on?'Enable Live for':'Disable Live for');
+        const locked=applicable.length-editable.length;
+        control.title=selected+' of '+applicable.length+(arm?' armed. ':' live. ')+
+          (groupPending?'Saving selection…':!applicable.length?'Arm tracks first.':
+          !editable.length?'Stop the run to make changes.':
+          action+(arm?' the available tracks below. Saved data stays in place.':' the armed tracks below. Existing Live limits stay in place.')+
+          (locked?' Running tracks keep their settings.':'')+' Header changes apply now. Play reviews new work.');
+        control.setAttribute('aria-description',control.title);
+        if(!arm){track.definition.live=all;track.definition.mixedLive=control.indeterminate;}
+      }
+    }
     function makeHeaders(track){
       const actions=node('div',null,'tf-track-actions');
       const arm=track.arm=layout.switchButton('arm','Arm Block Headers');
@@ -571,6 +645,7 @@
       track.group=group;
     }
     function sync(track,states){
+      if(track.blockIds)return syncBlocks(track,states);
       if(!track.controlIds)return;
       const members=track.controlIds.map(id=>states.get(id));
       const raw=states.get('source.block');
@@ -666,7 +741,7 @@
           'Close this window to review a new range.';
       }else validate();
     }
-    return {make,sync,makeHeaders,syncHeaders,stats,review,update,ranges,stop:()=>jobs.stop(),control:(...args)=>jobs.control(...args),isBatch:()=>redrawing,
+    return {coinOptions,make,sync,makeBlocks,makeHeaders,syncHeaders,stats,review,update,ranges,stop:()=>jobs.stop(),control:(...args)=>jobs.control(...args),isBatch:()=>redrawing,
       tip(n,hash){
         if(tip===n&&tipHash===hash)return;
         tip=n;tipHash=hash;jobs.tip(n,hash);update();

@@ -229,7 +229,7 @@ func (q *locatorBatch) projection(b *blockView, raw []byte, proof *verifiedBlock
 		}
 		if q.ID == locatorTransactions {
 			var e error
-			data, e = r.position(data, tx.wireOffset, pinned)
+			data, e = r.position(data, tx.wireOffset, tx.Size, pinned)
 			if e != nil {
 				return e
 			}
@@ -251,7 +251,7 @@ func (q *locatorBatch) projection(b *blockView, raw []byte, proof *verifiedBlock
 		s.input = func(_ *transactionView, i int, in *inputView) error {
 			r.input(i, in)
 			var err error
-			data, err = r.position(data, in.wireOffset, pinned)
+			data, err = r.position(data, in.wireOffset, in.wireBytes, pinned)
 			r.V[rvPriorInput] += uint64(in.wireBytes)
 			return err
 		}
@@ -259,7 +259,7 @@ func (q *locatorBatch) projection(b *blockView, raw []byte, proof *verifiedBlock
 		s.output = func(_ *transactionView, i int, out *outputView) error {
 			r.output(i, out)
 			var err error
-			data, err = r.position(data, out.wireOffset, pinned)
+			data, err = r.position(data, out.wireOffset, out.wireBytes, pinned)
 			r.V[rvPriorOutput] += uint64(out.wireBytes)
 			return err
 		}
@@ -307,7 +307,9 @@ func (q *locatorBatch) projection(b *blockView, raw []byte, proof *verifiedBlock
 		if e != nil {
 			return e
 		}
-		if e = decoded.checkOrder(q.ID); e != nil {
+		// Custom locators may refer to different bytes of each row. Only
+		// the reviewed record starts imply a minimum distance between them.
+		if e = decoded.checkPositions(q.ID, pinned); e != nil {
 			return e
 		}
 		q.Blocks = append(q.Blocks, data)
@@ -389,6 +391,10 @@ func (b locatorBlock) boundary(tx int) int {
 }
 
 func (b locatorBlock) checkOrder(id string) error {
+	return b.checkPositions(id, true)
+}
+
+func (b locatorBlock) checkPositions(id string, recordStart bool) error {
 	if b.children && b.boundaryWidth > 0 {
 		prev := 0
 		for i := 1; i <= b.transactions; i++ {
@@ -404,6 +410,9 @@ func (b locatorBlock) checkOrder(id string) error {
 		minLen = 41
 	} else if id == locatorOutputs {
 		minLen = 9
+	}
+	if !recordStart {
+		minLen = 1
 	}
 	prev := 81 - minLen
 	for i := 0; i < len(b.positions); i += 3 {

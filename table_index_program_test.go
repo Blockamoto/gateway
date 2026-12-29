@@ -82,6 +82,46 @@ func TestRC11WireIndexPrograms(t *testing.T) {
 	}
 	t.Log("Block 170 matched for all four copies. Changing the function moved the positions by one byte and the new filter emitted no spends.")
 }
+func TestRC11CustomRowBounds(t *testing.T) {
+	_, _, raw := readyFixture(t, 170)
+	b, e := parseBlockAtTarget(columnTarget(170, raw[170][:80]), raw[170], "fixture", false)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, tc := range []struct {
+		expr  string
+		valid bool
+	}{
+		{"IF(output_index == 0, script_offset + script_length - 1, script_offset - 9)", true},
+		{"script_offset + script_length", false},
+		{"script_offset - 10", false},
+	} {
+		d := editIndex(locatorOutputs)
+		d.Fields["start"] = tc.expr
+		prog, e := compileIndex(d)
+		if e != nil {
+			t.Fatal(e)
+		}
+		q := &locatorBatch{ID: prog.id, From: 170, program: prog}
+		if e := appendLocatorBlock(&b, q); (e == nil) != tc.valid {
+			t.Fatalf("%s: %v", tc.expr, e)
+		}
+		if tc.valid {
+			set, e := decodeLocatorBlock(q.ID, q.Blocks[0])
+			if e != nil {
+				t.Fatal(e)
+			}
+			first, end, _, e := set.at(1, 0)
+			if e != nil || first != 409 || end != 410 {
+				t.Fatal(first, end, e)
+			}
+			if set.checkOrder(locatorOutputs) == nil {
+				t.Fatal("record starts must obey their minimum distances")
+			}
+		}
+	}
+}
+
 func TestRC11RuleCopies(t *testing.T) {
 	for _, edit := range []bool{false, true} {
 		d := editIndex(coinTrack)

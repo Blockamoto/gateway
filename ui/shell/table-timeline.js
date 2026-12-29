@@ -149,6 +149,7 @@
     const controls=win.GatewayTableTrackControls.create({
       doc,button,node,jobs,layout,titles,columns:()=>columns,paint,refreshRetained
     });
+    const recipes=win.GatewayIndexRecipes?.create({doc,node,button,jobs,layout});
     const tools=node('div',null,'tf-ruler-tools');
     const fold=button('fold-tracks',null,()=>{
       const show=!Array.from(branches.keys()).some(id=>expanded.has(id));
@@ -308,6 +309,10 @@
       title.append(label);
       if(f.locator||f.coin){
         label.setAttribute('aria-haspopup','dialog');
+        if(recipes){
+          const edit=button(null,'ƒx',()=>recipes.open(f.id),'View recipe for '+f.name,'tf-recipe-link');
+          edit.setAttribute('aria-haspopup','dialog');title.append(edit);
+        }
         if(f.coin)row.dataset.coin='true';else row.dataset.locator='true';
       }
       if(relocated||f.origin){
@@ -355,6 +360,23 @@
       // Both source tracks can move past any user-defined fields.
       for(const f of positions.rows('sources-after')){addField(items,f,1);total++;}
       summarize('blocks',total);
+      if(recipes){
+        const open=button(null,'Recipes',()=>recipes.open(),'Index recipes','tf-recipe-launch');
+        open.setAttribute('aria-haspopup','dialog');
+        branches.get('blocks').title.append(open);
+      }
+      const strip=node('div',null,'tf-output-options');
+      if(tracks.has('state.utxo')&&controls.coinOptions?.summary)strip.append(controls.coinOptions.summary);
+      const history=node('div',null,'tf-output-history');
+      history.append(node('span','Output history','tf-option-label'));
+      for(const [key,name] of [['value_sats','Value'],['script_pubkey','Locking script']]){
+        const id='outputs.'+key,choice=trackChoice(id);
+        const show=tracks.has(id),verb=show?'View':'Add';
+        const add=button(null,(show?'↗ ':'+ ')+name,()=>chooseTrack(id,show?'view':'add'),
+          verb+' historical '+name.toLowerCase()+' track · covers spent and unspent outputs','tf-output-add');
+        add.dataset.field=id;add.disabled=!choice;history.append(add);
+      }
+      strip.append(history);items.append(strip);
     }
     function addCategory(parent,cat,depth){
       const id='category:'+cat.id,rows=positions.rows(id);
@@ -430,10 +452,12 @@
       for(const [id,branch] of branches){
         const children=[...branch.items.querySelectorAll('[data-track-id]')].map(n=>n.dataset.trackId);
         if(children.length){
-          // Blocks only groups its tracks. Custom category actions must
-          // never change raw retention, even if Raw Blocks is moved there.
-          const ids=id==='blocks'?[]:children.filter(key=>key!=='source.header'&&key!=='source.block');
-          if(ids.length)controls.make(branch,branch.toggle.textContent,ids,true);
+          if(id==='blocks')controls.makeBlocks(branch,children);
+          else{
+            // Moving a source out of Blocks excludes it from mass changes.
+            const ids=children.filter(key=>key!=='source.header'&&key!=='source.block');
+            if(ids.length)controls.make(branch,branch.toggle.textContent,ids,true);
+          }
           branch.layerIds=children;
           const hint=branch.lane.querySelector('span');
           if(hint){branch.toggle.title+=' · '+hint.textContent;hint.remove();}
@@ -467,6 +491,7 @@
       const states=new Map();
       for(const f of columns)if(tracks.has(f.id)||f.group==='headers')states.set(f.id,jobs.state(f.id));
       for(const branch of branches.values())if(branch.arm)controls.sync(branch,states);
+      if(states.has('state.utxo'))controls.coinOptions?.reflect?.(states.get('state.utxo'));
       const colors=positions.colors([...tracks.keys()]);
       for(const [id,track] of tracks){
         track.definition.color=colors.get(id);

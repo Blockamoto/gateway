@@ -37,7 +37,7 @@ func streamSave(t *testing.T, h http.Handler, d streamDefinition) streamCard {
 	var c streamCard
 	q := streamQuery{Action: "check", Definition: &d}
 	streamCall(t, h, "", q, 200, &c)
-	if c.Reviewed || !strings.Contains(c.Path, "/"+copyDirectory+"/"+c.Revision+"/") || !recipeStoreHashValid(c.Contract) {
+	if c.Reviewed || !strings.Contains(c.Path, "/"+copyDirectory+"/"+revisionFolder(c.Revision)+"/") || !recipeStoreHashValid(c.Contract) {
 		t.Fatal("bad copy", c)
 	}
 	q.Action = "save"

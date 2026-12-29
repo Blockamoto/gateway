@@ -40,15 +40,46 @@
         (undo.checked?'Keep up to 288 changes for recovery, even with Live off.':'Undo is off. A chain reorganisation requires a rebuild or verified restore.');
       note.dataset.error=String(!undo.checked);
     }
-    amounts.onchange=undo.onchange=recovery;
+    // These controls edit the same pending retention choices used by Play.
+    // They are separate from the independently retained output columns.
+    const summary=node('div',null,'tf-output-settings');
+    summary.setAttribute('role','group');
+    summary.setAttribute('aria-label','Unspent output retention');
+    const draft={amounts:true,scripts:false,undo:true};
+    const picks={amounts,scripts,undo},toggles={};
+    summary.append(node('span','UTXO Set','tf-option-label'));
+    for(const [key,title] of [['amounts','Value'],['scripts','Locking script'],['undo','Undo · 288']]){
+      const wrapper=node('label'),toggle=node('input');
+      toggle.type='checkbox';toggle.id='tf-keep-'+key;
+      toggle.checked=draft[key];toggles[key]=toggle;
+      toggle.onchange=()=>{draft[key]=toggle.checked;};
+      picks[key].onchange=()=>{
+        if(!picks[key].disabled)draft[key]=toggles[key].checked=picks[key].checked;
+        recovery();
+      };
+      wrapper.append(toggle,node('span',title));summary.append(wrapper);
+    }
+    function reflect(state){
+      const saved=state.locatorInfo,locked=!!saved&&saved.state!=='empty';
+      const fixed=locked||state.busy||state.managed||!saved;
+      const hint=locked?'Saved with the current set. Changing these options requires a separate copy or rebuild.':
+        'Unspent outputs only. Arm UTXO Set and review the choices in Play.';
+      summary.title=hint;
+      for(const [k,toggle] of Object.entries(toggles)){
+        toggle.checked=locked?(k==='undo'?saved.undo_limit!==0:!!saved[k]):draft[k];
+        toggle.disabled=fixed;
+        toggle.setAttribute('aria-description',hint);
+      }
+    }
+
     let info,active=false;
     function load(show,saved){
       active=show;group.hidden=!show;info=saved;
       if(!show)return;
       const locked=!!saved&&saved.state!=='empty';
       amounts.disabled=scripts.disabled=undo.disabled=locked;
-      undo.checked=!locked||saved.undo_limit!==0;
-      amounts.checked=locked?!!saved.amounts:true;scripts.checked=locked&&!!saved.scripts;
+      undo.checked=locked?saved.undo_limit!==0:draft.undo;
+      amounts.checked=locked?!!saved.amounts:draft.amounts;scripts.checked=locked?!!saved.scripts:draft.scripts;
       status.textContent=locked?describe(saved):'Starts at genesis. Keep these details for unspent outputs only.';
       recovery();
     }
@@ -60,7 +91,7 @@
       if(p&&info.state==='ready'&&p.to<info.height)return 'UTXO Set already covers block '+fmt(info.height)+'. Choose that block or a later one.';
       return '';
     }
-    return {element:group,load,problem,selection:()=>active?{amounts:amounts.checked,scripts:scripts.checked,no_undo:!undo.checked}:undefined};
+    return {element:group,load,problem,summary,reflect,selection:()=>active?{amounts:amounts.checked,scripts:scripts.checked,no_undo:!undo.checked}:undefined};
   }
   function create({doc,node,button}){
     const win=doc.defaultView;

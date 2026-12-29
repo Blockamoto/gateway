@@ -1896,7 +1896,7 @@
       }
       return {tracks:[...new Set(tracks)],results:[...new Set(results)],...(Object.keys(members).length?{members}:{})};
     }
-    return {sync,rawTrack,storedRaw,availableBlocks,availableRanges,localInputs,arm,live,start,stop,control,headerFields,headerView,setHeaders,hasWork,state,status,tip,refresh,destroy,replayed,receiptProof,retentionSelection};
+    return {sync,admitting:()=>remotePending,rawTrack,storedRaw,availableBlocks,availableRanges,localInputs,arm,live,start,stop,control,headerFields,headerView,setHeaders,hasWork,state,status,tip,refresh,destroy,replayed,receiptProof,retentionSelection};
   }
   host.GatewayTableTrackJobs={create,childSlice,historyIssue,historyLiveIssue,isolate,matchesRecipe,matchesHistory};
 })(typeof window==='undefined'?globalThis:window);

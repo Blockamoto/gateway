@@ -40,7 +40,7 @@ def run(source, width, stages, report):
         assert probe.returncode and old == digest(profile), "Unmarked existing profile was changed"
         (profile / MARKER).write_bytes(b'{"format":"gateway.profile/rc11","network":"mainnet","storage":5}\n')
         for stage in stages:
-            if (stage in ("offline", "review-offline", "engine-rollback") or stage.startswith("engine") and stage.endswith("reopen")) and bodies.exists():
+            if (stage in ("offline", "review-offline", "engine-rollback", "copy-reopen", "copy-clear") or stage.startswith("engine") and stage.endswith("reopen")) and bodies.exists():
                 bodies.rename(root / "offline")
             if stage == "engine-rollback":
                 # Only shorten the disposable sample. Neither funding nor

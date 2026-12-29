@@ -7,6 +7,8 @@ import (
 	"./internal/updateapply"
 	"bytes"
 	"context"
+	"encoding/base32"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -39,10 +41,21 @@ type streamCard struct {
 func (p tableStorePin) programRoot() string {
 	return filepath.Join(p.path, p.namespace, tableFieldDirectory)
 }
+
+// Keep every bit of the revision while leaving room for segment names on
+// Windows. Use one case throughout, including on case-insensitive volumes.
+func revisionFolder(rev string) string {
+	b, e := hex.DecodeString(rev)
+	if e != nil || len(b) != 32 {
+		panic("invalid compiled index revision")
+	}
+	return strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b))
+}
+
 func (p tableStorePin) indexDataRoot(id string) string {
 	root := p.programRoot()
 	if prog := p.programs[id]; prog != nil {
-		return filepath.Join(root, copyDirectory, prog.hash)
+		return filepath.Join(root, copyDirectory, revisionFolder(prog.hash))
 	}
 	return root
 }

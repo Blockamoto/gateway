@@ -92,8 +92,8 @@ async function run(){
       assert.equal(await blocks.count(),1);
       assert.equal(await blocks.getAttribute('data-track-id'),null);
       assert.equal(await blocks.getAttribute('data-armed'),null);
-      assert.equal(await blocks.locator('.tf-arm,.tf-live,.tf-range,.tf-branch-actions').count(),0);
-      assert.equal(await blocks.locator('button').count(),1);
+      assert.equal(await blocks.locator('.tf-arm,.tf-live').count(),2);
+      assert.equal(await blocks.locator('.tf-range,.tf-branch-actions').count(),0);
       assert.equal(await blocks.locator('canvas').count(),1);
       assert.equal(await full.count(),1);
       assert.equal(await full.getAttribute('data-source-field'),'block');
@@ -110,6 +110,173 @@ async function run(){
     await screenshot('-start');
     assert.equal(await track('transactions.offset').count(),0);
     for(const name of names)await track(name).waitFor({state:'visible'});
+    if(['copy','copy-reopen','copy-all','copy-clear','copy-file'].includes(stage)){
+      const dig=el('tf-index-recipes'),x=name=>el('tf-recipe-'+name),sel=x('list'),msg=dig.locator('.ir-status');
+      const funding='0437cd7f8525ceed2324359c2d0ba26006d92d856a9c20fa0241106ee5a597c9';
+      const payment='f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16';
+      const click=async key=>hit(x(key));
+      const probe=async suffix=>{
+        assert(await dig.evaluate(n=>[n,n.querySelector('.ir-content')].every(x=>x.scrollWidth<=x.clientWidth+2)));
+        await screenshot(suffix);
+      };
+      const selected=async item=>{
+        await sel.selectOption(item);
+        await until(async()=>await x('functions').isVisible());
+      };
+      const compile=async()=>{
+        await click('check');
+        await until(async()=>await x('save').isEnabled());
+        await click('save');
+        await until(async()=>await x('review').isEnabled());
+      };
+      const run=async()=>{
+        await click('review');
+        await x('start').waitFor();
+        assert.match(await dig.locator('.ir-review').innerText(),/Local data only/);
+        await probe('-review');
+        await click('start');
+        await until(async()=>{
+          const v=await api('table/index-recipes/run');
+          if(v.state==='error')throw Error(v.message+' '+JSON.stringify(v.tracks));
+          return v.state==='complete'&&await x('lookup').isVisible();
+        });
+      };
+      const output=async expected=>{
+        await x('height').fill('170');await x('tx').fill('1');await x('child').fill('1');await click('lookup');
+        await until(async()=>(await dig.locator('.ir-lookup-result').innerText()).includes(String(expected)));
+      };
+      const byKey=async(hash,expect)=>{
+        await x('hash').fill(hash);
+        if(await x('child').isVisible())await x('child').fill(hash===payment?'1':'0');
+        await click('lookup');
+        await until(async()=>expect.test(await dig.locator('.ir-lookup-result').innerText()));
+      };
+      await hit(track('locators.outputs').locator('.tf-recipe-link'));
+      await dig.waitFor();await x('functions').waitFor();
+      assert.equal(await sel.inputValue(),'locators.outputs');
+      assert.equal(await x('functions').getAttribute('readonly'),'');
+      assert.equal(await sel.locator('optgroup').first().locator('option').count(),5);
+      const original=await x('functions').inputValue();
+      assert.match(original,/OUTPUT_START/);await probe('-definition');
+      await click('tab-layout');assert.match(await dig.innerText(),/item_count/);await probe('-wire');
+      await click('tab-definition');
+      if(stage==='copy-file'){
+        const exportFile=async()=>{
+          const [event]=await Promise.all([page.waitForEvent('download'),click('export')]);
+          const bytes=await require('node:fs/promises').readFile(await event.path());
+          return JSON.parse(bytes.toString('utf8'));
+        };
+        const exported=await exportFile();
+        assert.equal(exported.definition.name,'Output Locators');
+        assert.equal(exported.definition.functions.join('\n'),original);
+        const inject=async obj=>{
+          const [chooser]=await Promise.all([page.waitForEvent('filechooser'),click('import')]);
+          await chooser.setFiles({name:'test.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(obj))});
+        };
+        await inject({...exported,revision:'0'.repeat(64)});
+        await until(async()=>await msg.getAttribute('data-error')==='true');
+        await inject(exported);
+        await until(async()=>await x('check').isVisible());
+        assert.equal(await x('functions').inputValue(),original);
+        page.once('dialog',q=>q.accept());
+        await click('discard');
+        await click('blank');
+        const formula=x('field-start');
+        assert.equal(await formula.inputValue(),'');
+        assert.equal(await x('functions').inputValue(),'');
+        await x('name').fill('First script byte');
+        await x('functions').fill('FIRST(end, size) = end - size');
+        await formula.fill('FIRST(script_offset + script_length, script_length)');
+        await compile();await x('from').fill('170');await run();await output(419);
+        await click('tab-definition');
+        const mine=await exportFile();
+        assert.notEqual(mine.revision,exported.revision);
+        assert.equal(mine.contract,exported.contract);
+        assert.equal(mine.definition.name,'First script byte');
+        await probe('-from-blank');
+      }else if(stage==='copy'){
+        await click('copy');
+        await x('name').fill('Script length position');
+        await x('functions').fill(original+'\nSHIFT(p) = BAD(p)');
+        await click('check');
+        await until(async()=>await msg.getAttribute('data-error')==='true');
+        assert(await x('save').isDisabled());
+        await x('functions').fill(original+'\nSHIFT(p) = p + 8');
+        const f=x('field-start');await f.fill('SHIFT('+(await f.inputValue())+')');
+        await compile();await x('from').fill('170');await run();await output(418);
+        await probe('-edited');
+        await selected('locators.outputs');
+        assert.equal(await x('functions').inputValue(),original);
+        assert.equal((await api('table/locators')).tracks.find(t=>t.id==='locators.outputs').state,'empty');
+      }else if(stage==='copy-all'){
+        for(const id of [...names,'state.utxo']){
+          await selected(id);await click('copy');await compile();
+          if(id==='state.utxo'){await hit(x('scripts'));assert(await x('undo').isChecked());}
+          await run();
+          if(id==='locators.transactions')await byKey(payment,/byte 215/);
+          if(id==='locators.spenders')await byKey(funding,/input 0/);
+          if(id==='locators.inputs'){
+            await x('tx').fill('1');await click('lookup');await until(async()=>(await dig.locator('.ir-lookup-result').innerText()).includes('220'));
+          }
+          if(id==='locators.outputs')await output(410);
+          if(id==='state.utxo'){
+            await byKey(payment,/4,000,000,000 sats/);await probe('-coins');
+          }
+        }
+        assert.equal((await api('table/utxo')).state,'empty');
+      }else{
+        const lib=await api('table/index-recipes');
+        const saved=lib.programs.find(p=>p.definition.name==='Script length position');
+        await selected(saved.revision);await click('tab-results');
+        await x('lookup').waitFor();await output(418);
+        if(stage==='copy-clear'){
+          await click('remove');await click('cancel-clear');await output(418);
+          await click('remove');await click('confirm-clear');
+          await until(async()=>await x('lookup').isHidden());
+        }else{
+          const kept=lib.programs.find(p=>p.id==='state.utxo'&&!p.reviewed);
+          if(kept){await selected(kept.revision);await click('tab-results');await x('lookup').waitFor();await byKey(payment,/4,000,000,000 sats/);}
+        }
+      }
+      await click('close');await dig.waitFor({state:'hidden'});
+      assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
+    }
+    if(stage==='group'){
+      const control=key=>blocks.locator('.tf-'+key);
+      const state=async(id,key)=>track(id).locator('.tf-'+key).getAttribute('aria-pressed');
+      const all=async(key,want)=>{
+        await until(async()=>await control(key).getAttribute('aria-pressed')===String(want)&&await control(key).isEnabled());
+        for(const id of base)assert.equal(await state(id,key),String(want),id+' '+key);
+      };
+      await until(async()=>await control('arm').isEnabled()&&await el('tf-keep-amounts').isEnabled());
+      assert(await el('tf-keep-amounts').isChecked());
+      assert(!await el('tf-keep-scripts').isChecked());assert(await el('tf-keep-undo').isChecked());
+      await hit(el('tf-keep-scripts'));await hit(el('tf-keep-undo'));
+      await hit(disclosure);
+      assert.equal(await current.isVisible(),false);
+      await hit(control('arm'));await all('arm',true);
+      await hit(control('live'));await all('live',true);
+      await hit(disclosure);await screenshot('-all');
+      await hit(current.locator('.tf-live'));await hit(el('tf-live-off'));
+      await until(async()=>await control('live').getAttribute('aria-pressed')==='mixed');
+      await hit(control('live'));await all('live',true);
+      await hit(control('live'));await all('live',false);
+      await hit(track(names[2]).locator('.tf-arm'));
+      await until(async()=>await control('arm').getAttribute('aria-pressed')==='mixed');
+      await hit(control('arm'));await all('arm',true);
+      await hit(tl.locator('.tf-track-start'));
+      const box=ws.locator('dialog.tf-track-confirm[open]');await box.waitFor();
+      assert(await el('tf-coin-scripts').isChecked());assert(!await el('tf-coin-undo').isChecked());
+      await screenshot('-choices');await page.keyboard.press('Escape');await box.waitFor({state:'hidden'});
+      await hit(control('arm'));await all('arm',false);
+      for(const key of ['outputs.value_sats','outputs.script_pubkey']){
+        const add=draft.locator('.tf-output-add[data-field="'+key+'"]');
+        await hit(add);await track(key).waitFor({state:'visible'});
+        assert.equal(await state(key,'arm'),'false');
+      }
+      assert.equal((await api('table/field-run')).state,'idle');
+      assert.deepEqual(errors,[]);await screenshot('-history');console.log('PASS',width,stage);return;
+    }
     if(stage==='header-controls'||stage==='header-reopen'){
       // Only mutate the explicitly offline smoke profile.
       const before=await api('index/progress'),p=before.header_fields;

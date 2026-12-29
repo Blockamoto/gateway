@@ -1,0 +1,101 @@
+/* Index recipes share the Table palette. Only the working pane scrolls. */
+#tf-index-recipes {
+  width:min(800px,calc(100vw - 26px)); max-width:100%; padding:0;
+  border:1px solid var(--line); border-radius:12px;
+  background:var(--panel); color:var(--text); font:13px/1.45 system-ui,sans-serif;
+  box-shadow:0 14px 70px #0006;
+}
+#tf-index-recipes::backdrop{background:#020e1899}
+#tf-index-recipes *{box-sizing:border-box;min-width:0}
+#tf-index-recipes .ir-shell{
+  height:min(774px,calc(100dvh - 60px));
+  display:flex;flex-flow:column;overflow:hidden
+}
+#tf-index-recipes :is(header,.ir-actions,.ir-local-actions,.ir-nav,.ir-origin,.ir-subhead,.ir-tabs){
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap
+}
+#tf-index-recipes header{justify-content:space-between;padding:12px 21px 8px}
+#tf-index-recipes :is(h2,h3,p){margin:0;padding:0;text-wrap:pretty}
+#tf-index-recipes h2{font-size:18px;font-weight:600;letter-spacing:-.018em}
+#tf-index-recipes h3{font-size:14px;font-weight:630;line-height:1.4}
+#tf-index-recipes :is(button,input,select,textarea){
+  background:var(--bg);color:var(--text);padding:7px 10px;border:1px solid var(--line);
+  border-radius:5px;font:inherit;min-height:34px;max-width:100%
+}
+#tf-index-recipes :is(button,input,select,textarea,summary):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#tf-index-recipes button{font-weight:550;cursor:pointer;background:var(--panel2)}
+#tf-index-recipes button.ir-close{min-height:30px;padding:0 7px;font-size:20px;border-color:transparent;background:none}
+#tf-index-recipes button:hover:enabled{border-color:var(--accent);color:var(--accent)}
+#tf-index-recipes button.ir-primary:enabled{color:var(--bg);background:var(--accent);border-color:var(--accent)}
+#tf-index-recipes :is(button,input):disabled{opacity:.5;cursor:default}
+#tf-index-recipes .ir-main{display:flex;flex-direction:column;flex:1;min-height:0}
+#tf-index-recipes .ir-nav{padding:5px 21px 12px;justify-content:space-between;border-bottom:1px solid var(--line)}
+#tf-index-recipes .ir-nav select{flex:1;max-width:365px;font-weight:550}
+#tf-index-recipes .ir-tabs{gap:3px}
+#tf-index-recipes .ir-tabs button{border-color:transparent;background:transparent;color:var(--muted);font-size:12px}
+#tf-index-recipes .ir-tabs button[aria-pressed=true]{background:var(--panel2);color:var(--accent);border-color:var(--line)}
+#tf-index-recipes .ir-content{
+  overflow:auto;flex:1;min-height:0;overscroll-behavior:contain;scrollbar-gutter:stable;
+  padding:17px 21px;scroll-padding:18px;overflow-wrap:anywhere
+}
+#tf-index-recipes :is(.ir-content,.ir-review,section,details[open])>*+*{margin-top:11px}
+#tf-index-recipes :is(.ir-origin,.ir-hint,.ir-status,.ir-field>span){color:var(--muted);font-size:12px}
+#tf-index-recipes .ir-origin{gap:9px;margin-top:5px}
+#tf-index-recipes .ir-origin strong{color:var(--text);font-weight:550}
+#tf-index-recipes .ir-kind{color:var(--accent);background:var(--bg);font-size:11px;font-weight:600;border:1px solid var(--line);padding:3px 7px;border-radius:4px}
+#tf-index-recipes .ir-subhead input{flex:1}
+#tf-index-recipes .ir-subhead h3{font-size:16px}
+#tf-index-recipes .ir-sources{margin-top:18px}
+#tf-index-recipes textarea,#tf-index-recipes code{
+  line-height:1.54;font-family:ui-monospace,Consolas,monospace;font-size:12px;
+  white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word
+}
+#tf-index-recipes textarea{display:block;width:100%;min-height:38px;resize:vertical;field-sizing:content;max-height:40dvh}
+#tf-index-recipes textarea[readonly]{color:var(--text);border-color:transparent}
+#tf-index-recipes .ir-sources textarea{margin:7px 0;min-height:59px}
+#tf-index-recipes .ir-formulas{display:grid;gap:7px}
+#tf-index-recipes .ir-formulas label,#tf-index-recipes .ir-pair{display:grid;grid-template-columns:minmax(110px,19%) minmax(0,1fr);align-items:start;column-gap:9px}
+#tf-index-recipes .ir-formulas label span{margin-top:10px}
+#tf-index-recipes .ir-pair span{color:var(--muted)}
+#tf-index-recipes .ir-pair code{color:var(--text)}
+#tf-index-recipes details{border-top:1px solid var(--line);padding:10px 0 1px}
+#tf-index-recipes summary{cursor:pointer;color:var(--accent);font-weight:500;font-size:12px}
+#tf-index-recipes .ir-readers{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#tf-index-recipes .ir-readers section{background:var(--bg);padding:10px 13px;border-radius:6px;font-size:12px}
+#tf-index-recipes .ir-readers .ir-pair{margin-top:5px;grid-template-columns:1fr 1fr}
+#tf-index-recipes .ir-result,#tf-index-recipes .ir-review{
+  font-variant-numeric:tabular-nums; background:var(--bg);padding:10px 14px;
+  border-radius:6px;border:1px solid var(--line)
+}
+#tf-index-recipes .ir-review{border-color:var(--accent)}
+#tf-index-recipes .ir-result{color:var(--accent)}
+#tf-index-recipes .ir-range{display:grid;grid-template-columns:repeat(auto-fit,minmax(114px,1fr));gap:10px}
+#tf-index-recipes .ir-field input{display:block;width:100%;margin-top:4px}
+#tf-index-recipes .ir-check{display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer}
+#tf-index-recipes input[type=checkbox]{accent-color:var(--accent);margin:0;width:15px;height:15px;min-height:unset}
+#tf-index-recipes .ir-local-actions{gap:7px 18px;flex-wrap:wrap}
+#tf-index-recipes .ir-lookup{border-top:1px solid var(--line);padding-top:14px}
+#tf-index-recipes .ir-lookup label{display:block}
+#tf-index-recipes .ir-lookup-result .ir-pair{margin-top:5px}
+#tf-index-recipes .ir-status{border-top:1px solid var(--line);padding:11px 21px 4px;max-height:15dvh;overflow:auto;overflow-wrap:anywhere}
+#tf-index-recipes .ir-actions{padding:9px 21px 16px;justify-content:flex-end}
+#tf-index-recipes :is([data-error=true],.ir-danger){color:var(--red,#e66d67)}
+#tf-index-recipes [data-warn=true]{color:var(--accent)}
+#tf-index-recipes [aria-busy=true]{cursor:progress}
+#tf-index-recipes [aria-busy=true] .ir-actions{pointer-events:none;opacity:.6}
+@media(max-width:680px){
+  #tf-index-recipes{width:calc(100vw - 10px);max-height:calc(100dvh - 12px);max-width:calc(100vw - 8px)}
+  #tf-index-recipes .ir-shell{height:calc(100dvh - 20px)}
+  #tf-index-recipes :is(header,.ir-nav,.ir-content,.ir-actions,.ir-status){padding-inline:13px}
+  #tf-index-recipes .ir-nav select{flex-basis:100%;max-width:100%}
+  #tf-index-recipes .ir-tabs{width:100%;gap:2px;flex-wrap:nowrap}
+  #tf-index-recipes .ir-tabs button{flex:1;padding-inline:2px;white-space:nowrap;font-size:11px}
+  #tf-index-recipes .ir-readers{grid-template-columns:minmax(0,1fr)}
+  #tf-index-recipes .ir-formulas label{display:block}
+  #tf-index-recipes .ir-formulas label span{display:block;margin:2px 0 4px}
+  #tf-index-recipes :is(.ir-check,button,select){min-height:36px}
+  #tf-index-recipes .ir-actions{gap:5px;padding-bottom:12px}
+  #tf-index-recipes .ir-actions button{font-size:12px;flex:1 0 auto;padding-inline:7px}
+  #tf-index-recipes .ir-content{scrollbar-gutter:auto}
+  #tf-index-recipes .ir-local-actions{gap:4px 12px}
+}

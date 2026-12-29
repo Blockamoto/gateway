@@ -990,6 +990,13 @@ window.GatewayTableFormulas=(()=>{
       button('save','Save',()=>saveRecipe(false),null,'tf-primary'));
     recipes.append(node('p','The current recipe is autosaved in this browser. Export formulas, functions and index tabs together. Saved rows and search data stay on this device.','tf-description'),
       recipeName,details,file,review,recipeStatus,actions);
+    if(window.GatewayIndexRecipes){
+      const indexes=node('div',null,'tf-actions');
+      indexes.append(button('open-index-recipes','Index recipes',()=>{
+        recipes.close();doc.dispatchEvent(new window.CustomEvent('gateway:index-recipes'));
+      },'Inspect or copy the locator, spender and UTXO definitions'));
+      recipes.append(indexes);
+    }
     function openRecipe(){
       incoming=null;review.hidden=true;actions.hidden=false;recipeName.disabled=false;
       recipeName.value=book.name;

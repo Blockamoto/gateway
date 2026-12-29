@@ -42,10 +42,20 @@
     actions.append(off,cancel,save);
     form.append(heading,context,label,help,hint,actions);
     popup.append(form);doc.body.append(popup);
-    let editing=[];
+    let editing=[],headerEdit=null;
     const value=()=>field.value===''?0:field.valueAsNumber;
     function validate(){
       if(!popup.open)return false;
+      if(headerEdit){
+        const now=jobs.headerView();
+        const changed=!now.available||now.pending||now.armed!==headerEdit.armed||now.live!==headerEdit.live;
+        hint.textContent=changed?'Header settings changed. Reopen Live to review.':
+          now.offline?'Outbound networking is off. This choice takes effect when you reconnect.':
+          'Checked headers stay available when paused. Raw Blocks has its own download setting.';
+        hint.dataset.error=String(changed);
+        off.disabled=save.disabled=changed;
+        return !changed;
+      }
       const states=editing.map(({id})=>jobs.state(id));
       const changed=editing.some(({id,token},i)=>ranges.token(id)!==token||!states[i].available||
         !states[i].armed||states[i].historyFrom!=null);
@@ -74,6 +84,8 @@
     }
     function show(track){
       if(popup.open)return;
+      headerEdit=null;
+      save.hidden=false;
       const armed=track.controlIds.map(id=>jobs.state(id)).filter(s=>s.armed&&s.available);
       const states=armed.filter(s=>s.historyFrom==null);
       if(!states.length)return;
@@ -95,9 +107,30 @@
       popup.showModal();validate();
       if(label.hidden)save.focus();else if(field.disabled)cancel.focus();else{field.focus();field.select();}
     }
+    function showHeaders(){
+      if(popup.open)return;
+      headerEdit=jobs.headerView();
+      heading.textContent='Live · Block Headers';
+      context.hidden=false;
+      context.textContent=headerEdit.live?
+        'Turn off Live to finish the current header sync and pause. Disarm the track to stop immediately.':
+        'Turn on Live to arm Block Headers and keep following new headers automatically. Gateway keeps the full header chain.';
+      field.disabled=label.hidden=help.hidden=true;
+      off.hidden=!headerEdit.live;
+      save.hidden=headerEdit.live;
+      save.textContent='Turn on Live';
+      popup.showModal();validate();
+      (headerEdit.live?off:save).focus();
+    }
     function commit(on){
       if(!popup.open)return;
       const valid=validate();
+      if(headerEdit){
+        if(!valid||on===headerEdit.live)return;
+        popup.close();
+        jobs.setHeaders(on?'resume':'once').catch(e=>layout.notice(e.message));
+        return;
+      }
       if(on?!valid:off.disabled||off.hidden)return;
       const n=on?value():0;
       if(on){
@@ -109,7 +142,7 @@
     }
     field.oninput=validate;
     form.onsubmit=event=>{event.preventDefault();commit(true);};
-    return {show,validate,common};
+    return {show,showHeaders,validate,common};
   }
   function create({doc,button,node,jobs,layout,titles,columns,paint,refreshRetained}){
     let tip,tipHash,redrawing=false,revision,reviewTip,reviewHash,inspect=false;
@@ -481,6 +514,29 @@
       track.summary.replaceWith(menu);
       menu.append(track.summary,node('span','⋯'));
     }
+    function makeHeaders(track){
+      const actions=node('div',null,'tf-track-actions');
+      const arm=track.arm=layout.switchButton('arm','Arm Block Headers');
+      const follow=track.live=layout.switchButton('live','Live Block Headers');
+      arm.classList.add('tf-arm');follow.classList.add('tf-live');
+      arm.onchange=()=>jobs.setHeaders(arm.checked?'once':'pause').catch(e=>layout.notice(e.message));
+      follow.setAttribute('aria-haspopup','dialog');follow.setAttribute('aria-controls','tf-live-dialog');
+      follow.onclick=live.showHeaders;
+      actions.append(arm,follow);
+      track.title.append(actions);
+    }
+    function syncHeaders(track,policy){
+      const {armed,live:following,available,pending,offline}=policy;
+      track.arm.checked=armed;track.live.checked=following;
+      track.arm.disabled=track.live.disabled=!available||pending;
+      track.row.dataset.armed=String(armed);
+      track.definition.armed=armed;track.definition.live=following;
+      const state=pending?'Saving header settings…':!available?'Header controls unavailable.':'';
+      const note=offline?' Outbound networking is off in Settings.':'';
+      track.arm.title=state||(armed?'Disarm Block Headers to pause immediately.':'Arm Block Headers for one sync. Use Live to keep following.')+note;
+      track.live.title=state||(following?'Edit Live for Block Headers.':'Turn on Live to arm Block Headers and follow the chain.')+note;
+      for(const control of [track.arm,track.live])control.setAttribute('aria-description',control.title);
+    }
     function make(track,label,ids,group=false){
       const actions=node('div',null,'tf-track-actions');
       track.controlIds=ids;track.label=label;
@@ -512,7 +568,7 @@
       const members=track.controlIds.map(id=>states.get(id));
       const raw=states.get('source.block');
       const isRaw=members.length===1&&members[0].id==='source.block';
-      const followsBlocks=!!raw?.armed&&!isRaw&&members.every(s=>!s.locator&&!s.coin&&!s.id.startsWith('headers.'));
+      const followsBlocks=!!raw?.armed&&!isRaw&&members.every(s=>!s.locator&&!s.coin&&!s.header);
       track.row.dataset.storage=isRaw?'blocks':members.every(s=>s.coin)?'state':members.every(s=>s.locator)?'locator':'extract';
       const available=members.filter(s=>s.available),label=track.label;
       if(track.range)ranges.updateButton(track);
@@ -603,7 +659,7 @@
           'Close this window to review a new range.';
       }else validate();
     }
-    return {make,sync,stats,review,update,ranges,stop:()=>jobs.stop(),control:(...args)=>jobs.control(...args),isBatch:()=>redrawing,
+    return {make,sync,makeHeaders,syncHeaders,stats,review,update,ranges,stop:()=>jobs.stop(),control:(...args)=>jobs.control(...args),isBatch:()=>redrawing,
       tip(n,hash){
         if(tip===n&&tipHash===hash)return;
         tip=n;tipHash=hash;jobs.tip(n,hash);update();

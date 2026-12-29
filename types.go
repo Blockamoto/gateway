@@ -9,6 +9,7 @@ type appStatus struct {
 	HeaderBootstrapHeight int64   `json:"header_bootstrap_height,omitempty"`
 	HeaderBootstrapError  string  `json:"header_bootstrap_error,omitempty"`
 	HeaderState           string  `json:"header_state"`
+	HeaderCatchupPending  bool    `json:"header_catchup_pending"` // initial sync only, independent of periodic Live checks
 	HeaderTargetSource    string  `json:"header_target_source,omitempty"`
 	HeaderLastProgress    string  `json:"header_last_progress,omitempty"`
 	HeaderSpeed           float64 `json:"header_speed,omitempty"`

@@ -124,7 +124,7 @@
   <section id="settings-providers" class="panel">
    <div class="section-head"><h2>Bitcoin connection</h2>${badge(c.connected?'Core connected':settings.network_disabled?'Offline':'Bitcoin peers',false)}</div>
    ${check('network-disabled','Disable outbound networking',settings.network_disabled,'Stay offline when browsing locally saved data.')}
-   ${check('sync-headers','Sync Bitcoin headers',settings.headers_paused===false,'Keep local headers up to date using Bitcoin peers when networking is enabled. Saved headers remain available when paused.')}
+   ${check('sync-headers','Sync Bitcoin headers',settings.headers_paused===false,'Manage Block Headers on Timeline. Enabling sync here turns on Live. Pausing keeps your checked headers.')}
    ${field('bitcoin-peers','Manual Bitcoin peers',(settings.bitcoin_peers||[]).join(', '),'text','Optional. Separate host:port entries with commas.')}
    <details><summary>Advanced connection settings</summary>
    ${check('core-disabled','Do not use Bitcoin Core RPC',settings.core_disabled)}
@@ -216,7 +216,7 @@
    if(!body.isConnected)return;
    estimate();
    if(panelEmbedded)parent.postMessage({type:'gateway:base-recipe-ready'},location.origin);
-   $('base-result').textContent=settings.network_disabled?'Saved. Enable outbound networking to sync.':settings.headers_paused?'Saved. Resume headers in Gateway status when ready.':'Saved. Open Timeline to follow indexing.';
+   $('base-result').textContent=settings.network_disabled?'Saved. Enable outbound networking to sync.':settings.headers_paused?'Saved. Arm Block Headers on Timeline when ready.':'Saved. Open Timeline to follow indexing.';
   }catch(e){if(body.isConnected)$('base-result').textContent=e.message}
   finally{base.disabled=apply.disabled=!!baseInfo?.retention.locked}
  };

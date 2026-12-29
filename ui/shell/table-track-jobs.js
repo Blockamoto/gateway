@@ -234,7 +234,7 @@
     let sources=[],runs=[],heads=new Set(),reader,job,tipNow,dead=false;
     // Native Header columns are views over the verified file, independent
     // of armed fields, the browser lifecycle and manual saved calculations.
-    let headerRange=[],headerAnchor='',headerMode='';
+    let headerRange=[],headerAnchor='',headerMode='',headerPolicy,saveHeaders,headerPending=false;
     const headerColumn=r=>r.group==='headers'&&r.scope==='blocks'&&r.key&&r.id==='blocks.'+r.key;
     let report={state:'idle',message:'',from:null,to:null};
     const all=()=>[...rows.values()];
@@ -648,7 +648,7 @@
       const total=r.from==null?0:r.to-r.from+1;
       return {id,managed:!!(r.remote||r.nativeRun),background:eligible(r),armLocked:!!r.remote||id==='source.block'&&(rawPending||rawPolicy?.locked),liveLocked:!!(r.nativeRun||r.remote),armed:r.armed,live:r.live,keep:r.keep,historyFrom:r.historyFrom??null,historyLimit:r.historyLimit??null,streaming:!!r.streaming,
         coin:!!r.coin,locator:!!r.locator,locatorInfo:locatorReports.get(r.id),column:!!r.column,wire:!!r.wire,retained:info?.retained||[],reused:info?.reused||[],verifiedCoverage:info?.reused.length?info.checked:checked,secondary:r.secondary.map(d=>d.name),secondaryToken:r.secondaryToken,secondaryIssue:r.secondaryIssue,
-        fixedInputs:!!r.pins?.length,following:r.state==='following'||caughtUp(r)&&!active(r),busy:active(r)||!!r.remote&&r.state==='indexing',available:!!r.needs,
+        header:r.group==='headers',fixedInputs:!!r.pins?.length,following:r.state==='following'||caughtUp(r)&&!active(r),busy:active(r)||!!r.remote&&r.state==='indexing',available:!!r.needs,
         from:r.from??null,to:r.to??null,cap:!!r.cap,allowPeers:!!r.allowPeers,total,
         completed:total?total-missing.reduce((n,s)=>n+s.to-s.from+1,0):0,
         state:r.state,message:r.message,fields:r.fields.slice(),coverage:checked,saved,gaps:missing,
@@ -1799,16 +1799,31 @@
         await run(pending,true);
       }
     }
-    function headerFields(policy){
+    function headerFields(policy,save){
       if(dead)return;
+      if(save)saveHeaders=save;
       const ok=policy?.enabled===true&&height(policy.through)&&hash(policy.block_hash)&&
         (!tipNow||policy.through<tipNow.height||policy.through===tipNow.height&&(!tipNow.hash||policy.block_hash===tipNow.hash));
       const anchor=ok?policy.through+':'+policy.block_hash:'';
-      const mode=policy?.paused?'Paused':policy?.offline?'Offline':'';
-      if(headerAnchor===anchor&&headerMode===mode)return;
+      const mode=policy?.offline?'Offline':policy?.paused?'Paused':policy?.live===false?'Once':'';
+      const changed=headerPolicy?.armed!==policy?.armed||headerPolicy?.live!==policy?.live;
+      headerPolicy=policy;
+      if(!changed&&headerAnchor===anchor&&headerMode===mode)return;
       headerAnchor=anchor;headerMode=mode;
       headerRange=ok?[{from:0,to:policy.through}]:[];
       notify();
+    }
+    // This source has its own durable worker. Never include it in a Table
+    // draft, source permission, field retention review or Play range.
+    async function setHeaders(action){
+      if(dead||headerPending||!headerPolicy||!saveHeaders)return;
+      headerPending=true;notify();
+      try{
+        const next=await saveHeaders(action);
+        if(typeof next?.armed!=='boolean'||typeof next.live!=='boolean')throw Error('Check Block Headers status and try again.');
+        // The control receipt is intent only. Keep the latest checked range.
+        if(headerPolicy)headerFields({...headerPolicy,armed:next.armed,live:next.live,offline:next.offline,paused:next.paused});
+      }finally{headerPending=false;notify();}
     }
     async function start(options={}){
       if(dead||job||watching().length||remotePending||managed()&&remote.state==='paused')return;
@@ -1863,7 +1878,9 @@
     const replayed=revision=>runs.some(item=>item?.state==='ready'&&item.revision===revision&&
       verified.get(identity(item))===revision&&sources.some(source=>bound(item,source)));
     // Timeline has a single source lane even if every header column is hidden.
-    const headerView=()=>({coverage:headerRange,mode:headerMode});
+    const headerView=()=>({coverage:headerRange,mode:headerMode,armed:!!headerPolicy?.armed,live:!!headerPolicy?.live,
+      offline:!!headerPolicy?.offline,pending:headerPending,
+      available:!!saveHeaders&&typeof headerPolicy?.armed==='boolean'&&typeof headerPolicy?.live==='boolean'});
     function retentionSelection(ids){
       const tracks=[],results=[],members={};
       for(const id of ids){
@@ -1878,7 +1895,7 @@
       }
       return {tracks:[...new Set(tracks)],results:[...new Set(results)],...(Object.keys(members).length?{members}:{})};
     }
-    return {sync,rawTrack,storedRaw,availableBlocks,availableRanges,localInputs,arm,live,start,stop,control,headerFields,headerView,hasWork,state,status,tip,refresh,destroy,replayed,receiptProof,retentionSelection};
+    return {sync,rawTrack,storedRaw,availableBlocks,availableRanges,localInputs,arm,live,start,stop,control,headerFields,headerView,setHeaders,hasWork,state,status,tip,refresh,destroy,replayed,receiptProof,retentionSelection};
   }
   host.GatewayTableTrackJobs={create,childSlice,historyIssue,historyLiveIssue,isolate,matchesRecipe,matchesHistory};
 })(typeof window==='undefined'?globalThis:window);

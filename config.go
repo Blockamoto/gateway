@@ -14,7 +14,7 @@ import (
 
 type appSettings struct {
 	AutoHeaderFields string `json:"auto_header_fields,omitempty"`
-	// True only for the initial pause before a new desktop profile enters Gateway.
+	// Pending admission of the first desktop setup choice, independent of sync.
 	AwaitingFirstRecipe   bool     `json:"awaiting_first_recipe,omitempty"`
 	LANDiscovery          bool     `json:"lan_discovery"`
 	CoreDisabled          bool     `json:"core_disabled"`
@@ -23,6 +23,7 @@ type appSettings struct {
 	NetworkDisabled       bool     `json:"network_disabled"`
 	NetworkDisabledByCore bool     `json:"network_disabled_by_core,omitempty"`
 	HeadersPaused         bool     `json:"headers_paused"`
+	HeadersOnce           bool     `json:"headers_once,omitempty"` // finish one checked catch-up, then pause
 	BitcoinPeers          []string `json:"bitcoin_peers,omitempty"`
 	GatewayBootstrapPeers []string `json:"gateway_bootstrap_peers,omitempty"`
 
@@ -139,12 +140,13 @@ func (a *app) loadSettings() (appSettings, error) {
 			}
 		}
 	}
-	// A fresh profile can browse Bitcoin and configure recipes without
-	// starting a background header download. Existing profiles keep their
-	// previous policy, including explicit opt-ins and the packaged default.
+	// Desktop starts the independent header track before any body work.
+	// AwaitingFirstRecipe still admits the user's initial Raw Blocks choice.
+	// Mobile and legacy hash-only packages have their own opt-in flows.
 	if !hadSettings {
 		s.AwaitingFirstRecipe = tableMobileBuild == ""
-		s.HeadersPaused = true
+		s.HeadersPaused = tableMobileBuild != "" || a.hasHashPackage()
+		s.MaintainHeaderMirror = !s.HeadersPaused
 	} else if _, explicit := savedFields["headers_paused"]; !explicit && a.hasHashPackage() {
 		if _, err := os.Stat(a.headersPath); os.IsNotExist(err) {
 			s.HeadersPaused = true

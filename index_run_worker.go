@@ -1313,6 +1313,21 @@ func (a *app) runCoordinatedIndexes(ctx context.Context, id string) {
 		}
 		a.indexRunMu.Unlock()
 	}
+	// Setup can admit Raw Blocks while the header file still contains only
+	// genesis. Hold the download window closed until the first checked tip.
+	if raw, ok := runSelection(record.Request, "blocks"); ok && indexRunSelectionEnabled(raw) {
+		err := a.waitRawHeaders(ctx, false, func(message string) error {
+			return a.saveRunProgress(id, "waiting", message, consumers, counts, target, targetHash)
+		})
+		if ctx.Err() != nil {
+			finish("paused", "Paused while waiting for Block Headers.")
+			return
+		}
+		if err != nil {
+			finish("failed", err.Error())
+			return
+		}
+	}
 	cache := map[string]*indexRunPrepared{}
 	order := []string{}
 	cacheBytes := 0

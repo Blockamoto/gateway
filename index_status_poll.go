@@ -146,7 +146,7 @@ func (a *app) refreshIndexStatusProgress(out *indexStatusView) string {
 	out.Browse = resolvedIngestionCapabilities(out.Run)
 	a.settingsMu.RLock()
 	networkEnabled := !a.settings.NetworkDisabled
-	out.HeaderFields = headerFieldStatus{Through: -1, Paused: a.settings.HeadersPaused, Offline: !networkEnabled}
+	out.HeaderFields = a.settings.headerTrackStatus()
 	a.settingsMu.RUnlock()
 	// Do not wait for the slow inventory refresh to show peer advertisements.
 	if a.network != nil {

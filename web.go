@@ -269,6 +269,15 @@ func (a *app) applySettingsRequest(w http.ResponseWriter, r *http.Request, paylo
 	}
 	s.AutoHeaderFields = old.AutoHeaderFields
 	s.AwaitingFirstRecipe = old.AwaitingFirstRecipe && old.HeadersPaused == s.HeadersPaused
+	// Only the header control endpoint can request a single pass. The
+	// connection checkbox keeps its existing pause / follow semantics.
+	s.HeadersOnce = old.HeadersOnce
+	if old.HeadersPaused != s.HeadersPaused {
+		s.HeadersOnce = false
+		if !s.HeadersPaused {
+			s.MaintainHeaderMirror = true
+		}
+	}
 	if !s.NetworkDisabled {
 		s.NetworkDisabledByCore = false
 	}

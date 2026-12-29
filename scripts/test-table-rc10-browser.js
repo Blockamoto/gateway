@@ -99,6 +99,49 @@ async function run(){
     await screenshot('-start');
     assert.equal(await track('transactions.offset').count(),0);
     for(const name of names)await track(name).waitFor({state:'visible'});
+    if(stage==='header-controls'||stage==='header-reopen'){
+      // Only mutate the explicitly offline smoke profile.
+      const before=await api('index/progress'),p=before.header_fields;
+      assert(p.offline&&p.enabled&&p.through===170);
+      const row=track('source.header'),arm=row.locator('.tf-arm'),live=row.locator('.tf-live');
+      const editor=el('tf-live-dialog');
+      const check=async(armed,following)=>{
+        await until(async()=>await arm.getAttribute('aria-pressed')===String(armed)&&
+          await live.getAttribute('aria-pressed')===String(following)&&await arm.isEnabled()&&await live.isEnabled());
+        const snapshot=await api('index/progress'),h=snapshot.header_fields;
+        assert.deepEqual([h.armed,h.live,h.paused,h.offline,h.enabled,h.through,h.block_hash],
+          [armed,following,!armed,true,true,170,p.block_hash]);
+        assert.deepEqual(snapshot.raw_track,before.raw_track);
+        assert(!snapshot.raw_run&&!snapshot.field_run?.tracks?.length);
+        assert.equal(await row.locator('.tf-range,.tf-branch-toggle').count(),0);
+        assert.equal(await arm.getAttribute('aria-label'),'Arm Block Headers');
+        assert.equal(await live.getAttribute('aria-label'),'Live Block Headers');
+        assert.equal(await row.locator('canvas').getAttribute('data-requested'),null);
+        assert.equal(await row.locator('canvas').getAttribute('data-coverage'),JSON.stringify([{from:0,to:170}]));
+        assert.deepEqual(await ids(),base);
+      };
+      if(stage==='header-controls'){
+        await check(false,false);
+        await hit(arm);await check(true,false);
+        await hit(live);await editor.waitFor();assert.equal(await el('tf-live-keep').isVisible(),false);
+        await hit(el('tf-live-cancel'));await check(true,false);
+        await hit(live);await hit(el('tf-live-apply'));await check(true,true);
+        await screenshot('-live');
+        await hit(live);await editor.waitFor();await screenshot('-dialog');
+        await hit(el('tf-live-off'));await check(true,false);
+        await hit(arm);await check(false,false);
+        await hit(live);await hit(el('tf-live-apply'));await check(true,true);
+      }else{
+        await check(true,true);await hit(arm);await check(false,false);
+        // The standard Live editor still works for ordinary Timeline fields.
+        const locator=track(names[0]);
+        await hit(locator.locator('.tf-arm'));
+        await hit(locator.locator('.tf-live'));await editor.waitFor();
+        assert.equal(await el('tf-live-keep').isVisible(),true);
+        await hit(el('tf-live-cancel'));await check(false,false);
+      }
+      assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
+    }
     if(stage==='armed-ranges'){
       const tip=(await api('index/progress')).header_fields.through;
       assert(tip>170);

@@ -296,7 +296,7 @@
       label.setAttribute('aria-description',hint);
       const swatch=positions.swatch(f.id,display);
       swatch.append(badge);
-      title.append(positions.grip(f.id,f.name));
+      if(f.group!=='headers')title.append(positions.grip(f.id,f.name));
       title.append(swatch);
       if(f.formula){
         const formula=node('span','ƒx','tf-track-type');
@@ -326,13 +326,7 @@
       track.mode=button(null,'',()=>showTable(),'View headers in Table','tf-headers-view');
       track.title.append(positions.swatch('source.header','Block Headers'),
         button(null,'Block Headers',()=>showTable(),'View headers in Table','tf-track-name'),track.mode);
-      // Header fields, Height and Block hash are available in Table without
-      // a disclosure or field job. Preserve explicitly requested lookups.
-      const ids=columns.filter(f=>f.group==='headers'&&jobs.state(f.id).secondary.length).map(f=>f.id);
-      if(ids.length){
-        const names=ids.flatMap(id=>jobs.state(id).secondary);
-        controls.make(track,'Header lookups · '+names.join(', '),ids,true);
-      }
+      controls.makeHeaders(track);
       attachLane(track,'source.header','Block Headers');
       tracks.set('source.header',track);
     }
@@ -340,6 +334,11 @@
       const items=branch(parent,'blocks',0,titles.blocks,0);
       addHeaders(items,1);
       let total=1;
+      // A custom search key must never take over the header sync controls.
+      // Only explicit lookups get a field job, with no header disclosure.
+      for(const f of columns)if(f.group==='headers'&&jobs.state(f.id).secondary.length){
+        addField(items,{...f,name:f.name+' lookup'},1);total++;
+      }
       for(const group of ['sources','blocks']){
         for(const f of positions.rows(group)){addField(items,f,1);total++;}
       }
@@ -474,15 +473,16 @@
       }
       const headers=tracks.get('source.header');
       if(headers){
-        if(headers.arm)controls.sync(headers,states);
-        const {coverage,mode}=jobs.headerView();
+        const policy=jobs.headerView();
+        controls.syncHeaders(headers,policy);
+        const {coverage,mode}=policy;
         const through=coverage[0]?.to;
         const status=through==null?'No verified headers':'Verified through block '+count(through);
         headers.row.dataset.state=coverage.length?'ready':'empty';
         headers.mode.textContent=mode||(through==null?'Table':count(through));
         headers.definition.epoch=epoch;
         headers.definition.coverage=coverage.map(span);
-        headers.definition.status=[mode,status,'Manage header sync in Gateway status.'].filter(Boolean).join(' · ');
+        headers.definition.status=[mode,status,policy.live?'Following new headers':policy.armed?'One sync, then pause':''].filter(Boolean).join(' · ');
         headers.mode.title=headers.definition.status+' · View in Table';
         headers.mode.setAttribute('aria-label',headers.mode.title);
       }

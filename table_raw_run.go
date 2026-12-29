@@ -339,6 +339,44 @@ func (a *app) rawRangeInventory(r rawRangeRun) (rawCoverageView, int64, string, 
 	return a.rawCoverageSnapshot(h, nil, nil), end, t.HashDisplay, nil
 }
 
+// Both the initial setup consumer and Timeline admissions stay cancellable
+// while the header track catches up. A local-only pass can still use checked
+// data with synchronization deliberately off. Never widen peer permissions.
+func (a *app) waitRawHeaders(ctx context.Context, localOnly bool, report func(string) error) error {
+	last := ""
+	for a.getStatus().HeaderCatchupPending {
+		a.settingsMu.RLock()
+		settings := a.settings
+		a.settingsMu.RUnlock()
+		if localOnly && (settings.NetworkDisabled || settings.HeadersPaused) {
+			return ctx.Err()
+		}
+		if !settings.CoreDisabled && !settings.MaintainHeaderMirror {
+			if core := inspectCore(settings); core.Connected && !core.InitialBlockDownload && validHash(core.BestBlockHash) {
+				return ctx.Err()
+			}
+		}
+		message := "Waiting for Block Headers to finish initial sync. Raw Blocks will start automatically."
+		if settings.NetworkDisabled {
+			message = "Waiting for Block Headers. Enable outbound networking in Settings."
+		} else if settings.HeadersPaused {
+			message = "Waiting for Block Headers. Arm the header track to continue."
+		}
+		if report != nil && message != last {
+			if err := report(message); err != nil {
+				return err
+			}
+			last = message
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+	return ctx.Err()
+}
+
 func (a *app) workRawRange(ctx context.Context, r rawRangeRun) error {
 	c := &a.rawRange
 	progress := func(state, msg string, height, end int64) error {
@@ -358,6 +396,18 @@ func (a *app) workRawRange(ctx context.Context, r rawRangeRun) error {
 			return storeRawIntent(a.dataDir, c.run)
 		}
 		return nil
+	}
+	waited := false
+	if err := a.waitRawHeaders(ctx, r.LocalOnly, func(message string) error {
+		waited = true
+		return progress("waiting", message, r.From-1, r.To)
+	}); err != nil {
+		return err
+	}
+	if waited {
+		if err := progress("running", "Checking saved Raw Blocks…", r.From-1, r.To); err != nil {
+			return err
+		}
 	}
 	sleep := func(d time.Duration) error {
 		select {

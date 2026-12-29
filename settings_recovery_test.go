@@ -259,19 +259,19 @@ func TestSettingsStartupDamage(t *testing.T) {
 	}
 }
 
-func TestNewProfileHeaderSyncRequiresOptIn(t *testing.T) {
+func TestNewDesktopProfileStartsLiveHeadersAndKeepsExplicitPause(t *testing.T) {
 	a := &app{dataDir: t.TempDir()}
 	a.headersPath = filepath.Join(a.dataDir, "headers", "headers.bin")
 	s, err := a.loadSettings()
-	if err != nil || !s.HeadersPaused || s.NetworkDisabled {
+	if err != nil || s.HeadersPaused || s.NetworkDisabled || !s.MaintainHeaderMirror || !s.AwaitingFirstRecipe || !s.headerTrackStatus().Live {
 		t.Fatalf("fresh profile: paused=%v offline=%v err=%v", s.HeadersPaused, s.NetworkDisabled, err)
 	}
 	a.settings = s
 	if err := a.updateSettings(func(next *appSettings) { next.StorageCapMB = 512 }); err != nil {
 		t.Fatal(err)
 	}
-	if stored, err := a.loadSettings(); err != nil || !stored.HeadersPaused {
-		t.Fatalf("unrelated edit started sync: paused=%v err=%v", stored.HeadersPaused, err)
+	if stored, err := a.loadSettings(); err != nil || stored.HeadersPaused || !stored.headerTrackStatus().Armed {
+		t.Fatalf("unrelated edit stopped sync: paused=%v err=%v", stored.HeadersPaused, err)
 	}
 	for _, action := range []string{"resume", "pause"} {
 		w := httptest.NewRecorder()

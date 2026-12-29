@@ -135,7 +135,8 @@ function message(text, error = false, source = 'action') {
 async function api(action, body, requestOptions={}) {
   if (body !== undefined && action !== 'plan') statusRevision++;
   const options = body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)};
-  const response = await fetch(action==='raw-track/control'?'/api/v1/table/'+action:'/api/v1/index/'+action, {...options,...requestOptions});
+  const route=action==='headers'?'/api/v1/headers':action==='raw-track/control'?'/api/v1/table/'+action:'/api/v1/index/'+action;
+  const response = await fetch(route, {...options,...requestOptions});
   // Preserve exact saved integer fields beyond JavaScript's safe numeric range.
   const result=action.startsWith('browser?')?JSON.parse(await response.text(),(key,value,context)=>
     typeof value==='number'&&Number.isInteger(value)&&!Number.isSafeInteger(value)&&context?.source?context.source:value):await response.json();
@@ -177,6 +178,16 @@ document.addEventListener('gateway:raw-run',event=>{
   }
   refresh();
 });
+async function saveHeaderTrack(action){
+  try{
+    const result=await api('headers',{action},{signal:AbortSignal.timeout(10000)});
+    return result.header_fields;
+  }finally{
+    // Do not let an older poll overwrite a newer header choice.
+    statusRevision++;
+    refresh({progressOnly:true});
+  }
+}
 async function saveRawTrack(selection){
   try{
     const response=await fetch('/api/v1/table/raw-track',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -208,7 +219,7 @@ async function refresh({progressOnly=false}={}) {
       const recovering=$('index-timeline').dataset.healthy==='false';
       timeline.health(healthy,{render:false}); timeline.render(status);
       timeline.tableControls()?.rawTrack?.(result.raw_track,saveRawTrack,result.raw_run,result.field_run);
-      timeline.tableControls()?.headerFields?.(healthy&&workspaceVisible?result.header_fields:null);
+      timeline.tableControls()?.headerFields?.(healthy&&workspaceVisible?result.header_fields:null,saveHeaderTrack);
       if(healthy&&visibleWorkspace()){
         const retained=result.timeline?.tracks?.find(t=>t.id==='blocks')?.retained_coverage;
         const coverage=JSON.stringify([result.table_revision,result.header_fields?.through,result.header_fields?.block_hash,status.timeline?.tip_hash,status.timeline?.tip_height,

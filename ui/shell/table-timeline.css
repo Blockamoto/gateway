@@ -16,7 +16,7 @@
 .tf-tracks .tf-track-manage{flex:0 1 auto}
 .tf-tracks .presentation-lane span{font-weight:400}
 #index-timeline .tf-tracks .presentation-heading .tf-headers-view{
-  color:var(--muted);font-size:10px;font-weight:400;font-variant-numeric:tabular-nums;white-space:nowrap
+  color:var(--muted);font-size:10px;font-weight:400;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden
 }
 #index-timeline .tf-tracks .tf-headers-view:hover{color:var(--accent)}
 #index-timeline .tf-tracks .presentation-heading .tf-track-name{display:block;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -242,7 +242,7 @@
 .tf-live-editor{width:min(378px,95vw)}
 .tf-live-editor label{display:flex;align-items:center;gap:8px;justify-content:space-between;margin-top:14px;font-size:13px}
 .tf-live-editor input{box-sizing:border-box;font-variant-numeric:tabular-nums;min-width:0;width:40%}
-.tf-live-editor :is(p,button)[hidden]{display:none}
+.tf-live-editor :is(label,p,button)[hidden]{display:none}
 .tf-live-editor p{margin:8px 0}
 .tf-live-editor p[role=status]{color:var(--text);font-variant-numeric:tabular-nums}
 .tf-live-editor p[data-error=true]{color:var(--bad,#bf5746)}

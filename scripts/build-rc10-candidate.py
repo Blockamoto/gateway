@@ -240,12 +240,15 @@ def build(stage, headers):
             if mode == "Fresh":
                 shutil.copytree(baseline, root / "bootstrap")
                 guide = ("Includes a mainnet header snapshot through height " + f"{meta['count']-1:,}.\n"
-                         "Enable headers in setup. Gateway checks and imports the snapshot locally.\n")
+                         "Gateway checks the snapshot locally and follows new headers automatically.\n")
             elif mode == "Offline-sample":
                 guide = ("Offline practice profile with public mainnet blocks 0 through 170.\n"
                          "No saved locators. Follow the first exercise in RC10-GUIDE.md.\n")
             else:
-                guide = "No snapshot. Enable header sync in setup to obtain headers from your selected source.\n"
+                guide = "No snapshot. Gateway syncs and follows Bitcoin headers automatically.\n"
+            if mode != "Offline-sample":
+                guide += ("Outbound networking and Block Headers Live start on. Manage header sync on Timeline.\n"
+                          "Selecting Raw Blocks starts the full download after initial header sync.\n")
             write(root / "START-HERE.txt",
                   f"Gateway 0.8.0 RC10 Engine 5.1   |   {platform} x64   |   {mode}\n\n"
                   f"{note}\nKeep your earlier Gateway client and data in place.\n"

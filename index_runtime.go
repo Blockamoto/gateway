@@ -61,6 +61,8 @@ type headerFieldStatus struct {
 	Hash    string `json:"block_hash,omitempty"`
 	Issue   string `json:"issue,omitempty"`
 	Enabled bool   `json:"enabled"`
+	Armed   bool   `json:"armed"`
+	Live    bool   `json:"live"`
 	Paused  bool   `json:"paused"`
 	Offline bool   `json:"offline"`
 	Epoch   string `json:"epoch"`

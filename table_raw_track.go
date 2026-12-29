@@ -95,8 +95,7 @@ func (a *app) retainTableRaw(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, 400, fmt.Errorf("choose a checked block"))
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
-	defer cancel()
+	ctx := r.Context()
 	guard := func() error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -115,6 +114,17 @@ func (a *app) retainTableRaw(w http.ResponseWriter, r *http.Request) {
 		}
 		return nil
 	}
+	if err := guard(); err != nil {
+		jsonError(w, 409, err)
+		return
+	}
+	if err := a.waitRawHeaders(ctx, !q.Peers, nil); err != nil {
+		jsonError(w, 409, err)
+		return
+	}
+	// The per-block timeout covers acquisition, not the initial header sync.
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
 	if err := guard(); err != nil {
 		jsonError(w, 409, err)
 		return
@@ -169,6 +179,12 @@ func (a *app) retainRawBatch(ctx context.Context, q rawRangeRequest) error {
 			return fmt.Errorf("Raw Blocks selection is busy. Review the range again")
 		}
 		return a.checkRawRange(q)
+	}
+	if err := guard(); err != nil {
+		return err
+	}
+	if err := a.waitRawHeaders(ctx, q.LocalOnly, nil); err != nil {
+		return err
 	}
 	next, delay := q.From, time.Second
 	for next <= q.To {

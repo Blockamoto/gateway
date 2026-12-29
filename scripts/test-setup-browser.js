@@ -305,6 +305,10 @@ async function run(){
   settings.network_disabled=false;
   settings.headers_paused=false;
   let panel=await mountSettings();
+  // Settings reads the profile location on open. Polling the hidden shell
+  // status bar would issue additional setup or network requests after that.
+  await page.waitForFunction(()=>document.querySelector('#fixture-settings-frame').contentDocument.querySelector('#data-folder')?.value);
+  assert.deepEqual(panelReads.splice(0),['/api/v1/setup'],'Settings reads the profile location once');
   await page.waitForTimeout(2750);
   assert.deepEqual(panelReads,[],'An idle Settings frame must not poll the hidden shell status bar');
   const settingsFrame=page.locator('#fixture-settings-frame');

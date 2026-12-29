@@ -16,7 +16,11 @@
 
 Use a different writable folder for each package. Extract the **whole** ZIP before launching. Windows users run `GatewayClient.exe`. On Linux x64, run `./gateway-client` from the extracted folder. If the ZIP tool dropped execute permissions, use `chmod +x gateway-client` first.
 
-For a normal first run, keep the default **Gateway Data** beside the executable. Select **Headers only** to avoid starting a full block download. The Fresh package validates its snapshot when headers start. Your header file can grow beyond that snapshot. **Raw blocks** in setup requests full history and can use hundreds of gigabytes.
+For a normal first run, keep the default **Gateway Data** beside the executable. Fresh and Standard start with outbound networking enabled and **Block Headers** armed and Live. Fresh checks its bundled snapshot before catching up with Bitcoin peers. Gateway keeps explicit pause and offline choices across restarts.
+
+On **Timeline → Blocks**, arm **Block Headers** to sync once. Use **Live** to keep following new headers, even with the browser closed. Turning Live off finishes the current sync and pauses. Disarming pauses immediately. All checked headers stay available. Turning on header sync in Settings also enables Live.
+
+Choose **Headers only** in setup to avoid a full block download. **Raw Blocks** requests full history and can use hundreds of gigabytes. The download waits for the first header sync to finish. An explicitly local run can still use checked data offline. Enabling header sync leaves local-only runs local.
 
 Closing the browser leaves Gateway running. Use Gateway’s Quit command when testing a restart. Keep each candidate in its own folder. The included checksums describe the original files before first launch.
 

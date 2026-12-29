@@ -81,12 +81,10 @@
   const saved=await api('/api/v1/settings',edit);
   snapshot.settings=saved.settings;
  }
- // Only undo an automatic Core default. A saved offline choice stays offline.
+ // Choosing Core as a source must not switch off an active header mirror.
+ // Only undo an old automatic Core default when returning to direct peers.
  function peerDefaults(s,rpc){
-  if(s.network_disabled===rpc&&!!s.network_disabled_by_core===rpc)return {};
-  if(s.network_disabled&&!s.network_disabled_by_core)return {};
-  if((s.onboarded||snapshot.progress.completed)&&rpc===!s.core_disabled)return {};
-  return {network_disabled:rpc,network_disabled_by_core:rpc};
+  return !rpc&&s.network_disabled_by_core?{network_disabled:false,network_disabled_by_core:false}:{};
  }
  function coreVisibility(){
   if(mobile){
@@ -209,7 +207,7 @@
   }
   const refresh=()=>{
    const s=snapshot.settings;
-   $('setup-peer-source').textContent=$('setup-core-rpc').checked?'Bitcoin Core supplies the peer list.':s.network_disabled&&!s.network_disabled_by_core?'Gateway stays offline. Enable outbound connections in Settings to use Bitcoin peers.':'Gateway connects directly to Bitcoin peers. They can see your IP address and block requests.';
+   $('setup-peer-source').textContent=s.network_disabled&&(!s.network_disabled_by_core||$('setup-core-rpc').checked)?'Gateway stays offline. Enable outbound connections in Settings to use Bitcoin peers.':$('setup-core-rpc').checked?'Core supplies local chain data. Gateway can also connect directly to Bitcoin peers for headers.':'Gateway connects directly to Bitcoin peers. They can see your IP address and block requests.';
    $('setup-block-location').hidden=!$('setup-mount').checked;
    $('setup-rpc').closest('label').hidden=!$('setup-core-rpc').checked;
   };
@@ -221,7 +219,7 @@
  }
  const scanLevels={
   headers:{title:'Headers only',note:'Keep the headers and fetch transactions on demand.'},
-  blocks:{title:'Raw blocks',note:'Keep every block, including its header and transactions. Entering Gateway starts the full download when online unless paused.'}
+  blocks:{title:'Raw blocks',note:'Keep every block, including its header and transactions. The download starts after the initial header sync finishes.'}
  };
  function recipeView(source=snapshot){
   const choice=id=>`<button type="button" id="setup-${id}" data-level="${id}" role="radio" aria-label="${scanLevels[id].title}" class="scan-option" ${source.retention.locked?'disabled':''}></button>`;
@@ -261,7 +259,7 @@
   <output id="recipe-count" aria-live="polite" aria-atomic="true">
    <strong id="scan-title"></strong><span id="scan-estimate"></span><span id="scan-description"></span>
   </output>
-  <p class="scan-lead">Entering Gateway starts indexing with checked headers first. Offline and pause settings are respected.</p>
+  <p class="scan-lead">Block Headers syncs first. Manage Arm and Live on Timeline. Gateway respects offline and pause settings.</p>
   ${source.retention.locked?'<p id="storage-note">Finish the current run to change storage.</p>':''}`;
  }
  function showSpace(){

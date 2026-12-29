@@ -290,8 +290,7 @@ func (a *app) syncIndependentHeaders(ctx context.Context) error {
 				state = "waiting"
 				note = "Competing checked headers have not exceeded the selected chain's work."
 			}
-			a.setStatus(func(st *appStatus) { st.HeaderState = state; st.Syncing = false; st.Message = note; st.Error = "" })
-			return nil
+			return a.finishHeaderResponse(ctx, state, note)
 		}
 		parent := [32]byte{}
 		copy(parent[:], headers[0][4:36])
@@ -400,6 +399,70 @@ func (a *app) syncIndependentHeaders(ctx context.Context) error {
 	}
 	return nil
 }
+
+// Coverage, intent and freshness are independent. A paused or offline track
+// still exposes every previously checked header to Table and local readers.
+func (s appSettings) headerTrackStatus() headerFieldStatus {
+	return headerFieldStatus{
+		Through: -1, Paused: s.HeadersPaused, Offline: s.NetworkDisabled,
+		Armed: !s.HeadersPaused, Live: !s.HeadersPaused && !s.HeadersOnce,
+	}
+}
+
+// Only an empty response on the selected chain ends a one-shot run. A peer
+// estimate, a packaged baseline, the batch cap, and an unresolved fork do not.
+// Serialize the final write with Arm/Live so a cancelled attempt cannot pause
+// a newer request. The startup latch survives routine Live reconnects.
+func (a *app) finishHeaderResponse(ctx context.Context, state, note string) error {
+	a.headerControlMu.Lock()
+	defer a.headerControlMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	a.settingsMu.RLock()
+	settings := a.settings
+	a.settingsMu.RUnlock()
+	current := state == "current"
+	if current && settings.HeadersOnce && !settings.HeadersPaused {
+		if err := a.updateSettingsFrom(&settings, func(s *appSettings) {
+			s.HeadersPaused, s.HeadersOnce = true, false
+		}); err != nil {
+			return fmt.Errorf("could not save completed header sync: %w", err)
+		}
+		state, note = "paused", "Header sync finished. Turn on Live to follow new headers."
+	}
+	a.setStatus(func(st *appStatus) {
+		if current {
+			st.HeaderCatchupPending = false
+		}
+		st.HeaderState, st.Syncing, st.Message, st.Error = state, false, note, ""
+	})
+	return nil
+}
+
+func (a *app) startHeaderTrack() {
+	// Set before launching the goroutine. A restored Raw Blocks job can be
+	// admitted before the first scheduled network attempt starts.
+	a.setStatus(func(st *appStatus) { st.HeaderCatchupPending = true })
+	a.startUpdateAwareWorker(a.superviseIndependentHeaders)
+}
+
+// Serialize both the local baseline import and peer sync with the controls.
+// A pause may have arrived since the supervisor last read the policy.
+func (a *app) beginHeaderAttempt(peers bool) (context.Context, context.CancelFunc) {
+	a.headerControlMu.Lock()
+	defer a.headerControlMu.Unlock()
+	a.settingsMu.RLock()
+	stopped := a.settings.HeadersPaused || peers && a.settings.NetworkDisabled
+	a.settingsMu.RUnlock()
+	if stopped {
+		return nil, nil
+	}
+	ctx, cancel := context.WithCancel(a.network.ctx)
+	a.headerCancel = cancel
+	return ctx, cancel
+}
+
 func (a *app) superviseIndependentHeaders() {
 	baselineDone := a.hasHashPackage()
 	var lastHeaderFeed time.Time
@@ -411,10 +474,10 @@ func (a *app) superviseIndependentHeaders() {
 		settings := a.settings
 		a.settingsMu.RUnlock()
 		if !baselineDone && !settings.HeadersPaused {
-			ctx, cancel := context.WithCancel(a.network.ctx)
-			a.headerControlMu.Lock()
-			a.headerCancel = cancel
-			a.headerControlMu.Unlock()
+			ctx, cancel := a.beginHeaderAttempt(false)
+			if cancel == nil {
+				continue
+			}
 			e := a.importPackagedHeaderBaseline(ctx)
 			cancel()
 			a.headerControlMu.Lock()
@@ -437,7 +500,7 @@ func (a *app) superviseIndependentHeaders() {
 		}
 		reason := ""
 		if settings.HeadersPaused {
-			reason = "Header synchronization is paused. Resume headers in Gateway status to sync."
+			reason = "Header synchronization is paused. Arm Block Headers on Timeline to sync."
 		} else if settings.NetworkDisabled {
 			reason = "Outbound networking is disabled. Stored headers remain available."
 		}
@@ -453,10 +516,10 @@ func (a *app) superviseIndependentHeaders() {
 		if reason != "" {
 			a.setStatus(func(s *appStatus) { s.Syncing = false; s.HeaderState = "paused"; s.Message = reason })
 		} else {
-			ctx, cancel := context.WithCancel(a.network.ctx)
-			a.headerControlMu.Lock()
-			a.headerCancel = cancel
-			a.headerControlMu.Unlock()
+			ctx, cancel := a.beginHeaderAttempt(true)
+			if cancel == nil {
+				continue
+			}
 			// Direct Bitcoin mode selects peer consensus sync, independently of
 			// the software updater. Do not delay it behind a publisher suffix.
 			if !settings.CoreDisabled && a.updater != nil && (lastHeaderFeed.IsZero() || time.Since(lastHeaderFeed) >= updateCheckInterval) {
@@ -528,22 +591,23 @@ func (a *app) handleHeaderControl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch q.Action {
-	case "pause", "resume", "start":
+	case "pause", "resume", "start", "once":
+		a.headerControlMu.Lock()
 		if e := a.updateSettings(func(s *appSettings) {
 			s.AwaitingFirstRecipe = false
 			s.HeadersPaused = q.Action == "pause"
+			s.HeadersOnce = q.Action == "once"
 			if !s.HeadersPaused {
 				s.MaintainHeaderMirror = true
 			}
 		}); e != nil {
+			a.headerControlMu.Unlock()
 			jsonError(w, 500, e)
 			return
 		}
-		a.headerControlMu.Lock()
 		if a.headerCancel != nil {
 			a.headerCancel()
 		}
-		a.headerControlMu.Unlock()
 		if q.Action == "pause" {
 			a.setStatus(func(st *appStatus) {
 				st.Syncing = false
@@ -552,16 +616,20 @@ func (a *app) handleHeaderControl(w http.ResponseWriter, r *http.Request) {
 				st.Message = "Header synchronization paused. Progress is saved."
 			})
 		}
+		a.headerControlMu.Unlock()
 	case "retry", "reconnect":
 		if a.network != nil {
 			a.network.retry()
 		}
 	default:
-		jsonError(w, 400, fmt.Errorf("choose pause, resume or retry"))
+		jsonError(w, 400, fmt.Errorf("choose pause, resume, once or retry"))
 		return
 	}
 	a.needHeaders(0)
-	writeJSON(w, map[string]any{"ok": true, "status": a.getStatus()})
+	a.settingsMu.RLock()
+	policy := a.settings.headerTrackStatus()
+	a.settingsMu.RUnlock()
+	writeJSON(w, map[string]any{"ok": true, "status": a.getStatus(), "header_fields": policy})
 }
 
 // The setup choice, not the number of connected peers, determines whether
@@ -584,6 +652,7 @@ func (a *app) handleNetworkStatus(w http.ResponseWriter, r *http.Request) {
 	a.settingsMu.RUnlock()
 	network["enabled"] = !s.NetworkDisabled
 	network["headers_user_paused"] = s.HeadersPaused
+	network["headers_live"] = s.headerTrackStatus().Live
 	network["headers"] = a.displayHeaderStatus()
 	mode := "core-assisted"
 	if s.CoreDisabled {

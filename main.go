@@ -322,13 +322,13 @@ func main() {
 	}
 
 	// Prime persisted header status synchronously so CLI/API queries can run
-	// immediately. Header synchronization is never a retrieval gate.
+	// immediately. Peer-backed Raw Blocks waits for the initial catch-up.
 	a.primeHeaderStatus()
 	a.headerWake = make(chan struct{}, 1)
 	a.network = newBitcoinNetwork(a)
 	a.network.start()
 	a.startUpdateAwareWorker(a.coreStoreMaintenanceLoop)
-	a.startUpdateAwareWorker(a.superviseIndependentHeaders)
+	a.startHeaderTrack()
 	a.refreshPeersAsync()
 
 	if handled, code := runCLI(a, cliArgs); handled {

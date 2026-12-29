@@ -117,6 +117,8 @@
       ...(pastOut?{backfill:limit}:{})};
   }
   function requestWindow(marks,d,tip){
+    // Header sync follows Bitcoin and never claims the Table Play window.
+    if(d.id==='table.source.header')return null;
     if(d.running&&Number.isSafeInteger(d.running.from)&&Number.isSafeInteger(d.running.to))
       return effective(d.running);
     if(d.running)return null;

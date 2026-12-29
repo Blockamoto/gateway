@@ -62,6 +62,14 @@ async function run(){
     await until(async()=>['complete','ready','following'].includes((await status()).state),stage==='network-save'?620:130);
   };
   try{
+    let releaseRetention;
+    if(stage==='pending-coins'){
+      const gate=new Promise(resolve=>{releaseRetention=resolve;});
+      await page.route('**/api/v1/table/utxo*',async r=>{
+        if(r.request().method()==='GET')await gate;
+        await r.continue();
+      });
+    }
     if(stage==='header-move')await page.addInitScript(()=>{
       // Order saved by a version in which Block Headers was pinned.
       const key='gateway.table.track-order.v1';
@@ -110,6 +118,21 @@ async function run(){
     await screenshot('-start');
     assert.equal(await track('transactions.offset').count(),0);
     for(const name of names)await track(name).waitFor({state:'visible'});
+    if(stage==='pending-coins'){
+      const options=ws.locator('.tf-output-settings input');
+      const state=()=>options.evaluateAll(items=>items.map(x=>[x.indeterminate,x.checked,x.disabled]));
+      try{
+        await options.first().waitFor({state:'attached'});
+        await ws.locator('.tf-output-settings[aria-busy="true"]').waitFor({state:'attached'});
+        assert.deepEqual(await state(),Array(3).fill([true,false,true]));
+        await screenshot('-waiting');
+      }finally{releaseRetention();}
+      await ws.locator('.tf-output-settings[aria-busy="false"]').waitFor({state:'attached'});
+      const stored=await api('table/utxo');
+      assert(stored.state==='ready'&&stored.scripts&&stored.amounts&&stored.undo_limit===288);
+      assert.deepEqual(await state(),Array(3).fill([false,true,true]));
+      assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
+    }
     if(['copy','copy-reopen','copy-all','copy-clear','copy-file'].includes(stage)){
       const dig=el('tf-index-recipes'),x=name=>el('tf-recipe-'+name),sel=x('list'),msg=dig.locator('.ir-status');
       const funding='0437cd7f8525ceed2324359c2d0ba26006d92d856a9c20fa0241106ee5a597c9';

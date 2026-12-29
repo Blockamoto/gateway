@@ -51,7 +51,9 @@
     for(const [key,title] of [['amounts','Value'],['scripts','Locking script'],['undo','Undo · 288']]){
       const wrapper=node('label'),toggle=node('input');
       toggle.type='checkbox';toggle.id='tf-keep-'+key;
-      toggle.checked=draft[key];toggles[key]=toggle;
+      // A saved profile can be fully armed before its retention report arrives.
+      // A draft default is meaningful only after an empty store is confirmed.
+      toggle.disabled=toggle.indeterminate=true;toggles[key]=toggle;
       toggle.onchange=()=>{draft[key]=toggle.checked;};
       picks[key].onchange=()=>{
         if(!picks[key].disabled)draft[key]=toggles[key].checked=picks[key].checked;
@@ -59,39 +61,50 @@
       };
       wrapper.append(toggle,node('span',title));summary.append(wrapper);
     }
-    function reflect(state){
-      const saved=state.locatorInfo,locked=!!saved&&saved.state!=='empty';
-      const fixed=locked||state.busy||state.managed||!saved;
-      const hint=locked?'Saved with the current set. Changing these options requires a separate copy or rebuild.':
-        'Unspent outputs only. Arm UTXO Set and review the choices in Play.';
-      summary.title=hint;
-      for(const [k,toggle] of Object.entries(toggles)){
-        toggle.checked=locked?(k==='undo'?saved.undo_limit!==0:!!saved[k]):draft[k];
-        toggle.disabled=fixed;
-        toggle.setAttribute('aria-description',hint);
+    function unknown(saved){
+      if(!saved)return 'Checking saved UTXO choices…';
+      if(!['empty','ready','recovery'].includes(saved.state))return saved.message||'Saved UTXO choices unavailable.';
+      return '';
+    }
+    function applyChoices(choices,saved,busy=false){
+      const reason=unknown(saved),locked=saved?.state!=='empty';
+      for(const [k,toggle] of Object.entries(choices)){
+        toggle.indeterminate=!!reason;
+        toggle.checked=!reason&&(locked?(k==='undo'?saved.undo_limit!==0:!!saved[k]):draft[k]);
+        toggle.disabled=locked||busy;
       }
+      return reason;
+    }
+    function reflect(state){
+      const saved=state.locatorInfo;
+      const reason=applyChoices(toggles,saved,state.busy||state.managed);
+      const hint=reason||(saved.state!=='empty'?
+        'Saved with the current set. Changing these options requires a separate copy or rebuild.':
+        'Unspent outputs only. Arm UTXO Set and review the choices in Play.');
+      summary.title=hint;
+      summary.setAttribute('aria-busy',String(!saved));
+      for(const toggle of Object.values(toggles))toggle.setAttribute('aria-description',hint);
     }
 
     let info,active=false;
     function load(show,saved){
       active=show;group.hidden=!show;info=saved;
       if(!show)return;
-      const locked=!!saved&&saved.state!=='empty';
-      amounts.disabled=scripts.disabled=undo.disabled=locked;
-      undo.checked=locked?saved.undo_limit!==0:draft.undo;
-      amounts.checked=locked?!!saved.amounts:draft.amounts;scripts.checked=locked?!!saved.scripts:draft.scripts;
-      status.textContent=locked?describe(saved):'Starts at genesis. Keep these details for unspent outputs only.';
-      recovery();
+      const reason=applyChoices(picks,saved);
+      status.textContent=reason||(saved.state!=='empty'?describe(saved):'Starts at genesis. Keep these details for unspent outputs only.');
+      note.hidden=!!reason;
+      if(!reason)recovery();
     }
     function problem(ranges){
       if(!active)return '';
-      if(!info||info.state==='unavailable')return info?.message||'Check UTXO Set status before starting.';
+      const reason=unknown(info);
+      if(reason)return reason;
       const p=ranges.find(p=>p.id===track.id);
       if(p&&info.state==='recovery'&&p.to<info.recover_to)return 'UTXO Set will recover to block '+fmt(info.recover_to)+'. Choose that block or a later one.';
       if(p&&info.state==='ready'&&p.to<info.height)return 'UTXO Set already covers block '+fmt(info.height)+'. Choose that block or a later one.';
       return '';
     }
-    return {element:group,load,problem,summary,reflect,selection:()=>active?{amounts:amounts.checked,scripts:scripts.checked,no_undo:!undo.checked}:undefined};
+    return {element:group,load,problem,summary,reflect,selection:()=>active&&!unknown(info)?{amounts:amounts.checked,scripts:scripts.checked,no_undo:!undo.checked}:undefined};
   }
   function create({doc,node,button}){
     const win=doc.defaultView;

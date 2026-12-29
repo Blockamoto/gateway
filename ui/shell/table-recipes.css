@@ -83,6 +83,9 @@
 #tf-index-recipes [data-warn=true]{color:var(--accent)}
 #tf-index-recipes [aria-busy=true]{cursor:progress}
 #tf-index-recipes [aria-busy=true] .ir-actions{pointer-events:none;opacity:.6}
+#tf-index-recipes .ir-preview[open]>.ir-range{margin:12px 0}
+#tf-index-recipes .ir-preview[open]>summary{margin-bottom:6px}
+#tf-index-recipes .ir-preview select{width:100%;display:block;margin-top:4px}
 @media(max-width:680px){
   #tf-index-recipes{width:calc(100vw - 10px);max-height:calc(100dvh - 12px);max-width:calc(100vw - 8px)}
   #tf-index-recipes .ir-shell{height:calc(100dvh - 20px)}

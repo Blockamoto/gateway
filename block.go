@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -796,13 +797,12 @@ func parseTransactionWithDetails(p *byteParser, index int, details bool) (transa
 	versionBytes := txFields.raw[0]
 	version := int32(binary.LittleEndian.Uint32(versionBytes))
 	segwit := txFields.number[1] != 0
-	vinCount, vinRaw := txFields.number[2], txFields.raw[2]
-	var stripped bytes.Buffer
-	stripped.Write(versionBytes)
+	vinCount := txFields.number[2]
+	// The non-witness input count through the last output is one contiguous span.
+	payloadStart := p.off - len(txFields.raw[2])
 	if vinCount == 0 || vinCount > 100000 {
 		return transactionView{}, fmt.Errorf("implausible input count")
 	}
-	stripped.Write(vinRaw)
 	var inputs []inputView
 	if details {
 		inputs = make([]inputView, 0, vinCount)
@@ -818,7 +818,6 @@ func parseTransactionWithDetails(p *byteParser, index int, details bool) (transa
 		prevHash, voutBytes, script, seqBytes := rec.raw[0], rec.raw[1], rec.raw[2], rec.raw[3]
 		vout := binary.LittleEndian.Uint32(voutBytes)
 		sequence := binary.LittleEndian.Uint32(seqBytes)
-		stripped.Write(p.b[inStart:p.off])
 		coinbase := isZero(prevHash) && vout == 0xffffffff
 		if vinCount == 1 {
 			isCoinbase = coinbase
@@ -839,11 +838,10 @@ func parseTransactionWithDetails(p *byteParser, index int, details bool) (transa
 	if e := wireFunctions.afterInputs.read(p, &rec); e != nil {
 		return transactionView{}, e
 	}
-	voutCount, voutRaw := rec.number[0], rec.raw[0]
+	voutCount := rec.number[0]
 	if voutCount == 0 || voutCount > 100000 {
 		return transactionView{}, fmt.Errorf("implausible output count")
 	}
-	stripped.Write(voutRaw)
 	var outputs []outputView
 	if details {
 		outputs = make([]outputView, 0, voutCount)
@@ -855,7 +853,6 @@ func parseTransactionWithDetails(p *byteParser, index int, details bool) (transa
 			return transactionView{}, e
 		}
 		value, script := binary.LittleEndian.Uint64(rec.raw[0]), rec.raw[1]
-		stripped.Write(p.b[outStart:p.off])
 		if details {
 			typ, address := describeScript(script)
 			var destination string
@@ -871,6 +868,7 @@ func parseTransactionWithDetails(p *byteParser, index int, details bool) (transa
 		outputSats += value
 	}
 
+	payloadEnd := p.off
 	if segwit {
 		nonempty := false
 		for i := 0; i < int(vinCount); i++ {
@@ -896,29 +894,40 @@ func parseTransactionWithDetails(p *byteParser, index int, details bool) (transa
 	}
 	lockBytes := rec.raw[0]
 	lockTime := binary.LittleEndian.Uint32(lockBytes)
-	stripped.Write(lockBytes)
-	end := p.off
-	rawTx := p.b[start:end]
-	strippedTx := stripped.Bytes()
-	txHash := hash256(strippedTx)
-	wtxHash := txHash
+	rawTx := p.b[start:p.off]
+	// Checked spans already belong to the block. Hash them in order without
+	// assembling a second transaction buffer for every index operation.
+	wtxHash := hash256(rawTx)
+	txHash, strippedSize := wtxHash, len(rawTx)
 	if segwit {
-		wtxHash = hash256(rawTx)
+		payload := p.b[payloadStart:payloadEnd]
+		h := sha256.New()
+		h.Write(versionBytes)
+		h.Write(payload)
+		h.Write(lockBytes)
+		var sum [sha256.Size]byte
+		txHash = sha256.Sum256(h.Sum(sum[:0]))
+		strippedSize = len(versionBytes) + len(payload) + len(lockBytes)
 	}
-	weight := len(strippedTx)*3 + len(rawTx)
+	txid := reverseHex(txHash[:])
+	wtxid := txid
+	if segwit {
+		wtxid = reverseHex(wtxHash[:])
+	}
+	weight := strippedSize*3 + len(rawTx)
 
 	return transactionView{
 		wireOffset:   start,
 		inputsBytes:  inputsBytes,
 		Index:        index,
-		TxID:         reverseHex(txHash[:]),
-		WTxID:        reverseHex(wtxHash[:]),
+		TxID:         txid,
+		WTxID:        wtxid,
 		Version:      version,
 		LockTime:     lockTime,
 		Segwit:       segwit,
 		Coinbase:     isCoinbase,
 		Size:         len(rawTx),
-		StrippedSize: len(strippedTx),
+		StrippedSize: strippedSize,
 		Weight:       weight,
 		VSize:        (weight + 3) / 4,
 		InputCount:   int(vinCount),

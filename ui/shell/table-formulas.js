@@ -1054,6 +1054,30 @@ window.GatewayTableFormulas=(()=>{
       }):describeWorkbook({book,engine,external});
     workbook.tables=()=>window.GatewayTableChildren?.list()||[];
     workbook.historyDisplay=historyDisplay;
+    // The same pure expressions can be used by a workbook and by the
+    // bounded index compiler. Transfer source by value, never by name alone.
+    workbook.indexFunctions=()=>engine.functions.filter(f=>!f.external&&!isJS(f.source)&&!/[\r\n]/.test(f.source))
+      .map(f=>({name:f.name,source:f.source,calls:[...f.calls]}));
+    workbook.addIndexFunctions=sources=>{
+      if(busy||input.value!==initialText)fail('Apply or discard the unfinished Table formula first.');
+      if(!Array.isArray(sources)||sources.some(s=>typeof s!=='string'||isJS(s)||/[\r\n]/.test(s)))
+        fail('Only single-line Table expressions can be shared here.');
+      const checked=compile({functions:sources,columns});
+      const byName=new Map(engine.functions.map(f=>[f.name.toUpperCase(),f.source]));
+      const add=[];
+      for(const {name,source} of checked.functions){
+        const current=byName.get(name.toUpperCase());
+        if(current&&current!==source)fail(name+' already has a different definition in Table. Rename the copy first.');
+        if(!current)add.push(source);
+      }
+      if(!add.length)return 0;
+      const functions=[...book.functions,...add];
+      const descriptions=functions.map((_,i)=>book.descriptions?.[i]||'');
+      return prepare({...book,functions,descriptions},data=>{
+        install(data,engine.fields.indexOf(editing));
+        return add.length;
+      });
+    };
     const indexTabs=definitions?.create({
       read:()=>({book,engine}),workbook,hidden:hiddenFields,
       workChanged:()=>fieldIndex?.workChanged(),

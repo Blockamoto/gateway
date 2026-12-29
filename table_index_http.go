@@ -15,6 +15,7 @@ import (
 const streamRoute = "/api/v1/table/index-recipes"
 
 type streamQuery struct {
+	Example    *indexExample     `json:"example,omitempty"`
 	Action     string            `json:"action"`
 	Definition *streamDefinition `json:"definition,omitempty"`
 	ID         string            `json:"id,omitempty"`
@@ -211,13 +212,16 @@ func (a *app) queryStream(ctx context.Context, q streamQuery) (any, error) {
 
 func (a *app) processStream(ctx context.Context, q streamQuery) (any, error) {
 	switch q.Action {
-	case "check", "save":
+	case "check", "save", "preview":
 		if q.Definition == nil {
 			return nil, errors.New("supply a recipe")
 		}
 		prog, e := compileIndex(*q.Definition)
 		if e != nil {
 			return nil, e
+		}
+		if q.Action == "preview" {
+			return a.previewIndex(ctx, prog, q.Example)
 		}
 		if q.Action == "save" {
 			if prog.hash != q.Revision || prog.id != q.ID {

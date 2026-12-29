@@ -149,7 +149,7 @@
     const controls=win.GatewayTableTrackControls.create({
       doc,button,node,jobs,layout,titles,columns:()=>columns,paint,refreshRetained
     });
-    const recipes=win.GatewayIndexRecipes?.create({doc,node,button,jobs,layout});
+    const recipes=win.GatewayIndexRecipes?.create({doc,node,button,jobs,layout,workbook});
     const tools=node('div',null,'tf-ruler-tools');
     const fold=button('fold-tracks',null,()=>{
       const show=!Array.from(branches.keys()).some(id=>expanded.has(id));

@@ -19,9 +19,23 @@ const (
 	minCompatibleAppVersion = "0.3.9"
 )
 
+type recipeCompatibility struct {
+	Contract    string            `json:"contract"`
+	Definitions map[string]string `json:"definitions"`
+}
+
+func reviewedIndexCompatibility() *recipeCompatibility {
+	m := &recipeCompatibility{Contract: indexV1Contract, Definitions: make(map[string]string, len(reviewedPrograms))}
+	for id, program := range reviewedPrograms {
+		m.Definitions[id] = program.hash
+	}
+	return m
+}
+
 type compatibilityView struct {
-	AppVersion           string `json:"app_version"`
-	MinimumCompatibleApp string `json:"minimum_compatible_app"`
+	IndexRecipes         *recipeCompatibility `json:"index_recipes,omitempty"`
+	AppVersion           string               `json:"app_version"`
+	MinimumCompatibleApp string               `json:"minimum_compatible_app"`
 
 	// New explicit dimensions.
 	WireProtocol           int    `json:"wire_protocol"`
@@ -96,6 +110,7 @@ func currentCompatibility() compatibilityView {
 	}
 	if portablePreviewBuild != "" || !legacyRecipeAssets {
 		c.MinimumCompatibleApp = appVersion
+		c.IndexRecipes = reviewedIndexCompatibility()
 		c.Note = "RC11 fresh profiles only. Earlier profiles and automatic upgrades are unsupported. Raw blocks preserve Bitcoin serialization inside Gateway segments. Optional locator tracks use three-byte block-relative offsets. A missing spend gives no UTXO conclusion. Verification checks header and body commitments, without full consensus validation."
 	}
 	return c

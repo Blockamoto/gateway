@@ -161,11 +161,22 @@ async function run(){
       await click('tab-layout');assert.match(await dig.innerText(),/item_count/);await probe('-wire');
       await click('tab-definition');
       if(stage==='copy-file'){
+        const localPreview=async pos=>{
+          await hit(dig.locator('.ir-preview summary'));await click('example-run');
+          await until(async()=>(await dig.locator('.ir-preview .ir-lookup-result').innerText()).includes('Formula byte')&&
+            (await dig.locator('.ir-preview .ir-lookup-result').innerText()).includes(String(pos)));
+          await probe('-example-'+pos);
+        };
+        await localPreview(410);
         const exportFile=async()=>{
           const [event]=await Promise.all([page.waitForEvent('download'),click('export')]);
           const bytes=await require('node:fs/promises').readFile(await event.path());
           return JSON.parse(bytes.toString('utf8'));
         };
+        await click('share');
+        await until(async()=>/4 functions added/.test(await msg.innerText()));
+        await click('share');
+        await until(async()=>/already exist in Table/.test(await msg.innerText()));
         const exported=await exportFile();
         assert.equal(exported.definition.name,'Output Locators');
         assert.equal(exported.definition.functions.join('\n'),original);
@@ -184,9 +195,14 @@ async function run(){
         const formula=x('field-start');
         assert.equal(await formula.inputValue(),'');
         assert.equal(await x('functions').inputValue(),'');
+        await x('insert').selectOption('OUTPUT_START');
+        await click('insert-fn');
+        assert.match(await x('functions').inputValue(),/^OUTPUT_START/);
         await x('name').fill('First script byte');
-        await x('functions').fill('FIRST(end, size) = end - size');
-        await formula.fill('FIRST(script_offset + script_length, script_length)');
+        await x('functions').fill((await x('functions').inputValue())+'\nFIRST(end, size) = end - size');
+        await formula.fill('OUTPUT_START(FIRST(script_offset + script_length, script_length), 0)');
+        await localPreview(419);
+        assert.equal((await api('table/index-recipes')).programs.some(p=>p.definition.name==='First script byte'),false);
         await compile();await x('from').fill('170');await run();await output(419);
         await click('tab-definition');
         const mine=await exportFile();
@@ -194,6 +210,8 @@ async function run(){
         assert.equal(mine.contract,exported.contract);
         assert.equal(mine.definition.name,'First script byte');
         await probe('-from-blank');
+        await selected('state.utxo');await click('share');
+        await until(async()=>/5 functions added/.test(await msg.innerText()));
       }else if(stage==='copy'){
         await click('copy');
         await x('name').fill('Script length position');

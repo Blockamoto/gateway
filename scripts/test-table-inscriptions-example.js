@@ -25,12 +25,61 @@ async function scan({raw,block},tx,n){
  const header={height,block_hash,previous_hash,transaction_count,length:raw.length,header_hex:raw.subarray(0,80).toString('hex')};
  await request('scan:block',{header,revision,selected:block_hash,parts:{transactions,inputs,witnesses}});
  const result=await request('scan:finish',{revision});
+ const ids=new Set(),seenTx=new Map();
+ let withBodies=0,bodyBytes=0,sliceBytes=0;
  const matches=[];
  for(let offset=0;offset<result.tables.witnesses;offset+=100){
    const {rows}=await request('scan:page',{table:'witnesses',offset,limit:100,revision});
    matches.push(...rows.filter(r=>Number(r.tx_index)===tx));
+   for(const r of rows){
+     const txNumber=Number(r.tx_index);
+     const id=r['Inscription ID'];
+     const ordinal=seenTx.get(txNumber)||0;
+     assert.equal(id, transactions[txNumber].txid+'i'+ordinal);
+     seenTx.set(txNumber,ordinal+1);
+     assert(!ids.has(id)); ids.add(id);
+     const b=Number(r['Block offset']),n=Number(r['End exclusive'])-Number(r['Script offset']);
+     const s=raw.subarray(b,b+n);
+     assert(Number.isInteger(b)&&Number.isInteger(n)&&b>=80&&n>=7&&s.length===n&&b+n<=raw.length);
+     assert.equal(s.at(-1),104);
+     let pos=0;
+     const next=()=>{
+        let code=s[pos++], len=code;
+        if(code===76){len=s.readUInt8(pos);pos+=1;}
+        if(code===77){len=s.readUInt16LE(pos);pos+=2;}
+        if(code===78){len=s.readUInt32LE(pos);pos+=4;}
+        if(code===79)return Buffer.from([129]);
+        if(code>=81&&code<=96)return Buffer.from([code-80]);
+        assert(code<=78&&pos+len<=s.length-1);
+        const ret=s.subarray(pos,pos+len);pos+=len;return ret;
+     };
+     assert.equal(next().length,0);
+     assert.equal(s[pos++],99);
+     assert.equal(next().toString('hex'),'6f7264');
+     let inBody=false, pending=false, pieces=[];
+     while (pos<s.length-1) {
+        const push=next();
+        if(inBody){pieces.push(push); continue}
+        if(!pending&&push.length===0)inBody=true;
+        else pending=!pending;
+     }
+     assert.equal(pos,s.length-1);
+     assert.equal(inBody,r['Has body']);
+     let body=Buffer.concat(pieces);
+     if(inBody) {
+       assert.equal(body.length,Number(r['Body bytes']));
+       assert.equal(require('node:crypto').createHash('sha256').update(body).digest('hex'),r['Body SHA256']);
+       withBodies+=1;bodyBytes+=body.length;
+     } else assert.equal(r['Body SHA256'],null);
+     if(txNumber===tx&&ordinal===0)console.log('First chosen example',height,txNumber,ordinal,b,n,body.length,pieces.length);
+     sliceBytes+=n;
+   }
+
  }
  assert.equal(result.tables.witnesses,({841922:142,835677:212,837271:65})[height]);
+ assert.equal(ids.size,result.tables.witnesses);
+ assert.equal(withBodies,({841922:142,835677:212,837271:49})[height]);
+ console.log('PASS reveal byte ranges and digests',height,seenTx.size,'transactions,',withBodies,'bodies,',bodyBytes,'body bytes in',sliceBytes,'bytes');
  assert.equal(matches.length,n);
  for(const [ordinal,r] of matches.entries())assert.equal(r['Inscription ID'],transactions[tx].txid+'i'+ordinal);
  console.log('PASS whole block scan',height,result.tables.witnesses,'child rows');

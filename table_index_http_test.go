@@ -70,6 +70,49 @@ func streamReopen(t *testing.T, a *app) {
 	a.recipeRun = fieldRunController{service: s}
 	a.restoreFieldRun()
 }
+func TestRC11PreviewLocalRows(t *testing.T) {
+	a, _, raw := readyFixture(t, 170)
+	h := fieldTest(t, a)
+	stateFillSources(t, a, raw, -1)
+	for _, tc := range []struct {
+		id, kind  string
+		child     int
+		key, want string
+	}{
+		{locatorTransactions, "transactions", 0, "Formula byte", "215"},
+		{locatorInputs, "inputs", 0, "Formula byte", "220"},
+		{locatorOutputs, "outputs", 1, "Formula byte", "410"},
+		{locatorSpenders, "inputs", 0, "Spending tx", "1"},
+		{coinTrack, "inputs", 0, "Use input", "true"},
+		{coinTrack, "outputs", 1, "Value formula", "4000000000 sats"},
+	} {
+		d := editIndex(tc.id)
+		q := streamQuery{Action: "preview", Definition: &d, Example: &indexExample{Height: 170, Tx: 1, Rows: tc.kind, Child: tc.child}}
+		var z indexPreview
+		streamCall(t, h, "", q, 200, &z)
+		if z.Revision != reviewedPrograms[tc.id].hash || !slices.Contains(z.Fields, [2]string{tc.key, tc.want}) {
+			t.Fatal(tc, z)
+		}
+		if tc.id == locatorOutputs {
+			d.Fields["start"] += " + 8"
+			streamCall(t, h, "", q, 200, &z)
+			if !slices.Contains(z.Fields, [2]string{"Formula byte", "418"}) {
+				t.Fatal(z)
+			}
+		}
+		q.Example.Tx = 99
+		streamCall(t, h, "", q, 409, nil)
+	}
+	var lib streamLibrary
+	streamCall(t, h, "", nil, 200, &lib)
+	if len(lib.Programs) != 5 || a.recipeRun.snapshot().State != "idle" {
+		t.Fatal("preview started work")
+	}
+	if _, e := os.Stat(filepath.Join(a.dataDir, timelineNamespace, tableFieldDirectory, copyDirectory)); !os.IsNotExist(e) {
+		t.Fatal("wrote a recipe")
+	}
+}
+
 func TestRC11RecipeSharedRunAndRestart(t *testing.T) {
 	a, _, raw := readyFixture(t, 170)
 	mux := fieldTest(t, a)

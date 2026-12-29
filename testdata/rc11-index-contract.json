@@ -1,0 +1,10 @@
+{
+  "contract": "6b46b20bb3d779f6ead77f9a3455ad9fc761e4a9dcf54c4aac52d631085a751c",
+  "definitions": {
+    "locators.transactions": "b4f140d34aa96f22206be76982fcace615c6de0e099e3e05863c7d3513d790aa",
+    "locators.inputs": "424944686c88345262077a55d8de60283c904825d7614e15b4f2e1cff414f680",
+    "locators.outputs": "d32adc046460dfaaf775511fba4a9232b009ef43283b05e178bb75b49a9942b9",
+    "locators.spenders": "9c56919f222f1ea173f5362d839e6d09d18708ee8ea8c21f3afda3075925f56c",
+    "state.utxo": "1c2baed3a3a8284341b10124f0222b4f664efa6ff80ad8013b1f4ba1dae54c83"
+  }
+}

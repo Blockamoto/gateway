@@ -64,8 +64,8 @@
     "storage": "current",
     "functions": [
       "SPENDS(coinbase) = NOT(coinbase)",
-      "KEEP_COIN(h, length, op) = h > 0 && length <= 10000 && (length == 0 || op != 106)",
-      "MATURE(mined, age) = !mined || age >= 100",
+      "KEEP_COIN(h, length, op) = AND(h > 0, AND(length <= 10000, OR(length == 0, op != 106)))",
+      "MATURE(mined, age) = OR(NOT(mined), age >= 100)",
       "BALANCED(spent, created) = created <= spent",
       "AMOUNT(sats) = sats"
     ],

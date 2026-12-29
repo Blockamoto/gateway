@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"testing"
 )
@@ -14,6 +16,24 @@ func editIndex(id string) streamDefinition {
 	d.Functions = slices.Clone(d.Functions)
 	return d
 }
+
+// A reader, field or recipe change needs an explicit format decision before
+// an existing store can be extended. Reordering keys in the JSON is harmless.
+func TestRC11IndexContract(t *testing.T) {
+	raw, e := os.ReadFile("testdata/rc11-index-contract.json")
+	if e != nil {
+		t.Fatal(e)
+	}
+	var want recipeCompatibility
+	if e = json.Unmarshal(raw, &want); e != nil {
+		t.Fatal(e)
+	}
+	have := reviewedIndexCompatibility()
+	if have.Contract != want.Contract || !maps.Equal(have.Definitions, want.Definitions) {
+		t.Fatal("the reviewed recipe or reader changed. Check old data before updating the version lock")
+	}
+}
+
 func TestRC11WireIndexPrograms(t *testing.T) {
 	_, _, raw := readyFixture(t, 170)
 	b, err := parseBlockAtTarget(columnTarget(170, raw[170][:80]), raw[170], "fixture", false)

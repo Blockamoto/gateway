@@ -30,7 +30,7 @@
     if(d.storage==='current')groups.push(['Spend condition','is_reward, age'],['Amount check','input_total, output_total']);
     return groups;
   }
-  function create({doc,node,button,jobs,layout,focusRow}){
+  function create({doc,node,button,jobs,layout,workbook}){
     const box=node('dialog',null,'tf-projections');
     box.id='tf-index-recipes';box.setAttribute('aria-labelledby','tf-projections-title');
     const head=node('header'),title=node('h2','Index recipes');
@@ -156,6 +156,46 @@
       pair(d,'Folder',entry.path);pair(d,'Recipe',entry.revision);pair(d,'Reader',entry.contract);
       return d;
     }
+    function previewPanel(d){
+      const wrap=details('Try one local row');
+      wrap.className='ir-preview';
+      const request=node('div',null,'ir-range');
+      const height=input('example-height','Block height',Math.max(0,Math.min(170,catalog.tip)),'number');
+      const tx=input('example-tx','Transaction position',catalog.tip>=170?1:0,'number');
+      const child=input('example-child','Child position',catalog.tip>=170&&d.table.includes('outputs')?1:0,'number');
+      const group=node('select');group.id='tf-recipe-example-rows';
+      for(const tag of d.table.split('+').reverse()){
+        const opt=node('option',names[tag]);opt.value=tag;group.append(opt);
+      }
+      if(d.table.includes('+'))request.append(label('Row type',group));
+      request.append(label('Block height',height),label('Transaction',tx));
+      const choice=label('',child);
+      const childLabel=()=>{choice.firstElementChild.textContent=group.value==='inputs'?'Input':'Output';};
+      childLabel();
+      if(group.value!=='transactions')request.append(choice);
+      const result=node('div',null,'ir-lookup-result');
+      const clear=()=>result.replaceChildren();
+      group.onchange=()=>{child.value='0';childLabel();clear();};
+      request.oninput=clear;
+      const values=()=>({height:height.valueAsNumber,tx:tx.valueAsNumber,rows:group.value,
+        child:group.value==='transactions'?0:child.valueAsNumber});
+      const run=btn('example-run','Preview row',()=>act(async ok=>{
+        clear();
+        if([height,tx,child].some(x=>!x.checkValidity()))throw Error('Use whole numbers starting at zero.');
+        const q={action:'preview',example:values(),definition:d};
+        const before=JSON.stringify(q);
+        const v=await call(q);
+        if(!ok()||before!==JSON.stringify({...q,example:values()}))return;
+        for(const [k,val] of v.fields)pair(result,k,val);
+        if(v.note)result.append(para(v.note));
+        pair(result,'Block hash',v.block_hash);
+        note('Checked a local block. This preview saved no result.');
+        result.scrollIntoView({block:'nearest'});
+      }));
+      run.disabled=catalog.tip<0;
+      wrap.append(para(catalog.tip<0?'Check headers before previewing.':'Uses a checked local block. Positions start at zero. No download or index build.'),request,run,result);
+      return wrap;
+    }
     function definition(){
       const d=draft||current.definition;
       const edit=!!draft;
@@ -163,7 +203,7 @@
       group.append(line('span',edit?'New revision':current.reviewed?'Reviewed · read only':'Saved copy','ir-kind'));
       if(edit){
         const title=input('name','Recipe name',d.name);title.maxLength=70;
-        title.oninput=()=>{draft.name=title.value;invalidate();};group.append(title);
+        title.oninput=()=>{draft.name=title.value;select.options[0].textContent='Unsaved · '+draft.name;invalidate();};group.append(title);
       }else group.append(sub(d.name));
       content.append(group,describe(d));
       const functions=node('div',null,'ir-sources');
@@ -173,7 +213,43 @@
       fns.setAttribute('aria-label','Custom functions');
       fns.oninput=()=>{draft.functions=fns.value.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);invalidate();};
       functions.append(sub('Custom functions'),fns);
-      if(edit)functions.append(para('One function per line. Calls can use the other functions in this revision.'));
+      if(edit)functions.append(para('One function per line. Use Table expressions with unsigned integers. JavaScript stays in workbook fields.'));
+      if(!edit&&d.functions.length&&workbook?.addIndexFunctions){
+        const share=btn('share','Copy functions to Table',()=>act(async valid=>{
+          const count=await workbook.addIndexFunctions(d.functions);
+          if(valid())note(count?count+' '+(count===1?'function added':'functions added')+' to this browser’s Table workbook.':'These functions already exist in Table.');
+        }));
+        share.title='Copy matching expression functions into this workbook. Existing definitions stay intact.';
+        functions.append(share);
+      }else if(edit&&workbook?.indexFunctions){
+        const available=workbook.indexFunctions();
+        if(available.length){
+          const vars=new Map(available.map(f=>[f.name.toUpperCase(),f]));
+          const source=node('select');source.id='tf-recipe-insert';source.setAttribute('aria-label','Table function');
+          for(const f of available){const item=node('option',f.name);item.value=f.name.toUpperCase();source.append(item);}
+          const add=btn('insert-fn','Add from Table',()=>{
+            const needed=new Set();
+            function visit(name){
+              const f=vars.get(name);
+              if(!f||needed.has(f))return;
+              needed.add(f);
+              for(const call of f.calls)visit(call.toUpperCase());
+            }
+            visit(source.value);
+            const pending=[];
+            for(const f of needed){
+              const match=draft.functions.find(line=>line.split('(')[0].trim().toUpperCase()===f.name.toUpperCase());
+              if(match&&match!==f.source){note(f.name+' already has a different definition in this copy.',true);return;}
+              if(!match)pending.push(f.source);
+            }
+            if(!pending.length){note('This copy already includes the selected function.');return;}
+            fns.value=[...draft.functions,...pending].join('\n');
+            fns.oninput();fns.focus();fns.scrollTop=fns.scrollHeight;
+            note('Copied from Table. Check formulas to verify these functions with the index inputs.');
+          });
+          const choose=node('div',null,'ir-local-actions');choose.append(source,add);functions.append(choose);
+        }
+      }
       content.append(functions);
       const fs=node('div',null,'ir-formulas');fs.append(sub('Field formulas'));
       for(const k of fields.filter(k=>Object.hasOwn(d.fields,k))){
@@ -188,12 +264,13 @@
       const help=details('Available inputs and functions');
       for(const [title,vars] of variables(d))pair(help,title,vars);
       help.append(para('Use unsigned integers, + − * / %, comparisons, &&, || or !. Division rounds down. The first index and byte offset are zero.'));
+      if(d.storage.startsWith('positions'))help.append(para('Return one byte position inside the current row. Copies can point to a field within that row.'));
       pair(help,'Byte reads','BYTE(offset), LE(offset, width), COMPACT_SIZE(offset)');
       pair(help,'Other functions','IF(test, yes, no), AND(a,b), OR(a,b), NOT(test), COMPACT_SIZE_LEN(n)');
       if(d.storage==='positions+keys')pair(help,'Search key','txid or wtxid');
       if(d.storage==='references'||d.storage==='current')pair(help,'Keys','OUTPOINT(previous_txid, previous_output) · OUTPOINT(txid, output_index)');
       help.append(para('Prior byte counts include earlier siblings in the same parent. Input bytes exclude the input count and the witness. Invalid reads and arithmetic overflow stop the result before publication.'));
-      content.append(help);
+      content.append(previewPanel(d),help);
       if(!edit){
         content.append(identity(current));
         controls.append(btn('import','Import…',()=>file.click()),btn('export','Export JSON',download),
@@ -224,6 +301,7 @@
       }
       function invalidate(){
         checked=null;dirty=true;
+        content.querySelector('.ir-preview .ir-lookup-result')?.replaceChildren();
         doc.getElementById('tf-recipe-save').disabled=true;
         content.querySelector('.ir-checked')?.remove();
         note('Unsaved changes. Check the formulas to continue.');
@@ -277,7 +355,7 @@
       const settings=node('div',null,'ir-local-actions');
       const selection=node('div',null,'ir-local-actions');
       const range=node('div',null,'ir-range');
-      const first=input('from','First block',0,'number'),last=input('to','Last block',Math.min(catalog.tip,170),'number');
+      const first=input('from','First block',0,'number'),last=input('to','Last block',Math.max(0,Math.min(catalog.tip,170)),'number');
       first.disabled=forCoins;
       const amounts=check('values','Value',true),scripts=check('scripts','Locking script'),undo=check('undo','Undo · 288 blocks',true);
       const follow=check('follow','Live'),peers=check('peers','Allow Bitcoin peers for missing blocks');
@@ -363,19 +441,25 @@
         query.hidden=!ready;
         describePolicy();
       }
-      let refreshing=false;
+      // A pause, stop or start may finish during an earlier poll. Always
+      // render the latest response and discard stale coverage and lookups.
+      let sequence=0,lastResult,querySequence=0;
       async function refresh(receipt){
-        if(!still()||refreshing)return;
+        if(!still())return;
+        const serial=++sequence;
         win.clearTimeout(task);
-        refreshing=true;
         try{
           const [job,state]=await Promise.all([receipt||call(null,'/run'),call({action:'status',...target})]);
-          if(!still())return;
+          if(!still()||serial!==sequence)return;
+          if(lastResult!==state.revision){
+            querySequence++;output.replaceChildren();
+          }
+          lastResult=state.revision;
           renderState(job,state);
           if(['indexing','following','waiting','paused'].includes(job.state))task=win.setTimeout(()=>refresh(),job.state==='indexing'?1000:2500);
         }catch(e){
-          if(still()){note(e.message,true);review.disabled=true;}
-        }finally{refreshing=false;}
+          if(still()&&serial===sequence){querySequence++;output.replaceChildren();note(e.message,true);review.disabled=true;query.hidden=true;}
+        }
       }
       async function reviewRun(ok){
         if(!first.checkValidity()||!last.checkValidity()||first.valueAsNumber>last.valueAsNumber)throw Error('Enter a valid range of whole block heights.');
@@ -440,8 +524,9 @@
         const q=byKey?{id,txid:hash.value.trim().toLowerCase(),...(useID?{vout:field(child)}:{})}:
           {id,height:field(height),tx_index:field(row),...(!txKey?{child_index:field(child)}:{})};
         output.replaceChildren();
+        const stamp=++querySequence;
         const result=await call({action:'lookup',...target,query:q});
-        if(!valid())return;
+        if(!valid()||stamp!==querySequence)return;
         if(forCoins){
           const m=result.match;
           pair(output,'Membership',m.status+' · block '+text(result.height));
@@ -460,7 +545,7 @@
         note('Result from this revision only.');output.scrollIntoView({block:'nearest'});
       }),true);
       query.append(coords,lookup,output);
-      query.addEventListener('input',()=>output.replaceChildren());
+      query.addEventListener('input',()=>{querySequence++;output.replaceChildren();});
       query.hidden=true;review.disabled=true;
       note('Custom results are separate from the reviewed tracks.');refresh();
     }

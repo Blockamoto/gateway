@@ -55,7 +55,7 @@ func (a *app) checkGatewaySourceSetting(r *http.Request, s *appSettings, old app
 		if tableMobileBuild != "" || !safeLocalRequest(r) {
 			return fmt.Errorf("change the Gateway source on this desktop")
 		}
-		if f := a.fieldRun.snapshot(); f != nil && f.active() || a.rawRange.snapshot().active() {
+		if a.fieldRun.active() || a.recipeRun.active() || a.rawRange.snapshot().active() {
 			return fmt.Errorf("pause indexing before changing the Gateway source")
 		}
 	}

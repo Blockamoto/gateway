@@ -44,6 +44,28 @@ func (h locatorHead) coverage() []bitcoinSpan {
 	return out
 }
 
+func (h locatorHead) status() locatorStatus {
+	id := h.ID
+	s := locatorStatus{ID: id, State: "empty", Coverage: []bitcoinSpan{}, Permanent: []bitcoinSpan{}, Windows: make(map[string][]bitcoinSpan)}
+	if len(h.Pieces) > 0 {
+		s.Revision = h.Revision
+		s.SearchBytes = h.searchSize()
+		s.Bytes = s.SearchBytes
+		for _, r := range h.Pieces {
+			s.Bytes += r.bytes(id)
+			s.Rows += r.Rows
+			s.SearchBytes += r.searchBytes(id)
+			if id != locatorSpenders {
+				s.OffsetBytes += r.Rows * locatorStride
+			}
+		}
+
+		s.State = "ready"
+		s.Coverage = h.coverage()
+	}
+	return s
+}
+
 func (a *app) locatorInventory(ctx context.Context) ([]locatorStatus, error) {
 	a.headerChainMu.RLock()
 	defer a.headerChainMu.RUnlock()
@@ -61,27 +83,17 @@ func (a *app) locatorInventory(ctx context.Context) ([]locatorStatus, error) {
 	out := make([]locatorStatus, 0, len(locatorIDs))
 	for _, id := range locatorIDs {
 		h, err := readLocatorHead(p, id)
-		s := locatorStatus{ID: id, State: "empty", Coverage: []bitcoinSpan{}, Permanent: []bitcoinSpan{}, Windows: make(map[string][]bitcoinSpan)}
+		s := locatorHead{ID: id}.status()
 		if err == nil {
-			s.Revision = h.Revision
-			s.SearchBytes = h.searchSize()
-			s.Bytes = s.SearchBytes
-			for _, r := range h.Pieces {
-				s.Bytes += r.bytes(id)
-				s.Rows += r.Rows
-				s.SearchBytes += r.searchBytes(id)
-				if id != locatorSpenders {
-					s.OffsetBytes += r.Rows * locatorStride
-				}
-			}
 			err = h.checkCoverage(ctx, p, v)
+			if err == nil {
+				s = h.status()
+			}
 		}
 		if err != nil {
 			s.State = "unavailable"
 			s.Message = err.Error()
 		} else if len(h.Pieces) > 0 {
-			s.State = "ready"
-			s.Coverage = h.coverage()
 			s.Permanent = append(s.Permanent, h.spans("")...)
 			for _, r := range h.Pieces {
 				if r.Owner != "" && s.Windows[r.Owner] == nil {

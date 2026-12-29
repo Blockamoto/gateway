@@ -63,6 +63,9 @@ type coinReport struct {
 }
 
 func (a *app) coinReport(ctx context.Context, q *coinRequest) coinReport {
+	return a.reportCoinRevision(ctx, q, "")
+}
+func (a *app) reportCoinRevision(ctx context.Context, q *coinRequest, revision string) coinReport {
 	r := coinReport{ID: coinTrack, State: "empty", Height: -1, Tip: -1, Earliest: -1, Coverage: []bitcoinSpan{}, Message: "No UTXO Set saved. Arm it and choose Play to start from genesis."}
 	if q != nil {
 		r.Match = &coinLookup{Status: "unknown", TxID: q.TxID, Vout: *q.Vout, Message: "No checked UTXO Set is available."}
@@ -87,6 +90,11 @@ func (a *app) coinReport(ctx context.Context, q *coinRequest) coinReport {
 	p, e := a.pinTableStoreLocked()
 	if e != nil {
 		return fail(e)
+	}
+	if revision != "" {
+		if err := p.bindProgram(coinTrack, revision); err != nil {
+			return fail(err)
+		}
 	}
 	v, e := a.openBlockHashesLocked()
 	if e != nil {

@@ -108,6 +108,7 @@ func (c *fieldRunController) snapshot() *fieldRunView {
 	}
 	return &v
 }
+func (c *fieldRunController) active() bool { v := c.snapshot(); return v != nil && v.active() }
 func (c *fieldRunController) publish(v fieldRunView) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -124,9 +125,18 @@ func (c *fieldRunController) drain() {
 func fieldIntentPath(root string) string {
 	return filepath.Join(root, "indexes", "table-field-run.json")
 }
+func (a *app) jobPath(c *fieldRunController) string {
+	if c == &a.recipeRun {
+		return filepath.Join(a.dataDir, "indexes", "table-recipe-run.json")
+	}
+	return fieldIntentPath(a.dataDir)
+}
 func saveFieldIntent(root string, v fieldRunView) error {
+	return saveJobIntent(root, fieldIntentPath(root), v)
+}
+func saveJobIntent(root, path string, v fieldRunView) error {
 	if v.ID == "" && v.State == "idle" {
-		if err := os.Remove(fieldIntentPath(root)); err != nil && !os.IsNotExist(err) {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return err
 		}
 		return nil
@@ -154,7 +164,7 @@ func saveFieldIntent(root string, v fieldRunView) error {
 	if err != nil {
 		return err
 	}
-	return atomicWriteBytes(fieldIntentPath(root), b)
+	return atomicWriteBytes(path, b)
 }
 func fieldStoreKey(pin tableStorePin) string {
 	return indexDigest([]string{pin.path, pin.namespace})
@@ -298,10 +308,22 @@ func (a *app) fieldRunPin(tracks []fieldRunProgress, store string) (tableStorePi
 	if err == nil {
 		err = pin.writable()
 	}
+	if err == nil {
+		for _, t := range tracks {
+			if t.Recipe != "" {
+				if err = pin.bindProgram(t.ID, t.Recipe); err != nil {
+					return none, err
+				}
+			}
+		}
+	}
 	return pin, err
 }
 
 func (a *app) handleFieldRun(w http.ResponseWriter, r *http.Request) {
+	a.handleFieldJob(w, r, &a.fieldRun)
+}
+func (a *app) handleFieldJob(w http.ResponseWriter, r *http.Request, c *fieldRunController) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !localTableRequest(r) {
 		jsonError(w, 403, fmt.Errorf("local management required"))
@@ -312,7 +334,7 @@ func (a *app) handleFieldRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet {
-		writeJSON(w, a.fieldRun.snapshot())
+		writeJSON(w, c.snapshot())
 		return
 	}
 	if !indexMethod(w, r, http.MethodPost) {
@@ -333,15 +355,35 @@ func (a *app) handleFieldRun(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, 400, fmt.Errorf("invalid Table job request"))
 		return
 	}
-	if err := a.changeFieldRun(req); err != nil {
+	if err := a.changeFieldJob(c, req); err != nil {
 		jsonError(w, 409, err)
 		return
 	}
-	writeJSON(w, map[string]any{"field_run": a.fieldRun.snapshot(), "raw_run": a.rawRange.snapshot()})
+	writeJSON(w, map[string]any{"field_run": c.snapshot(), "raw_run": a.rawRange.snapshot()})
 }
 
 func (a *app) changeFieldRun(q fieldRunRequest) error {
-	c := &a.fieldRun
+	return a.changeFieldJob(&a.fieldRun, q)
+}
+
+// One intent per lane. Both workers acquire the same Table publication slot.
+// A copied recipe cannot cancel a live track, adopt a rolling source, start
+// a raw capture, or write a reviewed store, even after a restart.
+func (a *app) validateJob(c *fieldRunController, t fieldRunTrack) error {
+	if (c == &a.recipeRun) != (t.Recipe != "") || t.Recipe != "" && (t.Keep != 0 || t.Owner != "") {
+		return fmt.Errorf("review copies separately from the main Timeline")
+	}
+	return nil
+}
+func (a *app) changeFieldJob(c *fieldRunController, q fieldRunRequest) error {
+	if c == &a.recipeRun && (q.Raw != nil || q.RawID != "" || len(q.Books) > 0) {
+		return fmt.Errorf("copies only use their own recipe selection")
+	}
+	for _, t := range q.Tracks {
+		if err := a.validateJob(c, t); err != nil {
+			return err
+		}
+	}
 	c.op.Lock()
 	defer c.op.Unlock()
 	if c.closed || c.service == nil {
@@ -452,7 +494,7 @@ func (a *app) changeFieldRun(q fieldRunRequest) error {
 	recoverLast := func(e error) error {
 		if last.active() {
 			if p, x := a.fieldRunPin(last.Tracks, last.Store); x == nil {
-				a.launchFieldRun(last, p)
+				a.launchFieldJob(c, last, p)
 			} else {
 				last.State = "error"
 				last.Message = x.Error()
@@ -469,7 +511,7 @@ func (a *app) changeFieldRun(q fieldRunRequest) error {
 	if v.State == "paused" {
 		v.Message = "Field indexing paused. Verified chunks are kept."
 	}
-	if err = saveFieldIntent(a.dataDir, v); err != nil {
+	if err = saveJobIntent(a.dataDir, a.jobPath(c), v); err != nil {
 		return recoverLast(err)
 	}
 	if q.Raw != nil {
@@ -478,7 +520,7 @@ func (a *app) changeFieldRun(q fieldRunRequest) error {
 		_, err = a.controlRawRange(q.RawID, q.Action)
 	}
 	if err != nil {
-		if e := saveFieldIntent(a.dataDir, last); e != nil {
+		if e := saveJobIntent(a.dataDir, a.jobPath(c), last); e != nil {
 			v.State = "error"
 			v.Message = "Check the saved Table request before restarting: " + e.Error()
 			c.publish(v)
@@ -487,7 +529,7 @@ func (a *app) changeFieldRun(q fieldRunRequest) error {
 		return recoverLast(err)
 	}
 	if v.active() {
-		a.launchFieldRun(v, pin)
+		a.launchFieldJob(c, v, pin)
 	} else {
 		c.publish(v)
 	}
@@ -495,21 +537,27 @@ func (a *app) changeFieldRun(q fieldRunRequest) error {
 }
 
 func (a *app) closeFieldRun() {
-	c := &a.fieldRun
+	a.fieldRun.closeJob()
+	a.recipeRun.closeJob()
+}
+func (c *fieldRunController) closeJob() {
 	c.op.Lock()
 	defer c.op.Unlock()
 	c.closed = true
 	c.drain()
 }
 func (a *app) restoreFieldRun() {
-	c := &a.fieldRun
+	a.restoreJob(&a.fieldRun)
+	a.restoreJob(&a.recipeRun)
+}
+func (a *app) restoreJob(c *fieldRunController) {
 	c.op.Lock()
 	defer c.op.Unlock()
 	if c.closed || c.service == nil || c.snapshot().State != "idle" {
 		return
 	}
 	var doc fieldRunIntent
-	err := utxoReadJSON(context.Background(), fieldIntentPath(a.dataDir), 12<<20, &doc)
+	err := utxoReadJSON(context.Background(), a.jobPath(c), 12<<20, &doc)
 	if os.IsNotExist(err) {
 		return
 	}
@@ -529,6 +577,12 @@ func (a *app) restoreFieldRun() {
 			c.publish(v)
 		}
 		return
+	}
+	for _, t := range v.Tracks {
+		if err := a.validateJob(c, t.fieldRunTrack); err != nil {
+			c.publish(fieldRunView{State: "error", Message: err.Error()})
+			return
+		}
 	}
 	if err := v.restoreBooks(a.dataDir, doc.Approval); err != nil {
 		v.State = "error"
@@ -557,10 +611,9 @@ func (a *app) restoreFieldRun() {
 	}
 	v.State = "indexing"
 	v.Message = ""
-	a.launchFieldRun(v, pin)
+	a.launchFieldJob(c, v, pin)
 }
-func (a *app) launchFieldRun(v fieldRunView, pin tableStorePin) {
-	c := &a.fieldRun
+func (a *app) launchFieldJob(c *fieldRunController, v fieldRunView, pin tableStorePin) {
 	parent := context.Background()
 	if a.network != nil && a.network.ctx != nil {
 		parent = a.network.ctx
@@ -582,7 +635,7 @@ func (a *app) launchFieldRun(v fieldRunView, pin tableStorePin) {
 			v.State = "error"
 			v.Message = err.Error()
 		}
-		if e := saveFieldIntent(a.dataDir, v); e != nil {
+		if e := saveJobIntent(a.dataDir, a.jobPath(c), v); e != nil {
 			v.State = "error"
 			v.Message = "Unable to save Table run state: " + e.Error()
 		}

@@ -20,6 +20,7 @@ import (
 // sends field IDs or receipt IDs only. Every path is derived under the pinned
 // local profile and every deletion is bound to the exact review.
 type retentionRequest struct {
+	Recipe   string              `json:"recipe,omitempty"`
 	Action   string              `json:"action"`
 	Tracks   []string            `json:"tracks"`
 	Results  []string            `json:"results"`
@@ -113,6 +114,9 @@ func (s *tableSegments) retention(ctx context.Context, q retentionRequest) (rete
 		(q.Action == "list") != (len(q.Tracks)+len(q.Results) == 0) {
 		return r, fmt.Errorf("review the exact selection before removal")
 	}
+	if q.Recipe != "" && (!recipeStoreHashValid(q.Recipe) || len(q.Tracks) != 1 || len(q.Results) > 0 || len(q.Members) > 0 || !isLocator(q.Tracks[0]) && q.Tracks[0] != coinTrack) {
+		return r, fmt.Errorf("review exactly one saved recipe result")
+	}
 	var mask bitcoinFields
 	for _, id := range q.Tracks {
 		if isLocator(id) || id == coinTrack {
@@ -143,6 +147,10 @@ func (s *tableSegments) retention(ctx context.Context, q retentionRequest) (rete
 		return r, fmt.Errorf("wait for the field job change to finish")
 	}
 	defer a.fieldRun.op.Unlock()
+	if !a.recipeRun.op.TryLock() {
+		return r, fmt.Errorf("wait for the recipe job change to finish")
+	}
+	defer a.recipeRun.op.Unlock()
 	if !a.rawRange.op.TryLock() {
 		return r, fmt.Errorf("wait for the Blocks job change to finish")
 	}
@@ -173,21 +181,33 @@ func (s *tableSegments) retention(ctx context.Context, q retentionRequest) (rete
 	if err != nil {
 		return r, err
 	}
+	if q.Recipe != "" {
+		if err = pin.bindProgram(q.Tracks[0], q.Recipe); err != nil {
+			return r, err
+		}
+	}
 	plan, err := pin.planRetention(ctx, q, mask)
 	if err != nil {
 		return r, err
 	}
-	if v := a.fieldRun.snapshot(); v != nil && (v.active() || v.State == "paused") {
+	if v := a.fieldRun.snapshot(); q.Recipe == "" && v != nil && (v.active() || v.State == "paused") {
 		plan.block("Stop the field run before removing saved data.")
 	}
-	if a.rawRange.snapshot().locked() {
+	if v := a.recipeRun.snapshot(); v != nil && (v.active() || v.State == "paused") {
+		if q.Recipe != "" && slices.ContainsFunc(v.Tracks, func(t fieldRunProgress) bool { return t.Recipe == q.Recipe }) {
+			plan.block("Stop this recipe before removing its results.")
+		} else if q.Recipe == "" && mask.has("block") {
+			plan.block("Stop the saved recipe before removing its source blocks.")
+		}
+	}
+	if q.Recipe == "" && a.rawRange.snapshot().locked() {
 		plan.block("Stop the Blocks run before removing saved data.")
 	}
 	if pin.writable() != nil {
 		plan.block("The source is read-only.")
 	}
 	r = plan.retentionReview
-	r.Revision = indexDigest([]any{"gateway.table.retention/1", fieldStoreKey(pin), mask, q.Results, q.Members, r})
+	r.Revision = indexDigest([]any{"gateway.table.retention/1", fieldStoreKey(pin), q.Recipe, mask, q.Results, q.Members, r})
 	if q.Action != "remove" {
 		return r, nil
 	}
@@ -260,6 +280,9 @@ func (p tableStorePin) planRetention(ctx context.Context, q retentionRequest, ma
 		for _, row := range ranges {
 			out.add(row)
 		}
+	}
+	if q.Recipe != "" {
+		return out, nil
 	}
 	if list || mask.has("block") {
 		archive, err := reviewRetainedArchive(ctx, p)

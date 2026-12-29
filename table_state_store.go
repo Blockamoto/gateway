@@ -28,7 +28,7 @@ const stateOwnerText = "Gateway Table current outputs\nmainnet\n1\n"
 var stateFileName = regexp.MustCompile("^(gateway-state-v1|removing-state-v1|LOCK|LOG(\\.old)?|CURRENT(\\.bak|\\.[0-9]+)?|MANIFEST-[0-9]{6,}|[0-9]{6,}\\.(log|ldb|tmp))$")
 
 func statePath(p tableStorePin) string {
-	return filepath.Join(p.path, p.namespace, tableFieldDirectory, "utxo-v1")
+	return filepath.Join(p.indexDataRoot(coinTrack), "utxo-v1")
 }
 
 type stateInventory struct {
@@ -335,7 +335,7 @@ func (p tableStorePin) readCoins(ctx context.Context, read func(*tableStateDB, s
 }
 
 func (p tableStorePin) readCoinData(ctx context.Context, preview bool, read func(*tableStateDB, stateHead) error) error {
-	slot := &p.app.currentOutputs
+	slot := p.coinSlot()
 	slot.mu.Lock()
 	defer slot.mu.Unlock()
 	d := slot.writer
@@ -389,7 +389,7 @@ func (p tableStorePin) readCoinData(ctx context.Context, preview bool, read func
 }
 func (f *fieldRunner) openCoins(ctx context.Context) (*stateBatch, error) {
 	p := f.pin
-	slot := &p.app.currentOutputs
+	slot := p.coinSlot()
 	slot.mu.Lock()
 	defer slot.mu.Unlock()
 	if e := p.writable(); e != nil {
@@ -427,7 +427,7 @@ func (f *fieldRunner) closeCoins() {
 	if f.coinStore == nil {
 		return
 	}
-	slot := &f.pin.app.currentOutputs
+	slot := f.pin.coinSlot()
 	slot.mu.Lock()
 	defer slot.mu.Unlock()
 	if err := f.coinStore.close(); err != nil {
@@ -500,7 +500,7 @@ func (d stateInventory) remove(ctx context.Context, p tableStorePin) error {
 	if e := p.writable(); e != nil {
 		return e
 	}
-	slot := &p.app.currentOutputs
+	slot := p.coinSlot()
 	slot.mu.Lock()
 	defer slot.mu.Unlock()
 	if slot.writer != nil {

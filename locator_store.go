@@ -37,7 +37,7 @@ type locatorIntent struct {
 }
 
 func locatorPath(p tableStorePin, id, file string) string {
-	return filepath.Join(p.path, p.namespace, tableFieldDirectory, locatorDirectory, strings.TrimPrefix(id, "locators."), file)
+	return filepath.Join(p.indexDataRoot(id), locatorDirectory, strings.TrimPrefix(id, "locators."), file)
 }
 func (h locatorHead) digest() string { h.Revision = ""; return indexDigest(h) }
 func (h locatorHead) valid() bool {

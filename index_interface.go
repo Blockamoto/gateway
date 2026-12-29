@@ -31,6 +31,9 @@ func (a *app) registerIndexRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/table/bitcoin-fields", a.handleBitcoinFields)
 	service := newTableSegments(a)
 	a.fieldRun.service = service
+	a.recipeRun.service = service
+	mux.HandleFunc(streamRoute, a.handleIndexRecipes)
+	mux.HandleFunc(streamRoute+"/run", func(w http.ResponseWriter, r *http.Request) { a.handleFieldJob(w, r, &a.recipeRun) })
 	mux.HandleFunc("/api/v1/table/field-run", a.handleFieldRun)
 	mux.HandleFunc(locatorRoute, a.handleLocators)
 	mux.HandleFunc(coinRoute, a.handleCurrentOutputs)

@@ -97,6 +97,7 @@ type app struct {
 
 	settingsMu      sync.RWMutex
 	settings        appSettings
+	tableSourceWake chan struct{} // broadcast under settingsMu to waiting Timeline workers
 	source          *overlayServer
 	peerMu          sync.RWMutex
 	overlayPeers    []overlayPeer

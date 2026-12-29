@@ -10,6 +10,10 @@ import (
 	"time"
 )
 
+// A managed job can retry this before publication with a fresh source
+// and the same checked range. A changed Table folder is a different error.
+var errTablePeerSettings = errors.New("the source settings changed. Review and start again")
+
 // One explicit advance or append owns this budget. Download one missing
 // selected body at a time, with no lookahead, speculative owner or Raw
 // publication. Network protocol headers and peer retries are separate from
@@ -69,7 +73,7 @@ func (p *tablePeerBudget) open(ctx context.Context, a *app, target blockTarget) 
 	}
 	p.blocks++
 	if p.owner.settings != a.blockSourceSettingsKey() {
-		return none, fmt.Errorf("the source settings changed. Review and start again")
+		return none, errTablePeerSettings
 	}
 	cached := p.cachedShared(target)
 	if !p.sharedActive() {

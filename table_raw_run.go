@@ -16,13 +16,15 @@ import (
 // Only this explicit admission may resume on startup. The raw catalog, never
 // the advisory Through field, decides which block to acquire next.
 type rawRangeRequest struct {
-	Epoch      string `json:"epoch"`
-	From       int64  `json:"from"`
-	To         int64  `json:"to"`
-	FromHash   string `json:"from_hash"`
-	ToHash     string `json:"to_hash"`
-	Follow     bool   `json:"follow"`
-	AllowPeers bool   `json:"allow_peers"`
+	Epoch    string `json:"epoch"`
+	From     int64  `json:"from"`
+	To       int64  `json:"to"`
+	FromHash string `json:"from_hash"`
+	ToHash   string `json:"to_hash"`
+	Follow   bool   `json:"follow"`
+	// The approved source follows direct peer settings, including offline
+	// transitions. It does not describe whether peers are available now.
+	AllowPeers bool `json:"allow_peers"`
 	// Explicit opt-in. Omission keeps the wire format of existing peer jobs,
 	// and an empty or ambiguous source can never authorize a download.
 	LocalOnly bool `json:"local_only,omitempty"`
@@ -340,15 +342,15 @@ func (a *app) rawRangeInventory(r rawRangeRun) (rawCoverageView, int64, string, 
 }
 
 // Both the initial setup consumer and Timeline admissions stay cancellable
-// while the header track catches up. A local-only pass can still use checked
-// data with synchronization deliberately off. Never widen peer permissions.
-func (a *app) waitRawHeaders(ctx context.Context, localOnly bool, report func(string) error) error {
+// while the header track catches up. Timeline can still read checked local
+// bytes with synchronization deliberately off. Downloads have a separate gate.
+func (a *app) waitRawHeaders(ctx context.Context, allowCheckedLocal bool, report func(string) error) error {
 	last := ""
 	for a.getStatus().HeaderCatchupPending {
 		a.settingsMu.RLock()
 		settings := a.settings
 		a.settingsMu.RUnlock()
-		if localOnly && (settings.NetworkDisabled || settings.HeadersPaused) {
+		if allowCheckedLocal && (settings.NetworkDisabled || settings.HeadersPaused) {
 			return ctx.Err()
 		}
 		if !settings.CoreDisabled && !settings.MaintainHeaderMirror {
@@ -377,6 +379,10 @@ func (a *app) waitRawHeaders(ctx context.Context, localOnly bool, report func(st
 	return ctx.Err()
 }
 
+func (a *app) canDownloadRaw(approved bool) bool {
+	return approved && !a.getStatus().HeaderCatchupPending && a.rawWindowPeers()
+}
+
 func (a *app) workRawRange(ctx context.Context, r rawRangeRun) error {
 	c := &a.rawRange
 	progress := func(state, msg string, height, end int64) error {
@@ -397,27 +403,21 @@ func (a *app) workRawRange(ctx context.Context, r rawRangeRun) error {
 		}
 		return nil
 	}
-	waited := false
-	if err := a.waitRawHeaders(ctx, r.LocalOnly, func(message string) error {
-		waited = true
-		return progress("waiting", message, r.From-1, r.To)
-	}); err != nil {
-		return err
-	}
-	if waited {
-		if err := progress("running", "Checking saved Raw Blocks…", r.From-1, r.To); err != nil {
-			return err
-		}
-	}
+	sourceChanged := a.tableSourceChanges()
+	delay := time.Second
+	rechecking := false
 	sleep := func(d time.Duration) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-sourceChanged:
+			sourceChanged = a.tableSourceChanges()
+			delay, rechecking = time.Second, true
+			return nil
 		case <-time.After(d):
 			return nil
 		}
 	}
-	delay := time.Second
 	// Local legacy Table receipts count for this pass only. On restart the
 	// raw catalog is read again and every non-native span must reverify.
 	cursor := r.From
@@ -427,6 +427,15 @@ func (a *app) workRawRange(ctx context.Context, r rawRangeRun) error {
 			return ctx.Err()
 		}
 		if err := a.checkRawRange(r.rawRangeRequest); err != nil {
+			return err
+		}
+		// Checked local blocks remain usable offline. Recheck the initial
+		// header gate on reconnect, before enabling remote acquisition.
+		if err := a.waitRawHeaders(ctx, true, func(message string) error {
+			rechecking = true
+			current := c.snapshot()
+			return progress("waiting", message, current.Through, current.LiveThrough)
+		}); err != nil {
 			return err
 		}
 		coverage, end, last, err := a.rawRangeInventory(r)
@@ -464,7 +473,8 @@ func (a *app) workRawRange(ctx context.Context, r rawRangeRun) error {
 			}
 			continue
 		}
-		if c.snapshot().State != "waiting" {
+		if rechecking || c.snapshot().State != "waiting" {
+			rechecking = false
 			if err = progress("running", fmt.Sprintf("Saving Raw Blocks from block %d.", first), first-1, end); err != nil {
 				return err
 			}
@@ -482,7 +492,8 @@ func (a *app) workRawRange(ctx context.Context, r rawRangeRun) error {
 			return nil
 		}
 		next := first
-		err = a.retainRawSource(ctx, first, through, r.AllowPeers, guard, func(height int64, hash string) error {
+		peers := a.canDownloadRaw(r.AllowPeers)
+		err = a.retainRawSource(ctx, first, through, peers, guard, func(height int64, hash string) error {
 			if height != next || !validHash(hash) {
 				return fmt.Errorf("unexpected Raw Blocks receipt at %d", height)
 			}
@@ -507,10 +518,7 @@ func (a *app) workRawRange(ctx context.Context, r rawRangeRun) error {
 		if !errors.Is(err, errRawWaitingPeers) && !tableStorageFull(err) && !errors.Is(err, errIndexBackpressure) {
 			return err
 		}
-		msg := fmt.Sprintf("Waiting for Bitcoin peers at block %d. Retrying automatically.", next)
-		if r.LocalOnly {
-			msg = fmt.Sprintf("Waiting for local block %d. Peer downloads are off for this run.", next)
-		}
+		msg := a.tableBlockWait(next, r.AllowPeers, true)
 		if tableStorageFull(err) {
 			msg = fmt.Sprintf("Storage paused at block %d. %s", next, err.Error())
 		}
@@ -523,6 +531,33 @@ func (a *app) workRawRange(ctx context.Context, r rawRangeRun) error {
 		if err = sleep(delay); err != nil {
 			return err
 		}
-		delay = min(10*time.Second, delay*2)
+		if !rechecking {
+			delay = min(10*time.Second, delay*2)
+		}
+	}
+}
+
+func (a *app) tableBlockWait(height int64, allowed, raw bool) string {
+	a.settingsMu.RLock()
+	settings := a.settings
+	a.settingsMu.RUnlock()
+	local := fmt.Sprintf("Waiting for local block %d. ", height)
+	switch {
+	case !allowed:
+		if settings.tablePeerSource() {
+			return local + "This run is local only. Stop and press Play to review peer access."
+		}
+		return local + "Peer downloads are off for this run."
+	case !settings.tablePeerSelected():
+		return local + "Bitcoin peers are not the selected block source."
+	case settings.NetworkDisabled:
+		return local + "Offline. Enable outbound networking in Settings to resume downloads automatically."
+	case raw && a.getStatus().HeaderCatchupPending:
+		if settings.HeadersPaused {
+			return local + "Arm Block Headers to finish the initial sync."
+		}
+		return local + "Waiting for Block Headers to finish initial sync."
+	default:
+		return fmt.Sprintf("Waiting for Bitcoin peers at block %d. Retrying automatically.", height)
 	}
 }

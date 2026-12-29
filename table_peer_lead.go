@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 )
 
 // Before a shared field advance, let raw acquisition lead for up to the
@@ -54,7 +53,7 @@ func (a *app) leadTableRound(ctx context.Context, p *tablePeerBudget, from, to i
 		return nil, err
 	}
 	if p.owner.settings != a.blockSourceSettingsKey() || !a.rawWindowPeers() {
-		return nil, fmt.Errorf("the selected Table block source changed")
+		return nil, errTablePeerSettings
 	}
 	w := a.network.newBlockWindow(ctx)
 	w.Update(targets)

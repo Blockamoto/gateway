@@ -365,7 +365,8 @@
       const position=next?.through>=next?.first?' through '+fmt(next.through):' from '+fmt(next?.first||0);
       const checking=/^(Rechecking|Checking saved)/.test(next?.message||'');
       const line=checking?name+' · '+next.message:next?.state==='following'?name+' following'+position:name+position;
-      const raw=rawCurrent?.id&&['running','waiting','paused'].includes(rawCurrent.state)?
+      const raw=rawCurrent?.id&&rawCurrent.state==='waiting'&&rawCurrent.message?rawCurrent.message:
+        rawCurrent?.id&&['running','waiting','paused'].includes(rawCurrent.state)?
         'Blocks '+rawCurrent.state+(rawCurrent.through>=rawCurrent.from?' through '+fmt(rawCurrent.through):''):'';
       return {managed:true,paused,admitting:remotePending,canAdd:!remotePending&&!paused&&pendingRows().length>0,
         state:remoteError?'error':remote.state,checking,busy:!paused&&remote.state!=='following',following:remote.state==='following',
@@ -1482,7 +1483,7 @@
         const first=keep?Math.max(from,to-keep+1):from;
         const owner=keep?tail.ownerFor(r.windowTag,keep,from,cap?to:null):null;
         selected.set(r,{...(r.coin?{coins:{amounts:options.coins.amounts,scripts:options.coins.scripts}}:{}),from:first,to,from_hash:first===from?from_hash:null,to_hash,cap,keep,owner,
-          origin:from,originHash:from_hash,backfill,backfill_hash,follow:!cap&&r.live,allowPeers:options.allow_peers===true});
+          origin:from,originHash:from_hash,backfill,backfill_hash,follow:!cap&&r.live,allowPeers:options.allow_peers===true&&r.fields.some(k=>k!=='header')});
       }
       projectChildren(selected);
       if(service)for(const [row,target] of selected)service.check(row,target);

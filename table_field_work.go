@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -23,6 +24,7 @@ type fieldRunner struct {
 	shares     []fieldShare
 	phase      map[string]bool
 	retry      map[string]time.Time
+	blockRetry map[string]time.Time // source changes reset these waits only
 	lookups    map[string]string
 	snapshots  bitcoinFieldResult
 	shortStamp os.FileInfo
@@ -535,7 +537,7 @@ func (f *fieldRunner) choose(list []tableSegmentStatus) *fieldCandidate {
 			failed = true
 			continue
 		}
-		if t.State == "indexing" && time.Now().Before(f.retry[t.ID]) {
+		if now := time.Now(); t.State == "indexing" && (now.Before(f.retry[t.ID]) || now.Before(f.blockRetry[t.ID])) {
 			t.State = "waiting"
 			t.Message = previous
 		}
@@ -807,7 +809,7 @@ func (f *fieldRunner) stepColumn(ctx context.Context, c fieldCandidate) error {
 	if status.State == "blocked" && status.BlockedReason == "space" {
 		return fmt.Errorf("%w for the next column. %s", errTableStoreFull, status.Message)
 	}
-	if status.State == "blocked" && status.BlockedReason == "peer" {
+	if status.State == "blocked" && (status.BlockedReason == "peer" || status.BlockedReason == "missing") && status.VerifiedThrough < c.at {
 		return fmt.Errorf("Missing local block %d. %s", c.at, status.Message)
 	}
 	// A committed append may invalidate more watched data than can be
@@ -844,6 +846,10 @@ func (f *fieldRunner) turn(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	t := &f.view.Tracks[c.index]
+	// Keep the original source permission in the journal. Local work needs
+	// neither a peer budget nor a sharing round while Settings is offline.
+	approved := c.peers
+	c.peers = approved && s.app.rawWindowPeers()
 	boundary := fieldWorkBoundary{pin: f.pin, deadline: time.Now().Add(900 * time.Millisecond)}
 	if c.need.has("expanded") {
 		// The physical layout can cover the rest of this reviewed plan in a
@@ -856,6 +862,7 @@ func (f *fieldRunner) turn(ctx context.Context) (bool, error) {
 	if err == nil {
 		if t.State != "waiting" {
 			delete(f.retry, t.ID)
+			delete(f.blockRetry, t.ID)
 		}
 		return true, nil
 	}
@@ -868,7 +875,18 @@ func (f *fieldRunner) turn(ctx context.Context) (bool, error) {
 		t.State = "waiting"
 		t.Message = "Storage paused. " + err.Error()
 		f.retry[t.ID] = time.Now().Add(10 * time.Second)
-	} else if strings.HasPrefix(err.Error(), "Missing local block ") || strings.Contains(err.Error(), "another Bitcoin field save is in progress") {
+	} else if errors.Is(err, errTablePeerSettings) || strings.HasPrefix(err.Error(), "Missing local block ") {
+		t.State = "waiting"
+		t.Message = s.app.tableBlockWait(c.at, approved, false)
+		if !approved && t.AllowPeers {
+			// A retained parent owns acquisition for this field.
+			t.Message = err.Error()
+		}
+		if f.blockRetry == nil {
+			f.blockRetry = make(map[string]time.Time)
+		}
+		f.blockRetry[t.ID] = time.Now().Add(3 * time.Second)
+	} else if strings.Contains(err.Error(), "another Bitcoin field save is in progress") {
 		t.State = "waiting"
 		t.Message = err.Error()
 		f.retry[t.ID] = time.Now().Add(3 * time.Second)
@@ -880,6 +898,7 @@ func (f *fieldRunner) turn(ctx context.Context) (bool, error) {
 }
 func (f *fieldRunner) work(ctx context.Context, publish func(fieldRunView)) error {
 	defer f.closeCoins()
+	sourceChanged := f.service.app.tableSourceChanges()
 	f.engine = f.startRuntime(ctx)
 	defer f.engine.close()
 	f.phase = map[string]bool{}
@@ -914,6 +933,9 @@ func (f *fieldRunner) work(ctx context.Context, publish func(fieldRunView)) erro
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
+			case <-sourceChanged:
+				sourceChanged = f.service.app.tableSourceChanges()
+				clear(f.blockRetry)
 			case <-time.After(time.Second):
 			}
 		}

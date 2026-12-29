@@ -412,6 +412,7 @@ func (a *app) applySettingsRequest(w http.ResponseWriter, r *http.Request, paylo
 }
 
 func (a *app) applyPeerNetworkSettings() {
+	defer a.wakeTableSources()
 	if a.network != nil {
 		a.headerControlMu.Lock()
 		if a.headerCancel != nil {
@@ -423,6 +424,26 @@ func (a *app) applyPeerNetworkSettings() {
 		case a.headerWake <- struct{}{}:
 		default:
 		}
+	}
+}
+
+// A settings save may unblock both the archive and independent fields.
+// Subscribe before checking availability so a save during a read isn't lost.
+func (a *app) tableSourceChanges() <-chan struct{} {
+	a.settingsMu.Lock()
+	defer a.settingsMu.Unlock()
+	if a.tableSourceWake == nil {
+		a.tableSourceWake = make(chan struct{})
+	}
+	return a.tableSourceWake
+}
+
+func (a *app) wakeTableSources() {
+	a.settingsMu.Lock()
+	defer a.settingsMu.Unlock()
+	if a.tableSourceWake != nil {
+		close(a.tableSourceWake)
+		a.tableSourceWake = nil
 	}
 }
 

@@ -118,7 +118,7 @@ func (a *app) retainTableRaw(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, 409, err)
 		return
 	}
-	if err := a.waitRawHeaders(ctx, !q.Peers, nil); err != nil {
+	if err := a.waitRawHeaders(ctx, true, nil); err != nil {
 		jsonError(w, 409, err)
 		return
 	}
@@ -138,13 +138,8 @@ func (a *app) retainTableRaw(w http.ResponseWriter, r *http.Request) {
 	if errors.Is(err, errTableMissing) {
 		body, err = a.openSavedBitcoinTableBlock(ctx, target, new(nativeTableHint))
 	}
-	if errors.Is(err, errTableMissing) && q.Peers {
-		a.settingsMu.RLock()
-		configured := a.settings.tablePeerSource()
-		a.settingsMu.RUnlock()
-		if configured {
-			body, err = a.acquireWorkbenchSourceBlock(ctx, target)
-		}
+	if errors.Is(err, errTableMissing) && a.canDownloadRaw(q.Peers) {
+		body, err = a.acquireWorkbenchSourceBlock(ctx, target)
 	}
 	if err != nil {
 		jsonError(w, 409, fmt.Errorf("block %d unavailable. Check local data and peer access: %w", *q.Height, err))
@@ -183,22 +178,24 @@ func (a *app) retainRawBatch(ctx context.Context, q rawRangeRequest) error {
 	if err := guard(); err != nil {
 		return err
 	}
-	if err := a.waitRawHeaders(ctx, q.LocalOnly, nil); err != nil {
-		return err
-	}
+	sourceChanged := a.tableSourceChanges()
 	next, delay := q.From, time.Second
 	for next <= q.To {
 		if err := guard(); err != nil {
 			return err
 		}
-		err := a.retainRawWindow(ctx, next, q.To, guard, func(h int64, hash string) error {
+		if err := a.waitRawHeaders(ctx, true, nil); err != nil {
+			return err
+		}
+		peers := a.canDownloadRaw(q.AllowPeers)
+		err := a.retainRawSource(ctx, next, q.To, peers, guard, func(h int64, hash string) error {
 			if h != next || !validHash(hash) {
 				return fmt.Errorf("unexpected Raw Blocks receipt at %d", h)
 			}
 			next++
 			delay = time.Second
 			return nil
-		})
+		}, nil)
 		if err == nil {
 			break
 		}
@@ -213,6 +210,10 @@ func (a *app) retainRawBatch(ctx context.Context, q rawRangeRequest) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-sourceChanged:
+			sourceChanged = a.tableSourceChanges()
+			delay = time.Second
+			continue
 		case <-time.After(delay):
 		}
 		delay = min(10*time.Second, delay*2)

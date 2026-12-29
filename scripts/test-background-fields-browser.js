@@ -227,7 +227,10 @@ async function main(){
     assert.notEqual(archive?.state,'error',archive?.message);
     await wait(100);
   }
-  assert.equal(archive?.through,170);assert(archive.follow&&archive.local_only&&!archive.allow_peers);
+  assert.equal(archive?.through,170);assert(archive.follow&&!archive.local_only&&archive.allow_peers);
+  const source=await api('network');
+  assert(source.table_peer_selected&&!source.enabled&&!source.table_peer_source);
+  assert.equal(source.block_download?.requests||0,0);
   await rawRow.locator('.tf-arm:disabled').waitFor();
   const branch=el('[data-track-group="blocks"]');
   assert.equal(await branch.locator('.tf-arm,.tf-live,.tf-range').count(),0);

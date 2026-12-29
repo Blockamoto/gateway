@@ -632,10 +632,14 @@ func (a *app) handleHeaderControl(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"ok": true, "status": a.getStatus(), "header_fields": policy})
 }
 
-// The setup choice, not the number of connected peers, determines whether
-// reviewing a Table range includes retrieval of missing blocks.
+// A direct-peer Timeline review can follow Settings even when starting
+// offline. Only tablePeerSource authorizes using the network right now.
+func (s appSettings) tablePeerSelected() bool {
+	return s.Onboarded && s.CoreDisabled && s.CoreMountDisabled && !s.NetworkDisabledByCore
+}
+
 func (s appSettings) tablePeerSource() bool {
-	return s.Onboarded && s.CoreDisabled && s.CoreMountDisabled && !s.NetworkDisabled && !s.NetworkDisabledByCore
+	return s.tablePeerSelected() && !s.NetworkDisabled
 }
 
 func (a *app) handleNetworkStatus(w http.ResponseWriter, r *http.Request) {
@@ -662,6 +666,7 @@ func (a *app) handleNetworkStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	network["provider_mode"] = mode
+	network["table_peer_selected"] = s.tablePeerSelected()
 	network["table_peer_source"] = s.tablePeerSource()
 	network["core_enabled"] = !s.CoreDisabled
 	network["core_mount_enabled"] = !s.CoreMountDisabled

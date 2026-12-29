@@ -123,7 +123,7 @@
  <form id="settings-form" class="stack">
   <section id="settings-providers" class="panel">
    <div class="section-head"><h2>Bitcoin connection</h2>${badge(c.connected?'Core connected':settings.network_disabled?'Offline':'Bitcoin peers',false)}</div>
-   ${check('network-disabled','Disable outbound networking',settings.network_disabled,'Stay offline when browsing locally saved data.')}
+   ${check('network-disabled','Disable outbound networking',settings.network_disabled,'Use local data while offline. Timeline runs that follow Bitcoin peers resume missing block downloads when you reconnect.')}
    ${check('sync-headers','Sync Bitcoin headers',settings.headers_paused===false,'Manage Block Headers on Timeline. Enabling sync here turns on Live. Pausing keeps your checked headers.')}
    ${field('bitcoin-peers','Manual Bitcoin peers',(settings.bitcoin_peers||[]).join(', '),'text','Optional. Separate host:port entries with commas.')}
    <details><summary>Advanced connection settings</summary>

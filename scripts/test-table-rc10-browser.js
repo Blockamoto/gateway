@@ -50,6 +50,11 @@ async function run(){
     await hit(tl.locator('.tf-track-start'));
     const box=ws.locator('dialog.tf-track-confirm[open]');await box.waitFor();
     const text=await box.innerText();console.log(text.slice(0,450));
+    if(stage==='raw'){
+      assert.match(text,/Local data only while offline/);
+      assert.match(text,/Enable outbound networking in Settings/);
+      assert.doesNotMatch(text,/may need download/);
+    }
     await screenshot('-review');
 
     const start=box.locator('.tf-confirm-start');assert(await start.isEnabled(),text);
@@ -57,6 +62,12 @@ async function run(){
     await until(async()=>['complete','ready','following'].includes((await status()).state),stage==='network-save'?620:130);
   };
   try{
+    if(stage==='header-move')await page.addInitScript(()=>{
+      // Order saved by a version in which Block Headers was pinned.
+      const key='gateway.table.track-order.v1';
+      if(localStorage.getItem(key)==null)localStorage.setItem(key,JSON.stringify([['sources',
+        ['source.block','locators.transactions','locators.inputs','locators.outputs','locators.spenders','state.utxo']]]));
+    });
     if(stage.startsWith('flat'))await page.addInitScript(()=>{
       localStorage.setItem('gateway.table.track-disclosure.v1',
         JSON.stringify(['blocks','headers','source.header','transactions','inputs','outputs','witnesses','script']));
@@ -416,6 +427,67 @@ async function run(){
       await inspect(payment,0,'unspent');
       assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
     }
+    if(stage==='header-move'){
+      const header=track('source.header'),grip=header.locator('.tf-track-drag');
+      const before=await api('index/progress');
+      const move=async dest=>{
+        await hit(grip);
+        const dialog=ws.locator('.tf-track-move[open]');
+        assert.match(await dialog.innerText(),/Headers still sync first/);
+        await dialog.locator('select').selectOption(dest);
+        await hit(dialog.getByRole('button',{name:'Move',exact:true}));
+        await dialog.waitFor({state:'hidden'});
+      };
+      assert.deepEqual(await ids(),base);
+      assert.equal(await grip.getAttribute('aria-label'),'Move Block Headers');
+      // Moving a different field first must preserve the legacy header placement.
+      const other=full.locator('.tf-track-drag');
+      await other.press('Alt+ArrowDown');
+      assert.deepEqual(await ids(),[base[0],base[2],base[1],...base.slice(3)]);
+      await other.press('Alt+ArrowUp');
+      assert.deepEqual(await ids(),base);
+      await grip.press('Alt+ArrowDown');
+      assert.deepEqual(await ids(),[base[1],base[0],...base.slice(2)]);
+      await grip.press('Alt+ArrowUp');
+      assert.deepEqual(await ids(),base);
+      if(width>=1000){
+        await grip.scrollIntoViewIfNeeded();
+        const start=await grip.boundingBox(),end=await other.boundingBox();
+        await page.mouse.move(start.x+5,start.y+5);await page.mouse.down();
+        await page.mouse.move(end.x+5,end.y+end.height-2,{steps:10});await page.mouse.up();
+        assert.deepEqual(await ids(),[base[1],base[0],...base.slice(2)]);
+        await grip.press('Alt+ArrowUp');
+      }
+      await move('sources-after');
+      const tail=[...base.slice(1),base[0]];
+      assert.deepEqual(await ids(),tail);
+      await page.reload();await full.waitFor({state:'attached'});
+      if(await el('timeline-collapse').getAttribute('aria-expanded')!=='true')await hit(el('timeline-collapse'));
+      await toggle('blocks');
+      assert.deepEqual(await ids(),tail);
+      await grip.scrollIntoViewIfNeeded();await screenshot('-moved');
+      await move('sources');await checkGroup();
+      assert.deepEqual(await ids(),base);
+      // A custom category can hold the header display without taking over
+      // sync or exposing the category's ordinary range controls for it.
+      await hit(ws.getByRole('button',{name:'Add a Timeline category',exact:true}));
+      const add=ws.locator('.timeline-add-dialog[open]');
+      await add.getByPlaceholder('Name',{exact:true}).fill('Header placement');
+      await hit(add.getByRole('button',{name:'Add to timeline',exact:true}));
+      const category=draft.locator('[data-track-category]').filter({hasText:'Header placement'});
+      await category.waitFor({state:'attached'});
+      const group=await category.getAttribute('data-track-group');
+      await move(group);await toggle(group);
+      assert.equal(await header.evaluate(row=>row.parentElement.dataset.trackChildren),group);
+      assert.equal(await category.locator('.tf-arm,.tf-live,.tf-range').count(),0);
+      assert.equal(await header.locator('.tf-arm,.tf-live').count(),2);
+      await move('sources');assert.deepEqual(await ids(),base);
+      const after=await api('index/progress');
+      assert.deepEqual(after.header_fields,before.header_fields);
+      assert.deepEqual(after.raw_track,before.raw_track);
+      assert(!after.raw_run&&!after.field_run?.tracks?.length);
+      assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
+    }
     if(stage==='raw-move'){
       const move=async dest=>{
         await hit(full.locator('.tf-track-drag'));
@@ -530,10 +602,13 @@ async function run(){
         assert.equal(await rawArm.getAttribute('aria-pressed'),'true');
         await arm(lookup,true);
         await play();
-        const run=(await info()).raw_run;
+        const progress=await info(),run=progress.raw_run;
         assert.deepEqual([run.from,run.to,run.through,run.follow],[168,169,169,false]);
-        assert.equal(run.local_only,true);
-        assert.equal(run.allow_peers,false);
+        const network=await api('network');
+        assert(network.table_peer_selected&&!network.table_peer_source&&!network.enabled);
+        assert.equal(network.block_download?.requests||0,0);
+        assert(!run.local_only&&run.allow_peers);
+        assert(progress.field_run.tracks.find(t=>t.id==='locators.outputs')?.allow_peers);
       }
       await until(async()=>await full.getAttribute('data-state')==='ready');
       assert.equal(await rawArm.getAttribute('aria-pressed'),'true');

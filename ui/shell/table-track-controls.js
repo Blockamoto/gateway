@@ -165,7 +165,7 @@
     detailed.append(node('summary','Data required'),requirements);
     const network=node('div',null,'tf-peer-review'),peerNote=node('p'),storage=node('p',null,'tf-raw-warning');
     const sourceNote=node('p',null,'tf-gateway-source');
-    let configuredPeers=false,sourceRanges=[];
+    let configuredPeers=false,followPeers=false,sourceRanges=[];
     network.append(peerNote,sourceNote);
     const rows=new Map();
     let opening=false;
@@ -182,8 +182,11 @@
             archive=await response.json();
           }catch{archive={error:'Check the connection in Storage & privacy.'}}
         }
-        // A local Core mount can be used with peer networking switched off.
-        return {archive,enabled:data.enabled===true&&data.table_peer_source===true,mode:data.provider_mode,count:Number.isSafeInteger(data.connected)?data.connected:0};
+        // A direct source can be temporarily offline. An older server only
+        // advertised current availability, so fail closed when it was off.
+        const enabled=data.enabled===true&&data.table_peer_source===true;
+        const selected=data.table_peer_selected===true||(data.table_peer_selected==null&&enabled);
+        return {archive,enabled,selected,mode:data.provider_mode,count:Number.isSafeInteger(data.connected)?data.connected:0};
       }catch{return null;}
     }
     // This is a download estimate only. During recovery the engine has
@@ -209,7 +212,7 @@
       const needs=dependent.length===1?' requires ':' require ';
       storage.textContent=(raw?'Raw Blocks keeps the original bytes on this device. ':'')+
         (dependent.length?dependent.join(', ')+needs+(raw?'those bytes too.':'saving complete block bytes on this device.'):'');
-      configuredPeers=false;
+      configuredPeers=false;followPeers=false;
       const archive=info?.archive;
       sourceRanges=archive?.ranges||[];
       sourceNote.hidden=!archive;
@@ -223,6 +226,7 @@
         .filter(p=>p.from<=p.to);
       const total=win.GatewayIndexTimeline.normalizeRanges(sizes).reduce((n,p)=>n+p.to-p.from+1,0);
       configuredPeers=info?.enabled===true;
+      followPeers=info?.selected===true;
       if(!total&&!following){
         peerNote.textContent='No additional blocks required for this range.';
         return;
@@ -233,8 +237,10 @@
       peerNote.textContent=size+(configuredPeers?
         'Local data first, then Bitcoin peers for missing blocks'+(following?' during catch-up and Live. ':'. ')+
         (info.count?number(info.count)+(info.count===1?' peer connected. ':' peers connected. '):'No peers connected yet. ')+
-        (total>32?'Downloads may be large.':''):
-        source+'A missing block pauses that field.');
+        'This run follows Settings. '+(total>32?'Downloads may be large.':''):
+        followPeers?'Local data only while offline. Enable outbound networking in Settings to fetch missing blocks automatically, including during Live. '+
+          (total>32?'Downloads may be large.':''):
+          source+'A missing block pauses that field.');
     }
     const actions=node('div',null,'tf-move-actions');
     const dismiss=button(null,'Cancel',()=>box.close());
@@ -466,7 +472,8 @@
     form.onsubmit=event=>{
       event.preventDefault();
       if(confirm.hidden||!validate())return;
-      const request={ranges:selected(),allow_peers:!network.hidden&&configuredPeers};
+      // Review the provider once. Availability changes while the job runs.
+      const request={ranges:selected(),allow_peers:!network.hidden&&followPeers};
       if(coinOptions?.selection())request.coins=coinOptions.selection();
       box.close();
       jobs.start(request).catch(e=>layout.notice(e.message));

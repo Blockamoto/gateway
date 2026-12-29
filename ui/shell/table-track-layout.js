@@ -32,6 +32,7 @@
     return ('#'+component(0)+component(8)+component(4)).toUpperCase();
   }
   const category=id=>'category:'+id;
+  const blockSource=id=>id==='source.header'||id==='source.block';
   const collate=(ids,order)=>{
     const rank=new Map(order.map((id,i)=>[id,i]));
     return ids.sort((a,b)=>(rank.get(a.id)??Infinity)-(rank.get(b.id)??Infinity));
@@ -50,6 +51,9 @@
       }
       result.set(entry[0],ordered);
     }
+    // Older layouts did not include the previously pinned header row.
+    // Include it in the saved order before the first move of another row.
+    if(result.has('sources')&&!seen.has('source.header'))result.get('sources').unshift('source.header');
     return result;
   }
   function create({doc,host,node,button,titles,commitCategory,redraw,reveal,notice,onColor}){
@@ -110,7 +114,7 @@
       categories=new Map(nodes.map(n=>[category(n.id),n]));
       const assigned=new Map();
       for(const [target,ids] of order)if(categories.has(target)||target==='sources-after'){
-        for(const id of ids)if(target!=='sources-after'||id==='source.block')assigned.set(id,target);
+        for(const id of ids)if(target!=='sources-after'||blockSource(id))assigned.set(id,target);
       }
       fields=new Map();groups=new Map();
       for(const f of columns){
@@ -124,7 +128,7 @@
     const title=id=>id==='sources-after'?'End of Blocks':id==='sources'?'Blocks':categories.get(id)?.name||titles[id];
     function commit(id,group,before=null,after=false){
       const source=fields.get(id),target=fields.get(before);
-      if(!source||before===id||!(group===source.f.group||categories.has(group)||id==='source.block'&&group==='sources-after')||
+      if(!source||before===id||!(group===source.f.group||categories.has(group)||blockSource(id)&&group==='sources-after')||
         before&&target?.group!==group)return false;
       // Keep hidden columns in the layout so that toggling visibility never
       // moves a field back to a different category.
@@ -132,9 +136,9 @@
       for(const [parent,ids] of order)updated.set(parent,ids.filter(item=>item!==id));
       const items=updated.get(group)||[];
       for(const item of groups.get(group)||[])if(item.id!==id&&!items.includes(item.id))items.push(item.id);
-      // The Raw Blocks home position precedes the locator tracks.
+      // Returning home restores the default pair without relocating the other source.
       const at=before?items.indexOf(before)+(after?1:0):
-        id==='source.block'&&group==='sources'?0:items.length;
+        blockSource(id)&&group==='sources'?(id==='source.block'&&items[0]==='source.header'?1:0):items.length;
       items.splice(at,0,id);
       updated.set(group,items);order=updated;
       try{win.localStorage.setItem(preference,JSON.stringify([...order]));}
@@ -173,9 +177,9 @@
         const group=fields.get(id)?.group,list=groups.get(group)||[];
         const to=list[list.findIndex(f=>f.id===id)+delta];
         if(to)commit(id,group,to.id,delta>0);
-        else if(id==='source.block'){
+        else if(blockSource(id)){
           if(group==='sources'&&delta>0)commit(id,'sources-after');
-          if(group==='sources-after'&&delta<0)commit(id,'sources');
+          if(group==='sources-after'&&delta<0)commit(id,'sources',groups.get('sources')?.at(-1)?.id,true);
         }
       }
     }
@@ -197,12 +201,13 @@
       const home=cat?'':src.f.group;
       heading.textContent='Move '+(cat?.name||src.f.name);
       caption.textContent=cat?'Reorder this category or choose a new parent.':
+        blockSource(id)?'Moving this track changes its display order. Headers still sync first.':
         'Table field · '+titles[src.f.group]+' / '+src.f.name;
       choices.replaceChildren();
       function add(value,name){
         const opt=node('option',name);opt.value=value;choices.append(opt);
       }
-      if(id==='source.block'){add(home,'Blocks · after Block Headers');add('sources-after','Blocks · after all fields');}
+      if(blockSource(id)){add(home,'Blocks · source tracks');add('sources-after','Blocks · after all fields');}
       else add(home,cat?'Top level':titles[home]+' · original group');
       for(const [target,n] of categories){
         if(cat&&!canNest(id,n.id))continue;
@@ -216,7 +221,7 @@
         groups.get(current).map(f=>f.id);
       const at=siblings.indexOf(id);
       up.disabled=at<=0;down.disabled=at<0||at>=siblings.length-1;
-      if(id==='source.block'){
+      if(blockSource(id)){
         if(current==='sources')down.disabled=false;
         if(current==='sources-after')up.disabled=false;
       }
@@ -241,10 +246,10 @@
       const fraction=(y-box.top)/box.height;
       const position=fraction<.5?'before':'after';
       if(src){
-        if(active.id==='source.block'&&group==='blocks')
+        if(blockSource(active.id)&&group==='blocks')
           return {row,group:position==='before'?'sources':'sources-after',position};
         const to=field?fields.get(field)?.group:group;
-        if(!to||field===active.id||to!==src.f.group&&!categories.has(to))return null;
+        if(!to||field===active.id||to!==src.f.group&&!categories.has(to)&&!(blockSource(active.id)&&to==='sources-after'))return null;
         return {row,field,group:to,position:field?position:'inside'};
       }
       if(!categories.has(group)||group===active.id)return null;

@@ -28,7 +28,11 @@ type tablePeerOwner struct {
 }
 
 func (o tablePeerOwner) same(other tablePeerOwner) bool {
-	return o.path == other.path && o.namespace == other.namespace && o.settings == other.settings && o.folder != nil && other.folder != nil && os.SameFile(o.folder, other.folder)
+	return o.settings == other.settings && o.sameStore(other)
+}
+
+func (o tablePeerOwner) sameStore(other tablePeerOwner) bool {
+	return o.path == other.path && o.namespace == other.namespace && o.folder != nil && other.folder != nil && os.SameFile(o.folder, other.folder)
 }
 
 func tablePeersOwner(pin tableStorePin) tablePeerOwner {
@@ -102,8 +106,14 @@ func (p *tablePeerBudget) check(ctx context.Context, pin tableStorePin) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if p != nil && p.blocks > 0 && !p.owner.same(tablePeersOwner(pin)) {
-		return fmt.Errorf("the selected folder or source settings changed. Review and start again")
+	if p != nil && p.blocks > 0 {
+		current := tablePeersOwner(pin)
+		if !p.owner.sameStore(current) {
+			return fmt.Errorf("the selected folder changed. Review and start again")
+		}
+		if p.owner.settings != current.settings {
+			return errTablePeerSettings
+		}
 	}
 	return nil
 }

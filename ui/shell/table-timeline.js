@@ -6,6 +6,8 @@
   const count=n=>n.toLocaleString('en-US');
   const range=(from,to)=>from===to?count(from):count(from)+'–'+count(to);
   const span=({from,to})=>({start_height:from,end_height:to});
+  // Give headers a presentation slot without registering a Table field job.
+  const headerRow=Object.freeze({id:'source.header',name:'Block Headers',group:'sources'});
   // Timeline shows independent work. The Bitcoin hierarchy and visibility
   // settings belong to Table. Optional extractions are flat under Blocks.
   function timelineRows(columns,pinned,hasWork){
@@ -264,6 +266,7 @@
       return total;
     }
     function addField(parent,f,depth,relocated=false){
+      if(f===headerRow)return addHeaders(parent,depth);
       const track=makeRow(parent,depth),{row,title}=track;
       row.dataset.trackId=f.id;row.dataset.scope=f.scope;
       if(f.sourceKey)row.dataset.sourceField=f.sourceKey;
@@ -324,7 +327,7 @@
       track.row.dataset.sourceField='header';
       track.row.dataset.scope='blocks';
       track.mode=button(null,'',()=>showTable(),'View headers in Table','tf-headers-view');
-      track.title.append(positions.swatch('source.header','Block Headers'),
+      track.title.append(positions.grip(headerRow.id,headerRow.name),positions.swatch('source.header','Block Headers'),
         button(null,'Block Headers',()=>showTable(),'View headers in Table','tf-track-name'),track.mode);
       controls.makeHeaders(track);
       attachLane(track,'source.header','Block Headers');
@@ -332,16 +335,14 @@
     }
     function addBlocks(parent){
       const items=branch(parent,'blocks',0,titles.blocks,0);
-      addHeaders(items,1);
-      let total=1;
+      let total=0;
+      for(const f of positions.rows('sources')){addField(items,f,1);total++;}
       // A custom search key must never take over the header sync controls.
       // Only explicit lookups get a field job, with no header disclosure.
       for(const f of columns)if(f.group==='headers'&&jobs.state(f.id).secondary.length){
         addField(items,{...f,name:f.name+' lookup'},1);total++;
       }
-      for(const group of ['sources','blocks']){
-        for(const f of positions.rows(group)){addField(items,f,1);total++;}
-      }
+      for(const f of positions.rows('blocks')){addField(items,f,1);total++;}
       // User-created tables retain their own grouping and actions even
       // when their parent is a transaction or an input in Table.
       for(const id of new Set(visible.filter(f=>f.child).map(f=>f.group))){
@@ -351,7 +352,7 @@
         for(const f of rows)addField(section,f,2);
         total+=rows.length;
       }
-      // Honor the placement saved by the Raw Blocks move control.
+      // Both source tracks can move past any user-defined fields.
       for(const f of positions.rows('sources-after')){addField(items,f,1);total++;}
       summarize('blocks',total);
     }
@@ -421,8 +422,8 @@
       // Preserve original calculation scope and IDs for jobs, ranges and
       // stored categories. Only the display parent of an extraction changes.
       visible=timelineRows(columns,pinned,jobs.hasWork);
-      positions.arrange(visible.map(f=>f.sourceKey||f.child||f.group==='blocks'?f:
-        {...f,origin:f.group,group:'blocks'}),categories);
+      positions.arrange([headerRow,...visible.map(f=>f.sourceKey||f.child||f.group==='blocks'?f:
+        {...f,origin:f.group,group:'blocks'})],categories);
       controls.ranges.sync(columns);
       addBlocks(content);
       for(const cat of categories)if(!cat.parent)addCategory(content,cat,0);

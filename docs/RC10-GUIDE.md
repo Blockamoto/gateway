@@ -20,7 +20,15 @@ For a normal first run, keep the default **Gateway Data** beside the executable.
 
 On **Timeline → Blocks**, arm **Block Headers** to sync once. Use **Live** to keep following new headers, even with the browser closed. Turning Live off finishes the current sync and pauses. Disarming pauses immediately. All checked headers stay available. Turning on header sync in Settings also enables Live.
 
-Choose **Headers only** in setup to avoid a full block download. **Raw Blocks** requests full history and can use hundreds of gigabytes. The download waits for the first header sync to finish. An explicitly local run can still use checked data offline. Enabling header sync leaves local-only runs local.
+To move **Block Headers**, drag its six-dot handle, click it to choose a destination, or focus it and press **Alt + ↑** or **Alt + ↓**. The browser remembers the placement. Moving a row leaves sync priority, ranges, Arm and Live unchanged.
+
+Choose **Headers only** in setup to avoid a full block download. **Raw Blocks** requests full history and can use hundreds of gigabytes. Downloads wait for the first header sync to finish. Checked local blocks remain available offline.
+
+### When a run needs a missing block
+
+In direct Bitcoin peer mode, **Play** shows the current source and expected downloads. The run follows **Settings → Bitcoin connection → Disable outbound networking**. While offline it uses local data and waits at a gap. Clear that setting and save to resume missing block downloads automatically, even if you started the run offline or restarted the app. An explicitly paused run still needs **Resume**.
+
+An older run marked **local only** keeps its original restriction. To change it, enable Bitcoin peers, choose **Stop indexing**, then **Play**, review the source and choose **Start** once. Saved blocks and indexes stay in place. Runs reviewed for Bitcoin Core or mounted files keep their local source policy.
 
 Closing the browser leaves Gateway running. Use Gateway’s Quit command when testing a restart. Keep each candidate in its own folder. The included checksums describe the original files before first launch.
 

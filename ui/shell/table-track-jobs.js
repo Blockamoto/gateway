@@ -1482,7 +1482,7 @@
         }
         const first=keep?Math.max(from,to-keep+1):from;
         const owner=keep?tail.ownerFor(r.windowTag,keep,from,cap?to:null):null;
-        selected.set(r,{...(r.coin?{coins:{amounts:options.coins.amounts,scripts:options.coins.scripts}}:{}),from:first,to,from_hash:first===from?from_hash:null,to_hash,cap,keep,owner,
+        selected.set(r,{...(r.coin?{coins:{amounts:options.coins.amounts,scripts:options.coins.scripts,...(options.coins.no_undo===true?{no_undo:true}:{})}}:{}),from:first,to,from_hash:first===from?from_hash:null,to_hash,cap,keep,owner,
           origin:from,originHash:from_hash,backfill,backfill_hash,follow:!cap&&r.live,allowPeers:options.allow_peers===true&&r.fields.some(k=>k!=='header')});
       }
       projectChildren(selected);

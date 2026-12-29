@@ -143,7 +143,7 @@ type app struct {
 
 func main() {
 	if tableMobileBuild == "" && tableSeedSHA256 == "" {
-		portablePreviewBuild = "RC10"
+		portablePreviewBuild = "RC11"
 		if len(os.Args) > 1 && (os.Args[1] == "table-import" || os.Args[1] == "migrate-079") {
 			fatalIf(fmt.Errorf("earlier profiles need a separate migration tool. This is a fresh-install candidate"))
 		}
@@ -230,7 +230,7 @@ func main() {
 	fatalIf(lockErr)
 	defer profileLock.Close()
 	if tableMobileBuild == "" && (tableSeedSHA256 == "" || *dataFlag != "") {
-		fatalIf(pinRC10Storage(dataDir))
+		fatalIf(pinRC11Storage(dataDir))
 	}
 	if e := cleanup.Mark(dataDir, "profile"); e != nil {
 		fmt.Fprintln(os.Stderr, "Profile ownership warning:", e)
@@ -405,12 +405,12 @@ func main() {
 		a.startWindowsTray(url)
 	}
 
-	fmt.Println("Gateway Client v" + appVersion + " RC10")
+	fmt.Println("Gateway Client v" + appVersion + " RC11")
 	fmt.Println("Gateway Client: explore Bitcoin blocks and fetch only the data you request.")
 	fmt.Println("UI:", url)
 	fmt.Println("Data:", dataDir)
 	fmt.Println("Bitcoin P2P supplies headers and requested blocks. Gateway peerhood is locked in this testing build.")
-	fmt.Println("Fresh-install candidate. Use a separate profile for RC10.")
+	fmt.Println("Fresh-install candidate. Use a separate profile for RC11.")
 	fmt.Printf("Local API: v%d · skin API v%d · skin %s\n", localAPIVersion, skinAPIVersion, a.activeSkinName())
 	fmt.Println()
 
@@ -529,7 +529,7 @@ func chooseDataDir(s string) (string, error) {
 	if tableSeedSHA256 != "" && s == "" {
 		return tableDesktopProfile(filepath.Dir(exe))
 	}
-	return rc10Profile(filepath.Dir(exe), s)
+	return rc11Profile(filepath.Dir(exe), s)
 }
 func fatalIf(err error) {
 	if err != nil {

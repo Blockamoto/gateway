@@ -13,7 +13,11 @@ import (
 const coinTrack = "state.utxo"
 
 func (t fieldRunTrack) coinPolicy() statePolicy {
-	return statePolicy{ID: coinTrack, KeyBytes: 36, Depth: utxoRecoveryTransitions, Amounts: t.Amounts, Scripts: t.Scripts}
+	depth := utxoRecoveryTransitions
+	if t.NoUndo {
+		depth = 0
+	}
+	return statePolicy{ID: coinTrack, KeyBytes: 36, Depth: depth, Amounts: t.Amounts, Scripts: t.Scripts}
 }
 func coinKey(id string, n uint32) (string, error) {
 	var key [36]byte

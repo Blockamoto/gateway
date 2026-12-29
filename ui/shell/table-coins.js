@@ -33,18 +33,24 @@
       label.append(check,node('span',text));facts.append(label);
       return check;
     }
-    const amounts=choice('amounts','Amounts'),scripts=choice('scripts','Locking scripts');
+    const amounts=choice('amounts','Amounts'),scripts=choice('scripts','Locking scripts'),undo=choice('undo','Undo · 288 blocks');
+    function recovery(){
+      note.textContent=(amounts.disabled?'To change retention, review removal and rebuild. ':'Each entry uses 42 bytes before optional data and database overhead. Amounts add 8 bytes. Scripts vary in length. ')+
+        (amounts.checked?'':'Amounts off skips spend value checks. ')+
+        (undo.checked?'Keep up to 288 changes for recovery, even with Live off.':'Undo is off. A chain reorganisation requires a rebuild or verified restore.');
+      note.dataset.error=String(!undo.checked);
+    }
+    amounts.onchange=undo.onchange=recovery;
     let info,active=false;
     function load(show,saved){
       active=show;group.hidden=!show;info=saved;
       if(!show)return;
       const locked=!!saved&&saved.state!=='empty';
-      amounts.disabled=scripts.disabled=locked;
+      amounts.disabled=scripts.disabled=undo.disabled=locked;
+      undo.checked=!locked||saved.undo_limit!==0;
       amounts.checked=locked?!!saved.amounts:true;scripts.checked=locked&&!!saved.scripts;
       status.textContent=locked?describe(saved):'Starts at genesis. Keep these details for unspent outputs only.';
-      note.textContent=(locked?'To change these choices, review removal of this set and rebuild it. ':
-        'Clear both for membership only. Each entry uses 42 bytes before optional data and database overhead. Amounts add 8 bytes. Scripts vary in length. ')+
-        'The last 288 block changes are kept for recovery, even with Live off.';
+      recovery();
     }
     function problem(ranges){
       if(!active)return '';
@@ -54,7 +60,7 @@
       if(p&&info.state==='ready'&&p.to<info.height)return 'UTXO Set already covers block '+fmt(info.height)+'. Choose that block or a later one.';
       return '';
     }
-    return {element:group,load,problem,selection:()=>active?{amounts:amounts.checked,scripts:scripts.checked}:undefined};
+    return {element:group,load,problem,selection:()=>active?{amounts:amounts.checked,scripts:scripts.checked,no_undo:!undo.checked}:undefined};
   }
   function create({doc,node,button}){
     const win=doc.defaultView;
@@ -88,7 +94,7 @@
       const ready=v.state==='ready';
       details.textContent=ready?[
         v.amounts?fmt(v.total_sats)+' sats in set':'Amounts off',v.scripts?'Scripts on':'Scripts off',
-        fmt(v.undo)+' of 288 changes available for undo'].join(' · '):'';
+        v.undo_limit===0?'Undo off':fmt(v.undo)+' of 288 changes available for undo'].join(' · '):'';
       details.hidden=!ready;
       info.textContent=ready?'Block '+fmt(v.height)+' · '+v.block_hash:'';
       info.hidden=!ready;

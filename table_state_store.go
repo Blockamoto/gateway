@@ -339,6 +339,9 @@ func (p tableStorePin) readCoinData(ctx context.Context, preview bool, read func
 	slot.mu.Lock()
 	defer slot.mu.Unlock()
 	d := slot.writer
+	if d != nil && d.files.dir != statePath(p) {
+		d = nil
+	}
 	var next *statePreview
 	if d == nil {
 		if preview {
@@ -375,7 +378,7 @@ func (p tableStorePin) readCoinData(ctx context.Context, preview bool, read func
 	if e != nil {
 		return e
 	}
-	if len(h.Frames) != 0 && (h.Policy.ID != coinTrack || h.Policy.KeyBytes != 36 || h.Policy.Depth != utxoRecoveryTransitions || h.tip().Total > utxoMaxMoney) {
+	if len(h.Frames) != 0 && (h.Policy.ID != coinTrack || h.Policy.KeyBytes != 36 || (h.Policy.Depth != utxoRecoveryTransitions && h.Policy.Depth != 0) || h.tip().Total > utxoMaxMoney) {
 		return errStateData
 	}
 	if next != nil && len(h.Frames) != 0 {

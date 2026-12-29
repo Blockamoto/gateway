@@ -30,7 +30,7 @@ func frameKey(height int64) []byte {
 func loadStateFrames(db *leveldb.DB, raw []byte) (stateHead, error) {
 	var m stateManifest
 	if len(raw) > 4096 || json.Unmarshal(raw, &m) != nil || m.Schema != 1 || m.Network != "mainnet" ||
-		m.Policy.Depth < 1 || m.Policy.Depth > 4096 || m.First < 0 || m.Last > 1<<31-1 || m.First > m.Last || m.Last-m.First > int64(m.Policy.Depth) {
+		m.Policy.Depth < 0 || m.Policy.Depth > 4096 || m.First < 0 || m.Last > 1<<31-1 || m.First > m.Last || m.Last-m.First > int64(m.Policy.Depth) {
 		return stateHead{}, errStateData
 	}
 	h := stateHead{Schema: m.Schema, Network: m.Network, Policy: m.Policy, Revision: m.Revision, Frames: make([]stateFrame, 0, m.Last-m.First+1)}

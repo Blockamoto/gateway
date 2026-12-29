@@ -167,7 +167,7 @@ async function calculations(){
 async function main(){
   fs.copyFileSync(path.resolve(process.argv[2]),exe);fs.writeFileSync(path.join(root,'portable.marker'),'');
   fs.mkdirSync(sources,{recursive:true});fs.mkdirSync(path.dirname(head),{recursive:true});
-  fs.writeFileSync(path.join(data,'gateway-profile-rc10.json'),JSON.stringify({format:'gateway.profile/rc10',network:'mainnet'})+'\n');
+  fs.writeFileSync(path.join(data,'gateway-profile-rc11.json'),JSON.stringify({format:'gateway.profile/rc11',network:'mainnet',storage:5})+'\n');
   fs.writeFileSync(head,Buffer.concat(blocks.map(b=>b.subarray(0,80))));
   fs.writeFileSync(path.join(data,'settings.json'),JSON.stringify({network_disabled:true,headers_paused:true,
     core_disabled:true,core_mount_disabled:true,serve_data:false,lan_discovery:false,share_cache:false,cache_blocks:false,onboarded:true}));
@@ -239,7 +239,7 @@ async function main(){
   assert.equal((await api('index/progress')).raw_run.id,archive.id);
   await branch.locator('.tf-branch-toggle').click();
   await rawRow.locator('.tf-live[aria-pressed="true"]:disabled').waitFor();
-  // RC10 keeps raw payloads intact. An independent TX count is an extraction.
+  // RC11 keeps raw payloads intact. An independent TX count is an extraction.
   assert.equal(await tx().getAttribute('data-storage'),'extract');
   assert.match(await tx().locator('.tf-arm').getAttribute('title'),/Included with Raw Blocks/);
   await tx().locator('.tf-arm').click();

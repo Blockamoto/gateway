@@ -35,5 +35,4 @@ module.exports={
   SAT_RARITY:['SAT_RARITY(210000)','epic'],
   SAT_NAME:['SAT_NAME(0)','nvtdijuwxlp'],
   SAT_PERCENTILE:['SAT_PERCENTILE(0)','0%'],
-  READ_ORD_ENVELOPE:['READ_ORD_ENVELOPE("0063036f7264000361626368", 0, "count")',1n]
 };

@@ -35,6 +35,8 @@ type fieldRunTrack struct {
 	Secondary  bool     `json:"secondary,omitempty"`
 	Amounts    bool     `json:"amounts,omitempty"`
 	Scripts    bool     `json:"scripts,omitempty"`
+	NoUndo     bool     `json:"no_undo,omitempty"`
+	Recipe     string   `json:"recipe,omitempty"`
 	// Fingerprint of the definition approved in the Table editor. Program
 	// source is never part of a status response, track label or URL.
 	Formula    string `json:"formula,omitempty"`
@@ -180,7 +182,10 @@ func (t fieldRunTrack) valid() error {
 	expected := fieldRunFields(t.ID)
 	got, err := parseBitcoinFields(t.Fields)
 	mask, _ := parseBitcoinFields(expected)
-	if t.ID != coinTrack && (t.Amounts || t.Scripts) {
+	if t.Recipe != "" && ((!isLocator(t.ID) && t.ID != coinTrack) || !recipeStoreHashValid(t.Recipe)) {
+		return fmt.Errorf("review the index recipe revision")
+	}
+	if t.ID != coinTrack && (t.Amounts || t.Scripts || t.NoUndo) {
 		return fmt.Errorf("coin fields require the UTXO Set")
 	}
 	if t.ID == coinTrack && (t.From != 0 || t.Keep != 0 || t.FromHash != genesisHashDisplay) {

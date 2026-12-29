@@ -1,0 +1,894 @@
+'use strict';
+const {chromium}=require('playwright'),assert=require('node:assert/strict'),path=require('node:path');
+const [url,stage,size,report]=process.argv.slice(2),width=Number(size);
+const expected=Number(process.env.GATEWAY_TRACK_TEST_PID),origin=new URL(url);
+assert(origin.protocol==='http:'&&origin.hostname==='127.0.0.1'&&origin.port&&expected>0);
+const api=async route=>{
+  const res=await fetch(new URL('/api/v1/'+route,origin));
+  assert(res.ok,route);return res.json();
+};
+async function run(){
+  assert.equal((await api('runtime/ping')).pid,expected);
+  const exe=process.env.GATEWAY_TEST_BROWSER;
+  const browser=await chromium.launch(exe&&!['chrome','msedge'].includes(exe)?{executablePath:exe}:exe?{channel:exe}:{});
+  const context=await browser.newContext({baseURL:origin.origin,viewport:{width,height:880},
+    hasTouch:width<500,isMobile:width<500,serviceWorkers:'block',reducedMotion:'reduce'});
+  const page=await context.newPage(),errors=[];
+  page.setDefaultTimeout(12000);
+  page.on('pageerror',e=>{errors.push(e.message);console.error(e.stack);});
+  page.on('response',async r=>{if(r.status()>=400&&r.url().includes('api/v1/table'))console.log(r.status(),r.url().split('?')[0],(await r.text().catch(()=>'' )).slice(0,140));});
+  await context.route('**/*',r=>new URL(r.request().url()).origin===origin.origin?r.continue():r.abort());
+  const ws=page.frameLocator('#indexes-module'),el=id=>ws.locator('#'+id);
+  const tl=el('index-timeline'),draft=tl.locator('.tf-tracks');
+  const track=id=>draft.locator('[data-track-id="'+id+'"]');
+  const full=track('source.block'),value=track('outputs.value_sats'),script=track('outputs.script_pubkey');
+  const hit=async control=>{
+    await control.evaluate(row=>row.scrollIntoView({block:'center',behavior:'instant'}));
+    await (width<500?control.tap():control.click());
+  };
+  const toggle=async id=>{
+    const button=draft.locator('[data-track-group="'+id+'"] .tf-branch-toggle').first();
+    if(await button.getAttribute('aria-expanded')!=='true')await hit(button);
+  };
+  const status=()=>draft.evaluate(()=>timeline.tableControls().stats());
+  const until=async (fn,steps=130)=>{
+    for(let n=0;n<steps;n++){if(await fn())return;await page.waitForTimeout(150);}
+    throw Error('Timed out · '+JSON.stringify(await status()));
+  };
+  const screenshot=async suffix=>{if(report)await page.screenshot({path:path.join(report,'rc11-'+width+'-'+stage+suffix+'.png')});};
+  const arm=async(row,on)=>{
+    const key=row.locator('.tf-arm');
+    if(await key.getAttribute('aria-pressed')!==String(on))await hit(key);
+    await until(async()=>await key.getAttribute('aria-pressed')===String(on));
+  };
+  const range=async(a,b)=>{
+    await hit(el('tf-global-range'));
+    await el('tf-track-from').fill(String(a));await el('tf-track-to').fill(String(b));
+    await hit(ws.locator('.tf-range-apply'));
+  };
+  const play=async()=>{
+    await hit(tl.locator('.tf-track-start'));
+    const box=ws.locator('dialog.tf-track-confirm[open]');await box.waitFor();
+    const text=await box.innerText();console.log(text.slice(0,450));
+    if(stage==='raw'){
+      assert.match(text,/Local data only while offline/);
+      assert.match(text,/Enable outbound networking in Settings/);
+      assert.doesNotMatch(text,/may need download/);
+    }
+    await screenshot('-review');
+
+    const start=box.locator('.tf-confirm-start');assert(await start.isEnabled(),text);
+    await hit(start);await box.waitFor({state:'hidden'});
+    await until(async()=>['complete','ready','following'].includes((await status()).state),stage==='network-save'?620:130);
+  };
+  try{
+    if(stage==='header-move')await page.addInitScript(()=>{
+      // Order saved by a version in which Block Headers was pinned.
+      const key='gateway.table.track-order.v1';
+      if(localStorage.getItem(key)==null)localStorage.setItem(key,JSON.stringify([['sources',
+        ['source.block','locators.transactions','locators.inputs','locators.outputs','locators.spenders','state.utxo']]]));
+    });
+    if(stage.startsWith('flat'))await page.addInitScript(()=>{
+      localStorage.setItem('gateway.table.track-disclosure.v1',
+        JSON.stringify(['blocks','headers','source.header','transactions','inputs','outputs','witnesses','script']));
+    });
+    if(stage==='setup'){
+      await page.goto('/?setup=1',{waitUntil:'domcontentloaded'});
+      await page.getByText(/RC11 starts fresh/).first().waitFor({state:'visible'});
+      await screenshot('-first');
+      assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
+    }
+    await page.goto('/?resolve=table.gateway',{waitUntil:'domcontentloaded'});
+    await ws.locator('.sheet-grid').first().waitFor({state:'attached'});
+    if(await el('timeline-collapse').getAttribute('aria-expanded')!=='true')await hit(el('timeline-collapse'));
+    await toggle('blocks');
+    const names=['transactions','inputs','outputs','spenders'].map(k=>'locators.'+k);
+    const ids=()=>draft.locator('[data-track-id]').evaluateAll(ns=>ns.map(n=>n.dataset.trackId));
+    const current=track('state.utxo'),base=['source.header','source.block',...names,'state.utxo'];
+    const blocks=draft.locator('[data-track-group="blocks"]');
+    const disclosure=blocks.locator('.tf-branch-toggle');
+    const rawArm=full.locator('.tf-arm'),rawLive=full.locator('.tf-live'),rawRange=full.locator('.tf-range');
+    const checkGroup=async()=>{
+      assert.equal(await blocks.count(),1);
+      assert.equal(await blocks.getAttribute('data-track-id'),null);
+      assert.equal(await blocks.getAttribute('data-armed'),null);
+      assert.equal(await blocks.locator('.tf-arm,.tf-live,.tf-range,.tf-branch-actions').count(),0);
+      assert.equal(await blocks.locator('button').count(),1);
+      assert.equal(await blocks.locator('canvas').count(),1);
+      assert.equal(await full.count(),1);
+      assert.equal(await full.getAttribute('data-source-field'),'block');
+      assert.equal(await full.getAttribute('data-storage'),'blocks');
+      assert.equal(await full.locator('.tf-track-name').textContent(),'Raw Blocks');
+      assert.equal(await track('source.header').locator('.tf-track-name').textContent(),'Block Headers');
+      assert.equal(await full.evaluate(el=>el.parentElement.dataset.trackChildren),'blocks');
+      assert.equal(await full.locator('canvas').count(),1);
+      assert.equal(await rawArm.getAttribute('aria-label'),'Arm Raw Blocks');
+      assert.equal(await rawLive.getAttribute('aria-label'),'Live Raw Blocks');
+      assert.match(await rawRange.getAttribute('aria-label'),/^Range for Raw Blocks/);
+    };
+    await checkGroup();
+    await screenshot('-start');
+    assert.equal(await track('transactions.offset').count(),0);
+    for(const name of names)await track(name).waitFor({state:'visible'});
+    if(stage==='header-controls'||stage==='header-reopen'){
+      // Only mutate the explicitly offline smoke profile.
+      const before=await api('index/progress'),p=before.header_fields;
+      assert(p.offline&&p.enabled&&p.through===170);
+      const row=track('source.header'),arm=row.locator('.tf-arm'),live=row.locator('.tf-live');
+      const editor=el('tf-live-dialog');
+      const check=async(armed,following)=>{
+        await until(async()=>await arm.getAttribute('aria-pressed')===String(armed)&&
+          await live.getAttribute('aria-pressed')===String(following)&&await arm.isEnabled()&&await live.isEnabled());
+        const snapshot=await api('index/progress'),h=snapshot.header_fields;
+        assert.deepEqual([h.armed,h.live,h.paused,h.offline,h.enabled,h.through,h.block_hash],
+          [armed,following,!armed,true,true,170,p.block_hash]);
+        assert.deepEqual(snapshot.raw_track,before.raw_track);
+        assert(!snapshot.raw_run&&!snapshot.field_run?.tracks?.length);
+        assert.equal(await row.locator('.tf-range,.tf-branch-toggle').count(),0);
+        assert.equal(await arm.getAttribute('aria-label'),'Arm Block Headers');
+        assert.equal(await live.getAttribute('aria-label'),'Live Block Headers');
+        assert.equal(await row.locator('canvas').getAttribute('data-requested'),null);
+        assert.equal(await row.locator('canvas').getAttribute('data-coverage'),JSON.stringify([{from:0,to:170}]));
+        assert.deepEqual(await ids(),base);
+      };
+      if(stage==='header-controls'){
+        await check(false,false);
+        await hit(arm);await check(true,false);
+        await hit(live);await editor.waitFor();assert.equal(await el('tf-live-keep').isVisible(),false);
+        await hit(el('tf-live-cancel'));await check(true,false);
+        await hit(live);await hit(el('tf-live-apply'));await check(true,true);
+        await screenshot('-live');
+        await hit(live);await editor.waitFor();await screenshot('-dialog');
+        await hit(el('tf-live-off'));await check(true,false);
+        await hit(arm);await check(false,false);
+        await hit(live);await hit(el('tf-live-apply'));await check(true,true);
+      }else{
+        await check(true,true);await hit(arm);await check(false,false);
+        // The standard Live editor still works for ordinary Timeline fields.
+        const locator=track(names[0]);
+        await hit(locator.locator('.tf-arm'));
+        await hit(locator.locator('.tf-live'));await editor.waitFor();
+        assert.equal(await el('tf-live-keep').isVisible(),true);
+        await hit(el('tf-live-cancel'));await check(false,false);
+      }
+      assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
+    }
+    if(stage==='armed-ranges'){
+      const tip=(await api('index/progress')).header_fields.through;
+      assert(tip>170);
+      const selected=[...names,'state.utxo'];
+      const request=async id=>JSON.parse(await track(id).locator('canvas').getAttribute('data-requested')||'null');
+      const waitForRange=async(id,expected)=>{
+        await until(async()=>JSON.stringify(await request(id))===JSON.stringify(expected));
+      };
+      const review=async(from,to)=>{
+        await hit(tl.locator('.tf-track-start'));
+        const box=ws.locator('dialog.tf-track-confirm[open]');await box.waitFor();
+        const rows=box.locator('.tf-review-fields li');
+        assert.equal(await rows.count(),selected.length);
+        const limit=to===tip?'tip ('+tip.toLocaleString('en-US')+')':String(to);
+        for(const id of selected){
+          const name=await track(id).locator('.tf-track-name').textContent();
+          const row=rows.filter({hasText:name});
+          const label=id==='state.utxo'?'From genesis to '+(to===tip?limit:'block '+limit):
+            'Global · '+from+' – '+limit;
+          assert.equal(await row.locator('.tf-review-range').textContent(),label,name);
+        }
+        await screenshot('-review-'+from);
+        await hit(box.getByRole('button',{name:'Cancel',exact:true}));
+        await box.waitFor({state:'hidden'});
+        console.log('PASS five tracks in Play review',width,from,to);
+      };
+      const check=async(from,to)=>{
+        assert.equal((await status()).armed,selected.length);
+        for(const id of selected){
+          const expected={from:id==='state.utxo'?0:from,to};
+          await waitForRange(id,expected);
+        }
+        for(const id of ['source.block','source.header'])assert.equal(await request(id),null);
+      };
+      for(const id of selected)await arm(track(id),true);
+      await current.scrollIntoViewIfNeeded();await screenshot('-armed');
+      await review(0,tip);await check(0,tip);
+      await range(168,170);await review(168,170);await check(168,170);
+      // UTXO always starts at genesis. Live extends its end past Global Out.
+      const setLive=async name=>{
+        await hit(current.locator('.tf-live'));
+        await hit(el('tf-live-dialog').getByRole('button',{name,exact:true}));
+      };
+      await setLive('Turn on Live');
+      await waitForRange('state.utxo',{from:0,to:tip});
+      await waitForRange('locators.inputs',{from:168,to:170});
+      await setLive('Turn off Live');await check(168,170);
+      await hit(el('tf-global-range'));await hit(ws.locator('.tf-range-reset'));
+      await check(0,tip);
+      await arm(full,true);await waitForRange('source.block',{from:0,to:tip});
+      await arm(full,false);
+      await arm(track('locators.inputs'),false);
+      await waitForRange('locators.inputs',null);
+      assert.deepEqual(await request('locators.outputs'),{from:0,to:tip});
+      await arm(track('locators.inputs'),true);await check(0,tip);
+      assert.deepEqual(errors,[]);console.log('PASS mixed UTXO and lookup selection',width);return;
+    }
+    if(stage==='utxo-request'){
+      const canvas=current.locator('canvas'),key=current.locator('.tf-arm');
+      const tip=(await api('index/progress')).header_fields.through;
+      assert(tip>=170);
+      const initial=await api('table/utxo');
+      await current.scrollIntoViewIfNeeded();
+      await until(async()=>await canvas.getAttribute('data-coverage')!==null);
+      const coverage=await canvas.getAttribute('data-coverage');
+      const outline=async to=>{
+        await until(async()=>await canvas.getAttribute('data-requested')===(to==null?null:JSON.stringify({from:0,to})));
+        assert.equal(await key.getAttribute('aria-pressed'),String(to!=null));
+        assert.equal(await canvas.getAttribute('data-coverage'),coverage);
+        assert.equal((await canvas.getAttribute('aria-label')).includes('Required history'),to!=null);
+      };
+      const disarm=async()=>{
+        if(initial.state==='empty')await arm(current,false);
+        else{
+          const saved=el('tf-retention-dialog');
+          await hit(key);await saved.waitFor();
+          await hit(saved.getByRole('button',{name:'Keep existing data'}));
+          await saved.waitFor({state:'hidden'});
+          assert.equal((await api('table/utxo')).revision,initial.revision);
+        }
+        await outline(null);
+      };
+      await outline(null);
+      await screenshot('-idle');
+      await arm(current,true);await outline(tip);
+      await screenshot('-armed');
+      await disarm();
+      await range(168,170);await outline(null);
+      await arm(current,true);await outline(170);
+      await disarm();
+      await hit(current.locator('.tf-range'));
+      assert(await el('tf-track-from').evaluate(x=>x.readOnly&&x.value==='0'));
+      await el('tf-track-to').fill('100');
+      await hit(ws.locator('.tf-range-apply'));
+      await outline(null);
+      await arm(current,true);await outline(100);
+      await disarm();
+      await hit(current.locator('.tf-range'));await hit(ws.locator('.tf-range-reset'));
+      await hit(el('tf-global-range'));await hit(ws.locator('.tf-range-reset'));
+      await outline(null);await screenshot('-disarmed');
+      const after=await api('table/utxo');
+      assert.equal(after.state,initial.state);
+      assert.equal(after.revision,initial.revision);
+      assert.equal(after.height,initial.height);
+      assert.deepEqual(errors,[]);
+      console.log('PASS UTXO requested outline',width,initial.state,'idle, tip, global, local, disarmed');return;
+    }
+    if(stage.startsWith('engine')){
+      const coin=el('tf-coins-dialog'),open=()=>hit(current.locator('.tf-track-name'));
+      const funding='0437cd7f8525ceed2324359c2d0ba26006d92d856a9c20fa0241106ee5a597c9';
+      const payment='f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16';
+      const inspect=async(txid,vout,state)=>{
+        await el('tf-coins-txid').fill(txid);await el('tf-coins-vout').fill(String(vout));
+        await hit(coin.getByRole('button',{name:'Check output'}));
+        await coin.locator('[data-status="'+state+'"]').waitFor({state:'visible'});
+      };
+      const member=stage.includes('member');
+      const fresh=!stage.endsWith('reopen');
+      await current.waitFor({state:'visible'});
+      assert.equal(await current.locator('.tf-track-name').textContent(),'UTXO Set');
+      assert.equal(await current.getAttribute('data-history-from'),'0');
+      assert.deepEqual(await ids(),base);
+      assert.equal(await current.locator('.tf-arm').getAttribute('aria-pressed'),'false');
+      if(stage==='engine-rollback'){
+        const prior=await api('table/utxo');
+        assert.equal(prior.state,'recovery');assert.equal(prior.recover_to,169);
+        assert.deepEqual(prior.coverage,[]);assert.equal(prior.total_sats,undefined);
+        await open();await coin.waitFor();
+        await inspect(funding,0,'unknown');await hit(coin.getByRole('button',{name:'Close'}));
+        await arm(current,true);await range(0,169);await hit(tl.locator('.tf-track-start'));
+        const confirm=ws.locator('dialog.tf-track-confirm[open]');await confirm.waitFor();
+        const review=await confirm.innerText();
+        assert.match(review,/Restore block 169/);
+        assert.match(review,/No additional blocks required/);
+        assert.doesNotMatch(review,/may need download|Already verified|From genesis/);
+        await screenshot('-review');
+        await hit(confirm.locator('.tf-confirm-start'));await confirm.waitFor({state:'hidden'});
+        await until(async()=>(await api('table/utxo')).current);
+        const restored=await api('table/utxo');
+        assert.equal(restored.height,169);assert.equal(restored.rows,169);
+        assert.equal(restored.recover_to,undefined);
+        await open();await coin.waitFor();
+        await inspect(funding,0,'unspent');await inspect(payment,1,'absent');
+        assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
+      }
+      if(fresh){
+        await open();await coin.waitFor();
+        await inspect(payment,1,'unknown');await hit(coin.getByRole('button',{name:'Close'}));
+        await arm(current,true);
+        if(!member)for(const name of names)await arm(track(name),true);
+        // A Global In mark must not silently create a partial UTXO set.
+        await range(member?168:0,170);
+        await hit(current.locator('.tf-live'));
+        const live=el('tf-live-dialog');await live.waitFor();
+        assert.equal(await el('tf-live-keep').isVisible(),false);
+        assert.match(await live.innerText(),/288/);
+        await hit(live.getByRole('button',{name:'Cancel'}));
+      }else await arm(current,true);
+      await hit(tl.locator('.tf-track-start'));
+      const box=ws.locator('dialog.tf-track-confirm[open]');await box.waitFor();
+      const checks=el('tf-coin-settings'),amounts=el('tf-coin-amounts'),scripts=el('tf-coin-scripts');
+      await checks.waitFor({state:'visible'});
+      assert.equal(await amounts.isDisabled(),!fresh);assert.equal(await scripts.isDisabled(),!fresh);
+      if(fresh){
+        assert(await amounts.isChecked());assert(!await scripts.isChecked());
+        if(member)await hit(amounts);else await hit(scripts);
+      }
+      assert.equal(await amounts.isChecked(),!member);assert.equal(await scripts.isChecked(),!member);
+      assert.match(await box.innerText(),/From genesis/);
+      if(!fresh){
+        const review=await box.innerText();
+        assert.match(review,/resumes from the saved checkpoint/);
+        assert.match(review,/Already verified/);
+        assert.match(review,/No additional blocks required for this range/);
+        assert.doesNotMatch(review,/may need download|171 local/);
+      }
+      await screenshot('-review');
+      if(fresh){
+        const start=box.locator('.tf-confirm-start');assert(await start.isEnabled(),await box.innerText());
+        await hit(start);await box.waitFor({state:'hidden'});
+        await until(async()=>['complete','ready'].includes((await status()).state));
+      }else await page.keyboard.press('Escape');
+      const state=await api('table/utxo');
+      assert.equal(state.rows,171);assert.equal(state.height,170);assert.equal(state.undo,170);
+      assert.equal(state.current,true);assert.equal(state.amounts,!member);assert.equal(state.scripts,!member);
+      assert.equal(state.total_sats,member?undefined:850000000000);
+      assert.equal((await api('table/locators')).tracks.every(t=>t.state===(member?'empty':'ready')),true);
+      await open();await coin.waitFor();
+      await inspect(payment,1,'unspent');
+      const result=coin.locator('.tf-locator-result');
+      assert.match(await result.innerText(),member?/Not retained/:/4,000,000,000 sats/);
+      assert(await coin.evaluate(n=>n.scrollWidth<=n.clientWidth+1),'dialog horizontal overflow');
+      await screenshot('-lookup');
+      await inspect(funding,0,'absent');assert.match(await coin.innerText(),/does not prove a spend/);
+      await page.keyboard.press('Escape');await coin.waitFor({state:'hidden'});
+      if(stage==='engine-rebuild'){
+        const saved=el('tf-retention-dialog'),key=current.locator('.tf-arm');
+        const review=async()=>{
+          await hit(key);await saved.waitFor();
+          await saved.getByRole('button',{name:'Remove saved data…',exact:true}).waitFor();
+          assert.match(await saved.innerText(),/UTXO Set and its recovery records/);
+          assert.match(await saved.innerText(),/from genesis/);
+        };
+        const unchanged=async()=>assert.equal((await api('table/utxo')).revision,state.revision);
+        const locators=async()=>(await api('table/locators')).tracks.map(t=>[t.id,t.revision,t.coverage]);
+        const original=await locators();
+        await review();await hit(saved.getByRole('button',{name:'Keep existing data'}));
+        await saved.waitFor({state:'hidden'});assert.equal(await key.getAttribute('aria-pressed'),'false');
+        await unchanged();await arm(current,true);
+        const confirmRemoval=async()=>{
+          await review();
+          await hit(saved.getByRole('button',{name:'Remove saved data…',exact:true}));
+          assert.match(await saved.innerText(),/Remove the UTXO Set and recovery records/);
+        };
+        await confirmRemoval();await screenshot('-confirm-removal');
+        await hit(saved.getByRole('button',{name:'Cancel'}));await saved.waitFor({state:'hidden'});
+        await unchanged();assert.equal(await key.getAttribute('aria-pressed'),'true');
+        await confirmRemoval();await hit(saved.getByRole('button',{name:'Remove saved data',exact:true}));
+        await saved.waitFor({state:'hidden'});
+        await until(async()=>(await api('table/utxo')).state==='empty');
+        assert.deepEqual(await locators(),original);
+        await arm(current,true);await hit(current.locator('.tf-live'));
+        const live=el('tf-live-dialog');await live.waitFor();
+        await hit(live.getByRole('button',{name:'Turn on Live'}));await live.waitFor({state:'hidden'});
+        await hit(tl.locator('.tf-track-start'));await box.waitFor();await checks.waitFor();
+        assert(!await scripts.isDisabled()&&!await amounts.isDisabled(),await box.innerText());
+        await hit(amounts);await hit(scripts);await hit(box.locator('.tf-confirm-start'));
+        await box.waitFor({state:'hidden'});
+        await until(async()=>(await status()).following);
+        await hit(tl.locator('.tf-track-stop'));
+        await until(async()=>!(await status()).managed&&!(await status()).following);
+        const rebuilt=await api('table/utxo');
+        assert.equal(rebuilt.current,true);assert.equal(rebuilt.rows,171);assert.equal(rebuilt.undo,170);
+        assert.equal(rebuilt.scripts,true);assert.equal(rebuilt.amounts,false);assert.equal(rebuilt.total_sats,undefined);
+        assert.deepEqual(await locators(),original);
+        await open();await inspect(payment,1,'unspent');
+        assert.match(await result.innerText(),/Not retained/);assert.match(await result.innerText(),/[0-9a-f]{32}/);
+        await screenshot('-scripts-only');
+        assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
+      }
+      if(fresh&&!member){
+        await hit(track('locators.outputs').locator('.tf-track-name'));
+        const lookup=el('tf-locator-dialog');
+        await el('tf-locator-kind').selectOption('amount');
+        for(const [k,v] of Object.entries({height:170,tx:1,child:1}))await el('tf-locator-'+k).fill(String(v));
+        await hit(lookup.getByRole('button',{name:'Look up'}));
+        await hit(lookup.getByRole('button',{name:'Check UTXO'}));
+        await coin.locator('[data-status="unspent"]').waitFor();
+        assert.equal(await el('tf-coins-txid').inputValue(),payment);
+        assert.equal(await el('tf-coins-vout').inputValue(),'1');
+        assert.match(await result.innerText(),/4,000,000,000 sats/);
+        await page.keyboard.press('Escape');await coin.waitFor({state:'hidden'});
+        assert.match(await lookup.innerText(),/4,000,000,000 sats/);
+        await page.keyboard.press('Escape');await lookup.waitFor({state:'hidden'});
+      }
+      if(fresh){
+        await page.goto('/?resolve=1.170.bitcoin',{waitUntil:'domcontentloaded'});
+        const pick=ws.getByRole('button',{name:'Check UTXO for output 1',exact:true});
+        await hit(pick);
+        await coin.locator('[data-status="unspent"]').waitFor();
+        assert.equal(await el('tf-coins-txid').inputValue(),payment);
+        assert.equal(await el('tf-coins-vout').inputValue(),'1');
+        assert.match(await result.innerText(),member?/Not retained/:/4,000,000,000 sats/);
+        await screenshot('-explorer');
+        await page.keyboard.press('Escape');await coin.waitFor({state:'hidden'});
+      }
+      await page.goto('/?resolve=indexes.gateway',{waitUntil:'domcontentloaded'});
+      const card=ws.locator('[data-index-progress="state.utxo"]');await card.waitFor({state:'visible'});
+      await until(async()=>/171 unspent/.test(await card.innerText()));
+      await screenshot('-overview');
+      await hit(card.locator('[data-index-inspect]'));await coin.waitFor();
+      await inspect(payment,0,'unspent');
+      assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
+    }
+    if(stage==='header-move'){
+      const header=track('source.header'),grip=header.locator('.tf-track-drag');
+      const before=await api('index/progress');
+      const move=async dest=>{
+        await hit(grip);
+        const dialog=ws.locator('.tf-track-move[open]');
+        assert.match(await dialog.innerText(),/Headers still sync first/);
+        await dialog.locator('select').selectOption(dest);
+        await hit(dialog.getByRole('button',{name:'Move',exact:true}));
+        await dialog.waitFor({state:'hidden'});
+      };
+      assert.deepEqual(await ids(),base);
+      assert.equal(await grip.getAttribute('aria-label'),'Move Block Headers');
+      // Moving a different field first must preserve the legacy header placement.
+      const other=full.locator('.tf-track-drag');
+      await other.press('Alt+ArrowDown');
+      assert.deepEqual(await ids(),[base[0],base[2],base[1],...base.slice(3)]);
+      await other.press('Alt+ArrowUp');
+      assert.deepEqual(await ids(),base);
+      await grip.press('Alt+ArrowDown');
+      assert.deepEqual(await ids(),[base[1],base[0],...base.slice(2)]);
+      await grip.press('Alt+ArrowUp');
+      assert.deepEqual(await ids(),base);
+      if(width>=1000){
+        await grip.scrollIntoViewIfNeeded();
+        const start=await grip.boundingBox(),end=await other.boundingBox();
+        await page.mouse.move(start.x+5,start.y+5);await page.mouse.down();
+        await page.mouse.move(end.x+5,end.y+end.height-2,{steps:10});await page.mouse.up();
+        assert.deepEqual(await ids(),[base[1],base[0],...base.slice(2)]);
+        await grip.press('Alt+ArrowUp');
+      }
+      await move('sources-after');
+      const tail=[...base.slice(1),base[0]];
+      assert.deepEqual(await ids(),tail);
+      await page.reload();await full.waitFor({state:'attached'});
+      if(await el('timeline-collapse').getAttribute('aria-expanded')!=='true')await hit(el('timeline-collapse'));
+      await toggle('blocks');
+      assert.deepEqual(await ids(),tail);
+      await grip.scrollIntoViewIfNeeded();await screenshot('-moved');
+      await move('sources');await checkGroup();
+      assert.deepEqual(await ids(),base);
+      // A custom category can hold the header display without taking over
+      // sync or exposing the category's ordinary range controls for it.
+      await hit(ws.getByRole('button',{name:'Add a Timeline category',exact:true}));
+      const add=ws.locator('.timeline-add-dialog[open]');
+      await add.getByPlaceholder('Name',{exact:true}).fill('Header placement');
+      await hit(add.getByRole('button',{name:'Add to timeline',exact:true}));
+      const category=draft.locator('[data-track-category]').filter({hasText:'Header placement'});
+      await category.waitFor({state:'attached'});
+      const group=await category.getAttribute('data-track-group');
+      await move(group);await toggle(group);
+      assert.equal(await header.evaluate(row=>row.parentElement.dataset.trackChildren),group);
+      assert.equal(await category.locator('.tf-arm,.tf-live,.tf-range').count(),0);
+      assert.equal(await header.locator('.tf-arm,.tf-live').count(),2);
+      await move('sources');assert.deepEqual(await ids(),base);
+      const after=await api('index/progress');
+      assert.deepEqual(after.header_fields,before.header_fields);
+      assert.deepEqual(after.raw_track,before.raw_track);
+      assert(!after.raw_run&&!after.field_run?.tracks?.length);
+      assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
+    }
+    if(stage==='raw-move'){
+      const move=async dest=>{
+        await hit(full.locator('.tf-track-drag'));
+        const dialog=ws.locator('.tf-track-move[open]');
+        await dialog.locator('select').selectOption(dest);
+        await hit(dialog.getByRole('button',{name:'Move',exact:true}));
+        await dialog.waitFor({state:'hidden'});
+        await checkGroup();
+      };
+      await arm(full,true);
+      await move('sources-after');
+      assert.deepEqual(await ids(),['source.header',...names,'state.utxo','source.block']);
+      await page.reload();
+      await full.waitFor({state:'attached'});
+      if(await el('timeline-collapse').getAttribute('aria-expanded')!=='true')await hit(el('timeline-collapse'));
+      await toggle('blocks');
+      await until(async()=>await rawArm.getAttribute('aria-pressed')==='true');
+      assert.deepEqual(await ids(),['source.header',...names,'state.utxo','source.block']);
+      await move('sources');
+      assert.deepEqual(await ids(),base);
+      assert.equal(await rawArm.getAttribute('aria-pressed'),'true');
+      assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
+    }
+    if(stage==='review-offline'){
+      // Withhold the sample bodies. A missing or incomplete local inventory
+      // must not promise any downloads while the peer source is disabled.
+      await arm(current,true);await range(0,170);
+      const review=async()=>{
+        await hit(tl.locator('.tf-track-start'));
+        const confirm=ws.locator('dialog.tf-track-confirm[open]');await confirm.waitFor();
+        const plan=await confirm.innerText();
+        await hit(confirm.getByRole('button',{name:'Cancel'}));await confirm.waitFor({state:'hidden'});
+        return plan;
+      };
+      const local=await review();
+      assert.match(local,/171 unconfirmed locally/);assert.match(local,/Local data only/);
+      assert.doesNotMatch(local,/may need download/);
+      // Simulate provider changes for review only. Never start a network job.
+      let mount=true;
+      await page.route('**/api/v1/network',r=>r.fulfill({json:{
+        enabled:!mount,table_peer_source:!mount,provider_mode:mount?'mounted-storage':'standalone'
+      }}));
+      const mounted=await review();
+      assert.match(mounted,/mounted Core files/);assert.match(mounted,/171 unconfirmed locally/);
+      assert.doesNotMatch(mounted,/may need download/);
+      mount=false;
+      const peers=await review();
+      assert.match(peers,/171 may need download/);assert.match(peers,/Bitcoin peers/);
+      assert.equal((await api('table/utxo')).state,'empty');
+      assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
+    }
+    if(stage==='review-local'){
+      // Run immediately after the locators exercise. Simulate opening Play
+      // before the first periodic local-coverage projection reaches this tab.
+      await until(async()=>(await api('index/raw-coverage')).ranges.some(r=>r.from<=168&&r.to>=170));
+      await arm(track('locators.inputs'),true);
+      await range(168,170);
+      await ws.locator('body').evaluate(()=>{
+        const controls=timeline.tableControls();
+        controls.storedBlocks(null,[]);
+        if(controls.verifiedBodies().length)throw Error('Expected an empty initial projection');
+      });
+      await hit(tl.locator('.tf-track-start'));
+      const confirm=ws.locator('dialog.tf-track-confirm[open]');
+      await confirm.waitFor();
+      const plan=await confirm.locator('.tf-review-fields').innerText();
+      assert.match(plan,/3 local/);assert.doesNotMatch(plan,/may need download/);
+      await screenshot('-ready');
+      await confirm.getByRole('button',{name:'Cancel'}).click();
+      assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
+    }
+    if(stage==='raw-only'){
+      await range(170,170);
+      await arm(full,true);
+      assert.equal((await status()).armed,1);
+      await play();
+      const result=await status();
+      assert.equal(result.state,'ready',result.message);
+      assert.equal(result.through,170);
+      assert.equal(await full.getAttribute('data-state'),'ready');
+      const run=(await api('index/progress')).raw_run;
+      assert.equal(run.state,'complete');
+      assert.equal(result.message,run.message);
+      assert((await api('table/locators')).tracks.every(t=>t.state==='empty'));
+      assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
+    }
+    if(stage==='raw'||stage==='raw-reopen'){
+      assert.deepEqual(await ids(),base);
+      assert.equal(await blocks.locator('.tf-branch-count').textContent(),String(base.length));
+      if(width>=1000){
+        const divider=el('timeline-divider');
+        await divider.press('Shift+ArrowUp');await divider.press('Shift+ArrowUp');
+        await screenshot('-group');
+      }
+      const info=()=>api('index/progress');
+      const lookup=track('locators.outputs');
+      if(stage==='raw'){
+        await range(170,170);
+        await hit(rawRange);
+        await el('tf-track-from').fill('168');await el('tf-track-to').fill('169');
+        await hit(ws.locator('.tf-range-apply'));
+        assert.equal(await rawRange.getAttribute('data-local'),'true');
+        assert.equal(await lookup.locator('.tf-range').getAttribute('data-local'),'false');
+        await arm(full,true);
+        assert.equal((await status()).armed,1);
+        assert.equal(await rawLive.isEnabled(),true);
+        assert.equal(await lookup.locator('.tf-arm').getAttribute('aria-pressed'),'false');
+        await hit(disclosure);
+        assert(await full.isHidden());
+        assert.equal((await status()).armed,1);
+        await hit(disclosure);
+        assert.equal(await rawArm.getAttribute('aria-pressed'),'true');
+        await arm(lookup,true);
+        await play();
+        const progress=await info(),run=progress.raw_run;
+        assert.deepEqual([run.from,run.to,run.through,run.follow],[168,169,169,false]);
+        const network=await api('network');
+        assert(network.table_peer_selected&&!network.table_peer_source&&!network.enabled);
+        assert.equal(network.block_download?.requests||0,0);
+        assert(!run.local_only&&run.allow_peers);
+        assert(progress.field_run.tracks.find(t=>t.id==='locators.outputs')?.allow_peers);
+      }
+      await until(async()=>await full.getAttribute('data-state')==='ready');
+      assert.equal(await rawArm.getAttribute('aria-pressed'),'true');
+      assert.equal((await info()).raw_track.armed,true);
+      const saved=await api('table/locators');
+      assert.deepEqual(saved.tracks.find(t=>t.id==='locators.outputs').coverage,[{from:170,to:170}]);
+      await checkGroup();
+      await screenshot('-separate');
+      await hit(full.locator('.tf-track-name'));
+      const inspector=ws.locator('#timeline-inspector[data-index="blocks"][data-kind="track"]');
+      await inspector.waitFor({state:'visible'});
+      assert.match(await inspector.innerText(),/Raw blocks/i);
+      await until(async()=>/2 blocks saved/.test(await inspector.innerText()));
+      assert.equal(await ws.locator('dialog[open]').count(),0);
+      await screenshot('-inspector');
+      await hit(track('source.header').locator('.tf-track-name'));
+      await ws.locator('.sheet-grid').first().waitFor({state:'visible'});
+      if(stage==='raw-reopen'){
+        await hit(rawArm);
+        const prompt=el('tf-retention-dialog');
+        await prompt.waitFor();assert.equal(await el('tf-retention-title').textContent(),'Disarm Raw Blocks?');
+        await hit(el('tf-retention-cancel'));
+        await until(async()=>await rawArm.getAttribute('aria-pressed')==='true');
+        await hit(rawArm);await prompt.waitFor();
+        await until(()=>el('tf-retention-keep').isEnabled());
+        await hit(el('tf-retention-keep'));
+        await until(async()=>await rawArm.getAttribute('aria-pressed')==='false');
+        assert.equal((await info()).raw_track.armed,false);
+        assert.equal(await full.getAttribute('data-state'),'ready');
+        assert.deepEqual((await api('table/locators')).tracks,saved.tracks);
+      }
+      assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
+    }
+    if(stage.startsWith('flat')){
+      const chooser=el('tf-field-chooser');
+      const header=track('source.header');
+      const field=async id=>{
+        await hit(el('tf-field-menu'));
+        await chooser.getByRole('searchbox').fill(id.split('.')[1]);
+        const action=chooser.locator('[data-track-field="'+id+'"]');
+        await action.waitFor();
+        return action;
+      };
+      const check=async()=>{
+        await checkGroup();
+        for(const id of ['headers','transactions','inputs','outputs','witnesses','script']){
+          assert.equal(await draft.locator('[data-track-group="'+id+'"], [data-track-children="'+id+'"]').count(),0,id);
+        }
+        assert.equal(await header.locator('.tf-branch-toggle,[aria-expanded]').count(),0);
+        await header.locator('.tf-headers-view').waitFor();
+        await until(async()=>(await header.locator('.tf-headers-view').getAttribute('title')).includes('Verified through block 170'));
+        assert.equal(await header.locator('canvas').count(),1);
+      };
+      await check();
+      if(stage==='flat-reopen'){
+        await value.waitFor();
+        assert.deepEqual(await ids(),[...base,'outputs.value_sats']);
+        assert.equal(await (await field('outputs.value_sats')).innerText(),'View track');
+        await page.keyboard.press('Escape');
+        await until(async()=>await value.getAttribute('data-state')==='ready');
+        await screenshot('-saved');
+      }else{
+        assert.deepEqual(await ids(),base);
+        await hit(el('tf-field-menu'));
+        assert.equal(await chooser.locator('details[data-group="headers"] input[data-field]').count(),6);
+        assert.equal(await chooser.locator('details[data-group="headers"] [data-track-field]').count(),0);
+        await hit(chooser.getByRole('button',{name:'Show all Bitcoin columns'}));
+        assert.deepEqual(await ids(),base);
+        await hit(chooser.getByRole('button',{name:'Restore defaults'}));
+        await hit(chooser.getByRole('button',{name:'Close',exact:true}));
+        const add=await field('outputs.value_sats');
+        assert.equal(await add.innerText(),'Add track');
+        await screenshot('-field');
+        await hit(add);await value.waitFor();
+        assert.deepEqual(await ids(),[...base,'outputs.value_sats']);
+        assert.equal(await value.locator('.tf-arm').getAttribute('aria-pressed'),'false');
+        const hide=await field('outputs.value_sats');
+        assert.equal(await hide.innerText(),'Hide track');
+        await hit(hide);
+        assert.deepEqual(await ids(),base);
+        await hit(await field('outputs.value_sats'));
+        await arm(value,true);
+        const active=await field('outputs.value_sats');
+        assert.equal(await active.innerText(),'View track');
+        const show=chooser.locator('input[data-field="outputs.value_sats"]');
+        assert(await show.isChecked());
+        await hit(show);assert(!await show.isChecked());
+        await hit(active);
+        assert.equal(await value.locator('.tf-arm').getAttribute('aria-pressed'),'true');
+        assert.equal((await status()).armed,1);
+        await range(168,170);await play();
+        await until(async()=>await value.getAttribute('data-state')==='ready');
+        assert.deepEqual(await ids(),[...base,'outputs.value_sats']);
+        await screenshot('-extraction');
+      }
+      await check();assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
+    }
+    const dialog=el('tf-locator-dialog');
+    if(stage==='source-attach'||stage==='source-detach'){
+      // An isolated offline client with headers only. No source path is
+      // embedded in the client, test data, or release archives.
+      const source=process.env.GATEWAY_READONLY_SOURCE_TEST;
+      assert(source&&path.isAbsolute(source));
+      assert.equal((await api('settings')).settings.network_disabled,true);
+      await page.goto('/?resolve=settings.gateway',{waitUntil:'domcontentloaded'});
+      let panel;
+      await until(async()=>{
+        for(const frame of page.frames())if(await frame.locator('#settings-storage').count()){panel=frame;return true;}
+      });
+      await hit(panel.locator('[data-settings-section="storage"]').first());
+      const input=panel.locator('#gateway-source'),result=panel.locator('#gateway-source-status');
+      await input.waitFor({state:'visible'});
+      const attach=stage==='source-attach';
+      if(attach){
+        assert.equal(await input.inputValue(),'');
+        await input.fill(source);
+      }else{
+        assert.equal(await input.inputValue(),source);
+        await hit(panel.locator('#gateway-source-clear'));
+      }
+      await hit(panel.locator('#settings-form button[type="submit"]'));
+      await result.getByText(attach?/blocks catalogued/:/No earlier profile connected/).waitFor({timeout:45000});
+      assert.equal((await api('settings')).settings.gateway_block_source||'',attach?source:'');
+      await result.scrollIntoViewIfNeeded();
+      await screenshot('-storage');
+      assert.deepEqual(errors,[]);
+      console.log('PASS',width,stage,await result.innerText());return;
+    }
+    if(stage==='source-overview'){
+      const info=await api('settings/gateway-source');
+      assert(info.connected&&!info.truncated);
+      const number=n=>n.toLocaleString('en-GB');
+      await page.goto('/?resolve=indexes.gateway',{waitUntil:'domcontentloaded'});
+      const card=ws.locator('[data-index-progress="blocks"]');
+      await card.waitFor({state:'visible'});
+      await until(async()=>await card.locator('[role="progressbar"]').first().getAttribute('aria-valuenow')===String(info.count),280);
+      assert.match(await card.innerText(),/Available raw blocks/);
+      assert((await card.innerText()).includes(number(info.count)+' read-only'));
+      assert.match(await card.innerText(),/0 stored in this profile/);
+      const feature=ws.locator('[data-feature="block-browsing"]');
+      assert.equal(await feature.getAttribute('data-state'),'scoped');
+      assert.match(await feature.innerText(),/earlier Gateway archive/);
+      assert.equal(await rawArm.getAttribute('aria-pressed'),'false');
+      const lane=full.locator('canvas').first();
+      if(!(await full.isVisible()))await toggle('blocks');
+      await until(async()=>!!(await lane.getAttribute('data-read-only')));
+      assert.deepEqual(JSON.parse(await lane.getAttribute('data-read-only')),info.ranges);
+      assert.deepEqual(JSON.parse(await lane.getAttribute('data-coverage')),[]);
+      assert((await el('timeline-viewport-label').textContent()).includes(number(info.count)+' read-only'));
+      await screenshot('-available');
+      await hit(full.locator('.tf-track-name'));
+      const inspector=ws.locator('#timeline-inspector[data-index="blocks"][data-kind="track"]');
+      await inspector.waitFor({state:'visible'});
+      assert.match(await inspector.innerText(),/Earlier Gateway archive/);
+      assert.match(await inspector.innerText(),/Available raw blocks/);
+      assert((await inspector.innerText()).includes(number(info.count)+' read-only'));
+      await screenshot('-inspector');
+      assert.deepEqual(errors,[]);
+      console.log('PASS Overview, checklist, Timeline, Inspector',width,info.count);return;
+    }
+    if(stage==='source-build'){
+      assert.equal((await api('settings')).settings.network_disabled,true);
+      const one=await api('table/blocks?from=170&to=170');
+      assert.equal(one.rows[0].transaction_count,2);
+      assert.equal(one.rows[0].body_source,'Earlier Gateway (read-only)');
+      await el('timeline-viewport-label').filter({hasText:/Stored bodies 0 in this profile/}).waitFor({state:'attached'});
+      assert.equal(await rawArm.getAttribute('aria-pressed'),'false');
+      for(const name of names)await arm(track(name),true);
+      await arm(current,true);
+      await range(0,170);
+      await hit(tl.locator('.tf-track-start'));
+      const box=ws.locator('dialog.tf-track-confirm[open]');
+      await box.waitFor({timeout:30000});
+      const text=await box.innerText();
+      assert.match(text,/Earlier Gateway blocks \(read-only\)/);
+      assert.match(text,/171 estimated local/);
+      assert.doesNotMatch(text,/may need download|unconfirmed locally/);
+      await screenshot('-review');
+      await hit(box.locator('.tf-confirm-start'));
+      await box.waitFor({state:'hidden'});
+      await until(async()=>['complete','ready'].includes((await status()).state));
+      const coins=await api('table/utxo');
+      assert.equal(coins.height,170);
+      assert.equal(coins.rows,171);
+      assert.equal(coins.total_sats,850000000000);
+    }
+    if(stage==='settings'){
+      await page.goto('/?resolve=settings.gateway',{waitUntil:'domcontentloaded'});
+      let panel;
+      await until(async()=>{
+        for(const frame of page.frames())if(await frame.locator('#settings-storage').count()){panel=frame;return true;}
+      });
+      await hit(panel.locator('[data-settings-section="storage"]').first());
+      await panel.locator('#data-folder').waitFor({state:'visible'});
+      const info=await api('setup');
+      await until(async()=>await panel.locator('#data-folder').inputValue()===info.data_directory);
+      assert.equal(await panel.locator('#recipe-folder').inputValue(),info.index_directory);
+      assert.equal(await panel.locator('#archive-dir').inputValue(),'');
+      assert((await panel.locator('#archive-dir').getAttribute('placeholder')).endsWith('archive'));
+      assert(await panel.locator('#data-folder').evaluate(el=>el.readOnly));
+      assert.equal(await panel.locator('#settings-index-location details').count(),0);
+      await screenshot('-folders');
+      await page.goto('/?resolve=indexes.gateway',{waitUntil:'domcontentloaded'});
+      const header=ws.locator('[data-index-progress="headers"]');
+      await header.waitFor({state:'visible'});
+      await until(async()=>(await header.innerText()).includes('100%'));
+      assert.equal(await ws.locator('[data-index-progress="block-height"]').count(),0);
+      await screenshot('-overview');
+      const card=ws.locator('[data-index-progress="locators.outputs"]');
+      await card.waitFor({state:'visible'});
+      await until(async()=>await card.locator('[data-progress-known="true"]').count()>0);
+      assert.equal(await ws.locator('[data-index-progress^="locators."]').count(),4);
+      await hit(card.locator('[data-index-inspect]'));
+      await dialog.waitFor();
+      assert.equal(await el('tf-locator-kind').inputValue(),'output');
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({state:'hidden'});
+      await hit(header.locator('[data-index-inspect]'));
+      await page.waitForTimeout(450);
+      await screenshot('-inspector');
+      assert.deepEqual(errors,[]);
+      console.log('PASS',width,stage);return;
+    }
+    if(stage==='just-output'){
+      await arm(track('locators.outputs'),true);
+      await range(170,170);
+      await play();
+    }
+    if(stage==='locators'||stage==='sparse'||stage==='trace'){
+      if(stage==='locators'||stage==='trace')await arm(full,true);
+      for(const name of names)await arm(track(name),true);
+      await range(stage==='trace'?0:168,170);
+      await screenshot('-plan');await play();
+    }
+    const info=await api('table/locators');console.log('saved',JSON.stringify(info).slice(0,510));
+    // Retaining full payloads includes the count but never implies an extraction.
+    assert.deepEqual(await ids(),base);
+    await screenshot('-tracks');
+    await hit(track('locators.outputs').locator('.tf-track-name'));
+    await dialog.waitFor();
+    await el('tf-locator-kind').selectOption('amount');
+    for(const [k,v] of Object.entries({height:170,tx:1,child:1}))await el('tf-locator-'+k).fill(String(v));
+    await hit(dialog.getByRole('button',{name:'Look up'}));
+    await dialog.locator('.tf-locator-result').getByText(stage==='offline'?/Fetch block/:/4,000,000,000 sats/).first().waitFor();
+    if(stage==='source-build'||stage==='source-reopen'){
+      const result=dialog.locator('.tf-locator-result');
+      assert.match(await result.innerText(),/Earlier Gateway blocks \(read-only\)/);
+      await hit(dialog.getByRole('button',{name:'Verify full block'}));
+      await dialog.getByText(/Checked the full block/).first().waitFor();
+      assert.match(await result.innerText(),/4,000,000,000 sats/);
+    }
+    assert.equal(info.stride,3);
+    assert.deepEqual(info.tracks.map(s=>s.state),names.map(key=>stage==='just-output'&&key!=='locators.outputs'?'empty':'ready'));
+    if(stage==='just-output'){
+      assert.equal(await dialog.getByRole('button',{name:'Find spending input'}).count(),0);
+      assert((await dialog.locator('.tf-locator-result').innerText()).includes('Finding the spending input requires TXO Spender Index'));
+    }
+    if(stage==='trace'){
+      const go=async name=>hit(dialog.getByRole('button',{name,exact:true}));
+      const has=text=>dialog.getByText(text).first().waitFor();
+      await go('Verify full block');await has(/Checked the full block/);
+      await go('Find spending input');await has(/spend status is unknown/);
+      await el('tf-locator-kind').selectOption('input');
+      await el('tf-locator-height').fill('170');await el('tf-locator-tx').fill('1');await el('tf-locator-child').fill('0');
+      await go('Look up');await has('Previous TXID');
+      await go('Find previous transaction');await has(/Block 9 · TX 0/);
+      await go('Read previous output 0');await has(/5,000,000,000 sats/);
+      await go('Find spending input');await has(/Block 170 · TX 1 · input 0/);
+      await screenshot('-trace');
+      await go('Read spending input');await has('Previous TXID');await go('Verify full block');
+      await has(/Checked the full block/);
+    }
+    await screenshot('-amount');
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({state:'hidden'});
+    assert.deepEqual(errors,[]);
+    console.log('PASS',width,stage);
+  }catch(e){
+    await screenshot('-failure');
+    console.error('UI text', (await ws.locator('body').innerText({timeout:1200}).catch(()=>'')).slice(0,900));throw e;
+  }finally{await browser.close();}
+}
+run().catch(e=>{console.error(e);process.exitCode=1;});

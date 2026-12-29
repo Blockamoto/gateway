@@ -66,7 +66,7 @@ func (h stateHead) tip() stateFrame {
 }
 func (h stateHead) digest() string { h.Revision = ""; return indexDigest(h) }
 func (h stateHead) valid() bool {
-	if h.Network != "mainnet" || h.Schema != 1 || h.Policy.ID == "" || h.Policy.KeyBytes < 8 || h.Policy.KeyBytes > 256 || h.Policy.Depth < 1 || h.Policy.Depth > 4096 || len(h.Frames) < 1 || len(h.Frames) > h.Policy.Depth+1 || h.Revision != h.digest() {
+	if h.Network != "mainnet" || h.Schema != 1 || h.Policy.ID == "" || h.Policy.KeyBytes < 8 || h.Policy.KeyBytes > 256 || h.Policy.Depth < 0 || h.Policy.Depth > 4096 || len(h.Frames) < 1 || len(h.Frames) > h.Policy.Depth+1 || h.Revision != h.digest() {
 		return false
 	}
 	for i, f := range h.Frames {
@@ -284,14 +284,16 @@ func (t *stateTransition) finish() error {
 	}
 	d.Write(data)
 	t.frame.Receipt = hex.EncodeToString(d.Sum(nil))
-	if t.frame.Height > 0 {
+	if b.head.Policy.Depth > 0 && t.frame.Height > 0 {
 		b.logs[t.frame.Height] = data
 	}
 	h := &b.head
 	h.Frames = append(h.Frames, t.frame)
 	if len(h.Frames) > h.Policy.Depth+1 {
 		h.Frames = h.Frames[1:]
-		b.logs[h.Frames[0].Height] = nil
+		if h.Policy.Depth > 0 {
+			b.logs[h.Frames[0].Height] = nil
+		}
 	}
 	b.pending = nil
 	return nil

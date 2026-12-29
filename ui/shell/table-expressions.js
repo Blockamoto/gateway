@@ -727,96 +727,6 @@ host.GatewayExpressions=(()=>{
     return "0." + "0".repeat(zeros) + text.slice(0, exponent).replace(".", "") + "%";
   }
 
-  // Witness scripts and reveals
-  function READ_ORD_ENVELOPE(hex, occurrence, part) {
-    "use bytes";
-    if (hex === null || occurrence === null || occurrence < 0n || hex.length % 2) return null;
-    let p = 0;
-    let stage = 0;
-    let start = 0;
-    let count = 0n;
-    let found = null;
-    let tag = null;
-    let contentType = null;
-    let body = false;
-    let size = 0n;
-    let chunks = [];
-    while (p < hex.length) {
-      const offset = p / 2;
-      const op = Number("0x" + hex.slice(p, p + 2));
-      p += 2;
-      const push = op <= 78;
-      let length = 0;
-      if (push) {
-        length = op;
-        if (op >= 76) {
-          const width = op === 76 ? 1 : op === 77 ? 2 : 4;
-          if (p + width * 2 > hex.length) return null;
-          length = 0;
-          for (let b = width - 1; b >= 0; b--) {
-            length = length * 256 + Number("0x" + hex.slice(p + b * 2, p + b * 2 + 2));
-          }
-          p += width * 2;
-        }
-        if (p + length * 2 > hex.length) return null;
-      }
-      const dataAt = p;
-      p += length * 2;
-      if (stage === 1 && op === 99) {
-        stage = 2;
-        continue;
-      }
-      if (stage === 2 && push && length === 3 && hex.slice(dataAt, p).toLowerCase() === "6f7264") {
-        stage = 3;
-        body = false;
-        size = 0n;
-        chunks = [];
-        tag = null;
-        contentType = null;
-        continue;
-      }
-      if (stage !== 3) {
-        stage = push && length === 0 ? 1 : 0;
-        if (stage === 1) start = offset;
-        continue;
-      }
-      if (op === 104) {
-        if (count === occurrence) {
-          if (part === "offset") found = BigInt(start);
-          if (part === "type") found = contentType;
-          if (body && part === "bytes") found = size;
-          if (body && part === "hash") found = SHA256(chunks.join(""));
-        }
-        count++;
-        stage = 0;
-        continue;
-      }
-      const numeric = op === 79 || (op >= 81 && op <= 96);
-      if (!push && !numeric) {
-        stage = 0;
-        continue;
-      }
-      if (count !== occurrence || part === "count" || part === "offset") continue;
-      const itemBytes = numeric ? 1 : length;
-      if (body && part !== "hash") {
-        size += BigInt(itemBytes);
-        continue;
-      }
-      const data = push ? hex.slice(dataAt, p).toLowerCase() : op === 79 ? "81" : (op - 80).toString(16).padStart(2, "0");
-      if (body) {
-        chunks.push(data);
-      } else if (tag !== null) {
-        if (tag === "01" && contentType === null) contentType = data;
-        tag = null;
-      } else if (data === "") {
-        body = true;
-      } else {
-        tag = data;
-      }
-    }
-    return part === "count" ? count : found;
-  }
-
   const library=new Map();
   const sourceOf=fn=>Function.prototype.toString.call(fn).replace(/\r\n?/g,'\n').replace(/^  /gm,'');
   // A declaration is the source of its signature and optional evaluation mode.
@@ -880,7 +790,6 @@ host.GatewayExpressions=(()=>{
   register(SAT_RARITY,'height, [offset]',"Classify an issued sat by its block height and zero-based subsidy offset. The first sat uses the highest applicable rarity.");
   register(SAT_NAME,'number',"Convert a zero-based sat number to its lowercase Ord name. Count back from the final supply using bijective base 26.");
   register(SAT_PERCENTILE,'number',"Format the sat number as a percentage of the last scheduled sat number. The 0.7.9 display uses floating-point division and plain decimal text.");
-  register(READ_ORD_ENVELOPE,'hex, occurrence, part',"Scan a hexadecimal script in instruction order. Choose count, offset, type (hex), bytes or hash for a zero-based envelope. A malformed push invalidates the script. Absent and empty bodies stay distinct.");
   const builtins=Object.freeze([...library.keys()]);
   const formerlyBundled=name=>library.has(name)&&!originalNames.has(name);
   for(const {fn,source} of library.values()){

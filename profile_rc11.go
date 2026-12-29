@@ -10,16 +10,12 @@ import (
 	"strings"
 )
 
-const rc10ProfileFile = "gateway-profile-rc10.json"
-const rc10ProfileV3 = "{\"format\":\"gateway.profile/rc10\",\"network\":\"mainnet\"}\n"
-const rc10ProfileData = "{\"format\":\"gateway.profile/rc10\",\"network\":\"mainnet\",\"storage\":5}\n"
-const rc10ProfileV4 = "{\"format\":\"gateway.profile/rc10\",\"network\":\"mainnet\",\"storage\":4}\n"
+const rc11ProfileFile = "gateway-profile-rc11.json"
+const rc11ProfileData = "{\"format\":\"gateway.profile/rc11\",\"network\":\"mainnet\",\"storage\":5}\n"
 
-// A prior RC10 reader cannot resume current-state jobs or account for
-// their recovery data. Advance the marker only under the exclusive lock.
-// Probing, forwarding and failed attempts to lock never stamp a profile.
-func pinRC10Storage(root string) error {
-	path := filepath.Join(root, rc10ProfileFile)
+// Never adopt an old profile. Check the marker again after taking the lock.
+func pinRC11Storage(root string) error {
+	path := filepath.Join(root, rc11ProfileFile)
 	if err := updateapply.CheckPath(path); err != nil {
 		return err
 	}
@@ -28,12 +24,10 @@ func pinRC10Storage(root string) error {
 		return err
 	}
 	switch string(data) {
-	case rc10ProfileData:
+	case rc11ProfileData:
 		return nil
-	case rc10ProfileV3, rc10ProfileV4:
-		return atomicWriteFile(path, func(f *os.File) error { _, err := f.WriteString(rc10ProfileData); return err })
 	default:
-		return fmt.Errorf("Gateway profile marker changed before startup. Reopen the intended RC10 data folder")
+		return fmt.Errorf("Gateway profile marker changed before startup. Reopen the intended RC11 data folder")
 	}
 }
 
@@ -45,7 +39,7 @@ func rejectNestedGatewayData(start, own string) error {
 		if own != "" && path == own {
 			return nil
 		}
-		for _, name := range []string{rc10ProfileFile, ".gateway-owned-profile.json", ".gateway-profile.lock",
+		for _, name := range []string{rc11ProfileFile, "gateway-profile-rc10.json", ".gateway-owned-profile.json", ".gateway-profile.lock",
 			"timeline-index-location.json", "alchemy-index-location.json", filepath.Join("headers", "headers.bin")} {
 			_, err := os.Lstat(filepath.Join(path, name))
 			if err == nil {
@@ -64,7 +58,7 @@ func rejectNestedGatewayData(start, own string) error {
 // The desktop candidate never adopts an older data directory. In particular,
 // do not call a legacy resolver here: resolution itself used to move files.
 // Check before profile locks, recovery helpers, settings and early CLI writes.
-func rc10Profile(install, choice string) (string, error) {
+func rc11Profile(install, choice string) (string, error) {
 	if strings.TrimSpace(choice) == "" {
 		choice = filepath.Join(install, "Gateway Data")
 	}
@@ -73,7 +67,7 @@ func rc10Profile(install, choice string) (string, error) {
 		return "", e
 	}
 	if root == filepath.Dir(root) || strings.HasPrefix(root, `\\`) {
-		return "", fmt.Errorf("choose a local RC10 data folder")
+		return "", fmt.Errorf("choose a local RC11 data folder")
 	}
 	if e = updateapply.CheckPath(root); e != nil {
 		return "", e
@@ -91,11 +85,11 @@ func rc10Profile(install, choice string) (string, error) {
 	if e = updateapply.CheckPath(root); e != nil {
 		return "", e
 	}
-	marker := filepath.Join(root, rc10ProfileFile)
-	reject := fmt.Errorf("Gateway RC10 needs a new, empty data folder or an existing RC10 profile. Keep your earlier profile for the separate migration tool. No files were converted")
+	marker := filepath.Join(root, rc11ProfileFile)
+	reject := fmt.Errorf("Gateway RC11 needs a new, empty data folder or an existing RC11 profile. Keep your earlier profile for the separate migration tool. No files were converted")
 	data, e := recipeStoreReadBounded(marker, 1024)
 	if e == nil {
-		if string(data) != rc10ProfileData && string(data) != rc10ProfileV4 && string(data) != rc10ProfileV3 {
+		if string(data) != rc11ProfileData {
 			return "", reject
 		}
 		return root, nil
@@ -119,7 +113,7 @@ func rc10Profile(install, choice string) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	if _, e = file.WriteString(rc10ProfileData); e == nil {
+	if _, e = file.WriteString(rc11ProfileData); e == nil {
 		e = file.Sync()
 	}
 	if closeErr := file.Close(); e == nil {

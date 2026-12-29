@@ -96,7 +96,7 @@ func currentCompatibility() compatibilityView {
 	}
 	if portablePreviewBuild != "" || !legacyRecipeAssets {
 		c.MinimumCompatibleApp = appVersion
-		c.Note = "RC10 fresh profiles only. Earlier profiles and automatic upgrades are unsupported. Raw blocks preserve Bitcoin serialization inside Gateway segments. Optional locator tracks use three-byte block-relative offsets. A missing spend gives no UTXO conclusion. Verification checks header and body commitments, without full consensus validation."
+		c.Note = "RC11 fresh profiles only. Earlier profiles and automatic upgrades are unsupported. Raw blocks preserve Bitcoin serialization inside Gateway segments. Optional locator tracks use three-byte block-relative offsets. A missing spend gives no UTXO conclusion. Verification checks header and body commitments, without full consensus validation."
 	}
 	return c
 }

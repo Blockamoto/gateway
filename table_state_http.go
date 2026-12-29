@@ -38,23 +38,24 @@ type coinLookup struct {
 	Script   *string `json:"script_pubkey,omitempty"`
 }
 type coinReport struct {
-	ID       string        `json:"id"`
-	State    string        `json:"state"`
-	Message  string        `json:"message"`
-	Coverage []bitcoinSpan `json:"coverage"`
-	Height   int64         `json:"height"`
-	Hash     string        `json:"block_hash,omitempty"`
-	Tip      int64         `json:"tip"`
-	TipHash  string        `json:"tip_hash,omitempty"`
-	Current  bool          `json:"current"`
-	Revision string        `json:"revision,omitempty"`
-	Rows     uint64        `json:"rows"`
-	Bytes    int64         `json:"bytes"`
-	Amounts  bool          `json:"amounts"`
-	Scripts  bool          `json:"scripts"`
-	Total    *uint64       `json:"total_sats,omitempty"`
-	Earliest int64         `json:"earliest"`
-	Depth    int64         `json:"undo"`
+	ID        string        `json:"id"`
+	State     string        `json:"state"`
+	Message   string        `json:"message"`
+	Coverage  []bitcoinSpan `json:"coverage"`
+	Height    int64         `json:"height"`
+	Hash      string        `json:"block_hash,omitempty"`
+	Tip       int64         `json:"tip"`
+	TipHash   string        `json:"tip_hash,omitempty"`
+	Current   bool          `json:"current"`
+	Revision  string        `json:"revision,omitempty"`
+	Rows      uint64        `json:"rows"`
+	Bytes     int64         `json:"bytes"`
+	Amounts   bool          `json:"amounts"`
+	Scripts   bool          `json:"scripts"`
+	Total     *uint64       `json:"total_sats,omitempty"`
+	Earliest  int64         `json:"earliest"`
+	Depth     int64         `json:"undo"`
+	UndoLimit int           `json:"undo_limit"`
 	// Only a recovery preview. Membership and coverage stay unknown until
 	// the worker has checked the branch again and committed the rewind.
 	RecoverTo *int64      `json:"recover_to,omitempty"`
@@ -120,6 +121,7 @@ func (a *app) coinReport(ctx context.Context, q *coinRequest) coinReport {
 		r.Height, r.Hash, r.Revision = tip.Height, tip.Hash, h.Revision
 		r.Earliest = h.Frames[0].Height
 		r.Depth = r.Height - r.Earliest
+		r.UndoLimit = h.Policy.Depth
 		r.Amounts, r.Scripts = h.Policy.Amounts, h.Policy.Scripts
 		common, e := h.common(v)
 		if e != nil {

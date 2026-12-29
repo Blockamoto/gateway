@@ -564,7 +564,11 @@ async function run(){
         await hit(live.getByRole('button',{name:'Turn on Live'}));await live.waitFor({state:'hidden'});
         await hit(tl.locator('.tf-track-start'));await box.waitFor();await checks.waitFor();
         assert(!await scripts.isDisabled()&&!await amounts.isDisabled(),await box.innerText());
-        await hit(amounts);await hit(scripts);await hit(box.locator('.tf-confirm-start'));
+        // The Timeline and Play review share the retention selection from
+        // this session. Removing the result does not uncheck its script option.
+        assert(await amounts.isChecked()&&await scripts.isChecked());
+        await hit(amounts);assert(!await amounts.isChecked()&&await scripts.isChecked());
+        await hit(box.locator('.tf-confirm-start'));
         await box.waitFor({state:'hidden'});
         await until(async()=>(await status()).following);
         await hit(tl.locator('.tf-track-stop'));

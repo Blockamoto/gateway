@@ -1,0 +1,56 @@
+# Gateway 0.8.0 RC11 · Test guide
+
+This is an unsigned release candidate for testing on Bitcoin mainnet. Keep your earlier client and its profile. Start with **Offline-sample** for the exercise below. There is no automatic upgrade or 0.7 import.
+
+## Choose one package
+
+| Package | First launch |
+| --- | --- |
+| Offline-sample | Contains public mainnet blocks 0–170 for a local practice run. Networking starts off in this fixture. |
+| Fresh | Checks a bundled header snapshot locally, then connects to Bitcoin peers and follows headers. |
+| Standard | Obtains headers from peers without a bundled snapshot. |
+
+Extract to a new writable folder. Check the package digest against `SHA256SUMS.txt`. A checksum detects changes relative to that list. No package signature is supplied. Start `GatewayClient.exe` on Windows or `gateway-client` on Linux. Keep the separate **Gateway Data** directory beside this version. Quit the client before moving any files. Closing a browser tab can leave the client running.
+
+### Reuse blocks without storing another chain
+
+If you have an earlier, compatible Gateway archive, quit its writer and choose **Settings → Storage → Earlier Gateway blocks (read-only)**. Select its Gateway Data folder and save. Leave **Raw Blocks** unarmed when you only want to read that archive. Arming it requests storage in the current profile and can produce a second copy. An existing archive may end before the current header tip. Check the last locally available height and your permission for peer downloads at Play.
+
+Keep older profile markers intact. Changing a marker or moving a live database into another client can leave unrelated checkpoints, recovery logs and active runs pointing at the wrong data. A controlled offline transfer requires a separate inventory, compatibility check and rollback plan.
+
+## First exercise · Find a script without changing the original
+
+Use Offline-sample. In **Table**, open **Recipes → Index recipes**, or use the formula button on **Output Locators**. Select the reviewed Output Locators definition.
+
+1. Open **Byte layout**. An output starts with eight amount bytes, followed by the script length and the script. Return to **Definition**.
+2. Under **Try one local row**, choose block **170**, transaction **1**, output **1**. Choose **Preview row**. The original start is byte **410** within that block. Counting starts at zero.
+3. Select **Make a copy**. Give it a distinct name such as *Script length position*. Add this line below the existing functions.
+
+   ```text
+   LENGTH_START(first) = first + 8
+   ```
+
+4. Wrap the existing `start` formula in `LENGTH_START(...)`. For this exercise you can also replace the field with the following complete expression.
+
+   ```text
+   LENGTH_START(OUTPUT_START(FIRST_OUTPUT(FIRST_INPUT(TX_START(header_bytes, transaction_count, prior_transactions_bytes), has_witness, input_count), inputs_bytes, output_count), prior_outputs_bytes))
+   ```
+
+5. Preview the same row. Byte **418** is the start of the length prefix. The actual script in this example starts at **419**. The prefix can take more than one byte, so adding nine to the output start is not a general rule. To locate script bytes directly in this sample, use the `script_offset` field.
+6. Choose **Check formulas**, then **Save revision**. On **Run & look up** set the first and last blocks to **170**. Leave Live and peer downloads off. Choose **Review run**, check the destination, then **Start copy**.
+7. Look up the same row on the copy. Expect **418**. Reopen the reviewed definition and preview it again. Expect **410**. Stop and reopen Gateway to confirm the copy still reads **418**. **Clear result** on the copy removes its results independently.
+
+**What changed?** Only the copy's saved positions changed. Preview reads a checked local block. Saving preserves a definition. Running it writes the selected results. A script position should never be interpreted as an amount position.
+
+## Use the Timeline
+
+- **Blocks → Arm** controls the built-in child tracks together. **Live** controls whether they follow new heights. A mixed state means some children differ. Adjust a child individually for exceptions, including when you need to leave Raw Blocks off.
+- **Block Headers** follows automatically on a fresh online profile. Moving it changes display order. Selected raw downloads wait for the initial header check. When offline, already checked local data remains usable.
+- **Value** and **Locking Script** on the UTXO Set retain details of *currently unspent* outputs. Use the historical field shortcuts for spent outputs too. Enabling both forms of retention can store the same details twice.
+- The live set starts at genesis. Keep **Undo** enabled for the standard **288** recent block changes. Turning Live off leaves recovery intact. With undo disabled, a chain change can require a replay. Choose retention before the first run. Changing it later requires a separate revision or a rebuild.
+- A missing spend in an incomplete range gives **unknown**. An entry absent from the current set might never have been eligible. Use the spender lookup for a positive historical spend.
+- Limit the first test to a small range. The built-in indexes and their copies can share raw data, but their result folders and progress are independent. A full duplicate set can be large.
+
+**Export JSON** includes the recipe and its fingerprints. It excludes block data, computed results and credentials. Inspect imported expressions before running. **Copy functions to Table** and **Add from Table** bridge the supported numeric expression subset. Workbook JavaScript remains in the workbook.
+
+See [How the engine stores results](RC11-ENGINE.md) for contracts, validation boundaries, recovery and measurement details.

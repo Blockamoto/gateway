@@ -42,6 +42,12 @@ def run(source, width, stages, report):
         for stage in stages:
             if (stage in ("offline", "review-offline", "engine-rollback", "copy-reopen", "copy-clear") or stage.startswith("engine") and stage.endswith("reopen")) and bodies.exists():
                 bodies.rename(root / "offline")
+            if stage == "offline":
+                # A locators run can also save the raw segments. Move every
+                # source in this disposable fixture out of the reader's path.
+                segments = profile / "indexes" / "blocks"
+                if segments.exists():
+                    segments.rename(root / "offline-segments")
             if stage == "engine-rollback":
                 # Only shorten the disposable sample. Neither funding nor
                 # spending block bodies are available to the recovery pass.
@@ -50,6 +56,8 @@ def run(source, width, stages, report):
                     f.truncate(170 * 80)
             if stage == "restore":
                 (root / "offline").rename(bodies)
+                if (root / "offline-segments").exists():
+                    (root / "offline-segments").rename(profile / "indexes" / "blocks")
             if stage == "setup":
                 settings = dict(LIFE["OFFLINE"], onboarded=False)
                 (profile / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
@@ -59,6 +67,10 @@ def run(source, width, stages, report):
                 env = dict(os.environ, GATEWAY_TRACK_TEST_PID=str(runtime["pid"]))
                 subprocess.run(["node", str(HERE / "test-table-rc11-browser.js"), runtime["url"],
                                 stage, str(width), str(report or "")], check=True, timeout=165, env=env)
+            if stage in ("header-controls", "header-reopen"):
+                # The first stage deliberately leaves Live armed, the second
+                # disarms it. Keep the independent offline-network check.
+                LIFE["OFFLINE"]["headers_paused"] = stage == "header-reopen"
             assert not any((profile / "blocks" / d).exists() for d in ("raw", "hex", "json"))
 
 

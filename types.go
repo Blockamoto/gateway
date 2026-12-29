@@ -91,48 +91,48 @@ type blockView struct {
 }
 
 type transactionView struct {
-	wireOffset   int
-	Coordinate   string       `json:"coordinate,omitempty"`
-	Index        int          `json:"index"`
-	TxID         string       `json:"txid"`
-	WTxID        string       `json:"wtxid"`
-	Version      int32        `json:"version"`
-	LockTime     uint32       `json:"lock_time"`
-	Segwit       bool         `json:"segwit"`
-	Coinbase     bool         `json:"coinbase"`
-	Size         int          `json:"size"`
-	StrippedSize int          `json:"stripped_size"`
-	Weight       int          `json:"weight"`
-	VSize        int          `json:"vsize"`
-	InputCount   int          `json:"input_count"`
-	OutputCount  int          `json:"output_count"`
-	OutputSats   uint64       `json:"output_sats"`
-	Inputs       []inputView  `json:"inputs"`
-	Outputs      []outputView `json:"outputs"`
-	_txHash      [32]byte
+	wireOffset, inputsBytes int
+	Coordinate              string       `json:"coordinate,omitempty"`
+	Index                   int          `json:"index"`
+	TxID                    string       `json:"txid"`
+	WTxID                   string       `json:"wtxid"`
+	Version                 int32        `json:"version"`
+	LockTime                uint32       `json:"lock_time"`
+	Segwit                  bool         `json:"segwit"`
+	Coinbase                bool         `json:"coinbase"`
+	Size                    int          `json:"size"`
+	StrippedSize            int          `json:"stripped_size"`
+	Weight                  int          `json:"weight"`
+	VSize                   int          `json:"vsize"`
+	InputCount              int          `json:"input_count"`
+	OutputCount             int          `json:"output_count"`
+	OutputSats              uint64       `json:"output_sats"`
+	Inputs                  []inputView  `json:"inputs"`
+	Outputs                 []outputView `json:"outputs"`
+	_txHash                 [32]byte
 }
 
 type inputView struct {
-	wireOffset, scriptOffset, witnessOffset int
-	Coordinate                              string   `json:"coordinate,omitempty"`
-	N                                       int      `json:"n"`
-	PrevTxID                                string   `json:"prev_txid,omitempty"`
-	PrevVout                                uint32   `json:"prev_vout"`
-	ScriptSig                               string   `json:"script_sig"`
-	Sequence                                uint32   `json:"sequence"`
-	Witness                                 []string `json:"witness,omitempty"`
-	Coinbase                                bool     `json:"coinbase"`
+	wireOffset, wireBytes, scriptOffset, witnessOffset int
+	Coordinate                                         string   `json:"coordinate,omitempty"`
+	N                                                  int      `json:"n"`
+	PrevTxID                                           string   `json:"prev_txid,omitempty"`
+	PrevVout                                           uint32   `json:"prev_vout"`
+	ScriptSig                                          string   `json:"script_sig"`
+	Sequence                                           uint32   `json:"sequence"`
+	Witness                                            []string `json:"witness,omitempty"`
+	Coinbase                                           bool     `json:"coinbase"`
 }
 
 type outputView struct {
-	wireOffset, scriptOffset int
-	Coordinate               string `json:"coordinate,omitempty"`
-	N                        int    `json:"n"`
-	ValueSats                uint64 `json:"value_sats"`
-	ScriptPubKey             string `json:"script_pub_key"`
-	Type                     string `json:"type"`
-	Address                  string `json:"address,omitempty"`
-	Destination              string `json:"destination,omitempty"`
+	wireOffset, wireBytes, scriptOffset int
+	Coordinate                          string `json:"coordinate,omitempty"`
+	N                                   int    `json:"n"`
+	ValueSats                           uint64 `json:"value_sats"`
+	ScriptPubKey                        string `json:"script_pub_key"`
+	Type                                string `json:"type"`
+	Address                             string `json:"address,omitempty"`
+	Destination                         string `json:"destination,omitempty"`
 }
 
 type p2pStatusView struct {

@@ -83,10 +83,11 @@ func (p *byteParser) witnessStack(laterInputs int, keep bool) ([]string, error) 
 	}
 	end := len(p.b) - 4 - laterInputs
 	w := byteParser{b: p.b[p.off:end]}
-	n, _, err := w.varIntRaw()
-	if err != nil {
+	var row recordValues
+	if err := wireFunctions.witness.read(&w, &row); err != nil {
 		return nil, err
 	}
+	n := row.number[0]
 	if n > uint64(w.remaining()) || n > maxMessageSize {
 		return nil, fmt.Errorf("witness item count exceeds available bytes")
 	}
@@ -106,18 +107,14 @@ func (p *byteParser) witnessStack(laterInputs int, keep bool) ([]string, error) 
 }
 
 func (p *byteParser) witnessItems(count int, dst []string) error {
+	var item recordValues
 	for i := 0; i < count; i++ {
-		size, _, err := p.varIntRaw()
-		if err != nil {
-			return err
+		if e := wireFunctions.item.read(p, &item); e != nil {
+			return e
 		}
-		if size > uint64(p.remaining()) {
-			return io.ErrUnexpectedEOF
+		if dst != nil && len(item.raw[0]) != 0 {
+			dst[i] = hex.EncodeToString(item.raw[0])
 		}
-		if dst != nil && size != 0 {
-			dst[i] = hex.EncodeToString(p.b[p.off : p.off+int(size)])
-		}
-		p.off += int(size)
 	}
 	return nil
 }
@@ -645,11 +642,12 @@ func parseBlockWithDetails(target blockTarget, payload []byte, source string, fr
 		return blockView{}, err
 	}
 
-	p := &byteParser{b: payload, off: 80}
-	txCount, txCountRaw, err := p.varIntRaw()
-	if err != nil {
-		return blockView{}, err
+	p := &byteParser{b: payload}
+	var row recordValues
+	if e := wireFunctions.block.read(p, &row); e != nil {
+		return blockView{}, e
 	}
+	txCount, txCountRaw := row.number[6], row.raw[6]
 	if txCount == 0 || txCount > 100000 {
 		return blockView{}, fmt.Errorf("implausible transaction count %d", txCount)
 	}
@@ -679,10 +677,10 @@ func parseBlockWithDetails(target blockTarget, payload []byte, source string, fr
 	}
 	merkle, mutated := merkleTree(hashes)
 	computedMerkle := reverseHex(merkle[:])
-	headerMerkle := reverseHex(h[36:68])
+	headerMerkle := reverseHex(row.raw[2])
 	weight := strippedBytes*3 + len(payload)
 	vsize := (weight + 3) / 4
-	merkleOK := bytes.Equal(merkle[:], h[36:68])
+	merkleOK := bytes.Equal(merkle[:], row.raw[2])
 	if !merkleOK {
 		return blockView{}, fmt.Errorf("transaction Merkle root mismatch: block rejected")
 	}
@@ -749,14 +747,14 @@ func parseBlockWithDetails(target blockTarget, payload []byte, source string, fr
 		}(),
 		Height:             height,
 		Hash:               strings.ToLower(hashDisplay),
-		PreviousBlockHash:  reverseHex(h[4:36]),
+		PreviousBlockHash:  reverseHex(row.raw[1]),
 		MerkleRoot:         headerMerkle,
 		ComputedMerkleRoot: computedMerkle,
-		Version:            int32(binary.LittleEndian.Uint32(h[0:4])),
-		Time:               binary.LittleEndian.Uint32(h[68:72]),
-		TimeISO:            time.Unix(int64(binary.LittleEndian.Uint32(h[68:72])), 0).UTC().Format(time.RFC3339),
-		Bits:               fmt.Sprintf("%08x", binary.LittleEndian.Uint32(h[72:76])),
-		Nonce:              binary.LittleEndian.Uint32(h[76:80]),
+		Version:            int32(binary.LittleEndian.Uint32(row.raw[0])),
+		Time:               binary.LittleEndian.Uint32(row.raw[3]),
+		TimeISO:            time.Unix(int64(binary.LittleEndian.Uint32(row.raw[3])), 0).UTC().Format(time.RFC3339),
+		Bits:               fmt.Sprintf("%08x", binary.LittleEndian.Uint32(row.raw[4])),
+		Nonce:              binary.LittleEndian.Uint32(row.raw[5]),
 		TransactionCount:   txCount,
 		SerializedBytes:    len(payload),
 		StrippedBytes:      strippedBytes,
@@ -791,28 +789,16 @@ func parseTransaction(p *byteParser, index int) (transactionView, error) {
 
 func parseTransactionWithDetails(p *byteParser, index int, details bool) (transactionView, error) {
 	start := p.off
-	versionBytes, err := p.read(4)
-	if err != nil {
-		return transactionView{}, err
+	var txFields recordValues
+	if e := wireFunctions.transaction.read(p, &txFields); e != nil {
+		return transactionView{}, e
 	}
+	versionBytes := txFields.raw[0]
 	version := int32(binary.LittleEndian.Uint32(versionBytes))
+	segwit := txFields.number[1] != 0
+	vinCount, vinRaw := txFields.number[2], txFields.raw[2]
 	var stripped bytes.Buffer
 	stripped.Write(versionBytes)
-
-	segwit := false
-	if p.remaining() >= 2 && p.b[p.off] == 0x00 && p.b[p.off+1] != 0x00 {
-		if p.b[p.off+1] != 1 {
-			return transactionView{}, fmt.Errorf("unknown witness flags")
-		}
-		segwit = true
-		if _, err := p.read(2); err != nil {
-			return transactionView{}, err
-		}
-	}
-	vinCount, vinRaw, err := p.varIntRaw()
-	if err != nil {
-		return transactionView{}, err
-	}
 	if vinCount == 0 || vinCount > 100000 {
 		return transactionView{}, fmt.Errorf("implausible input count")
 	}
@@ -822,32 +808,15 @@ func parseTransactionWithDetails(p *byteParser, index int, details bool) (transa
 		inputs = make([]inputView, 0, vinCount)
 	}
 	isCoinbase := false
+	firstInput := p.off
+	var rec recordValues
 	for i := uint64(0); i < vinCount; i++ {
 		inStart := p.off
-		prevHash, err := p.read(32)
-		if err != nil {
-			return transactionView{}, err
+		if e := wireFunctions.input.read(p, &rec); e != nil {
+			return transactionView{}, e
 		}
-		voutBytes, err := p.read(4)
-		if err != nil {
-			return transactionView{}, err
-		}
+		prevHash, voutBytes, script, seqBytes := rec.raw[0], rec.raw[1], rec.raw[2], rec.raw[3]
 		vout := binary.LittleEndian.Uint32(voutBytes)
-		scriptLen, _, err := p.varIntRaw()
-		if err != nil {
-			return transactionView{}, err
-		}
-		if scriptLen > uint64(p.remaining()) {
-			return transactionView{}, io.ErrUnexpectedEOF
-		}
-		script, err := p.read(int(scriptLen))
-		if err != nil {
-			return transactionView{}, err
-		}
-		seqBytes, err := p.read(4)
-		if err != nil {
-			return transactionView{}, err
-		}
 		sequence := binary.LittleEndian.Uint32(seqBytes)
 		stripped.Write(p.b[inStart:p.off])
 		coinbase := isZero(prevHash) && vout == 0xffffffff
@@ -858,7 +827,7 @@ func parseTransactionWithDetails(p *byteParser, index int, details bool) (transa
 			continue
 		}
 		iv := inputView{N: int(i), ScriptSig: hex.EncodeToString(script), Sequence: sequence, Coinbase: coinbase,
-			wireOffset: inStart, scriptOffset: p.off - 4 - len(script)}
+			wireOffset: inStart, wireBytes: p.off - inStart, scriptOffset: p.off - 4 - len(script)}
 		if !coinbase {
 			iv.PrevTxID = reverseHex(prevHash)
 			iv.PrevVout = vout
@@ -866,10 +835,11 @@ func parseTransactionWithDetails(p *byteParser, index int, details bool) (transa
 		inputs = append(inputs, iv)
 	}
 
-	voutCount, voutRaw, err := p.varIntRaw()
-	if err != nil {
-		return transactionView{}, err
+	inputsBytes := p.off - firstInput
+	if e := wireFunctions.afterInputs.read(p, &rec); e != nil {
+		return transactionView{}, e
 	}
+	voutCount, voutRaw := rec.number[0], rec.raw[0]
 	if voutCount == 0 || voutCount > 100000 {
 		return transactionView{}, fmt.Errorf("implausible output count")
 	}
@@ -881,21 +851,10 @@ func parseTransactionWithDetails(p *byteParser, index int, details bool) (transa
 	var outputSats uint64
 	for i := uint64(0); i < voutCount; i++ {
 		outStart := p.off
-		value, err := p.u64()
-		if err != nil {
-			return transactionView{}, err
+		if e := wireFunctions.output.read(p, &rec); e != nil {
+			return transactionView{}, e
 		}
-		scriptLen, _, err := p.varIntRaw()
-		if err != nil {
-			return transactionView{}, err
-		}
-		if scriptLen > uint64(p.remaining()) {
-			return transactionView{}, io.ErrUnexpectedEOF
-		}
-		script, err := p.read(int(scriptLen))
-		if err != nil {
-			return transactionView{}, err
-		}
+		value, script := binary.LittleEndian.Uint64(rec.raw[0]), rec.raw[1]
 		stripped.Write(p.b[outStart:p.off])
 		if details {
 			typ, address := describeScript(script)
@@ -904,7 +863,7 @@ func parseTransactionWithDetails(p *byteParser, index int, details bool) (transa
 				_, destination = describeDestinationScript(script)
 			}
 			outputs = append(outputs, outputView{N: int(i), ValueSats: value, ScriptPubKey: hex.EncodeToString(script), Type: typ, Address: address, Destination: destination,
-				wireOffset: outStart, scriptOffset: p.off - len(script)})
+				wireOffset: outStart, wireBytes: p.off - outStart, scriptOffset: p.off - len(script)})
 		}
 		if value > 2100000000000000 || outputSats > 2100000000000000-value {
 			return transactionView{}, fmt.Errorf("output value outside Bitcoin money range")
@@ -932,10 +891,10 @@ func parseTransactionWithDetails(p *byteParser, index int, details bool) (transa
 			return transactionView{}, fmt.Errorf("superfluous witness serialization")
 		}
 	}
-	lockBytes, err := p.read(4)
-	if err != nil {
-		return transactionView{}, err
+	if e := wireFunctions.end.read(p, &rec); e != nil {
+		return transactionView{}, e
 	}
+	lockBytes := rec.raw[0]
 	lockTime := binary.LittleEndian.Uint32(lockBytes)
 	stripped.Write(lockBytes)
 	end := p.off
@@ -950,6 +909,7 @@ func parseTransactionWithDetails(p *byteParser, index int, details bool) (transa
 
 	return transactionView{
 		wireOffset:   start,
+		inputsBytes:  inputsBytes,
 		Index:        index,
 		TxID:         reverseHex(txHash[:]),
 		WTxID:        reverseHex(wtxHash[:]),

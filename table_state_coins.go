@@ -1,8 +1,9 @@
 package main
 
-// The Bitcoin-specific rule. It only decides what state a transaction
-// creates or retires. The Table engine owns order, undo and persistence.
+// The outpoint storage adapter. The compiled fields choose keys, retained
+// values and spend conditions. Order, undo and atomicity belong to Table.
 import (
+	"./internal/tableexpr"
 	"context"
 	"encoding/binary"
 	"encoding/hex"
@@ -111,11 +112,23 @@ func (batch *stateBatch) coinProjection(ctx context.Context, b *blockView) (tabl
 	rows := b.InputCount + b.OutputCount - 1
 	t.reserve(rows)
 	q := batch.readQueue(ctx, rows)
+	plan := batch.program
+	if plan == nil {
+		plan = reviewedPrograms[coinTrack]
+	}
+	if plan == nil || plan.id != coinTrack {
+		return s, errStateData
+	}
+	r := beginIndex(b, plan)
+	// The ordered lookup queue flushes after row traversal. These formula
+	// bindings cannot refer to a later mutation of the projection's cursor.
+	var checks tableexpr.Row
 	var ins, outs, reward, fees uint64
 	s.transaction = func(tx *transactionView) error {
 		if tx.Coinbase != (tx.Index == 0) || tx.Index < 0 || tx.Index >= 1<<16 || len(tx.Inputs) == 0 || len(tx.Outputs) == 0 || tx.Coinbase && len(tx.Inputs) != 1 {
 			return fmt.Errorf("unexpected transaction structure at block %d", b.Height)
 		}
+		r.tx(tx)
 		outs = 0
 		return nil
 	}
@@ -123,10 +136,18 @@ func (batch *stateBatch) coinProjection(ctx context.Context, b *blockView) (tabl
 		if in.Coinbase != tx.Coinbase || in.N != i {
 			return errStateData
 		}
-		if tx.Coinbase {
-			return nil
+		r.input(i, in)
+		spending := plan.spend(&r.Row) != 0
+		if !spending || r.Err != nil {
+			r.V[rvPriorInput] += uint64(in.wireBytes)
+			return r.Err
 		}
-		k, e := coinKey(in.PrevTxID, in.PrevVout)
+		prev, e := r.uint32(plan.previous)
+		if e != nil {
+			return e
+		}
+		r.V[rvPriorInput] += uint64(in.wireBytes)
+		k, e := coinKey(in.PrevTxID, prev)
 		if e != nil {
 			return e
 		}
@@ -138,7 +159,16 @@ func (batch *stateBatch) coinProjection(ctx context.Context, b *blockView) (tabl
 			if e != nil {
 				return e
 			}
-			if old.Tx == 0 && b.Height-old.Height < 100 {
+			checks.V[rvReward] = 0
+			if old.Tx == 0 {
+				checks.V[rvReward] = 1
+			}
+			checks.V[rvAge] = uint64(b.Height - old.Height)
+			allowed := plan.allowed(&checks)
+			if checks.Err != nil {
+				return checks.Err
+			}
+			if allowed == 0 {
 				return fmt.Errorf("immature coinbase in transaction %d, input %d", tx.Index, i)
 			}
 			if old.Amount > utxoMaxMoney-ins || old.Amount > t.frame.Total {
@@ -150,19 +180,34 @@ func (batch *stateBatch) coinProjection(ctx context.Context, b *blockView) (tabl
 		})
 	}
 	s.output = func(tx *transactionView, i int, out *outputView) error {
-		if out.N != i || out.ValueSats > utxoMaxMoney-outs {
+		r.output(i, out)
+		amount := plan.value(&r.Row)
+		if r.Err != nil {
+			return r.Err
+		}
+		if out.N != i || amount > utxoMaxMoney-outs || len(out.ScriptPubKey)%2 != 0 {
 			return fmt.Errorf("invalid output or amount in transaction %d", tx.Index)
 		}
-		outs += out.ValueSats
-		at, length := out.scriptOffset, len(out.ScriptPubKey)/2
-		if at < 0 || at > len(b.verifiedRaw)-length || len(out.ScriptPubKey)%2 != 0 {
+		outs += amount
+		keep := plan.include(&r.Row) != 0
+		if !keep || r.Err != nil {
+			r.V[rvPriorOutput] += uint64(out.wireBytes)
+			return r.Err
+		}
+		number, e := r.uint32(plan.number)
+		if e != nil {
+			return e
+		}
+		at, length := plan.scriptAt(&r.Row), plan.scriptLen(&r.Row)
+		r.V[rvPriorOutput] += uint64(out.wireBytes)
+		if r.Err != nil || at > uint64(len(r.Raw)) || length > uint64(len(r.Raw))-at {
+			return tableexpr.ErrBounds
+		}
+		script := r.Raw[at : at+length]
+		if b.Height == 0 || p.Scripts && !bitcoinOutputEligible(b.Height, script) {
 			return errStateData
 		}
-		script := b.verifiedRaw[at : at+length]
-		if !bitcoinOutputEligible(b.Height, script) {
-			return nil
-		}
-		k, e := coinKey(tx.TxID, uint32(i))
+		k, e := coinKey(tx.TxID, number)
 		if e != nil {
 			return e
 		}
@@ -181,13 +226,14 @@ func (batch *stateBatch) coinProjection(ctx context.Context, b *blockView) (tabl
 			// A miner's fees may be credited before the inputs are debited. Check
 			// the aggregate bound at the end of the block, after processing all fees.
 			if p.Amounts {
-				t.frame.Total += out.ValueSats
+				t.frame.Total += amount
 			}
-			coin := currentCoin{b.Height, tx.Index, out.ValueSats, script}
+			coin := currentCoin{b.Height, tx.Index, amount, script}
 			return t.set(k, old, coin.encode(p))
 		})
 	}
 	s.endTx = func(tx *transactionView) error {
+		r.V[rvTxBefore] += uint64(tx.Size)
 		if tx.Coinbase {
 			reward = outs
 			return nil
@@ -199,7 +245,12 @@ func (batch *stateBatch) coinProjection(ctx context.Context, b *blockView) (tabl
 		// totals are known only after its queued lookups have been applied.
 		total := outs
 		return q.add("", func([]byte) error {
-			if total > ins || ins-total > utxoMaxMoney-fees {
+			checks.V[rvSpent], checks.V[rvCreated] = ins, total
+			balanced := plan.balanced(&checks)
+			if checks.Err != nil {
+				return checks.Err
+			}
+			if balanced == 0 || total > ins || ins-total > utxoMaxMoney-fees {
 				return fmt.Errorf("transaction %d spends more than its inputs or exceeds the fee limit", tx.Index)
 			}
 			fees += ins - total

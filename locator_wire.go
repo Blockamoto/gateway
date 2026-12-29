@@ -91,10 +91,11 @@ func newLocatorKey(hash string, vout uint32, height int64, tx, vin int, spend bo
 }
 
 type locatorBatch struct {
-	ID     string
-	From   int64
-	Blocks [][]byte
-	Keys   []locatorKey
+	program *indexProgram
+	ID      string
+	From    int64
+	Blocks  [][]byte
+	Keys    []locatorKey
 }
 
 // Every transaction has at least one input and one output. Store only
@@ -196,8 +197,18 @@ func (q *locatorBatch) projection(b *blockView, raw []byte, proof *verifiedBlock
 	if (q.ID == locatorTransactions || q.ID == locatorSpenders) && rows <= 1<<16 {
 		q.Keys = slices.Grow(q.Keys, rows)
 	}
+	plan := q.program
+	if plan == nil {
+		plan = reviewedPrograms[q.ID]
+	}
+	if plan == nil || plan.id != q.ID {
+		return s, errLocatorDamage
+	}
+	pinned := plan == reviewedPrograms[q.ID]
+	r := beginIndex(b, plan)
 	startKeys, n := len(q.Keys), 0
 	s.transaction = func(tx *transactionView) error {
+		r.tx(tx)
 		i := tx.Index
 		if tx.wireOffset < 81 || tx.Size < 10 || tx.wireOffset > len(raw)-tx.Size {
 			return errLocatorDamage
@@ -217,8 +228,16 @@ func (q *locatorBatch) projection(b *blockView, raw []byte, proof *verifiedBlock
 			n += count
 		}
 		if q.ID == locatorTransactions {
-			data = addLocator(data, tx.wireOffset)
-			key, e := newLocatorKey(tx.TxID, 0, b.Height, i, 0, false)
+			var e error
+			data, e = r.position(data, tx.wireOffset, pinned)
+			if e != nil {
+				return e
+			}
+			id := tx.TxID
+			if plan.witnessID {
+				id = tx.WTxID
+			}
+			key, e := newLocatorKey(id, 0, b.Height, i, 0, false)
 			if e != nil {
 				return e
 			}
@@ -226,29 +245,49 @@ func (q *locatorBatch) projection(b *blockView, raw []byte, proof *verifiedBlock
 		}
 		return nil
 	}
+	s.endTx = func(tx *transactionView) error { r.V[rvTxBefore] += uint64(tx.Size); return nil }
 	switch q.ID {
 	case locatorInputs:
-		s.input = func(_ *transactionView, _ int, in *inputView) error {
-			if in.wireOffset < 81 || in.wireOffset >= len(raw) {
-				return errLocatorDamage
-			}
-			data = addLocator(data, in.wireOffset)
-			return nil
+		s.input = func(_ *transactionView, i int, in *inputView) error {
+			r.input(i, in)
+			var err error
+			data, err = r.position(data, in.wireOffset, pinned)
+			r.V[rvPriorInput] += uint64(in.wireBytes)
+			return err
 		}
 	case locatorOutputs:
-		s.output = func(_ *transactionView, _ int, out *outputView) error {
-			if out.wireOffset < 81 || out.wireOffset >= len(raw) {
-				return errLocatorDamage
-			}
-			data = addLocator(data, out.wireOffset)
-			return nil
+		s.output = func(_ *transactionView, i int, out *outputView) error {
+			r.output(i, out)
+			var err error
+			data, err = r.position(data, out.wireOffset, pinned)
+			r.V[rvPriorOutput] += uint64(out.wireBytes)
+			return err
 		}
 	case locatorSpenders:
 		s.input = func(tx *transactionView, j int, in *inputView) error {
-			if tx.Coinbase {
-				return nil
+			r.input(j, in)
+			include := plan.include(&r.Row) != 0
+			if !include || r.Err != nil {
+				r.V[rvPriorInput] += uint64(in.wireBytes)
+				return r.Err
 			}
-			key, e := newLocatorKey(in.PrevTxID, in.PrevVout, b.Height, tx.Index, j, true)
+			prev, e := r.uint32(plan.previous)
+			if e != nil {
+				return e
+			}
+			parent, e := r.uint32(plan.childTx)
+			if e != nil {
+				return e
+			}
+			child, e := r.uint32(plan.childInput)
+			if e != nil {
+				return e
+			}
+			if tx.Coinbase || uint64(parent) >= uint64(len(txs)) || uint64(child) >= uint64(len(txs[parent].Inputs)) {
+				return errLocatorDamage
+			}
+			r.V[rvPriorInput] += uint64(in.wireBytes)
+			key, e := newLocatorKey(in.PrevTxID, prev, b.Height, int(parent), int(child), true)
 			if e != nil {
 				return e
 			}
@@ -257,6 +296,10 @@ func (q *locatorBatch) projection(b *blockView, raw []byte, proof *verifiedBlock
 		}
 	}
 	s.finish = func() error {
+		if !pinned && q.ID == locatorSpenders {
+			rows = len(q.Keys) - startKeys
+			binary.LittleEndian.PutUint32(data[72:], uint32(rows))
+		}
 		if children && n != rows || len(data) != capBytes || locatorKeyWidth(q.ID) > 0 && len(q.Keys)-startKeys != rows {
 			return errLocatorDamage
 		}

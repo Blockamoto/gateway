@@ -89,11 +89,12 @@ func (f *fieldRunner) advanceProjections(ctx context.Context, c fieldCandidate) 
 			if err != nil {
 				return f.projectionFailure(i, err)
 			}
+			state.program = f.pin.program(id)
 			g.state, g.stateIndex = state, i
 			continue
 		}
 		g.indices = append(g.indices, i)
-		g.batches = append(g.batches, &locatorBatch{ID: id, From: c.at})
+		g.batches = append(g.batches, &locatorBatch{ID: id, From: c.at, program: f.pin.program(id)})
 	}
 	task, _ := ctx.Value(fieldWorkKey{}).(fieldWorkBoundary)
 	// Amortize synchronous state and locator publishes during local catch-up.

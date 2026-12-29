@@ -161,6 +161,9 @@ func (c *compiler) build(x ast.Expr, env map[string]bind, depth int) (bind, erro
 	case *ast.ParenExpr:
 		return child(v.X)
 	case *ast.BasicLit:
+		if len(v.Value) > 1 && v.Value[0] == '0' && !strings.HasPrefix(v.Value, "0x") {
+			return bind{}, errors.New("write integers in decimal without leading zeros or use 0x for hexadecimal")
+		}
 		n, e := strconv.ParseUint(v.Value, 0, 64)
 		if e != nil || v.Kind != token.INT {
 			return bind{}, errors.New("use a non-negative whole number")
@@ -306,7 +309,7 @@ func special(name string) int {
 		return 3
 	case "LE", "AND", "OR":
 		return 2
-	case "BYTE", "NOT", "COMPACT_SIZE_LEN":
+	case "BYTE", "NOT", "COMPACT_SIZE_LEN", "COMPACT_SIZE":
 		return 1
 	}
 	return 0
@@ -341,6 +344,30 @@ func native(name string, args []bind) Formula {
 			default:
 				return 9
 			}
+		}
+	case "COMPACT_SIZE":
+		return func(r *Row) uint64 {
+			at := a(r)
+			if at >= uint64(len(r.Raw)) {
+				return invalid(r)
+			}
+			tag := r.Raw[at]
+			if tag < 253 {
+				return uint64(tag)
+			}
+			n := uint64(2) << (tag - 253)
+			at++
+			if n > uint64(len(r.Raw))-at {
+				return invalid(r)
+			}
+			value := uint64(0)
+			for i := at + n; i > at; i-- {
+				value = value<<8 | uint64(r.Raw[i-1])
+			}
+			if value < 253 || n >= 4 && value <= math.MaxUint16 || n == 8 && value <= math.MaxUint32 {
+				return invalid(r)
+			}
+			return value
 		}
 	case "BYTE":
 		return func(r *Row) uint64 {

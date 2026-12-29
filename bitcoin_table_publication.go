@@ -68,6 +68,7 @@ func localTableRequest(r *http.Request) bool {
 // Capture the selected directory's identity as well as its path. A removable
 // drive can be reconnected under the old name while the inputs are being read.
 type tableStorePin struct {
+	programs  indexBindings
 	namespace string
 	app       *app
 	path      string

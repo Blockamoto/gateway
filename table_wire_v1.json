@@ -1,0 +1,43 @@
+{
+  "contract": "gateway.wire/1",
+  "origin": "First byte of the Bitcoin header, excludes the file frame",
+  "order": "Zero-based, serialized order, little-endian integers",
+  "functions": {
+    "block": [
+      "version:4",
+      "previous_id:32",
+      "merkle_root:32",
+      "timestamp:4",
+      "bits:4",
+      "nonce:4",
+      "transactions:compact"
+    ],
+    "transaction": [
+      "version:4",
+      "has_witness:flag(0,1)",
+      "inputs:compact"
+    ],
+    "input": [
+      "previous_id:32",
+      "output_number:4",
+      "unlocking_script:bytes",
+      "sequence:4"
+    ],
+    "after_inputs": [
+      "outputs:compact"
+    ],
+    "output": [
+      "value_sats:8",
+      "locking_script:bytes"
+    ],
+    "witness": [
+      "item_count:compact"
+    ],
+    "item": [
+      "data:bytes"
+    ],
+    "end": [
+      "lock_time:4"
+    ]
+  }
+}

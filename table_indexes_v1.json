@@ -1,0 +1,84 @@
+[
+  {
+    "name": "Transaction Locators",
+    "format": "gateway.index/1",
+    "table": "transactions",
+    "storage": "positions+keys",
+    "functions": [
+      "TX_START(header, count, before) = header + COMPACT_SIZE_LEN(count) + before"
+    ],
+    "fields": {
+      "start": "TX_START(header_bytes, transaction_count, prior_transactions_bytes)",
+      "key": "txid"
+    }
+  },
+  {
+    "name": "Input Locators",
+    "format": "gateway.index/1",
+    "table": "inputs",
+    "storage": "positions",
+    "functions": [
+      "TX_START(header, count, before) = header + COMPACT_SIZE_LEN(count) + before",
+      "FIRST_INPUT(tx, witness, count) = tx + 4 + IF(witness, 2, 0) + COMPACT_SIZE_LEN(count)",
+      "INPUT_START(first, before) = first + before"
+    ],
+    "fields": {
+      "start": "INPUT_START(FIRST_INPUT(TX_START(header_bytes, transaction_count, prior_transactions_bytes), has_witness, input_count), prior_inputs_bytes)"
+    }
+  },
+  {
+    "name": "Output Locators",
+    "format": "gateway.index/1",
+    "table": "outputs",
+    "storage": "positions",
+    "functions": [
+      "TX_START(header, count, before) = header + COMPACT_SIZE_LEN(count) + before",
+      "FIRST_INPUT(tx, witness, count) = tx + 4 + IF(witness, 2, 0) + COMPACT_SIZE_LEN(count)",
+      "FIRST_OUTPUT(first, inputs, count) = first + inputs + COMPACT_SIZE_LEN(count)",
+      "OUTPUT_START(first, before) = first + before"
+    ],
+    "fields": {
+      "start": "OUTPUT_START(FIRST_OUTPUT(FIRST_INPUT(TX_START(header_bytes, transaction_count, prior_transactions_bytes), has_witness, input_count), inputs_bytes, output_count), prior_outputs_bytes)"
+    }
+  },
+  {
+    "name": "TXO Spender Index",
+    "format": "gateway.index/1",
+    "table": "inputs",
+    "storage": "references",
+    "functions": [
+      "SPENDS(coinbase) = NOT(coinbase)",
+      "NUMBER(vout) = vout"
+    ],
+    "fields": {
+      "include": "SPENDS(coinbase)",
+      "key": "OUTPOINT(previous_txid, NUMBER(previous_output))",
+      "transaction": "tx_index",
+      "input": "input_index"
+    }
+  },
+  {
+    "name": "UTXO Set",
+    "format": "gateway.index/1",
+    "table": "inputs+outputs",
+    "storage": "current",
+    "functions": [
+      "SPENDS(coinbase) = NOT(coinbase)",
+      "KEEP_COIN(h, length, op) = h > 0 && length <= 10000 && (length == 0 || op != 106)",
+      "MATURE(mined, age) = !mined || age >= 100",
+      "BALANCED(spent, created) = created <= spent",
+      "AMOUNT(sats) = sats"
+    ],
+    "fields": {
+      "remove_if": "SPENDS(coinbase)",
+      "remove_key": "OUTPOINT(previous_txid, previous_output)",
+      "create_if": "KEEP_COIN(height, script_length, first_byte)",
+      "create_key": "OUTPOINT(txid, output_index)",
+      "value": "AMOUNT(value_sats)",
+      "script_start": "script_offset",
+      "script_length": "script_length",
+      "can_spend": "MATURE(is_reward, age)",
+      "balanced": "BALANCED(input_total, output_total)"
+    }
+  }
+]

@@ -18,7 +18,7 @@ func TestCompile(t *testing.T) {
 			t.Fatal(i, v, read(&r), r.Err)
 		}
 	}
-	for _, s := range []string{"BYTE(3)", "0 - 1", "3/0", "LE(0,9)", "LE(2,2)", "18446744073709551615 + 1", "18446744073709551615 * 2"} {
+	for _, s := range []string{"BYTE(3)", "0 - 1", "3/0", "LE(0,9)", "LE(2,2)", "COMPACT_SIZE(1)", "COMPACT_SIZE(3)", "18446744073709551615 + 1", "18446744073709551615 * 2"} {
 		f, e := l.Compile(s, nil)
 		if e != nil {
 			t.Fatal(s, e)
@@ -29,7 +29,7 @@ func TestCompile(t *testing.T) {
 			t.Fatal(s)
 		}
 	}
-	for _, s := range []string{"unknown", "os.Exit(1)", "A(2,3)", "nil", "1.2", "a[1]", "BYTE(-1)"} {
+	for _, s := range []string{"unknown", "os.Exit(1)", "A(2,3)", "nil", "1.2", "a[1]", "BYTE(-1)", "010", "0b110", "COMPACT_SIZE()"} {
 		if _, e := l.Compile(s, nil); e == nil {
 			t.Fatal(s)
 		}

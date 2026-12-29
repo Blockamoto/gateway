@@ -106,6 +106,7 @@ func undoKey(height int64) []byte { return binary.BigEndian.AppendUint32([]byte{
 // the next block. Nothing reaches readers until all rows and the new head
 // are in a single synchronous write. nil means remove, never the amount zero.
 type stateBatch struct {
+	program *indexProgram
 	base    stateReader
 	start   string
 	head    stateHead

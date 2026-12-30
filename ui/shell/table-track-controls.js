@@ -107,7 +107,7 @@
       label.hidden=help.hidden=states.every(s=>s.coin);
       if(states.some(s=>s.coin)){
         context.hidden=false;
-        context.textContent+=(context.textContent?' ':'')+'UTXO Set follows new blocks in order and keeps 288 changes for recovery.'+
+        context.textContent+=(context.textContent?' ':'')+'UTXO Set follows new blocks in order. When enabled, Undo keeps up to 288 changes for recovery.'+
           (label.hidden?'':' The block limit applies only to other tracks.');
       }
       field.placeholder='Keep all';field.value=n?String(n):'';
@@ -428,7 +428,7 @@
         chosen.some(f=>jobs.state(f.id).historyFrom!=null)?
         'History fields start at their required first block, even when Global In is later. Check each range before starting. A gap pauses that field.':chosen.length?
         chosen.every(f=>f.historyHint||f.id==='locators.spenders')?
-          [chosen.some(f=>f.locator)?'TXO Spender Index links outputs to spending inputs.':'',
+          [chosen.some(f=>f.locator)?'Spends links outputs to spending inputs.':'',
             chosen.some(f=>f.historyHint)?'Selected output fields keep their history even after a spend.':''].filter(Boolean).join(' '):
         chosen.some(f=>f.locator)?
           (jobs.state('source.block').armed?'Keep raw blocks in their original order. ':'Positions alone do not retain block bytes. ')+

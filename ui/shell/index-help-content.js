@@ -13,7 +13,7 @@
     'locators.transactions': { title:'Transaction Locators', paragraphs:['Look up a transaction by ID, or by height and transaction number. Positions count from zero.', 'A saved position can identify a block even if you remove its bytes.'] },
     'locators.inputs': { title:'Input Locators', paragraphs:['Open an input by block height, transaction number and input number.', 'Input positions skip earlier transactions. Witness data stays in the original transaction.'] },
     'locators.outputs': { title:'Output Locators', paragraphs:['Open an output or read its amount in satoshis.', 'Choose Verify full block to check the entire stored block.'] },
-    'locators.spenders': { title:'TXO Spender Index', paragraphs:['Enter a previous transaction ID and output number to find a spending input in saved ranges.', 'A missing match leaves spend status unknown.'] },
+    'locators.spenders': { title:'Spends', paragraphs:['Enter a previous transaction ID and output number to find a spending input in saved ranges.', 'A missing match leaves spend status unknown.'] },
     blocks: { title:'Raw Blocks', paragraphs:['Raw Blocks keeps complete Bitcoin block bodies so you can reopen their transactions locally.', 'Arm Raw Blocks in Timeline to keep full blocks. Locator tracks save positions independently, so they can still identify a block after its local copy is removed.'] }
   };
   const sources = {

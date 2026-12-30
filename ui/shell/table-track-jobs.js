@@ -761,6 +761,7 @@
         check(coins.id===host.GatewayCoins.track.id&&Array.isArray(coins.coverage)&&coins.coverage.length<=1&&
           coins.coverage.every(s=>s.from===0&&height(s.to)&&s.to===coins.height),'Invalid UTXO coverage.');
         locatorReports.set(coins.id,coins);
+        if(win.CustomEvent)doc.dispatchEvent(new win.CustomEvent('gateway:chain-state',{detail:coins}));
       }
       const single=host.GatewayTableSources.validate(short);
       check(Array.isArray(long.runs)&&Array.isArray(results.runs),'Invalid Table catalogue.');

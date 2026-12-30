@@ -58,14 +58,21 @@ type coinReport struct {
 	UndoLimit int           `json:"undo_limit"`
 	// Only a recovery preview. Membership and coverage stay unknown until
 	// the worker has checked the branch again and committed the rewind.
-	RecoverTo *int64      `json:"recover_to,omitempty"`
-	Match     *coinLookup `json:"match,omitempty"`
+	RecoverTo *int64          `json:"recover_to,omitempty"`
+	Match     *coinLookup     `json:"match,omitempty"`
+	Page      *chainStatePage `json:"page,omitempty"`
 }
 
 func (a *app) coinReport(ctx context.Context, q *coinRequest) coinReport {
 	return a.reportCoinRevision(ctx, q, "")
 }
 func (a *app) reportCoinRevision(ctx context.Context, q *coinRequest, revision string) coinReport {
+	return a.readCoinReport(ctx, q, revision, nil)
+}
+
+// Point lookups and the Chain State sheet share a single checked snapshot.
+// The page cursor identifies the saved state, not an editable recipe revision.
+func (a *app) readCoinReport(ctx context.Context, q *coinRequest, revision string, page *chainStateQuery) coinReport {
 	r := coinReport{ID: coinTrack, State: "empty", Height: -1, Tip: -1, Earliest: -1, Coverage: []bitcoinSpan{}, Message: "No UTXO Set saved. Arm it and choose Play to start from genesis."}
 	if q != nil {
 		r.Match = &coinLookup{Status: "unknown", TxID: q.TxID, Vout: *q.Vout, Message: "No checked UTXO Set is available."}
@@ -76,7 +83,9 @@ func (a *app) reportCoinRevision(ctx context.Context, q *coinRequest, revision s
 		r.Coverage = []bitcoinSpan{}
 		r.RecoverTo = nil
 		r.Total = nil
+		r.Rows = 0
 		r.Current = false
+		r.Page = nil
 		if r.Match != nil {
 			r.Match.Status = "unknown"
 			r.Match.Message = r.Message
@@ -109,19 +118,23 @@ func (a *app) reportCoinRevision(ctx context.Context, q *coinRequest, revision s
 		}
 		r.TipHash = x.HashDisplay
 	}
-	e = p.readCoinData(ctx, q == nil, func(d *tableStateDB, h stateHead) error {
+	e = p.readCoinData(ctx, q == nil && page == nil, func(d *tableStateDB, h stateHead) error {
 		if d == nil && len(h.Frames) == 0 {
 			return nil
 		}
-		n, e := managedBytes(ctx, statePath(p))
-		if errors.Is(e, os.ErrNotExist) {
-			// A compaction can retire a file between enumeration and stat.
-			n, e = managedBytes(ctx, statePath(p))
+		// The Timeline reports disk usage. Browsing a page only needs the
+		// saved checkpoint and its keys, even on a multi-file store.
+		if page == nil {
+			n, e := managedBytes(ctx, statePath(p))
+			if errors.Is(e, os.ErrNotExist) {
+				// A compaction can retire a file between enumeration and stat.
+				n, e = managedBytes(ctx, statePath(p))
+			}
+			if e != nil {
+				return e
+			}
+			r.Bytes = n
 		}
-		if e != nil {
-			return e
-		}
-		r.Bytes = n
 		if len(h.Frames) == 0 {
 			return nil
 		}
@@ -155,6 +168,22 @@ func (a *app) reportCoinRevision(ctx context.Context, q *coinRequest, revision s
 			r.Message = "At the selected header tip. This projection does not check spending scripts."
 		}
 		r.Coverage = []bitcoinSpan{{0, tip.Height}}
+		if page != nil {
+			if d == nil {
+				return errStateChanged
+			}
+			if page.Revision != "" && page.Revision != h.Revision {
+				r.State = "changed"
+				r.Message = "Chain State has advanced or changed. Refresh to browse from the first page."
+				return nil
+			}
+			result, err := page.read(ctx, d, h, v)
+			if err != nil {
+				return err
+			}
+			r.Page = result
+			return nil
+		}
 		if q == nil {
 			return nil
 		}
@@ -196,30 +225,37 @@ func (a *app) reportCoinRevision(ctx context.Context, q *coinRequest, revision s
 			m.Message = "The saved entry is a different occurrence of this transaction ID."
 			return nil
 		}
-		created, e := v.at(coin.Height)
-		if e != nil || !created.LocalHeader {
-			return errStateData
+		if e := m.setCoin(coin, h.Policy, v); e != nil {
+			return e
 		}
-		m.Height, m.Hash, m.Tx = coin.Height, created.HashDisplay, coin.Tx
-		m.Status = "unspent"
 		m.Message = fmt.Sprintf("Unspent at block %d.", tip.Height)
-		m.Coinbase = coin.Tx == 0
-		if m.Coinbase {
-			m.MatureAt = coin.Height + 100
-		}
-		if r.Amounts {
-			m.Amount = &coin.Amount
-		}
-		if r.Scripts {
-			script := hex.EncodeToString(coin.Script)
-			m.Script = &script
-		}
 		return nil
 	})
 	if e != nil {
 		return fail(e)
 	}
 	return r
+}
+
+func (m *coinLookup) setCoin(coin currentCoin, policy statePolicy, v blockHashLookup) error {
+	created, err := v.at(coin.Height)
+	if err != nil || !created.LocalHeader {
+		return errStateData
+	}
+	m.Height, m.Hash, m.Tx = coin.Height, created.HashDisplay, coin.Tx
+	m.Status = "unspent"
+	m.Coinbase = coin.Tx == 0
+	if m.Coinbase {
+		m.MatureAt = coin.Height + 100
+	}
+	if policy.Amounts {
+		m.Amount = &coin.Amount
+	}
+	if policy.Scripts {
+		script := hex.EncodeToString(coin.Script)
+		m.Script = &script
+	}
+	return nil
 }
 
 func (a *app) handleCurrentOutputs(w http.ResponseWriter, r *http.Request) {

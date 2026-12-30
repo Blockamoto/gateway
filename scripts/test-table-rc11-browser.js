@@ -58,7 +58,7 @@ async function run(){
     if(stage==='transactions'){
       assert.equal(await box.locator('.tf-review-fields li').count(),3);
       assert.deepEqual(await box.locator('.tf-review-fields li > span').allTextContents(),
-        ['Transactions / TXO Spender Index','Transactions / Value','Transactions / Locking Script']);
+        ['Transactions / Spends','Transactions / Value','Transactions / Locking Script']);
       assert.doesNotMatch(text,/Transaction Locators include/);
       assert.match(text,/8 bytes per value/);
       assert.match(text,/raw locking scripts/);
@@ -138,6 +138,71 @@ async function run(){
     };
     await checkGroup();
     await screenshot('-start');
+    if(stage.startsWith('chain-state')){
+      const main=el('tf-index-main'),chain=el('tf-index-chain-state'),x=k=>el('tf-chain-'+k);
+      const table=x('grid'),tr=table.locator('tbody tr');
+      const ready=async n=>until(async()=>await x('sheet').getAttribute('aria-busy')!=='true'&&await tr.count()===n);
+      const payment='f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16';
+      const funding='0437cd7f8525ceed2324359c2d0ba26006d92d856a9c20fa0241106ee5a597c9';
+      assert.deepEqual((await el('tf-index-tabs').getByRole('tab').allTextContents()).slice(0,2),['Blockchain','Chain State']);
+      const original=await api('table/utxo');
+      if(stage==='chain-state'){
+        assert.equal(original.state,'empty');
+        await hit(chain);await x('coverage').getByText('No UTXO Set saved').waitFor();
+        assert.equal((await api('table/utxo')).state,'empty');
+        await hit(main);await arm(current,true);await range(0,170);
+        if(!await el('tf-keep-scripts').isChecked())await hit(el('tf-keep-scripts'));
+        await play();
+      }
+      const initial=await api('table/utxo');
+      await hit(el('timeline-collapse'));
+      await hit(chain);await ready(25);
+      assert.equal(await x('count').textContent(),'171');
+      assert.equal(await x('height').textContent(),'170');
+      assert.equal(await x('total').textContent(),'850,000,000,000');
+      assert.equal(await el('tf-index-primary').isHidden(),true);
+      assert.equal(await x('sheet').evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);
+      await screenshot('-browse');
+      const first=await tr.first().locator('textarea').first().inputValue();
+      await hit(x('next'));await ready(25);
+      assert.equal(await x('number').textContent(),'Page 2');
+      assert.notEqual(await tr.first().locator('textarea').first().inputValue(),first);
+      await hit(x('prev'));await ready(25);
+      assert.equal(await tr.first().locator('textarea').first().inputValue(),first);
+      await hit(x('next'));await ready(25);
+      await table.evaluate(node=>node.ownerDocument.dispatchEvent(new CustomEvent('gateway:chain-state',
+        {detail:{state:'ready',revision:'a'.repeat(64)}})));
+      await x('status').filter({hasText:/Refresh to browse/}).waitFor();
+      assert.equal(await tr.count(),0);
+      await hit(x('refresh'));await ready(25);
+      assert.equal(await tr.first().locator('textarea').first().inputValue(),first);
+      const searchPanel=async()=>{if(!await x('txid').isVisible())await hit(x('toggle'));};
+      await searchPanel();await x('txid').fill(payment.toUpperCase());await hit(x('find'));await ready(2);
+      await searchPanel();await x('vout').fill('1');await hit(x('find'));await ready(1);
+      assert.match(await tr.innerText(),/4,000,000,000/);
+      assert.equal(await tr.locator('textarea').first().inputValue(),payment);
+      assert.equal((await tr.locator('textarea').last().inputValue()).length,134);
+      await hit(tr.locator('summary').last());
+      assert(await tr.locator('textarea').last().isVisible());
+      await screenshot('-search');
+      if(stage==='chain-state'){
+        await hit(tr.getByRole('button',{name:'Show block 170, transaction 1, output 1 in Blockchain'}));
+        assert.equal(await main.getAttribute('aria-selected'),'true');
+        await ws.locator('[data-sheet-kind="outputs"] tr[aria-current="true"]').waitFor();
+        await hit(chain);await ready(1);
+      }
+      await searchPanel();await x('txid').fill(funding);await x('vout').fill('0');await hit(x('find'));
+      await x('status').filter({hasText:/Absence alone/}).waitFor();
+      assert.equal(await tr.count(),0);
+      await searchPanel();await hit(x('clear'));await ready(25);
+      await chain.focus();await page.keyboard.press('ArrowLeft');
+      assert.equal(await main.getAttribute('aria-selected'),'true');
+      assert(await x('sheet').isHidden());
+      await page.keyboard.press('ArrowRight');await ready(25);
+      await hit(main);assert(await el('tf-index-primary').isVisible());
+      assert.equal((await api('table/utxo')).revision,initial.revision);
+      assert.deepEqual(errors,[]);console.log('PASS',width,stage,'tabs, navigation, search, retained values, no writes');return;
+    }
     assert.equal(await track('transactions.offset').count(),0);
     for(const name of names)await track(name).waitFor({state:'visible'});
     if(stage==='pending-coins'){
@@ -358,7 +423,7 @@ async function run(){
       assert.equal(await transactions.evaluate(n=>n.parentNode.dataset.trackChildren),'blocks');
       assert.equal(await current.evaluate(n=>n.parentNode.dataset.trackChildren),'blocks');
       assert.equal(await transactions.locator('.tf-branch-count').textContent(),'3');
-      assert.deepEqual(await section.locator('.tf-track-name').allTextContents(),['TXO Spender Index','Value','Locking Script']);
+      assert.deepEqual(await section.locator('.tf-track-name').allTextContents(),['Spends','Value','Locking Script']);
       assert.equal(await spender.getAttribute('data-storage'),'locator');
       for(const row of [value,script]){
         assert.equal(await row.getAttribute('data-scope'),'outputs');
@@ -1218,7 +1283,7 @@ async function run(){
     assert.deepEqual(info.tracks.map(s=>s.state),names.map(key=>stage==='just-output'&&key!=='locators.outputs'?'empty':'ready'));
     if(stage==='just-output'){
       assert.equal(await dialog.getByRole('button',{name:'Find spending input'}).count(),0);
-      assert((await dialog.locator('.tf-locator-result').innerText()).includes('Finding the spending input requires TXO Spender Index'));
+      assert((await dialog.locator('.tf-locator-result').innerText()).includes('Finding the spending input requires Spends'));
     }
     if(stage==='trace'){
       const go=async name=>hit(dialog.getByRole('button',{name,exact:true}));

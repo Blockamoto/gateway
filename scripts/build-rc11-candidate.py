@@ -111,7 +111,8 @@ def build_client(src, target, out, policy):
     for marker in (b"gateway.profile/rc11", b"GatewayLocators", b"locators.spenders", b"GatewayCoins", b"state.utxo", b"table-formulas.js",
                    b"gateway_block_source", b"/api/v1/settings/gateway-source", b"table-recipes.js",
                    b"GatewayIndexRecipes", b"TX_START(", b"OUTPUT_START(", b"gateway.index/1",
-                   b"gateway.wire/1", b"/api/v1/table/index-recipes"):
+                   b"gateway.wire/1", b"/api/v1/table/index-recipes", b"GatewayChainState",
+                   b"table-chain-state.js", b"/api/v1/table/utxo/page"):
         require(marker in data, "Missing RC11 runtime component")
     for marker in (b"READ_ORD_ENVELOPE", b"ORD_SCAN(", b"GatewayInscriptionsExample",
                    b"Inscriptions example", b"GatewayAlchemyProtocols", b"GatewayAlchemyPresets"):

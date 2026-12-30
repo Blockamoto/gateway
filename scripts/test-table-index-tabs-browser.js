@@ -118,11 +118,12 @@ async function fixture(browser,width){
       '<section id="indexed-fields-panel" class="table-source-view"><div id="listing"></div></section></section>');
     for(const key of ['style','index-browser','theme','table-formulas','table-controls','table-index-tabs'])
       await page.addStyleTag({path:path.join(shell,key+'.css')});
-    for(const key of ['sheet-sizing','bitcoin-sheet','table-secondary','table-index-tabs'])
+    for(const key of ['sheet-sizing','bitcoin-sheet','table-secondary','table-chain-state','table-index-tabs'])
       await page.addScriptTag({path:path.join(shell,key+'.js')});
     await page.evaluate(()=>document.documentElement.dataset.theme='observatory');
     await page.evaluate(setup);
-    assert.equal(await active(),'Table');
+    assert.equal(await active(),'Blockchain');
+    assert.deepEqual(await el('tabs').getByRole('tab').allTextContents(),['Blockchain','Chain State']);
     const grid=page.getByRole('table',{name:'Blocks'});
     await grid.getByRole('button',{name:'Sort Blocks by Height'}).click();
     await page.getByRole('button',{name:'Next Blocks'}).click();
@@ -137,14 +138,16 @@ async function fixture(browser,width){
     assert.equal(await fixture('reads'),0);await fit();
     const plus=el('add-tab');
     const b=await plus.boundingBox();
-    assert(b.x<(await page.locator('.sheet-pager').boundingBox()).x);
+    const pager=await page.locator('.sheet-pager').boundingBox();
+    assert(b.x+b.width<=pager.x+1||b.y+b.height<=pager.y+1);
     // The sticky control is on screen. Playwright locator.click scrolls the
     // footer's original flow box into view before dispatching the click.
     await page.mouse.click(b.x+b.width/2,b.y+b.height/2);await fit();
     assert.equal(await tab('level').locator('option').count(),7);
     await choose('level','outputs');await choose('field','outputs.value_sats');
     assert.equal(await tab('name').inputValue(),'Value (sats)');
-    await tab('name').fill('Output amounts');assert(await tab('automatic').isChecked());
+    await tab('name').fill('Output amounts');assert(!await tab('automatic').isChecked());
+    await tab('automatic').check();
     await click('save');await state('empty');
     assert.match(await tab('empty').innerText(),/Waiting for data/);await fit();
     assert(await grid.count()===0);assert.equal(await active(),'Output amounts');
@@ -172,7 +175,7 @@ async function fixture(browser,width){
       return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
     });
     assert(contrast>=4.5,'Search hover contrast '+contrast);
-    await tabByName('Table').click();assert.deepEqual(await position(),before);
+    await tabByName('Blockchain').click();assert.deepEqual(await position(),before);
     await tabByName('Output amounts').click();await state('none');assert.equal(await tab('lower').inputValue(),'0001');
     await tab('lower').fill('absent');await click('search');
     await tab('status').filter({hasText:/0 matches.*2 missing values/}).waitFor();
@@ -200,7 +203,7 @@ async function fixture(browser,width){
     await fit();assert.equal((await fixture('writes')).length,2);
     await page.evaluate(()=>{test.corrupt=false;});await click('rebuild');await results('index');
     assert.deepEqual((await fixture('writes')).at(-1).opts,{repair:true});
-    await tab('grid').locator('tbody button').first().click();assert.equal(await active(),'Table');
+    await tab('grid').locator('tbody button').first().click();assert.equal(await active(),'Blockchain');
     assert.deepEqual(await fixture('jumps'),[{height:14,block_hash:'14'.padStart(64,'0'),txIndex:1,outputIndex:0}]);
     await plus.click();await choose('level','outputs');
     assert(await tab('field').locator('option[value="outputs.value_sats"]').evaluate(n=>n.disabled));
@@ -213,10 +216,12 @@ async function fixture(browser,width){
     assert.equal(await active(),'Total');assert.match(await el('sheet').innerText(),/Manual build/);
     await page.keyboard.press('F2');await click('remove');await fit();
     await tab('editor').getByRole('button',{name:'Keep tab'}).click();await click('remove');await click('confirm');
-    assert.equal(await active(),'Table');assert.equal(await el('tabs').getByRole('tab').count(),2);
+    assert.equal(await active(),'Blockchain');assert.equal(await el('tabs').getByRole('tab').count(),3);
+    await page.keyboard.press('ArrowRight');assert.equal(await active(),'Chain State');
+    await page.keyboard.press('F2');assert.equal(await tab('editor').count(),0);
     await page.keyboard.press('ArrowRight');await results('index');
     await page.evaluate(()=>{test.paused=true;});await click('search');await tab('stop').waitFor();
-    await tabByName('Table').click();
+    await tabByName('Blockchain').click();
     await page.evaluate(()=>{test.release();test.update('empty');});
     assert(await tab('grid').isHidden());
     const reads=await fixture('reads');
@@ -240,7 +245,7 @@ async function recipe(browser){
   const coverage={from:0,to:170,target_to:170,coverage:[{from:0,to:170}]};
   const context=await browser.newContext({viewport:{width:320,height:700},hasTouch:true,serviceWorkers:'block'});
   const page=await context.newPage(),writes=[],errors=[];
-  let index,broken=false;
+  let index,broken=false,policies=0;
   page.setDefaultTimeout(12000);
   page.on('pageerror',e=>errors.push(e.message));
   await context.route('**/*',route=>{
@@ -258,9 +263,14 @@ async function recipe(browser){
       return send({source,...coverage,table:q.table,field:q.field,query:'q1',mode:index?'index':'scan',total:1,missing:0,
         rows:[{key:{kind:'integer',value:'123456'},location:{height:170,block_hash:'f'.repeat(64)}}]});
     }
+    if(q.action==='policy'){
+      assert.equal(q.previous,index.etag);
+      assert.equal(q.manual,true);policies++;
+      index={...index,manual:q.manual,etag:'d'.repeat(64)};
+    }
     if(q.action==='build'){
       writes.push(q);if(q.repair)broken=false;
-      index={table:'outputs',field:'value_sats',state:'ready',etag:'c'.repeat(64),types:['integer'],keys:1,rows:1};
+      index={table:'outputs',field:'value_sats',state:'ready',manual:!!q.manual,etag:index?.etag||'c'.repeat(64),types:['integer'],keys:1,rows:1};
     }
     return send({source,...coverage,fields:{outputs:['value_sats']},indexes:index?[index]:[]});
   });
@@ -284,11 +294,18 @@ async function recipe(browser){
     await el('level').selectOption('outputs');await el('field').selectOption('outputs.value_sats');
     await el('name').fill('Table');await el('save').click();
     await el('editor').locator('[data-error]').filter({hasText:'reserved'}).waitFor();
+    for(const name of ['Blockchain','CHAIN STATE']){
+      await el('name').fill(name);await el('save').click();
+      await el('editor').locator('[data-error]').filter({hasText:'built-in tabs'}).waitFor();
+    }
+    await el('automatic').check();
     await el('name').fill('Amounts');await el('save').click();await state('none');
     assert.equal(writes.length,0);
     await el('search').click();await results('scan');
     await el('build').click();await state('ready');await results('index');
     await el('edit').click();await el('automatic').uncheck();await el('name').fill('My amounts');await el('save').click();
+    await page.getByRole('tab',{name:'My amounts'}).waitFor();
+    assert.equal(policies,1);
     await state('ready');await results('index');
     await open();await page.getByRole('tab',{name:'My amounts'}).click();await results('index');
     assert.match(await page.locator('#tf-index-sheet').innerText(),/Manual build/);
@@ -296,7 +313,7 @@ async function recipe(browser){
     assert.equal(writes.length,1);await el('rebuild').click();await results('index');
     assert.equal(writes[1].repair,true);assert.equal(writes[1].previous,index.etag);
     await el('edit').click();await el('remove').click();await el('confirm').click();
-    await open();assert.equal(await page.getByRole('tab').count(),1);assert.deepEqual(errors,[]);
+    await open();assert.equal(await page.getByRole('tab').count(),2);assert.deepEqual(errors,[]);
     console.log('PASS index tab recipe, reload, disarm, deterministic repair and removal');
   }finally{await context.close();}
 }

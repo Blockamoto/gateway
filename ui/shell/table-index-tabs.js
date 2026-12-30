@@ -142,14 +142,18 @@
       order,mode:match,type,low,high,configure,search:()=>find(undefined,false),notify,signal});
     const tabMap=new Map(),memory=new Map();
     const saved=host.GatewaySavedTables?.mount({doc,parent,footer,signal,display,open,main,redraw:drawTabs,selected:()=>selected,restore,model,position});
+    const chain=host.GatewayChainState.mount({doc,parent,footer,signal,main,model});
+    const chainKey=host.GatewayChainState.key;
+    const chainSelected=()=>selected===chainKey;
     const savedName=()=>saved?.titleFor(selected);
-    const active=()=>selected&&!savedName()&&!paused&&!signal.aborted;
+    const active=()=>selected&&!chainSelected()&&!savedName()&&!paused&&!signal.aborted;
     function revealTab(focus=false){
       const tab=tabMap.get(selected);if(!tab)return;
       if(focus)tab.focus({preventScroll:true});
-      if(!selected)return;
+      if(!selected){tabs.scrollLeft=0;return;}
       const frame=tabs.getBoundingClientRect(),rect=tab.getBoundingClientRect();
-      const start=frame.left+tabMap.get('').offsetWidth+3;
+      const first=tabMap.get('');
+      const start=frame.left+(host.getComputedStyle(first).position==='sticky'?first.offsetWidth+3:0);
       if(rect.left<start)tabs.scrollLeft+=rect.left-start;
       else if(rect.right>frame.right)tabs.scrollLeft+=rect.right-frame.right;
     }
@@ -157,21 +161,23 @@
       for(const [key,tab] of tabMap){
         tab.setAttribute('aria-selected',String(key===selected));tab.tabIndex=key===selected?0:-1;
       }
-      if(selected)(savedName()?saved.page:page).setAttribute('aria-labelledby',tabMap.get(selected).id);
+      if(selected)(chainSelected()?chain.page:savedName()?saved.page:page).setAttribute('aria-labelledby',tabMap.get(selected).id);
       revealTab(focus);
     }
     function drawTabs(){
       definitions=model.list();
-      const entries=[{id:'',name:'Table'},...(saved?.entries()||[]),...definitions];
+      const entries=[{id:'',name:'Blockchain'},{id:chainKey,name:'Chain State'},...(saved?.entries()||[]),...definitions];
       const keys=new Set(entries.map(x=>x.id));
       for(const [key,tab] of tabMap)if(!keys.has(key)){tab.remove();tabMap.delete(key);memory.delete(key);}
       for(const [n,def] of entries.entries()){
         const key=def.id;
         let tab=tabMap.get(key);
         if(!tab){
-          tab=button('',()=>open(key),key?'tab-'+(++sequence):'main');
+          tab=button('',()=>open(key),key===chainKey?'chain-state':key?'tab-'+(++sequence):'main');
           tab.setAttribute('role','tab');
-          if(def.saved){
+          if(key===chainKey){
+            tab.setAttribute('aria-controls',chain.page.id);
+          }else if(def.saved){
             tab.dataset.tableName=def.name;tab.setAttribute('aria-controls',saved.page.id);
             tab.ondblclick=()=>saved.edit(def.id);
           }else if(key){
@@ -183,16 +189,18 @@
           }
           tabMap.set(key,tab);
         }
-        tab.textContent=def.name;
-        tab.title=def.saved?'Saved table · '+def.name:key?def.name+' · '+groupName(def.group)+' / '+def.label:'Table';
+        // Preserve a pre-existing user tab even if its name now collides.
+        const clash=key&&key!==chainKey&&/^(blockchain|chain state)$/i.test(def.name);
+        tab.textContent=def.name+(clash?(def.saved?' · Saved':' · Custom'):'');
+        tab.title=key===chainKey?'Unspent outputs at the checked block':def.saved?'Saved table · '+def.name:key?def.name+' · '+groupName(def.group)+' / '+def.label:'Blockchain';
         if(tabs.children[n]!==tab)tabs.insertBefore(tab,tabs.children[n]||null);
       }
       if(selected&&!keys.has(selected))main();
       showSelection();
-      if(selected&&!savedName())describeTab();
+      if(current())describeTab();
     }
     tabs.onkeydown=e=>{
-      if(e.key==='F2'&&selected){e.preventDefault();if(savedName())saved.edit(selected);else editor(current());return;}
+      if(e.key==='F2'&&selected){e.preventDefault();if(savedName())saved.edit(selected);else if(current())editor(current());return;}
       const n=tabs.children.length,i=[...tabs.children].indexOf(e.target);
       const dest={ArrowRight:(i+1)%n,ArrowLeft:(i+n-1)%n,Home:0,End:n-1};
       if(!Object.hasOwn(dest,e.key))return;
@@ -216,7 +224,7 @@
     }
     function main(focus=false){
       if(!selected)return;
-      if(current())remember();reset();saved?.hide();saved?.clear();
+      if(current())remember();reset();saved?.hide();saved?.clear();chain.hide();
       selected='';chosen=null;sources=[];
       page.hidden=true;sheet.hidden=pager.hidden=false;footer.removeAttribute('data-secondary');
       resume?.();
@@ -242,10 +250,11 @@
         scroll={top:panel.scrollTop,offsets:Array.from(sheet.querySelectorAll('.sheet-scroll'),w=>[w,w.scrollLeft])};
         sheet.hidden=pager.hidden=true;page.hidden=false;footer.setAttribute('data-secondary','');
       }else remember();
-      reset();saved?.hide();
+      reset();saved?.hide();chain.hide();
       selected=key;chosen=null;sources=[];panel.scrollTop=0;
-      page.hidden=!!savedName();
+      page.hidden=chainSelected()||!!savedName();
       showSelection(focus);
+      if(chainSelected()){saved?.clear();chain.show();return;}
       if(savedName()){saved.show(key);return;}
       saved?.clear();describeTab();load();
     }
@@ -571,7 +580,7 @@
       top.append(heading,x);box.setAttribute('aria-labelledby',heading.id);
       const form=el('form',null,'ti-editor');
       const all=[...model.fields()],used=new Set(model.list().map(d=>d.track));
-      const names=new Set(['table',...model.list().map(d=>d.name.toLowerCase())]);
+      const names=new Set(['table','blockchain','chain state',...model.list().map(d=>d.name.toLowerCase())]);
       if(existing&&!all.some(f=>f.track===existing.track))all.push(existing);
       const groups=[...new Set([...host.GatewayBitcoinSheet.fieldGroups,...all.map(f=>f.group)])].filter(group=>all.some(f=>f.group===group));
       const level=pick('tab-level','Table level',groups.map(group=>[group,groupName(group)]));
@@ -644,6 +653,9 @@
         if(!deleting&&(!f||!input.value.trim())){
           status.textContent='Select a field and enter a tab name.';status.toggleAttribute('data-error',true);return;
         }
+        if(!deleting&&/^(blockchain|chain state)$/i.test(input.value.trim())&&existing?.name!==input.value.trim()){
+          status.textContent='Blockchain and Chain State are built-in tabs. Choose a different name.';status.toggleAttribute('data-error',true);return;
+        }
         pending=true;lock();
         try{
           const def=deleting?await model.remove(existing.id,signal):await model.save({
@@ -670,17 +682,18 @@
 
     function suspend(){
       if(paused)return;
-      paused=true;remember();reset();saved?.stop();dialog?.close();
+      paused=true;remember();reset();saved?.stop();chain.stop();dialog?.close();
     }
     function refresh(){
       if(signal.aborted)return;
       if(!paused){if(savedName())saved.refresh();return;}
       paused=false;drawTabs();restoreTab();
-      if(savedName())saved.refresh();else if(selected)load();
+      if(chainSelected())chain.show();else if(savedName())saved.refresh();else if(selected)load();
     }
     model.subscribe(kind=>{
       if(signal.aborted||paused)return;
       if(kind!=='data'){drawTabs();restoreTab();}
+      if(chainSelected())return;
       if(savedName()){saved.refresh();return;}
       if(!selected||task?.name==='build')return;
       reset();notify('Checking updated data…');

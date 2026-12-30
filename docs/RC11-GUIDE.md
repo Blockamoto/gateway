@@ -65,6 +65,10 @@ Choose a whole number from **0** to **4,096**. The default is **288**. Zero disa
 
 The setting belongs to this Chain State database. It does not trim Transactions history, change Raw Blocks retention or change a recipe copy. Clearing Chain State also removes its saved limit.
 
+When you upgrade an existing profile, let Transactions resume with its checked headers available. Gateway can then save the small header records needed to check a chunk that straddles a rollback. It leaves the original range files intact. A spend after the restored block stays outside the selected view.
+
+**Returning to an earlier build**. An RC11 build from before the Undo row can report a custom limit as damaged data. Reopen the profile in the newer build before considering a rebuild. For a populated profile, use the newer build to restore the standard 288 setting before going back. Review any reduction first. A higher limit cannot recover changes that have already expired.
+
 ### Find the saved data
 
 In the selected Table folder, open `timeline/table-fields-v1/transactions-v1/`. Each file in `ranges/` holds **Spends**, **Value** and **Locking Script** for one block range, according to the fields you selected. The numbers in a filename reserve a height interval. Check the Timeline for actual coverage. `transactions.idx` points to the committed sections. Chain State keeps its searchable list of unspent positions and recovery records in `unspent/`.

@@ -279,14 +279,16 @@ func (r *transactionReader) readColumnSet(ctx context.Context, height int64, rol
 		defer p.app.headerChainMu.RUnlock()
 		gatewayIndexFolderMu.RLock()
 		defer gatewayIndexFolderMu.RUnlock()
-		s, _, e := h.openChunkRef(ctx, p, ref)
+		s, e := r.undo.open(ctx, p, h, ref)
 		if e != nil {
 			return nil, e
 		}
 		if _, e = s.verifyLocked(ctx, p.app); e != nil {
 			return nil, e
 		}
-		r.cache.remember(ref, s)
+		if s.meta.To == ref.To {
+			r.cache.remember(ref, s)
+		}
 		return s, nil
 	}
 	return nil, errIncompleteTransactions

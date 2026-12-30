@@ -243,6 +243,7 @@ type transactionReader struct {
 	txKeys, spendKeys *replayKeys
 	cache             *transactionCache
 	pin               tableStorePin
+	undo              undoColumnView
 }
 
 func (r *transactionReader) amount(ctx context.Context, at currentCoin, vout uint32) (uint64, error) {
@@ -269,14 +270,16 @@ func (r *transactionReader) amount(ctx context.Context, at currentCoin, vout uin
 		defer p.app.headerChainMu.RUnlock()
 		gatewayIndexFolderMu.RLock()
 		defer gatewayIndexFolderMu.RUnlock()
-		set, _, e := h.openChunkRef(ctx, p, ref)
+		set, e := r.undo.open(ctx, p, h, ref)
 		if e != nil {
 			return 0, e
 		}
 		if _, e = set.verifyLocked(ctx, p.app); e != nil {
 			return 0, e
 		}
-		r.cache.remember(ref, set)
+		if set.meta.To == ref.To {
+			r.cache.remember(ref, set)
+		}
 		row := outputRow{Height: at.Height, Tx: at.Tx, Vout: int(vout)}
 		if e = row.column(set); e != nil {
 			return 0, e

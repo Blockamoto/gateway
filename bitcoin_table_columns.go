@@ -335,6 +335,15 @@ func (p tableStorePin) openColumnsLocked(ctx context.Context, file io.ReaderAt, 
 	if err != nil {
 		return nil, err
 	}
+	return p.decodeColumnImage(ctx, r, f, n, raw, headers)
+}
+
+// Both normal reads and a recovery read must authenticate the whole original
+// column receipt and shape before exposing even one row.
+func (p tableStorePin) decodeColumnImage(ctx context.Context, r tableSegmentRef, f bitcoinFields, n int, raw, headers []byte) (*bitcoinFieldSet, error) {
+	if len(raw) < columnReceiptSize || int64(len(headers)) != (r.To-r.From+1)*80 {
+		return nil, errTableSegmentDamage
+	}
 	s := &bitcoinFieldSet{meta: newBitcoinFieldMeta(r.From, r.To, f)}
 	for len(headers) >= 80 {
 		s.headers = append(s.headers, bitcoinHeaderRecord{Header: [80]byte(headers[:80])})
@@ -352,7 +361,7 @@ func (p tableStorePin) openColumnsLocked(ctx context.Context, file io.ReaderAt, 
 	if f.has("block") || f.has("expanded") {
 		return p.openFullColumns(ctx, s, raw)
 	}
-	if err = s.decodeColumns(ctx, raw); err != nil {
+	if err := s.decodeColumns(ctx, raw); err != nil {
 		return nil, err
 	}
 	if r.Shape != "" {

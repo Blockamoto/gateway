@@ -82,7 +82,7 @@ func TestStateUndoDepthKeepsPositionsAndOfflineRecovery(t *testing.T) {
 		if e := p.readCoins(t.Context(), func(db *tableStateDB, head stateHead) error {
 			it := db.db.NewIterator(nil, nil)
 			defer it.Release()
-			var frames, logs, keys int
+			var frames, logs, keys, headers int
 			for it.Next() {
 				k := it.Key()
 				if len(k) == 36 {
@@ -94,13 +94,18 @@ func TestStateUndoDepthKeepsPositionsAndOfflineRecovery(t *testing.T) {
 				if len(k) == 5 {
 					if k[0] == 'u' {
 						logs++
+					} else if k[0] == 'f' && k[1]&0x80 != 0 {
+						if len(it.Value()) != 80 {
+							t.Fatal("incorrect recovery header length")
+						}
+						headers++
 					} else if k[0] == 'f' {
 						frames++
 					}
 				}
 			}
-			if keys != 171 || logs != int(170-earliest) || frames != logs+1 {
-				t.Fatal(keys, logs, frames)
+			if keys != 171 || logs != int(170-earliest) || frames != logs+1 || headers != logs {
+				t.Fatal(keys, logs, frames, headers)
 			}
 			b, e := newStateBatch(db.db, head, head.Policy)
 			if e != nil {

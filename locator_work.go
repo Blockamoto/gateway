@@ -100,6 +100,9 @@ func (f *fieldRunner) readLocatorSources(ctx context.Context, v blockHashLookup)
 		if !isLocator(t.ID) || t.State == "error" {
 			continue
 		}
+		if f.restored && trackRole(t.fieldRunTrack) == outputSpend && t.Owner == "" && !t.Secondary {
+			continue
+		}
 		h, err := readLocatorHead(f.pin, t.ID)
 		if err == nil {
 			err = h.checkCoverage(ctx, f.pin, v)

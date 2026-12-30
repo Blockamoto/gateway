@@ -14,26 +14,28 @@ import (
 // verified tip and *all* interested tracks. A newly mined block can overtake
 // a backfill without sharing its cursor. Raw acquisition has its own worker.
 type fieldRunner struct {
-	replay     [2]replayKeys
-	source     *transactionReader
-	service    *tableSegments
-	engine     *fieldRuntime
-	pin        tableStorePin
-	view       fieldRunView
-	tip        int64
-	anchor     string
-	raw        rawRangeRun
-	shares     []fieldShare
-	phase      map[string]bool
-	retry      map[string]time.Time
-	blockRetry map[string]time.Time // source changes reset these waits only
-	lookups    map[string]string
-	snapshots  bitcoinFieldResult
-	shortStamp os.FileInfo
-	locators   map[string]locatorHead
-	coinStore  *tableStateDB
-	coinHead   stateHead
-	coinFork   int64
+	replay      [2]replayKeys
+	source      *transactionReader
+	service     *tableSegments
+	engine      *fieldRuntime
+	pin         tableStorePin
+	view        fieldRunView
+	tip         int64
+	anchor      string
+	raw         rawRangeRun
+	shares      []fieldShare
+	phase       map[string]bool
+	retry       map[string]time.Time
+	blockRetry  map[string]time.Time // source changes reset these waits only
+	lookups     map[string]string
+	snapshots   bitcoinFieldResult
+	shortStamp  os.FileInfo
+	locators    map[string]locatorHead
+	coinStore   *tableStateDB
+	coinHead    stateHead
+	coinFork    int64
+	restored    bool
+	undoChecked bool
 }
 type fieldShare struct {
 	id          string
@@ -141,6 +143,21 @@ func (f *fieldRunner) readSources(ctx context.Context) ([]tableSegmentStatus, er
 		return nil, fmt.Errorf("the verified header tip is unavailable")
 	}
 	f.tip, f.anchor = tip, x.HashDisplay
+	f.restored = false
+	if f.source != nil {
+		// The original plans can extend past a shortened chain. Rewind
+		// first, before classifying those longer sources as unavailable.
+		if f.coinFork < f.coinHead.tip().Height {
+			return nil, nil
+		}
+		p := f.source.pin
+		if f.coinFork >= 0 && p.book.commonThrough() > tip {
+			if err := p.withUndoPrefix(ctx, v, func(u undoColumnView) error { return u.checkBoundary(ctx, p) }); err != nil {
+				return nil, err
+			}
+			f.restored = true
+		}
+	}
 	if e = f.readLocatorSources(ctx, v); e != nil {
 		return nil, e
 	}
@@ -340,6 +357,14 @@ func (f *fieldRunner) candidate(index int, list []tableSegmentStatus) (fieldCand
 		first = max(first, end-int64(t.Keep)+1)
 	}
 	row.Target, row.First = end, first
+	if f.restored && trackRole(t) != 0 && t.Owner == "" && !t.Secondary && end <= f.tip {
+		row.Through, row.State = end, "complete"
+		row.Message = fmt.Sprintf("Recovered Chain State through block %d. Later history is outside the selected chain.", end)
+		if t.Follow {
+			row.State = "following"
+		}
+		return fieldCandidate{index: index, at: end + 1, end: end}, nil
+	}
 	if t.ID == coinTrack {
 		return f.coinCandidate(index, end)
 	}
@@ -848,6 +873,12 @@ func (f *fieldRunner) turn(ctx context.Context) (bool, error) {
 	}
 	if f.source != nil && f.coinFork < f.coinHead.tip().Height {
 		return true, f.recoverTransactions(ctx)
+	}
+	if f.source != nil && !f.undoChecked {
+		if err := f.prepareUndoHeaders(ctx); err != nil {
+			return false, err
+		}
+		f.undoChecked = true
 	}
 	c := f.choose(list)
 	if c == nil {

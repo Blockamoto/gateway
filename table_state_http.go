@@ -128,6 +128,9 @@ func (a *app) readCoinReport(ctx context.Context, q *coinRequest, revision strin
 	}
 	defer v.close()
 	r.Tip = v.headerCount - 1
+	if r.SourceHeight != nil && *r.SourceHeight > r.Tip {
+		*r.SourceHeight = r.Tip
+	}
 	if r.Tip >= 0 {
 		x, e := v.at(r.Tip)
 		if e != nil || !x.LocalHeader {
@@ -267,7 +270,8 @@ func (a *app) readCoinReport(ctx context.Context, q *coinRequest, revision strin
 			return nil
 		}
 		if h.Policy.positionsOnly() {
-			if e := p.hydrate(ctx, v, m, &coin); e != nil {
+			rows := chainStateRows{pin: p, undo: undoColumnView{db: d.db, through: tip.Height}}
+			if e := rows.hydrate(ctx, v, m, &coin); e != nil {
 				return e
 			}
 		}

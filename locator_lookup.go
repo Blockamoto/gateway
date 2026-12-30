@@ -28,6 +28,10 @@ type locatorMatch struct {
 // repeated transaction IDs at different heights. Do not collapse those, or
 // return the first one as an unambiguous answer.
 func (h locatorHead) search(ctx context.Context, p tableStorePin, v blockHashLookup, txid string, vout *uint32) ([]locatorMatch, error) {
+	return h.searchWithin(ctx, p, v, txid, vout, undoColumnView{})
+}
+
+func (h locatorHead) searchWithin(ctx context.Context, p tableStorePin, v blockHashLookup, txid string, vout *uint32, recovered undoColumnView) ([]locatorMatch, error) {
 	rows := []locatorMatch{}
 	width := locatorKeyWidth(h.ID)
 	if width == 0 || (h.ID == locatorSpenders) != (vout != nil) || !recipeStoreHashValid(txid) {
@@ -41,11 +45,18 @@ func (h locatorHead) search(ctx context.Context, p tableStorePin, v blockHashLoo
 		key = binary.BigEndian.AppendUint32(key, *vout)
 	}
 	seen := make(map[[3]int64]bool)
-	if err = h.checkSearchTip(v); err != nil {
-		return nil, err
+	if recovered.db == nil {
+		if err = h.checkSearchTip(v); err != nil {
+			return nil, err
+		}
+	} else if h.ID != locatorSpenders || p.book == nil || p.book.Spends.Revision != h.Revision || recovered.through != v.headerCount-1 {
+		return nil, errLocatorStale
 	}
 	err = h.visitSearch(ctx, p, key, func(data []byte) error {
 		height := int64(binary.BigEndian.Uint32(data[width:]))
+		if recovered.db != nil && height > recovered.through {
+			return nil
+		}
 		tx := int(binary.BigEndian.Uint16(data[width+4:]))
 		piece, err := h.searchPiece(height)
 		if err != nil {
@@ -75,6 +86,9 @@ func (h locatorHead) search(ctx context.Context, p tableStorePin, v blockHashLoo
 			return errLocatorStale
 		}
 		row := locatorMatch{Height: height, Hash: t.HashDisplay, Tx: tx, From: piece.From, To: piece.To}
+		if recovered.db != nil {
+			row.To = min(row.To, recovered.through)
+		}
 		child := -1
 		if vout != nil {
 			child = int(binary.BigEndian.Uint16(data[width+6:]))
@@ -114,27 +128,39 @@ func (h locatorHead) search(ctx context.Context, p tableStorePin, v blockHashLoo
 
 // No body acquisition or network activity while holding the chain or folder
 // locks. The result may outlive the lock, so the caller rechecks its target.
-func (a *app) locatorSearch(ctx context.Context, id, txid string, vout *uint32) ([]locatorMatch, locatorHead, error) {
+func (a *app) locatorSearch(ctx context.Context, id, txid string, vout *uint32) ([]locatorMatch, locatorStatus, error) {
 	a.headerChainMu.RLock()
 	defer a.headerChainMu.RUnlock()
 	gatewayIndexFolderMu.RLock()
 	defer gatewayIndexFolderMu.RUnlock()
-	var h locatorHead
+	var status locatorStatus
 	p, err := a.pinTableStoreLocked()
 	if err != nil {
-		return nil, h, err
+		return nil, status, err
 	}
-	h, err = readLocatorHead(p, id)
+	h, err := readLocatorHead(p, id)
 	if err != nil || len(h.Pieces) == 0 {
-		return []locatorMatch{}, h, err
+		return []locatorMatch{}, h.status(), err
 	}
 	v, err := a.openBlockHashesLocked()
 	if err != nil {
-		return nil, h, err
+		return nil, status, err
 	}
 	defer v.close()
 	rows, err := h.search(ctx, p, v, txid, vout)
-	return rows, h, err
+	status = h.status()
+	if errors.Is(err, errLocatorStale) && p.sharedSpends(id) {
+		if e := p.pinTransactions(); e != nil {
+			return nil, status, e
+		}
+		err = p.withUndoPrefix(ctx, v, func(u undoColumnView) error {
+			status = h.recoveredStatus(u.through)
+			var e error
+			rows, e = h.searchWithin(ctx, p, v, txid, vout, u)
+			return e
+		})
+	}
+	return rows, status, err
 }
 
 type locatorRead struct {

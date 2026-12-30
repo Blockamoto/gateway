@@ -113,7 +113,7 @@ func (r *outputRow) column(s *bitcoinFieldSet) error {
 
 // Authenticate only the selected immutable objects. This is a point read,
 // never a trigger for the cold history recheck, a download or a run.
-func (r *outputRow) readColumns(ctx context.Context, p tableStorePin) error {
+func (r *outputRow) readColumns(ctx context.Context, p tableStorePin, recovered undoColumnView) error {
 	var budget int64 = 256 << 20
 	for _, live := range []bool{true, false} {
 		p.live = live
@@ -145,7 +145,7 @@ func (r *outputRow) readColumns(ctx context.Context, p tableStorePin) error {
 			if budget < 0 {
 				return fmt.Errorf("overlapping output ranges exceed the local read budget")
 			}
-			s, _, e := h.openChunkRef(ctx, p, ref)
+			s, e := recovered.open(ctx, p, &h, ref)
 			if e != nil {
 				return e
 			}
@@ -160,7 +160,7 @@ func (r *outputRow) readColumns(ctx context.Context, p tableStorePin) error {
 	return nil
 }
 
-func (r *outputRow) join(ctx context.Context, p tableStorePin, v blockHashLookup, t blockTarget, spends locatorHead) error {
+func (r *outputRow) join(ctx context.Context, p tableStorePin, v blockHashLookup, t blockTarget, spends locatorHead, recovered undoColumnView) error {
 	s, e := spends.position(ctx, p, t)
 	if e != nil && !errors.Is(e, errLocatorMissing) {
 		return e
@@ -197,7 +197,7 @@ func (r *outputRow) join(ctx context.Context, p tableStorePin, v blockHashLookup
 			return e
 		}
 	}
-	if e = r.readColumns(ctx, p); e != nil {
+	if e = r.readColumns(ctx, p, recovered); e != nil {
 		return e
 	}
 	if r.PositionSource == "" {
@@ -232,10 +232,10 @@ func (r *outputRow) join(ctx context.Context, p tableStorePin, v blockHashLookup
 			r.TxID = id
 		}
 	}
-	return r.resolveSpend(ctx, p, v, spends)
+	return r.resolveSpend(ctx, p, v, spends, recovered)
 }
 
-func (r *outputRow) resolveSpend(ctx context.Context, p tableStorePin, v blockHashLookup, h locatorHead) error {
+func (r *outputRow) resolveSpend(ctx context.Context, p tableStorePin, v blockHashLookup, h locatorHead, recovered undoColumnView) error {
 	r.State = "unknown"
 	if r.Height == 0 || r.excluded {
 		r.State = "excluded"
@@ -247,17 +247,19 @@ func (r *outputRow) resolveSpend(ctx context.Context, p tableStorePin, v blockHa
 		}
 		return nil
 	}
-	if e := h.checkCoverage(ctx, p, v); e != nil {
-		return e
+	if recovered.db == nil {
+		if e := h.checkCoverage(ctx, p, v); e != nil {
+			return e
+		}
 	}
 	n := uint32(r.Vout)
-	matches, e := h.search(ctx, p, v, r.TxID, &n)
+	matches, e := h.searchWithin(ctx, p, v, r.TxID, &n, recovered)
 	if e != nil {
 		return e
 	}
 	for _, span := range h.coverage() {
 		if span.From <= r.Height && r.Height <= span.To {
-			through := span.To
+			through := min(span.To, r.Tip)
 			r.Through = &through
 			r.Mask |= outputSpend
 			break
@@ -343,7 +345,12 @@ func (a *app) savedOutput(ctx context.Context, height int64, tx, vout int) (outp
 		return row, e
 	}
 	row = outputRow{Height: height, Tx: tx, Vout: vout, Hash: t.HashDisplay, Tip: v.headerCount - 1}
-	if e = row.join(ctx, p, v, t, h); e != nil {
+	if p.book != nil && p.book.commonThrough() > row.Tip {
+		e = p.withUndoPrefix(ctx, v, func(u undoColumnView) error { return row.join(ctx, p, v, t, h, u) })
+	} else {
+		e = row.join(ctx, p, v, t, h, undoColumnView{})
+	}
+	if e != nil {
 		return outputRow{}, e
 	}
 	return row, nil

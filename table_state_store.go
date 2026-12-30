@@ -504,6 +504,9 @@ func (d *tableStateDB) writeStateBatch(ctx context.Context, p tableStorePin, b *
 	if e != nil {
 		return e
 	}
+	if e = b.saveUndoHeaders(ctx, p, batch); e != nil {
+		return e
+	}
 	size := int64(len(batch.Dump()))
 	// Journal frame headers plus manifest and flush headroom. Physical writes
 	// also reserve their actual sizes, including replacement tables.

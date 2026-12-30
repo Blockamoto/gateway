@@ -49,6 +49,7 @@ var errIncompleteTransactions = errors.New("Chain State needs continuous Spends,
 // Never reuse data across folder changes, writes or separate HTTP requests.
 type chainStateRows struct {
 	pin       tableStorePin
+	undo      undoColumnView
 	directory transactionCache
 	chunks    [2]struct {
 		plan *tableSegmentHead
@@ -85,9 +86,9 @@ func (r *chainStateRows) fields(ctx context.Context, row *outputRow) error {
 		if outputColumnRoles(h.Plan.Fields) == outputScript {
 			slot = &r.chunks[1]
 		}
-		if slot.plan != h || slot.set == nil || slot.set.meta.From != ref.From || slot.set.meta.To != ref.To {
+		if slot.plan != h || slot.set == nil || slot.set.meta.From != ref.From || slot.set.meta.To < row.Height {
 			slot.plan, slot.set = nil, nil
-			set, _, err := h.openChunkRef(ctx, p, ref)
+			set, err := r.undo.open(ctx, p, h, ref)
 			if err != nil {
 				return err
 			}

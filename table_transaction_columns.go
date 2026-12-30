@@ -39,6 +39,9 @@ func (p tableStorePin) savedPage(h *tableSegmentHead, hash string) ([]byte, erro
 }
 
 func (p tableStorePin) rangeColumn(ctx context.Context, ref tableSegmentRef, fields bitcoinFields) (*bitcoinFieldSet, error) {
+	return p.rangeColumnWithHeaders(ctx, ref, fields, nil)
+}
+func (p tableStorePin) rangeColumnWithHeaders(ctx context.Context, ref tableSegmentRef, fields bitcoinFields, headers []byte) (*bitcoinFieldSet, error) {
 	if e := ctx.Err(); e != nil {
 		return nil, e
 	}
@@ -50,7 +53,14 @@ func (p tableStorePin) rangeColumn(ctx context.Context, ref tableSegmentRef, fie
 	if file.slot.from != ref.From || file.slot.to != ref.To || file.slot.fields != outputColumnRoles(fields) || file.Size() > ref.Bytes {
 		return nil, errTableSegmentDamage
 	}
-	return p.openColumnsLocked(ctx, file, ref, fields, int(file.Size()))
+	if headers == nil {
+		return p.openColumnsLocked(ctx, file, ref, fields, int(file.Size()))
+	}
+	raw, err := p.readColumnChunk(file, ref, int(file.Size()))
+	if err != nil {
+		return nil, err
+	}
+	return p.decodeColumnImage(ctx, ref, fields, int(file.Size()), raw, headers)
 }
 func (p tableStorePin) checkRangeColumn(r tableSegmentRef) error {
 	b, e := p.txReadBytes(r.Hash, r.From, txColumns, r.Bytes)

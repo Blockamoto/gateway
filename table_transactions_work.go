@@ -110,6 +110,9 @@ func (f *fieldRunner) newSecondaryBatch() (*stateBatch, error) {
 	}
 	b.program = reviewedPrograms[coinTrack]
 	b.source = f.source
+	if f.restored {
+		b.source.undo = undoColumnView{db: f.coinStore.db, through: f.tip}
+	}
 	return b, nil
 }
 

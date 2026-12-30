@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"mime"
 	"net/http"
@@ -66,6 +67,16 @@ func (h locatorHead) status() locatorStatus {
 	return s
 }
 
+// A recovered Spends range has a checked, continuous permanent prefix.
+// Byte and row counts describe the retained files, including later data.
+func (h locatorHead) recoveredStatus(tip int64) locatorStatus {
+	s := h.status()
+	s.Coverage = []bitcoinSpan{{0, tip}}
+	s.Permanent = []bitcoinSpan{{0, tip}}
+	s.Message = fmt.Sprintf("Recovered through block %d. Stored totals include later history.", tip)
+	return s
+}
+
 func (a *app) locatorInventory(ctx context.Context) ([]locatorStatus, error) {
 	a.headerChainMu.RLock()
 	defer a.headerChainMu.RUnlock()
@@ -88,6 +99,17 @@ func (a *app) locatorInventory(ctx context.Context) ([]locatorStatus, error) {
 			err = h.checkCoverage(ctx, p, v)
 			if err == nil {
 				s = h.status()
+			} else if errors.Is(err, errLocatorStale) && p.sharedSpends(id) {
+				if err = p.pinTransactions(); err == nil {
+					err = p.withUndoPrefix(ctx, v, func(u undoColumnView) error {
+						s = h.recoveredStatus(u.through)
+						return nil
+					})
+					if err == nil {
+						out = append(out, s)
+						continue
+					}
+				}
 			}
 		}
 		if err != nil {
@@ -164,7 +186,7 @@ func (a *app) handleLocators(w http.ResponseWriter, r *http.Request) {
 				message = "No matching spend in the saved ranges. The output’s spend status is unknown."
 			}
 		}
-		writeJSON(w, map[string]any{"state": state, "id": q.ID, "coverage": h.coverage(), "message": message, "matches": rows})
+		writeJSON(w, map[string]any{"state": state, "id": q.ID, "coverage": h.Coverage, "message": message, "matches": rows})
 		return
 	}
 	result, err := a.readLocator(ctx, q)

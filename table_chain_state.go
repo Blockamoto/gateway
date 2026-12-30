@@ -84,7 +84,7 @@ func (q chainStateQuery) read(ctx context.Context, d *tableStateDB, h stateHead,
 	}
 	page := &chainStatePage{Entries: make([]coinLookup, 0, chainStatePageSize)}
 	var last string
-	rows := chainStateRows{pin: p}
+	rows := chainStateRows{pin: p, undo: undoColumnView{db: d.db, through: h.tip().Height}}
 	for it.Next() {
 		if err := ctx.Err(); err != nil {
 			return nil, err

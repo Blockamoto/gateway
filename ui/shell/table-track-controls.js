@@ -6,6 +6,7 @@
   const height=n=>Number.isSafeInteger(n)&&n>=0&&n<=2147483647;
   const running=s=>s.busy||s.following||s.managed||s.admitting;
   const active=(state,key)=>key==='arm'?state.armed:state.live;
+  const followsRaw=(s,raw)=>!!raw?.armed&&s.id!=='source.block'&&!s.locator&&!s.coin&&!s.header;
   const keepText=n=>n?'Latest '+number(n)+(n===1?' block':' blocks'):'Keep all';
   function liveSettings({doc,node,button,layout,jobs,ranges,tip,apply}){
     // Only remember a block count. Arming, enabling Live and starting work
@@ -57,8 +58,9 @@
         return !changed;
       }
       const states=editing.map(({id})=>jobs.state(id));
+      const raw=jobs.state('source.block');
       const changed=editing.some(({id,token},i)=>ranges.token(id)!==token||!states[i].available||
-        !states[i].armed||states[i].historyFrom!=null);
+        !states[i].armed||states[i].historyFrom!=null||states[i].liveLocked||followsRaw(states[i],raw));
       const busy=states.some(running),n=value();
       const invalid=field.validity.badInput||field.value!==''&&(!/^\d+$/.test(field.value)||!Number.isInteger(n)||n<1||n>keepLimit);
       const fixed=states.some(s=>s.fixedInputs);
@@ -87,13 +89,19 @@
       headerEdit=null;
       save.hidden=false;
       const armed=track.controlIds.map(id=>jobs.state(id)).filter(s=>s.armed&&s.available);
-      const states=armed.filter(s=>s.historyFrom==null);
+      // A group can contain both a standalone lookup and output columns
+      // whose Live limit is currently owned by Raw Blocks.
+      const raw=jobs.state('source.block');
+      const eligible=armed.filter(s=>s.historyFrom==null);
+      const states=eligible.filter(s=>!s.liveLocked&&!followsRaw(s,raw));
       if(!states.length)return;
       editing=states.map(({id})=>({id,token:ranges.token(id)}));
       const n=common(states),any=states.some(s=>s.live);
       heading.textContent='Live · '+track.label;
       context.textContent=(track.group?'Applies to '+number(states.length)+(states.length===1?' armed field. ':' armed fields. '):'')+
-        (states.length!==armed.length?'Fields that need continuous history stay off. ':'')+
+        (eligible.length!==armed.length?'Fields that need continuous history stay off. ':'')+
+        (eligible.some(s=>followsRaw(s,raw))?'Fields following Raw Blocks keep its Live setting. ':'')+
+        (eligible.some(s=>s.liveLocked)?'Running tracks keep their settings. ':'')+
         (n==null?'These fields have different limits. Saving applies one setting to all of them.':'');
       context.hidden=!context.textContent;
       label.hidden=help.hidden=states.every(s=>s.coin);
@@ -419,6 +427,9 @@
         'UTXO Set processes every block from genesis, even with a later Global In. A gap pauses the set. Other tracks keep their own ranges.':
         chosen.some(f=>jobs.state(f.id).historyFrom!=null)?
         'History fields start at their required first block, even when Global In is later. Check each range before starting. A gap pauses that field.':chosen.length?
+        chosen.every(f=>f.historyHint||f.id==='locators.spenders')?
+          [chosen.some(f=>f.locator)?'TXO Spender Index links outputs to spending inputs.':'',
+            chosen.some(f=>f.historyHint)?'Selected output fields keep their history even after a spend.':''].filter(Boolean).join(' '):
         chosen.some(f=>f.locator)?
           (jobs.state('source.block').armed?'Keep raw blocks in their original order. ':'Positions alone do not retain block bytes. ')+
           'Each locator track keeps its own range. Transaction Locators include an ID lookup.':
@@ -650,7 +661,6 @@
       const members=track.controlIds.map(id=>states.get(id));
       const raw=states.get('source.block');
       const isRaw=members.length===1&&members[0].id==='source.block';
-      const followsBlocks=!!raw?.armed&&!isRaw&&members.every(s=>!s.locator&&!s.coin&&!s.header);
       track.row.dataset.storage=isRaw?'blocks':members.every(s=>s.coin)?'state':members.every(s=>s.locator)?'locator':'extract';
       const available=members.filter(s=>s.available),label=track.label;
       if(track.range)ranges.updateButton(track);
@@ -658,6 +668,7 @@
         const control=track[key],arm=key==='arm';
         if(!control)continue;
         const valid=arm?available:available.filter(s=>s.armed&&s.historyFrom==null);
+        const followsBlocks=!arm&&(valid.length?valid:members).every(s=>followsRaw(s,raw));
         const history=!arm&&available.some(s=>s.historyFrom!=null);
         const selected=valid.filter(s=>active(s,key)).length;
         const all=selected>0&&selected===valid.length;
@@ -673,9 +684,11 @@
           !valid.length?'Arm a field before enabling Live · '+limit:verb+' '+label+
             (arm?' · Start is separate':' · '+limit+' · Only a local Through stops Live'+
               (history?' · Excludes fields that need history':''));
-        if(valid.length&&valid.every(s=>arm?s.armLocked:s.liveLocked)){
+        if(valid.length&&valid.every(s=>arm?s.armLocked:s.liveLocked||followsRaw(s,raw))){
           control.disabled=true;
-          control.title='Use indexing status to stop this track before changing it.';
+          control.title=!arm&&valid.some(s=>followsRaw(s,raw))?
+            'Use Raw Blocks for fields that follow it. Running tracks keep their Live settings.':
+            'Use indexing status to stop this track before changing it.';
         }
         if(arm&&available.length===1&&available[0].id==='blocks.transaction_count'&&(raw?.armed||raw?.coverage?.length)){
           control.title='Included with Raw Blocks. Arm to extract a separate count that survives block removal.';

@@ -836,21 +836,25 @@ async function main(){
     cold.destroy();
   }
   {
-    // The Table catalogue stays complete. Only explicit requests or
-    // independent jobs appear in the Timeline presentation.
+    // Output history has permanent Timeline rows, independent of selection,
+    // Table visibility and any older saved pins. Other fields remain opt-in.
     const f=fixture(),j=f.jobs;
     const all=GatewayTableTimeline.catalogue({hidden:[],fields:[]});
-    const subset=all.filter(row=>['source.block','blocks.transaction_count','outputs.value_sats','blocks.height','blocks.block_hash'].includes(row.id));
+    const subset=all.filter(row=>['source.block','blocks.transaction_count','outputs.value_sats','outputs.script_pubkey','blocks.height','blocks.block_hash'].includes(row.id));
     j.sync(subset);
     const visible=(...pins)=>GatewayTableTimeline.timelineRows(subset,new Set(pins),j.hasWork).map(f=>f.id);
     j.storedRaw([span(0,3)]);
     assert.deepEqual(j.state('blocks.transaction_count').coverage,[span(0,3)]);
-    assert.deepEqual(visible(),['source.block']);
-    assert.deepEqual(visible('blocks.height','blocks.block_hash',amount.id),['source.block',amount.id]);
+    const standard=['source.block',amount.id,'outputs.script_pubkey'];
+    assert.deepEqual(visible(),standard);
+    assert.deepEqual(visible('blocks.height','blocks.block_hash',amount.id,'outputs.script_pubkey'),standard);
+    assert.deepEqual(visible('blocks.transaction_count'),['source.block','blocks.transaction_count',...standard.slice(1)]);
+    assert.equal(j.state(amount.id).armed,false);
+    assert.equal(j.state('outputs.script_pubkey').armed,false);
     j.arm(amount.id,true);
-    assert.deepEqual(visible(),['source.block',amount.id]);
+    assert.deepEqual(visible(),standard);
     j.arm(amount.id,false);
-    assert.deepEqual(visible(),['source.block']);
+    assert.deepEqual(visible(),standard);
     assert.equal(f.posts.length,0);
     j.destroy();
   }

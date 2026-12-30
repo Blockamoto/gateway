@@ -130,12 +130,17 @@
       const source=fields.get(id),target=fields.get(before);
       if(!source||before===id||!(group===source.f.group||categories.has(group)||blockSource(id)&&group==='sources-after')||
         before&&target?.group!==group)return false;
-      // Keep hidden columns in the layout so that toggling visibility never
-      // moves a field back to a different category.
+      // The first move after a regroup writes the whole destination order.
+      // Drop older placements for those visible siblings so the reader's
+      // first-occurrence rule cannot put them back after a restart. Preserve
+      // hidden fields and assignments to other categories.
+      const siblings=groups.get(group)||[],placed=new Set(siblings.map(f=>f.id));
+      placed.add(id);
       const updated=new Map();
-      for(const [parent,ids] of order)updated.set(parent,ids.filter(item=>item!==id));
+      for(const [parent,ids] of order)
+        updated.set(parent,ids.filter(item=>parent===group?item!==id:!placed.has(item)));
       const items=updated.get(group)||[];
-      for(const item of groups.get(group)||[])if(item.id!==id&&!items.includes(item.id))items.push(item.id);
+      for(const item of siblings)if(item.id!==id&&!items.includes(item.id))items.push(item.id);
       // Returning home restores the default pair without relocating the other source.
       const at=before?items.indexOf(before)+(after?1:0):
         blockSource(id)&&group==='sources'?(id==='source.block'&&items[0]==='source.header'?1:0):items.length;

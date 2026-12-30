@@ -1,14 +1,13 @@
-/* Source choices remain visible when lower-level Bitcoin fields are collapsed. */
+/* UTXO choices stay independent of the Transactions history tracks. */
 .tf-tracks .tf-output-options{
   display:flex;flex-wrap:wrap;align-items:center;gap:5px 22px;padding:7px 12px 7px 22px;
   border-bottom:1px solid var(--line);background:var(--bg);font-size:11px;
 }
-.tf-tracks :is(.tf-output-settings,.tf-output-history){display:flex;gap:4px 12px;flex-wrap:wrap;align-items:center}
+.tf-tracks .tf-output-settings{display:flex;gap:4px 12px;flex-wrap:wrap;align-items:center}
 .tf-tracks .tf-option-label{color:var(--muted);font-weight:600}
 .tf-tracks .tf-output-settings label{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;cursor:pointer}
 .tf-tracks .tf-output-settings input{width:13px;height:13px;margin:0;accent-color:var(--accent)}
 .tf-tracks .tf-output-settings label:has(:disabled){color:var(--muted);cursor:default}
-#index-timeline .tf-tracks .tf-output-add,
 #index-timeline .tf-tracks .presentation-heading :is(.tf-recipe-launch,.tf-recipe-link){
   min-height:0;flex:none;font-size:11px;line-height:1.2;padding:3px 5px;color:var(--accent);
   border:1px solid var(--line);border-radius:4px;background:var(--panel);height:auto
@@ -19,8 +18,8 @@
 #index-timeline .tf-tracks .presentation-heading button.tf-recipe-link:hover{color:var(--accent);border-color:var(--line)}
 @media(max-width:600px){
   .tf-tracks .tf-output-options{padding:6px 9px;font-size:10px}
-  .tf-tracks :is(.tf-output-settings,.tf-output-history){gap:4px 8px}
-  #index-timeline .tf-tracks .tf-output-add,.tf-tracks .tf-output-settings label{min-height:28px}
+  .tf-tracks .tf-output-settings{gap:4px 8px}
+  .tf-tracks .tf-output-settings label{min-height:28px}
   #index-timeline .tf-tracks .tf-track-group[data-track-group=blocks] .tf-branch-count{display:none}
 }
 /* Field tracks and sections use the same axis and scroll surface as the ruler. */
@@ -299,8 +298,11 @@
   .tf-range-editor .tf-range-presets button{padding:4px}
 }
 
-/* Retain a legible source name beside all three controls on small screens.
-   Two lines fit in a touch row. Desktop heights remain user-adjustable. */
+/* Reserve the second indentation level and recipe link in the same column
+   as the ruler, source rows and horizontal scrollbar. */
+@media(min-width:461px){
+  #index-timeline:not([data-timeline-collapsed=true]):has(.tf-tracks [data-track-group=transactions]){--track-label:286px}
+}
 #index-timeline .tf-tracks .tf-track-group .tf-branch-toggle{gap:5px}
 #index-timeline .tf-tracks .tf-track-group .tf-branch-count{flex:none}
 #index-timeline .tf-track-actions .timeline-track-switch[aria-pressed=true][data-switch=arm]:not(:hover){
@@ -312,6 +314,7 @@
 }
 .tf-review-fields li strong:empty{display:none}
 @media(max-width:460px){
+  #index-timeline:not([data-timeline-collapsed=true]):has(.tf-tracks [data-track-group=transactions]){--track-label:min(236px,65vw)}
   #index-timeline .tf-tracks{--tf-inset:2px;--tf-indent:8px;--tf-axis:7px}
   #index-timeline .tf-tracks .tf-branch-toggle[aria-expanded]::before{margin-left:0}
   /* Center the grip on its tree column without shrinking its touch target. */
@@ -335,6 +338,11 @@
     max-height:2.5em;white-space:normal;overflow:hidden;overflow-wrap:anywhere
   }
   #index-timeline .tf-tracks .tf-track-group .tf-branch-toggle{gap:3px}
+}
+@media(max-width:355px) and (pointer:coarse){
+  #index-timeline .tf-tracks [data-track-children=transactions] .presentation-heading .tf-track-name{
+    -webkit-line-clamp:3;font-size:10px;line-height:1.15;max-height:3.5em
+  }
 }
 
 .tf-track-confirm .tf-peer-review{padding:8px 10px;margin-bottom:10px;border:1px solid var(--line);border-radius:5px}

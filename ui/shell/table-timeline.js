@@ -8,11 +8,16 @@
   const span=({from,to})=>({start_height:from,end_height:to});
   // Give headers a presentation slot without registering a Table field job.
   const headerRow=Object.freeze({id:'source.header',name:'Block Headers',group:'sources'});
-  // Timeline shows independent work. The Bitcoin hierarchy and visibility
-  // settings belong to Table. Optional extractions are flat under Blocks.
+  // A Timeline home is independent of the Table scope and the storage key.
+  // Showing output history here must never start a job or select UTXO options.
+  const transactionTracks=new Map([
+    ['locators.spenders',{}],
+    ['outputs.value_sats',{name:'Value',historyHint:'Keep values in satoshis for spent and unspent outputs.'}],
+    ['outputs.script_pubkey',{name:'Locking Script',historyHint:'Keep locking scripts for spent and unspent outputs.'}]
+  ]);
   function timelineRows(columns,pinned,hasWork){
     return columns.filter(f=>f.group!=='headers'&&
-      (f.sourceKey||f.member||f.child||pinned.has(f.id)||hasWork(f.id)));
+      (transactionTracks.has(f.id)||f.sourceKey||f.member||f.child||pinned.has(f.id)||hasWork(f.id)));
   }
   // Work with exact saved spans, never the requested window or a peer tip.
   // Source layers form the background. Earlier field tips paint last, so
@@ -70,15 +75,17 @@
   function mount(layout,{doc,node,button,open,inspect,workbook,refresh}){
     const {host,drawLane,redraw,expand,reveal,showTable,markedRange,viewRange}=layout;
     const titles={...win.GatewayBitcoinSheet.titles,headers:'Header',sources:'Bitcoin data',saved:'Saved data'};
-    const preference='gateway.table.track-disclosure.v1';
+    const preference='gateway.table.track-disclosure.v2';
     const branches=new Map(),tracks=new Map(),fields=new Map();
-    let model,structure='',lanes=[],columns=[],visible=[],expanded=new Set(['blocks']),lastSource='';
+    let model,structure='',lanes=[],columns=[],visible=[],expanded=new Set(['blocks','transactions']),lastSource='';
     const extractionKey='gateway.table.extraction-tracks.v1'+(win.GatewayChildTracks?.namespace||'');
     const pinned=new Set();
     try{
-      const saved=JSON.parse(win.localStorage.getItem(preference));
+      const current=win.localStorage.getItem(preference);
+      const saved=JSON.parse(current??win.localStorage.getItem('gateway.table.track-disclosure.v1'));
       if(Array.isArray(saved))expanded=new Set(saved.filter(x=>typeof x==='string'&&
-        (x==='blocks'||x==='indexes'||x==='saved'||x.startsWith('category:')||x.startsWith('child:'))));
+        (x==='blocks'||x==='transactions'||x==='indexes'||x==='saved'||x.startsWith('category:')||x.startsWith('child:'))));
+      if(current==null)expanded.add('transactions');
     }catch{}
     try{
       const stored=JSON.parse(win.localStorage.getItem(extractionKey));
@@ -151,8 +158,11 @@
     });
     const recipes=win.GatewayIndexRecipes?.create({doc,node,button,jobs,layout,workbook});
     const tools=node('div',null,'tf-ruler-tools');
+    // A collapsed parent can hide an expanded child. In that case the
+    // toolbar should expand the tree on the first click.
+    const anyOpen=()=>Array.from(branches.values()).some(b=>!b.items.hidden&&!b.row.closest('[data-track-children][hidden]'));
     const fold=button('fold-tracks',null,()=>{
-      const show=!Array.from(branches.keys()).some(id=>expanded.has(id));
+      const show=!anyOpen();
       for(const id of branches.keys())disclose(id,show);
       saveDisclosure();redraw();
     },'Collapse or expand all sections');
@@ -173,7 +183,7 @@
       if(on)expanded.add(group);else expanded.delete(group);
       branch.toggle.setAttribute('aria-expanded',String(on));
       branch.items.hidden=!on;
-      const allClosed=!Array.from(branches.keys()).some(id=>expanded.has(id));
+      const allClosed=!anyOpen();
       fold.dataset.closed=String(allClosed);
       fold.title=allClosed?'Expand all sections':'Collapse all sections';
       fold.setAttribute('aria-label',fold.title);
@@ -194,7 +204,7 @@
       if(!field?.key||field.group==='headers'||field.headerIdentity)return null;
       const state=jobs.state(id);
       if(!state.available||!state.column&&!field.formula)return null;
-      if(field.member||jobs.hasWork(id))return 'view';
+      if(transactionTracks.has(id)||field.member||jobs.hasWork(id))return 'view';
       return pinned.has(id)?'hide':'add';
     }
     function chooseTrack(id,expected){
@@ -285,11 +295,12 @@
         showTable();
         if(f.child)win.GatewayTableChildren.edit(f.child.name);
         else inspect(f);
-      },f.coin?'Check unspent outputs':f.locator?'Look up a saved position · '+f.name:'Inspect '+description+(f.formula?' formula':''),'tf-track-name');
+      },f.coin?'Check unspent outputs':f.locator?'Look up a saved position · '+f.name:
+        'Inspect '+description+(f.formula?' formula':'')+(f.historyHint?' · '+f.historyHint:''),'tf-track-name');
       const access=win.GatewayExpressions.access(f.member||f);
       const historyFrom=f.coin?0:jobs.state(f.id).historyFrom;
       const hint=raw?'Keep complete Bitcoin blocks for the selected range.':
-        f.locator||f.coin?f.detail:access.label+' · '+access.detail;
+        f.locator||f.coin?f.detail:f.historyHint||access.label+' · '+access.detail;
       const badge=node('span',null,'tf-track-access');
       const glyph=historyFrom==null?'M14 2 4 14h7l-1 8 10-12h-7z':
         'M3 4v6h6M3 10a9 9 0 1 1 2 8M12 7v5l4 2';
@@ -341,7 +352,18 @@
     function addBlocks(parent){
       const items=branch(parent,'blocks',0,titles.blocks,0);
       let total=0;
-      for(const f of positions.rows('sources')){addField(items,f,1);total++;}
+      // Keep the existing UTXO row outside Transactions. Its settings and
+      // recovery state belong to that track alone, even with the group folded.
+      const sources=positions.rows('sources');
+      const split=sources.at(-1)?.coin?sources.length-1:sources.length;
+      for(const f of sources.slice(0,split)){addField(items,f,1);total++;}
+      const transactions=positions.rows('transactions');
+      if(transactions.length){
+        const section=branch(items,'transactions',1,titles.transactions,transactions.length);
+        for(const f of transactions)addField(section,f,2);
+        total+=summarize('transactions',transactions.length);
+      }
+      for(const f of sources.slice(split)){addField(items,f,1);total++;}
       // A custom search key must never take over the header sync controls.
       // Only explicit lookups get a field job, with no header disclosure.
       for(const f of columns)if(f.group==='headers'&&jobs.state(f.id).secondary.length){
@@ -365,18 +387,10 @@
         open.setAttribute('aria-haspopup','dialog');
         branches.get('blocks').title.append(open);
       }
-      const strip=node('div',null,'tf-output-options');
-      if(tracks.has('state.utxo')&&controls.coinOptions?.summary)strip.append(controls.coinOptions.summary);
-      const history=node('div',null,'tf-output-history');
-      history.append(node('span','Output history','tf-option-label'));
-      for(const [key,name] of [['value_sats','Value'],['script_pubkey','Locking script']]){
-        const id='outputs.'+key,choice=trackChoice(id);
-        const show=tracks.has(id),verb=show?'View':'Add';
-        const add=button(null,(show?'↗ ':'+ ')+name,()=>chooseTrack(id,show?'view':'add'),
-          verb+' historical '+name.toLowerCase()+' track · covers spent and unspent outputs','tf-output-add');
-        add.dataset.field=id;add.disabled=!choice;history.append(add);
+      if(tracks.has('state.utxo')&&controls.coinOptions?.summary){
+        const strip=node('div',null,'tf-output-options');
+        strip.append(controls.coinOptions.summary);items.append(strip);
       }
-      strip.append(history);items.append(strip);
     }
     function addCategory(parent,cat,depth){
       const id='category:'+cat.id,rows=positions.rows(id);
@@ -444,7 +458,7 @@
       // Preserve original calculation scope and IDs for jobs, ranges and
       // stored categories. Only the display parent of an extraction changes.
       visible=timelineRows(columns,pinned,jobs.hasWork);
-      positions.arrange([headerRow,...visible.map(f=>f.sourceKey||f.child||f.group==='blocks'?f:
+      positions.arrange([headerRow,...visible.map(f=>transactionTracks.has(f.id)||f.sourceKey||f.child||f.group==='blocks'?f:
         {...f,origin:f.group,group:'blocks'})],categories);
       controls.ranges.sync(columns);
       addBlocks(content);
@@ -590,9 +604,12 @@
       if(structure!==signature||changedFields){
         structure=signature;
         // Hiding a Table column cannot hide or cancel its running job.
-        columns=catalogue({...book,hidden:[]},workbook.secondary?.()?.definitions);
-        for(const f of columns)if(f.child)titles[f.group]=f.child.name;
-        jobs?.sync(columns);
+        const native=catalogue({...book,hidden:[]},workbook.secondary?.()?.definitions);
+        for(const f of native)if(f.child)titles[f.group]=f.child.name;
+        // Keep the native catalogue for the writer. Play and the Timeline
+        // share the same display names, including for already saved jobs.
+        columns=native.map(f=>transactionTracks.has(f.id)?{...f,...transactionTracks.get(f.id),group:'transactions'}:f);
+        jobs?.sync(native);
         rebuild();
       }
       if(source!==lastSource){

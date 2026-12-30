@@ -55,6 +55,15 @@ async function run(){
       assert.match(text,/Enable outbound networking in Settings/);
       assert.doesNotMatch(text,/may need download/);
     }
+    if(stage==='transactions'){
+      assert.equal(await box.locator('.tf-review-fields li').count(),3);
+      assert.deepEqual(await box.locator('.tf-review-fields li > span').allTextContents(),
+        ['Transactions / TXO Spender Index','Transactions / Value','Transactions / Locking Script']);
+      assert.doesNotMatch(text,/Transaction Locators include/);
+      assert.match(text,/8 bytes per value/);
+      assert.match(text,/raw locking scripts/);
+      assert(await el('tf-coin-settings').isHidden());
+    }
     await screenshot('-review');
 
     const start=box.locator('.tf-confirm-start');assert(await start.isEnabled(),text);
@@ -76,6 +85,16 @@ async function run(){
       if(localStorage.getItem(key)==null)localStorage.setItem(key,JSON.stringify([['sources',
         ['source.block','locators.transactions','locators.inputs','locators.outputs','locators.spenders','state.utxo']]]));
     });
+    if(stage==='transactions-layout')await page.addInitScript(()=>{
+      const key='gateway.table.track-order.v1';
+      if(localStorage.getItem(key)!=null)return;
+      localStorage.setItem('gateway.table.track-disclosure.v1',JSON.stringify(['blocks']));
+      localStorage.setItem(key,JSON.stringify([
+        ['sources',['source.header','source.block','locators.transactions','locators.inputs',
+          'locators.outputs','locators.spenders','state.utxo']],
+        ['blocks',['outputs.value_sats','outputs.script_pubkey']]
+      ]));
+    });
     if(stage.startsWith('flat'))await page.addInitScript(()=>{
       localStorage.setItem('gateway.table.track-disclosure.v1',
         JSON.stringify(['blocks','headers','source.header','transactions','inputs','outputs','witnesses','script']));
@@ -92,7 +111,10 @@ async function run(){
     await toggle('blocks');
     const names=['transactions','inputs','outputs','spenders'].map(k=>'locators.'+k);
     const ids=()=>draft.locator('[data-track-id]').evaluateAll(ns=>ns.map(n=>n.dataset.trackId));
-    const current=track('state.utxo'),base=['source.header','source.block',...names,'state.utxo'];
+    const history=['outputs.value_sats','outputs.script_pubkey'];
+    const transactionIds=['locators.spenders',...history];
+    const transactions=draft.locator('[data-track-group="transactions"]');
+    const current=track('state.utxo'),base=['source.header','source.block',...names,...history,'state.utxo'];
     const blocks=draft.locator('[data-track-group="blocks"]');
     const disclosure=blocks.locator('.tf-branch-toggle');
     const rawArm=full.locator('.tf-arm'),rawLive=full.locator('.tf-live'),rawRange=full.locator('.tf-range');
@@ -282,6 +304,121 @@ async function run(){
       await click('close');await dig.waitFor({state:'hidden'});
       assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
     }
+    if(stage==='transactions-layout'){
+      const order=()=>draft.locator('[data-track-children="transactions"] [data-track-id]').evaluateAll(rows=>rows.map(r=>r.dataset.trackId));
+      assert.deepEqual(await order(),transactionIds);
+      assert.deepEqual(await ids(),base);
+      await hit(disclosure);
+      await hit(tl.getByRole('button',{name:'Expand all sections',exact:true}));
+      assert(await value.isVisible());
+      await hit(transactions.locator('.tf-range'));
+      await el('tf-track-from').fill('9');await el('tf-track-to').fill('170');
+      await hit(ws.locator('.tf-range-apply'));
+      const local=async()=>{
+        for(const id of base.slice(1))
+          assert.equal(await track(id).locator('.tf-range').getAttribute('data-local'),String(transactionIds.includes(id)),id);
+      };
+      await local();
+      await value.locator('.tf-track-drag').press('Alt+ArrowDown');
+      const moved=[transactionIds[0],history[1],history[0]];
+      assert.deepEqual(await order(),moved);
+      await page.reload();await transactions.waitFor({state:'attached'});
+      if(await el('timeline-collapse').getAttribute('aria-expanded')!=='true')await hit(el('timeline-collapse'));
+      await toggle('blocks');await value.waitFor();
+      assert.deepEqual(await order(),moved);
+      await local();
+      assert.equal((await status()).armed,0);
+      assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
+    }
+    if(stage==='transactions-inherit'){
+      // When Raw Blocks owns Live on the columns, a group edit must apply
+      // only to the independent spender. It must never change raw retention.
+      const live=transactions.locator('.tf-live'),spend=track('locators.spenders');
+      await arm(full,true);await arm(value,true);
+      assert(await live.isDisabled());
+      assert.match(await live.getAttribute('title'),/Follows Live on Raw Blocks/);
+      await arm(transactions,true);
+      assert(await live.isEnabled());await hit(live);
+      assert.match(await el('tf-live-dialog').innerText(),/Applies to 1 armed field/);
+      assert.match(await el('tf-live-dialog').innerText(),/following Raw Blocks/);
+      await hit(el('tf-live-apply'));
+      assert.equal(await live.getAttribute('aria-pressed'),'mixed');
+      assert.equal(await spend.locator('.tf-live').getAttribute('aria-pressed'),'true');
+      for(const row of [full,value,script,current])assert.equal(await row.locator('.tf-live').getAttribute('aria-pressed'),'false');
+      assert.equal((await api('table/field-run')).state,'idle');
+      assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
+    }
+    if(stage==='transactions'||stage==='transactions-reopen'){
+      const toggleTx=transactions.locator('.tf-branch-toggle');
+      const section=draft.locator('[data-track-children="transactions"]');
+      const childIds=()=>section.locator('[data-track-id]').evaluateAll(rows=>rows.map(r=>r.dataset.trackId));
+      const spender=track('locators.spenders');
+      assert.deepEqual(await ids(),base);
+      assert.deepEqual(await childIds(),transactionIds);
+      assert.equal(await transactions.evaluate(n=>n.parentNode.dataset.trackChildren),'blocks');
+      assert.equal(await current.evaluate(n=>n.parentNode.dataset.trackChildren),'blocks');
+      assert.equal(await transactions.locator('.tf-branch-count').textContent(),'3');
+      assert.deepEqual(await section.locator('.tf-track-name').allTextContents(),['TXO Spender Index','Value','Locking Script']);
+      assert.equal(await spender.getAttribute('data-storage'),'locator');
+      for(const row of [value,script]){
+        assert.equal(await row.getAttribute('data-scope'),'outputs');
+        assert.match(await row.locator('.tf-track-name').getAttribute('title'),/spent and unspent/);
+      }
+      const untouched=async()=>{
+        assert.equal(await rawArm.getAttribute('aria-pressed'),'false');
+        assert.equal(await current.locator('.tf-arm').getAttribute('aria-pressed'),'false');
+        for(const id of names.slice(0,3))assert.equal(await track(id).locator('.tf-arm').getAttribute('aria-pressed'),'false');
+        assert.equal((await api('table/utxo')).state,'empty');
+      };
+      await untouched();
+      if(stage==='transactions'){
+        assert.equal((await status()).armed,0);
+        await hit(toggleTx);assert(await section.isHidden());assert(await current.isVisible());
+        await page.reload();await toggleTx.waitFor({state:'attached'});
+        if(await el('timeline-collapse').getAttribute('aria-expanded')!=='true')await hit(el('timeline-collapse'));
+        await toggle('blocks');
+        assert.equal(await toggleTx.getAttribute('aria-expanded'),'false');
+        await arm(transactions,true);
+        assert.equal((await status()).armed,3);
+        await hit(transactions.locator('.tf-live'));await hit(el('tf-live-apply'));
+        for(const id of transactionIds)assert.equal(await track(id).locator('.tf-live').getAttribute('aria-pressed'),'true');
+        await hit(transactions.locator('.tf-live'));await hit(el('tf-live-off'));
+        await untouched();
+        await hit(toggleTx);await value.waitFor();
+        for(let i=0;i<4;i++)await el('timeline-divider').press('Shift+ArrowUp');
+        await transactions.evaluate(n=>n.scrollIntoView({block:'start'}));
+        await screenshot('-rows');
+        const overflow=await section.locator('.tf-track-name').evaluateAll(labels=>labels.filter(l=>
+          l.scrollWidth>l.clientWidth+1||l.scrollHeight>l.clientHeight+1).map(l=>l.textContent));
+        assert.deepEqual(overflow,[],'Clipped names on Transactions tracks');
+        await range(0,170);
+        await transactions.scrollIntoViewIfNeeded();await screenshot('-selected');
+        await play();
+      }
+      await untouched();
+      const info=await api('table/locators');
+      assert.deepEqual(info.tracks.filter(t=>t.state==='ready').map(t=>t.id),transactionIds.slice(0,1));
+      // Reading through the persisted column API after the raw sample has
+      // been removed proves that even the older, spent output was retained.
+      const runs=(await api('table/segments')).runs;
+      assert(runs.length&&!runs.some(r=>r.fields.includes('block')),JSON.stringify(runs));
+      for(const key of history){
+        const run=runs.find(r=>r.fields.includes(key));assert(run,JSON.stringify(runs));
+        const params=new URLSearchParams({id:run.id,revision:run.revision,height:9,scope:'outputs',offset:0,limit:1});
+        const row=(await api('table/segments?'+params)).rows[0];
+        if(key==='outputs.value_sats')assert.equal(Number(row.value_sats),5000000000);
+        else assert.match(row.script_pubkey,/^41[0-9a-f]{130}ac$/);
+      }
+      await hit(spender.locator('.tf-track-name'));
+      const lookup=el('tf-locator-dialog');await lookup.waitFor();
+      assert.equal(await el('tf-locator-kind').inputValue(),'spender');
+      await el('tf-locator-txid').fill('0437cd7f8525ceed2324359c2d0ba26006d92d856a9c20fa0241106ee5a597c9');
+      await el('tf-locator-vout').fill('0');
+      await hit(lookup.getByRole('button',{name:'Look up'}));
+      await lookup.getByText(/Block 170 · TX 1 · input 0/).first().waitFor();
+      await screenshot('-spend');
+      assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
+    }
     if(stage==='group'){
       const control=key=>blocks.locator('.tf-'+key);
       const state=async(id,key)=>track(id).locator('.tf-'+key).getAttribute('aria-pressed');
@@ -310,9 +447,8 @@ async function run(){
       assert(await el('tf-coin-scripts').isChecked());assert(!await el('tf-coin-undo').isChecked());
       await screenshot('-choices');await page.keyboard.press('Escape');await box.waitFor({state:'hidden'});
       await hit(control('arm'));await all('arm',false);
-      for(const key of ['outputs.value_sats','outputs.script_pubkey']){
-        const add=draft.locator('.tf-output-add[data-field="'+key+'"]');
-        await hit(add);await track(key).waitFor({state:'visible'});
+      for(const key of history){
+        await track(key).waitFor({state:'visible'});
         assert.equal(await state(key,'arm'),'false');
       }
       assert.equal((await api('table/field-run')).state,'idle');
@@ -711,13 +847,13 @@ async function run(){
       };
       await arm(full,true);
       await move('sources-after');
-      assert.deepEqual(await ids(),['source.header',...names,'state.utxo','source.block']);
+      assert.deepEqual(await ids(),['source.header',...base.slice(2),'source.block']);
       await page.reload();
       await full.waitFor({state:'attached'});
       if(await el('timeline-collapse').getAttribute('aria-expanded')!=='true')await hit(el('timeline-collapse'));
       await toggle('blocks');
       await until(async()=>await rawArm.getAttribute('aria-pressed')==='true');
-      assert.deepEqual(await ids(),['source.header',...names,'state.utxo','source.block']);
+      assert.deepEqual(await ids(),['source.header',...base.slice(2),'source.block']);
       await move('sources');
       assert.deepEqual(await ids(),base);
       assert.equal(await rawArm.getAttribute('aria-pressed'),'true');
@@ -866,7 +1002,8 @@ async function run(){
       };
       const check=async()=>{
         await checkGroup();
-        for(const id of ['headers','transactions','inputs','outputs','witnesses','script']){
+        assert.equal(await transactions.count(),1);
+        for(const id of ['headers','inputs','outputs','witnesses','script']){
           assert.equal(await draft.locator('[data-track-group="'+id+'"], [data-track-children="'+id+'"]').count(),0,id);
         }
         assert.equal(await header.locator('.tf-branch-toggle,[aria-expanded]').count(),0);
@@ -877,7 +1014,7 @@ async function run(){
       await check();
       if(stage==='flat-reopen'){
         await value.waitFor();
-        assert.deepEqual(await ids(),[...base,'outputs.value_sats']);
+        assert.deepEqual(await ids(),base);
         assert.equal(await (await field('outputs.value_sats')).innerText(),'View track');
         await page.keyboard.press('Escape');
         await until(async()=>await value.getAttribute('data-state')==='ready');
@@ -891,17 +1028,22 @@ async function run(){
         assert.deepEqual(await ids(),base);
         await hit(chooser.getByRole('button',{name:'Restore defaults'}));
         await hit(chooser.getByRole('button',{name:'Close',exact:true}));
-        const add=await field('outputs.value_sats');
+        const optional='outputs.script_length';
+        const add=await field(optional);
         assert.equal(await add.innerText(),'Add track');
         await screenshot('-field');
-        await hit(add);await value.waitFor();
-        assert.deepEqual(await ids(),[...base,'outputs.value_sats']);
-        assert.equal(await value.locator('.tf-arm').getAttribute('aria-pressed'),'false');
-        const hide=await field('outputs.value_sats');
+        await hit(add);await track(optional).waitFor();
+        assert.deepEqual(await ids(),[...base,optional]);
+        assert.equal(await track(optional).locator('.tf-arm').getAttribute('aria-pressed'),'false');
+        const hide=await field(optional);
         assert.equal(await hide.innerText(),'Hide track');
         await hit(hide);
         assert.deepEqual(await ids(),base);
-        await hit(await field('outputs.value_sats'));
+        await hit(transactions.locator('.tf-branch-toggle'));
+        assert(await value.isHidden());
+        const view=await field('outputs.value_sats');
+        assert.equal(await view.innerText(),'View track');
+        await hit(view);await value.waitFor();
         await arm(value,true);
         const active=await field('outputs.value_sats');
         assert.equal(await active.innerText(),'View track');
@@ -913,7 +1055,7 @@ async function run(){
         assert.equal((await status()).armed,1);
         await range(168,170);await play();
         await until(async()=>await value.getAttribute('data-state')==='ready');
-        assert.deepEqual(await ids(),[...base,'outputs.value_sats']);
+        assert.deepEqual(await ids(),base);
         await screenshot('-extraction');
       }
       await check();assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;

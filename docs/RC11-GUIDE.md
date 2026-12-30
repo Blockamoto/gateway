@@ -52,6 +52,21 @@ The **Table** workspace starts with two fixed tabs. **Blockchain** opens the blo
 
 Each answer applies to the **checked block** shown. Later spends may be unknown. A missing entry alone cannot prove a spend. **Index details** shows retained fields and recovery depth. If a checkpoint changes while paging, refresh before continuing. A branch change can require recovery first.
 
+## Read one output across the Transactions tracks
+
+Open **Blocks → Transactions → Output**. Enter the creation block height, transaction number and output number. Both numbers start at zero. Choose **Look up**. The result uses saved indexes only. Opening it leaves the scanner and network settings alone.
+
+Try this with the offline sample after running **Spends**, **Value** and **Locking Script** from block 0 through 170. You can leave **UTXO Set** off.
+
+| Block | Transaction | Output | What to look for |
+| --- | --- | --- | --- |
+| 9 | 0 | 0 | The original 5,000,000,000 sats and script are still there. The spend points to block 170, transaction 1, input 0. |
+| 170 | 1 | 1 | This 4,000,000,000 sat output is unspent at the sample tip. With coverage through block 181, the spend points to transaction 1, input 0 there. |
+
+Expand **How these fields are calculated** to see the actual position, field and spend formulas. Each track can run separately. A missing amount or script says **Not saved**. An actual zero or empty script still appears. **Unknown** means there is insufficient evidence to decide. **Unspent** requires eligibility and complete Spends coverage to the checked tip.
+
+Keep permanent Transaction and Output Locators if Spends used them. Clearing them can remove the connection from a position to a spend. The original Spends search by transaction ID and output number still works. Older Spends ranges may need rebuilding to add that connection. Back up the previous profile before upgrading. Older clients cannot write the new Spends format.
+
 ## Use the Timeline
 
 - **Blocks → Arm** controls the built-in child tracks together. **Live** controls whether they follow new heights. A mixed state means some children differ. Adjust a child individually for exceptions, including when you need to leave Raw Blocks off.

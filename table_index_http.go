@@ -24,16 +24,18 @@ type streamQuery struct {
 	Track      *fieldRunTrack    `json:"track,omitempty"`
 }
 type streamLibrary struct {
-	Format   string       `json:"format"`
-	Contract string       `json:"contract"`
-	Layout   indexLayout  `json:"layout"`
-	Tip      int64        `json:"tip"`
-	Programs []streamCard `json:"programs"`
-	Warnings []string     `json:"warnings"`
+	Format   string         `json:"format"`
+	Contract string         `json:"contract"`
+	Layout   indexLayout    `json:"layout"`
+	Tip      int64          `json:"tip"`
+	Programs []streamCard   `json:"programs"`
+	Columns  streamManifest `json:"output_columns"`
+	Warnings []string       `json:"warnings"`
 }
 
 func (a *app) streamLibrary(ctx context.Context) (streamLibrary, error) {
 	view := streamLibrary{Format: indexLanguage, Contract: indexV1Contract, Layout: wireFunctions.source, Tip: -1, Warnings: []string{}}
+	view.Columns = outputColumnProgram.manifest()
 	for _, id := range append(slices.Clone(locatorIDs[:]), coinTrack) {
 		view.Programs = append(view.Programs, reviewedPrograms[id].card(true))
 	}

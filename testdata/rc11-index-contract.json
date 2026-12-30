@@ -1,5 +1,6 @@
 {
   "contract": "6b46b20bb3d779f6ead77f9a3455ad9fc761e4a9dcf54c4aac52d631085a751c",
+  "output_columns": "101c70d3a3453016c41ad72ede8c4bd127cf50693b9b76676abe5e12a04fb096",
   "definitions": {
     "locators.transactions": "b4f140d34aa96f22206be76982fcace615c6de0e099e3e05863c7d3513d790aa",
     "locators.inputs": "424944686c88345262077a55d8de60283c904825d7614e15b4f2e1cff414f680",

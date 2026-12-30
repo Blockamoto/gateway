@@ -20,12 +20,13 @@ const (
 )
 
 type recipeCompatibility struct {
-	Contract    string            `json:"contract"`
-	Definitions map[string]string `json:"definitions"`
+	OutputColumns string            `json:"output_columns"`
+	Contract      string            `json:"contract"`
+	Definitions   map[string]string `json:"definitions"`
 }
 
 func reviewedIndexCompatibility() *recipeCompatibility {
-	m := &recipeCompatibility{Contract: indexV1Contract, Definitions: make(map[string]string, len(reviewedPrograms))}
+	m := &recipeCompatibility{OutputColumns: outputColumnProgram.hash, Contract: indexV1Contract, Definitions: make(map[string]string, len(reviewedPrograms))}
 	for id, program := range reviewedPrograms {
 		m.Definitions[id] = program.hash
 	}

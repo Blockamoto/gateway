@@ -1,0 +1,19 @@
+{
+  "name": "Transaction outputs",
+  "format": "gateway.index/1",
+  "table": "outputs",
+  "storage": "columns",
+  "functions": [
+    "POSITION(n) = n",
+    "SATOSHIS(start) = LE(start, 8)",
+    "SCRIPT_BYTES(start) = COMPACT_SIZE(start + 8)",
+    "SCRIPT_START(start) = start + 8 + COMPACT_SIZE_LEN(SCRIPT_BYTES(start))"
+  ],
+  "fields": {
+    "transaction": "POSITION(tx_index)",
+    "key": "OUTPOINT(txid, POSITION(output_index))",
+    "value": "SATOSHIS(output_start)",
+    "script_start": "SCRIPT_START(output_start)",
+    "script_length": "SCRIPT_BYTES(output_start)"
+  }
+}

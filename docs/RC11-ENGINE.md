@@ -35,10 +35,23 @@ In block 170, transaction 1, output 1 starts at byte 410. Bytes 410–417 contai
 | Transaction Locators | Header length + count width + earlier transaction bytes. Select the ID used for search. | Three-byte start per transaction and sorted ID lookup. Duplicate IDs can have several matches. |
 | Input Locators | Add version, optional witness marker and flag, input count width and earlier input bytes. | Starts with compact transaction boundaries. |
 | Output Locators | Add the serialized inputs, output count width and earlier output bytes. | Starts with compact transaction boundaries. |
-| TXO Spender Index | Skip coinbase. Use the previous transaction ID and output number as key and report the spending transaction and input. | Sorted references that can identify a spend even when the source block is offline. |
+| Value and Locking Script | Read the eight amount bytes and the CompactSize length, then select the script bytes at the reviewed output position. | Independently selectable columns in creation order. Each keeps its original bytes after a spend. |
+| Spends (TXO Spender Index) | Skip coinbase. Use the previous transaction ID and output number as key and report the spending transaction and input. | Sorted references that can identify a spend even when the source block is offline. |
 | UTXO Set | Select outputs to create and inputs to remove. Project values, script spans, maturity and amount checks. | Current outpoints in LevelDB, the checked checkpoint and optionally recent prior values. |
 
 Reviewed locator formulas must match the verified record start. A copy can address a different byte **inside that record**. Unsigned overflow, invalid byte reads and cyclic functions fail. A copied UTXO definition produces an experimental state. For example, dropping a class of outputs can make a later spend impossible to resolve. Run a bounded sample before starting a large job.
+
+### One output position across three tracks
+
+The stable address is the checked block and its zero-based transaction and output numbers. Counts recover the row within each block. A column's local chunk number can change when a user indexes a different range. The reader verifies the block identity and row boundaries before joining data.
+
+- **Value** and **Locking Script** share boundaries when saved together. Existing column chunks remain readable. The reviewed column definition uses the expression engine and is pinned to the Output Locators definition. Its formulas are inspectable. Custom file layouts are outside this revision.
+- **Spends** adds a forward link when an input refers to a previous output. Its original sorted search still maps a full transaction ID and output number to an input position. The original amount and script files stay unchanged.
+- Each new reviewed Spends block directory starts with `GWOUT01`, one role byte and a four-byte little-endian output count after the existing block header. The low bits record Value (1), Locking Script (2) and Spends (4) selected for that pass. Actual availability comes from checked coverage at read time. Without Spends the native column selections and locator boundaries suffice.
+- With permanent Transaction and Output Locators, bit 7 marks a four-byte search hint per transaction. A hint narrows the search. The reader checks the block and transaction number and recovers the full ID before linking a spend. Prefix collisions cannot select a different transaction. A standalone directory stores each transaction ID and a variable-length output count per transaction.
+- Only the Spends manifest moves to version 5. Earlier version 3 and 4 ranges remain searchable by outpoint. A range without the new directory needs another saved source of the transaction ID or a rebuild for positional lookup. A missing source leaves the result incomplete.
+
+The local read-only operation `POST /api/v1/table/output-row` accepts `{"height":170,"tx_index":1,"vout":1}` and an optional `block_hash`. It checks selected saved chunks and index pages without reading the UTXO database, opening raw blocks or asking peers. A positive spend can be reported across a gap. Absence gives **unspent** only for an eligible output with continuous spend coverage through the checked tip. The result distinguishes **unknown**, **excluded** and the two historical **replaced** coinbase outputs.
 
 ### Where the data goes
 
@@ -48,6 +61,7 @@ Paths below are relative to the selected data or Table folder. The recipe editor
 | --- | --- |
 | `headers/headers.bin` | Independent header chain. A complete stored block also retains its original header. Deleting old bodies can preserve header history. |
 | `indexes/blocks/segments-v3/` | Original block bytes inside frames and a height and hash directory. All recipes can read the same archive. |
+| `timeline/table-fields-v1/live/` and `segments/` | Saved column heads and immutable chunks. Live and fixed ranges can be read together by output position. |
 | `timeline/table-fields-v1/locators-v1/` | One folder for each reviewed transaction, input, output and spender track. Head manifests select immutable pieces and search runs. |
 | `timeline/table-fields-v1/utxo-v1/` | Live coin database, checkpoint and optional undo. The files here form one database. |
 | `timeline/table-fields-v1/recipes-v1/definitions/` | Saved copies, indexed by the full revision. |
@@ -80,7 +94,8 @@ The recipe fingerprint covers the saved definition, including its functions, plu
 
 ## Reproduce the checks from source
 
-- The layout and definitions live in `table_wire_v1.json` and `table_indexes_v1.json`. The pinned fingerprints live in `testdata/rc11-index-contract.json`.
+- The layout and definitions live in `table_wire_v1.json`, `table_indexes_v1.json` and `table_output_v1.json`. The pinned fingerprints live in `testdata/rc11-index-contract.json`.
+- `TestOutputColumnMasks` exercises all eight selections including position alone. `TestOutputJoinedHistory` compares each storage path with the block source detached. `TestOutputLaterSpendLeavesHistoryUnchanged` checks that spending preserves the original fields.
 - `scripts/test-table-rc11.py` exercises review, copies, lookup, restart and removal using disposable profiles. `scripts/test-rc11-upgrade.py` rehearses the selected-store transfer with public sample blocks. It is a test, not a profile converter.
 - `TestIndexCostSample` reads an opt-in local archive, writes temporary stores, checks result digests and measures reopen and search. The mixed case runs all five tracks through height 132,000. The recent case runs the four lookups on blocks 980,000–980,255. It omits peer traffic and interactive scheduling.
 - `TestRC11ArchiveInspection` checks all directory records plus sampled formulas and searches for aligned permanent tracks. Set `GATEWAY_RC11_ALL_PAGES=1` for a full group and search-page checksum pass. It reads a quiescent profile directly. Do not point any repair or test writer at a running profile.

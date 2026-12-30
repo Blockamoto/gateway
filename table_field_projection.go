@@ -94,7 +94,11 @@ func (f *fieldRunner) advanceProjections(ctx context.Context, c fieldCandidate) 
 			continue
 		}
 		g.indices = append(g.indices, i)
-		g.batches = append(g.batches, &locatorBatch{ID: id, From: c.at, program: f.pin.program(id)})
+		batch := &locatorBatch{ID: id, From: c.at, program: f.pin.program(id)}
+		if id == locatorSpenders && f.pin.programs[id] == nil {
+			batch.outputs = outputSpend | outputColumnRoles(c.need)
+		}
+		g.batches = append(g.batches, batch)
 	}
 	task, _ := ctx.Value(fieldWorkKey{}).(fieldWorkBoundary)
 	// Amortize synchronous state and locator publishes during local catch-up.
@@ -177,9 +181,27 @@ func (f *fieldRunner) publishGroup(ctx context.Context, g *fieldProjectionGroup)
 			published = true
 		}
 	}
+	// Commit the shared boundaries before using references to them. UI order
+	// must not change the representation, or make an uncommitted source live.
+	for j, batch := range g.batches {
+		if batch.outputs != 0 && j != len(g.batches)-1 {
+			k := len(g.batches) - 1
+			g.batches[j], g.batches[k] = g.batches[k], g.batches[j]
+			g.indices[j], g.indices[k] = g.indices[k], g.indices[j]
+			break
+		}
+	}
 	for j, i := range g.indices {
 		t := &f.view.Tracks[i]
 		h := f.locators[t.ID]
+		if g.batches[j].outputs != 0 && t.Keep == 0 {
+			if err := g.batches[j].shareOutputKeys(ctx, f.pin); err != nil {
+				if e := f.projectionFailure(i, err); e != nil {
+					return e
+				}
+				continue
+			}
+		}
 		if err := h.append(ctx, f.pin, t.fieldRunTrack, g.batches[j]); err != nil {
 			if e := f.projectionFailure(i, err); e != nil {
 				return e

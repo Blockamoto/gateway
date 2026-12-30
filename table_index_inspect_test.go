@@ -134,6 +134,33 @@ func TestRC11ArchiveInspection(t *testing.T) {
 				inputs += int64(saved.rows)
 			case locatorOutputs:
 				outputs += int64(saved.rows)
+			case locatorSpenders:
+				d := saved.outputs
+				if d.mask == 0 {
+					break
+				} // pre-directory search run
+				if d.count != body.OutputCount {
+					t.Fatal("output count", height)
+				}
+				// Check each short hint against its corresponding full
+				// transaction key. Also invert one hint per sampled block.
+				if d.compact() {
+					for i, tx := range body.Transactions {
+						if !bytes.Equal(d.keys[i*4:][:4], batches[0].Keys[i][:4]) || tx.Index != i {
+							t.Fatal("position hint", height, i)
+						}
+					}
+					i := len(body.Transactions) / 2
+					id, e := heads[locatorTransactions].reverseTransaction(ctx, p, target, i, d.keys[i*4:][:4])
+					if e != nil || id != body.Transactions[i].TxID {
+						t.Fatal("transaction identity", height, i, e)
+					}
+				} else {
+					expected, e := outputDirectoryFor(&body, d.mask)
+					if e != nil || !bytes.Equal(expected[outputHeader:outputHeader+len(d.keys)], d.keys) || !bytes.Equal(expected[outputHeader+len(d.keys):], d.counts) {
+						t.Fatal("standalone output directory", height, e)
+					}
+				}
 			}
 		}
 		if count%10 == 0 || height == 170 || height == last {

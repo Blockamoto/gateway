@@ -360,6 +360,14 @@
       const transactions=positions.rows('transactions');
       if(transactions.length){
         const section=branch(items,'transactions',1,titles.transactions,transactions.length);
+        if(locatorPanel?.openOutput){
+          const lookup=button('output-row','Output',()=>locatorPanel.openOutput(),'Look up a saved output by position','tf-recipe-launch tf-output-row');
+          lookup.setAttribute('aria-haspopup','dialog');
+          lookup.setAttribute('aria-label','Look up a saved output by position');
+          const glass='M16 16 21 21M18 10A8 8 0 1 1 2 10A8 8 0 1 1 18 10';
+          lookup.append(layout.icon([glass],glass));
+          branches.get('transactions').title.append(lookup);
+        }
         for(const f of transactions)addField(section,f,2);
         total+=summarize('transactions',transactions.length);
       }

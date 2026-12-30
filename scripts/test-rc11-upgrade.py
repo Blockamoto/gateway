@@ -156,6 +156,7 @@ def check(before, candidate):
         with session(new) as api:
             lib = api("table/index-recipes")
             assert lib["contract"] == expected["contract"]
+            assert lib["output_columns"]["revision"] == expected["output_columns"]
             assert {p["id"]: p["revision"] for p in lib["programs"] if p["reviewed"]} == expected["definitions"]
             assert json.loads((b / "compatibility.json").read_text(encoding="utf-8"))["index_recipes"] == expected
             assert prior(api) == at169

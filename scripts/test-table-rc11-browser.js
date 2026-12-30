@@ -453,6 +453,10 @@ async function run(){
         for(let i=0;i<4;i++)await el('timeline-divider').press('Shift+ArrowUp');
         await transactions.evaluate(n=>n.scrollIntoView({block:'start'}));
         await screenshot('-rows');
+        assert(await toggleTx.locator('.tf-branch-text').evaluate(n=>{
+          const range=document.createRange();range.selectNodeContents(n);
+          return range.getClientRects().length===1&&n.scrollWidth<=n.clientWidth+1;
+        }),'Transactions label must fit on one line');
         const overflow=await section.locator('.tf-track-name').evaluateAll(labels=>labels.filter(l=>
           l.scrollWidth>l.clientWidth+1||l.scrollHeight>l.clientHeight+1).map(l=>l.textContent));
         assert.deepEqual(overflow,[],'Clipped names on Transactions tracks');
@@ -474,6 +478,34 @@ async function run(){
         if(key==='outputs.value_sats')assert.equal(Number(row.value_sats),5000000000);
         else assert.match(row.script_pubkey,/^41[0-9a-f]{130}ac$/);
       }
+      // The common row must work after restart, with no locators, raw
+      // archive, or separate UTXO state in this disposable profile.
+      const joined=el('tf-locator-dialog'),outputButton=transactions.locator('.tf-output-row');
+      await hit(outputButton);await joined.waitFor();
+      assert.equal(await el('tf-locator-kind').inputValue(),'row');
+      const locate=async(height,tx,vout)=>{
+        await el('tf-locator-height').fill(String(height));
+        await el('tf-locator-tx').fill(String(tx));
+        await el('tf-locator-child').fill(String(vout));
+        await hit(joined.getByRole('button',{name:'Look up',exact:true}));
+      };
+      await locate(9,0,0);
+      await joined.getByText(/Block 170 · TX 1 · input 0/).first().waitFor();
+      assert.match(await joined.innerText(),/5,000,000,000 sats/);
+      assert.match(await joined.innerText(),/41[0-9a-f]{130}ac/);
+      assert(await joined.evaluate(n=>n.scrollWidth<=n.clientWidth+1),'Output lookup overflows');
+      await screenshot('-joined');
+      await hit(joined.locator('summary'));
+      await joined.getByText(/SATOSHIS\(start\) = LE\(start, 8\)/).first().waitFor();
+      assert.match(await joined.locator('details').innerText(),/COMPACT_SIZE\(start \+ 8\)/);
+      assert.match(await joined.locator('details').innerText(),/OUTPOINT\(previous_txid/);
+      await screenshot('-formulas');
+      await hit(joined.locator('summary'));
+      await locate(170,1,1);
+      await joined.getByText('4,000,000,000 sats',{exact:true}).waitFor();
+      assert.match(await joined.innerText(),/Unspent/);
+      await hit(joined.getByRole('button',{name:'Close',exact:true}));
+      await untouched();
       await hit(spender.locator('.tf-track-name'));
       const lookup=el('tf-locator-dialog');await lookup.waitFor();
       assert.equal(await el('tf-locator-kind').inputValue(),'spender');

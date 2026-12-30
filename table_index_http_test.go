@@ -120,6 +120,9 @@ func TestRC11RecipeSharedRunAndRestart(t *testing.T) {
 	ctx := t.Context()
 	var lib streamLibrary
 	streamCall(t, mux, "", nil, 200, &lib)
+	if lib.Columns.ID != "outputs" || lib.Columns.Revision != outputColumnProgram.hash || lib.Columns.Definition.Fields["script_length"] != "SCRIPT_BYTES(output_start)" {
+		t.Fatal("missing output formulas", lib.Columns)
+	}
 	if len(lib.Programs) != 5 || lib.Tip != 170 || lib.Contract != indexV1Contract || len(lib.Layout.Functions) != 8 {
 		t.Fatal("library incomplete", lib.Tip, len(lib.Programs))
 	}

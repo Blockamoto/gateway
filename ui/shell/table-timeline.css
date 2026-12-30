@@ -16,6 +16,22 @@
   border-color:transparent;background:transparent;font:italic 12px Georgia,serif;color:var(--muted);padding:1px 2px
 }
 #index-timeline .tf-tracks .presentation-heading button.tf-recipe-link:hover{color:var(--accent);border-color:var(--line)}
+#index-timeline .tf-tracks .tf-output-row svg{display:none}
+@media(max-width:600px){
+  #index-timeline .tf-tracks [data-track-group=transactions] .tf-branch-count{display:none}
+}
+@media(max-width:460px){
+  #index-timeline .tf-tracks .presentation-heading button.tf-output-row{font-size:0;line-height:0;padding:3px}
+  #index-timeline .tf-tracks button.tf-output-row svg{display:block;width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;pointer-events:none}
+}
+@media(max-width:355px){
+  #index-timeline .tf-tracks [data-track-group=transactions] .tf-branch-text{font-size:10px}
+  #index-timeline .tf-tracks [data-track-group=transactions] .presentation-heading button.tf-branch-actions{min-width:19px;padding:0}
+}
+#tf-locator-dialog .tf-output-rules{border-top:1px solid var(--line);margin-top:12px;padding-top:10px;font-size:12px}
+#tf-locator-dialog .tf-output-rules summary{color:var(--accent);cursor:pointer;padding:4px 0}
+#tf-locator-dialog .tf-output-rules strong{display:block;margin:12px 0 5px}
+#tf-locator-dialog .tf-output-rules pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--panel2);padding:9px;font-size:11px;line-height:1.5;border-radius:6px}
 @media(max-width:600px){
   .tf-tracks .tf-output-options{padding:6px 9px;font-size:10px}
   .tf-tracks .tf-output-settings{gap:4px 8px}

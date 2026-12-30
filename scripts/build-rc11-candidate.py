@@ -112,7 +112,8 @@ def build_client(src, target, out, policy):
                    b"gateway_block_source", b"/api/v1/settings/gateway-source", b"table-recipes.js",
                    b"GatewayIndexRecipes", b"TX_START(", b"OUTPUT_START(", b"gateway.index/1",
                    b"gateway.wire/1", b"/api/v1/table/index-recipes", b"GatewayChainState",
-                   b"table-chain-state.js", b"/api/v1/table/utxo/page"):
+                   b"table-chain-state.js", b"/api/v1/table/utxo/page", b"/api/v1/table/output-row",
+                   b"GWOUT01", b"SATOSHIS(start) = LE(start, 8)", b"SCRIPT_BYTES(start)"):
         require(marker in data, "Missing RC11 runtime component")
     for marker in (b"READ_ORD_ENVELOPE", b"ORD_SCAN(", b"GatewayInscriptionsExample",
                    b"Inscriptions example", b"GatewayAlchemyProtocols", b"GatewayAlchemyPresets"):
@@ -205,7 +206,7 @@ def build(stage, headers):
     src, policy, head, tree, epoch = snapshot(stage)
     receipt = json.loads((src / "testdata" / "rc11-index-contract.json").read_text(encoding="utf-8"))
     require(len(receipt["definitions"]) == 5 and all(
-        re.fullmatch(r"[a-f0-9]{64}", key) for key in [receipt["contract"], *receipt["definitions"].values()]),
+        re.fullmatch(r"[a-f0-9]{64}", key) for key in [receipt["contract"], receipt["output_columns"], *receipt["definitions"].values()]),
         "Missing recipe fingerprints")
     packages = stage / "packages"
     packages.mkdir()
@@ -243,6 +244,7 @@ def build(stage, headers):
                             storage_revision=5, current_outputs_format=1, undo_blocks=288,
                             undo_optional=True, index_recipes=receipt,
                             locator_format=4, readable_locator_formats=[3, 4],
+                            spends_manifest=5, readable_spends_manifests=[3, 4, 5], output_directory="GWOUT01",
                             locator_bytes=3, raw_block_format="bitcoin-serialized-block",
                             raw_directory_format=4, raw_directory_bytes=100,
                             readable_raw_directory_formats=[3, 4], read_only_gateway_source=True,

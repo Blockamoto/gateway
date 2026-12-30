@@ -214,8 +214,17 @@ func (r *locatorPart) page(i int) ([]byte, error) {
 }
 
 func (r *locatorPart) eachMatch(ctx context.Context, key []byte, visit func([]byte) error) error {
+	if len(key) != locatorKeyWidth(r.id) || len(key) < 4 {
+		return errLocatorDamage
+	}
+	return r.visitKey(ctx, key, visit)
+}
+
+// A four-byte search is internal to the checked reverse TX directory. All
+// outpoint searches and public transaction searches still require full keys.
+func (r *locatorPart) visitKey(ctx context.Context, key []byte, visit func([]byte) error) error {
 	width := r.width(r.id)
-	if len(key) != locatorKeyWidth(r.id) || width == 0 {
+	if (len(key) != locatorKeyWidth(r.id) && !(len(key) == 4 && r.id == locatorTransactions && r.Search)) || width == 0 {
 		return errLocatorDamage
 	}
 	var packed [36]byte

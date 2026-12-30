@@ -6,7 +6,7 @@
     ['transactions','Transaction Locators','3 bytes per position and 34–38 per searchable transaction ID, plus file metadata.'],
     ['inputs','Input Locators','3 bytes per input and 0–3 per internal transaction boundary, plus file metadata. Witness stacks stay in the block.'],
     ['outputs','Output Locators','3 bytes per output and 0–3 per internal transaction boundary, plus file metadata. Each output starts with its amount.'],
-    ['spenders','Spends','36–44 bytes per spending input, plus file metadata. Finds the spender by previous transaction ID and output number.']
+    ['spenders','Spends','Links each spent output to its spending input. The output directory reuses permanent Transaction and Output Locators when available.']
   ].map(([key,name,detail])=>Object.freeze({id:'locators.'+key,name,detail,sourceKey:'locator',scope:'blocks',
     group:'sources',locator:true,fields:Object.freeze(['header','locators.'+key])})));
   const fmt=n=>Number(n).toLocaleString('en-US');
@@ -24,7 +24,7 @@
     if(track.search_bytes)pieces.push(size(track.search_bytes)+' for search');
     return pieces.join(' · ');
   }
-  const labels={transaction:'Transaction position',txid:'Transaction ID',input:'Input',output:'Output',amount:'Output amount',spender:'Spending input'};
+  const labels={transaction:'Transaction position',txid:'Transaction ID',input:'Input',output:'Output',amount:'Output amount',spender:'Spending input',row:'Saved output row'};
   const methodFor={'locators.transactions':'transaction','locators.inputs':'input','locators.outputs':'output','locators.spenders':'spender'};
   // Coverage and run progress answer different questions. The denominator for
   // saved positions is the checked header range, even when blocks are pruned.
@@ -66,7 +66,7 @@
       const label=node('label',text),field=node('input');field.id='tf-locator-'+key;
       field.type=hex?'text':'number';field.autocomplete='off';field.required=true;
       if(hex){field.maxLength=64;field.pattern='[a-fA-F0-9]{64}';field.placeholder='64 hexadecimal digits';field.spellcheck=false;}
-      else{field.min=0;field.max=key==='height'?2147483647:key==='vout'?4294967295:99999;field.step=1;field.value='0';}
+      else{field.min=0;field.max=key==='height'?2147483647:key==='vout'?4294967295:key==='child'?444443:99999;field.step=1;field.value='0';}
       label.append(field);fields.append(label);return field;
     };
     const txid=entry('Transaction ID','txid',true),height=entry('Block height','height'),tx=entry('Transaction','tx'),
@@ -77,7 +77,27 @@
     const close=button('locator-close','Close',()=>box.close()),run=button('locator-go','Look up');
     run.type='submit';close.type='button';actions.append(close,run);
     form.append(method,fields,hint,actions);
-    box.append(heading,intro,usage,ranges,form,message,result);doc.body.append(box);
+    const rules=node('details',null,'tf-output-rules'),body=node('div');
+    rules.append(node('summary','How these fields are calculated'),body);rules.hidden=true;
+    box.append(heading,intro,usage,ranges,form,message,result,rules);doc.body.append(box);
+    rules.ontoggle=async()=>{
+      if(!rules.open||rules.hidden)return;
+      const reveal=()=>{if(rules.open&&box.open&&!rules.hidden)box.scrollTop+=rules.getBoundingClientRect().top-box.getBoundingClientRect().top-12;};
+      if(rules.dataset.loaded){reveal();return;}
+      body.textContent='Opening formulas…';
+      try{
+        const res=await win.fetch('/api/v1/table/index-recipes',{cache:'no-store',credentials:'same-origin',signal:AbortSignal.timeout(10000)});
+        if(!res.ok)throw Error();
+        const book=await res.json(),program=id=>book.programs.find(p=>p.reviewed&&p.id===id);
+        const sections=[['Output position',program('locators.outputs')],['Value and Locking Script',book.output_columns],['Spends',program('locators.spenders')]];
+        body.replaceChildren();
+        for(const [title,entry] of sections){
+          const {functions,fields}=entry.definition;
+          body.append(node('strong',title),node('pre',[...functions,'',...Object.entries(fields).map(([key,expr])=>key+' = '+expr)].join('\n')));
+        }
+        rules.dataset.loaded='true';reveal();
+      }catch(e){body.textContent='Could not open the saved formulas. Close this section and try again.';}
+    };
     let controller,sourceHash='',initial;
     const current=()=>tracks.find(t=>methodFor[t.id]===method.value)||(method.value==='txid'?tracks[0]:tracks[2]);
     const toggle=(el,shown)=>{el.disabled=!shown;el.parentNode.hidden=!shown;};
@@ -89,19 +109,27 @@
       const k=method.value,f=current(),inventory=jobs.state(f.id).locatorInfo;
       const byID=k==='txid'||k==='spender';
       toggle(txid,byID);toggle(height,!byID);toggle(tx,!byID);
-      toggle(child,['input','output','amount'].includes(k));toggle(vout,k==='spender');
+      toggle(child,['input','output','amount','row'].includes(k));toggle(vout,k==='spender');
       child.parentNode.firstChild.nodeValue=k==='input'?'Input':'Output';
       heading.textContent=f.name;intro.textContent=f.detail;usage.textContent=describe(inventory);
       const spans=inventory?.coverage||[];
+      rules.hidden=k!=='row';rules.open=false;
+      usage.hidden=ranges.hidden=k==='row';
       ranges.textContent=spans.length?'Blocks '+spans.slice(0,8).map(r=>r.from===r.to?fmt(r.from):fmt(r.from)+'–'+fmt(r.to)).join(', ')+(spans.length>8?' and '+(spans.length-8)+' more ranges':''):'';
       if(reset){
         sourceHash='';height.value=String(spans[0]?.from??0);tx.value='0';child.value='0';
       }
-      hint.textContent=k==='spender'?'A missing match leaves spend status unknown.':
+      if(k==='row'){
+        heading.textContent='Transaction outputs';
+        intro.textContent='Read Value, Locking Script and Spends at one saved position.';
+      }
+      hint.textContent=k==='row'?'Positions start at zero. This reads saved indexes only.':
+        k==='spender'?'A missing match leaves spend status unknown.':
         byID?'Only saved transaction IDs are searched.':'Positions start at zero. Lookup reads local data first.';
     }
     function request(){
       const k=method.value,id=current().id;
+      if(k==='row')return {height:height.valueAsNumber,tx_index:tx.valueAsNumber,vout:child.valueAsNumber,...(sourceHash?{block_hash:sourceHash}:{})};
       if(k==='txid'||k==='spender')return {id,txid:txid.value.trim().toLowerCase(),...(k==='spender'?{vout:vout.valueAsNumber}:{})};
       return {id,height:height.valueAsNumber,tx_index:tx.valueAsNumber,...(sourceHash?{block_hash:sourceHash}:{}),
         ...(k==='transaction'?{}:{child_index:child.valueAsNumber}),...(k==='amount'?{amount_only:true}:{})};
@@ -135,6 +163,23 @@
       void lookup(request());
     }
     function show(data,q){
+      if(!q.id){
+        sourceHash=data.block_hash;
+        message.textContent='Block '+fmt(data.height)+' · transaction '+fmt(data.tx_index)+' · output '+fmt(data.vout);
+        const label={spent:'Spent',unspent:'Unspent',unknown:'Unknown',excluded:'Excluded',replaced:'Replaced'}[data.state]||'Unknown';
+        const m=data.spend;
+        add('Value',data.value_sats==null?'Not saved':fmt(data.value_sats)+' sats');
+        add('Locking Script',data.script_pubkey==null?'Not saved':data.script_pubkey||'(empty)',data.script_pubkey!=null);
+        add('Spends',m?'Block '+fmt(m.height)+' · TX '+fmt(m.tx_index)+' · input '+fmt(m.input_index):label);
+        if(data.detail)result.append(node('p',data.detail,'tf-locator-hint'));
+        if(data.spends_through!=null)add('Spends checked','Through block '+fmt(data.spends_through));
+        add('Output in block',fmt(data.row)+(data.offset==null?'':' · byte '+fmt(data.offset)));
+        if(data.txid)add('Transaction ID',data.txid,true);
+        add('Block hash',data.block_hash,true);
+        if(m&&available(tracks[1],m.height))positionAction('Read spending input','input',m,m.input_index);
+        if(data.offset!=null)positionAction('Read raw output','output',data,data.vout);
+        return;
+      }
       message.textContent=data.message;
       if(data.matches){
         for(const match of data.matches){
@@ -154,6 +199,7 @@
       }
       sourceHash=data.block_hash;
       add('Block hash',data.block_hash,true);add('Position in block',fmt(data.offset)+' bytes');
+      if(data.id==='locators.outputs'||q.id==='locators.outputs')action('View saved output row',()=>jump('row',data,q.child_index));
       if(data.source==='location_only'){
         action('Fetch block and verify',()=>lookup({...q,block_hash:data.block_hash,fetch:true,verify:true}));return;
       }
@@ -217,7 +263,7 @@
       const active=controller=new AbortController();
       message.textContent=q.fetch?'Requesting and checking this block…':'Checking saved positions…';run.disabled=true;
       try{
-        const res=await win.fetch('/api/v1/table/locators',{method:'POST',cache:'no-store',credentials:'same-origin',
+        const res=await win.fetch(q.id?'/api/v1/table/locators':'/api/v1/table/output-row',{method:'POST',cache:'no-store',credentials:'same-origin',
           headers:{'Content-Type':'application/json'},body:JSON.stringify(q),signal:AbortSignal.any([active.signal,AbortSignal.timeout(95000)])});
         const data=await res.json();
         if(!res.ok)throw Error(data.error||'The requested position is unavailable.');
@@ -232,7 +278,9 @@
     method.onchange=()=>{initial=null;setup(true);};
     fields.oninput=()=>{initial=null;sourceHash='';clear();};
     box.onclose=clear;
-    return {open(field){
+    return {openOutput(){
+      initial=null;method.value='row';setup(true);box.showModal();height.focus();height.select();
+    },open(field){
       initial=null;method.value=methodFor[field.id];setup(true);box.showModal();method.focus();
     }};
   }

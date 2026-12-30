@@ -54,6 +54,9 @@ const (
 	rvAge
 	rvSpent
 	rvCreated
+	// Bound only by the output column program. Keep v1's saved variable
+	// list, definition hashes and copy contract unchanged.
+	rvOutputStart
 )
 
 var eventVariables = []string{"height", "header_bytes", "transaction_count", "prior_transactions_bytes", "tx_index", "transaction_start", "has_witness", "input_count", "output_count", "inputs_bytes", "coinbase", "input_index", "output_index", "prior_inputs_bytes", "prior_outputs_bytes", "previous_output", "value_sats", "script_offset", "script_length", "first_byte", "is_reward", "age", "input_total", "output_total"}
@@ -102,6 +105,10 @@ func (p tableStorePin) program(id string) *indexProgram {
 }
 
 func compileIndex(d streamDefinition) (*indexProgram, error) {
+	return compileStream(d, false)
+}
+
+func compileStream(d streamDefinition, columns bool) (*indexProgram, error) {
 	if d.Format != indexLanguage || strings.TrimSpace(d.Name) == "" || utf8.RuneCountInString(d.Name) > 70 || strings.ContainsAny(d.Name, "\x00\n\r\t") {
 		return nil, errors.New("give this revision a short name and a supported recipe format")
 	}
@@ -132,6 +139,10 @@ func compileIndex(d streamDefinition) (*indexProgram, error) {
 		}
 		variables := map[string]int{}
 		for _, n := range slots {
+			if n == rvOutputStart {
+				variables["output_start"] = n
+				continue
+			}
 			variables[eventVariables[n]] = n
 		}
 		f, err := lib.Compile(expr, variables)
@@ -154,6 +165,17 @@ func compileIndex(d streamDefinition) (*indexProgram, error) {
 	in := slices.Concat(tx, []int{rvTxStart, rvInput, rvPriorInput, rvPrevNumber})
 	out := slices.Concat(tx, []int{rvTxStart, rvOutput, rvPriorOutput, rvAmount, rvScriptAt, rvScriptLength, rvFirst})
 	switch d.Storage + "/" + d.Table {
+	case "columns/outputs":
+		if !columns {
+			return nil, errors.New("output columns belong to the shared Transactions table")
+		}
+		p.id = "outputs"
+		out = append(out, rvOutputStart)
+		p.childTx = calc("transaction", tx)
+		p.number = key("key", "txid", out)
+		p.value = calc("value", out)
+		p.scriptAt = calc("script_start", out)
+		p.scriptLen = calc("script_length", out)
 	case "positions+keys/transactions":
 		p.id = locatorTransactions
 		p.start = calc("start", tx)

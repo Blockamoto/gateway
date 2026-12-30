@@ -21,6 +21,12 @@ import (
 // list lets the next writer finish cleanup on either side of a power loss.
 const locatorDirectory = "locators-v1"
 const locatorFormat = 4
+
+// The ordinary position and sorted key files retain their v4 framing.
+// A v5 Spends manifest can also contain a GWOUT01 directory after a
+// group's header. Refuse older writers rather than appending to an index
+// they can only partially interpret.
+const outputDirectoryFormat = 5
 const locatorHeadLimit = 32 << 20
 
 type locatorHead struct {
@@ -41,7 +47,8 @@ func locatorPath(p tableStorePin, id, file string) string {
 }
 func (h locatorHead) digest() string { h.Revision = ""; return indexDigest(h) }
 func (h locatorHead) valid() bool {
-	if !isLocator(h.ID) || (h.Version != locatorFormat && h.Version != 3) || len(h.Pieces)+len(h.Runs) > 100000 || h.Revision != h.digest() {
+	supported := h.Version == locatorFormat || h.Version == 3 || h.ID == locatorSpenders && h.Version == outputDirectoryFormat
+	if !isLocator(h.ID) || !supported || len(h.Pieces)+len(h.Runs) > 100000 || h.Revision != h.digest() {
 		return false
 	}
 	var expected, indexed int64
@@ -216,6 +223,17 @@ func (h locatorHead) replaceAt(ctx context.Context, p tableStorePin, keep []loca
 	next := locatorHead{Version: locatorFormat, ID: h.ID, Pieces: slices.Clone(keep)}
 	if len(keep)+len(adds) > 0 {
 		next.Runs = slices.Clone(h.Runs)
+		if h.ID == locatorSpenders {
+			if h.Version == outputDirectoryFormat {
+				next.Version = outputDirectoryFormat
+			}
+			for _, step := range adds {
+				if step.batch != nil && step.batch.batch != nil && step.batch.batch.outputs != 0 {
+					next.Version = outputDirectoryFormat
+					break
+				}
+			}
+		}
 		if locatorKeyWidth(h.ID) != 0 {
 			for _, a := range adds {
 				if a.batch == nil || a.batch.Owner != "" || a.batch.Rows == 0 {

@@ -255,12 +255,23 @@ func (s *bitcoinFieldSet) addProjectedBody(ctx context.Context, b *blockView, gr
 
 func (s *bitcoinFieldSet) columnProjection(ctx context.Context, b *blockView, slot int, fields bitcoinFields) tableProjection {
 	var ordinal uint32
+	roles := outputColumnRoles(s.meta.Fields)
+	var outputRows *indexRows
+	if roles != 0 {
+		outputRows = beginIndex(b, outputColumnProgram)
+	}
 	var field tableProjection
 	field.transaction = func(tx *transactionView) error {
 		if s.size() > bitcoinFieldMaxBytes {
 			return errBitcoinFieldSize
 		}
 		j := tx.Index
+		if outputRows != nil {
+			outputRows.tx(tx)
+			if outputRows.program.childTx(&outputRows.Row) != uint64(j) || outputRows.Err != nil {
+				return errTableSegmentDamage
+			}
+		}
 		id, err := displayHashRaw(tx.TxID)
 		if err != nil {
 			return err
@@ -297,7 +308,15 @@ func (s *bitcoinFieldSet) columnProjection(ctx context.Context, b *blockView, sl
 		field.output = func(tx *transactionView, i int, out *outputView) error {
 			var err error
 			row := bitcoinOutputRecord{Tx: ordinal, Index: uint32(i), Offset: uint32(out.wireOffset), Length: uint32(8 + tableScriptBytes(out.ScriptPubKey))}
-			row.Script, err = s.script(ctx, b, out.scriptOffset, len(out.ScriptPubKey)/2, bitcoinOpOutput, uint32(len(s.outputs)), fields.has("script_pubkey"))
+			value, at, size := out.ValueSats, out.scriptOffset, len(out.ScriptPubKey)/2
+			if outputRows != nil {
+				value, at, size, err = outputRows.outputFields(i, out, roles)
+				if err != nil {
+					return err
+				}
+				outputRows.V[rvPriorOutput] += uint64(out.wireBytes)
+			}
+			row.Script, err = s.script(ctx, b, at, size, bitcoinOpOutput, uint32(len(s.outputs)), fields.has("script_pubkey"))
 			if err != nil {
 				return err
 			}
@@ -307,14 +326,17 @@ func (s *bitcoinFieldSet) columnProjection(ctx context.Context, b *blockView, sl
 			}
 			s.outputs = append(s.outputs, row)
 			if fields.has("value_sats") {
-				s.amounts = append(s.amounts, out.ValueSats)
+				s.amounts = append(s.amounts, value)
 			}
 
 			return nil
 		}
 	}
-	if fields.has("witnesses") {
+	if fields.has("witnesses") || outputRows != nil {
 		field.endTx = func(tx *transactionView) error {
+			if outputRows != nil {
+				outputRows.V[rvTxBefore] += uint64(tx.Size)
+			}
 			// Witness vectors follow all outputs on the wire.
 			if fields.has("witnesses") && tx.Segwit {
 				for i := range tx.Inputs {

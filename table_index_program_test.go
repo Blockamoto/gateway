@@ -29,7 +29,7 @@ func TestRC11IndexContract(t *testing.T) {
 		t.Fatal(e)
 	}
 	have := reviewedIndexCompatibility()
-	if have.Contract != want.Contract || !maps.Equal(have.Definitions, want.Definitions) {
+	if have.Contract != want.Contract || have.OutputColumns != want.OutputColumns || !maps.Equal(have.Definitions, want.Definitions) {
 		t.Fatal("the reviewed recipe or reader changed. Check old data before updating the version lock")
 	}
 }

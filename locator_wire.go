@@ -92,6 +92,7 @@ func newLocatorKey(hash string, vout uint32, height int64, tx, vin int, spend bo
 
 type locatorBatch struct {
 	program *indexProgram
+	outputs byte
 	ID      string
 	From    int64
 	Blocks  [][]byte
@@ -303,6 +304,16 @@ func (q *locatorBatch) projection(b *blockView, raw []byte, proof *verifiedBlock
 		if children && n != rows || len(data) != capBytes || locatorKeyWidth(q.ID) > 0 && len(q.Keys)-startKeys != rows {
 			return errLocatorDamage
 		}
+		if q.outputs != 0 {
+			if !pinned || q.ID != locatorSpenders {
+				return errLocatorDamage
+			}
+			dir, err := outputDirectoryFor(b, q.outputs)
+			if err != nil {
+				return err
+			}
+			data = append(data, dir...)
+		}
 		decoded, e := decodeLocatorBlock(q.ID, data)
 		if e != nil {
 			return e
@@ -324,6 +335,7 @@ type locatorBlock struct {
 	parents, positions       []byte
 	children                 bool
 	boundaryWidth            int
+	outputs                  outputDirectory
 }
 
 func decodeLocatorBlock(id string, data []byte) (locatorBlock, error) {
@@ -342,10 +354,9 @@ func decodeLocatorBlock(id string, data []byte) (locatorBlock, error) {
 	data = data[locatorBlockHeader:]
 	switch id {
 	case locatorSpenders:
-		if len(data) > 0 {
-			return b, errLocatorDamage
-		}
-		return b, nil
+		d, err := decodeOutputDirectory(data, b.transactions, b.size)
+		b.outputs = d
+		return b, err
 	case locatorTransactions:
 		if b.rows != b.transactions {
 			return b, errLocatorDamage

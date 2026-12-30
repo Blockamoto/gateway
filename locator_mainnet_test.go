@@ -34,7 +34,14 @@ func TestLocatorArchivedWirePositions(t *testing.T) {
 		for i, id := range locatorIDs {
 			batches[i] = &locatorBatch{ID: id, From: h}
 		}
-		if e := appendLocatorBlock(&v, batches...); e != nil {
+		batches[3].outputs = outputRoles
+		mask, e := parseBitcoinFields([]string{"header", savedValueID, savedScriptID})
+		if e != nil {
+			t.Fatal(e)
+		}
+		fields := &bitcoinFieldSet{meta: newBitcoinFieldMeta(h, h, mask), headers: []bitcoinHeaderRecord{{Header: [80]byte(raw[:80])}}}
+		group := &fieldProjectionGroup{from: h, end: h, batches: batches}
+		if e := fields.addProjectedBody(t.Context(), &v, group); e != nil {
 			t.Fatal(h, e)
 		}
 		var blocks [4]locatorBlock
@@ -44,6 +51,9 @@ func TestLocatorArchivedWirePositions(t *testing.T) {
 				t.Fatal(h, q.ID, e)
 			}
 			blocks[i] = block
+		}
+		if len(fields.outputs) != v.OutputCount || len(fields.amounts) != v.OutputCount || blocks[3].outputs.count != v.OutputCount {
+			t.Fatal("shared columns", h)
 		}
 		vin := 0
 		for i, x := range v.Transactions {
@@ -68,7 +78,18 @@ func TestLocatorArchivedWirePositions(t *testing.T) {
 					}
 				}
 			}
+			if i == len(v.Transactions)/2 {
+				row, n, id, e := blocks[3].outputs.at(i, 0)
+				if e != nil || row != blocks[2].boundary(i) || n != len(x.Outputs) || id != x.TxID {
+					t.Fatal("output directory", h, i, e)
+				}
+			}
 			for j, out := range x.Outputs {
+				row := blocks[2].boundary(i) + j
+				script := fields.scriptBytes(fields.outputs[row].Script)
+				if fields.amounts[row] != out.ValueSats || !bytes.Equal(script, raw[out.scriptOffset:out.scriptOffset+len(out.ScriptPubKey)/2]) {
+					t.Fatal("saved output mismatch", h, i, j)
+				}
 				off, _, count, e := blocks[2].at(i, j)
 				if e != nil || off != out.wireOffset || count != len(x.Outputs) || binary.LittleEndian.Uint64(raw[off:]) != out.ValueSats {
 					t.Fatal("amount", h, i, j, e)
@@ -139,6 +160,7 @@ func TestLocatorSavedMainnetRuns(t *testing.T) {
 		for _, id := range locatorIDs {
 			batches = append(batches, &locatorBatch{ID: id, From: first})
 		}
+		batches[3].outputs = outputSpend
 		for height := first; height < first+count; height++ {
 			body := rc9ArchiveSample(t, height)
 			if height == 91842 {
@@ -165,6 +187,11 @@ func TestLocatorSavedMainnetRuns(t *testing.T) {
 			h, e := readLocatorHead(p, batch.ID)
 			if e != nil {
 				t.Fatal(e)
+			}
+			if batch.outputs != 0 {
+				if e = batch.shareOutputKeys(ctx, p); e != nil {
+					t.Fatal(e)
+				}
 			}
 			if e = h.append(ctx, p, fieldRunTrack{ID: h.ID, From: first, To: first + count - 1}, batch); e != nil {
 				t.Fatal(h.ID, first, e)

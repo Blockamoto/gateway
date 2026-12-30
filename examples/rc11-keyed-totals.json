@@ -1,0 +1,19 @@
+{
+  "definition": {
+    "name": "Running totals by first script byte",
+    "format": "gateway.index/1",
+    "table": "inputs+outputs",
+    "storage": "keyed",
+    "functions": [
+      "ADD_OUTPUT(total, sats) = total + sats"
+    ],
+    "fields": {
+      "output_action": "write",
+      "output_key": "IF(script_length, first_byte, 256)",
+      "output_value": "ADD_OUTPUT(old_value, value_sats)",
+      "output_when": "height > 0"
+    }
+  },
+  "revision": "41cdfc02ad548f713e73ae5e8b1f550d946c75b4f3e193f61b46a5471d919fc8",
+  "contract": "6b46b20bb3d779f6ead77f9a3455ad9fc761e4a9dcf54c4aac52d631085a751c"
+}

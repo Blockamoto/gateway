@@ -1,0 +1,30 @@
+{
+  "definition": {
+    "name": "Unspent outputs from events",
+    "format": "gateway.index/1",
+    "table": "inputs+outputs",
+    "storage": "keyed",
+    "functions": [
+      "ELIGIBLE(h, size, op) = h > 0 && size <= 10000 && (size == 0 || op != 106)",
+      "CAN_USE(found, mined, blocks) = found && (!mined || blocks >= 100)",
+      "FIRST_REPEAT(a, b, c, d) = a == 0x00000000000a4d0a && b == 0x398161ffc163c503 && c == 0x763b1f4360639393 && d == 0xe0e4c8e300e0caec",
+      "SECOND_REPEAT(a, b, c, d) = a == 0x00000000000743f1 && b == 0x90a18c5577a3c2d2 && c == 0xa1f610ae9601ac04 && d == 0x6a38084ccb7cd721",
+      "LIMIT(n) = n <= 2100000000000000"
+    ],
+    "fields": {
+      "block_check": "LIMIT(state_total) && block_inputs >= block_outputs && LIMIT(block_inputs - block_outputs) && reward_total <= subsidy + (block_inputs - block_outputs)",
+      "input_action": "IF(CAN_USE(exists, old_coinbase, age), erase, reject)",
+      "input_key": "OUTPOINT(previous_txid, previous_output)",
+      "input_when": "!coinbase",
+      "output_action": "IF(!exists || (coinbase && old_coinbase && ((height == 91842 && old_height == 91812 && FIRST_REPEAT(block_word0, block_word1, block_word2, block_word3)) || (height == 91880 && old_height == 91722 && SECOND_REPEAT(block_word0, block_word1, block_word2, block_word3)))), write, reject)",
+      "output_key": "OUTPOINT(txid, output_index)",
+      "output_length": "script_length",
+      "output_start": "script_offset",
+      "output_value": "value_sats",
+      "output_when": "ELIGIBLE(height, script_length, first_byte)",
+      "tx_check": "LIMIT(output_total) && LIMIT(input_total) && (coinbase || input_total >= output_total)"
+    }
+  },
+  "revision": "2758d83c8a86e0b01b47864a6a3c66ec5f71ebe5145a77287f5ccb724226536a",
+  "contract": "6b46b20bb3d779f6ead77f9a3455ad9fc761e4a9dcf54c4aac52d631085a751c"
+}

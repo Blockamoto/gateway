@@ -71,6 +71,29 @@ func TestEngineArchiveReplay(t *testing.T) {
 	p := windowPin(t, a)
 	p.live = false
 	selection := fieldRunTrack{ID: coinTrack, Amounts: true, Scripts: true}
+	// Exercise a user-supplied recipe with exactly the same source, reference
+	// map and serialized coin digest as the built-in projection. The only
+	// conversion to a currentCoin happens in the comparison below.
+	external := os.Getenv("GATEWAY_ENGINE_EXTERNAL_STATE") == "unspent"
+	decode := decodeCurrentCoin
+	if external {
+		prog, err := compileIndex(publicRecipe(t, "unspent"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = p.saveProgram(ctx, prog); err != nil {
+			t.Fatal(err)
+		}
+		if err = p.bindProgram(prog.id, prog.hash); err != nil {
+			t.Fatal(err)
+		}
+		selection = fieldRunTrack{ID: prog.id, Recipe: prog.hash}
+		decode = func(_ statePolicy, b []byte, h int64) (currentCoin, error) {
+			row, err := decodeKeyed(b, h)
+			return currentCoin{Height: int64(row.height), Tx: int(row.tx), Amount: row.value, Script: row.data}, err
+		}
+		t.Logf("external state recipe %s", prog.hash)
+	}
 	f := fieldRunner{pin: p, view: fieldRunView{Tracks: []fieldRunProgress{{fieldRunTrack: selection}}}}
 	defer f.closeCoins()
 	type reference struct {
@@ -146,7 +169,10 @@ func TestEngineArchiveReplay(t *testing.T) {
 				t.Fatal(e)
 			}
 		}
-		rule, e := batch.coins(&v)
+		if external {
+			batch.program = p.program(selection.ID)
+		}
+		rule, e := batch.stateProjection(ctx, &v)
 		if e != nil {
 			t.Fatal(h, e)
 		}
@@ -218,6 +244,14 @@ func TestEngineArchiveReplay(t *testing.T) {
 	f.closeCoins()
 	for _, kind := range []string{"cold", "repeat"} {
 		start := time.Now()
+		if external {
+			r, err := a.readKeyedReport(ctx, selection.Recipe, nil)
+			if err != nil || !r.Current || r.Height != end || r.Rows != uint64(len(ref)) || r.Sum != fmt.Sprint(total) {
+				t.Fatal("external summary mismatch", r, err)
+			}
+			t.Logf("%s summary=%v selected header=%s", kind, time.Since(start), r.Hash)
+			continue
+		}
 		summary := a.coinReport(ctx, nil)
 		if !summary.Current || summary.Height != end || summary.Rows != uint64(len(ref)) || summary.Total == nil || *summary.Total != total {
 			t.Fatal("summary mismatch", summary)
@@ -252,7 +286,7 @@ func TestEngineArchiveReplay(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if _, err = decodeCurrentCoin(h.Policy, value, end); err != nil {
+			if _, err = decode(h.Policy, value, end); err != nil {
 				return err
 			}
 		}
@@ -285,7 +319,7 @@ func TestEngineArchiveReplay(t *testing.T) {
 			}
 			logical += int64(len(k) + len(it.Value()))
 			key := fmt.Sprintf("%s:%d", reverseHex(k[:32]), binary.BigEndian.Uint32(k[32:]))
-			coin, e := decodeCurrentCoin(h.Policy, it.Value(), end)
+			coin, e := decode(h.Policy, it.Value(), end)
 			expected, ok := ref[key]
 			if e != nil || !ok || coin.Height != expected.height || coin.Tx != expected.tx || coin.Amount != expected.amount || hex.EncodeToString(coin.Script) != expected.script {
 				return fmt.Errorf("wrong coin at %s", key)

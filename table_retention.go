@@ -114,12 +114,12 @@ func (s *tableSegments) retention(ctx context.Context, q retentionRequest) (rete
 		(q.Action == "list") != (len(q.Tracks)+len(q.Results) == 0) {
 		return r, fmt.Errorf("review the exact selection before removal")
 	}
-	if q.Recipe != "" && (!recipeStoreHashValid(q.Recipe) || len(q.Tracks) != 1 || len(q.Results) > 0 || len(q.Members) > 0 || !isLocator(q.Tracks[0]) && q.Tracks[0] != coinTrack) {
+	if q.Recipe != "" && (!recipeStoreHashValid(q.Recipe) || len(q.Tracks) != 1 || len(q.Results) > 0 || len(q.Members) > 0 || !isLocator(q.Tracks[0]) && !statefulID(q.Tracks[0])) {
 		return r, fmt.Errorf("review exactly one saved recipe result")
 	}
 	var mask bitcoinFields
 	for _, id := range q.Tracks {
-		if isLocator(id) || id == coinTrack {
+		if isLocator(id) || id == coinTrack || id == keyedTrack && q.Recipe != "" {
 			continue
 		}
 		if id == "source.block" {
@@ -230,7 +230,7 @@ func (p tableStorePin) planRetention(ctx context.Context, q retentionRequest, ma
 	out.Blockers = []string{}
 	list := q.Action == "list"
 	out.locatorPin = p
-	if list || slices.Contains(q.Tracks, coinTrack) {
+	if list || slices.ContainsFunc(q.Tracks, statefulID) {
 		d, e := inspectState(ctx, p)
 		if e != nil {
 			if !list {
@@ -242,11 +242,13 @@ func (p tableStorePin) planRetention(ctx context.Context, q retentionRequest, ma
 			if !d.Removing {
 				_ = p.readCoins(ctx, func(_ *tableStateDB, h stateHead) error { last = h.tip().Height; return nil })
 			}
-			label := "UTXO Set and recovery"
-			if !p.legacyTransactions && p.programs[coinTrack] == nil {
+			id, label := coinTrack, "UTXO Set and recovery"
+			if x := p.customState(); x != nil {
+				id, label = x.id, "Recipe state and recovery"
+			} else if !p.legacyTransactions {
 				label = "Chain State positions and recovery"
 			}
-			out.add(retainedRange{Kind: "state", ID: coinTrack, Revision: d.revision(), From: 0, To: last, Bytes: d.Size, Fields: []string{coinTrack}, Label: label})
+			out.add(retainedRange{Kind: "state", ID: id, Revision: d.revision(), From: 0, To: last, Bytes: d.Size, Fields: []string{id}, Label: label})
 			if !list {
 				out.coins = &d
 			}

@@ -40,9 +40,9 @@ def run(source, width, stages, report):
         assert probe.returncode and old == digest(profile), "Unmarked existing profile was changed"
         (profile / MARKER).write_bytes(b'{"format":"gateway.profile/rc11","network":"mainnet","storage":7}\n')
         for stage in stages:
-            if (stage in ("offline", "review-offline", "engine-rollback", "engine-rebuild", "copy-reopen", "copy-clear", "transactions-reopen", "chain-state-reopen", "undo-reopen", "undo-check") or stage.startswith("engine") and stage.endswith("reopen")) and bodies.exists():
+            if (stage in ("offline", "review-offline", "engine-rollback", "engine-rebuild", "copy-reopen", "copy-clear", "transactions-reopen", "chain-state-reopen", "undo-reopen", "undo-check", "keyed-reopen") or stage.startswith("engine") and stage.endswith("reopen")) and bodies.exists():
                 bodies.rename(root / "offline")
-            if stage == "offline" or stage == "engine-rebuild":
+            if stage in ("offline", "engine-rebuild", "keyed-reopen"):
                 # A locators run can also save the raw segments. Move every
                 # source in this disposable fixture out of the reader's path.
                 segments = profile / "indexes" / "blocks"
@@ -75,6 +75,20 @@ def run(source, width, stages, report):
                     assert f.tell() == volume["Size"] and {1, 4, 5} <= sections
                 assert not (table / "utxo-v1").exists() and not bodies.exists()
                 (book / "unspent").rename(root / "detached-membership")
+            if stage in ("keyed-deep", "keyed-rollback", "keyed-return"):
+                # Use the same offline profile. Replace only the disposable
+                # header prefix, first too short and then exactly restorable.
+                path = profile / "headers" / "headers.bin"
+                saved = root / "original-headers.bin"
+                if stage == "keyed-deep":
+                    assert not bodies.exists() and (root / "offline").exists()
+                    shutil.copyfile(path, saved)
+                checked = saved.read_bytes()
+                assert len(checked) == 171 * 80
+                end = {"keyed-deep": 163, "keyed-rollback": 164, "keyed-return": 170}[stage]
+                path.write_bytes(checked[:(end + 1) * 80])
+                if stage == "keyed-return":
+                    (root / "offline").rename(bodies)
             if stage == "engine-rollback":
                 # Only shorten the disposable sample. Neither funding nor
                 # spending block bodies are available to the recovery pass.

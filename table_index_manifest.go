@@ -34,6 +34,8 @@ type streamManifest struct {
 }
 type streamCard struct {
 	streamManifest
+	Stateful bool   `json:"stateful"`
+	KeyType  string `json:"key_type,omitempty"`
 	Reviewed bool   `json:"reviewed"`
 	Path     string `json:"path"`
 }
@@ -60,7 +62,7 @@ func (p tableStorePin) indexDataRoot(id string) string {
 	return root
 }
 func (p tableStorePin) coinSlot() *tableStateSlot {
-	if p.programs[coinTrack] != nil {
+	if p.customState() != nil {
 		return &p.app.recipeOutputs
 	}
 	return &p.app.currentOutputs
@@ -83,7 +85,14 @@ func (prog *indexProgram) card(reviewed bool) streamCard {
 			path = p.rangesRoot()
 		}
 	}
-	return streamCard{prog.manifest(), reviewed, filepath.ToSlash(filepath.Join(timelineNamespace, path))}
+	c := streamCard{streamManifest: prog.manifest(), Reviewed: reviewed, Stateful: prog.stateful(), Path: filepath.ToSlash(filepath.Join(timelineNamespace, path))}
+	if prog.keyed != nil {
+		c.KeyType = "number"
+		if prog.keyed.width == 36 {
+			c.KeyType = "outpoint"
+		}
+	}
+	return c
 }
 
 func (p tableStorePin) loadProgram(rev string) (*indexProgram, error) {
@@ -179,6 +188,9 @@ func (p *tableStorePin) bindProgram(id, rev string) error {
 	}
 	if p.programs == nil {
 		p.programs = indexBindings{}
+	}
+	if prog.stateful() && p.customState() != nil {
+		return errors.New("one custom state can run at a time. Stop the other state recipe first")
 	}
 	if p.programs[id] != nil {
 		return errors.New("choose one revision of each storage type per run")

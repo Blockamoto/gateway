@@ -41,7 +41,7 @@ func (g *fieldProjectionGroup) project(ctx context.Context, b *blockView, column
 		return errStateChanged
 	}
 	if g.state != nil {
-		rule, err := g.state.coinProjection(ctx, b)
+		rule, err := g.state.stateProjection(ctx, b)
 		if err != nil {
 			g.stateErr = err
 			return err
@@ -84,7 +84,7 @@ func (f *fieldRunner) advanceProjections(ctx context.Context, c fieldCandidate) 
 	g := &fieldProjectionGroup{from: c.at, end: c.end, only: !c.need.columnar(), stateIndex: -1, display: make([]byte, 0, 32*n)}
 	for _, i := range c.projections {
 		id := f.view.Tracks[i].ID
-		if id == coinTrack {
+		if statefulID(id) {
 			state, err := f.beginCoins(ctx)
 			if err != nil {
 				return f.projectionFailure(i, err)
@@ -186,7 +186,7 @@ func (f *fieldRunner) publishGroup(ctx context.Context, g *fieldProjectionGroup)
 		} else {
 			t := &f.view.Tracks[g.stateIndex]
 			t.Through = last
-			t.Message = fmt.Sprintf("%d unspent outputs through block %d.", g.state.head.tip().Rows, last)
+			t.Message = fmt.Sprintf("%d %s through block %d.", g.state.head.tip().Rows, t.rowLabel(), last)
 			delete(f.retry, t.ID)
 			published = true
 		}

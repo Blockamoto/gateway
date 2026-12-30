@@ -295,7 +295,7 @@ async function run(){
       assert.equal(await current.count(),0);
       assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
     }
-    if(['copy','copy-reopen','copy-all','copy-clear','copy-file'].includes(stage)){
+    if(['copy','copy-reopen','copy-all','copy-clear','copy-file'].includes(stage)||stage.startsWith('keyed')){
       const dig=el('tf-index-recipes'),x=name=>el('tf-recipe-'+name),sel=x('list'),msg=dig.locator('.ir-status');
       const funding='0437cd7f8525ceed2324359c2d0ba26006d92d856a9c20fa0241106ee5a597c9';
       const payment='f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16';
@@ -345,7 +345,95 @@ async function run(){
       assert.match(original,/OUTPUT_START/);await probe('-definition');
       await click('tab-layout');assert.match(await dig.innerText(),/item_count/);await probe('-wire');
       await click('tab-definition');
-      if(stage==='copy-file'){
+      if(stage.startsWith('keyed')){
+        const out=dig.locator('.ir-lookup-result'),u=name=>el('tf-undo-'+name),dialog=u('dialog');
+        const fixture=name=>require('../examples/rc11-keyed-'+name+'.json');
+        const manage=async(before,after,lost)=>{
+          await click('undo');await dialog.waitFor();
+          await until(async()=>await u('depth').isEnabled());
+          assert.match(await dialog.innerText(),/Recipe undo/);
+          assert.equal(await u('depth').inputValue(),String(before));
+          await u('depth').fill(String(after));
+          if(lost){
+            assert(await u('save').isDisabled());await hit(u('agree'));
+            assert((await dialog.innerText()).includes(String(lost)));
+          }
+          assert(await u('save').isEnabled(),await dialog.innerText());
+          assert(await dialog.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+          await screenshot('-depth-'+after);
+          await hit(u('save'));
+          await until(async()=>/Saved for this revision/.test(await u('status').innerText()));
+          await hit(u('close'));await dialog.waitFor({state:'hidden'});
+          await until(async()=>await x('undo').isEnabled()&&(await x('undo').innerText()).includes(after?' / '+after:'Off'));
+        };
+        const unspent=fixture('unspent'),totals=fixture('totals');
+        if(stage==='keyed'){
+          if(width===390)await selected('new-keyed');else await click('new-state');
+          assert.equal(await x('functions').inputValue(),'');
+          for(const k of Object.keys(unspent.definition.fields))assert.equal(await x('field-'+k).inputValue(),'');
+          await x('name').fill(unspent.definition.name);await x('functions').fill(unspent.definition.functions.join('\n'));
+          for(const [k,v] of Object.entries(unspent.definition.fields))await x('field-'+k).fill(v);
+          await probe('-blank');
+          await hit(dig.locator('.ir-preview summary'));await click('example-run');
+          await until(async()=>(await dig.locator('.ir-preview .ir-lookup-result').innerText()).includes(payment+':1'));
+          await probe('-event');await compile();
+          assert.equal(await sel.inputValue(),unspent.revision);
+          await probe('-run');
+          assert(await x('from').isDisabled());
+          await manage(288,12,0);await run();await manage(12,6,6);
+        }else{
+          await selected(unspent.revision);await click('tab-results');
+          if(stage==='keyed-deep'){
+            await until(async()=>/beyond the saved undo window/i.test(await dig.innerText()));
+            assert(await x('review').isDisabled());assert(await x('undo').isDisabled());assert(await x('remove').isVisible());
+            assert(!await x('lookup').isVisible());await probe('-preserved');
+          }else if(stage==='keyed-rollback'||stage==='keyed-restored'){
+            if(stage==='keyed-rollback'){
+              await until(async()=>/recover through block 164/.test(await dig.innerText()));
+              assert(await x('undo').isDisabled());assert(!await x('lookup').isVisible());await probe('-pending');await run();
+            }
+            await x('lookup').waitFor();assert.match(await x('undo').innerText(),/0 \/ 6/);
+            assert.match(await dig.locator('.ir-result').first().innerText(),/164 rows.*820000000000/);
+            await byKey(funding,/5000000000/);await probe('-restored');await byKey(payment,/No matching keys/);
+          }else{
+            await x('lookup').waitFor();
+            if(stage==='keyed-return'){
+              await run();await until(async()=>/171 rows.*850000000000/.test(await dig.locator('.ir-result').first().innerText()));
+              await byKey(payment,/4000000000/);await probe('-replayed');
+            }
+          }
+          if(stage!=='keyed-reopen'){
+            await click('close');await dig.waitFor({state:'hidden'});
+            assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
+          }
+        }
+        assert.match(await x('undo').innerText(),/6 \/ 6/);
+        assert.match(await dig.locator('.ir-result').first().innerText(),/171 rows/);
+        await click('browse');await x('next').waitFor();
+        const firstPage=await out.innerText();await click('next');
+        await until(async()=>await out.innerText()!==firstPage&&/Written/.test(await out.innerText()));
+        await byKey(payment,/4000000000/);await probe('-unspent');
+        await byKey(funding,/No matching keys/);
+        await click('tab-definition');
+        if(stage==='keyed'){
+          await dig.locator('input[type=file]').setInputFiles(path.join(__dirname,'../examples/rc11-keyed-totals.json'));
+          await x('name').waitFor();await compile();assert.equal(await sel.inputValue(),totals.revision);
+          await run();await manage(288,0,170);
+        }else{
+          await selected(totals.revision);await click('tab-results');await x('lookup').waitFor();
+        }
+        assert.match(await x('undo').innerText(),/Off/);
+        await x('number').fill('65');await click('lookup');
+        await until(async()=>/Written/.test(await out.innerText()));await probe('-balance');
+        if(stage==='keyed-reopen'){
+          await manage(0,97,0);assert.match(await x('undo').innerText(),/0 \/ 97/);
+          await click('remove');await click('confirm-clear');await until(async()=>await x('lookup').isHidden());
+          await selected(unspent.revision);await click('tab-results');await x('lookup').waitFor();
+          await byKey(payment,/4000000000/);
+        }
+        assert.equal((await api('table/utxo')).state,'empty');
+        assert.equal((await api('table/utxo')).undo_limit,288);
+      }else if(stage==='copy-file'){
         const localPreview=async pos=>{
           await hit(dig.locator('.ir-preview summary'));await click('example-run');
           await until(async()=>(await dig.locator('.ir-preview .ir-lookup-result').innerText()).includes('Formula byte')&&
@@ -414,7 +502,7 @@ async function run(){
       }else if(stage==='copy-all'){
         for(const id of [...names,'state.utxo']){
           await selected(id);await click('copy');await compile();
-          if(id==='state.utxo'){await hit(x('scripts'));assert(await x('undo').isChecked());}
+          if(id==='state.utxo'){await hit(x('scripts'));assert.match(await x('undo').innerText(),/0 \/ 288/);}
           await run();
           if(id==='locators.transactions')await byKey(payment,/byte 215/);
           if(id==='locators.spenders')await byKey(funding,/input 0/);

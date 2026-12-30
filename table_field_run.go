@@ -36,6 +36,7 @@ type fieldRunTrack struct {
 	Amounts    bool     `json:"amounts,omitempty"`
 	Scripts    bool     `json:"scripts,omitempty"`
 	NoUndo     bool     `json:"no_undo,omitempty"`
+	UndoLimit  *int     `json:"undo_limit,omitempty"`
 	Recipe     string   `json:"recipe,omitempty"`
 	// Fingerprint of the definition approved in the Table editor. Program
 	// source is never part of a status response, track label or URL.
@@ -173,7 +174,7 @@ func fieldStoreKey(pin tableStorePin) string {
 // Only original serialized columns use this path. A derived column, formula
 // or child table cannot silently turn into a job for its inputs.
 func fieldRunFields(id string) []string {
-	if isLocator(id) || id == coinTrack {
+	if isLocator(id) || statefulID(id) {
 		return []string{"header", id}
 	}
 	if mask := columnMask(id); mask != 0 {
@@ -192,16 +193,22 @@ func (t fieldRunTrack) valid() error {
 	expected := fieldRunFields(t.ID)
 	got, err := parseBitcoinFields(t.Fields)
 	mask, _ := parseBitcoinFields(expected)
-	if t.Recipe != "" && ((!isLocator(t.ID) && t.ID != coinTrack) || !recipeStoreHashValid(t.Recipe)) {
+	if t.Recipe != "" && ((!isLocator(t.ID) && !statefulID(t.ID)) || !recipeStoreHashValid(t.Recipe)) {
 		return fmt.Errorf("review the index recipe revision")
 	}
-	if t.ID != coinTrack && (t.Amounts || t.Scripts || t.NoUndo) {
+	if t.ID == keyedTrack && t.Recipe == "" {
+		return fmt.Errorf("select a saved keyed recipe")
+	}
+	if t.UndoLimit != nil && (t.Recipe == "" || !statefulID(t.ID) || *t.UndoLimit < 0 || *t.UndoLimit > maxStateUndo || t.NoUndo != (*t.UndoLimit == 0)) {
+		return fmt.Errorf("review the saved Undo limit")
+	}
+	if !statefulID(t.ID) && t.NoUndo || t.ID != coinTrack && (t.Amounts || t.Scripts) {
 		return fmt.Errorf("coin fields require the UTXO Set")
 	}
-	if t.ID == coinTrack && (t.From != 0 || t.Keep != 0 || t.FromHash != genesisHashDisplay) {
-		return fmt.Errorf("UTXO Set needs a continuous chain from genesis. Its undo window is independent of Live")
+	if statefulID(t.ID) && (t.From != 0 || t.Keep != 0 || t.FromHash != genesisHashDisplay) {
+		return fmt.Errorf("current state needs a continuous chain from genesis. Its undo window is independent of Live")
 	}
-	if isLocator(t.ID) || t.ID == coinTrack {
+	if isLocator(t.ID) || statefulID(t.ID) {
 		if !slices.Equal(t.Fields, []string{"header", t.ID}) || t.Formula != "" || t.Secondary {
 			return fmt.Errorf("review the selected lookup or state track")
 		}
@@ -221,7 +228,7 @@ func (t fieldRunTrack) valid() error {
 	// State is a continuous cursor. Its lifetime is independent of the
 	// maximum size of any one immutable, paged Table result.
 	validRange := tableSegmentRange(t.From, t.To)
-	if t.ID == coinTrack {
+	if statefulID(t.ID) {
 		validRange = t.To >= 0 && t.To <= 1<<31-1
 	}
 	if !validRange || !recipeStoreHashValid(t.FromHash) || !recipeStoreHashValid(t.ToHash) {
@@ -267,7 +274,7 @@ func (a *app) fieldRunPin(tracks []fieldRunProgress, store string) (tableStorePi
 			n    int64
 			hash string
 		}{{t.From, t.FromHash}, {t.To, t.ToHash}} {
-			if store != "" && t.ID == coinTrack && t.Follow && p.n > 0 {
+			if store != "" && statefulID(t.ID) && t.Follow && p.n > 0 {
 				continue
 			}
 			x, e := v.at(p.n)
@@ -455,6 +462,22 @@ func (a *app) changeFieldJob(c *fieldRunController, q fieldRunRequest) error {
 		pin, err = a.fieldRunPin(v.Tracks, v.Store)
 		if err != nil {
 			return err
+		}
+		if c == &a.recipeRun && q.Action == "start" {
+			for _, fresh := range q.Tracks {
+				if !statefulID(fresh.ID) {
+					continue
+				}
+				gatewayIndexFolderMu.RLock()
+				err = pin.readCoins(context.Background(), func(_ *tableStateDB, h stateHead) error {
+					_, e := pin.reviewState(h, fresh)
+					return e
+				})
+				gatewayIndexFolderMu.RUnlock()
+				if err != nil {
+					return err
+				}
+			}
 		}
 		v.Store = fieldStoreKey(pin)
 		if _, err = v.useTransactions(pin); err != nil {

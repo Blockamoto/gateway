@@ -1,23 +1,23 @@
 'use strict';
-// A managed Timeline row. It follows the same Chain State snapshot as the
-// tab and never takes a field ID, a selection range or a worker of its own.
+// The Timeline and saved recipes use the same dialog. A recipe operation
+// carries a pinned owner and never repaints the built-in Chain State row.
 (function(host){
   const fmt=n=>n.toLocaleString('en-US');
   const whole=n=>Number.isSafeInteger(n)&&n>=0;
   const blocks=n=>fmt(n)+(n===1?' block':' blocks');
-  function summary(v){
+  function summary(v,custom=false){
     if(!v)return {label:'Checking',detail:'Reading Chain State.'};
     if(v.state==='recovery')return {label:'Recovery',detail:v.message};
     const ready=v.state==='ready',empty=v.state==='empty';
-    if(!v.derived||(!ready&&!empty)||!whole(v.undo_limit)||!whole(v.undo)||v.undo>v.undo_limit||
+    if((!custom&&!v.derived)||(!ready&&!empty)||!whole(v.undo_limit)||!whole(v.undo)||v.undo>v.undo_limit||
        ready&&(!whole(v.height)||!whole(v.earliest)||v.height-v.earliest!==v.undo)||
        empty&&(v.height!==-1||v.undo!==0))
       return {label:'Unavailable',detail:v.state==='unavailable'?v.message:'Undo needs a checked Chain State.'};
     const label=!v.undo_limit?'Off':fmt(v.undo)+' / '+fmt(v.undo_limit);
     const detail=!v.undo_limit?'Undo is off. A chain change may require a rebuild.':
-      empty?'Waiting for Spends, Value and Locking Script from block 0.':
+      empty?(custom?'The first run will use this limit from block 0.':'Waiting for Spends, Value and Locking Script from block 0.'):
       !v.undo?'No changes saved yet. The window grows with each new block.':
-      'At block '+fmt(v.height)+', Chain State can roll back to block '+fmt(v.earliest)+'.';
+      'At block '+fmt(v.height)+', '+(custom?'this recipe':'Chain State')+' can roll back to block '+fmt(v.earliest)+'.';
     return {label,detail,valid:true,ready,coverage:ready&&v.undo?[{start_height:v.earliest+1,end_height:v.height}]:[]};
   }
   function create({doc,node,button,layout,jobs,redraw}){
@@ -52,7 +52,8 @@
     form.append(label,help,effect,consent,msg,actions);
     dlg.append(title,lead,facts,detail,form);doc.body.append(dlg);
 
-    let track,latest,review=null,busy=false,saving=false,reader;
+    let track,latest,review=null,busy=false,saving=false,reader,owner=null;
+    const originalLead=lead.textContent;
     function paint(v){
       latest=v;
       if(!track)return;
@@ -92,7 +93,7 @@
       depth.disabled=restore.disabled=!allowed;
       discard.disabled=!confirm;discard.required=!!confirm;consent.hidden=!confirm;
       close.disabled=saving;load.disabled=busy;save.disabled=!changed||confirm&&!discard.checked;
-      warning.textContent=drop?'Remove '+blocks(drop)+' of saved undo. This cannot be reversed.':'Turn off undo for Chain State.';
+      warning.textContent=drop?'Remove '+blocks(drop)+' of saved undo. This cannot be reversed.':'Turn off undo for '+(owner?'this recipe.':'Chain State.');
       let text='';
       if(allowed&&!valid)text='Enter a whole number from 0 to '+fmt(review.undo_max)+'.';
       else if(changed){
@@ -104,8 +105,8 @@
       effect.textContent=text;effect.hidden=!text;effect.dataset.warn=String(!!confirm);
     }
     function show(v){
-      paint(v);
-      const s=summary(v);
+      if(!owner)paint(v);
+      const s=summary(v,!!owner);
       review=s.valid&&/^[0-9a-f]{64}$/.test(v.undo_review)&&whole(v.undo_max)&&v.undo_max>=v.undo_limit?v:null;
       facts.hidden=!s.valid;
       if(s.valid){
@@ -121,22 +122,24 @@
     async function read(change){
       if(busy)return;
       const ctl=reader=new AbortController();
-      busy=true;saving=!!change;update(false);message(change?'Saving the recovery limit…':'Checking Chain State…');
+      busy=true;saving=!!change;update(false);message(change?'Saving the recovery limit…':owner?'Checking the saved recipe…':'Checking Chain State…');
       try{
-        const res=await win.fetch('/api/v1/table/utxo'+(change?'/undo':''),{
+        const target=owner;
+        const body=target?{action:change?'undo':'status',id:target.id,revision:target.revision,...(change?{undo:change}:{})}:change;
+        const res=await win.fetch(target?'/api/v1/table/index-recipes':'/api/v1/table/utxo'+(change?'/undo':''),{
           cache:'no-store',credentials:'same-origin',signal:AbortSignal.any([ctl.signal,AbortSignal.timeout(35000)]),
-          ...(change?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(change)}:{})
+          ...(body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})
         });
         const v=await res.json();
         if(!dlg.open||ctl!==reader)return;
-        if(!res.ok||v.id!=='state.utxo')throw Error(v?.error||'Unable to read Chain State.');
+        if(!res.ok||v.id!==(target?.id||'state.utxo'))throw Error(v?.error||'Unable to read this index.');
         show(v);
-        if(change){
+        if(target){target.updated();}else if(change){
           doc.dispatchEvent(new win.CustomEvent('gateway:chain-state',{detail:v}));
           void jobs.refresh();
         }
         if(change&&(!review||v.undo_limit!==change.depth))throw Error('Refresh Undo to check the saved limit.');
-        message(change?'Saved. Current outputs and transaction history are unchanged.':'');
+        message(change?(target?'Saved for this revision only. Current rows are unchanged.':'Saved. Current outputs and transaction history are unchanged.'):'');
       }catch(e){
         if(ctl!==reader||!dlg.open)return;
         review=null;
@@ -145,12 +148,20 @@
         if(ctl===reader){reader=null;busy=saving=false;discard.checked=false;update(false);}
       }
     }
-    function open(){
+    function present(target,v){
       if(dlg.open)return;
-      show(latest);review=null;update();dlg.showModal();void read();
+      owner=target;
+      title.textContent=owner?'Recipe undo':'Chain State undo';
+      lead.textContent=owner?owner.name+' · '+owner.revision.slice(0,10)+'. Gateway saves changes to this revision as each block completes. Other indexes keep their own limits.':originalLead;
+      show(v);review=null;update();dlg.showModal();void read();
+    }
+    function open(){present(null,latest);}
+    function openRecipe(entry,status,updated){
+      if(!entry.stateful||entry.reviewed||!status||status.id!==entry.id)return;
+      present({id:entry.id,revision:entry.revision,name:entry.definition.name,updated},status);
     }
     dlg.addEventListener('cancel',e=>{if(saving)e.preventDefault();});
-    dlg.addEventListener('close',()=>{if(dlg.open)return;reader?.abort();reader=null;busy=saving=false;review=null;});
+    dlg.addEventListener('close',()=>{if(dlg.open)return;reader?.abort();reader=null;busy=saving=false;review=null;owner=null;});
     depth.oninput=()=>update();
     discard.onchange=()=>update(false);
     form.onsubmit=e=>{
@@ -160,7 +171,7 @@
       void read({review:review.undo_review,depth:to,discard:Math.max(0,review.undo-to),disable:to===0});
     };
     doc.addEventListener('gateway:chain-state',e=>paint(e.detail));
-    return {mount};
+    return {mount,openRecipe};
   }
   host.GatewayStateUndo={summary,create};
 })(typeof window==='undefined'?globalThis:window);

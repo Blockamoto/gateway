@@ -42,6 +42,39 @@ Use Offline-sample. In **Table**, open **Recipes → Index recipes**, or use the
 
 **What changed?** Only the copy's saved positions changed. Preview reads a checked local block. Saving preserves a definition. Running it writes the selected results. A script position should never be interpreted as an amount position.
 
+## Build a state index from a blank page
+
+In **Recipes → Index recipes**, choose **New state index…**. A state index keeps the latest entry for each key. You supply the rules for changing the entries. Gateway saves enough information to undo a block, even if several transactions change the same key.
+
+### Start with a running total
+
+1. Use **Offline-sample**. Name the index *Total created after genesis*. Leave **Inputs** and **Checks** blank.
+2. Enter these four output formulas. The same key receives every payment, so each write adds to its earlier value.
+
+   | Field | Formula |
+   | --- | --- |
+   | Process output if | `height > 0` |
+   | Output key | `0` |
+   | Output action | `write` |
+   | Output value | `old_value + value_sats` |
+
+3. Choose **Check formulas → Save revision**. On **Run & look up**, open **Undo**, set the limit to **12**, save it and close the dialog. The first run starts at block 0. Leave Live and peer downloads off. End at **170** and choose **Review run → Start index**.
+4. Look up numeric key **0**. Expect **855000000000**. This counts newly created outputs including the payment in block 170. It includes amounts that were spent again.
+5. Open **Undo**. With 12 saved changes the earliest restore point is 158. Enter **6**. The review should show six changes to discard and a new boundary of 164. Cancel to keep all twelve. If you confirm the reduction, the total stays the same. Increasing the limit again only affects future changes.
+
+### Recreate unspent outputs
+
+The two JSON files beside this guide are optional imports. Gateway leaves them alone until you choose **Import…** in a saved or reviewed definition. In a source checkout look in `examples/`. You can also type the same functions and field formulas into a blank state index.
+
+- **rc11-keyed-unspent.json** processes ordinary spending inputs and eligible outputs in transaction order. Each key identifies an output by transaction ID and output number. Its entry holds the amount and script. The recipe includes maturity checks, amount checks and both historical duplicate coinbase exceptions.
+- **rc11-keyed-totals.json** groups output totals by the first byte of each locking script. Empty scripts have their own key. It demonstrates repeated updates to a number without any UTXO-specific rule.
+
+Inspect the unspent recipe, check it, save and run **0 through 170**. Expect **171 rows** with a total of **850000000000** satoshis. Select **Show keys** to browse. Try the transaction and output in the next exercise. The same amount and script should be available even when the built-in Transactions tracks have never run.
+
+**Undo belongs to the saved revision.** Its default is 288 blocks, adjustable from 0 to 4,096. The control stays available during a Live run. Copied Chain State recipes use the same control. Position and reference indexes have no mutable entries and get no Undo control. One custom state recipe can run at a time. Stop it to run another. Saved results remain available.
+
+A shared JSON file contains the definition and its fingerprint. It carries neither your data nor your personal recovery setting. An older RC11 build may skip newer recipes or reject a nonstandard recovery limit. Use a separate test profile when comparing builds. Keep the current build to read these results.
+
 ## Read Blockchain and Chain State
 
 The **Table** workspace starts with two fixed tabs. **Blockchain** opens the block, transaction and output rows. **Chain State** lists unspent outputs derived from the Transactions index. Opening it reads existing results without starting a job.

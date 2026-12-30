@@ -29,6 +29,9 @@ const stateOwnerText = "Gateway Table current outputs\nmainnet\n1\n"
 var stateFileName = regexp.MustCompile("^(gateway-state-v1|removing-state-v1|LOCK|LOG(\\.old)?|CURRENT(\\.bak|\\.[0-9]+)?|MANIFEST-[0-9]{6,}|[0-9]{6,}\\.(log|ldb|tmp))$")
 
 func statePath(p tableStorePin) string {
+	if p.programs[keyedTrack] != nil {
+		return filepath.Join(p.indexDataRoot(keyedTrack), "current-v1")
+	}
 	if !p.legacyTransactions && p.programs[coinTrack] == nil {
 		return filepath.Join(p.transactionsRoot(), "unspent")
 	}
@@ -345,6 +348,15 @@ func (p tableStorePin) readCoins(ctx context.Context, read func(*tableStateDB, s
 }
 
 func (p tableStorePin) acceptsState(h stateHead) bool {
+	if x := p.customState(); x != nil {
+		if !x.stateful() || h.Policy.Depth < 0 || h.Policy.Depth > maxStateUndo {
+			return false
+		}
+		if x.keyed != nil {
+			return h.Policy == x.keyedPolicy(h.Policy.Depth)
+		}
+		return h.Policy.ID == coinTrack && h.Policy.KeyBytes == 36 && h.tip().Total <= utxoMaxMoney
+	}
 	if h.tip().Total > utxoMaxMoney || h.Policy.KeyBytes != 36 {
 		return false
 	}
@@ -439,8 +451,12 @@ func (f *fieldRunner) openCoins(ctx context.Context) (*stateBatch, error) {
 		return f.newSecondaryBatch()
 	}
 	for _, t := range f.view.Tracks {
-		if t.ID == coinTrack {
-			return newStateBatch(f.coinStore.db, h, t.coinPolicy())
+		if statefulID(t.ID) {
+			policy, e := p.statePolicyFor(h, t.fieldRunTrack)
+			if e != nil {
+				return nil, e
+			}
+			return newStateBatch(f.coinStore.db, h, policy)
 		}
 	}
 	return nil, errStateChanged
@@ -454,7 +470,7 @@ func (f *fieldRunner) closeCoins() {
 	defer slot.mu.Unlock()
 	if err := f.coinStore.close(); err != nil {
 		for i := range f.view.Tracks {
-			if t := &f.view.Tracks[i]; t.ID == coinTrack {
+			if t := &f.view.Tracks[i]; statefulID(t.ID) {
 				t.Message = err.Error()
 				t.State = "error"
 				f.view.State = "error"
@@ -478,7 +494,7 @@ func (f *fieldRunner) publishCoins(ctx context.Context, b *stateBatch) error {
 	return nil
 }
 
-var errStateSync = errors.New("save UTXO Set")
+var errStateSync = errors.New("save current state")
 
 func (d *tableStateDB) writeStateBatch(ctx context.Context, p tableStorePin, b *stateBatch) error {
 	if d == nil {
@@ -539,8 +555,8 @@ func (d stateInventory) remove(ctx context.Context, p tableStorePin) error {
 	slot := p.coinSlot()
 	slot.mu.Lock()
 	defer slot.mu.Unlock()
-	if slot.writer != nil {
-		return fmt.Errorf("stop the UTXO Set before removing it")
+	if slot.writer != nil && slot.writer.files.dir == statePath(p) {
+		return fmt.Errorf("stop the state index before removing it")
 	}
 	slot.preview = nil
 	now, e := inspectState(ctx, p)

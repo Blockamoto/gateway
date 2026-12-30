@@ -134,6 +134,9 @@ func newStateBatch(db stateReader, h stateHead, p statePolicy) (*stateBatch, err
 		if !h.valid() && !h.configuredOnly() {
 			return nil, errStateData
 		}
+		if h.configuredOnly() && h.Policy.ID == coinTrack && p.ID == coinTrack && p.Depth == h.Policy.Depth && p.KeyBytes == h.Policy.KeyBytes {
+			h.Policy = p
+		}
 		if h.Policy != p {
 			return nil, fmt.Errorf("this set has different saved fields. Keep its original selection or review a separate rebuild")
 		}

@@ -276,6 +276,7 @@
 .tf-undo-editor .tf-undo-facts{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}
 .tf-undo-facts div{display:grid;gap:5px;padding:10px 12px;border:1px solid var(--line);border-radius:7px;background:var(--panel2);font-size:11px;color:var(--muted)}
 .tf-undo-facts strong{color:var(--text);font-size:16px;font-weight:600;font-variant-numeric:tabular-nums}
+.tf-undo-editor p{overflow-wrap:anywhere}
 .tf-undo-editor form{border-top:1px solid var(--line);margin-top:14px}
 .tf-undo-editor .tf-undo-help{display:flex;gap:6px;align-items:center;justify-content:space-between}
 .tf-undo-editor .tf-undo-help button{flex:none;white-space:nowrap;padding-inline:8px}

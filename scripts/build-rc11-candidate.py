@@ -113,7 +113,7 @@ def build_client(src, target, out, policy):
                    b"GatewayIndexRecipes", b"TX_START(", b"OUTPUT_START(", b"gateway.index/1",
                    b"gateway.wire/1", b"/api/v1/table/index-recipes", b"GatewayChainState",
                    b"table-chain-state.js", b"/api/v1/table/utxo/page", b"/api/v1/table/output-row",
-                   b"table-undo.js", b"/api/v1/table/utxo/undo",
+                   b"table-undo.js", b"/api/v1/table/utxo/undo", b"state.keyed", b"New state index",
                    b"GWOUT01", b"transactions.idx", b"transactions.unspent.v1", b"SATOSHIS(start) = LE(start, 8)", b"SCRIPT_BYTES(start)"):
         require(marker in data, "Missing RC11 runtime component " + marker.decode("ascii"))
     for marker in (b"READ_ORD_ENVELOPE", b"ORD_SCAN(", b"GatewayInscriptionsExample",
@@ -121,7 +121,8 @@ def build_client(src, target, out, policy):
         require(marker not in data, "Embedded protocol reader or prepared preset")
     shell = src / "ui" / "shell"
     excluded = [*list((src / "recipes").rglob("*.json")), *list((src / "recipes").rglob("*.recipe")),
-                *list((src / "examples").glob("table-*.json")), *list(shell.glob("recipe-*")),
+                *list((src / "examples").glob("table-*.json")), *list((src / "examples").glob("rc11-keyed-*.json")),
+                *list(shell.glob("recipe-*")),
                 shell / "table-field-library.js", shell / "table-inscriptions-example.js",
                 shell / "table-imports.js", shell / "inscription-viewport.js", shell / "bitmap-workspace.js",
                 shell / "alchemy-presets.js", shell / "alchemy-protocols.js"]
@@ -227,6 +228,13 @@ def build(stage, headers):
             shutil.copy2(client, root / client.name)
             for name in ("VERSION.txt", "LICENSE", "GO-LICENSE.txt", "THIRD-PARTY-NOTICES.txt"):
                 shutil.copyfile(src / name, root / name)
+            # Ordinary example imports. The client never loads them automatically.
+            for name in ("rc11-keyed-unspent.json", "rc11-keyed-totals.json"):
+                sample = src / "examples" / name
+                data = json.loads(sample.read_text(encoding="utf-8"))
+                require(data["definition"]["storage"] == "keyed" and data["contract"] == receipt["contract"],
+                        "Check the example recipe against the active reader")
+                shutil.copyfile(sample, root / name)
             guides = ("RC11-GUIDE.md", "RC11-ENGINE.md")
             for name in guides:
                 content = (src / "docs" / name).read_text(encoding="utf-8")
@@ -245,6 +253,7 @@ def build(stage, headers):
                             storage_revision=7, current_outputs_format=1, undo_blocks=288,
                             transactions_index=2, chain_state="transactions.unspent.v1",
                             undo_optional=True, index_recipes=receipt,
+                            custom_state_contract="gateway.keyed/1", custom_undo_max=4096,
                             locator_format=4, readable_locator_formats=[3, 4],
                             spends_manifest=5, readable_spends_manifests=[3, 4, 5], output_directory="GWOUT01",
                             locator_bytes=3, raw_block_format="bitcoin-serialized-block",

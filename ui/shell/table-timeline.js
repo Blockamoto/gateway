@@ -157,7 +157,7 @@
     const controls=win.GatewayTableTrackControls.create({
       doc,button,node,jobs,layout,titles,columns:()=>columns,paint,refreshRetained
     });
-    const recipes=win.GatewayIndexRecipes?.create({doc,node,button,jobs,layout,workbook});
+    const recipes=win.GatewayIndexRecipes?.create({doc,node,button,jobs,layout,workbook,undo});
     const tools=node('div',null,'tf-ruler-tools');
     // A collapsed parent can hide an expanded child. In that case the
     // toolbar should expand the tree on the first click.

@@ -106,6 +106,7 @@ func (a *app) readCoinReport(ctx context.Context, q *coinRequest, revision strin
 		return fail(e)
 	}
 	if revision != "" {
+		r.Message = "No state saved for this recipe. Choose a local range from block 0."
 		if err := p.bindProgram(coinTrack, revision); err != nil {
 			return fail(err)
 		}
@@ -139,14 +140,17 @@ func (a *app) readCoinReport(ctx context.Context, q *coinRequest, revision strin
 		r.TipHash = x.HashDisplay
 	}
 	e = p.readCoinData(ctx, q == nil && page == nil, func(d *tableStateDB, h stateHead) error {
-		if r.Derived && (h.Revision == "" || h.Policy.positionsOnly()) {
-			r.UndoLimit = h.undoPolicy().Depth
+		if r.Derived && (h.Revision == "" || h.Policy.positionsOnly()) || p.customState().stateful() {
+			r.UndoLimit = p.recoveryPolicy(h).Depth
 			r.UndoMax = maxStateUndo
 			if q == nil && page == nil && p.writable() == nil {
 				r.UndoReview = p.undoReview(h)
 			}
 		}
-		if d == nil && len(h.Frames) == 0 {
+		if revision != "" {
+			r.Revision = h.Revision
+		}
+		if d == nil && len(h.Frames) == 0 && (revision == "" || h.Revision == "") {
 			return nil
 		}
 		// The Timeline reports disk usage. Browsing a page only needs the

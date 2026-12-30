@@ -113,11 +113,38 @@ On rewind, detached headers can still authenticate the original receipt. Only th
 
 A local client reviews the writable summary and sends `POST /api/v1/table/utxo/undo` with the returned `undo_review` as `review`, integer `depth` from 0 to 4096, `discard` equal to the number of records to remove, and `disable` true only for zero. The writer checks the profile, reviewed revision, source coverage and selected branch between publications. A conflict requires fresh review. Reductions keep the new base checkpoint and remove earlier frames and expired reverse records atomically. Increases take effect on later blocks.
 
-Users can change a state program in a recipe copy and choose that copy's existing 288-block or off setting. Formulas cannot yet define the Undo row, write a recovery journal or invoke rollback. The row uses the engine's state transitions with built-in controls for the derived Chain State.
+### Reusable Undo for custom recipes
+
+Open **New state index** to define rules independently of the five reviewed recipes. Choosing keyed state declares that a block may replace or remove an earlier result. The compiler exposes this capability on the saved card. Gateway adds the same Undo control to keyed state and copied membership recipes. There is no recovery job for an append-only locator. Each saved revision owns a separate database and recovery window. Only one custom state writer runs at a time.
+
+The author supplies the state transition. The engine saves the first prior entry for each changed key, verifies checkpoints and applies reversals. Setting the limit to zero leaves the current entries intact. Enabling Undo later begins with the next block. A change beyond the window requires a rebuild. This feature leaves full Transactions history in place.
+
+#### Writing a state definition
+
+Use `format = gateway.index/1`, `table = inputs+outputs` and `storage = keyed`. Each entry contains its last write height and transaction position, an unsigned 64-bit number and optional bytes. Input events run before the outputs of their transaction. A later transaction sees earlier writes in the same block.
+
+| Field | Meaning |
+| --- | --- |
+| `input_when`, `output_when` | Optional condition before the key lookup. Blank passes. |
+| `input_key`, `output_key` | Both use numbers or both use output references. For output references use `OUTPOINT(previous_txid, previous_output)` and `OUTPOINT(txid, output_index)`. Leave all fields of one event blank to ignore it. |
+| `input_action`, `output_action` | Return `write`, `erase`, `skip` or `reject`. An erase needs an existing entry. A rejected event fails the block. |
+| `input_value`, `output_value` | Number for a write, default zero. Use `exists` to distinguish absence from a stored zero. |
+| `input_start`, `input_length`, `output_start`, `output_length` | Byte offset within the verified block and count, default zero. A record can carry at most 1 MiB less its 16-byte prefix. |
+| `tx_check`, `block_check` | Optional conditions after a transaction and after its block. Zero or an evaluation error prevents publication. |
+
+Actions and writes can read `exists`, `old_value`, `old_height`, `old_tx_index`, `old_coinbase` and `age`. A missing entry supplies zero for these bindings. Coinbase here means transaction position zero at the previous write. `state_total` and `state_count` are available after key lookup and during checks. Total arithmetic is checked unsigned 64-bit. The engine also bounds the space for pending changes.
+
+The transaction check sees `input_total` (prior values found by selected input keys) and `output_total` (all wire output amounts). A block check has `block_inputs` and `block_outputs` for non-coinbase transactions and `reward_total` for the coinbase. The recipe can read `subsidy` and `block_word0` through `block_word3`, four consecutive big-endian words of the displayed block hash. These let the example restrict historical exceptions to specific blocks. A preview reports whether the event passes its condition and which key it selects. Actions and totals require ordered replay.
+
+#### Revision and recovery boundary
+
+The keyed fingerprint includes the reader contract, the `gateway.keyed/1` state contract and the complete recipe. The recovery depth belongs to the saved result, outside the formula fingerprint. The example files are ordinary imports. A user can reproduce the unspent result from block events with the general keyed writer, without using the reviewed coin projection or an existing Transactions database. The custom result keeps its own selected bytes and has a different storage cost.
+
+The local `POST /api/v1/table/index-recipes` route accepts `status` and `undo` with the same recipe ID and saved revision. The nested `undo` object uses the reviewed limit-change fields described above. Its review binds the result folder, program, checkpoint and saved policy. Recheck after any change. A saved policy governs recovery when a job resumes. A keyed `lookup` takes a `point` with a decimal `number` string, or `txid` and `vout`. An empty point starts a page. Continue using both the previous response's `next` as `after` and its checkpoint `revision` inside the point. The outer revision always identifies the recipe. Decimal strings preserve exact unsigned keys and values.
 
 ## What is programmable
 
-**Definition** shows the same function and formula records used for each of the five reviewed tracks. **Byte layout** shows the common reader rules. The reader is pinned in this candidate. User copies can change functions, field bindings and supported key choices. The row types, block verification, typed storage formats, scheduling, safe execution, atomic writes and hard Bitcoin invariants stay in the engine. Examples include value bounds, spend ordering and duplicate-coinbase exceptions. The client checks block commitments and selected coin rules. It does not execute full Bitcoin consensus or validate every script.
+**Definition** shows the same function and formula records used for each of the five reviewed tracks. **Byte layout** shows the common reader rules. The reader is pinned in this candidate. User copies can change functions, field bindings and supported key choices. The engine controls row types, block verification, typed storage, scheduling, safe execution and atomic writes. The reviewed Chain State path enforces its Bitcoin rules. On a blank state index the author supplies eligibility, maturity, amount and duplicate rules. The client checks block commitments and selected coin rules. It does not execute full Bitcoin consensus or validate every script.
 
 Function lines use `NAME(argument, ...) = expression`. Each recipe accepts up to 40 functions. The compiler limits arguments, expansion and available inputs. It supports unsigned checked arithmetic and comparisons, `IF`, `AND`, `OR`, `NOT`, `BYTE`, `LE`, `COMPACT_SIZE` and `COMPACT_SIZE_LEN`. Outpoint bindings combine a transaction ID with a numeric formula. Functions can be exchanged with Table when their expressions fit this subset. General workbook scripts and variable-row tables have their own execution paths.
 
@@ -125,6 +152,8 @@ The recipe fingerprint covers the saved definition, including its functions, plu
 
 ## Reproduce the checks from source
 
+- `go test -run '^Test(Keyed|RecipeUndo)' .` covers the external recipes, first changes, invalid writes, live limits, copy isolation and rollback. Browser stages `keyed keyed-reopen` enter the unspent formulas in a blank editor, exercise an independent numeric index and reopen with raw blocks offline.
+- To compare an archive with the external example, run `TestEngineArchiveReplay` with `GATEWAY_ENGINE_EXTERNAL_STATE=unspent`, `GATEWAY_ENGINE_READ_ONLY_ARCHIVE` pointing to a local Gateway profile and `GATEWAY_ENGINE_LAST_HEIGHT` between 170 and 250000. Supply the matching recorded Bitcoin Core `hash_serialized_3` as `GATEWAY_ENGINE_REFERENCE_DIGEST` to verify that checkpoint. This bounded test builds in temporary storage.
 - The layout and definitions live in `table_wire_v1.json`, `table_indexes_v1.json` and `table_output_v1.json`. The pinned fingerprints live in `testdata/rc11-index-contract.json`.
 - `go test -run '^TestStateUndo' .` checks an empty profile, recovery with raw blocks offline, stale reviews, Live changes and branch invalidation. The browser stages `undo undo-reopen undo-check` cover setup, confirmation, restart, disabling and restoring the default in a disposable profile.
 - `TestOutputColumnMasks` exercises all eight selections including position alone. `TestOutputJoinedHistory` compares each storage path with the block source detached. `TestOutputLaterSpendLeavesHistoryUnchanged` checks that spending preserves the original fields.

@@ -13,8 +13,8 @@ import (
 
 const stateUndoRoute = coinRoute + "/undo"
 
-// The Timeline row configures the derived secondary. It never participates
-// in ordinary field selection, raw downloads or group coverage.
+// Recovery is managed on the selected state, never scheduled as a source.
+// Its review is valid for one folder, owner, policy and committed revision.
 type stateUndoRequest struct {
 	Review  string `json:"review"`
 	Depth   *int   `json:"depth"`
@@ -30,7 +30,14 @@ func (h stateHead) undoPolicy() statePolicy {
 }
 
 func (p tableStorePin) undoReview(h stateHead) string {
+	if prog := p.customState(); prog != nil {
+		return indexDigest([]any{"gateway.recipe.undo/1", fieldStoreKey(p), prog.id, prog.hash, h.Revision, p.recoveryPolicy(h)})
+	}
 	return indexDigest([]any{"gateway.chain-state.undo/1", fieldStoreKey(p), h.Revision, h.undoPolicy()})
+}
+
+func (q stateUndoRequest) valid() bool {
+	return recipeStoreHashValid(q.Review) && q.Depth != nil && *q.Depth >= 0 && *q.Depth <= maxStateUndo && q.Disable == (*q.Depth == 0) && q.Discard != nil && *q.Discard >= 0 && *q.Discard <= maxStateUndo
 }
 
 func (s *tableSegments) handleStateUndo(w http.ResponseWriter, r *http.Request) {
@@ -53,9 +60,7 @@ func (s *tableSegments) handleStateUndo(w http.ResponseWriter, r *http.Request) 
 	var q stateUndoRequest
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
-	if recipeValidateJSON(data) != nil || dec.Decode(&q) != nil || !recipeStoreHashValid(q.Review) ||
-		q.Depth == nil || *q.Depth < 0 || *q.Depth > maxStateUndo || q.Disable != (*q.Depth == 0) ||
-		q.Discard == nil || *q.Discard < 0 || *q.Discard > maxStateUndo {
+	if recipeValidateJSON(data) != nil || dec.Decode(&q) != nil || !q.valid() {
 		jsonError(w, 400, fmt.Errorf("review the Undo limit and the exact number of changes to remove"))
 		return
 	}
@@ -72,12 +77,26 @@ func (s *tableSegments) handleStateUndo(w http.ResponseWriter, r *http.Request) 
 // reduction is invalid if a block arrived, a reorg is pending, the folder
 // changed, or another window change was saved while the dialog was open.
 func (s *tableSegments) resizeStateUndo(ctx context.Context, q stateUndoRequest) (err error) {
+	return s.resizeIndexUndo(ctx, q, "", "")
+}
+
+func (s *tableSegments) resizeIndexUndo(ctx context.Context, q stateUndoRequest, id, revision string) (err error) {
+	if s == nil || !q.valid() {
+		return errStateChanged
+	}
 	a := s.app
-	if !a.fieldRun.op.TryLock() {
+	control := &a.fieldRun
+	if revision != "" || id != "" {
+		if !recipeStoreHashValid(revision) || !statefulID(id) {
+			return fmt.Errorf("choose a saved state recipe")
+		}
+		control = &a.recipeRun
+	}
+	if !control.op.TryLock() {
 		return fmt.Errorf("wait for the current job change, then try again")
 	}
-	defer a.fieldRun.op.Unlock()
-	if a.fieldRun.closed || a.fieldRun.service != s {
+	defer control.op.Unlock()
+	if control.closed || control.service != s {
 		return errStateChanged
 	}
 	select {
@@ -94,21 +113,33 @@ func (s *tableSegments) resizeStateUndo(ctx context.Context, q stateUndoRequest)
 	if e != nil {
 		return e
 	}
-	if p.legacyTransactions {
+	if revision != "" {
+		if e = p.bindProgram(id, revision); e != nil {
+			return e
+		}
+		if !p.customState().stateful() {
+			return errStateChanged
+		}
+	} else if p.legacyTransactions {
 		return errStateChanged
 	}
 	if e = p.writable(); e != nil {
 		return e
 	}
-	if e = p.pinTransactions(); e != nil {
-		return e
+	if revision == "" {
+		if e = p.pinTransactions(); e != nil {
+			return e
+		}
 	}
 	var head stateHead
 	if e = p.readCoins(ctx, func(_ *tableStateDB, h stateHead) error { head = h; return nil }); e != nil {
 		return e
 	}
-	policy := head.undoPolicy()
-	if !policy.positionsOnly() || q.Review != p.undoReview(head) || *q.Discard != max(0, len(head.Frames)-1-*q.Depth) {
+	policy := p.recoveryPolicy(head)
+	if revision == "" && !policy.positionsOnly() || q.Review != p.undoReview(head) || *q.Discard != max(0, len(head.Frames)-1-*q.Depth) {
+		if revision != "" {
+			return fmt.Errorf("this recipe changed. Refresh Undo and review the new recovery window")
+		}
 		return fmt.Errorf("Chain State changed. Refresh Undo and review the new recovery window")
 	}
 	if len(head.Frames) > 0 {
@@ -117,6 +148,9 @@ func (s *tableSegments) resizeStateUndo(ctx context.Context, q stateUndoRequest)
 			return e
 		}
 		defer v.close()
+		if at, err := head.common(v); err != nil || at != head.tip().Height {
+			return fmt.Errorf("the selected chain changed. Finish recovery and refresh Undo")
+		}
 		if e = p.checkSecondary(ctx, head, v); e != nil {
 			return e
 		}
@@ -129,6 +163,9 @@ func (s *tableSegments) resizeStateUndo(ctx context.Context, q stateUndoRequest)
 	defer slot.mu.Unlock()
 	slot.preview = nil
 	d := slot.writer
+	if d != nil && d.files.dir != statePath(p) {
+		d = nil
+	}
 	if d == nil {
 		d, e = openTableState(ctx, p, true)
 		if e != nil {

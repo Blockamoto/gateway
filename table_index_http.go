@@ -15,6 +15,8 @@ import (
 const streamRoute = "/api/v1/table/index-recipes"
 
 type streamQuery struct {
+	Undo       *stateUndoRequest `json:"undo,omitempty"`
+	Point      *keyedQuery       `json:"point,omitempty"`
 	Example    *indexExample     `json:"example,omitempty"`
 	Action     string            `json:"action"`
 	Definition *streamDefinition `json:"definition,omitempty"`
@@ -108,11 +110,14 @@ func (a *app) reviewStream(ctx context.Context, q streamQuery) (fieldRunTrack, e
 	if e = p.bindProgram(t.ID, t.Recipe); e != nil {
 		return t, e
 	}
-	if t.ID == coinTrack {
+	if statefulID(t.ID) {
 		e = p.readCoins(ctx, func(_ *tableStateDB, h stateHead) error {
-			if len(h.Frames) > 0 && h.Policy != t.coinPolicy() {
-				return errors.New("use the saved retention choices or save a new named revision")
+			policy, e := p.reviewState(h, t)
+			if e != nil {
+				return e
 			}
+			t.UndoLimit = &policy.Depth
+			t.NoUndo = policy.Depth == 0
 			return nil
 		})
 	}
@@ -120,10 +125,16 @@ func (a *app) reviewStream(ctx context.Context, q streamQuery) (fieldRunTrack, e
 }
 
 func (a *app) queryStream(ctx context.Context, q streamQuery) (any, error) {
-	if !recipeStoreHashValid(q.Revision) || (!isLocator(q.ID) && q.ID != coinTrack) {
+	if !recipeStoreHashValid(q.Revision) || (!isLocator(q.ID) && !statefulID(q.ID)) {
 		return nil, errors.New("choose a saved recipe")
 	}
-	if q.Action == "lookup" && q.Query == nil || q.Action == "status" && q.Query != nil {
+	if q.ID == keyedTrack {
+		if q.Query != nil || (q.Action == "lookup") != (q.Point != nil) {
+			return nil, errors.New("choose a valid state lookup")
+		}
+		return a.readKeyedReport(ctx, q.Revision, q.Point)
+	}
+	if q.Point != nil || q.Action == "lookup" && q.Query == nil || q.Action == "status" && q.Query != nil {
 		return nil, errors.New("check the requested result")
 	}
 	if q.ID == coinTrack {
@@ -213,7 +224,18 @@ func (a *app) queryStream(ctx context.Context, q streamQuery) (any, error) {
 }
 
 func (a *app) processStream(ctx context.Context, q streamQuery) (any, error) {
+	if q.Undo != nil && q.Action != "undo" || q.Point != nil && q.Action != "lookup" {
+		return nil, errors.New("unexpected state option")
+	}
 	switch q.Action {
+	case "undo":
+		if !statefulID(q.ID) || !recipeStoreHashValid(q.Revision) || q.Undo == nil || !q.Undo.valid() || q.Query != nil || q.Track != nil || q.Definition != nil || q.Example != nil {
+			return nil, errors.New("review this saved recipe and the exact changes to remove")
+		}
+		if e := a.recipeRun.service.resizeIndexUndo(ctx, *q.Undo, q.ID, q.Revision); e != nil {
+			return nil, e
+		}
+		return a.queryStream(ctx, streamQuery{ID: q.ID, Revision: q.Revision, Action: "status"})
 	case "check", "save", "preview":
 		if q.Definition == nil {
 			return nil, errors.New("supply a recipe")

@@ -4,6 +4,7 @@ package main
 // never creates an index, reads the coin database or authorizes a download.
 import (
 	"context"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -27,7 +28,7 @@ type indexPreview struct {
 func (a *app) previewIndex(ctx context.Context, plan *indexProgram, x *indexExample) (indexPreview, error) {
 	var z indexPreview
 	if x == nil || x.Height < 0 || x.Height > math.MaxInt32 || x.Tx < 0 || x.Child < 0 ||
-		x.Rows != plan.definition.Table && !(plan.id == coinTrack && (x.Rows == "outputs" || x.Rows == "inputs")) ||
+		x.Rows != plan.definition.Table && !(plan.stateful() && (x.Rows == "outputs" || x.Rows == "inputs")) ||
 		x.Rows == "transactions" && x.Child != 0 {
 		return z, errors.New("select a valid row for this recipe")
 	}
@@ -110,6 +111,26 @@ func (a *app) previewIndex(ctx context.Context, plan *indexProgram, x *indexExam
 			add("Script starts at", r.V[rvScriptAt])
 			add("Script length", r.V[rvScriptLength])
 		}
+	case keyedTrack:
+		if e := r.bindStateBlock(b); e != nil {
+			return z, e
+		}
+		rule, id := plan.keyed.output, tx.TxID
+		if x.Rows == "inputs" {
+			rule, id = plan.keyed.input, tx.Inputs[x.Child].PrevTxID
+		}
+		key, e := plan.keyed.keyAt(r, rule, id)
+		if e != nil {
+			return z, e
+		}
+		add("Uses event", key != "")
+		if len(key) == 36 {
+			add("Key", fmt.Sprintf("%s:%d", id, binary.BigEndian.Uint32([]byte(key[32:]))))
+		}
+		if len(key) == 8 {
+			add("Key", binary.BigEndian.Uint64([]byte(key)))
+		}
+		v.Note = "Preview checks the event and key only. Actions depend on the previous value at this point in the run."
 	case coinTrack, locatorSpenders:
 		if plan.id == coinTrack {
 			v.Note = "One event only. Membership, maturity and totals require the ordered state run."

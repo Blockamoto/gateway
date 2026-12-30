@@ -18,9 +18,13 @@ func (t fieldRunTrack) coinPolicy() statePolicy {
 	if t.NoUndo {
 		depth = 0
 	}
+	if t.UndoLimit != nil {
+		depth = *t.UndoLimit
+	}
 	return statePolicy{ID: coinTrack, KeyBytes: 36, Depth: depth, Amounts: t.Amounts, Scripts: t.Scripts}
 }
-func coinKey(id string, n uint32) (string, error) {
+func coinKey(id string, n uint32) (string, error) { return outpointKey(id, n) }
+func outpointKey(id string, n uint32) (string, error) {
 	var key [36]byte
 	if len(id) != 64 {
 		return "", errStateData

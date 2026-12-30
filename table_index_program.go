@@ -68,6 +68,7 @@ var indexV1Contract = indexDigest(struct {
 }{indexLanguage, wireFunctions.source, eventVariables, "u64-checked/v1;zero-based/full-block;absent=error;bitcoin-display-hash;txid=nonwitness;coin-key=wire+be32;row-order=wire;loc=3LE-v4;state=1"})
 
 type indexProgram struct {
+	keyed                                                                                                       *keyedProgram
 	definition                                                                                                  streamDefinition
 	id, hash                                                                                                    string
 	start, include, childTx, childInput, previous, number, value, scriptAt, scriptLen, spend, allowed, balanced tableexpr.Formula
@@ -198,6 +199,8 @@ func compileStream(d streamDefinition, columns bool) (*indexProgram, error) {
 		p.previous = key("key", "previous_txid", in)
 		p.childTx = calc("transaction", in)
 		p.childInput = calc("input", in)
+	case "keyed/inputs+outputs":
+		return compileKeyed(d, lib, tx, in, out)
 	case "current/inputs+outputs":
 		p.id = coinTrack
 		p.spend = calc("remove_if", in)

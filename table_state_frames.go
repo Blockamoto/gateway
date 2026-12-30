@@ -31,7 +31,7 @@ func frameKey(height int64) []byte {
 // A manifest with no other rows is the only valid form of that selection.
 func (h stateHead) configuredOnly() bool {
 	return h.Schema == 1 && h.Network == "mainnet" && h.Frames == nil &&
-		h.Policy == transactionsPolicy(h.Policy.Depth) && h.Policy.Depth >= 0 &&
+		h.Policy.validEmptyPolicy() && h.Policy.Depth >= 0 &&
 		h.Policy.Depth <= maxStateUndo && h.Revision == h.digest()
 }
 

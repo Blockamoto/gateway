@@ -99,7 +99,7 @@ func (f *fieldRunner) readSources(ctx context.Context) ([]tableSegmentStatus, er
 	if e = f.prepareTransactions(ctx, v); e != nil {
 		return nil, e
 	}
-	hasState := f.source != nil || slices.ContainsFunc(f.view.Tracks, func(t fieldRunProgress) bool { return t.ID == coinTrack && t.State != "error" })
+	hasState := f.source != nil || slices.ContainsFunc(f.view.Tracks, func(t fieldRunProgress) bool { return statefulID(t.ID) && t.State != "error" })
 	if f.anchor != "" && !hasState {
 		if e = check(f.tip, f.anchor); e != nil {
 			return nil, e
@@ -111,13 +111,13 @@ func (f *fieldRunner) readSources(ctx context.Context) ([]tableSegmentStatus, er
 			continue
 		}
 		if e = check(t.From, t.FromHash); e != nil {
-			if hasState && t.ID != coinTrack {
+			if hasState && !statefulID(t.ID) {
 				t.State, t.Message = "error", e.Error()
 				continue
 			}
 			return nil, e
 		}
-		if t.ID == coinTrack {
+		if statefulID(t.ID) {
 			if e = f.readCoinSource(ctx, v, t); e != nil {
 				t.State = "error"
 				t.Message = e.Error()
@@ -165,7 +165,7 @@ func (f *fieldRunner) readSources(ctx context.Context) ([]tableSegmentStatus, er
 	// saved column plans on each turn. The block reader still validates any
 	// source it actually uses, including a retained Table segment.
 	needsPlan := func(t fieldRunProgress) bool {
-		return t.State != "error" && t.Formula == "" && !isLocator(t.ID) && t.ID != coinTrack
+		return t.State != "error" && t.Formula == "" && !isLocator(t.ID) && !statefulID(t.ID)
 	}
 	if !slices.ContainsFunc(f.view.Tracks, needsPlan) {
 		return nil, nil
@@ -365,7 +365,7 @@ func (f *fieldRunner) candidate(index int, list []tableSegmentStatus) (fieldCand
 		}
 		return fieldCandidate{index: index, at: end + 1, end: end}, nil
 	}
-	if t.ID == coinTrack {
+	if statefulID(t.ID) {
 		return f.coinCandidate(index, end)
 	}
 	if isLocator(t.ID) {

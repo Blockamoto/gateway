@@ -21,7 +21,7 @@ func (h stateHead) common(v blockHashLookup) (int64, error) {
 		}
 		x, e := v.at(item.Height)
 		if e != nil || !x.LocalHeader {
-			return -1, fmt.Errorf("cannot verify the UTXO anchor at block %d", item.Height)
+			return -1, fmt.Errorf("cannot verify the state checkpoint at block %d", item.Height)
 		}
 		if x.HashDisplay == item.Hash {
 			return item.Height, nil
@@ -31,8 +31,13 @@ func (h stateHead) common(v blockHashLookup) (int64, error) {
 }
 func (f *fieldRunner) readCoinSource(ctx context.Context, v blockHashLookup, t *fieldRunProgress) error {
 	return f.pin.readCoins(ctx, func(_ *tableStateDB, h stateHead) error {
-		if len(h.Frames) > 0 && h.Policy != t.coinPolicy() {
-			return fmt.Errorf("the retained UTXO facts differ. Restore the saved choices or review a rebuild")
+		policy, err := f.pin.statePolicyFor(h, t.fieldRunTrack)
+		if err != nil {
+			return err
+		}
+		if t.Recipe != "" {
+			t.NoUndo = policy.Depth == 0
+			t.UndoLimit = &policy.Depth
 		}
 		common, e := h.common(v)
 		if e != nil {
@@ -54,7 +59,7 @@ func (f *fieldRunner) coinCandidate(index int, end int64) (fieldCandidate, error
 	c := fieldCandidate{index: index, at: tip.Height + 1, end: end, planEnd: end, peers: t.AllowPeers, need: 3, live: t.Follow}
 	if f.coinFork < tip.Height {
 		if end < f.coinFork {
-			return c, fmt.Errorf("the UTXO Set will recover to block %d. Choose that height or a later target", f.coinFork)
+			return c, fmt.Errorf("the index will recover to block %d. Choose that height or a later target", f.coinFork)
 		}
 		c.at, c.end, c.rewindState, c.ahead = 0, 0, true, true
 		t.State = "indexing"
@@ -62,7 +67,7 @@ func (f *fieldRunner) coinCandidate(index int, end int64) (fieldCandidate, error
 		return c, nil
 	}
 	if end < tip.Height {
-		return c, fmt.Errorf("the UTXO Set already represents block %d. Choose that height or a later target", tip.Height)
+		return c, fmt.Errorf("the index already represents block %d. Choose that height or a later target", tip.Height)
 	}
 	t.Through = tip.Height
 	if c.at > end {
@@ -71,7 +76,7 @@ func (f *fieldRunner) coinCandidate(index int, end int64) (fieldCandidate, error
 			t.State = "following"
 			f.phase[t.ID] = true
 		}
-		t.Message = fmt.Sprintf("%d unspent outputs at block %d.", tip.Rows, tip.Height)
+		t.Message = fmt.Sprintf("%d %s at block %d.", tip.Rows, t.rowLabel(), tip.Height)
 		return c, nil
 	}
 	c.projections = []int{index}

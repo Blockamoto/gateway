@@ -114,7 +114,7 @@ def build_client(src, target, out, policy):
                    b"gateway.wire/1", b"/api/v1/table/index-recipes", b"GatewayChainState",
                    b"table-chain-state.js", b"/api/v1/table/utxo/page", b"/api/v1/table/output-row",
                    b"GWOUT01", b"SATOSHIS(start) = LE(start, 8)", b"SCRIPT_BYTES(start)"):
-        require(marker in data, "Missing RC11 runtime component")
+        require(marker in data, "Missing RC11 runtime component " + marker.decode("ascii"))
     for marker in (b"READ_ORD_ENVELOPE", b"ORD_SCAN(", b"GatewayInscriptionsExample",
                    b"Inscriptions example", b"GatewayAlchemyProtocols", b"GatewayAlchemyPresets"):
         require(marker not in data, "Embedded protocol reader or prepared preset")

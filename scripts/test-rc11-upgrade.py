@@ -158,11 +158,19 @@ def check(before, candidate):
             assert lib["contract"] == expected["contract"]
             assert lib["output_columns"]["revision"] == expected["output_columns"]
             assert {p["id"]: p["revision"] for p in lib["programs"] if p["reviewed"]} == expected["definitions"]
-            assert json.loads((b / "compatibility.json").read_text(encoding="utf-8"))["index_recipes"] == expected
+            runtime = json.loads((b / "compatibility.json").read_text(encoding="utf-8"))
+            assert runtime["index_recipes"] == expected
+            assert runtime["output_directory"] == "GWOUT01" and runtime["spends_manifest"] == 5
+            assert runtime["readable_spends_manifests"] == [3, 4, 5]
             assert prior(api) == at169
             capture(api, 170, 170)
             build(api, 170)
             at170 = after(api)
+            path = b / columns / "locators-v1" / "spenders" / "head.json"
+            assert json.loads(path.read_bytes())["Version"] == runtime["spends_manifest"]
+            row = api("table/output-row", dict(height=170, tx_index=1, vout=1))
+            assert row["txid"] == PAY and row["offset"] == 410 and row["columns"] == 4
+            assert row["state"] == "unknown" and "value_sats" not in row and "script_pubkey" not in row
         print("PASS matching stored revisions and byte positions, append 170 and check spend", flush=True)
         ((b / "indexes") / "sources").rename(root / "away")
         (b / store).rename(root / "parked")

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"io"
 	"os"
 
 	"./internal/updateapply"
@@ -80,7 +81,7 @@ func (p tableStorePin) writeColumnChunk(ctx context.Context, s *bitcoinFieldSet,
 			if !bytes.Equal(data[:columnReceiptSize], s.columnReceipt()) {
 				return ref, errTableSegmentDamage
 			}
-			ref.Shape, err = p.writeSegmentObject(ctx, data[columnReceiptSize:columnReceiptSize+split])
+			ref.Shape, err = p.putTxBlob(ctx, txShape, s, data[columnReceiptSize:columnReceiptSize+split])
 			if err != nil {
 				return ref, err
 			}
@@ -89,7 +90,7 @@ func (p tableStorePin) writeColumnChunk(ctx context.Context, s *bitcoinFieldSet,
 			copy(data, receipt)
 		}
 	}
-	key, err := p.writeSegmentObject(ctx, data)
+	key, err := p.putTxBlob(ctx, txColumns, s, data)
 	ref.Hash = key
 	return ref, err
 }
@@ -126,7 +127,7 @@ func (p tableStorePin) checkShape(ref tableSegmentRef, n int) error {
 
 // A single allocation restores the ordinary column image. Hash the bytes
 // actually read, so a concurrent replacement cannot supply different counts.
-func (p tableStorePin) readColumnChunk(file *os.File, r tableSegmentRef, n int) ([]byte, error) {
+func (p tableStorePin) readColumnChunk(file io.ReaderAt, r tableSegmentRef, n int) ([]byte, error) {
 	if n < columnReceiptSize || int64(n) > r.Bytes || r.Bytes > bitcoinFieldMaxBytes {
 		return nil, errTableSegmentDamage
 	}
@@ -145,6 +146,14 @@ func (p tableStorePin) readColumnChunk(file *os.File, r tableSegmentRef, n int) 
 		return raw, nil
 	}
 	copy(raw[:columnReceiptSize], raw[split:split+columnReceiptSize])
+	if _, ranged := file.(*txSection); ranged {
+		rawShape, e := p.txReadBytes(r.Shape, r.From, txShape, int64(split))
+		if e != nil || len(rawShape) != split {
+			return nil, errTableSegmentDamage
+		}
+		copy(raw[columnReceiptSize:columnReceiptSize+split], rawShape)
+		return raw, nil
+	}
 	path := p.segmentBlobPath(r.Shape)
 	if err := updateapply.CheckPath(path); err != nil {
 		return nil, err

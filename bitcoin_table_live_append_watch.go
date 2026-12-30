@@ -43,7 +43,7 @@ func sameLiveGuards(before, after segmentSeal) bool {
 }
 
 func (s *tableSegments) beginLiveAppend(p tableStorePin, h *tableSegmentHead, mark tableSegmentCheck) *liveAppendProof {
-	if !p.live || h.Window != nil || h.segments() < 8 || mark.seal.data == nil || mark.seal.headers == nil || mark.checked != h.segments() || mark.revision != h.Checksum || mark.through != h.Through || mark.live != h.Live || mark.bytes != h.Bytes || mark.damaged != "" {
+	if !p.live || !p.legacyTransactions && h.transactionColumns() || h.Window != nil || h.segments() < 8 || mark.seal.data == nil || mark.seal.headers == nil || mark.checked != h.segments() || mark.revision != h.Checksum || mark.through != h.Through || mark.live != h.Live || mark.bytes != h.Bytes || mark.damaged != "" {
 		return nil
 	}
 	watch := openLiveAppendWatch(p.segmentsDir())

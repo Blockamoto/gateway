@@ -34,6 +34,14 @@ func (h locatorHead) checkFiles(ctx context.Context, p tableStorePin) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if p.sharedSpends(h.ID) {
+		if e := p.pinTransactions(); e != nil {
+			return e
+		}
+		if p.book.Format == transactionsFormat {
+			return p.checkSpendsRanges(ctx, h)
+		}
+	}
 	path := locatorPath(p, h.ID, "")
 	if err := updateapply.CheckPath(path); err != nil {
 		return err

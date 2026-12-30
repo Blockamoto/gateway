@@ -70,6 +70,8 @@ func localTableRequest(r *http.Request) bool {
 type tableStorePin struct {
 	legacyTransactions bool
 	book               *transactionsBook
+	txWrite            *txRangeWrite
+	txFields           bool
 	programs           indexBindings
 	namespace          string
 	app                *app

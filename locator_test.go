@@ -295,15 +295,8 @@ func TestLocatorPointAndOutpoint(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	file := locatorPath(p, locatorSpenders, h.Runs[0].Name+".loc")
-	data, e := os.ReadFile(file)
-	if e != nil {
-		t.Fatal(e)
-	}
-	data[len(locatorMagic)+int(h.Runs[0].Data)] ^= 1
-	if e = os.WriteFile(file, data, 0600); e != nil {
-		t.Fatal(e)
-	}
+	file, offset, _ := testLocatorSpan(t, p, locatorSpenders, h.Runs[0])
+	flipTxByte(t, file, offset+int64(len(locatorMagic))+h.Runs[0].Data, 1)
 	if _, _, e := a.locatorSearch(ctx, locatorSpenders, in.PrevTxID, &in.PrevVout); !errors.Is(e, errLocatorDamage) {
 		t.Fatal("damaged lookup page", e)
 	}

@@ -163,6 +163,11 @@ func (h locatorHead) visitSearch(ctx context.Context, p tableStorePin, key []byt
 	if len(key) < 4 || len(key) != locatorKeyWidth(h.ID) {
 		return errLocatorDamage
 	}
+	if p.sharedSpends(h.ID) {
+		if e := p.pinTransactions(); e != nil {
+			return e
+		}
+	}
 	prefix := binary.BigEndian.Uint32(key)
 	check := func(r locatorPiece) error {
 		if err := ctx.Err(); err != nil {

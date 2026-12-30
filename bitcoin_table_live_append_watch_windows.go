@@ -116,7 +116,7 @@ func (w *winLiveAppendWatch) matches(marker string, expected map[string]bool) bo
 				name[i] = byte(b)
 			}
 			path := string(name)
-			if path == marker && action == syscall.FILE_ACTION_ADDED {
+			if path == marker && ((marker != txPendingFile && action == syscall.FILE_ACTION_ADDED) || (marker == txPendingFile && action == syscall.FILE_ACTION_REMOVED)) {
 				return len(seen) == len(expected)
 			}
 			if expected[path] && action >= syscall.FILE_ACTION_ADDED && action <= syscall.FILE_ACTION_RENAMED_NEW_NAME {

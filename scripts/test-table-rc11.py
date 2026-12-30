@@ -38,7 +38,7 @@ def run(source, width, stages, report):
                                cwd=root, timeout=15, capture_output=True,
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         assert probe.returncode and old == digest(profile), "Unmarked existing profile was changed"
-        (profile / MARKER).write_bytes(b'{"format":"gateway.profile/rc11","network":"mainnet","storage":6}\n')
+        (profile / MARKER).write_bytes(b'{"format":"gateway.profile/rc11","network":"mainnet","storage":7}\n')
         for stage in stages:
             if (stage in ("offline", "review-offline", "engine-rollback", "engine-rebuild", "copy-reopen", "copy-clear", "transactions-reopen", "chain-state-reopen") or stage.startswith("engine") and stage.endswith("reopen")) and bodies.exists():
                 bodies.rename(root / "offline")
@@ -53,7 +53,26 @@ def run(source, width, stages, report):
                 # fields and locators for a clean rebuild of membership.
                 table = profile / "timeline" / "table-fields-v1"
                 book = table / "transactions-v1"
-                assert (book / "transactions.idx").is_file()
+                catalog = json.loads((book / "transactions.idx").read_bytes())
+                assert catalog["Format"] == 2 and len(catalog["Ranges"]) == 1
+                assert catalog["Spends"]["Pieces"] and catalog["Spends"]["Runs"] and catalog["Columns"]
+                assert not (book / "links").exists() and not (book / "data").exists()
+                assert not (book / "fixed" / "data").exists()
+                volume = catalog["Ranges"][0]
+                files = list((book / "ranges").iterdir())
+                assert len(files) == 1 and files[0].suffix == ".gwt" and files[0].stat().st_size == volume["Size"]
+                # Walk the actual sample file independently of the Gateway reader.
+                sections = set()
+                with files[0].open("rb") as f:
+                    assert f.read(48)[:8] == b"GWTXR01\n"
+                    while f.tell() < volume["Size"]:
+                        frame = f.read(56)
+                        assert len(frame) == 56 and frame[:4] == b"TXF1"
+                        size = int.from_bytes(frame[16:24], "little")
+                        assert 0 < size <= volume["Size"] - f.tell()
+                        f.seek(size, os.SEEK_CUR)
+                        sections.add(frame[4])
+                    assert f.tell() == volume["Size"] and {1, 4, 5} <= sections
                 assert not (table / "utxo-v1").exists() and not bodies.exists()
                 (book / "unspent").rename(root / "detached-membership")
             if stage == "engine-rollback":

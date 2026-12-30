@@ -24,6 +24,7 @@ type app struct {
 	recipeRun              fieldRunController
 	recipeOutputs          tableStateSlot
 	currentOutputs         tableStateSlot
+	txFiles                txFileCache
 	mobileDNS              *mobileResolver
 	shippedHashes          []byte // immutable before workers start
 	tableBlockCache        tableBlockCache

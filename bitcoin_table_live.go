@@ -207,7 +207,11 @@ func (s *tableSegments) appendLive(ctx context.Context, req tableSegmentRequest)
 	// Force a fresh check of the written bucket even on a delayed event
 	// or an already present object left by an interrupted publication.
 	pin.observeTemp = nil
-	if proof != nil && proof.confirm(ctx, &h, ref, data) {
+	if !pin.legacyTransactions && h.transactionColumns() {
+		if err = s.checkWrittenTx(pin, ref, &mark); err != nil {
+			return nil, 409, err
+		}
+	} else if proof != nil && proof.confirm(ctx, &h, ref, data) {
 		mark.seal = proof.after
 	} else {
 		s.invalidateLiveBucket(&mark, ref.Hash, len(h.Tail) == 0)

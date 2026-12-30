@@ -224,7 +224,14 @@ func (h locatorHead) replaceAt(ctx context.Context, p tableStorePin, keep []loca
 	if current.Revision != h.Revision {
 		return fmt.Errorf("locator coverage changed. Review this track again")
 	}
-	if err = h.cleanup(p); err != nil {
+	if p.sharedSpends(h.ID) {
+		w, e := p.beginRangeWrite()
+		if e != nil {
+			return e
+		}
+		p.txWrite = w
+		defer w.close()
+	} else if err = h.cleanup(p); err != nil {
 		return err
 	}
 	next := locatorHead{Version: locatorFormat, ID: h.ID, Pieces: slices.Clone(keep)}
@@ -247,7 +254,11 @@ func (h locatorHead) replaceAt(ctx context.Context, p tableStorePin, keep []loca
 					continue
 				}
 				var runs []locatorWrite
-				next.Runs, runs = planLocatorSearch(next.Runs, a.batch, splitAt)
+				if p.txWrite != nil {
+					next.Runs, runs = p.txWrite.planSpends(next.Runs, a.batch, splitAt)
+				} else {
+					next.Runs, runs = planLocatorSearch(next.Runs, a.batch, splitAt)
+				}
 				adds = append(adds, runs...)
 			}
 		}
@@ -286,8 +297,10 @@ func (h locatorHead) replaceAt(ctx context.Context, p tableStorePin, keep []loca
 	if len(raw) > locatorHeadLimit {
 		return errLocatorDamage
 	}
-	if err = p.save(ctx, locatorPath(p, h.ID, "pending.json"), raw); err != nil {
-		return err
+	if p.txWrite == nil {
+		if err = p.save(ctx, locatorPath(p, h.ID, "pending.json"), raw); err != nil {
+			return err
+		}
 	}
 	for i := range adds {
 		if err = adds[i].save(ctx, p, h.ID); err != nil {
@@ -321,6 +334,10 @@ func (h locatorHead) replaceAt(ctx context.Context, p tableStorePin, keep []loca
 	}
 	if len(raw) > locatorHeadLimit {
 		return fmt.Errorf("too many separate locator ranges. Review the selected coverage")
+	}
+	if p.txWrite != nil {
+		p.txWrite.book.Spends = next
+		return p.txWrite.publishSpends(ctx, h)
 	}
 	if err = p.publishLocatorHead(ctx, next, raw, h.Revision); err != nil {
 		return err
@@ -413,6 +430,19 @@ func (h locatorHead) append(ctx context.Context, p tableStorePin, t fieldRunTrac
 		} else {
 			return fmt.Errorf("locator range already saved")
 		}
+	}
+	if p.sharedSpends(h.ID) {
+		b, e := p.transactionBook()
+		if e != nil {
+			return e
+		}
+		first, last := b.rangeAt(fresh.From)
+		if fresh.To > last {
+			return errLocatorOrdinal
+		}
+		idx := sort.Search(len(prior), func(i int) bool { return prior[i].From >= first })
+		keep = append(keep, prior[:idx]...)
+		prior = prior[idx:]
 	}
 	rest, change := locatorCombine(prior, fresh)
 	if fresh.Owner == "" {

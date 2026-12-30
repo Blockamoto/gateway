@@ -45,7 +45,7 @@ Reviewed locator formulas must match the verified record start. A copy can addre
 The stable address is the checked block and its zero-based transaction and output numbers. Counts recover the row within each block. A column's local chunk number can change when a user indexes a different range. The reader verifies the block identity and row boundaries before joining data.
 
 - **Value** and **Locking Script** share boundaries when saved together. Existing column chunks remain readable. The reviewed column definition uses the expression engine and is pinned to the Output Locators definition. Its formulas are inspectable. Custom file layouts are outside this revision.
-- **Spends** adds a forward link when an input refers to a previous output. Its original sorted search still maps a full transaction ID and output number to an input position. The original amount and script files stay unchanged.
+- **Spends** adds a forward link when an input refers to a previous output. Its original sorted search still maps a full transaction ID and output number to an input position. The spending block owns the link. An input in a later range leaves the earlier file unchanged.
 - Each new reviewed Spends block directory starts with `GWOUT01`, one role byte and a four-byte little-endian output count after the existing block header. The low bits record Value (1), Locking Script (2) and Spends (4) selected for that pass. Actual availability comes from checked coverage at read time. Without Spends the native column selections and locator boundaries suffice.
 - With permanent Transaction and Output Locators, bit 7 marks a four-byte search hint per transaction. A hint narrows the search. The reader checks the block and transaction number and recovers the full ID before linking a spend. Prefix collisions cannot select a different transaction. A standalone directory stores each transaction ID and a variable-length output count per transaction.
 - The Transactions catalog embeds version 5 of the Spends directory. Earlier version 3 and 4 ranges remain searchable by outpoint. A range without the new directory needs another saved source of the transaction ID or a rebuild for positional lookup. A missing source leaves the result incomplete.
@@ -62,13 +62,24 @@ Paths below are relative to the selected data or Table folder. The recipe editor
 | `indexes/blocks/segments-v3/` | Original block bytes inside frames and a height and hash directory. All recipes can read the same archive. |
 | `timeline/table-fields-v1/locators-v1/` | Transaction, input and output byte positions. The transaction search supplies full IDs when compact references are selected. |
 | `timeline/table-fields-v1/transactions-v1/transactions.idx` | The single catalog for Spends, Value and Locking Script. It records separate coverage and a fingerprint of the reviewed layout. |
-| `timeline/table-fields-v1/transactions-v1/data/` and `timeline/table-fields-v1/transactions-v1/fixed/data/` | Immutable column pages under the same catalog, for Live and fixed ranges respectively. |
-| `timeline/table-fields-v1/transactions-v1/links/` | Block directories and sparse spending-input searches. The shared catalog selects the active pages. |
+| `timeline/table-fields-v1/transactions-v1/ranges/*.gwt` | One physical file per height range. It holds the selected output columns, their shared boundaries, the input-side spend records and the existing sorted search pages. |
 | `timeline/table-fields-v1/transactions-v1/unspent/` | The derived membership keys, checkpoint and recovery log used by Chain State. |
 | `timeline/table-fields-v1/recipes-v1/definitions/` | Saved copies, indexed by the full revision. |
 | `timeline/table-fields-v1/recipes-v1/<revision>/` | Results of that revision only. Folder names encode the full fingerprint in compact base32. A revision can be cleared without clearing the original. |
 
 The three position tracks use compact arrays grouped by block. Per-block checks, parent boundaries, file directories and keyed searches cost additional bytes. Keeping input and output boundaries in their own tracks permits either one to stand alone. Table columns can share compatible parent boundaries. An ordinary history column, an optional search over its values and a mutable state store have different write patterns. Creating a copy reuses source blocks and allocates separate results. Two equivalent copies with different revision identities can duplicate result data. Reading the same blocks through separate jobs can repeat parsing.
+
+### Reading a range file
+
+RC11 storage revision 7 uses catalog format 2. A reviewed permanent range and its Live extensions use the same container. Fixed jobs can share its sections. Existing limited rolling windows and personal recipe copies retain their own lifecycle. The outer directory name stays `transactions-v1`.
+
+1. Use the catalog to select the file generation, committed length and coverage of each field. Fresh ranges use intervals of up to 4,096 heights. A transferred range can be wider to keep previously packed, sorted search runs intact. A filename reserves space for heights. It never proves coverage.
+2. Read the 48-byte header. It carries the format tag `GWTXR01\n`, inclusive first and last heights and a digest of the canonical filename.
+3. Walk the frames up to the committed length. Each has a 56-byte header with the `TXF1` tag, section kind, field mask, two reserved bytes, first and last heights, payload length and 32-byte identifier. Integers in this header use little-endian order. Column sections retain their content hashes. A locator identifier names a piece whose root and page checksums protect the data.
+4. Section kinds 1–3 hold column payloads, shared counts and column reference pages. Kinds 4 and 5 hold block directories and sorted spend searches. Kind 6 holds a checked directory of 256 section headers and offsets. The last partial directory sits in the catalog. The compact field flags have the same meanings as the three low bits of the output role byte. A directory page uses zero.
+5. A writer syncs appended bytes before replacing the catalog. A reader stops at its pinned boundary. A subsequent writer discards an interrupted suffix. When a new file generation is needed, a temporary list of affected filenames makes the switch recoverable. Replacement copies are checked before publication. Explicit field removal preserves the sections still referenced by other selections.
+
+A later spend adds a key in the range containing the **input**. Within an active range, sorted search runs may merge and the writer can replace that range to release obsolete pages. Nothing has to patch the funding output. Published coverage and the Chain State checkpoint remain separate. Existing amount and script encoding, full outpoint searches and recovery depth are unchanged.
 
 ## Chain State and recovery
 

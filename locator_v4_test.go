@@ -170,10 +170,11 @@ func TestLocatorSpenderPackedPages(t *testing.T) {
 	}
 	r := locatorPiece{Search: true, Name: indexDigest("packed"), Rows: rows, VoutZeros: 3}
 	src := &locatorPart{locatorPiece: r, id: id, batch: b}
-	if e := r.publish(t.Context(), p, id, []*locatorPart{src}); e != nil {
+	if e := publishTestPiece(t.Context(), &r, p, id, []*locatorPart{src}); e != nil {
 		t.Fatal(e)
 	}
-	if r.Packed <= 0 || r.Packed >= rows*int64(r.width(id)) || r.bytes(id) != existingSize(locatorPath(p, id, r.Name+".loc")) {
+	_, _, stored := testLocatorSpan(t, p, id, r)
+	if r.Packed <= 0 || r.Packed >= rows*int64(r.width(id)) || r.bytes(id) != stored {
 		t.Fatal("wrong physical size", r)
 	}
 	part, e := r.open(p, id)
@@ -279,7 +280,7 @@ func TestLocatorSinglePageIntegrity(t *testing.T) {
 			}
 			r := locatorPiece{Search: true, Name: indexDigest("small" + id), Rows: locatorPageRows}
 			source := &locatorPart{locatorPiece: r, id: id, batch: b}
-			if err := r.publish(t.Context(), p, id, []*locatorPart{source}); err != nil {
+			if err := publishTestPiece(t.Context(), &r, p, id, []*locatorPart{source}); err != nil {
 				t.Fatal(err)
 			}
 			func() {
@@ -311,20 +312,13 @@ func TestLocatorSinglePageIntegrity(t *testing.T) {
 			if err := search(); err != nil {
 				t.Fatal(err)
 			}
-			file := locatorPath(p, id, r.Name+".loc")
-			raw, err := os.ReadFile(file)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, at := range []int{0, len(locatorMagic), len(raw) - locatorPageEntry - 1, len(raw) - 1} {
-				raw[at] ^= 1
-				if err = os.WriteFile(file, raw, 0600); err != nil {
-					t.Fatal(err)
-				}
-				if err = search(); !errors.Is(err, errLocatorDamage) {
+			file, offset, size := testLocatorSpan(t, p, id, r)
+			for _, at := range []int{0, len(locatorMagic), int(size) - locatorPageEntry - 1, int(size) - 1} {
+				flipTxByte(t, file, offset+int64(at), 1)
+				if err := search(); !errors.Is(err, errLocatorDamage) {
 					t.Fatalf("damaged byte %d accepted, got %v", at, err)
 				}
-				raw[at] ^= 1
+				flipTxByte(t, file, offset+int64(at), 1)
 			}
 		})
 	}

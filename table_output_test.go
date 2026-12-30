@@ -326,15 +326,8 @@ func TestOutputPartialSpendsAndDamage(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	path := p.segmentBlobPath(ref.Hash)
-	raw, e := os.ReadFile(path)
-	if e != nil {
-		t.Fatal(e)
-	}
-	raw[len(raw)-1] ^= 0x40
-	if e = os.WriteFile(path, raw, 0600); e != nil {
-		t.Fatal(e)
-	}
+	path, offset, n := testTxSpan(t, p, ref.Hash, ref.From, txColumns)
+	flipTxByte(t, path, offset+n-1, 0x40)
 	if r, e := a.savedOutput(ctx, 9, 0, 0); e == nil || r.Value != nil || r.Spend != nil {
 		t.Fatal("damaged column", r, e)
 	}

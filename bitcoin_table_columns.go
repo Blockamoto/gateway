@@ -13,7 +13,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
-	"os"
+	"io"
 	"slices"
 	"strings"
 )
@@ -323,7 +323,7 @@ func (c *columnReader) count() uint32 {
 	return uint32(v)
 }
 
-func (p tableStorePin) openColumnsLocked(ctx context.Context, file *os.File, r tableSegmentRef, f bitcoinFields, n int) (*bitcoinFieldSet, error) {
+func (p tableStorePin) openColumnsLocked(ctx context.Context, file io.ReaderAt, r tableSegmentRef, f bitcoinFields, n int) (*bitcoinFieldSet, error) {
 	if !bitcoinFieldBounds(r.From, r.To) || p.app == nil || r.Bytes < int64(columnReceiptSize) || r.Bytes > bitcoinFieldMaxBytes {
 		return nil, errTableSegmentDamage
 	}

@@ -16,7 +16,7 @@ Extract to a new writable folder. Check the package digest against `SHA256SUMS.t
 
 If you have an earlier, compatible Gateway archive, quit its writer and choose **Settings → Storage → Earlier Gateway blocks (read-only)**. Select its Gateway Data folder and save. Leave **Raw Blocks** unarmed when you only want to read that archive. Arming it requests storage in the current profile and can produce a second copy. An existing archive may end before the current header tip. Check the last locally available height and your permission for peer downloads at Play.
 
-This build uses RC11 storage revision 6. Keep older profile markers intact. Changing a marker or moving a live database into another client can leave unrelated checkpoints, recovery logs and active runs pointing at the wrong data. A controlled offline transfer requires a separate inventory, compatibility check and rollback plan.
+This build uses RC11 storage revision 7 and Transactions catalog format 2. Keep older profile markers intact. Changing a marker or moving a live database into another client can leave unrelated checkpoints, recovery logs and active runs pointing at the wrong data. A controlled offline transfer requires a separate inventory, compatibility check and rollback plan.
 
 ## First exercise · Find a script without changing the original
 
@@ -51,6 +51,14 @@ The **Table** workspace starts with two fixed tabs. **Blockchain** opens the blo
 3. Expand the script or transaction ID to read its full value. Choose the block number to open the corresponding local output in **Blockchain**. That jump can require local block data. The saved Chain State values remain readable without the block.
 
 Each answer applies to the **checked block** shown. Later spends may be unknown. A missing entry alone cannot prove a spend. **Index details** shows retained fields and recovery depth. If a checkpoint changes while paging, refresh before continuing. A branch change can require recovery first.
+
+### Find the saved data
+
+In the selected Table folder, open `timeline/table-fields-v1/transactions-v1/`. Each file in `ranges/` holds **Spends**, **Value** and **Locking Script** for one block range, according to the fields you selected. The numbers in a filename reserve a height interval. Check the Timeline for actual coverage. `transactions.idx` points to the committed sections. Chain State keeps its searchable list of unspent positions and recovery records in `unspent/`.
+
+For example, the output created in block 170 keeps its value and script there. When an input in block 181 spends it, the link belongs to block 181. The spend removes the output from Chain State. The original amount and script stay available in history.
+
+Count the range files, catalog and Chain State together when measuring disk use. This change rearranges existing data. It retains spent outputs and the existing recovery policy.
 
 ## Read one output across the Transactions tracks
 

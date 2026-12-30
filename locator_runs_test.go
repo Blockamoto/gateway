@@ -278,7 +278,7 @@ func TestLocatorSequentialMergeChecksEveryPage(t *testing.T) {
 				}
 				r := locatorPiece{Search: true, Name: indexDigest([]any{id, j}), From: height, To: height, Rows: n}
 				in := &locatorPart{locatorPiece: r, batch: batch, id: id}
-				if err := r.publish(t.Context(), p, id, []*locatorPart{in}); err != nil {
+				if err := publishTestPiece(t.Context(), &r, p, id, []*locatorPart{in}); err != nil {
 					t.Fatal(err)
 				}
 				part, err := r.open(p, id)
@@ -289,7 +289,7 @@ func TestLocatorSequentialMergeChecksEveryPage(t *testing.T) {
 				parts = append(parts, part)
 			}
 			out := locatorPiece{Search: true, Name: indexDigest([]any{id, "merged"}), From: 0, To: 1200, Rows: n * sources}
-			if err := out.publish(t.Context(), p, id, parts); err != nil {
+			if err := publishTestPiece(t.Context(), &out, p, id, parts); err != nil {
 				t.Fatal(err)
 			}
 			part, err := out.open(p, id)
@@ -311,20 +311,24 @@ func TestLocatorSequentialMergeChecksEveryPage(t *testing.T) {
 			}
 			// Damage the final page of an original source. The failed merge
 			// must never publish a new .loc file or replace the good one.
-			name := locatorPath(p, id, parts[3].Name+".loc")
+			name, offset, _ := testLocatorSpan(t, p, id, parts[3].locatorPiece)
 			f, err := os.OpenFile(name, os.O_WRONLY, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = f.WriteAt([]byte{0xff}, int64(len(locatorMagic)+(n-1)*parts[3].width(id)))
+			_, err = f.WriteAt([]byte{0xff}, offset+int64(len(locatorMagic)+(n-1)*parts[3].width(id)))
 			if e := f.Close(); err != nil || e != nil {
 				t.Fatal(err, e)
 			}
 			out.Name = indexDigest([]any{id, "corrupt"})
-			if err = out.publish(t.Context(), p, id, parts); !errors.Is(err, errLocatorDamage) {
+			if err = publishTestPiece(t.Context(), &out, p, id, parts); !errors.Is(err, errLocatorDamage) {
 				t.Fatal("accepted damaged source", err)
 			}
-			if _, e := os.Stat(locatorPath(p, id, out.Name+".loc")); !os.IsNotExist(e) {
+			if p.sharedSpends(id) {
+				if _, e := p.section(out.Name, out.From, txSearch); e == nil {
+					t.Fatal("published corrupt output")
+				}
+			} else if _, e := os.Stat(locatorPath(p, id, out.Name+".loc")); !os.IsNotExist(e) {
 				t.Fatal("published corrupt output", e)
 			}
 		})

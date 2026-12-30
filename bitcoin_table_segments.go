@@ -205,6 +205,10 @@ func (p tableStorePin) writeHead(ctx context.Context, h *tableSegmentHead) error
 		return fmt.Errorf("segment directory is too large")
 	}
 	if !p.legacyTransactions && h.transactionColumns() {
+		if p.txWrite != nil {
+			p.txWrite.book.put(*h)
+			return p.txWrite.commit(ctx)
+		}
 		return p.updateTransactions(ctx, func(b *transactionsBook) error { b.put(*h); return nil })
 	}
 	return p.save(ctx, p.segmentHeadPath(id), data)
@@ -233,6 +237,14 @@ func (h *tableSegmentHead) append(ctx context.Context, p tableStorePin, fields *
 	if h.Window != nil || fields.meta.From != h.Through+1 || fields.meta.Fields != h.Plan.Fields || fields.meta.To > h.Plan.To {
 		return errTableSegmentDamage
 	}
+	if !p.legacyTransactions && h.transactionColumns() && p.txWrite == nil {
+		w, e := p.beginRangeWrite()
+		if e != nil {
+			return e
+		}
+		defer w.close()
+		p.txWrite = w
+	}
 	ref, err := p.writeColumnChunk(ctx, fields, data, true)
 	if err != nil {
 		return err
@@ -247,7 +259,7 @@ func (h *tableSegmentHead) append(ctx context.Context, p tableStorePin, fields *
 	}
 	if len(h.Tail) == tableSegmentPageSize {
 		raw, _ := json.Marshal(h.Tail)
-		hash, err := p.writeSegmentObject(ctx, raw)
+		hash, err := p.putTxPage(ctx, ref.To, raw)
 		if err != nil {
 			return err
 		}
@@ -302,7 +314,7 @@ func (h *tableSegmentHead) refs(p tableStorePin, page int) ([]tableSegmentRef, e
 		return h.Tail, nil
 	}
 	digest := h.Pages[page]
-	raw, err := recipeStoreReadBounded(p.segmentBlobPath(digest), tableSegmentPageSize*256)
+	raw, err := p.savedPage(h, digest)
 	var refs []tableSegmentRef
 	if err != nil || recipeStoreHash(raw) != digest || json.Unmarshal(raw, &refs) != nil ||
 		len(refs) != tableSegmentPageSize {
@@ -340,6 +352,18 @@ func (h *tableSegmentHead) openChunk(ctx context.Context, p tableStorePin, chunk
 // hash-checked pages. Batched rechecks read a page once, then check each
 // referenced blob separately.
 func (h *tableSegmentHead) openChunkRef(ctx context.Context, p tableStorePin, r tableSegmentRef) (*bitcoinFieldSet, tableSegmentRef, error) {
+	if !p.legacyTransactions && h.transactionColumns() {
+		if err := p.pinTransactions(); err != nil {
+			return nil, r, err
+		}
+		if p.book.Format == transactionsFormat {
+			if !r.validShape(h) || r.Bytes < int64(columnReceiptSize) || r.Bytes > bitcoinFieldMaxBytes {
+				return nil, r, errTableSegmentDamage
+			}
+			s, e := p.rangeColumn(ctx, r, h.Plan.Fields)
+			return s, r, e
+		}
+	}
 	path := p.segmentBlobPath(r.Hash)
 	if err := updateapply.CheckPath(path); err != nil {
 		return nil, r, err
@@ -382,6 +406,15 @@ func (h *tableSegmentHead) openChunkRef(ctx context.Context, p tableStorePin, r 
 func (a *app) collectSegment(ctx context.Context, h tableSegmentHead, limit, maxBlocks int, peers *tablePeerBudget) (*bitcoinFieldSet, string, error) {
 	from := h.Through + 1
 	to := min(h.Plan.To, from+int64(maxBlocks)-1)
+	// No new native chunk straddles two physical height ranges. A shared
+	// projection uses exactly the same bounded prefix for all participants.
+	if h.transactionColumns() || hasNativeSpends(ctx) {
+		cut, e := a.transactionRangeEnd(from)
+		if e != nil {
+			return nil, "", e
+		}
+		to = min(to, cut)
+	}
 	headers, err := a.tableHeaderBatch(ctx, from, to)
 	if err != nil {
 		return nil, "", err

@@ -1,9 +1,9 @@
 package main
 
 // The Transactions index has one publication point for all three fields.
-// Dense output columns and the sparse reverse links have different sort
-// orders. The files are private pages of the index. In particular, there is
-// no separate Spends head to race with a lookup of an output column.
+// One append-only file per height range holds the dense columns, shapes,
+// reference pages, position directories and key-sorted Spends sections.
+// The unspent view is a consumer of the committed catalog.
 //
 // Like Table, a writer publishes immutable objects first and then atomically
 // replaces the directory under gatewayIndexFolderMu. Each selection retains
@@ -23,7 +23,7 @@ import (
 
 const transactionsDirectory = "transactions-v1"
 const transactionsFile = "transactions.idx"
-const transactionsFormat = 1
+const transactionsFormat = 2
 const transactionBookLimit = locatorHeadLimit + (2 * tableSegmentMaxHeads * tableSegmentMaxHeadBytes) + 4096
 
 type transactionsBook struct {
@@ -32,6 +32,7 @@ type transactionsBook struct {
 	Layout   string
 	Spends   locatorHead
 	Columns  []tableSegmentHead
+	Ranges   []txRange `json:",omitempty"`
 	Revision string
 }
 
@@ -83,7 +84,7 @@ func (h *tableSegmentHead) transactionColumns() bool {
 }
 
 func (b *transactionsBook) valid() bool {
-	if b.Format != transactionsFormat || b.Genesis != genesisHashDisplay || b.Layout != transactionsLayout() ||
+	if (b.Format != transactionsFormat && b.Format != 1) || !b.validRanges() || b.Format == 1 && len(b.Ranges) != 0 || b.Genesis != genesisHashDisplay || b.Layout != transactionsLayout() ||
 		len(b.Columns) > 2*tableSegmentMaxHeads || b.Spends.ID != locatorSpenders ||
 		b.Revision != b.digest() || !b.Spends.valid() {
 		return false
@@ -156,7 +157,7 @@ func (p tableStorePin) updateTransactions(ctx context.Context, edit func(*transa
 }
 
 func (p tableStorePin) publishTransactions(ctx context.Context, b *transactionsBook) error {
-	if p.legacyTransactions || p.book != nil {
+	if p.legacyTransactions || p.book != nil || b.Format != transactionsFormat {
 		return errTableSegmentDamage
 	}
 	sort.Slice(b.Columns, func(i, j int) bool { return b.Columns[i].id() < b.Columns[j].id() })
@@ -176,7 +177,7 @@ func (p tableStorePin) publishTransactions(ctx context.Context, b *transactionsB
 	}
 	marker := filepath.Join(p.transactionsRoot(), "catalogued")
 	if _, e = os.Lstat(marker); errors.Is(e, os.ErrNotExist) {
-		return p.save(ctx, marker, []byte("Gateway Transactions 1\n"))
+		return p.save(ctx, marker, []byte("Gateway Transactions 2\n"))
 	}
 	return e
 }

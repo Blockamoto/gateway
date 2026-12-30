@@ -312,6 +312,12 @@ func (s *tableSegments) readSegment(ctx context.Context, query string, req *tabl
 	if previous != "" && h.revision() != previous {
 		return nil, 409, fmt.Errorf("saved progress changed. Reopen this range")
 	}
+	pin.txFields = !pin.legacyTransactions && h.transactionColumns()
+	if pin.txFields {
+		if err = pin.pinTransactions(); err != nil {
+			return nil, 409, err
+		}
+	}
 	// Browsing may warm the local verification cursor. It must never
 	// finish an interrupted release or rebuild any secondary lookup.
 	verifyOnly := req != nil && req.Action == "verify"
@@ -613,7 +619,13 @@ func (s *tableSegments) advance(ctx context.Context, req tableSegmentRequest) (a
 		if err != nil {
 			return nil, 409, err
 		}
-		mark.seal = segmentSeal{}
+		if !pin.legacyTransactions && h.transactionColumns() {
+			if err = s.checkWrittenTx(pin, ref, &mark); err != nil {
+				return nil, 409, err
+			}
+		} else {
+			mark.seal = segmentSeal{}
+		}
 		s.transactions.remember(ref, fields)
 		mark.note(ref, fields)
 		mark.revision, mark.through, mark.bytes, mark.checked = h.Checksum, h.Through, h.Bytes, h.segments()

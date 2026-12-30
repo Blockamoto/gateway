@@ -1,0 +1,353 @@
+package main
+
+import (
+	"./internal/updateapply"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+)
+
+// One writer owns the directory lock through publication. A batch may contain
+// a column and shape, or a Spends directory and its search pages. Each batch
+// is independently recoverable. The common coverage advances only after both.
+type txRangeWrite struct {
+	p       tableStorePin
+	book    transactionsBook
+	open    map[int64]*txOutput
+	proof   *txChangeProof
+	pending txPending
+}
+
+type txOutput struct {
+	v              txRange
+	f              *os.File
+	base           *txFileDirectory
+	added          map[string]txSlot
+	start, charged int64
+	tickets        []indexTicket
+}
+
+func (p tableStorePin) beginRangeWrite() (*txRangeWrite, error) {
+	if p.legacyTransactions || p.book != nil || p.txWrite != nil {
+		return nil, errTableSegmentDamage
+	}
+	b, e := p.transactionBook()
+	if e != nil {
+		return nil, e
+	}
+	if b.Format != transactionsFormat {
+		return nil, fmt.Errorf("the previous Transactions format must be converted before writing range files")
+	}
+	if e = p.recoverRanges(context.Background(), b); e != nil {
+		return nil, e
+	}
+	return &txRangeWrite{p: p, book: b, open: make(map[int64]*txOutput)}, nil
+}
+
+func newTxRange(first, last int64) txRange {
+	var id [8]byte
+	rand.Read(id[:])
+	return txRange{First: first, Last: last, Generation: hex.EncodeToString(id[:]), Size: txFileHeader}
+}
+func (t *txRangeWrite) startVolume(ctx context.Context, first, last int64, replace bool) (*txOutput, error) {
+	if first < 0 || last < first || last > 1<<31-1 {
+		return nil, errTableSegmentDamage
+	}
+	if out := t.open[first]; out != nil {
+		if out.v.Last != last || replace {
+			return nil, errTableSegmentDamage
+		}
+		return out, nil
+	}
+	if e := ctx.Err(); e != nil {
+		return nil, e
+	}
+	if t.proof == nil {
+		t.proof = t.p.watchTransactionWrite()
+		if t.proof != nil {
+			t.p.observeTemp = t.proof.record
+		}
+	}
+	p := t.p
+	if e := p.writable(); e != nil {
+		return nil, e
+	}
+	b := &t.book
+	i := b.rangeIndex(first)
+	var v txRange
+	var d *txFileDirectory
+	var err error
+	exists := i < len(b.Ranges) && b.Ranges[i].First <= last
+	if exists && (b.Ranges[i].First != first || b.Ranges[i].Last != last) {
+		return nil, errTableSegmentDamage
+	}
+	if exists && !replace {
+		v = b.Ranges[i]
+		d, err = p.volumeDirectory(v)
+		if err != nil {
+			return nil, err
+		}
+		// A partial append must not change an already pinned view.
+		v.Pages = slices.Clone(v.Pages)
+		v.Tables = slices.Clone(v.Tables)
+		v.Tail = bytes.Clone(v.Tail)
+	} else {
+		v = newTxRange(first, last)
+		a := v.header()
+		if _, err = os.Lstat(p.rangePath(v)); !os.IsNotExist(err) {
+			return nil, errTableSegmentDamage
+		}
+		note := []txRange{v}
+		if exists {
+			note = append(note, b.Ranges[i])
+		}
+		if err = t.noteRanges(ctx, note...); err != nil {
+			return nil, err
+		}
+		if err = p.save(ctx, p.rangePath(v), a[:]); err != nil {
+			return nil, err
+		}
+		if exists {
+			b.Ranges[i] = v
+		} else {
+			b.Ranges = slices.Insert(b.Ranges, i, v)
+		}
+	}
+	path := p.rangePath(v)
+	if t.proof != nil {
+		t.proof.names[filepath.Join("ranges", v.filename())] = true
+	}
+	if err = updateapply.CheckPath(path); err != nil {
+		return nil, err
+	}
+	rel, err := filepath.Rel(p.path, path)
+	if err != nil || !filepath.IsLocal(rel) {
+		return nil, errTableSegmentDamage
+	}
+	root, err := os.OpenRoot(p.path)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	info, e := root.Stat(".")
+	if e != nil || !os.SameFile(info, p.info) {
+		return nil, errTableSegmentDamage
+	}
+	f, e := root.OpenFile(rel, os.O_RDWR, 0)
+	if e != nil {
+		return nil, e
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			f.Close()
+		}
+	}()
+	st, e := f.Stat()
+	var head [txFileHeader]byte
+	if e != nil || !windowRegularFile(st) || st.Size() < v.Size {
+		return nil, errTableSegmentDamage
+	}
+	if _, e = f.ReadAt(head[:], 0); e != nil || head != v.header() {
+		return nil, errTableSegmentDamage
+	}
+	// Only the suffix beyond the published boundary can be an unfinished
+	// append. Never truncate an unknown file or a missing committed prefix.
+	if st.Size() > v.Size {
+		if e = f.Truncate(v.Size); e != nil {
+			return nil, e
+		}
+		p.app.accountReleased(st.Size() - v.Size)
+	}
+	out := &txOutput{v: v, f: f, start: v.Size, base: d, added: make(map[string]txSlot)}
+	t.open[first] = out
+	ok = true
+	return out, nil
+}
+func (o *txOutput) find(key string) (txSlot, bool) {
+	if s, ok := o.added[key]; ok {
+		return s, true
+	}
+	if o.base == nil {
+		return txSlot{}, false
+	}
+	s, ok := o.base.entries[key]
+	return s, ok
+}
+func (t *txRangeWrite) append(ctx context.Context, s txSlot, upper int64, measure func() int64, write func(io.Writer) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	first, last := t.book.rangeAt(s.from)
+	if s.from < first || s.to > last || s.to < s.from || upper < 1 || upper > locatorMaxPiece {
+		return errTableSegmentDamage
+	}
+	o, err := t.startVolume(ctx, first, last, false)
+	if err != nil {
+		return err
+	}
+	if old, ok := o.find(s.name); ok {
+		if s.kind != old.kind || s.kind != txShape && (s.from != old.from || s.to != old.to) || old.size != upper || s.kind >= txBoundaries {
+			return errTableSegmentDamage
+		}
+		if e := old.check(o.f); e != nil {
+			return e
+		}
+		raw := make([]byte, old.size)
+		if _, e := o.f.ReadAt(raw, old.offset+txFrameBytes); e != nil || recipeStoreHash(raw) != s.name {
+			return errTableSegmentDamage
+		}
+		return nil
+	}
+	n := upper + txFrameBytes
+	if len(o.v.Tail)+txSlotBytes == txPageBytes {
+		n += txFrameBytes + txPageBytes
+	}
+	if err = t.p.checkSpace(t.p.rangesRoot(), n); err != nil {
+		return err
+	}
+	ticket, err := t.p.app.reserveIndex(ctx, t.p.path, n, 0)
+	if err != nil {
+		return err
+	}
+	o.tickets = append(o.tickets, ticket)
+	s.offset = o.v.Size
+	dst := io.NewOffsetWriter(o.f, s.offset+txFrameBytes)
+	if err = write(dst); err != nil {
+		return err
+	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	s.size = measure()
+	written, e := dst.Seek(0, io.SeekCurrent)
+	if e != nil || written != s.size || s.size > upper || s.size < 1 {
+		return io.ErrShortWrite
+	}
+	v := &o.v
+	v.Size += txFrameBytes + s.size
+	if !s.valid(*v) || s.kind == txDirectoryPage {
+		return errTableSegmentDamage
+	}
+	hdr := s.header()
+	if _, err = o.f.WriteAt(hdr[:], s.offset); err != nil {
+		return err
+	}
+	o.added[s.name] = s
+	if s.kind == txTablePage {
+		v.Tables = append(v.Tables, s.name)
+	}
+	v.Tail = s.appendTo(v.Tail)
+	if len(v.Tail) == txPageBytes {
+		// Seal a bounded directory leaf inside the same range. The small
+		// remaining tail travels in the atomic catalog, never a sidecar.
+		page := txSlot{kind: txDirectoryPage, from: first, to: last, offset: v.Size, size: txPageBytes, name: recipeStoreHash(v.Tail)}
+		h := page.header()
+		if _, err = o.f.WriteAt(h[:], v.Size); err != nil {
+			return err
+		}
+		if _, err = o.f.WriteAt(v.Tail, v.Size+txFrameBytes); err != nil {
+			return err
+		}
+		v.Pages = append(v.Pages, txRangePage{Offset: v.Size, Hash: page.name})
+		v.Size += txFrameBytes + txPageBytes
+		v.Tail = nil
+	}
+	return nil
+}
+
+func (t *txRangeWrite) blob(ctx context.Context, kind, fields byte, from, to int64, b []byte) (string, error) {
+	key := recipeStoreHash(b)
+	n := int64(len(b))
+	err := t.append(ctx, txSlot{kind: kind, fields: fields, from: from, to: to, name: key}, n, func() int64 { return n }, func(w io.Writer) error { _, e := w.Write(b); return e })
+	return key, err
+}
+
+func (o *txOutput) close() error {
+	if o.f == nil {
+		return nil
+	}
+	f := o.f
+	o.f = nil
+	err := f.Sync()
+	st, e := f.Stat()
+	if e == nil {
+		o.charged = st.Size() - o.start
+		if st.Size() != o.v.Size {
+			e = io.ErrShortWrite
+		}
+	}
+	for i, ticket := range o.tickets {
+		delta := int64(0)
+		if i == 0 {
+			delta = o.charged
+		}
+		ticket.finish(delta)
+	}
+	o.tickets = nil
+	if c := f.Close(); err == nil {
+		err = c
+	}
+	if err == nil {
+		err = e
+	}
+	return err
+}
+func (t *txRangeWrite) close() {
+	if t.proof != nil {
+		t.proof.watch.close()
+		t.proof = nil
+	}
+	for _, out := range t.open {
+		_ = out.close()
+	}
+}
+func (t *txRangeWrite) flush(ctx context.Context) error {
+	for first, out := range t.open {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := out.close(); err != nil {
+			return err
+		}
+		if err := updateapply.CheckPath(t.p.rangePath(out.v)); err != nil {
+			return err
+		}
+		st, err := os.Lstat(t.p.rangePath(out.v))
+		if err != nil || !windowRegularFile(st) || st.Size() != out.v.Size {
+			return errTableSegmentDamage
+		}
+		i := t.book.rangeIndex(first)
+		if i == len(t.book.Ranges) || t.book.Ranges[i].First != first {
+			return errTableSegmentDamage
+		}
+		t.book.Ranges[i] = out.v
+		delete(t.open, first)
+	}
+	return nil
+}
+func (t *txRangeWrite) commit(ctx context.Context) error {
+	if err := t.flush(ctx); err != nil {
+		return err
+	}
+	b, err := t.p.transactionBook()
+	if err != nil {
+		return err
+	}
+	if b.Revision != t.book.Revision {
+		return errStateChanged
+	}
+	if err = t.p.publishTransactions(ctx, &t.book); err == nil && t.proof != nil {
+		t.proof.finish()
+	}
+	if err == nil && len(t.pending.Files) > 0 {
+		return t.p.recoverRanges(ctx, t.book)
+	}
+	return err
+}

@@ -121,7 +121,7 @@ func TestLocatorExactSpentOutputWidths(t *testing.T) {
 		if r.VoutZeros != tc.zeros || r.width(id) != 40-int(tc.zeros) {
 			t.Fatal(tc, r)
 		}
-		if e := r.publish(t.Context(), p, id, []*locatorPart{fresh}); e != nil {
+		if e := publishTestPiece(t.Context(), &r, p, id, []*locatorPart{fresh}); e != nil {
 			t.Fatal(e)
 		}
 		part, e := r.open(p, id)
@@ -153,7 +153,7 @@ func TestLocatorExactSpentOutputWidths(t *testing.T) {
 	}
 	// Mixed-width cursors must yield exact full keys in numeric output order.
 	r := locatorPiece{Search: true, Name: indexDigest("wider merge"), From: 7, To: 15, Rows: int64(len(parts))}
-	if e := r.publish(t.Context(), p, id, parts); e != nil {
+	if e := publishTestPiece(t.Context(), &r, p, id, parts); e != nil {
 		t.Fatal(e)
 	}
 	part, e := r.open(p, id)
@@ -173,7 +173,7 @@ func TestLocatorExactSpentOutputWidths(t *testing.T) {
 	// A width derived from an earlier run may no longer fit after a merge.
 	r.Name = indexDigest("bad compact merge")
 	r.VoutZeros = 1
-	if e := r.publish(t.Context(), p, id, parts); !errors.Is(e, errLocatorDamage) {
+	if e := publishTestPiece(t.Context(), &r, p, id, parts); !errors.Is(e, errLocatorDamage) {
 		t.Fatal("narrow merge accepted", e)
 	}
 }

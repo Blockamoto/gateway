@@ -431,7 +431,7 @@ func (p tableStorePin) planRetention(ctx context.Context, q retentionRequest, ma
 	return out, nil
 }
 
-func (e *retentionEdit) stage(ctx context.Context) error {
+func (e *retentionEdit) stage(ctx context.Context, ranges *txRangeWrite) error {
 	h := &e.before
 	p := e.pin
 	if h.Through < h.Plan.From {
@@ -446,6 +446,17 @@ func (e *retentionEdit) stage(ctx context.Context) error {
 		n.Window = &tableLiveWindow{Owner: h.Window.Owner, Keep: h.Window.Keep}
 		n.Live = n.id()
 		n.Window.Seed = n.Live
+	}
+	if !p.legacyTransactions && h.transactionColumns() {
+		if err := p.pinTransactions(); err != nil {
+			return err
+		}
+	}
+	if !p.legacyTransactions && n.transactionColumns() {
+		if ranges == nil {
+			return errTableSegmentDamage
+		}
+		p.txWrite = ranges
 	}
 	var reader tableChunkReader
 	for i := 0; i < h.segments(); i++ {
@@ -492,8 +503,10 @@ func (e *retentionEdit) stage(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if _, _, err = n.openChunkRef(ctx, p, newRef); err != nil {
-			return err
+		if p.txWrite == nil {
+			if _, _, err = n.openChunkRef(ctx, p, newRef); err != nil {
+				return err
+			}
 		}
 		n.Through = ref.To
 		n.Bytes += newRef.Bytes
@@ -507,7 +520,7 @@ func (e *retentionEdit) stage(ctx context.Context) error {
 			}
 		} else if len(n.Tail) == tableSegmentPageSize {
 			raw, _ := json.Marshal(n.Tail)
-			key, err := p.writeSegmentObject(ctx, raw)
+			key, err := p.putTxPage(ctx, ref.To, raw)
 			if err != nil {
 				return err
 			}
@@ -535,10 +548,17 @@ func (e *retentionEdit) stage(ctx context.Context) error {
 }
 func (p *retentionPlan) commit(ctx context.Context, s *tableSegments) error {
 	// Write, reopen and verify every replacement before changing reachability.
+	ranges, err := p.prepareRangeEdits()
+	if err != nil {
+		return err
+	}
+	if ranges != nil {
+		defer ranges.close()
+	}
 	replacements := make(map[string]string)
 	for i := range p.edits {
 		e := &p.edits[i]
-		if err := e.stage(ctx); err != nil {
+		if err := e.stage(ctx, ranges); err != nil {
 			return err
 		}
 		if e.after != nil {
@@ -550,7 +570,7 @@ func (p *retentionPlan) commit(ctx context.Context, s *tableSegments) error {
 		}
 	}
 	for _, e := range p.edits {
-		if e.after != nil {
+		if e.after != nil && (e.pin.legacyTransactions || !e.after.transactionColumns()) {
 			if err := e.pin.writeHead(ctx, e.after); err != nil {
 				return err
 			}
@@ -574,12 +594,20 @@ func (p *retentionPlan) commit(ctx context.Context, s *tableSegments) error {
 			return err
 		}
 	}
+	if ranges != nil {
+		if err := p.commitRangeEdits(ctx, s, ranges); err != nil {
+			return err
+		}
+	}
 	for _, live := range []bool{false, true} {
 		var pin tableStorePin
 		retired := map[string]bool{}
 		blobs := map[string]bool{}
 		for _, e := range p.edits {
 			if e.pin.live != live {
+				continue
+			}
+			if !e.pin.legacyTransactions && e.before.transactionColumns() {
 				continue
 			}
 			pin = e.pin
@@ -614,6 +642,9 @@ func (p *retentionPlan) commit(ctx context.Context, s *tableSegments) error {
 		}
 		for _, e := range p.edits {
 			if e.pin.live != live {
+				continue
+			}
+			if !e.pin.legacyTransactions && e.before.transactionColumns() {
 				continue
 			}
 			id := e.before.id()

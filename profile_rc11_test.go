@@ -128,7 +128,7 @@ func TestRC11StoragePin(t *testing.T) {
 		}
 		return string(b)
 	}
-	for _, before := range []string{rc11ProfileData, strings.ReplaceAll(rc11ProfileData, "rc11", "rc10")} {
+	for _, before := range []string{rc11ProfileData, strings.ReplaceAll(rc11ProfileData, "rc11", "rc10"), strings.Replace(rc11ProfileData, "\"storage\":7", "\"storage\":6", 1)} {
 		if err := os.WriteFile(marker, []byte(before), 0600); err != nil {
 			t.Fatal(err)
 		}

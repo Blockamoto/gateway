@@ -208,15 +208,8 @@ func TestTransactionsValueReadChecks(t *testing.T) {
 	if dir == nil {
 		t.Fatal("no fast read path")
 	}
-	file := p.segmentBlobPath(ref.Hash)
-	raw, e := os.ReadFile(file)
-	if e != nil {
-		t.Fatal(e)
-	}
-	raw[dir.pages[dir.starts[170-ref.From]].values] ^= 1
-	if e = os.WriteFile(file, raw, 0600); e != nil {
-		t.Fatal(e)
-	}
+	file, offset, _ := testTxSpan(t, p, ref.Hash, ref.From, txColumns)
+	flipTxByte(t, file, offset+int64(dir.pages[dir.starts[170-ref.From]].values), 1)
 	if _, e = r.amount(t.Context(), currentCoin{Height: 170, Tx: 1}, 1); e == nil {
 		t.Fatal("unverified input amount")
 	}
@@ -338,7 +331,7 @@ func TestTransactionsReplayReusesOnlyOneRevision(t *testing.T) {
 		}
 		// An already authenticated range can serve a second batch. Once
 		// the source revision changes it must reopen the actual file.
-		file := locatorPath(p, id, h.Runs[0].Name+".loc")
+		file, _, _ := testLocatorSpan(t, p, id, h.Runs[0])
 		moved := filepath.Join(a.dataDir, "detached-"+id)
 		if e := os.Rename(file, moved); e != nil {
 			t.Fatal(e)

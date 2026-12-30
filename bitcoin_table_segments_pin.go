@@ -70,6 +70,7 @@ func (s *tableSegments) confirmContent(ctx context.Context, pin tableStorePin, h
 // and identity intact and check the complete durable frontier, including the
 // same change guards, byte totals and header trace as a completed range.
 func (s *tableSegments) confirmSavedContent(ctx context.Context, pin tableStorePin, h *tableSegmentHead, probe segmentProbe, direct bool) error {
+	pin.txFields = !pin.legacyTransactions && h.transactionColumns()
 	id := h.id()
 	mark, ok := s.checks[id]
 	if !ok || mark.revision != h.Checksum || mark.live != h.Live || mark.checked != h.segments() || mark.through != h.Through || mark.bytes != h.Bytes || mark.damaged != "" {
@@ -142,6 +143,13 @@ func (s *tableSegments) validateSegmentTraceLocked(ctx context.Context, pin tabl
 	if h.Plan.To >= v.headerCount {
 		return fmt.Errorf("missing selected headers")
 	}
+	ranged := !pin.legacyTransactions && h.transactionColumns()
+	if ranged {
+		if err := pin.pinTransactions(); err != nil {
+			return err
+		}
+		ranged = pin.book.Format == transactionsFormat
+	}
 	trace := h.headerSeed()
 	var checked int
 	var checkedBytes int64
@@ -165,20 +173,26 @@ func (s *tableSegments) validateSegmentTraceLocked(ctx context.Context, pin tabl
 				if checked > 4096 || checkedBytes > s.verifyBudget {
 					return fmt.Errorf("source needs a bounded chunk-by-chunk verification")
 				}
-				path := pin.segmentBlobPath(ref.Hash)
-				if err = updateapply.CheckPath(path); err != nil {
-					return err
-				}
-				file, digest, n, err := openBitcoinFieldFile(path)
-				if err != nil {
-					return err
-				}
-				if file == nil {
-					return errTableSegmentDamage
-				}
-				file.Close()
-				if digest != ref.Hash || pin.checkShape(ref, n) != nil {
-					return errTableSegmentDamage
+				if ranged {
+					if err = pin.checkRangeColumn(ref); err != nil {
+						return err
+					}
+				} else {
+					path := pin.segmentBlobPath(ref.Hash)
+					if err = updateapply.CheckPath(path); err != nil {
+						return err
+					}
+					file, digest, n, err := openBitcoinFieldFile(path)
+					if err != nil {
+						return err
+					}
+					if file == nil {
+						return errTableSegmentDamage
+					}
+					file.Close()
+					if digest != ref.Hash || pin.checkShape(ref, n) != nil {
+						return errTableSegmentDamage
+					}
 				}
 			}
 			raw := buf[:(ref.To-ref.From+1)*80]
@@ -203,6 +217,7 @@ func (s *tableSegments) progress(ctx context.Context, pin tableStorePin, h *tabl
 }
 
 func (s *tableSegments) progressWithProbe(ctx context.Context, pin tableStorePin, h *tableSegmentHead, probe segmentProbe) tableSegmentStatus {
+	pin.txFields = !pin.legacyTransactions && h.transactionColumns()
 	status := s.status(pin, h)
 	unavailable := func(err error) tableSegmentStatus {
 		status.State, status.Message = "unavailable", err.Error()

@@ -71,6 +71,10 @@ type segmentSeal struct {
 }
 
 func (s *tableSegments) segmentWatches(pin tableStorePin) segmentSeal {
+	if pin.txFields {
+		s.watches.headers = s.watches.headers.refresh(filepath.Dir(s.app.headersPath), false)
+		return segmentSeal{data: pin.transactionWatch(), headers: s.watches.headers}
+	}
 	if pin.live {
 		return s.liveSegmentWatches(pin)
 	}

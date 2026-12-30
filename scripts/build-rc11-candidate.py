@@ -171,7 +171,7 @@ def add_fixture(src, folder):
     headers, _ = sample["materialize"](profile / "indexes")
     (profile / "headers").mkdir()
     headers.rename(profile / "headers" / "headers.bin")
-    write(profile / "gateway-profile-rc11.json", '{"format":"gateway.profile/rc11","network":"mainnet","storage":6}\n')
+    write(profile / "gateway-profile-rc11.json", '{"format":"gateway.profile/rc11","network":"mainnet","storage":7}\n')
     write_json(profile / "settings.json", life["OFFLINE"])
     require(len(list((profile / "indexes" / "sources").glob("*.block"))) == 171, "Incomplete test fixtures")
 
@@ -241,8 +241,8 @@ def build(stage, headers):
                     "Read-only block access leaves the earlier profile in place.")
             write_json(root / "COMPATIBILITY.json",
                        dict(app_version="0.8.0", candidate="RC11", profile="gateway.profile/rc11",
-                            storage_revision=6, current_outputs_format=1, undo_blocks=288,
-                            transactions_index=1, chain_state="transactions.unspent.v1",
+                            storage_revision=7, current_outputs_format=1, undo_blocks=288,
+                            transactions_index=2, chain_state="transactions.unspent.v1",
                             undo_optional=True, index_recipes=receipt,
                             locator_format=4, readable_locator_formats=[3, 4],
                             spends_manifest=5, readable_spends_manifests=[3, 4, 5], output_directory="GWOUT01",

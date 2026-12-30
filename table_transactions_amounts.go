@@ -154,10 +154,10 @@ func (d *valueDirectory) amount(ctx context.Context, p tableStorePin, ref tableS
 		shape = ref.Hash
 	}
 	b := make([]byte, int(page.size)+int(page.length))
-	if err := readTransactionSpan(ctx, p.segmentBlobPath(shape), page.counts, b[:page.size]); err != nil {
+	if err := p.amountSpan(ctx, ref, shape, page.counts, b[:page.size]); err != nil {
 		return 0, err
 	}
-	if err := readTransactionSpan(ctx, p.segmentBlobPath(ref.Hash), page.values, b[page.size:]); err != nil {
+	if err := p.amountSpan(ctx, ref, ref.Hash, page.values, b[page.size:]); err != nil {
 		return 0, err
 	}
 	if sha256.Sum256(b) != page.digest {

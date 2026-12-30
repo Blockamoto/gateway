@@ -85,8 +85,11 @@ func (r locatorPiece) valid(id string) bool {
 
 type locatorPart struct {
 	locatorPiece
-	id                   string
-	file                 *os.File
+	id   string
+	file interface {
+		io.ReaderAt
+		io.Closer
+	}
 	batch                *locatorBatch
 	dir                  []byte
 	single               []byte // payload of a single-page search file, scoped to this read
@@ -107,13 +110,37 @@ func (r locatorPiece) open(p tableStorePin, id string) (*locatorPart, error) {
 	if !isLocator(id) || !r.valid(id) {
 		return nil, errLocatorDamage
 	}
-	path := locatorPath(p, id, r.Name+".loc")
-	if err := updateapply.CheckPath(path); err != nil {
-		return nil, err
+	var f interface {
+		io.ReaderAt
+		io.Closer
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, errLocatorDamage
+	var err error
+	if p.sharedSpends(id) {
+		if err = p.pinTransactions(); err != nil {
+			return nil, err
+		}
+		if p.book.Format == transactionsFormat {
+			f, err = p.openSpendsSection(r)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	if f == nil {
+		path := locatorPath(p, id, r.Name+".loc")
+		if err := updateapply.CheckPath(path); err != nil {
+			return nil, err
+		}
+		loose, e := os.Open(path)
+		if e != nil {
+			return nil, errLocatorDamage
+		}
+		st, e := loose.Stat()
+		if e != nil || !windowRegularFile(st) || st.Size() != r.bytes(id) {
+			loose.Close()
+			return nil, errLocatorDamage
+		}
+		f = loose
 	}
 	part := &locatorPart{locatorPiece: r, id: id, file: f, headers: locatorHeaderWindow{path: p.app.headersPath}}
 	ok := false
@@ -122,16 +149,13 @@ func (r locatorPiece) open(p tableStorePin, id string) (*locatorPart, error) {
 			f.Close()
 		}
 	}()
-	st, err := f.Stat()
-	if err != nil || !st.Mode().IsRegular() || st.Size() != r.bytes(id) {
-		return nil, errLocatorDamage
-	}
+	size := r.bytes(id)
 	// A one-page search run fits in under 6 KiB. Read its magic, keys and
 	// directory together instead of seeking to opposite ends and back.
 	// The directory and the page keep their independent integrity checks.
 	n := r.initialBytes(id)
 	if r.Search && r.pages(id) == 1 {
-		buf := make([]byte, st.Size())
+		buf := make([]byte, size)
 		if _, e := f.ReadAt(buf, 0); e != nil || string(buf[:len(locatorMagic)]) != r.magic() {
 			return nil, errLocatorDamage
 		}
@@ -144,7 +168,7 @@ func (r locatorPiece) open(p tableStorePin, id string) (*locatorPart, error) {
 			return nil, errLocatorDamage
 		}
 		part.dir = make([]byte, n)
-		if _, e := f.ReadAt(part.dir, st.Size()-int64(len(part.dir))); e != nil {
+		if _, e := f.ReadAt(part.dir, size-int64(len(part.dir))); e != nil {
 			return nil, errLocatorDamage
 		}
 	}
@@ -429,7 +453,7 @@ func (r *locatorPiece) publishStream(ctx context.Context, p tableStorePin, id st
 	if r.Data < 0 || r.bytes(id) > locatorMaxPiece {
 		return errLocatorDamage
 	}
-	return p.publishMeasured(ctx, locatorPath(p, id, r.Name+".loc"), r.bytes(id), func() int64 { return r.bytes(id) }, func(dst io.Writer) error {
+	return p.saveLocatorPiece(ctx, id, r, func(dst io.Writer) error {
 		w := bufio.NewWriterSize(dst, int(min(256<<10, r.bytes(id))))
 		if _, err := io.WriteString(w, r.magic()); err != nil {
 			return err

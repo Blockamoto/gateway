@@ -68,13 +68,15 @@ func localTableRequest(r *http.Request) bool {
 // Capture the selected directory's identity as well as its path. A removable
 // drive can be reconnected under the old name while the inputs are being read.
 type tableStorePin struct {
-	programs  indexBindings
-	namespace string
-	app       *app
-	path      string
-	info      os.FileInfo
-	live      bool
-	space     func(string) (uint64, error)
+	legacyTransactions bool
+	book               *transactionsBook
+	programs           indexBindings
+	namespace          string
+	app                *app
+	path               string
+	info               os.FileInfo
+	live               bool
+	space              func(string) (uint64, error)
 	// An append may bridge a directory guard across its own atomic writes.
 	// This observer never authorizes a write or changes its destination.
 	observeTemp func(path, name string)
@@ -124,7 +126,14 @@ func (a *app) pinTableStoreLocked() (tableStorePin, error) {
 	if err != nil {
 		return pin, err
 	}
-	return tableStorePin{app: a, path: root, info: info, namespace: namespace}, nil
+	pin = tableStorePin{app: a, path: root, info: info, namespace: namespace}
+	pin.legacyTransactions = pin.oldTransactionPages()
+	if pin.legacyTransactions && pin.namespace == timelineNamespace {
+		if _, e := os.Lstat(pin.transactionsRoot()); !errors.Is(e, os.ErrNotExist) {
+			return tableStorePin{}, fmt.Errorf("both the earlier stores and the Transactions index are present. Restore one consistent index directory before opening it")
+		}
+	}
+	return pin, nil
 }
 
 func (p tableStorePin) check() error {
@@ -132,7 +141,7 @@ func (p tableStorePin) check() error {
 	if err != nil {
 		return err
 	}
-	if p.namespace != current.namespace || p.path != current.path || !os.SameFile(p.info, current.info) {
+	if p.legacyTransactions != current.legacyTransactions || p.namespace != current.namespace || p.path != current.path || !os.SameFile(p.info, current.info) {
 		return fmt.Errorf("the selected index folder changed. Reopen it before saving")
 	}
 	return nil

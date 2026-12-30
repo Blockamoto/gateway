@@ -27,6 +27,7 @@ func currentReply(t *testing.T, h http.Handler, body string) coinReport {
 
 func TestRetentionCurrentOutputAPI(t *testing.T) {
 	a, _, blocks := readyFixture(t, 170)
+	legacyCoinFixture(t, a)
 	h := fieldTest(t, a)
 	p := windowPin(t, a)
 	tx := stateViewTest(t, blocks, 170).Transactions[1]
@@ -110,6 +111,7 @@ func TestRetentionCurrentOutputAPI(t *testing.T) {
 
 func TestRetentionInterruptedRemoval(t *testing.T) {
 	a, _, blocks := readyFixture(t, 2)
+	legacyCoinFixture(t, a)
 	h := fieldTest(t, a)
 	stateFillSources(t, a, blocks, -1)
 	c := fieldSelect(t, a, coinTrack, 0, 2, false)

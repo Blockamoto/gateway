@@ -136,7 +136,15 @@ func TestRC11RecipeSharedRunAndRestart(t *testing.T) {
 		if c.ID == coinTrack {
 			tr.Amounts, tr.Scripts = true, true
 		}
-		primary.Tracks = append(primary.Tracks, tr)
+		if c.ID == coinTrack {
+			// The reviewed state recipe now runs as the secondary over
+			// Transactions. A user copy retains its own record policy.
+			for _, id := range []string{transactionsValue, transactionsScript} {
+				primary.Tracks = append(primary.Tracks, fieldSelect(t, a, id, 0, 170, true))
+			}
+		} else {
+			primary.Tracks = append(primary.Tracks, tr)
+		}
 		d := c.Definition
 		d.Name = "User " + d.Name
 		s := streamSave(t, mux, d)
@@ -168,7 +176,9 @@ func TestRC11RecipeSharedRunAndRestart(t *testing.T) {
 			var status coinReport
 			streamCall(t, mux, "", q, 200, &status)
 			main := a.coinReport(ctx, nil)
-			if status.Height != 170 || status.Rows != 171 || main.Revision != status.Revision || status.Total == nil || *status.Total != 850000000000 || status.Depth != 170 {
+			if status.Height != 170 || status.Rows != 171 || !main.Derived || status.Derived || main.Revision == status.Revision ||
+				main.Rows != status.Rows || main.Height != status.Height || main.Hash != status.Hash ||
+				main.Depth != status.Depth || main.Total == nil || status.Total == nil || *main.Total != *status.Total || *status.Total != 850000000000 || status.Depth != 170 {
 				t.Fatalf("bad state %+v / %+v", status, main)
 			}
 			continue

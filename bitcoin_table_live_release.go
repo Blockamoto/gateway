@@ -162,7 +162,7 @@ func readWindowBatch(ctx context.Context, dir *os.Root, ids []string) ([]tableRu
 // pages of ordinary Live runs. A malformed directory is never evidence that
 // an object is unused. The segment slot and folder lock fence all writers.
 func (p tableStorePin) windowShared(ctx context.Context, next *tableSegmentHead, committed bool) (bool, error) {
-	heads, err := windowCatalogue(ctx, p.segmentsDir(), ".head", tableSegmentMaxHeads)
+	heads, err := p.windowHeadCatalogue(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -471,7 +471,7 @@ func (p tableStorePin) retiredWindowPage(ctx context.Context, h *tableSegmentHea
 	if d.Page == "" || h.Window.Skip != 0 || d.Ref.To < tableSegmentPageSize-1 {
 		return false, errTableSegmentDamage
 	}
-	heads, err := windowCatalogue(ctx, p.segmentsDir(), ".head", tableSegmentMaxHeads)
+	heads, err := p.windowHeadCatalogue(ctx)
 	if err != nil {
 		return false, err
 	}

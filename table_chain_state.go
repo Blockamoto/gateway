@@ -67,7 +67,7 @@ func (q chainStateQuery) bounds() (*util.Range, []byte, error) {
 	return span, key, nil
 }
 
-func (q chainStateQuery) read(ctx context.Context, d *tableStateDB, h stateHead, v blockHashLookup) (*chainStatePage, error) {
+func (q chainStateQuery) read(ctx context.Context, d *tableStateDB, h stateHead, v blockHashLookup, p tableStorePin) (*chainStatePage, error) {
 	span, after, err := q.bounds()
 	if err != nil {
 		return nil, err
@@ -84,6 +84,7 @@ func (q chainStateQuery) read(ctx context.Context, d *tableStateDB, h stateHead,
 	}
 	page := &chainStatePage{Entries: make([]coinLookup, 0, chainStatePageSize)}
 	var last string
+	rows := chainStateRows{pin: p}
 	for it.Next() {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -106,6 +107,11 @@ func (q chainStateQuery) read(ctx context.Context, d *tableStateDB, h stateHead,
 			return nil, err
 		}
 		m := coinLookup{TxID: reverseHex(key[:32]), Vout: binary.BigEndian.Uint32(key[32:])}
+		if h.Policy.positionsOnly() {
+			if e := rows.hydrate(ctx, v, &m, &c); e != nil {
+				return nil, e
+			}
+		}
 		if err := m.setCoin(c, h.Policy, v); err != nil {
 			return nil, err
 		}

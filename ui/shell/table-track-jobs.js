@@ -639,6 +639,13 @@
     };
     function state(id){
       const r=rows.get(id);
+      // The overview can inspect the derived sheet without creating a
+      // Timeline row, an Arm state or an independent indexing request.
+      if(!r&&id===host.GatewayCoins?.track.id){
+        const info=locatorReports.get(id);
+        return {id,locatorInfo:info,coverage:info?.coverage||[],state:info?.state||'unknown',
+          available:!!info,armed:false,live:false,following:false,busy:false,completed:0,total:0};
+      }
       if(!r)return {id,armed:false,live:false,following:false,busy:false,available:false,state:'unavailable',
         from:null,to:null,cap:false,completed:0,total:0,
         message:'This field is no longer available.',through:null,fields:[],coverage:[],gaps:[],saved:[]};
@@ -746,7 +753,7 @@
     async function catalogue(signal){
       const [short,long,results,live,locations,coins]=await Promise.all([request('bitcoin-fields',signal),request('segments',signal),
         request('calculations',signal),tail?.catalogue(request,signal),all().some(f=>f.locator)?request('locators',signal):null,
-        all().some(f=>f.coin)?request('utxo',signal).catch(e=>({id:host.GatewayCoins.track.id,coverage:[],state:'unavailable',message:reason(e)})):null]);
+        host.GatewayChainState&&host.GatewayCoins?request('utxo',signal).catch(e=>({id:host.GatewayCoins.track.id,coverage:[],state:'unavailable',message:reason(e)})):null]);
       if(locations){
         signal.throwIfAborted();
         check(locations.stride===3&&Array.isArray(locations.tracks),'Invalid locator catalogue.');

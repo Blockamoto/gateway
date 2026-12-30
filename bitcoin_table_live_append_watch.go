@@ -61,7 +61,7 @@ func (b *liveAppendProof) record(path, name string) {
 		b.invalid = true
 		return
 	}
-	if path == b.pin.segmentHeadPath(b.id) {
+	if path == b.pin.segmentHeadPath(b.id) || !b.pin.legacyTransactions && path == b.pin.transactionsPath() {
 		b.marker = name
 		// Every bucket written here requires a fresh guard, even if a
 		// notification is delayed. A late event cannot extend trust.

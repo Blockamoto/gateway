@@ -55,12 +55,8 @@ func TestGatewaySourceMainnet(t *testing.T) {
 	}
 	mux := fieldTest(t, a)
 	req := fieldRunRequest{Action: "start"}
-	for _, id := range append([]string{coinTrack}, locatorIDs[:]...) {
-		track := fieldSelect(t, a, id, 0, 170, false)
-		if id == coinTrack {
-			track.Amounts, track.Scripts = true, true
-		}
-		req.Tracks = append(req.Tracks, track)
+	for _, id := range append([]string{transactionsValue, transactionsScript}, locatorIDs[:]...) {
+		req.Tracks = append(req.Tracks, fieldSelect(t, a, id, 0, 170, false))
 	}
 	fieldPost(t, mux, req, 200)
 	fieldWait(t, a, func(v *fieldRunView) bool { return v.State == "complete" })
@@ -297,12 +293,8 @@ func TestGatewaySourceSharedEngine(t *testing.T) {
 	ctx := t.Context()
 	mux := fieldTest(t, a)
 	req := fieldRunRequest{Action: "start"}
-	for _, id := range append([]string{coinTrack, "outputs.value_sats"}, locatorIDs[:]...) {
-		track := fieldSelect(t, a, id, 0, 170, false)
-		if id == coinTrack {
-			track.Amounts, track.Scripts = true, true
-		}
-		req.Tracks = append(req.Tracks, track)
+	for _, id := range append([]string{transactionsValue, transactionsScript}, locatorIDs[:]...) {
+		req.Tracks = append(req.Tracks, fieldSelect(t, a, id, 0, 170, false))
 	}
 	fieldPost(t, mux, req, 200)
 	fieldWait(t, a, func(v *fieldRunView) bool { return v.State == "complete" })
@@ -375,8 +367,18 @@ func TestGatewaySourceSharedEngine(t *testing.T) {
 	if v, e := a.readLocator(ctx, query); e != nil || v.Verification != "location_only" {
 		t.Fatal("detached read", v.Verification, e)
 	}
-	if h := checkedTipTest(t, a).tip(); h.Rows != 171 {
-		t.Fatal("disconnect lost UTXO state")
+	if h := checkedTipTest(t, a); h.tip().Rows != 171 || !h.Policy.positionsOnly() {
+		t.Fatal("disconnect lost derived Chain State")
+	}
+	vout := uint32(child)
+	q := chainStateQuery{TxID: target.TxID, Vout: &vout}
+	r := chainStateReply(t, mux, q)
+	if !r.Derived || r.Page == nil || len(r.Page.Entries) != 1 {
+		t.Fatal("detached Chain State", r)
+	}
+	m := r.Page.Entries[0]
+	if m.Amount == nil || *m.Amount != target.Outputs[child].ValueSats || m.Script == nil || *m.Script != target.Outputs[child].ScriptPubKey {
+		t.Fatal("wrong detached row", m)
 	}
 }
 

@@ -28,6 +28,9 @@ const stateOwnerText = "Gateway Table current outputs\nmainnet\n1\n"
 var stateFileName = regexp.MustCompile("^(gateway-state-v1|removing-state-v1|LOCK|LOG(\\.old)?|CURRENT(\\.bak|\\.[0-9]+)?|MANIFEST-[0-9]{6,}|[0-9]{6,}\\.(log|ldb|tmp))$")
 
 func statePath(p tableStorePin) string {
+	if !p.legacyTransactions && p.programs[coinTrack] == nil {
+		return filepath.Join(p.transactionsRoot(), "unspent")
+	}
 	return filepath.Join(p.indexDataRoot(coinTrack), "utxo-v1")
 }
 
@@ -378,7 +381,7 @@ func (p tableStorePin) readCoinData(ctx context.Context, preview bool, read func
 	if e != nil {
 		return e
 	}
-	if len(h.Frames) != 0 && (h.Policy.ID != coinTrack || h.Policy.KeyBytes != 36 || (h.Policy.Depth != utxoRecoveryTransitions && h.Policy.Depth != 0) || h.tip().Total > utxoMaxMoney) {
+	if len(h.Frames) != 0 && (h.Policy.ID != coinTrack && !(h.Policy.positionsOnly() && !p.legacyTransactions && p.programs[coinTrack] == nil && h.Policy.Amounts && h.Policy.Scripts) || h.Policy.KeyBytes != 36 || (h.Policy.Depth != utxoRecoveryTransitions && h.Policy.Depth != 0) || h.tip().Total > utxoMaxMoney) {
 		return errStateData
 	}
 	if next != nil && len(h.Frames) != 0 {
@@ -415,6 +418,9 @@ func (f *fieldRunner) openCoins(ctx context.Context) (*stateBatch, error) {
 	}
 	if h.Revision != f.coinHead.Revision {
 		return nil, errStateChanged
+	}
+	if f.source != nil {
+		return f.newSecondaryBatch()
 	}
 	for _, t := range f.view.Tracks {
 		if t.ID == coinTrack {

@@ -69,6 +69,12 @@ func saveLocatorV3ForTest(t *testing.T, p tableStorePin, h *locatorHead, b *loca
 func TestLocatorLegacyAppendAndConsolidate(t *testing.T) {
 	a, _, bodies := readyFixture(t, 170)
 	p := windowPin(t, a)
+	// Place a genuine v3 directory before pinning. New profiles write
+	// reverse links directly to the unified Transactions catalogue.
+	if err := os.MkdirAll(filepath.Join(p.programRoot(), locatorDirectory, "spenders"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	p = windowPin(t, a)
 	p.live = false
 	for _, id := range locatorIDs {
 		ctx := t.Context()

@@ -113,7 +113,7 @@ def build_client(src, target, out, policy):
                    b"GatewayIndexRecipes", b"TX_START(", b"OUTPUT_START(", b"gateway.index/1",
                    b"gateway.wire/1", b"/api/v1/table/index-recipes", b"GatewayChainState",
                    b"table-chain-state.js", b"/api/v1/table/utxo/page", b"/api/v1/table/output-row",
-                   b"GWOUT01", b"SATOSHIS(start) = LE(start, 8)", b"SCRIPT_BYTES(start)"):
+                   b"GWOUT01", b"transactions.idx", b"transactions.unspent.v1", b"SATOSHIS(start) = LE(start, 8)", b"SCRIPT_BYTES(start)"):
         require(marker in data, "Missing RC11 runtime component " + marker.decode("ascii"))
     for marker in (b"READ_ORD_ENVELOPE", b"ORD_SCAN(", b"GatewayInscriptionsExample",
                    b"Inscriptions example", b"GatewayAlchemyProtocols", b"GatewayAlchemyPresets"):
@@ -171,7 +171,7 @@ def add_fixture(src, folder):
     headers, _ = sample["materialize"](profile / "indexes")
     (profile / "headers").mkdir()
     headers.rename(profile / "headers" / "headers.bin")
-    write(profile / "gateway-profile-rc11.json", '{"format":"gateway.profile/rc11","network":"mainnet","storage":5}\n')
+    write(profile / "gateway-profile-rc11.json", '{"format":"gateway.profile/rc11","network":"mainnet","storage":6}\n')
     write_json(profile / "settings.json", life["OFFLINE"])
     require(len(list((profile / "indexes" / "sources").glob("*.block"))) == 171, "Incomplete test fixtures")
 
@@ -241,7 +241,8 @@ def build(stage, headers):
                     "Read-only block access leaves the earlier profile in place.")
             write_json(root / "COMPATIBILITY.json",
                        dict(app_version="0.8.0", candidate="RC11", profile="gateway.profile/rc11",
-                            storage_revision=5, current_outputs_format=1, undo_blocks=288,
+                            storage_revision=6, current_outputs_format=1, undo_blocks=288,
+                            transactions_index=1, chain_state="transactions.unspent.v1",
                             undo_optional=True, index_recipes=receipt,
                             locator_format=4, readable_locator_formats=[3, 4],
                             spends_manifest=5, readable_spends_manifests=[3, 4, 5], output_directory="GWOUT01",

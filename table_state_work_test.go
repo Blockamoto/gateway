@@ -11,6 +11,16 @@ import (
 	"time"
 )
 
+// These fixtures exercise the original standalone coin API on an old
+// data directory. A new Transactions profile never writes those records.
+func legacyCoinFixture(t *testing.T, a *app) {
+	t.Helper()
+	p := windowPin(t, a)
+	if err := os.MkdirAll(filepath.Join(p.programRoot(), tableLiveDirectory), 0700); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func stateFillSources(t *testing.T, a *app, bodies [][]byte, skip int) {
 	t.Helper()
 	for i := range bodies {
@@ -50,6 +60,7 @@ func TestRetentionContinuousCursor(t *testing.T) {
 
 func TestRetentionOnDisk(t *testing.T) {
 	a, _, bodies := readyFixture(t, 170)
+	legacyCoinFixture(t, a)
 	mux := fieldTest(t, a)
 	stateFillSources(t, a, bodies, -1)
 	req := fieldRunRequest{Action: "start"}
@@ -130,6 +141,7 @@ func TestRetentionOnDisk(t *testing.T) {
 }
 func TestRetentionNoLocatorsGap(t *testing.T) {
 	a, _, bodies := readyFixture(t, 170)
+	legacyCoinFixture(t, a)
 	mux := fieldTest(t, a)
 	stateFillSources(t, a, bodies, 39)
 	x := fieldSelect(t, a, coinTrack, 0, 170, false)
@@ -155,6 +167,7 @@ func TestRetentionNoLocatorsGap(t *testing.T) {
 }
 func TestRetentionFollowReopen(t *testing.T) {
 	a, _, bodies := readyFixture(t, 170)
+	legacyCoinFixture(t, a)
 	mux := fieldTest(t, a)
 	stateFillSources(t, a, bodies, -1)
 	headers := bytes.NewBuffer(nil)

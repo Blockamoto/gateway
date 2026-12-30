@@ -130,18 +130,18 @@
     const stamp=v=>[v.state,v.revision,v.tip_hash,v.current].join('/');
     function render(v,path){
       if(v.state!=='ready'){
-        subtitle.textContent=v.state==='empty'?'No UTXO Set saved':v.state==='changed'?'Page expired':'Membership unknown';
-        report(v.state==='empty'?'In the Timeline, arm UTXO Set and choose Play. The set starts at genesis.':
-          v.message||'Refresh to check the saved set.',v.state!=='empty'&&v.state!=='changed');
+        subtitle.textContent=v.state==='empty'?'Waiting for Transactions':v.state==='changed'?'Page expired':'Membership unknown';
+        report(v.message||(v.state==='empty'?'In Transactions, run Spends, Value and Locking Script from genesis.':'Refresh to check Chain State.'),v.state!=='empty'&&v.state!=='changed');
         return;
       }
       if(!hash(v.revision)||!hash(v.block_hash)||!count(v.rows)||!count(v.height)||!Array.isArray(v.page?.entries)||
         v.page.entries.length>25||v.amounts&&!count(v.total_sats))throw Error('Incomplete Chain State reply.');
       trail=path;cursor=v.page.next||'';revision=v.revision;
-      subtitle.textContent=v.current?'At the checked header tip':'Later status unknown · Header tip '+fmt(v.tip);
+      subtitle.textContent=(v.derived?'Transactions · ':'')+(v.current?'At the checked header tip':'Later status unknown · Header tip '+fmt(v.tip));
       height.textContent=fmt(v.height);rows.textContent=fmt(v.rows);total.textContent=v.amounts?fmt(v.total_sats):'Not retained';
       facts.hidden=advanced.hidden=false;
-      retention.textContent=[v.amounts?'Value saved':'Value off',v.scripts?'Locking script saved':'Locking script off',
+      retention.textContent=[...(v.derived?['Derived from Transactions','Value and Locking Script read from the original output rows']:
+        [v.amounts?'Value saved':'Value off',v.scripts?'Locking script saved':'Locking script off']),
         v.undo_limit?fmt(v.undo)+' of '+fmt(v.undo_limit)+' undo changes saved':'Undo off'].join(' · ');
       anchor.textContent=v.block_hash;
       const n=v.page.entries.length;

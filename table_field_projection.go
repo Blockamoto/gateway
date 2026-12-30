@@ -100,6 +100,13 @@ func (f *fieldRunner) advanceProjections(ctx context.Context, c fieldCandidate) 
 		}
 		g.batches = append(g.batches, batch)
 	}
+	if f.canDerive(g, c) {
+		state, err := f.beginCoins(ctx)
+		if err != nil {
+			return err
+		}
+		g.state = state
+	}
 	task, _ := ctx.Value(fieldWorkKey{}).(fieldWorkBoundary)
 	// Amortize synchronous state and locator publishes during local catch-up.
 	// Leave peer, live-edge and column scheduling at their usual limits.
@@ -136,6 +143,9 @@ func (f *fieldRunner) advanceProjections(ctx context.Context, c fieldCandidate) 
 		err = f.stepColumn(ctx, c)
 	}
 	if g.stateErr != nil {
+		if g.stateIndex < 0 {
+			return fmt.Errorf("Chain State at block %d: %w", g.from+int64(len(g.display)/32), g.stateErr)
+		}
 		return f.projectionFailure(g.stateIndex, fmt.Errorf("block %d: %w", g.from+int64(len(g.display)/32), g.stateErr))
 	}
 	if err != nil || g.spilled || len(g.display) == 0 {
@@ -165,7 +175,7 @@ func (f *fieldRunner) publishGroup(ctx context.Context, g *fieldProjectionGroup)
 		return err
 	}
 	published := false
-	if g.state != nil {
+	if g.state != nil && g.stateIndex >= 0 {
 		if g.state.head.tip().Height != last {
 			return errStateChanged
 		}
@@ -212,6 +222,21 @@ func (f *fieldRunner) publishGroup(ctx context.Context, g *fieldProjectionGroup)
 		t.Message = fmt.Sprintf("Saved positions through block %d.", last)
 		delete(f.retry, t.ID)
 		published = true
+	}
+	if g.state != nil && g.stateIndex < 0 {
+		if g.state.head.tip().Height != last {
+			return errStateChanged
+		}
+		// A failed sparse publish leaves a retriable gap. Do not commit
+		// any derived entries until all three parents are durable.
+		for j, i := range g.indices {
+			if g.batches[j].ID == locatorSpenders && f.view.Tracks[i].Through < last {
+				return nil
+			}
+		}
+		if err := f.publishSecondary(ctx, g.state); err != nil {
+			return err
+		}
 	}
 	if g.only && published {
 		g.peers.published(ctx, f.pin, tableSegmentStatus{State: "active", Through: last, VerifiedThrough: last})

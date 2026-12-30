@@ -77,6 +77,7 @@ type tableSegmentCheck struct {
 	blockedReason    string
 }
 type tableSegments struct {
+	transactions   transactionCache
 	childDirectory *childPageDirectory // serialized by tableRunSlot
 	watches        segmentSeal
 	liveWatches    segmentSeal
@@ -456,6 +457,7 @@ func (s *tableSegments) readSegment(ctx context.Context, query string, req *tabl
 		if ref.From != mark.through+1 {
 			return nil, 409, errTableSegmentDamage
 		}
+		s.transactions.remember(ref, fields)
 		mark.note(ref, fields)
 		mark.checked++
 		mark.bytes += ref.Bytes
@@ -612,6 +614,7 @@ func (s *tableSegments) advance(ctx context.Context, req tableSegmentRequest) (a
 			return nil, 409, err
 		}
 		mark.seal = segmentSeal{}
+		s.transactions.remember(ref, fields)
 		mark.note(ref, fields)
 		mark.revision, mark.through, mark.bytes, mark.checked = h.Checksum, h.Through, h.Bytes, h.segments()
 	}

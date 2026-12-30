@@ -181,6 +181,7 @@ func chainStateReply(t *testing.T, h http.Handler, q chainStateQuery) coinReport
 
 func TestChainStatePages(t *testing.T) {
 	a, _, blocks := readyFixture(t, 170)
+	legacyCoinFixture(t, a)
 	h := fieldTest(t, a)
 	p := windowPin(t, a)
 	if r := chainStateReply(t, h, chainStateQuery{}); r.State != "empty" || r.Page != nil {
@@ -279,6 +280,7 @@ func TestChainStatePages(t *testing.T) {
 func TestChainStateFieldSelection(t *testing.T) {
 	for _, flags := range []int{0, 1, 2, 3} {
 		a, _, blocks := readyFixture(t, 2)
+		legacyCoinFixture(t, a)
 		h := fieldTest(t, a)
 		stateFillSources(t, a, blocks, -1)
 		c := fieldSelect(t, a, coinTrack, 0, 1, false)

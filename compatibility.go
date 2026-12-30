@@ -34,6 +34,8 @@ func reviewedIndexCompatibility() *recipeCompatibility {
 }
 
 type compatibilityView struct {
+	TransactionsIndex       int                  `json:"transactions_index,omitempty"`
+	ChainState              string               `json:"chain_state,omitempty"`
 	OutputDirectory         string               `json:"output_directory,omitempty"`
 	SpendsManifest          int                  `json:"spends_manifest,omitempty"`
 	ReadableSpendsManifests []int                `json:"readable_spends_manifests,omitempty"`
@@ -115,10 +117,12 @@ func currentCompatibility() compatibilityView {
 	if portablePreviewBuild != "" || !legacyRecipeAssets {
 		c.MinimumCompatibleApp = appVersion
 		c.IndexRecipes = reviewedIndexCompatibility()
+		c.TransactionsIndex = transactionsFormat
+		c.ChainState = positionPolicy
 		c.OutputDirectory = outputMagic
 		c.SpendsManifest = outputDirectoryFormat
 		c.ReadableSpendsManifests = []int{3, locatorFormat, outputDirectoryFormat}
-		c.Note = "RC11 fresh profiles only. Earlier profiles and automatic upgrades are unsupported. Raw blocks preserve Bitcoin serialization inside Gateway segments. Optional locator tracks use three-byte block-relative offsets. A missing spend gives no UTXO conclusion. Verification checks header and body commitments, without full consensus validation."
+		c.Note = "RC11 fresh profiles only. Earlier profiles and automatic upgrades are unsupported. Raw blocks preserve Bitcoin serialization inside Gateway segments. Optional locator tracks use three-byte block-relative offsets. Spends, Value and Locking Script share one Transactions index. Chain State lists unspent positions through their common checked prefix. Verification checks header and body commitments, without full consensus validation."
 	}
 	return c
 }

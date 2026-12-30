@@ -6,7 +6,7 @@
   const height=n=>Number.isSafeInteger(n)&&n>=0&&n<=2147483647;
   const running=s=>s.busy||s.following||s.managed||s.admitting;
   const active=(state,key)=>key==='arm'?state.armed:state.live;
-  const followsRaw=(s,raw)=>!!raw?.armed&&s.id!=='source.block'&&!s.locator&&!s.coin&&!s.header;
+  const followsRaw=(s,raw)=>!!raw?.armed&&s.id!=='source.block'&&!s.locator&&!s.header;
   const keepText=n=>n?'Latest '+number(n)+(n===1?' block':' blocks'):'Keep all';
   function liveSettings({doc,node,button,layout,jobs,ranges,tip,apply}){
     // Only remember a block count. Arming, enabling Live and starting work
@@ -21,7 +21,7 @@
           saved.set(item[0],item[1]);
       }
     }catch{}
-    const choice=s=>s.coin?0:s.live?s.keep||0:saved.get(ranges.token(s.id))||0;
+    const choice=s=>s.live?s.keep||0:saved.get(ranges.token(s.id))||0;
     const common=states=>{
       const first=choice(states[0]);
       return states.every(s=>choice(s)===first)?first:null;
@@ -104,12 +104,7 @@
         (eligible.some(s=>s.liveLocked)?'Running tracks keep their settings. ':'')+
         (n==null?'These fields have different limits. Saving applies one setting to all of them.':'');
       context.hidden=!context.textContent;
-      label.hidden=help.hidden=states.every(s=>s.coin);
-      if(states.some(s=>s.coin)){
-        context.hidden=false;
-        context.textContent+=(context.textContent?' ':'')+'UTXO Set follows new blocks in order. When enabled, Undo keeps up to 288 changes for recovery.'+
-          (label.hidden?'':' The block limit applies only to other tracks.');
-      }
+      label.hidden=help.hidden=false;
       field.placeholder='Keep all';field.value=n?String(n):'';
       off.hidden=!any;save.textContent=any?'Save Live':'Turn on Live';
       popup.showModal();validate();
@@ -197,23 +192,6 @@
         return {archive,enabled,selected,mode:data.provider_mode,count:Number.isSafeInteger(data.connected)?data.connected:0};
       }catch{return null;}
     }
-    // This is a download estimate only. During recovery the engine has
-    // enough undo data to return to the common block without old bodies.
-    // Never add this estimate to verified coverage or a track's start.
-    function recoveryHeight(state){
-      const info=state.coin&&state.locatorInfo;
-      return info?.state==='recovery'&&height(info.recover_to)&&info.recover_to<info.height&&
-        info.recover_to>=info.earliest&&info.recover_to<=info.tip?info.recover_to:null;
-    }
-    function bodyRange(state,range){
-      const first=state.coin&&state.coverage[0];
-      if(first&&first.from===0&&state.locatorInfo?.state==='ready'){
-        return {from:Math.max(range.from,first.to+1),to:range.to};
-      }
-      const restore=recoveryHeight(state);
-      if(restore!==null)return {from:Math.max(range.from,restore+1),to:range.to};
-      return range;
-    }
     function peerOptions(info,requiresBody,raw,dependent){
       network.hidden=inspect||!requiresBody;
       storage.hidden=inspect||!raw&&!dependent.length;
@@ -230,7 +208,7 @@
         'Earlier Gateway source unavailable. '+(archive.error||'Check Storage & privacy.')+' A failed source read pauses indexing.';
       if(network.hidden)return;
       const following=enabled().some(f=>rows.get(f.id).body&&jobs.state(f.id).live&&!rows.get(f.id).proposal.cap);
-      const sizes=[...rows].filter(([,r])=>r.body).map(([id,r])=>bodyRange(jobs.state(id),effective(r.proposal)))
+      const sizes=[...rows].filter(([,r])=>r.body).map(([,r])=>effective(r.proposal))
         .filter(p=>p.from<=p.to);
       const total=win.GatewayIndexTimeline.normalizeRanges(sizes).reduce((n,p)=>n+p.to-p.from+1,0);
       configuredPeers=info?.enabled===true;
@@ -263,9 +241,7 @@
       form.append(meter.panel);
       box.addEventListener('close',()=>{if(!box.open)meter.stop();});
     }
-    const coinOptions=win.GatewayCoins?.options({node});
     form.append(list);
-    if(coinOptions)form.append(coinOptions.element);
     form.append(network,storage,detailed,hint,actions);
     box.append(form);doc.body.append(box);
     const enabled=()=>columns().filter(f=>{const r=jobs.state(f.id);return r.armed&&(inspect||!r.managed);});
@@ -311,12 +287,9 @@
         const n=to-from+1;
         const source=ranges.local(id)?'Local':'Global';
         const history=state.historyFrom!=null;
-        const restore=inspect?null:recoveryHeight(state);
-        const label=restore!==null&&height(to)?'Restore block '+number(restore)+(to>restore?' then apply through '+number(to):''):
-          !inspect&&state.coin&&height(to)?'From genesis to '+(p.cap?'block '+number(to):'tip ('+number(to)+')'):
-          (inspect?'':history?'Required · ':source+' · ')+displayRange({...p,from});
+        const label=(inspect?'':history?'Required · ':source+' · ')+displayRange({...p,from});
         if(entry.range.textContent!==label)entry.range.textContent=label;
-        const badge=state.coin?(state.live&&!p.cap?'Live · current set':'Current set'):history?'Needs history':state.live?(p.cap?'Live capped':'Live')+' · '+keepText(p.keep):'';
+        const badge=history?'Needs history':state.live?(p.cap?'Live capped':'Live')+' · '+keepText(p.keep):'';
         if(entry.badge.textContent!==badge)entry.badge.textContent=badge;
         let note=inspect?state.message:'';
         const issue=['blocked','error'].includes(state.state)&&state.message&&
@@ -344,8 +317,7 @@
           if(entry.body){
             const local=jobs.state('source.block').coverage;
             const available=win.GatewayIndexTimeline.normalizeRanges([...local,...sourceRanges,...(jobs.availableRanges?.()||[]),...(jobs.localInputs?.(id)||[]),...(state.retained||[])]);
-            const start=bodyRange(state,{from,to}).from;
-            let next=start;
+            let next=from;
             const missing=[];
             for(const r of available){
               if(r.to<next||r.from>to)continue;
@@ -358,15 +330,14 @@
             // Inventory is bounded. Unobserved heights can still exist on a
             // mount, and an offline run never asks Bitcoin peers for them.
             const estimate=configuredPeers?' may need download (':' unconfirmed locally (';
-            const plan=start>to?'':number(to-start+1-needed)+(sourceRanges.length?' estimated local':' local')+(needed?' · '+number(needed)+estimate+
+            const plan=from>to?'':number(to-from+1-needed)+(sourceRanges.length?' estimated local':' local')+(needed?' · '+number(needed)+estimate+
               missing.slice(0,4).map(label).join(', ')+(missing.length>4?', …':'')+')':'');
             const bytes=id==='blocks.transaction_count'?number(n*4)+' bytes of counts plus receipts':
               id==='transactions.offset'?'4 bytes per transaction plus block counts and receipts':
               id==='transactions.txid'?'32 bytes per transaction plus block counts and receipts':
               id==='outputs.value_sats'?'Output history · 8 bytes per value plus shared boundaries and receipts. Spends keep their original values.':
               id==='outputs.script_pubkey'?'Output history · raw locking scripts with lengths and shared boundaries. Spends keep their original scripts.':'';
-            const mode=restore!==null?'Saved undo restores this checkpoint without downloading earlier blocks.':
-              state.coin?win.GatewayCoins.track.detail:id==='source.block'?'':state.locator?win.GatewayLocators.tracks.find(t=>t.id===id)?.detail:bytes;
+            const mode=id==='source.block'?'':state.locator?win.GatewayLocators.tracks.find(t=>t.id===id)?.detail:bytes;
             note=[note,plan,mode].filter(Boolean).join(' · ');
           }
           if(issue&&(count<n||state.secondaryIssue))note=[note,state.message].filter(Boolean).join(' · ');
@@ -377,7 +348,7 @@
         if(entry.detail.textContent!==note)entry.detail.textContent=note;
       }
       const remaining=needed.length&&headers?win.GatewayIndexTimeline.normalizeRanges(needed).reduce((s,p)=>s+p.to-p.from+1,0):0;
-      return {headers,remaining,complete:!needed.length,archive,utxo:rows.has('state.utxo')};
+      return {headers,remaining,complete:!needed.length,archive,utxo:['locators.spenders','outputs.value_sats','outputs.script_pubkey'].every(id=>rows.has(id))};
     }
     const tabHint='This calculation uses the Table worker. Keep this page open until it finishes.';
     const backgroundHint='Gateway continues with the browser closed. Reopen the Timeline to check progress, pause or stop.';
@@ -387,7 +358,7 @@
       const typed=requests.some(p=>!ranges.local(p.id));
       const history=requests.map(p=>({id:p.id,issue:win.GatewayTableTrackJobs.historyIssue(jobs.state(p.id),p)}))
         .find(r=>r.issue);
-      const bad=requests.find(p=>!height(p.from)||!height(p.to)||p.from>p.to||(!jobs.state(p.id).coin&&p.to-p.from>=1048576)||p.to>tip||
+      const bad=requests.find(p=>!height(p.from)||!height(p.to)||p.from>p.to||p.to-p.from>=1048576||p.to>tip||
         p.backfill!=null&&(!height(p.backfill)||p.backfill<p.from||p.backfill>p.to));
       const stale=tip===reviewTip&&reviewHash&&tipHash!==reviewHash;
       const latest=tip!==reviewTip&&requests.some(p=>!p.cap);
@@ -397,7 +368,7 @@
         !height(reviewTip)||!height(tip)?'Waiting for the selected chain. Reopen when it is ready.':
         history?rows.get(history.id).name+' · '+history.issue:
         bad?'Check the range for '+rows.get(bad.id).name+' on the Timeline.':
-        stale||latest?'The chain changed. Reopen to check the latest block.':coinOptions?.problem(requests)||'';
+        stale||latest?'The chain changed. Reopen to check the latest block.':'';
       const distinct=new Set(requests.map(p=>[effective(p).from,p.to,p.cap].join('/')));
       hint.textContent=error||s.choices+(distinct.size>1?' · '+number(distinct.size)+' ranges':'');
       hint.dataset.error=String(!!error);
@@ -417,14 +388,10 @@
       if(box.open||doc.hidden)return;
       const s=stats(),chosen=enabled();
       reviewTip=tip;reviewHash=tipHash;revision=signature();
-      const coin=chosen.find(f=>f.coin);
-      coinOptions?.load(!!coin&&!inspect,coin&&jobs.state(coin.id).locatorInfo);
+      const join=['locators.spenders','outputs.value_sats','outputs.script_pubkey'].every(id=>chosen.some(f=>f.id===id));
       heading.textContent=inspect?'Indexing status':'Index fields';
-      description.textContent=inspect?s.summary:coin&&recoveryHeight(jobs.state(coin.id))!==null?
-        'UTXO Set uses saved undo to restore the last common block. Membership is unknown until recovery. Other tracks keep their own ranges.':
-        coin&&jobs.state(coin.id).locatorInfo?.state==='ready'?
-        'UTXO Set resumes from the saved checkpoint. Other tracks keep their own ranges.':coin?
-        'UTXO Set processes every block from genesis, even with a later Global In. A gap pauses the set. Other tracks keep their own ranges.':
+      description.textContent=inspect?s.summary:join?
+        'Spends, Value and Locking Script share one Transactions index. Chain State follows their continuous coverage from genesis. Spent outputs keep their original values and scripts.':
         chosen.some(f=>jobs.state(f.id).historyFrom!=null)?
         'History fields start at their required first block, even when Global In is later. Check each range before starting. A gap pauses that field.':chosen.length?
         chosen.every(f=>f.historyHint||f.id==='locators.spenders')?
@@ -487,7 +454,6 @@
       if(confirm.hidden||!validate())return;
       // Review the provider once. Availability changes while the job runs.
       const request={ranges:selected(),allow_peers:!network.hidden&&followPeers};
-      if(coinOptions?.selection())request.coins=coinOptions.selection();
       box.close();
       jobs.start(request).catch(e=>layout.notice(e.message));
     };
@@ -661,7 +627,7 @@
       const members=track.controlIds.map(id=>states.get(id));
       const raw=states.get('source.block');
       const isRaw=members.length===1&&members[0].id==='source.block';
-      track.row.dataset.storage=isRaw?'blocks':members.every(s=>s.coin)?'state':members.every(s=>s.locator)?'locator':'extract';
+      track.row.dataset.storage=isRaw?'blocks':members.every(s=>s.locator)?'locator':'extract';
       const available=members.filter(s=>s.available),label=track.label;
       if(track.range)ranges.updateButton(track);
       for(const key of ['arm','live']){
@@ -754,7 +720,7 @@
           'Close this window to review a new range.';
       }else validate();
     }
-    return {coinOptions,make,sync,makeBlocks,makeHeaders,syncHeaders,stats,review,update,ranges,stop:()=>jobs.stop(),control:(...args)=>jobs.control(...args),isBatch:()=>redrawing,
+    return {make,sync,makeBlocks,makeHeaders,syncHeaders,stats,review,update,ranges,stop:()=>jobs.stop(),control:(...args)=>jobs.control(...args),isBatch:()=>redrawing,
       tip(n,hash){
         if(tip===n&&tipHash===hash)return;
         tip=n;tipHash=hash;jobs.tip(n,hash);update();

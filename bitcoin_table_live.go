@@ -197,6 +197,9 @@ func (s *tableSegments) appendLive(ctx context.Context, req tableSegmentRequest)
 	if err != nil {
 		return nil, 409, err
 	}
+	if h.Window == nil {
+		s.transactions.remember(ref, part)
+	}
 	if req.Previous == "" {
 		s.status(pin, &h)
 		mark = s.checks[id]

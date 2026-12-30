@@ -335,6 +335,9 @@ func (a *app) savedOutput(ctx context.Context, height int64, tx, vout int) (outp
 	if e != nil || !t.LocalHeader {
 		return row, errLocatorStale
 	}
+	if e = p.pinTransactions(); e != nil {
+		return row, e
+	}
 	h, e := readLocatorHead(p, locatorSpenders)
 	if e != nil {
 		return row, e

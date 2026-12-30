@@ -457,6 +457,9 @@ func (a *app) changeFieldJob(c *fieldRunController, q fieldRunRequest) error {
 			return err
 		}
 		v.Store = fieldStoreKey(pin)
+		if _, err = v.useTransactions(pin); err != nil {
+			return err
+		}
 	}
 	// Raw Blocks has its own checkpoints and peer controller. A join never
 	// replaces its request or widens the previously approved raw range.
@@ -591,6 +594,14 @@ func (a *app) restoreJob(c *fieldRunController) {
 		return
 	}
 	pin, err := a.fieldRunPin(v.Tracks, v.Store)
+	if err == nil {
+		// Replace a saved full selection once, including a paused intent.
+		// Re-protect its existing approved formulas with the new selection.
+		var changed bool
+		if changed, err = v.useTransactions(pin); changed && err == nil {
+			err = saveJobIntent(a.dataDir, a.jobPath(c), v)
+		}
+	}
 	if err != nil {
 		v.State = "error"
 		v.Message = err.Error()

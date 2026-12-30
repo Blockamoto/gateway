@@ -11,7 +11,7 @@ import (
 )
 
 const rc11ProfileFile = "gateway-profile-rc11.json"
-const rc11ProfileData = "{\"format\":\"gateway.profile/rc11\",\"network\":\"mainnet\",\"storage\":5}\n"
+const rc11ProfileData = "{\"format\":\"gateway.profile/rc11\",\"network\":\"mainnet\",\"storage\":6}\n"
 
 // Never adopt an old profile. Check the marker again after taking the lock.
 func pinRC11Storage(root string) error {

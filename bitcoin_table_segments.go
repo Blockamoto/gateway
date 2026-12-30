@@ -114,6 +114,12 @@ func (h *tableSegmentHead) validRefs(refs []tableSegmentRef) bool {
 	return true
 }
 func (p tableStorePin) segmentsDir() string {
+	if !p.legacyTransactions {
+		if p.live {
+			return p.transactionsRoot()
+		}
+		return filepath.Join(p.transactionsRoot(), "fixed")
+	}
 	if p.live {
 		return filepath.Join(p.path, p.namespace, tableFieldDirectory, tableLiveDirectory)
 	}
@@ -136,11 +142,22 @@ func (p tableStorePin) readHead(id string) (tableSegmentHead, error) {
 	if !recipeStoreHashValid(id) {
 		return h, fmt.Errorf("invalid run identifier")
 	}
+	if !p.legacyTransactions {
+		b, e := p.transactionBook()
+		if e != nil {
+			return h, e
+		}
+		for i := range b.Columns {
+			if (b.Columns[i].Live != "") == p.live && b.Columns[i].id() == id {
+				return b.Columns[i], nil
+			}
+		}
+	}
 	data, err := recipeStoreReadBounded(p.segmentHeadPath(id), tableSegmentMaxHeadBytes)
 	if err != nil {
 		return h, err
 	}
-	if json.Unmarshal(data, &h) != nil || p.live != (h.Live != "") || !h.valid(id) {
+	if json.Unmarshal(data, &h) != nil || !p.legacyTransactions && h.transactionColumns() || p.live != (h.Live != "") || !h.valid(id) {
 		return h, errTableSegmentDamage
 	}
 	canonical, _ := json.Marshal(h)
@@ -156,7 +173,7 @@ func (p tableStorePin) listHeads() ([]string, error) {
 	}
 	files, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
-		return []string{}, nil
+		return p.transactionHeadIDs([]string{})
 	}
 	if err != nil {
 		return nil, err
@@ -172,7 +189,7 @@ func (p tableStorePin) listHeads() ([]string, error) {
 		}
 		ids = append(ids, id)
 	}
-	return ids, nil
+	return p.transactionHeadIDs(ids)
 }
 func (p tableStorePin) writeHead(ctx context.Context, h *tableSegmentHead) error {
 	h.Checksum = h.digest()
@@ -186,6 +203,9 @@ func (p tableStorePin) writeHead(ctx context.Context, h *tableSegmentHead) error
 	}
 	if len(data) > tableSegmentMaxHeadBytes {
 		return fmt.Errorf("segment directory is too large")
+	}
+	if !p.legacyTransactions && h.transactionColumns() {
+		return p.updateTransactions(ctx, func(b *transactionsBook) error { b.put(*h); return nil })
 	}
 	return p.save(ctx, p.segmentHeadPath(id), data)
 }

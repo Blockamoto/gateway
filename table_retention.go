@@ -236,13 +236,17 @@ func (p tableStorePin) planRetention(ctx context.Context, q retentionRequest, ma
 			if !list {
 				return out, e
 			}
-			out.block("UTXO Set inventory unavailable. Check the selected folder.")
+			out.block("Chain State inventory unavailable. Check the selected folder.")
 		} else if len(d.Names) > 0 {
 			last := int64(-1)
 			if !d.Removing {
 				_ = p.readCoins(ctx, func(_ *tableStateDB, h stateHead) error { last = h.tip().Height; return nil })
 			}
-			out.add(retainedRange{Kind: "state", ID: coinTrack, Revision: d.revision(), From: 0, To: last, Bytes: d.Size, Fields: []string{coinTrack}, Label: "UTXO Set and recovery"})
+			label := "UTXO Set and recovery"
+			if !p.legacyTransactions && p.programs[coinTrack] == nil {
+				label = "Chain State positions and recovery"
+			}
+			out.add(retainedRange{Kind: "state", ID: coinTrack, Revision: d.revision(), From: 0, To: last, Bytes: d.Size, Fields: []string{coinTrack}, Label: label})
 			if !list {
 				out.coins = &d
 			}
@@ -612,9 +616,8 @@ func (p *retentionPlan) commit(ctx context.Context, s *tableSegments) error {
 			if e.pin.live != live {
 				continue
 			}
-			raw, _ := json.Marshal(e.before)
 			id := e.before.id()
-			if err = pin.releaseChecked(ctx, pin.segmentHeadPath(id), recipeStoreHash(raw), tableSegmentMaxHeadBytes); err != nil {
+			if err = pin.releaseColumnHeader(ctx, &e.before); err != nil {
 				return err
 			}
 			delete(s.checks, id)

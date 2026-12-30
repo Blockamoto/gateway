@@ -102,7 +102,7 @@
       for(const reviewed of [true,false]){
         const group=node('optgroup');group.label=reviewed?'Reviewed definitions':'Your saved revisions';
         for(const entry of catalog.programs.filter(x=>x.reviewed===reviewed)){
-          const o=node('option',entry.definition.name+(reviewed?'':' · '+short(entry.revision)));
+          const o=node('option',(reviewed&&entry.id===coin?'Chain State · UTXO recipe':entry.definition.name)+(reviewed?'':' · '+short(entry.revision)));
           o.value=reviewed?entry.id:entry.revision;
           group.append(o);
         }
@@ -204,7 +204,7 @@
       if(edit){
         const title=input('name','Recipe name',d.name);title.maxLength=70;
         title.oninput=()=>{draft.name=title.value;select.options[0].textContent='Unsaved · '+draft.name;invalidate();};group.append(title);
-      }else group.append(sub(d.name));
+      }else group.append(sub(current.reviewed&&current.id===coin?'Chain State · UTXO recipe':d.name));
       content.append(group,describe(d));
       const functions=node('div',null,'ir-sources');
       const fns=node('textarea');fns.rows=Math.max(2,Math.min(d.functions.length+1,9));
@@ -275,7 +275,9 @@
         content.append(identity(current));
         controls.append(btn('import','Import…',()=>file.click()),btn('export','Export JSON',download),
           btn('blank','Start blank',()=>fork(true)),btn('copy','Make a copy',()=>fork(false),true));
-        if(!catalog.warnings.length)note(current.reviewed?'The reviewed track stays on the Timeline. Copies save their own results.':'This revision is fixed. Make another copy to change the formulas.');
+        if(!catalog.warnings.length)note(current.reviewed&&current.id===coin?
+          'Chain State follows Spends, Value and Locking Script. Copies run independently with their own saved fields.':
+          current.reviewed?'The reviewed track stays on the Timeline. Copies save their own results.':'This revision is fixed. Make another copy to change the formulas.');
       }else{
         const discard=btn('discard','Discard',()=>{if(!dirty||win.confirm('Discard the changes to this revision?'))switchTo(current);});
         const verify=btn('check','Check formulas',()=>act(async ok=>{

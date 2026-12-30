@@ -13,15 +13,14 @@ Raw block bytes ──────┘
                                 │
                     shared layout and row order
                                 │
-            ┌───────────────────┼──────────────────┐
-        transactions          inputs             outputs
-            │                   │                  │
-       byte positions      byte positions     byte positions
-       and ID search       and spend links    and optional history
-                                │                  │
-                                └──────┬───────────┘
-                                 current coins
-                               and optional undo
+            ┌───────────────────┴──────────────────┐
+        Locators                            Transactions
+   transaction · input                    one shared index
+         output                      ┌─────────┼───────────┐
+                                  Spends     Value    Locking Script
+                                     └─────────┼───────────┘
+                                         Chain State
+                                   unspent output positions
 ```
 
 The numbered child of a transaction and the byte position of that child answer different questions. A transaction number describes order. An offset points into one particular checked block. Offsets start at the first byte of its 80-byte header. They exclude filesystem offsets and record framing. Integer fields in transaction data are little endian. A count occupies its actual CompactSize width. A row position starts at zero.
@@ -37,7 +36,7 @@ In block 170, transaction 1, output 1 starts at byte 410. Bytes 410–417 contai
 | Output Locators | Add the serialized inputs, output count width and earlier output bytes. | Starts with compact transaction boundaries. |
 | Value and Locking Script | Read the eight amount bytes and the CompactSize length, then select the script bytes at the reviewed output position. | Independently selectable columns in creation order. Each keeps its original bytes after a spend. |
 | Spends (TXO Spender Index) | Skip coinbase. Use the previous transaction ID and output number as key and report the spending transaction and input. | Sorted references that can identify a spend even when the source block is offline. |
-| UTXO Set | Select outputs to create and inputs to remove. Project values, script spans, maturity and amount checks. | Current outpoints in LevelDB, the checked checkpoint and optionally recent prior values. |
+| Chain State (UTXO recipe) | Select eligible outputs, check spends and update membership in block order. | Unspent keys with six-byte positions, a common checkpoint and recovery records. |
 
 Reviewed locator formulas must match the verified record start. A copy can address a different byte **inside that record**. Unsigned overflow, invalid byte reads and cyclic functions fail. A copied UTXO definition produces an experimental state. For example, dropping a class of outputs can make a later spend impossible to resolve. Run a bounded sample before starting a large job.
 
@@ -49,7 +48,7 @@ The stable address is the checked block and its zero-based transaction and outpu
 - **Spends** adds a forward link when an input refers to a previous output. Its original sorted search still maps a full transaction ID and output number to an input position. The original amount and script files stay unchanged.
 - Each new reviewed Spends block directory starts with `GWOUT01`, one role byte and a four-byte little-endian output count after the existing block header. The low bits record Value (1), Locking Script (2) and Spends (4) selected for that pass. Actual availability comes from checked coverage at read time. Without Spends the native column selections and locator boundaries suffice.
 - With permanent Transaction and Output Locators, bit 7 marks a four-byte search hint per transaction. A hint narrows the search. The reader checks the block and transaction number and recovers the full ID before linking a spend. Prefix collisions cannot select a different transaction. A standalone directory stores each transaction ID and a variable-length output count per transaction.
-- Only the Spends manifest moves to version 5. Earlier version 3 and 4 ranges remain searchable by outpoint. A range without the new directory needs another saved source of the transaction ID or a rebuild for positional lookup. A missing source leaves the result incomplete.
+- The Transactions catalog embeds version 5 of the Spends directory. Earlier version 3 and 4 ranges remain searchable by outpoint. A range without the new directory needs another saved source of the transaction ID or a rebuild for positional lookup. A missing source leaves the result incomplete.
 
 The local read-only operation `POST /api/v1/table/output-row` accepts `{"height":170,"tx_index":1,"vout":1}` and an optional `block_hash`. It checks selected saved chunks and index pages without reading the UTXO database, opening raw blocks or asking peers. A positive spend can be reported across a gap. Absence gives **unspent** only for an eligible output with continuous spend coverage through the checked tip. The result distinguishes **unknown**, **excluded** and the two historical **replaced** coinbase outputs.
 
@@ -61,28 +60,33 @@ Paths below are relative to the selected data or Table folder. The recipe editor
 | --- | --- |
 | `headers/headers.bin` | Independent header chain. A complete stored block also retains its original header. Deleting old bodies can preserve header history. |
 | `indexes/blocks/segments-v3/` | Original block bytes inside frames and a height and hash directory. All recipes can read the same archive. |
-| `timeline/table-fields-v1/live/` and `segments/` | Saved column heads and immutable chunks. Live and fixed ranges can be read together by output position. |
-| `timeline/table-fields-v1/locators-v1/` | One folder for each reviewed transaction, input, output and spender track. Head manifests select immutable pieces and search runs. |
-| `timeline/table-fields-v1/utxo-v1/` | Live coin database, checkpoint and optional undo. The files here form one database. |
+| `timeline/table-fields-v1/locators-v1/` | Transaction, input and output byte positions. The transaction search supplies full IDs when compact references are selected. |
+| `timeline/table-fields-v1/transactions-v1/transactions.idx` | The single catalog for Spends, Value and Locking Script. It records separate coverage and a fingerprint of the reviewed layout. |
+| `timeline/table-fields-v1/transactions-v1/data/` and `timeline/table-fields-v1/transactions-v1/fixed/data/` | Immutable column pages under the same catalog, for Live and fixed ranges respectively. |
+| `timeline/table-fields-v1/transactions-v1/links/` | Block directories and sparse spending-input searches. The shared catalog selects the active pages. |
+| `timeline/table-fields-v1/transactions-v1/unspent/` | The derived membership keys, checkpoint and recovery log used by Chain State. |
 | `timeline/table-fields-v1/recipes-v1/definitions/` | Saved copies, indexed by the full revision. |
 | `timeline/table-fields-v1/recipes-v1/<revision>/` | Results of that revision only. Folder names encode the full fingerprint in compact base32. A revision can be cleared without clearing the original. |
 
 The three position tracks use compact arrays grouped by block. Per-block checks, parent boundaries, file directories and keyed searches cost additional bytes. Keeping input and output boundaries in their own tracks permits either one to stand alone. Table columns can share compatible parent boundaries. An ordinary history column, an optional search over its values and a mutable state store have different write patterns. Creating a copy reuses source blocks and allocates separate results. Two equivalent copies with different revision identities can duplicate result data. Reading the same blocks through separate jobs can repeat parsing.
 
-## Current coins and recovery
+## Chain State and recovery
 
-The outpoint key uses the 32-byte transaction ID in wire order and the four-byte output number in numeric sort order. The value includes four bytes of creation height and two of transaction position. That makes **42 logical bytes** before optional details, database keys, compression, checksums, compaction and undo. Value adds eight bytes. Locking Script adds the raw script bytes.
+Spends, Value and Locking Script have **one Transactions index**. Each field can advance separately. The writer stores checked pages and atomically replaces the catalog. One lookup reads a single revision. If a write stops between fields, the unspent list can only advance through the continuous coverage shared by all three from genesis. It can lag that boundary while catching up. A partial search range cannot prove an output unspent.
 
-**Chain State** exposes this maintained set as a built-in secondary view next to **Blockchain**. The Timeline still updates it directly from checked blocks. It can run independently of historical columns. The additional view requires no separate store. **Spends** labels the existing spender recipe in the Timeline and preserves its identity.
+**Chain State** is the secondary index over these rows. Each unspent key holds the 32-byte transaction ID in wire order and the four-byte output number in numeric sort order. The associated position uses four bytes of creation height and two of transaction number, both little endian. That gives **42 logical bytes** for each entry before database overhead, compression, checkpoints and recovery. The list contains no second copy of the values or scripts. A lookup obtains those from the checked output columns. It confirms the transaction identity even when several IDs share the same four-byte hint.
 
-The local read-only operation `POST /api/v1/table/utxo/page` accepts an empty JSON object, a transaction ID (`txid`), or that ID plus `vout`. Each reply contains up to 25 entries in database key order. Continue with `after` set to the returned `page.next`, the same filter and the original `revision`. A changed revision or branch blocks continued paging. The reader takes no snapshot across requests. It returns the selected height and hash, omits unretained fields, and never consults historical bodies or peers for missing values.
+When all three tracks advance together the engine can share one pass. It checks input values, output totals, maturity and block reward, publishes the sources and then commits membership. If the fields arrive in separate runs or an update stops before committing membership, the engine can replay checked rows in block order. This needs the saved fields and any permanent locator references the compact layout uses. Missing coverage or a damaged source can delay or disable answers. Reopening the tab does not start a replay, fetch a block or enable a peer.
 
-The offline comparison in `TestChainStateMatchesSavedTransactions` reconstructs the sample through block 170 using saved transaction and output locators, Spends, Value and Locking Script. It checks every eligible unspent output against the maintained set after detaching the raw bodies. This is a cross-check. A general rebuild from historical tracks alone would also need continuous coverage, occurrence-aware spending links and historical exception handling.
+When rebuilding from saved fields, the worker may keep up to 44 MiB of transaction keys and 44 MiB of spend keys in memory for nearby heights. These keys come from pages it already had to read. A revision change invalidates the corresponding cache. Large rebuilds can still require substantial reading. The active index stores no membership bitmap.
 
-- A checked set can answer membership at its own checkpoint without an enabled locator track. Value enables the input versus output and block reward checks. With Value disabled these checks are skipped. This build does not automatically retrieve missing coin data through a locator.
-- Spent entries leave the live set. A historical field preserves amounts or scripts even after a spend. The spender index identifies a spending input. Missing coverage leaves status unknown.
-- With undo enabled, the engine captures the previous value on the first change to a key within each block. Coin changes, checkpoint and recovery records commit together. It retains 288 changes by default, independently of Live or any raw retention window. A recent spend can consume a coin created years earlier. Recent blocks alone cannot restore that coin.
-- With undo off, the latest checkpoint and live state remain. If the chain changes beyond retained recovery, rebuild from the original source. Stopping Live never implies permission to discard recovery data.
+The local read-only operation `POST /api/v1/table/utxo/page` accepts an empty JSON object, a transaction ID (`txid`), or that ID plus `vout`. A page contains up to 25 entries in key order. Send `after` with the returned `page.next`, the original `revision` and the same filter. Refresh if the checkpoint changes. For a derived answer, `height` identifies the applied block and `sources_through` reports the common coverage of the three saved fields.
+
+- A spend removes the live key. The original output and spending link stay in Transactions. The engine also handles the two historical coinbase replacements.
+- The existing recovery window covers 288 block changes by default, independently of Live. The journal restores earlier positions. The corresponding fields must remain available. Recovery and pruning policies are unchanged in this revision.
+- A saved user copy of the UTXO recipe has its own destination and retention settings. It cannot change the built-in list.
+
+`TestTransactionsOneDirectory` removes the sample raw source, checks all 171 unspent entries at block 170, then reconstructs the secondary from saved fields and checks every entry again. `TestTransactionsCommonCoverage` deliberately leaves a field behind and checks that membership stops at the earlier block.
 
 ## What is programmable
 

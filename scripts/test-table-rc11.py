@@ -38,16 +38,24 @@ def run(source, width, stages, report):
                                cwd=root, timeout=15, capture_output=True,
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         assert probe.returncode and old == digest(profile), "Unmarked existing profile was changed"
-        (profile / MARKER).write_bytes(b'{"format":"gateway.profile/rc11","network":"mainnet","storage":5}\n')
+        (profile / MARKER).write_bytes(b'{"format":"gateway.profile/rc11","network":"mainnet","storage":6}\n')
         for stage in stages:
-            if (stage in ("offline", "review-offline", "engine-rollback", "copy-reopen", "copy-clear", "transactions-reopen", "chain-state-reopen") or stage.startswith("engine") and stage.endswith("reopen")) and bodies.exists():
+            if (stage in ("offline", "review-offline", "engine-rollback", "engine-rebuild", "copy-reopen", "copy-clear", "transactions-reopen", "chain-state-reopen") or stage.startswith("engine") and stage.endswith("reopen")) and bodies.exists():
                 bodies.rename(root / "offline")
-            if stage == "offline":
+            if stage == "offline" or stage == "engine-rebuild":
                 # A locators run can also save the raw segments. Move every
                 # source in this disposable fixture out of the reader's path.
                 segments = profile / "indexes" / "blocks"
                 if segments.exists():
                     segments.rename(root / "offline-segments")
+            if stage == "engine-rebuild":
+                # This test owns a temporary profile. Leave only the primary
+                # fields and locators for a clean rebuild of membership.
+                table = profile / "timeline" / "table-fields-v1"
+                book = table / "transactions-v1"
+                assert (book / "transactions.idx").is_file()
+                assert not (table / "utxo-v1").exists() and not bodies.exists()
+                (book / "unspent").rename(root / "detached-membership")
             if stage == "engine-rollback":
                 # Only shorten the disposable sample. Neither funding nor
                 # spending block bodies are available to the recovery pass.

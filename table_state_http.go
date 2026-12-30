@@ -38,24 +38,26 @@ type coinLookup struct {
 	Script   *string `json:"script_pubkey,omitempty"`
 }
 type coinReport struct {
-	ID        string        `json:"id"`
-	State     string        `json:"state"`
-	Message   string        `json:"message"`
-	Coverage  []bitcoinSpan `json:"coverage"`
-	Height    int64         `json:"height"`
-	Hash      string        `json:"block_hash,omitempty"`
-	Tip       int64         `json:"tip"`
-	TipHash   string        `json:"tip_hash,omitempty"`
-	Current   bool          `json:"current"`
-	Revision  string        `json:"revision,omitempty"`
-	Rows      uint64        `json:"rows"`
-	Bytes     int64         `json:"bytes"`
-	Amounts   bool          `json:"amounts"`
-	Scripts   bool          `json:"scripts"`
-	Total     *uint64       `json:"total_sats,omitempty"`
-	Earliest  int64         `json:"earliest"`
-	Depth     int64         `json:"undo"`
-	UndoLimit int           `json:"undo_limit"`
+	Derived      bool          `json:"derived,omitempty"`
+	SourceHeight *int64        `json:"sources_through,omitempty"`
+	ID           string        `json:"id"`
+	State        string        `json:"state"`
+	Message      string        `json:"message"`
+	Coverage     []bitcoinSpan `json:"coverage"`
+	Height       int64         `json:"height"`
+	Hash         string        `json:"block_hash,omitempty"`
+	Tip          int64         `json:"tip"`
+	TipHash      string        `json:"tip_hash,omitempty"`
+	Current      bool          `json:"current"`
+	Revision     string        `json:"revision,omitempty"`
+	Rows         uint64        `json:"rows"`
+	Bytes        int64         `json:"bytes"`
+	Amounts      bool          `json:"amounts"`
+	Scripts      bool          `json:"scripts"`
+	Total        *uint64       `json:"total_sats,omitempty"`
+	Earliest     int64         `json:"earliest"`
+	Depth        int64         `json:"undo"`
+	UndoLimit    int           `json:"undo_limit"`
 	// Only a recovery preview. Membership and coverage stay unknown until
 	// the worker has checked the branch again and committed the rewind.
 	RecoverTo *int64          `json:"recover_to,omitempty"`
@@ -105,6 +107,18 @@ func (a *app) readCoinReport(ctx context.Context, q *coinRequest, revision strin
 			return fail(err)
 		}
 	}
+	if revision == "" && !p.legacyTransactions {
+		if e = p.pinTransactions(); e != nil {
+			return fail(e)
+		}
+		end := p.book.commonThrough()
+		r.Derived = true
+		r.SourceHeight = &end
+		r.Message = "Chain State is built automatically from Spends, Value and Locking Script. Index all three from genesis in Transactions."
+		if end >= 0 {
+			r.Message = fmt.Sprintf("Transactions covers through block %d. Run the three fields together to build Chain State.", end)
+		}
+	}
 	v, e := a.openBlockHashesLocked()
 	if e != nil {
 		return fail(e)
@@ -139,6 +153,10 @@ func (a *app) readCoinReport(ctx context.Context, q *coinRequest, revision strin
 			return nil
 		}
 		tip := h.tip()
+		r.Derived = h.Policy.positionsOnly()
+		if !r.Derived {
+			r.SourceHeight = nil
+		}
 		r.Height, r.Hash, r.Revision = tip.Height, tip.Hash, h.Revision
 		r.Earliest = h.Frames[0].Height
 		r.Depth = r.Height - r.Earliest
@@ -151,11 +169,17 @@ func (a *app) readCoinReport(ctx context.Context, q *coinRequest, revision strin
 		if common < tip.Height {
 			r.State = "recovery"
 			r.RecoverTo = &common
-			r.Message = fmt.Sprintf("Branch changed. Resume UTXO Set to restore the end of block %d. Membership is unknown until recovery.", common)
+			r.Message = fmt.Sprintf("Branch changed. Resume Transactions to restore the end of block %d. Membership is unknown until recovery.", common)
+			if !r.Derived {
+				r.Message = fmt.Sprintf("Branch changed. Resume the saved recipe to recover through block %d.", common)
+			}
 			if r.Match != nil {
 				r.Match.Message = r.Message
 			}
 			return nil
+		}
+		if e = p.checkSecondary(ctx, h, v); e != nil {
+			return e
 		}
 		r.Current = tip.Height == r.Tip && tip.Hash == r.TipHash
 		r.Rows = tip.Rows
@@ -167,6 +191,12 @@ func (a *app) readCoinReport(ctx context.Context, q *coinRequest, revision strin
 		if r.Current {
 			r.Message = "At the selected header tip. This projection does not check spending scripts."
 		}
+		if r.Derived {
+			r.Message = fmt.Sprintf("Derived from Transactions through block %d. Values and locking scripts are read from their original rows.", r.Height)
+			if !r.Current {
+				r.Message += " Later membership is unknown."
+			}
+		}
 		r.Coverage = []bitcoinSpan{{0, tip.Height}}
 		if page != nil {
 			if d == nil {
@@ -177,7 +207,7 @@ func (a *app) readCoinReport(ctx context.Context, q *coinRequest, revision strin
 				r.Message = "Chain State has advanced or changed. Refresh to browse from the first page."
 				return nil
 			}
-			result, err := page.read(ctx, d, h, v)
+			result, err := page.read(ctx, d, h, v, p)
 			if err != nil {
 				return err
 			}
@@ -224,6 +254,11 @@ func (a *app) readCoinReport(ctx context.Context, q *coinRequest, revision strin
 		if q.Height != nil && (*q.Height != coin.Height || int(*q.Tx) != coin.Tx) {
 			m.Message = "The saved entry is a different occurrence of this transaction ID."
 			return nil
+		}
+		if h.Policy.positionsOnly() {
+			if e := p.hydrate(ctx, v, m, &coin); e != nil {
+				return e
+			}
 		}
 		if e := m.setCoin(coin, h.Policy, v); e != nil {
 			return e

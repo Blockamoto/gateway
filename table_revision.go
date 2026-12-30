@@ -49,6 +49,19 @@ func (a *app) tableRevision(out *indexStatusView) string {
 				fields := filepath.Join(root, ns, tableFieldDirectory)
 				watch(fields, runtime.GOOS == "windows")
 				if runtime.GOOS == "linux" {
+					x := filepath.Join(fields, transactionsDirectory)
+					watch(x, false)
+					watch(filepath.Join(x, "fixed"), false)
+					watch(filepath.Join(x, "fixed", "data"), true)
+					data := filepath.Join(x, "data")
+					watch(data, false)
+					if next[data] != nil {
+						for _, digit := range tableLiveDigits {
+							watch(filepath.Join(data, string(digit)), false)
+						}
+					}
+				}
+				if runtime.GOOS == "linux" {
 					// Windows watches recursively. Linux uses the existing bounded
 					// segment buckets plus the 16 Live buckets and both head directories.
 					for _, name := range []string{tableSegmentDirectory, tableLiveDirectory} {

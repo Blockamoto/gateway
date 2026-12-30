@@ -14,6 +14,8 @@ import (
 // verified tip and *all* interested tracks. A newly mined block can overtake
 // a backfill without sharing its cursor. Raw acquisition has its own worker.
 type fieldRunner struct {
+	replay     [2]replayKeys
+	source     *transactionReader
 	service    *tableSegments
 	engine     *fieldRuntime
 	pin        tableStorePin
@@ -92,7 +94,10 @@ func (f *fieldRunner) readSources(ctx context.Context) ([]tableSegmentStatus, er
 	}
 	// Current state can detach recent blocks without their bodies. Other
 	// consumers still have to prove their own selected ranges independently.
-	hasState := slices.ContainsFunc(f.view.Tracks, func(t fieldRunProgress) bool { return t.ID == coinTrack && t.State != "error" })
+	if e = f.prepareTransactions(ctx, v); e != nil {
+		return nil, e
+	}
+	hasState := f.source != nil || slices.ContainsFunc(f.view.Tracks, func(t fieldRunProgress) bool { return t.ID == coinTrack && t.State != "error" })
 	if f.anchor != "" && !hasState {
 		if e = check(f.tip, f.anchor); e != nil {
 			return nil, e
@@ -841,9 +846,15 @@ func (f *fieldRunner) turn(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if f.source != nil && f.coinFork < f.coinHead.tip().Height {
+		return true, f.recoverTransactions(ctx)
+	}
 	c := f.choose(list)
 	if c == nil {
-		return false, nil
+		if f.view.State == "error" {
+			return false, nil
+		}
+		return f.catchUpTransactions(ctx)
 	}
 	t := &f.view.Tracks[c.index]
 	// Keep the original source permission in the journal. Local work needs

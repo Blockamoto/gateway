@@ -38,7 +38,7 @@
   function catalogue(book,lookups=[]){
     const sheet=win.GatewayBitcoinSheet,formulas=win.GatewayBitcoinFormulas;
     const hidden=new Set(book.hidden),all=[...(win.GatewayTableSources?.tracks||[]),...(win.GatewayLocators?.tracks||[])];
-    if(win.GatewayCoins)all.push(win.GatewayCoins.track);
+    // Chain State follows Transactions. It is never a fourth selectable source.
     for(const group of sheet.fieldGroups){
       const scope=group==='headers'?'blocks':group;
       const native=[];
@@ -352,11 +352,7 @@
     function addBlocks(parent){
       const items=branch(parent,'blocks',0,titles.blocks,0);
       let total=0;
-      // Keep the existing UTXO row outside Transactions. Its settings and
-      // recovery state belong to that track alone, even with the group folded.
-      const sources=positions.rows('sources');
-      const split=sources.at(-1)?.coin?sources.length-1:sources.length;
-      for(const f of sources.slice(0,split)){addField(items,f,1);total++;}
+      for(const f of positions.rows('sources')){addField(items,f,1);total++;}
       const transactions=positions.rows('transactions');
       if(transactions.length){
         const section=branch(items,'transactions',1,titles.transactions,transactions.length);
@@ -371,7 +367,6 @@
         for(const f of transactions)addField(section,f,2);
         total+=summarize('transactions',transactions.length);
       }
-      for(const f of sources.slice(split)){addField(items,f,1);total++;}
       // A custom search key must never take over the header sync controls.
       // Only explicit lookups get a field job, with no header disclosure.
       for(const f of columns)if(f.group==='headers'&&jobs.state(f.id).secondary.length){
@@ -394,10 +389,6 @@
         const open=button(null,'Recipes',()=>recipes.open(),'Index recipes','tf-recipe-launch');
         open.setAttribute('aria-haspopup','dialog');
         branches.get('blocks').title.append(open);
-      }
-      if(tracks.has('state.utxo')&&controls.coinOptions?.summary){
-        const strip=node('div',null,'tf-output-options');
-        strip.append(controls.coinOptions.summary);items.append(strip);
       }
     }
     function addCategory(parent,cat,depth){
@@ -513,7 +504,6 @@
       const states=new Map();
       for(const f of columns)if(tracks.has(f.id)||f.group==='headers')states.set(f.id,jobs.state(f.id));
       for(const branch of branches.values())if(branch.arm)controls.sync(branch,states);
-      if(states.has('state.utxo'))controls.coinOptions?.reflect?.(states.get('state.utxo'));
       const colors=positions.colors([...tracks.keys()]);
       for(const [id,track] of tracks){
         track.definition.color=colors.get(id);

@@ -43,6 +43,9 @@ type currentCoin struct {
 }
 
 func (c currentCoin) encode(p statePolicy) []byte {
+	if p.positionsOnly() {
+		p.Amounts, p.Scripts = false, false
+	}
 	n := 6
 	if p.Amounts {
 		n += 8
@@ -72,6 +75,12 @@ func decodeCurrentCoin(p statePolicy, d []byte, height int64) (currentCoin, erro
 	if c.Height < 1 || c.Height > height {
 		return c, errStateData
 	}
+	if p.positionsOnly() {
+		if len(d) != 0 {
+			return c, errStateData
+		}
+		return c, nil
+	}
 	if p.Amounts {
 		if len(d) < 8 {
 			return c, errStateData
@@ -93,11 +102,34 @@ func decodeCurrentCoin(p statePolicy, d []byte, height int64) (currentCoin, erro
 	return c, nil
 }
 
+func (batch *stateBatch) previousCoin(ctx context.Context, k string, data []byte, height int64) (currentCoin, error) {
+	p := batch.head.Policy
+	coin, e := decodeCurrentCoin(p, data, height)
+	if e != nil || !p.positionsOnly() {
+		return coin, e
+	}
+	if amount, ok := batch.amounts[k]; ok {
+		coin.Amount = amount
+		return coin, nil
+	}
+	if batch.source == nil || len(k) != 36 {
+		return coin, errStateData
+	}
+	coin.Amount, e = batch.source.amount(ctx, coin, binary.BigEndian.Uint32([]byte(k[32:])))
+	if coin.Amount > utxoMaxMoney {
+		return coin, errStateData
+	}
+	return coin, e
+}
+
 func (batch *stateBatch) coins(b *blockView) (tableProjection, error) {
 	return batch.coinProjection(context.Background(), b)
 }
 
 func (batch *stateBatch) coinProjection(ctx context.Context, b *blockView) (tableProjection, error) {
+	return batch.orderedCoinProjection(ctx, b, b.verifiedRaw)
+}
+func (batch *stateBatch) orderedCoinProjection(ctx context.Context, b *blockView, scripts []byte) (tableProjection, error) {
 	var s tableProjection
 	p := batch.head.Policy
 	t, e := batch.begin(b.Height, b.Hash, b.PreviousBlockHash)
@@ -120,6 +152,7 @@ func (batch *stateBatch) coinProjection(ctx context.Context, b *blockView) (tabl
 		return s, errStateData
 	}
 	r := beginIndex(b, plan)
+	r.Raw = scripts
 	// The ordered lookup queue flushes after row traversal. These formula
 	// bindings cannot refer to a later mutation of the projection's cursor.
 	var checks tableexpr.Row
@@ -155,7 +188,7 @@ func (batch *stateBatch) coinProjection(ctx context.Context, b *blockView) (tabl
 			if v == nil {
 				return fmt.Errorf("transaction %d input %d has no live previous output or spends it twice", tx.Index, i)
 			}
-			old, e := decodeCurrentCoin(p, v, b.Height)
+			old, e := batch.previousCoin(ctx, k, v, b.Height)
 			if e != nil {
 				return e
 			}
@@ -176,6 +209,7 @@ func (batch *stateBatch) coinProjection(ctx context.Context, b *blockView) (tabl
 			}
 			ins += old.Amount
 			t.frame.Total -= old.Amount
+			delete(batch.amounts, k)
 			return t.set(k, v, nil)
 		})
 	}
@@ -213,7 +247,7 @@ func (batch *stateBatch) coinProjection(ctx context.Context, b *blockView) (tabl
 		}
 		return q.add(k, func(old []byte) error {
 			if old != nil {
-				prior, e := decodeCurrentCoin(p, old, b.Height)
+				prior, e := batch.previousCoin(ctx, k, old, b.Height)
 				if e != nil {
 					return e
 				}
@@ -227,6 +261,12 @@ func (batch *stateBatch) coinProjection(ctx context.Context, b *blockView) (tabl
 			// the aggregate bound at the end of the block, after processing all fees.
 			if p.Amounts {
 				t.frame.Total += amount
+			}
+			if p.positionsOnly() {
+				if batch.amounts == nil {
+					batch.amounts = make(map[string]uint64)
+				}
+				batch.amounts[k] = amount
 			}
 			coin := currentCoin{b.Height, tx.Index, amount, script}
 			return t.set(k, old, coin.encode(p))

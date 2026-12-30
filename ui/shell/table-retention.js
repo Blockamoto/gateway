@@ -39,7 +39,9 @@
       confirming=true;
       const blocks=selection.tracks.includes('source.block');
       const state=review.ranges.some(r=>r.kind==='state');
-      title.textContent=state?(review.ranges.length===1?'Remove the UTXO Set and recovery records?':'Remove selected data including the UTXO Set?'):
+      const derived=review.ranges.some(r=>r.kind==='state'&&r.label==='Chain State positions and recovery');
+      title.textContent=derived?'Remove Chain State positions and recovery records?':
+        state?(review.ranges.length===1?'Remove the UTXO Set and recovery records?':'Remove selected data including the UTXO Set?'):
         blocks?'Remove saved raw blocks?':'Remove the saved fields?';
       remove.textContent=blocks&&!state?'Remove raw blocks':'Remove saved data';
       hint.textContent='This cannot be undone. '+(state?'The saved checkpoint and up to 288 undo records will be lost.':
@@ -85,7 +87,9 @@
         if(!info.ranges.length&&!manage){await finish(false);return;}
         const expanded=info.ranges.some(r=>r.fields?.includes('expanded')||r.fields?.includes('block'));
         const state=info.ranges.some(r=>r.kind==='state');
-        if(state)
+        if(info.ranges.some(r=>r.kind==='state'&&r.label==='Chain State positions and recovery'))
+          explain.textContent='Removing Chain State clears the unspent list and its recovery records. Rebuilding needs all three Transactions fields from genesis and their referenced locators.';
+        else if(state)
           explain.textContent='Removal includes the current UTXO Set and its recovery records. Rebuilding requires access to every block from genesis. '+
             (blocks?'The selected raw blocks will also be removed and may need to be downloaded again. ':'')+'Unselected tracks stay in place.';
         else if(!blocks&&info.ranges.length&&info.ranges.every(r=>r.kind==='locator'))
@@ -94,6 +98,8 @@
         else if(!blocks&&info.ranges.length&&info.ranges.every(r=>r.kind.endsWith('calculation')))
           explain.textContent='Removing a result clears its saved columns. The recipe stays available. Rebuilding may require the original inputs.';
         else if(!blocks)explain.textContent='Removing an extraction discards its saved values. Rebuilding may require downloading the original blocks.';
+        if(!state&&selection.tracks?.some(id=>['locators.transactions','locators.spenders','outputs.value_sats','outputs.script_pubkey'].includes(id)))
+          explain.textContent+=' Removing a source used by Chain State can make its results unavailable until the source is restored.';
         for(const r of info.ranges.slice(0,32)){
           const left=(r.retain||[]).filter(k=>k!=='header'&&k!=='expanded');
           const summary=r.kind==='state'?r.label+' · '+range(r)+' · '+human(r.bytes):range(r)+' · '+human(r.bytes)+' source';

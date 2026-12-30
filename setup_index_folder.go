@@ -108,6 +108,8 @@ func setGatewayIndexFolder(profile, selected string) (string, error) {
 			filepath.Join(tableFieldDirectory, tableRunsDirectory),
 			filepath.Join(tableFieldDirectory, tableSegmentDirectory),
 			filepath.Join(tableFieldDirectory, tableLiveDirectory),
+			filepath.Join(tableFieldDirectory, transactionsDirectory),
+			filepath.Join(tableFieldDirectory, "utxo-v1"),
 			filepath.Join(tableFieldDirectory, secondaryDirectory),
 			filepath.Join(tableFieldDirectory, locatorDirectory),
 		} {

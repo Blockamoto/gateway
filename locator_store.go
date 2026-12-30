@@ -43,6 +43,9 @@ type locatorIntent struct {
 }
 
 func locatorPath(p tableStorePin, id, file string) string {
+	if p.sharedSpends(id) {
+		return filepath.Join(p.transactionsRoot(), "links", file)
+	}
 	return filepath.Join(p.indexDataRoot(id), locatorDirectory, strings.TrimPrefix(id, "locators."), file)
 }
 func (h locatorHead) digest() string { h.Revision = ""; return indexDigest(h) }
@@ -82,6 +85,10 @@ func readLocatorHead(p tableStorePin, id string) (locatorHead, error) {
 	var h locatorHead
 	if !isLocator(id) {
 		return h, errLocatorDamage
+	}
+	if p.sharedSpends(id) {
+		b, e := p.transactionBook()
+		return b.Spends, e
 	}
 	data, err := recipeStoreReadBounded(locatorPath(p, id, "head.json"), locatorHeadLimit)
 	if errors.Is(err, os.ErrNotExist) {
@@ -315,7 +322,7 @@ func (h locatorHead) replaceAt(ctx context.Context, p tableStorePin, keep []loca
 	if len(raw) > locatorHeadLimit {
 		return fmt.Errorf("too many separate locator ranges. Review the selected coverage")
 	}
-	if err = p.save(ctx, locatorPath(p, h.ID, "head.json"), raw); err != nil {
+	if err = p.publishLocatorHead(ctx, next, raw, h.Revision); err != nil {
 		return err
 	}
 	if err = next.cleanup(p); err != nil {

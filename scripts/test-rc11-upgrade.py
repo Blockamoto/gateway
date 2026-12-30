@@ -39,7 +39,7 @@ def install(root, source, version):
     (folder / "portable.marker").touch()
     (data / "settings.json").write_text(json.dumps(LIFE["OFFLINE"]), encoding="utf-8")
     (data / f"gateway-profile-{version}.json").write_text(json.dumps(
-        dict(format="gateway.profile/" + version, network="mainnet", storage=5), separators=(",", ":")) + "\n", encoding="utf-8", newline="\n")
+        dict(format="gateway.profile/" + version, network="mainnet", storage=6 if version == "rc11" else 5), separators=(",", ":")) + "\n", encoding="utf-8", newline="\n")
     return folder, data
 
 
@@ -160,6 +160,7 @@ def check(before, candidate):
             assert {p["id"]: p["revision"] for p in lib["programs"] if p["reviewed"]} == expected["definitions"]
             runtime = json.loads((b / "compatibility.json").read_text(encoding="utf-8"))
             assert runtime["index_recipes"] == expected
+            assert runtime["transactions_index"] == 1 and runtime["chain_state"] == "transactions.unspent.v1"
             assert runtime["output_directory"] == "GWOUT01" and runtime["spends_manifest"] == 5
             assert runtime["readable_spends_manifests"] == [3, 4, 5]
             assert prior(api) == at169

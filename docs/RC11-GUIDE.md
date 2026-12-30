@@ -16,7 +16,7 @@ Extract to a new writable folder. Check the package digest against `SHA256SUMS.t
 
 If you have an earlier, compatible Gateway archive, quit its writer and choose **Settings → Storage → Earlier Gateway blocks (read-only)**. Select its Gateway Data folder and save. Leave **Raw Blocks** unarmed when you only want to read that archive. Arming it requests storage in the current profile and can produce a second copy. An existing archive may end before the current header tip. Check the last locally available height and your permission for peer downloads at Play.
 
-Keep older profile markers intact. Changing a marker or moving a live database into another client can leave unrelated checkpoints, recovery logs and active runs pointing at the wrong data. A controlled offline transfer requires a separate inventory, compatibility check and rollback plan.
+This build uses RC11 storage revision 6. Keep older profile markers intact. Changing a marker or moving a live database into another client can leave unrelated checkpoints, recovery logs and active runs pointing at the wrong data. A controlled offline transfer requires a separate inventory, compatibility check and rollback plan.
 
 ## First exercise · Find a script without changing the original
 
@@ -44,9 +44,9 @@ Use Offline-sample. In **Table**, open **Recipes → Index recipes**, or use the
 
 ## Read Blockchain and Chain State
 
-The **Table** workspace starts with two fixed tabs. **Blockchain** opens the block, transaction and output rows. **Chain State** browses the UTXO Set already maintained by the Timeline. Opening it neither starts a job nor saves a second set.
+The **Table** workspace starts with two fixed tabs. **Blockchain** opens the block, transaction and output rows. **Chain State** lists unspent outputs derived from the Transactions index. Opening it reads existing results without starting a job.
 
-1. In the offline sample, arm **UTXO Set**, select **Value** and **Locking Script**, set the end to block **170** and choose **Play**. The sample contains 171 unspent outputs worth 850,000,000,000 satoshis at that block.
+1. In the offline sample, expand **Blocks → Transactions**. Select **Spends**, **Value** and **Locking Script**, choose blocks **0–170** and select **Play**. Check the range and start the run. The sample contains 171 unspent outputs worth 850,000,000,000 satoshis at that block.
 2. Open **Chain State**. Use **Search** on a small screen. Enter transaction ID `f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16`. Leave the output number empty for both matches, then choose **1** for the 4,000,000,000 satoshi output.
 3. Expand the script or transaction ID to read its full value. Choose the block number to open the corresponding local output in **Blockchain**. That jump can require local block data. The saved Chain State values remain readable without the block.
 
@@ -56,7 +56,7 @@ Each answer applies to the **checked block** shown. Later spends may be unknown.
 
 Open **Blocks → Transactions → Output**. Enter the creation block height, transaction number and output number. Both numbers start at zero. Choose **Look up**. The result uses saved indexes only. Opening it leaves the scanner and network settings alone.
 
-Try this with the offline sample after running **Spends**, **Value** and **Locking Script** from block 0 through 170. You can leave **UTXO Set** off.
+Try this with the offline sample after running **Spends**, **Value** and **Locking Script** from block 0 through 170. The same run also supplies Chain State.
 
 | Block | Transaction | Output | What to look for |
 | --- | --- | --- | --- |
@@ -72,8 +72,8 @@ Keep permanent Transaction and Output Locators if Spends used them. Clearing the
 - **Blocks → Arm** controls the built-in child tracks together. **Live** controls whether they follow new heights. A mixed state means some children differ. Adjust a child individually for exceptions, including when you need to leave Raw Blocks off.
 - **Block Headers** follows automatically on a fresh online profile. Moving it changes display order. Selected raw downloads wait for the initial header check. When offline, already checked local data remains usable.
 - Expand **Blocks → Transactions** to find **Spends**, **Value** and **Locking Script**. Spends is the Timeline name of the TXO Spender Index. Its lookup finds the input that spent an output. The other two tracks save amounts in satoshis and locking scripts for spent and unspent outputs in the selected range. Use the group controls for all three, or arm individual tracks. **Play** lets you review storage before starting.
-- **UTXO Set** remains a separate track under Blocks. Its **Value** and **Locking Script** choices retain details of *currently unspent* outputs. Selecting both historical and unspent storage can keep the same details twice.
-- The live set starts at genesis. Keep **Undo** enabled for the standard **288** recent block changes. Turning Live off leaves recovery intact. With undo disabled, a chain change can require a replay. Choose retention before the first run. Changing it later requires a separate revision or a rebuild.
+- **Chain State** follows the three fields automatically. There is no fourth Timeline track to arm. A row stores its position and reads its value and script from Transactions. Stopping one field can leave Chain State at an earlier height. Compare its checked block with the header tip.
+- **Recovery** keeps the last 288 changes by default. Stopping Live leaves those records in place. Keep the three source fields and any referenced locators available for browsing and recovery.
 - A missing spend in an incomplete range gives **unknown**. An entry absent from the current set might never have been eligible. Use the spender lookup for a positive historical spend.
 - Limit the first test to a small range. The built-in indexes and their copies can share raw data, but their result folders and progress are independent. A full duplicate set can be large.
 

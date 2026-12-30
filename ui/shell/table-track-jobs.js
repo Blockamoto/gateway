@@ -321,7 +321,7 @@
     const managed=()=>!!remote?.id&&['indexing','waiting','following','paused'].includes(remote.state);
     const pendingRows=()=>enabled().filter(r=>!r.nativeRun&&!r.remote);
     const eligible=r=>!!remote&&(!r.book||remote.engine&&!!r.primaryFingerprint)&&!!r.needs;
-    function syncRemote(view){
+    function syncRemote(view,admitted){
       if(!view||!Number.isSafeInteger(view.sequence)||typeof view.id!=='string')return;
       // The transport invalidates stale reads on each control. The sequence
       // can restart at one while a browser remains open across a relaunch.
@@ -337,7 +337,7 @@
           r.cache=null;changed=true;
         }
         if(!t||!owned||t.state==='error'||t.state==='complete'){
-          if(r.remote){
+          if(r.remote||(t&&admitted?.has(r))){
             r.remote=null;
             r.state=t?.state==='complete'?'ready':t?.state==='error'||view.state==='error'?'error':'stopped';
             r.message=view.message||t?.message||'';changed=true;
@@ -351,10 +351,14 @@
           from:t.first,to:t.target,owner:t.owner||null,allowPeers:t.allow_peers,cap:!t.follow,
           state:view.state==='paused'?'paused':t.state,message:view.state==='paused'?view.message:t.message});
       }
-      if(previous&&previous.id!==view.id||changed){
-        if(!owned&&previous?.id&&!job)report={state:view.state==='complete'?'ready':view.state,message:view.message||'Field indexing finished.'};
-        if(!dead&&!job)void refresh();
-      }
+      // The Transactions rows can already be complete while Chain State
+      // catches up. Handle a terminal reply even if it arrived during
+      // admission or if only the overall run changed on the next poll.
+      const switched=previous&&previous.id!==view.id;
+      const ended=previous?.id&&!job&&(switched||previous.state!==view.state||changed);
+      const finished=!owned&&(!!admitted||ended);
+      if(finished)report={...report,state:view.state==='complete'?'ready':view.state,message:view.message||'Field indexing finished.'};
+      if(!dead&&(finished||(!job&&(switched||changed))))void refresh();
     }
     function remoteInfo(){
       const tracked=remote.tracks||[],paused=remote.state==='paused';
@@ -399,14 +403,14 @@
       inheritLive();
       notify();
     }
-    async function remoteRequest(body){
+    async function remoteRequest(body,admitted){
       if(remotePending)return;
       remotePending=true;remoteError='';notify();
       let reply;
       try{
         reply=await send('field-run',AbortSignal.timeout(95000),{...body,previous:remote.id});
         check(reply?.field_run?.id,'Check the active Table run before retrying.');
-        syncRemote(reply.field_run);
+        syncRemote(reply.field_run,admitted);
         if(reply.raw_run?.id){
           rawCurrent=reply.raw_run;
           if(['running','waiting','paused'].includes(rawCurrent.state)&&rows.has('source.block'))
@@ -444,7 +448,7 @@
           tracks.push({...item,id:r.id,fields,keep:t.keep,owner:t.owner||undefined,secondary:r.secondary.length>0});
         }
       }
-      await remoteRequest({action:'start',tracks,books,raw,raw_id:!raw&&rows.get('source.block')?.nativeRun||undefined});
+      await remoteRequest({action:'start',tracks,books,raw,raw_id:!raw&&rows.get('source.block')?.nativeRun||undefined},selected);
     }
     async function changeRaw(armed){
       if(rawPending||rawPolicy.locked)return say('error','Stop or finish the current run before changing Blocks.');

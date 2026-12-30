@@ -465,6 +465,38 @@ async function projectionChecks(){
 }
 
 async function recoveryChecks(){
+  // A Chain State rebuild can start with all three primary fields complete.
+  // A finished field has no remote row ownership, even while membership is
+  // still catching up. The final change can be in just the overall state.
+  for(const phase of ['indexing','complete','error']){
+    const f=fixture(),j=f.jobs,win=f.doc.defaultView,previous=win.fetch;
+    j.sync([...GatewayTableSources.tracks,amount]);j.arm(amount.id,true);
+    await j.start(span(0,1));assert.equal(j.status().state,'ready');
+    const policy={epoch:'1',armed:false,locked:false};
+    j.rawTrack(policy,null,null,{sequence:1,id:'',state:'empty',tracks:[]});
+    let admitted;
+    win.fetch=(url,options)=>{
+      if(url!=='/api/v1/table/field-run')return previous(url,options);
+      const {tracks}=JSON.parse(options.body);
+      admitted={id:'saved-output',sequence:2,state:phase==='complete'?phase:'indexing',
+        tracks:tracks.map(t=>({...t,first:0,target:1,through:1,state:'complete'}))};
+      return {ok:true,json:async()=>({field_run:admitted})};
+    };
+    await j.start(span(0,1));
+    assert(admitted,j.status().message);
+    if(phase!=='complete'){
+      assert.equal(j.status().state,'indexing');
+      j.rawTrack(policy,null,null,{...admitted,sequence:3,state:phase==='error'?'error':'complete'});
+    }
+    const expected=phase==='error'?'error':'ready';
+    assert.equal(j.status().busy,false);
+    assert.equal(j.status().state,expected,phase+' · '+j.status().message);
+    assert.equal(j.state(amount.id).state,'ready');
+    assert.equal(j.state(amount.id).managed,false);
+    await j.refresh();
+    assert.equal(j.status().state,expected);
+    j.destroy();
+  }
   {
     // Cancelling Raw Blocks saves to the profile. Starting before that
     // decision settles must not send any writes on the old selection.

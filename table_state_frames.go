@@ -27,10 +27,30 @@ func frameKey(height int64) []byte {
 	return binary.BigEndian.AppendUint32([]byte{'f'}, uint32(height))
 }
 
+// An explicit depth chosen before indexing has no block or checkpoint.
+// A manifest with no other rows is the only valid form of that selection.
+func (h stateHead) configuredOnly() bool {
+	return h.Schema == 1 && h.Network == "mainnet" && h.Frames == nil &&
+		h.Policy == transactionsPolicy(h.Policy.Depth) && h.Policy.Depth >= 0 &&
+		h.Policy.Depth <= maxStateUndo && h.Revision == h.digest()
+}
+
 func loadStateFrames(db *leveldb.DB, raw []byte) (stateHead, error) {
 	var m stateManifest
 	if len(raw) > 4096 || json.Unmarshal(raw, &m) != nil || m.Schema != 1 || m.Network != "mainnet" ||
-		m.Policy.Depth < 0 || m.Policy.Depth > 4096 || m.First < 0 || m.Last > 1<<31-1 || m.First > m.Last || m.Last-m.First > int64(m.Policy.Depth) {
+		m.Policy.Depth < 0 || m.Policy.Depth > maxStateUndo || m.First < 0 || m.Last > 1<<31-1 {
+		return stateHead{}, errStateData
+	}
+	if m.First == 0 && m.Last == -1 {
+		h := stateHead{Schema: m.Schema, Network: m.Network, Policy: m.Policy, Revision: m.Revision}
+		it := db.NewIterator(nil, &opt.ReadOptions{Strict: opt.StrictAll})
+		defer it.Release()
+		if !h.configuredOnly() || !it.First() || string(it.Key()) != string(stateHeadKey) || it.Next() || it.Error() != nil {
+			return stateHead{}, errStateData
+		}
+		return h, nil
+	}
+	if m.First > m.Last || m.Last-m.First > int64(m.Policy.Depth) {
 		return stateHead{}, errStateData
 	}
 	h := stateHead{Schema: m.Schema, Network: m.Network, Policy: m.Policy, Revision: m.Revision, Frames: make([]stateFrame, 0, m.Last-m.First+1)}
@@ -61,7 +81,12 @@ func loadStateFrames(db *leveldb.DB, raw []byte) (stateHead, error) {
 
 func (b *stateBatch) saveFrames(batch *leveldb.Batch) error {
 	h := b.head
-	first, last := h.Frames[0].Height, h.tip().Height
+	first, last := int64(0), h.tip().Height
+	if len(h.Frames) != 0 {
+		first = h.Frames[0].Height
+	} else if !h.configuredOnly() || len(b.prior) != 0 || len(b.dirty) != 0 || len(b.logs) != 0 {
+		return errStateData
+	}
 	m := stateManifest{h.Schema, h.Network, h.Policy, first, last, h.Revision}
 	raw, e := json.Marshal(m)
 	if e != nil || len(raw) > 4096 {

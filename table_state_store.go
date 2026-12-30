@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"runtime/debug"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"./internal/leveldb"
@@ -178,6 +179,9 @@ func (w *stateWriter) Write(b []byte) (int, error) {
 type tableStateDB struct {
 	db    *leveldb.DB
 	files *stateStorage
+	// A settings write may borrow the active runner’s handle. Force that
+	// runner to reopen it before trusting an ambiguous sync result.
+	syncFailed atomic.Bool
 }
 
 func (d *tableStateDB) close() error {
@@ -188,6 +192,9 @@ func (d *tableStateDB) close() error {
 	return errors.Join(e, d.files.Close())
 }
 func (d *tableStateDB) check(p tableStorePin) error {
+	if d.syncFailed.Load() {
+		return fmt.Errorf("%w: reopen Chain State to verify the last write", errStateSync)
+	}
 	if d.files.dir != statePath(p) || !os.SameFile(d.files.pin.info, p.info) {
 		return errStateChanged
 	}
@@ -302,7 +309,7 @@ func openTableState(ctx context.Context, p tableStorePin, write bool) (*tableSta
 		file.Close()
 		return nil, fmt.Errorf("open UTXO Set: %w", e)
 	}
-	d := &tableStateDB{db, st}
+	d := &tableStateDB{db: db, files: st}
 	if write {
 		p.app.refreshIndexUsage()
 	}
@@ -337,6 +344,15 @@ func (p tableStorePin) readCoins(ctx context.Context, read func(*tableStateDB, s
 	return p.readCoinData(ctx, false, read)
 }
 
+func (p tableStorePin) acceptsState(h stateHead) bool {
+	if h.tip().Total > utxoMaxMoney || h.Policy.KeyBytes != 36 {
+		return false
+	}
+	if h.Policy.positionsOnly() {
+		return !p.legacyTransactions && p.programs[coinTrack] == nil && h.Policy == transactionsPolicy(h.Policy.Depth)
+	}
+	return h.Policy.ID == coinTrack && (h.Policy.Depth == utxoRecoveryTransitions || h.Policy.Depth == 0)
+}
 func (p tableStorePin) readCoinData(ctx context.Context, preview bool, read func(*tableStateDB, stateHead) error) error {
 	slot := p.coinSlot()
 	slot.mu.Lock()
@@ -381,10 +397,10 @@ func (p tableStorePin) readCoinData(ctx context.Context, preview bool, read func
 	if e != nil {
 		return e
 	}
-	if len(h.Frames) != 0 && (h.Policy.ID != coinTrack && !(h.Policy.positionsOnly() && !p.legacyTransactions && p.programs[coinTrack] == nil && h.Policy.Amounts && h.Policy.Scripts) || h.Policy.KeyBytes != 36 || (h.Policy.Depth != utxoRecoveryTransitions && h.Policy.Depth != 0) || h.tip().Total > utxoMaxMoney) {
+	if h.Revision != "" && !p.acceptsState(h) {
 		return errStateData
 	}
-	if next != nil && len(h.Frames) != 0 {
+	if next != nil && h.Revision != "" {
 		next.head, next.until = h, time.Now().Add(30*time.Second)
 		slot.preview = next
 	}
@@ -451,7 +467,20 @@ func (f *fieldRunner) closeCoins() {
 }
 
 func (f *fieldRunner) publishCoins(ctx context.Context, b *stateBatch) error {
-	p, d := f.pin, f.coinStore
+	e := f.coinStore.writeStateBatch(ctx, f.pin, b)
+	if e != nil {
+		if errors.Is(e, errStateSync) {
+			f.closeCoins()
+		}
+		return e
+	}
+	f.coinHead = b.head
+	return nil
+}
+
+var errStateSync = errors.New("save UTXO Set")
+
+func (d *tableStateDB) writeStateBatch(ctx context.Context, p tableStorePin, b *stateBatch) error {
 	if d == nil {
 		return errStateChanged
 	}
@@ -491,11 +520,9 @@ func (f *fieldRunner) publishCoins(ctx context.Context, b *stateBatch) error {
 		return e
 	}
 	if e = d.db.Write(batch, &opt.WriteOptions{Sync: true}); e != nil {
-		// A failed sync can be ambiguous. Reopen and check before retrying.
-		f.closeCoins()
-		return fmt.Errorf("save UTXO Set: %w", e)
+		d.syncFailed.Store(true)
+		return fmt.Errorf("%w: %w", errStateSync, e)
 	}
-	f.coinHead = b.head
 	return nil
 }
 

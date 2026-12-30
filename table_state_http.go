@@ -58,6 +58,8 @@ type coinReport struct {
 	Earliest     int64         `json:"earliest"`
 	Depth        int64         `json:"undo"`
 	UndoLimit    int           `json:"undo_limit"`
+	UndoReview   string        `json:"undo_review,omitempty"`
+	UndoMax      int           `json:"undo_max,omitempty"`
 	// Only a recovery preview. Membership and coverage stay unknown until
 	// the worker has checked the branch again and committed the rewind.
 	RecoverTo *int64          `json:"recover_to,omitempty"`
@@ -81,6 +83,7 @@ func (a *app) readCoinReport(ctx context.Context, q *coinRequest, revision strin
 	}
 	fail := func(e error) coinReport {
 		r.State = "unavailable"
+		r.UndoReview = ""
 		r.Message = e.Error()
 		r.Coverage = []bitcoinSpan{}
 		r.RecoverTo = nil
@@ -133,6 +136,13 @@ func (a *app) readCoinReport(ctx context.Context, q *coinRequest, revision strin
 		r.TipHash = x.HashDisplay
 	}
 	e = p.readCoinData(ctx, q == nil && page == nil, func(d *tableStateDB, h stateHead) error {
+		if r.Derived && (h.Revision == "" || h.Policy.positionsOnly()) {
+			r.UndoLimit = h.undoPolicy().Depth
+			r.UndoMax = maxStateUndo
+			if q == nil && page == nil && p.writable() == nil {
+				r.UndoReview = p.undoReview(h)
+			}
+		}
 		if d == nil && len(h.Frames) == 0 {
 			return nil
 		}
@@ -168,6 +178,7 @@ func (a *app) readCoinReport(ctx context.Context, q *coinRequest, revision strin
 		}
 		if common < tip.Height {
 			r.State = "recovery"
+			r.UndoReview = ""
 			r.RecoverTo = &common
 			r.Message = fmt.Sprintf("Branch changed. Resume Transactions to restore the end of block %d. Membership is unknown until recovery.", common)
 			if !r.Derived {

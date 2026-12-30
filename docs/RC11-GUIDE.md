@@ -52,13 +52,26 @@ The **Table** workspace starts with two fixed tabs. **Blockchain** opens the blo
 
 Each answer applies to the **checked block** shown. Later spends may be unknown. A missing entry alone cannot prove a spend. **Index details** shows retained fields and recovery depth. If a checkpoint changes while paging, refresh before continuing. A branch change can require recovery first.
 
+### Set the Undo window
+
+Expand **Blocks → Transactions**. The fourth row, **Undo**, follows Chain State automatically. Its number shows saved block changes divided by the limit. Open the row to see the earliest block Gateway can restore. The coloured span marks the blocks that can be reversed. A lane click moves the Timeline view only.
+
+1. In a new offline sample, open **Undo**, enter **16** and select **Save limit**. This sets a preference without starting a scan.
+2. Use the Transactions group to arm Spends, Value and Locking Script and run blocks **0–170**. Undo should show **16 / 16** and an earliest restore point of **154**.
+3. In this disposable sample, enter **4**. Check the new boundary at **166**. Nothing is removed until you confirm the loss of 12 records and save.
+4. Select **Use 288** and save. Only four changes remain. Future blocks extend the window. Check that Chain State still has all 171 outputs.
+
+Choose a whole number from **0** to **4,096**. The default is **288**. Zero disables undo and removes the saved rollback records after confirmation. A reorganisation beyond the available window can require a rebuild. If another save or a new block changes the state, select **Refresh** and review the current figures. Closing the dialog without saving leaves the original limit in place.
+
+The setting belongs to this Chain State database. It does not trim Transactions history, change Raw Blocks retention or change a recipe copy. Clearing Chain State also removes its saved limit.
+
 ### Find the saved data
 
 In the selected Table folder, open `timeline/table-fields-v1/transactions-v1/`. Each file in `ranges/` holds **Spends**, **Value** and **Locking Script** for one block range, according to the fields you selected. The numbers in a filename reserve a height interval. Check the Timeline for actual coverage. `transactions.idx` points to the committed sections. Chain State keeps its searchable list of unspent positions and recovery records in `unspent/`.
 
 For example, the output created in block 170 keeps its value and script there. When an input in block 181 spends it, the link belongs to block 181. The spend removes the output from Chain State. The original amount and script stay available in history.
 
-Count the range files, catalog and Chain State together when measuring disk use. This change rearranges existing data. It retains spent outputs and the existing recovery policy.
+Count the range files, catalog and Chain State together when measuring disk use. Spent outputs remain in history. The Undo limit controls only the recovery records.
 
 ## Read one output across the Transactions tracks
 
@@ -81,7 +94,7 @@ Keep permanent Transaction and Output Locators if Spends used them. Clearing the
 - **Block Headers** follows automatically on a fresh online profile. Moving it changes display order. Selected raw downloads wait for the initial header check. When offline, already checked local data remains usable.
 - Expand **Blocks → Transactions** to find **Spends**, **Value** and **Locking Script**. Spends is the Timeline name of the TXO Spender Index. Its lookup finds the input that spent an output. The other two tracks save amounts in satoshis and locking scripts for spent and unspent outputs in the selected range. Use the group controls for all three, or arm individual tracks. **Play** lets you review storage before starting.
 - **Chain State** follows the three fields automatically. There is no fourth Timeline track to arm. A row stores its position and reads its value and script from Transactions. Stopping one field can leave Chain State at an earlier height. Compare its checked block with the header tip.
-- **Recovery** keeps the last 288 changes by default. Stopping Live leaves those records in place. Keep the three source fields and any referenced locators available for browsing and recovery.
+- **Undo** keeps the last 288 block changes by default. Open the row to change the depth. Stopping Live leaves those records in place. Keep the three source fields and any referenced locators available for browsing and recovery.
 - A missing spend in an incomplete range gives **unknown**. An entry absent from the current set might never have been eligible. Use the spender lookup for a positive historical spend.
 - Limit the first test to a small range. The built-in indexes and their copies can share raw data, but their result folders and progress are independent. A full duplicate set can be large.
 

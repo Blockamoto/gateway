@@ -113,6 +113,7 @@ def build_client(src, target, out, policy):
                    b"GatewayIndexRecipes", b"TX_START(", b"OUTPUT_START(", b"gateway.index/1",
                    b"gateway.wire/1", b"/api/v1/table/index-recipes", b"GatewayChainState",
                    b"table-chain-state.js", b"/api/v1/table/utxo/page", b"/api/v1/table/output-row",
+                   b"table-undo.js", b"/api/v1/table/utxo/undo",
                    b"GWOUT01", b"transactions.idx", b"transactions.unspent.v1", b"SATOSHIS(start) = LE(start, 8)", b"SCRIPT_BYTES(start)"):
         require(marker in data, "Missing RC11 runtime component " + marker.decode("ascii"))
     for marker in (b"READ_ORD_ENVELOPE", b"ORD_SCAN(", b"GatewayInscriptionsExample",

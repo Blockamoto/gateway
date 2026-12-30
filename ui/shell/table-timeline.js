@@ -153,6 +153,7 @@
     const jobs=win.GatewayTableTrackJobs?.create({doc,workbook,change:paint,refresh});
     const locatorPanel=win.GatewayLocators?.create({doc,jobs,node,button});
     const coinPanel=win.GatewayCoins?.create({doc,node,button});
+    const undo=win.GatewayStateUndo?.create({doc,node,button,layout,jobs,redraw});
     const controls=win.GatewayTableTrackControls.create({
       doc,button,node,jobs,layout,titles,columns:()=>columns,paint,refreshRetained
     });
@@ -354,8 +355,9 @@
       let total=0;
       for(const f of positions.rows('sources')){addField(items,f,1);total++;}
       const transactions=positions.rows('transactions');
-      if(transactions.length){
-        const section=branch(items,'transactions',1,titles.transactions,transactions.length);
+      if(transactions.length||undo){
+        const count=transactions.length+(undo?1:0);
+        const section=branch(items,'transactions',1,titles.transactions,count);
         if(locatorPanel?.openOutput){
           const lookup=button('output-row','Output',()=>locatorPanel.openOutput(),'Look up a saved output by position','tf-recipe-launch tf-output-row');
           lookup.setAttribute('aria-haspopup','dialog');
@@ -365,7 +367,14 @@
           branches.get('transactions').title.append(lookup);
         }
         for(const f of transactions)addField(section,f,2);
-        total+=summarize('transactions',transactions.length);
+        // Undo is a managed child. Keep it out of Arm, Live, field ranges,
+        // move menus and the parent's intersection of historical coverage.
+        if(undo){
+          const track=makeRow(section,2);
+          attachLane(track,'transactions.undo','Chain State undo');
+          undo.mount(track);
+        }
+        total+=summarize('transactions',count);
       }
       // A custom search key must never take over the header sync controls.
       // Only explicit lookups get a field job, with no header disclosure.
@@ -484,7 +493,7 @@
       host.replaceChildren(content);host.hidden=false;
       if(active){
         const key=active.dataset;
-        const row=tracks.get(key.trackId)?.row||branches.get(key.trackGroup)?.row;
+        const row=key.managedTrack?host.querySelector('[data-managed-track]'):tracks.get(key.trackId)?.row||branches.get(key.trackGroup)?.row;
         const control=focus.dataset.switch?'[data-switch="'+focus.dataset.switch+'"]':'button.'+focus.classList[0];
         row?.querySelector(control)?.focus({preventScroll:true});
       }

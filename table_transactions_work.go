@@ -103,10 +103,7 @@ func (f *fieldRunner) canDerive(g *fieldProjectionGroup, c fieldCandidate) bool 
 }
 
 func (f *fieldRunner) newSecondaryBatch() (*stateBatch, error) {
-	policy := transactionsPolicy(utxoRecoveryTransitions)
-	if len(f.coinHead.Frames) > 0 {
-		policy = f.coinHead.Policy
-	}
+	policy := f.coinHead.undoPolicy()
 	b, e := newStateBatch(f.coinStore.db, f.coinHead, policy)
 	if e != nil {
 		return nil, e

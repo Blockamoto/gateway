@@ -40,7 +40,7 @@ def run(source, width, stages, report):
         assert probe.returncode and old == digest(profile), "Unmarked existing profile was changed"
         (profile / MARKER).write_bytes(b'{"format":"gateway.profile/rc11","network":"mainnet","storage":7}\n')
         for stage in stages:
-            if (stage in ("offline", "review-offline", "engine-rollback", "engine-rebuild", "copy-reopen", "copy-clear", "transactions-reopen", "chain-state-reopen") or stage.startswith("engine") and stage.endswith("reopen")) and bodies.exists():
+            if (stage in ("offline", "review-offline", "engine-rollback", "engine-rebuild", "copy-reopen", "copy-clear", "transactions-reopen", "chain-state-reopen", "undo-reopen", "undo-check") or stage.startswith("engine") and stage.endswith("reopen")) and bodies.exists():
                 bodies.rename(root / "offline")
             if stage == "offline" or stage == "engine-rebuild":
                 # A locators run can also save the raw segments. Move every

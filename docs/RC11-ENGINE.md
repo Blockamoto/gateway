@@ -79,7 +79,7 @@ RC11 storage revision 7 uses catalog format 2. A reviewed permanent range and it
 4. Section kinds 1–3 hold column payloads, shared counts and column reference pages. Kinds 4 and 5 hold block directories and sorted spend searches. Kind 6 holds a checked directory of 256 section headers and offsets. The last partial directory sits in the catalog. The compact field flags have the same meanings as the three low bits of the output role byte. A directory page uses zero.
 5. A writer syncs appended bytes before replacing the catalog. A reader stops at its pinned boundary. A subsequent writer discards an interrupted suffix. When a new file generation is needed, a temporary list of affected filenames makes the switch recoverable. Replacement copies are checked before publication. Explicit field removal preserves the sections still referenced by other selections.
 
-A later spend adds a key in the range containing the **input**. Within an active range, sorted search runs may merge and the writer can replace that range to release obsolete pages. Nothing has to patch the funding output. Published coverage and the Chain State checkpoint remain separate. Existing amount and script encoding, full outpoint searches and recovery depth are unchanged.
+A later spend adds a key in the range containing the **input**. Within an active range, sorted search runs may merge and the writer can replace that range to release obsolete pages. Nothing has to patch the funding output. Published coverage and the Chain State checkpoint remain separate. The Undo setting leaves the amount and script encodings and full outpoint searches unchanged.
 
 ## Chain State and recovery
 
@@ -94,10 +94,22 @@ When rebuilding from saved fields, the worker may keep up to 44 MiB of transacti
 The local read-only operation `POST /api/v1/table/utxo/page` accepts an empty JSON object, a transaction ID (`txid`), or that ID plus `vout`. A page contains up to 25 entries in key order. Send `after` with the returned `page.next`, the original `revision` and the same filter. Refresh if the checkpoint changes. For a derived answer, `height` identifies the applied block and `sources_through` reports the common coverage of the three saved fields.
 
 - A spend removes the live key. The original output and spending link stay in Transactions. The engine also handles the two historical coinbase replacements.
-- The existing recovery window covers 288 block changes by default, independently of Live. The journal restores earlier positions. The corresponding fields must remain available. Recovery and pruning policies are unchanged in this revision.
+- The recovery window covers 288 block changes by default, independently of Live. The journal restores earlier positions. Keep the corresponding fields and referenced locators available throughout the window. This version keeps historical output fields after a spend.
 - A saved user copy of the UTXO recipe has its own destination and retention settings. It cannot change the built-in list.
 
 `TestTransactionsOneDirectory` removes the sample raw source, checks all 171 unspent entries at block 170, then reconstructs the secondary from saved fields and checks every entry again. `TestTransactionsCommonCoverage` deliberately leaves a field behind and checks that membership stops at the earlier block.
+
+### How the Undo row works
+
+Undo is a managed row under Transactions. The three source fields retain their own selection, range and Live controls. Undo reflects the checked state actually saved, including when a field is behind. It has no job or separate data store.
+
+For each block the engine captures the previous record or absence on first change to a key. If its final value equals its prior value, no edit is needed. At commit, one synchronous database batch saves the live changes, checkpoint, reverse log and expiration of old records. Rollback checks the integrity link and reverses the most recent block first. Earlier transactions stay in the range files.
+
+The summary at `GET /api/v1/table/utxo` reports `undo`, `undo_limit`, `earliest` and `undo_max`. With a checkpoint, the number saved is `height - earliest`. Depth zero keeps one checkpoint. Before the first block, an explicitly saved limit can exist as a manifest with no frames or entries. A fresh read without a change creates nothing.
+
+A local client reviews the writable summary and sends `POST /api/v1/table/utxo/undo` with the returned `undo_review` as `review`, integer `depth` from 0 to 4096, `discard` equal to the number of records to remove, and `disable` true only for zero. The writer checks the profile, reviewed revision, source coverage and selected branch between publications. A conflict requires fresh review. Reductions keep the new base checkpoint and remove earlier frames and expired reverse records atomically. Increases take effect on later blocks.
+
+Users can change a state program in a recipe copy and choose that copy's existing 288-block or off setting. Formulas cannot yet define the Undo row, write a recovery journal or invoke rollback. The row uses the engine's state transitions with built-in controls for the derived Chain State.
 
 ## What is programmable
 
@@ -110,6 +122,7 @@ The recipe fingerprint covers the saved definition, including its functions, plu
 ## Reproduce the checks from source
 
 - The layout and definitions live in `table_wire_v1.json`, `table_indexes_v1.json` and `table_output_v1.json`. The pinned fingerprints live in `testdata/rc11-index-contract.json`.
+- `go test -run '^TestStateUndo' .` checks an empty profile, recovery with raw blocks offline, stale reviews, Live changes and branch invalidation. The browser stages `undo undo-reopen undo-check` cover setup, confirmation, restart, disabling and restoring the default in a disposable profile.
 - `TestOutputColumnMasks` exercises all eight selections including position alone. `TestOutputJoinedHistory` compares each storage path with the block source detached. `TestOutputLaterSpendLeavesHistoryUnchanged` checks that spending preserves the original fields.
 - `scripts/test-table-rc11.py` exercises review, copies, lookup, restart and removal using disposable profiles. `scripts/test-rc11-upgrade.py` rehearses the selected-store transfer with public sample blocks. It is a test, not a profile converter.
 - `TestIndexCostSample` reads an opt-in local archive, writes temporary stores, checks result digests and measures reopen and search. The mixed case runs all five tracks through height 132,000. The recent case runs the four lookups on blocks 980,000–980,255. It omits peer traffic and interactive scheduling.

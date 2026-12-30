@@ -55,7 +55,7 @@
       const ready=v.state==='ready';
       details.textContent=ready?[
         v.amounts?fmt(v.total_sats)+' sats in set':'Amounts off',v.derived?'Fields from Transactions':v.scripts?'Scripts on':'Scripts off',
-        v.undo_limit===0?'Undo off':fmt(v.undo)+' of 288 changes available for undo'].join(' · '):'';
+        v.undo_limit===0?'Undo off':fmt(v.undo)+' of '+fmt(v.undo_limit)+' changes available for undo'].join(' · '):'';
       details.hidden=!ready;
       info.textContent=ready?'Block '+fmt(v.height)+' · '+v.block_hash:'';
       info.hidden=!ready;

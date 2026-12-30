@@ -139,6 +139,82 @@ async function run(){
     };
     await checkGroup();
     await screenshot('-start');
+    if(['undo','undo-reopen','undo-check'].includes(stage)){
+      await toggle('transactions');
+      const row=draft.locator('[data-managed-track="transactions.undo"]'),dialog=el('tf-undo-dialog');
+      const undo=k=>el('tf-undo-'+k),depth=undo('depth'),save=undo('save'),agree=undo('agree');
+      const open=async()=>{
+        await hit(undo('open'));await dialog.waitFor();
+        await until(async()=>await depth.isEnabled());
+      };
+      const closed=async()=>{await hit(undo('close'));await dialog.waitFor({state:'hidden'});};
+      const noClip=async()=>{
+        for(const part of [dialog,undo('open'),row.locator('.tf-undo-count')])
+          assert(await part.evaluate(n=>n.scrollWidth<=n.clientWidth+1),'Undo clips horizontally at '+width);
+      };
+      const check=async(limit,n,earliest)=>{
+        const v=await api('table/utxo');
+        assert.equal(v.undo_limit,limit);assert.equal(v.undo,n);assert.equal(v.earliest,earliest);
+        if(earliest>=0){assert.equal(v.rows,171);assert.equal(v.total_sats,850000000000);assert(v.current);}
+        else assert.equal(v.state,'empty');
+      };
+      const apply=async limit=>{
+        assert(await save.isEnabled(),await dialog.innerText());
+        await hit(save);await until(async()=>/Saved\./.test(await undo('status').innerText()));
+        assert.equal(await depth.inputValue(),String(limit));
+        assert(await save.isDisabled());await noClip();
+      };
+      assert.equal(await row.count(),1);
+      assert.equal(await row.locator('.tf-live,.tf-arm,.tf-range,.tf-track-drag').count(),0);
+      assert.deepEqual(await ids(),base);
+      if(stage==='undo'){
+        await check(288,0,-1);await open();await noClip();
+        assert.equal(await depth.inputValue(),'288');assert(await save.isDisabled());
+        await screenshot('-empty');
+        for(const n of ['','-1','4097','1.5']){await depth.fill(n);assert(await save.isDisabled());}
+        await depth.fill('4096');await apply(4096);await check(4096,0,-1);
+        await depth.fill('16');await apply(16);await closed();
+        await check(16,0,-1);assert.equal((await status()).armed,0);
+        assert.equal((await api('table/field-run')).state,'idle');
+        await arm(transactions,true);assert.equal((await status()).armed,3);
+        await range(0,170);await play();
+        await until(async()=>(await api('table/utxo')).current);
+        await check(16,16,154);
+        await until(async()=>/16 \/ 16/.test(await undo('open').innerText()));
+        await row.scrollIntoViewIfNeeded();await screenshot('-ready');
+      }else if(stage==='undo-reopen'){
+        await check(16,16,154);await open();await noClip();
+        assert.equal(await undo('earliest').innerText(),'154');
+        await screenshot('-before');
+        await depth.fill('4');assert(await save.isDisabled());assert(await agree.isVisible());
+        await hit(agree);assert(await save.isEnabled());await depth.fill('3');assert(await save.isDisabled());
+        await closed();await check(16,16,154);await open();
+        // Another tab changes the setting while the first review is open.
+        // The rejected save must leave every recovery record intact.
+        const reviewed=await api('table/utxo');
+        const swapped=await dialog.evaluate(async (d,key)=>{
+          const res=await fetch('/api/v1/table/utxo/undo',{method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({review:key,depth:24,discard:0,disable:false})});
+          return res.status;
+        },reviewed.undo_review);
+        assert.equal(swapped,200);
+        await depth.fill('4');await hit(agree);await hit(save);
+        await until(async()=>/Chain State changed/.test(await undo('status').innerText()));
+        assert(await save.isDisabled());await check(24,16,154);
+        await hit(undo('refresh'));await until(async()=>await depth.isEnabled());
+        assert.equal(await depth.inputValue(),'24');
+        await depth.fill('4');await screenshot('-shorten');
+        await hit(agree);await apply(4);await check(4,4,166);
+        await hit(undo('default'));await apply(288);await check(288,4,166);await screenshot('-growing');await closed();
+      }else{
+        await check(288,4,166);await open();
+        await depth.fill('0');assert(await save.isDisabled());await hit(agree);await apply(0);
+        await check(0,0,170);await closed();
+        await until(async()=>/Off/.test(await undo('open').innerText()));
+        await open();await hit(undo('default'));await apply(288);await closed();await check(288,0,170);
+      }
+      assert.deepEqual(errors,[]);console.log('PASS',width,stage,'managed Undo, depth, retained outputs');return;
+    }
     if(stage.startsWith('chain-state')){
       const main=el('tf-index-main'),chain=el('tf-index-chain-state'),x=k=>el('tf-chain-'+k);
       const table=x('grid'),tr=table.locator('tbody tr');
@@ -421,7 +497,8 @@ async function run(){
       assert.deepEqual(await childIds(),transactionIds);
       assert.equal(await transactions.evaluate(n=>n.parentNode.dataset.trackChildren),'blocks');
       assert.equal(await current.count(),0);
-      assert.equal(await transactions.locator('.tf-branch-count').textContent(),'3');
+      assert.equal(await transactions.locator('.tf-branch-count').textContent(),'4');
+      assert.equal(await section.locator('[data-managed-track="transactions.undo"]').count(),1);
       assert.deepEqual(await section.locator('.tf-track-name').allTextContents(),['Spends','Value','Locking Script']);
       assert.equal(await spender.getAttribute('data-storage'),'locator');
       for(const row of [value,script]){
@@ -678,6 +755,13 @@ async function run(){
         const prior=await api('table/utxo');
         assert.equal(prior.state,'recovery');assert.equal(prior.recover_to,169);
         assert.deepEqual(prior.coverage,[]);assert.equal(prior.total_sats,undefined);
+        assert.equal(prior.undo_review,undefined);
+        await toggle('transactions');
+        await hit(el('tf-undo-open'));
+        const undoBox=el('tf-undo-dialog');await undoBox.waitFor();
+        await until(async()=>await el('tf-undo-refresh').isEnabled()&&/Branch changed/.test(await undoBox.innerText()));
+        assert(!await el('tf-undo-depth').isVisible());assert(await el('tf-undo-save').isDisabled());
+        await screenshot('-recovery');await hit(el('tf-undo-close'));await undoBox.waitFor({state:'hidden'});
         await arm(transactions,true);await range(0,169);await hit(tl.locator('.tf-track-start'));
         const confirm=ws.locator('dialog.tf-track-confirm[open]');await confirm.waitFor();
         await screenshot('-review');
@@ -686,6 +770,12 @@ async function run(){
         const restored=await api('table/utxo');
         assert.equal(restored.height,169);assert.equal(restored.rows,169);
         assert.equal(restored.derived,true);assert.equal(restored.recover_to,undefined);
+        assert.equal(restored.undo,prior.undo-1);assert.equal(restored.earliest,prior.earliest);
+        assert.equal(restored.undo_limit,prior.undo_limit);assert(restored.undo_review);
+        await hit(el('tf-undo-open'));
+        await until(async()=>await el('tf-undo-depth').isEnabled());
+        assert.equal(await el('tf-undo-earliest').innerText(),String(restored.earliest));
+        await screenshot('-restored');
         assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
       }
       const fresh=stage==='engine';
@@ -887,7 +977,7 @@ async function run(){
     }
     if(stage==='raw'||stage==='raw-reopen'){
       assert.deepEqual(await ids(),base);
-      assert.equal(await blocks.locator('.tf-branch-count').textContent(),String(base.length));
+      assert.equal(await blocks.locator('.tf-branch-count').textContent(),String(base.length+1));
       if(width>=1000){
         const divider=el('timeline-divider');
         await divider.press('Shift+ArrowUp');await divider.press('Shift+ArrowUp');

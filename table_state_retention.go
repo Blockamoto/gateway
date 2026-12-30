@@ -20,6 +20,7 @@ import (
 )
 
 const stateBatchLimit = 128 << 20
+const maxStateUndo = 4096
 const zeroHashDisplay = "0000000000000000000000000000000000000000000000000000000000000000"
 
 var errStateData = errors.New("current state or its recovery log is damaged. Preserve the index and review a rebuild")
@@ -66,7 +67,7 @@ func (h stateHead) tip() stateFrame {
 }
 func (h stateHead) digest() string { h.Revision = ""; return indexDigest(h) }
 func (h stateHead) valid() bool {
-	if h.Network != "mainnet" || h.Schema != 1 || h.Policy.ID == "" || h.Policy.KeyBytes < 8 || h.Policy.KeyBytes > 256 || h.Policy.Depth < 0 || h.Policy.Depth > 4096 || len(h.Frames) < 1 || len(h.Frames) > h.Policy.Depth+1 || h.Revision != h.digest() {
+	if h.Network != "mainnet" || h.Schema != 1 || h.Policy.ID == "" || h.Policy.KeyBytes < 8 || h.Policy.KeyBytes > 256 || h.Policy.Depth < 0 || h.Policy.Depth > maxStateUndo || len(h.Frames) < 1 || len(h.Frames) > h.Policy.Depth+1 || h.Revision != h.digest() {
 		return false
 	}
 	for i, f := range h.Frames {
@@ -129,8 +130,8 @@ type stateEdit struct {
 }
 
 func newStateBatch(db stateReader, h stateHead, p statePolicy) (*stateBatch, error) {
-	if len(h.Frames) > 0 {
-		if !h.valid() {
+	if len(h.Frames) > 0 || h.Revision != "" {
+		if !h.valid() && !h.configuredOnly() {
 			return nil, errStateData
 		}
 		if h.Policy != p {
@@ -363,12 +364,29 @@ func (b *stateBatch) rewind(ctx context.Context) error {
 	h.Frames = h.Frames[:len(h.Frames)-1]
 	return nil
 }
+
+// Keep the base frame but expire its incoming undo record. Increasing
+// depth preserves the real boundary and cannot fabricate missing history.
+func (b *stateBatch) resizeUndo(depth int) error {
+	if depth < 0 || depth > maxStateUndo || b.pending != nil || len(b.dirty) != 0 || len(b.logs) != 0 {
+		return errStateChanged
+	}
+	if drop := len(b.head.Frames) - depth - 1; drop > 0 {
+		for _, frame := range b.head.Frames[1 : drop+1] {
+			b.logs[frame.Height] = nil
+		}
+		b.head.Frames = b.head.Frames[drop:]
+	}
+	b.head.Policy.Depth = depth
+	return nil
+}
+
 func (b *stateBatch) encode(ctx context.Context) (*leveldb.Batch, error) {
 	if b.pending != nil {
 		return nil, errStateChanged
 	}
 	b.head.Revision = b.head.digest()
-	if !b.head.valid() {
+	if !b.head.valid() && !b.head.configuredOnly() {
 		return nil, errStateData
 	}
 	batch := new(leveldb.Batch)

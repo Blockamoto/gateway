@@ -260,6 +260,39 @@
 .tf-range-editor p[data-error=true]{color:var(--bad,#bf5746)}
 .tf-range-editor .tf-range-reset{margin-left:auto}
 .tf-live-editor{width:min(378px,95vw)}
+#index-timeline .tf-tracks .presentation-heading .tf-undo-open{
+  width:100%;display:flex;align-items:center;gap:6px;padding:0 0 0 4px;font-weight:500;cursor:pointer
+}
+.tf-undo-open svg{width:14px;height:14px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round}
+.tf-undo-open svg:first-child{color:#3BAF9C}
+.tf-undo-open .tf-undo-count{
+  margin-left:auto;min-width:0;color:var(--muted);background:var(--panel2);
+  border:1px solid var(--line);border-radius:4px;padding:1px 6px;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;font-size:10px;line-height:1.25;font-variant-numeric:tabular-nums
+}
+.tf-undo-open svg:last-child{width:10px;color:var(--muted)}
+.tf-tracks [data-managed-track] .presentation-lane canvas{cursor:crosshair}
+.tf-live-editor.tf-undo-editor{width:min(406px,96vw)}
+.tf-undo-editor .tf-undo-facts{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}
+.tf-undo-facts div{display:grid;gap:5px;padding:10px 12px;border:1px solid var(--line);border-radius:7px;background:var(--panel2);font-size:11px;color:var(--muted)}
+.tf-undo-facts strong{color:var(--text);font-size:16px;font-weight:600;font-variant-numeric:tabular-nums}
+.tf-undo-editor form{border-top:1px solid var(--line);margin-top:14px}
+.tf-undo-editor .tf-undo-help{display:flex;gap:6px;align-items:center;justify-content:space-between}
+.tf-undo-editor .tf-undo-help button{flex:none;white-space:nowrap;padding-inline:8px}
+.tf-undo-editor input#tf-undo-depth{width:90px;text-align:right;margin-left:auto}
+.tf-undo-editor .tf-undo-consent{justify-content:flex-start;align-items:flex-start;font-size:12px;line-height:1.45}
+.tf-undo-editor #tf-undo-agree{flex:0 0 16px;min-height:16px;height:16px;margin:2px 0 0;accent-color:var(--accent)}
+.tf-undo-editor #tf-undo-effect[data-warn=true],.tf-undo-editor #tf-undo-status[data-error=true]{color:var(--text);border-inline-start:3px solid var(--accent);padding-inline-start:8px}
+.tf-undo-editor #tf-undo-refresh{margin-right:auto}
+.tf-undo-editor #tf-undo-save:disabled{color:var(--muted);background:var(--panel2);border-color:var(--line)}
+.tf-undo-editor .tf-undo-facts[hidden],.tf-undo-editor .tf-undo-help[hidden]{display:none}
+@media(max-width:460px){
+  #index-timeline .tf-tracks .presentation-heading .tf-undo-open{gap:3px;padding-left:0}
+  .tf-undo-open .tf-undo-count{padding-inline:3px}
+  .tf-undo-editor .tf-undo-facts{gap:5px}
+  .tf-undo-facts div{padding:8px}
+  .tf-undo-facts strong{font-size:14px}
+}
 .tf-live-editor label{display:flex;align-items:center;gap:8px;justify-content:space-between;margin-top:14px;font-size:13px}
 .tf-live-editor input{box-sizing:border-box;font-variant-numeric:tabular-nums;min-width:0;width:40%}
 .tf-live-editor :is(label,p,button)[hidden]{display:none}

@@ -266,7 +266,7 @@ func TestHistorySparseValueReads(t *testing.T) {
 			tx := s.transactions[i]
 			for j := range tx.OutputCount {
 				n := int(tx.OutputStart + j)
-				val, e := d.amount(ctx, p, ref, currentCoin{Height: 1 + int64(i/1030), Tx: i % 1030}, j)
+				val, e := d.amount(ctx, p, ref, currentCoin{Height: 1 + int64(i/1030), Tx: i % 1030}, j, nil)
 				if s.prunedAt(n) && e != errPrunedOutput || !s.prunedAt(n) && (e != nil || val != uint64(n)) {
 					t.Fatal(i, j, n, dense, val, e)
 				}

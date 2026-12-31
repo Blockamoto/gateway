@@ -193,7 +193,7 @@ func (f *fieldRunner) catchUpTransactions(ctx context.Context) (bool, error) {
 	if e != nil {
 		return false, e
 	}
-	if e = f.replayTransactions(ctx, b, tip+1, end); e != nil {
+	if e = b.withAmountFiles(func() error { return f.replayTransactions(ctx, b, tip+1, end) }); e != nil {
 		return false, e
 	}
 	a := f.pin.app

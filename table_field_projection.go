@@ -140,7 +140,7 @@ func (f *fieldRunner) advanceProjections(ctx context.Context, c fieldCandidate) 
 			return errors.New(blocked)
 		}
 	} else {
-		err = f.stepColumn(ctx, c)
+		err = g.state.withAmountFiles(func() error { return f.stepColumn(ctx, c) })
 	}
 	if g.stateErr != nil {
 		if g.stateIndex < 0 {

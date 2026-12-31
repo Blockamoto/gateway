@@ -297,18 +297,26 @@ type txSection struct {
 
 func (s *txSection) Close() error { return s.file.Close() }
 
-func (p tableStorePin) section(name string, at int64, kind byte) (*txSection, error) {
+func (p tableStorePin) findFrame(name string, at int64, kind byte) (txRange, txSlot, error) {
 	if p.book == nil {
 		if e := p.pinTransactions(); e != nil {
-			return nil, e
+			return txRange{}, txSlot{}, e
 		}
 	}
 	v, s, ok, e := p.book.findSection(p, at, name, "", nil)
 	if e != nil {
-		return nil, e
+		return txRange{}, txSlot{}, e
 	}
 	if !ok || s.kind != kind || kind != txShape && kind != txTablePage && (at < s.from || at > s.to) {
-		return nil, errTableSegmentDamage
+		return txRange{}, txSlot{}, errTableSegmentDamage
+	}
+	return v, s, nil
+}
+
+func (p tableStorePin) section(name string, at int64, kind byte) (*txSection, error) {
+	v, s, e := p.findFrame(name, at, kind)
+	if e != nil {
+		return nil, e
 	}
 	f, e := p.openVolume(v)
 	if e != nil {

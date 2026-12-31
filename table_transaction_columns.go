@@ -122,7 +122,7 @@ func (p tableStorePin) checkRangeColumn(r tableSegmentRef) error {
 	}
 	return nil
 }
-func (p tableStorePin) amountSpan(ctx context.Context, ref tableSegmentRef, key string, off uint32, b []byte) error {
+func (w *amountFiles) span(ctx context.Context, p tableStorePin, ref tableSegmentRef, key string, off uint32, b []byte) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -133,15 +133,24 @@ func (p tableStorePin) amountSpan(ctx context.Context, ref tableSegmentRef, key 
 	if key == ref.Shape {
 		kind = txShape
 	}
-	s, err := p.section(key, ref.From, kind)
+	v, s, err := p.findFrame(key, ref.From, kind)
 	if err != nil {
 		return err
 	}
-	defer s.Close()
-	if int64(off)+int64(len(b)) > s.Size() || s.Size() > ref.Bytes {
+	if int64(off)+int64(len(b)) > s.size || s.size > ref.Bytes {
 		return errTableSegmentDamage
 	}
-	if _, e := s.ReadAt(b, int64(off)); e != nil {
+	f, err := w.open(p, v)
+	if err != nil {
+		return err
+	}
+	if w == nil {
+		defer f.Close()
+	}
+	if s.check(f) != nil {
+		return errTableSegmentDamage
+	}
+	if _, e := f.ReadAt(b, s.offset+txFrameBytes+int64(off)); e != nil {
 		return errTableSegmentDamage
 	}
 	return nil

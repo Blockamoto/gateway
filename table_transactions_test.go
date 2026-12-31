@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -348,5 +349,130 @@ func TestTransactionsReplayReusesOnlyOneRevision(t *testing.T) {
 		if e := os.Rename(moved, file); e != nil {
 			t.Fatal(e)
 		}
+	}
+}
+
+func TestRC12AmountReadsStayChecked(t *testing.T) {
+	a, _, blocks := readyFixture(t, 170)
+	fieldTest(t, a)
+	stateFillSources(t, a, blocks, -1)
+	p := buildOutputTracks(t, a, 170, transactionsValue, transactionsScript, locatorSpenders)
+	if err := p.pinTransactions(); err != nil {
+		t.Fatal(err)
+	}
+	r := transactionReader{pin: p, cache: &a.fieldRun.service.transactions}
+	b := stateBatch{source: &r}
+	at := currentCoin{Height: 170, Tx: 1}
+	read := func() {
+		t.Helper()
+		if got, err := r.amount(t.Context(), at, 1); err != nil || got != 4000000000 {
+			t.Fatal(got, err)
+		}
+	}
+	read()
+	ref, err := r.cache.at(t.Context(), &p.book.Columns[0], p, 170)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := r.cache.dir(ref)
+	if dir == nil {
+		t.Fatal("missing amount directory")
+	}
+	path, start, _ := testTxSpan(t, p, ref.Hash, ref.From, txColumns)
+	var borrowed *os.File
+	err = b.withAmountFiles(func() error {
+		for range 4 {
+			read()
+		}
+		if len(r.files.byID) != 1 {
+			t.Fatal("expected a single file")
+		}
+		for _, entry := range r.files.byID {
+			borrowed = entry.file
+		}
+		// An open file is not a cached amount. Mutating a previously read
+		// page must fail the next input's digest check.
+		flipTxByte(t, path, start+int64(dir.pages[dir.starts[170-ref.From]].values), 1)
+		_, err := r.amount(t.Context(), at, 1)
+		return err
+	})
+	if !errors.Is(err, errTableSegmentDamage) || r.files != nil {
+		t.Fatal("damage allowed", err)
+	}
+	if err = borrowed.Close(); !errors.Is(err, os.ErrClosed) {
+		t.Fatal("open handle after error", err)
+	}
+}
+
+func TestRC12AmountFileLifetime(t *testing.T) {
+	a, _, _ := readyFixture(t, 1)
+	p := windowPin(t, a)
+	if e := p.pinTransactions(); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.MkdirAll(p.rangesRoot(), 0700); e != nil {
+		t.Fatal(e)
+	}
+	var parts []txRange
+	for i := range amountFileLimit + 1 {
+		v := newTxRange(int64(i), int64(i))
+		h := v.header()
+		if e := os.WriteFile(p.rangePath(v), h[:], 0600); e != nil {
+			t.Fatal(e)
+		}
+		parts = append(parts, v)
+	}
+	b := stateBatch{source: &transactionReader{pin: p}}
+	for _, cancel := range []bool{false, true} {
+		var handles []*os.File
+		err := b.withAmountFiles(func() error {
+			w := b.source.files
+			for i, v := range parts {
+				if i == amountFileLimit {
+					// Bring the first entry to the front, evict the second.
+					if f, e := w.open(p, parts[0]); e != nil || f != handles[0] {
+						t.Fatal("warm read", e)
+					}
+				}
+				f, e := w.open(p, v)
+				if e != nil {
+					return e
+				}
+				handles = append(handles, f)
+				if len(w.byID) > amountFileLimit {
+					t.Fatal("unbounded opens")
+				}
+			}
+			if e := handles[1].Close(); !errors.Is(e, os.ErrClosed) {
+				t.Fatal("missed eviction", e)
+			}
+			if _, e := handles[0].Stat(); e != nil {
+				t.Fatal("evicted a recent part", e)
+			}
+			if cancel {
+				return context.Canceled
+			}
+			return nil
+		})
+		if cancel && !errors.Is(err, context.Canceled) || !cancel && err != nil || b.source.files != nil {
+			t.Fatal("handle lifetime", err)
+		}
+		for _, file := range handles {
+			if err = file.Close(); !errors.Is(err, os.ErrClosed) {
+				t.Fatal("open handle", err)
+			}
+		}
+	}
+	// Reopening the selected part at publication must detect a damaged
+	// generation header, even if no further reads are attempted.
+	err := b.withAmountFiles(func() error {
+		if _, e := b.source.files.open(p, parts[0]); e != nil {
+			return e
+		}
+		flipTxByte(t, p.rangePath(parts[0]), 0, 1)
+		return nil
+	})
+	if !errors.Is(err, errTableSegmentDamage) {
+		t.Fatal("accepted a changed file", err)
 	}
 }

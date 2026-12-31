@@ -172,7 +172,7 @@ func readTransactionSpan(ctx context.Context, path string, off uint32, dst []byt
 	return nil
 }
 
-func (d *valueDirectory) amount(ctx context.Context, p tableStorePin, ref tableSegmentRef, at currentCoin, vout uint32) (uint64, error) {
+func (d *valueDirectory) amount(ctx context.Context, p tableStorePin, ref tableSegmentRef, at currentCoin, vout uint32, files *amountFiles) (uint64, error) {
 	i := int(at.Height - ref.From)
 	if i < 0 || i+1 >= len(d.starts) || at.Tx < 0 {
 		return 0, errTableSegmentDamage
@@ -199,18 +199,18 @@ func (d *valueDirectory) amount(ctx context.Context, p tableStorePin, ref tableS
 	} else {
 		width = page.length / 8
 	}
-	b := make([]byte, int(page.size+page.length+maskSize))
-	if err := p.amountSpan(ctx, ref, shape, page.counts, b[:page.size]); err != nil {
+	b := files.buffer(int(page.size + page.length + maskSize))
+	if err := files.span(ctx, p, ref, shape, page.counts, b[:page.size]); err != nil {
 		return 0, err
 	}
 	if page.length != 0 {
-		if err := p.amountSpan(ctx, ref, ref.Hash, page.values, b[page.size:page.size+page.length]); err != nil {
+		if err := files.span(ctx, p, ref, ref.Hash, page.values, b[page.size:page.size+page.length]); err != nil {
 			return 0, err
 		}
 	}
 	mask := b[page.size+page.length:]
 	if maskSize > 0 {
-		if err := p.amountSpan(ctx, ref, ref.Hash, maskAt, mask); err != nil {
+		if err := files.span(ctx, p, ref, ref.Hash, maskAt, mask); err != nil {
 			return 0, err
 		}
 	}
@@ -333,6 +333,7 @@ func (c *transactionCache) at(ctx context.Context, h *tableSegmentHead, p tableS
 }
 
 type transactionReader struct {
+	files             *amountFiles
 	txKeys, spendKeys *replayKeys
 	cache             *transactionCache
 	pin               tableStorePin
@@ -355,7 +356,7 @@ func (r *transactionReader) amount(ctx context.Context, at currentCoin, vout uin
 			return 0, e
 		}
 		if d := r.cache.dir(ref); d != nil {
-			return d.amount(ctx, p, ref, at, vout)
+			return d.amount(ctx, p, ref, at, vout, r.files)
 		}
 		// A first use or a less common multi-field plan. The full column
 		// decoder needs the checked header chain while loading the chunk.

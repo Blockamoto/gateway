@@ -35,7 +35,7 @@ func (h stateHead) configuredOnly() bool {
 		h.Policy.Depth <= maxStateUndo && h.Revision == h.digest()
 }
 
-func loadStateFrames(db *leveldb.DB, raw []byte) (stateHead, error) {
+func loadStateFrames(db stateCursorReader, raw []byte) (stateHead, error) {
 	var m stateManifest
 	if len(raw) > 4096 || json.Unmarshal(raw, &m) != nil || m.Schema != 1 || m.Network != "mainnet" ||
 		m.Policy.Depth < 0 || m.Policy.Depth > maxStateUndo || m.First < 0 || m.Last > 1<<31-1 {
@@ -79,7 +79,7 @@ func loadStateFrames(db *leveldb.DB, raw []byte) (stateHead, error) {
 	return h, nil
 }
 
-func (b *stateBatch) saveFrames(batch *leveldb.Batch) error {
+func (b *stateBatch) saveFrames(batch leveldb.BatchReplay) error {
 	h := b.head
 	first, last := int64(0), h.tip().Height
 	if len(h.Frames) != 0 {

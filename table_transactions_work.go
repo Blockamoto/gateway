@@ -202,6 +202,13 @@ func (f *fieldRunner) catchUpTransactions(ctx context.Context) (bool, error) {
 	if e != nil {
 		return false, e
 	}
+	// Opening a state writer can register a new owner. Recheck every
+	// historical section without treating that catalogue-only registration
+	// as a change to the data used for this replay.
+	if next.Revision != f.source.pin.book.Revision {
+		next.States = f.source.pin.book.States
+		next.Revision = next.digest()
+	}
 	if next.Revision != f.source.pin.book.Revision {
 		return false, errStateChanged
 	}

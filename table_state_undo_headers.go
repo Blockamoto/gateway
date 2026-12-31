@@ -64,7 +64,7 @@ func (f *fieldRunner) prepareUndoHeaders(ctx context.Context) error {
 // Preserve the detached suffix on rewind. A later publication replaces
 // it or expires its base. A base never moves backwards, bounding the
 // stored interval to maxStateUndo headers across repeated rewinds.
-func (b *stateBatch) saveUndoHeaders(ctx context.Context, p tableStorePin, batch *leveldb.Batch) error {
+func (b *stateBatch) saveUndoHeaders(ctx context.Context, p tableStorePin, batch leveldb.BatchReplay) error {
 	h := b.head
 	if !h.Policy.positionsOnly() || len(h.Frames) == 0 {
 		return nil

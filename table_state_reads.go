@@ -32,7 +32,9 @@ func (b *stateBatch) readQueue(ctx context.Context, rows int) *stateReadQueue {
 	q := &stateReadQueue{ctx: ctx, batch: b}
 	// Only the engine's database reader guarantees concurrent reads. Tiny
 	// transitions and alternate readers use the ordinary synchronous path.
-	if _, ok := b.base.(*leveldb.DB); ok && rows >= 128 {
+	_, local := b.base.(*leveldb.DB)
+	_, scoped := b.base.(*statePartition)
+	if (local || scoped) && rows >= 128 {
 		q.readers = min(8, runtime.GOMAXPROCS(0))
 		if q.readers > 1 {
 			q.steps = make([]stateReadStep, 0, min(rows, stateReadWindow))

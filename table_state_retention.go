@@ -52,11 +52,12 @@ type stateFrame struct {
 	Receipt string
 }
 type stateHead struct {
-	Schema   int
-	Network  string
-	Policy   statePolicy
-	Frames   []stateFrame
-	Revision string
+	Schema       int
+	Network      string
+	Policy       statePolicy
+	Frames       []stateFrame
+	Revision     string
+	logicalBytes int64 // Scoped key plus value bytes. Excluded from the chain receipt.
 }
 
 func (h stateHead) tip() stateFrame {
@@ -83,7 +84,7 @@ type stateReader interface {
 	Get([]byte, *opt.ReadOptions) ([]byte, error)
 }
 
-func readStateHead(db *leveldb.DB) (h stateHead, err error) {
+func readStateHead(db stateCursorReader) (h stateHead, err error) {
 	raw, err := db.Get(stateHeadKey, nil)
 	if errors.Is(err, leveldb.ErrNotFound) {
 		// A brand new set is empty. Other rows without an anchor must
@@ -107,18 +108,19 @@ func undoKey(height int64) []byte { return binary.BigEndian.AppendUint32([]byte{
 // the next block. Nothing reaches readers until all rows and the new head
 // are in a single synchronous write. nil means remove, never the amount zero.
 type stateBatch struct {
-	history map[string][]byte
-	source  *transactionReader
-	amounts map[string]uint64 // pending outputs only; never journalled
-	program *indexProgram
-	base    stateReader
-	start   string
-	head    stateHead
-	prior   []stateFrame
-	dirty   map[string]stateEdit
-	logs    map[int64][]byte
-	charge  int64
-	pending *stateTransition
+	history    map[string][]byte
+	source     *transactionReader
+	amounts    map[string]uint64 // pending outputs only; never journalled
+	program    *indexProgram
+	base       stateReader
+	start      string
+	head       stateHead
+	prior      []stateFrame
+	dirty      map[string]stateEdit
+	logs       map[int64][]byte
+	charge     int64
+	valueDelta int64
+	pending    *stateTransition
 }
 
 // An outpoint created and spent in different blocks of one pending batch
@@ -239,6 +241,7 @@ func (t *stateTransition) set(k string, before, after []byte) error {
 		}
 		t.frame.Rows--
 	}
+	b.valueDelta += int64(len(after) - len(before))
 	b.dirty[k] = stateEdit{value: after, fresh: prior.fresh || !staged && before == nil}
 	return nil
 }
@@ -356,6 +359,7 @@ func (b *stateBatch) rewind(ctx context.Context) error {
 		if n != 0 {
 			change.before = data[:int(n)]
 		}
+		b.valueDelta += int64(len(change.before) - len(after))
 		changes = append(changes, change)
 		data = data[int(n):]
 	}
@@ -395,17 +399,24 @@ func (b *stateBatch) resizeUndo(depth int) error {
 }
 
 func (b *stateBatch) encode(ctx context.Context) (*leveldb.Batch, error) {
+	batch := new(leveldb.Batch)
+	if err := b.encodeTo(ctx, batch); err != nil {
+		return nil, err
+	}
+	return batch, nil
+}
+func (b *stateBatch) encodeTo(ctx context.Context, batch leveldb.BatchReplay) error {
 	if b.pending != nil {
-		return nil, errStateChanged
+		return errStateChanged
 	}
 	b.head.Revision = b.head.digest()
 	if !b.head.valid() && !b.head.configuredOnly() {
-		return nil, errStateData
+		return errStateData
 	}
-	batch := new(leveldb.Batch)
+
 	for k, edit := range b.dirty {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return err
 		}
 		if edit.value == nil {
 			batch.Delete([]byte(k))
@@ -415,7 +426,7 @@ func (b *stateBatch) encode(ctx context.Context) (*leveldb.Batch, error) {
 	}
 	for k, v := range b.history {
 		if e := ctx.Err(); e != nil {
-			return nil, e
+			return e
 		}
 		if v == nil {
 			batch.Delete([]byte(k))
@@ -431,7 +442,7 @@ func (b *stateBatch) encode(ctx context.Context) (*leveldb.Batch, error) {
 		}
 	}
 	if e := b.saveFrames(batch); e != nil {
-		return nil, e
+		return e
 	}
-	return batch, nil
+	return nil
 }

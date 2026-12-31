@@ -155,7 +155,9 @@ func (a *app) readCoinReport(ctx context.Context, q *coinRequest, revision strin
 		}
 		// The Timeline reports disk usage. Browsing a page only needs the
 		// saved checkpoint and its keys, even on a multi-file store.
-		if page == nil {
+		if page == nil && !p.legacyTransactions {
+			r.Bytes = h.logicalBytes
+		} else if page == nil {
 			n, e := managedBytes(ctx, statePath(p))
 			if errors.Is(e, os.ErrNotExist) {
 				// A compaction can retire a file between enumeration and stat.

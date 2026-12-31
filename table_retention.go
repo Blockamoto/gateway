@@ -231,7 +231,7 @@ func (p tableStorePin) planRetention(ctx context.Context, q retentionRequest, ma
 	list := q.Action == "list"
 	out.locatorPin = p
 	if list || slices.ContainsFunc(q.Tracks, statefulID) {
-		d, e := inspectState(ctx, p)
+		d, e := p.reviewStateFiles(ctx)
 		if e != nil {
 			if !list {
 				return out, e

@@ -115,12 +115,20 @@ func TestKeyedExternalUnspentParity(t *testing.T) {
 	if original.Height != 170 || original.Rows != 171 || original.Sum != "850000000000" || original.Depth != 6 || original.Earliest != 164 {
 		t.Fatal(original)
 	}
-	// Check the absence of a built-in database and entire Transactions index.
+	// The custom owner has its own prefix. Native history and membership
+	// must still be empty even though the underlying files are shared.
 	p := windowPin(t, a)
-	for _, path := range []string{statePath(p), p.transactionsPath()} {
-		if _, e := os.Stat(path); !os.IsNotExist(e) {
-			t.Fatal("a custom recipe touched built-in storage", path)
+	directory, readErr := p.transactionBook()
+	if readErr != nil || len(directory.States) != 1 || directory.States[0].Recipe != coin.Revision || len(directory.Ranges) != 0 || len(directory.Columns) != 0 || len(directory.Spends.Pieces) != 0 {
+		t.Fatal("unexpected native results", readErr)
+	}
+	if e := p.readCoins(t.Context(), func(d *tableStateDB, h stateHead) error {
+		if d != nil || h.Revision != "" {
+			t.Fatal("custom data leaked into Chain State")
 		}
+		return nil
+	}); e != nil {
+		t.Fatal(e)
 	}
 	tracks := []string{locatorSpenders, transactionsValue, transactionsScript}
 	buildOutputTracks(t, a, 170, tracks...)

@@ -172,7 +172,9 @@ func (a *app) readKeyedReport(ctx context.Context, revision string, q *keyedQuer
 		}
 		if h.Revision != "" {
 			r.Revision = h.Revision
-			if q == nil {
+			if q == nil && !p.legacyTransactions {
+				r.Bytes = h.logicalBytes
+			} else if q == nil {
 				size, e := managedBytes(ctx, statePath(p))
 				if errors.Is(e, os.ErrNotExist) {
 					size, e = managedBytes(ctx, statePath(p))

@@ -29,16 +29,24 @@ const stateOwnerText = "Gateway Table current outputs\nmainnet\n1\n"
 var stateFileName = regexp.MustCompile("^(gateway-state-v1|removing-state-v1|LOCK|LOG(\\.old)?|CURRENT(\\.bak|\\.[0-9]+)?|MANIFEST-[0-9]{6,}|[0-9]{6,}\\.(log|ldb|tmp))$")
 
 func statePath(p tableStorePin) string {
+	if !p.legacyTransactions {
+		return filepath.Join(p.transactionsRoot(), "state-v2")
+	}
 	if p.programs[keyedTrack] != nil {
 		return filepath.Join(p.indexDataRoot(keyedTrack), "current-v1")
-	}
-	if !p.legacyTransactions && p.programs[coinTrack] == nil {
-		return filepath.Join(p.transactionsRoot(), "unspent")
 	}
 	return filepath.Join(p.indexDataRoot(coinTrack), "utxo-v1")
 }
 
+func (p tableStorePin) stateMarker() string {
+	if p.legacyTransactions {
+		return stateOwnerText
+	}
+	return "Gateway shared index state\nmainnet\n2\n"
+}
+
 type stateInventory struct {
+	scope    *partitionReceipt
 	Removing bool
 	root     os.FileInfo
 	files    []os.FileInfo
@@ -48,7 +56,12 @@ type stateInventory struct {
 	Size     int64
 }
 
-func (d stateInventory) revision() string { return indexDigest(d) }
+func (d stateInventory) revision() string {
+	if d.scope != nil {
+		return d.scope.Checksum
+	}
+	return indexDigest(d)
+}
 
 // Hold the folder lock throughout review/removal. Do not treat an arbitrary
 // directory or a foreign LevelDB as an empty or disposable index.
@@ -77,7 +90,7 @@ func inspectState(ctx context.Context, p tableStorePin) (stateInventory, error) 
 		owner, e = recipeStoreReadBounded(filepath.Join(path, stateRemoving), 128)
 		d.Removing = true
 	}
-	if e != nil || string(owner) != stateOwnerText {
+	if e != nil || string(owner) != p.stateMarker() {
 		return d, fmt.Errorf("unrecognised UTXO Set folder. Keep its contents and check the index location")
 	}
 	for _, f := range files {
@@ -180,25 +193,25 @@ func (w *stateWriter) Write(b []byte) (int, error) {
 }
 
 type tableStateDB struct {
-	db    *leveldb.DB
+	db    *statePartition
 	files *stateStorage
 	// A settings write may borrow the active runner’s handle. Force that
 	// runner to reopen it before trusting an ambiguous sync result.
-	syncFailed atomic.Bool
+	syncFailed *atomic.Bool
 }
 
 func (d *tableStateDB) close() error {
 	if d == nil {
 		return nil
 	}
-	e := d.db.Close()
+	e := d.db.raw.Close()
 	return errors.Join(e, d.files.Close())
 }
 func (d *tableStateDB) check(p tableStorePin) error {
 	if d.syncFailed.Load() {
 		return fmt.Errorf("%w: reopen Chain State to verify the last write", errStateSync)
 	}
-	if d.files.dir != statePath(p) || !os.SameFile(d.files.pin.info, p.info) {
+	if d.db.owner != p.owner() || d.files.dir != statePath(p) || !os.SameFile(d.files.pin.info, p.info) {
 		return errStateChanged
 	}
 	return d.files.check()
@@ -244,8 +257,17 @@ func openTableState(ctx context.Context, p tableStorePin, write bool) (*tableSta
 			return nil, e
 		}
 		ticket.finish(0)
+	}
+	prefix, e := p.statePrefix(ctx, write)
+	if e != nil {
+		return nil, e
+	}
+	if !p.legacyTransactions && len(prefix) == 0 {
+		return nil, nil
+	}
+	if write {
 		if len(inv.Names) == 0 {
-			if e = p.save(ctx, filepath.Join(path, stateOwnerFile), []byte(stateOwnerText)); e != nil {
+			if e = p.save(ctx, filepath.Join(path, stateOwnerFile), []byte(p.stateMarker())); e != nil {
 				return nil, e
 			}
 		}
@@ -312,7 +334,7 @@ func openTableState(ctx context.Context, p tableStorePin, write bool) (*tableSta
 		file.Close()
 		return nil, fmt.Errorf("open UTXO Set: %w", e)
 	}
-	d := &tableStateDB{db: db, files: st}
+	d := &tableStateDB{db: &statePartition{raw: db, prefix: prefix, owner: p.owner()}, files: st, syncFailed: new(atomic.Bool)}
 	if write {
 		p.app.refreshIndexUsage()
 	}
@@ -329,6 +351,7 @@ func openTableState(ctx context.Context, p tableStorePin, write bool) (*tableSta
 type tableStateSlot struct {
 	mu      sync.Mutex
 	writer  *tableStateDB
+	owners  map[stateOwner]bool
 	preview *statePreview
 }
 
@@ -338,6 +361,7 @@ type tableStateSlot struct {
 // writes read the database even when a preview exists.
 type statePreview struct {
 	dir, revision string
+	owner         stateOwner
 	root          os.FileInfo
 	until         time.Time
 	head          stateHead
@@ -369,9 +393,12 @@ func (p tableStorePin) readCoinData(ctx context.Context, preview bool, read func
 	slot := p.coinSlot()
 	slot.mu.Lock()
 	defer slot.mu.Unlock()
-	d := slot.writer
-	if d != nil && d.files.dir != statePath(p) {
-		d = nil
+	d, e := slot.borrow(ctx, p, false)
+	if e != nil {
+		return e
+	}
+	if d == nil && slot.writer != nil && slot.writer.files.dir == statePath(p) {
+		return read(nil, stateHead{})
 	}
 	var next *statePreview
 	if d == nil {
@@ -386,12 +413,12 @@ func (p tableStorePin) readCoinData(ctx context.Context, preview bool, read func
 				return read(nil, stateHead{})
 			}
 			path, rev := statePath(p), inv.revision()
-			if last := slot.preview; last != nil && last.dir == path && time.Now().Before(last.until) &&
+			if last := slot.preview; last != nil && last.owner == p.owner() && last.dir == path && time.Now().Before(last.until) &&
 				last.revision == rev && os.SameFile(last.root, inv.root) {
 				return read(nil, last.head)
 			}
 			slot.preview = nil
-			next = &statePreview{dir: path, revision: rev, root: inv.root}
+			next = &statePreview{dir: path, owner: p.owner(), revision: rev, root: inv.root}
 		}
 		var e error
 		if d, e = openTableState(ctx, p, false); e != nil {
@@ -405,7 +432,7 @@ func (p tableStorePin) readCoinData(ctx context.Context, preview bool, read func
 	if e := d.check(p); e != nil {
 		return e
 	}
-	h, e := readStateHead(d.db)
+	h, e := d.head()
 	if e != nil {
 		return e
 	}
@@ -427,20 +454,33 @@ func (f *fieldRunner) openCoins(ctx context.Context) (*stateBatch, error) {
 		return nil, e
 	}
 	if f.coinStore == nil {
-		if slot.writer != nil {
+		if slot.owners[p.owner()] {
 			return nil, errStateChanged
 		}
 		slot.preview = nil
-		d, e := openTableState(ctx, p, true)
+		d, e := slot.borrow(ctx, p, true)
 		if e != nil {
 			return nil, e
 		}
-		f.coinStore, slot.writer = d, d
+		if d == nil {
+			if slot.writer != nil {
+				return nil, errStateChanged
+			}
+			if d, e = openTableState(ctx, p, true); e != nil {
+				return nil, e
+			}
+			slot.writer = d
+		}
+		if slot.owners == nil {
+			slot.owners = make(map[stateOwner]bool)
+		}
+		slot.owners[p.owner()] = true
+		f.coinStore = d
 	}
 	if e := f.coinStore.check(p); e != nil {
 		return nil, e
 	}
-	h, e := readStateHead(f.coinStore.db)
+	h, e := f.coinStore.head()
 	if e != nil {
 		return nil, e
 	}
@@ -472,7 +512,12 @@ func (f *fieldRunner) closeCoins() {
 	slot := f.pin.coinSlot()
 	slot.mu.Lock()
 	defer slot.mu.Unlock()
-	if err := f.coinStore.close(); err != nil {
+	delete(slot.owners, f.coinStore.db.owner)
+	f.coinStore = nil
+	if len(slot.owners) > 0 {
+		return
+	}
+	if err := slot.writer.close(); err != nil {
 		for i := range f.view.Tracks {
 			if t := &f.view.Tracks[i]; statefulID(t.ID) {
 				t.Message = err.Error()
@@ -482,7 +527,6 @@ func (f *fieldRunner) closeCoins() {
 		}
 	}
 	slot.writer = nil
-	f.coinStore = nil
 	f.pin.app.refreshIndexUsage()
 }
 
@@ -513,18 +557,15 @@ func (d *tableStateDB) writeStateBatch(ctx context.Context, p tableStorePin, b *
 	if e := d.check(p); e != nil {
 		return e
 	}
-	old, e := readStateHead(d.db)
+	old, e := d.head()
 	if e != nil {
 		return e
 	}
 	if old.Revision != b.start {
 		return errStateChanged
 	}
-	batch, e := b.encode(ctx)
+	batch, e := d.db.encode(ctx, p, b, old)
 	if e != nil {
-		return e
-	}
-	if e = b.saveUndoHeaders(ctx, p, batch); e != nil {
 		return e
 	}
 	size := int64(len(batch.Dump()))
@@ -542,7 +583,7 @@ func (d *tableStateDB) writeStateBatch(ctx context.Context, p tableStorePin, b *
 	if e = ctx.Err(); e != nil {
 		return e
 	}
-	if e = d.db.Write(batch, &opt.WriteOptions{Sync: true}); e != nil {
+	if e = d.db.raw.Write(batch, &opt.WriteOptions{Sync: true}); e != nil {
 		d.syncFailed.Store(true)
 		return fmt.Errorf("%w: %w", errStateSync, e)
 	}
@@ -553,8 +594,11 @@ func (d *tableStateDB) writeStateBatch(ctx context.Context, p tableStorePin, b *
 // interrupted deletion is reviewable again, never mistaken for a valid
 // checkpoint. Only files checked at confirmation are eligible for release.
 func (d stateInventory) remove(ctx context.Context, p tableStorePin) error {
-	if e := p.writable(); e != nil {
-		return e
+	if err := p.writable(); err != nil {
+		return err
+	}
+	if !p.legacyTransactions {
+		return d.clearOwner(ctx, p)
 	}
 	slot := p.coinSlot()
 	slot.mu.Lock()

@@ -63,7 +63,7 @@ func (p tableStorePin) indexDataRoot(id string) string {
 	return root
 }
 func (p tableStorePin) coinSlot() *tableStateSlot {
-	if p.customState() != nil {
+	if p.legacyTransactions && p.customState() != nil {
 		return &p.app.recipeOutputs
 	}
 	return &p.app.currentOutputs

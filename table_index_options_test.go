@@ -67,8 +67,8 @@ func TestRecipeOptionsHistoryUndo(t *testing.T) {
 	lean := streamSave(t, h, d)
 	d.Answers["rewards"] = false
 	plain := streamSave(t, h, d)
-	if full.Revision == lean.Revision || plain.Revision == lean.Revision || full.Path == lean.Path {
-		t.Fatal("answers share storage")
+	if full.Revision == lean.Revision || plain.Revision == lean.Revision || full.Path != lean.Path {
+		t.Fatal("expected distinct revisions in a single physical store")
 	}
 	streamCall(t, h, "", streamQuery{Action: "save", Definition: &d, ID: lean.ID, Revision: lean.Revision}, 409, nil)
 	zero := "0"

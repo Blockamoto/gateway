@@ -162,9 +162,9 @@ func (s *tableSegments) resizeIndexUndo(ctx context.Context, q stateUndoRequest,
 	slot.mu.Lock()
 	defer slot.mu.Unlock()
 	slot.preview = nil
-	d := slot.writer
-	if d != nil && d.files.dir != statePath(p) {
-		d = nil
+	d, e := slot.borrow(ctx, p, true)
+	if e != nil {
+		return e
 	}
 	if d == nil {
 		d, e = openTableState(ctx, p, true)

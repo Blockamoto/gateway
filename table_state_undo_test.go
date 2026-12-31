@@ -50,8 +50,8 @@ func TestStateUndoTrackEmpty(t *testing.T) {
 		t.Fatal(saved)
 	}
 	resizeUndoTest(t, h, r, 6, 0, 409)
-	if _, e := os.Stat(p.transactionsPath()); !os.IsNotExist(e) {
-		t.Fatal("depth created transaction history", e)
+	if b, e := p.transactionBook(); e != nil || len(b.Ranges) != 0 || len(b.Columns) != 0 || len(b.Spends.Pieces) != 0 || len(b.States) != 1 {
+		t.Fatal("depth created history or failed to register the state owner", e)
 	}
 	stateFillSources(t, a, blocks, -1)
 	buildOutputTracks(t, a, 170, locatorSpenders, transactionsValue, transactionsScript)

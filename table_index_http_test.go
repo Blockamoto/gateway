@@ -37,7 +37,7 @@ func streamSave(t *testing.T, h http.Handler, d streamDefinition) streamCard {
 	var c streamCard
 	q := streamQuery{Action: "check", Definition: &d}
 	streamCall(t, h, "", q, 200, &c)
-	matches := strings.Contains(c.Path, "/"+copyDirectory+"/"+revisionFolder(c.Revision)+"/")
+	matches := strings.HasSuffix(c.Path, "/"+transactionsDirectory+"/state-v2")
 	if isLocator(c.ID) {
 		matches = strings.HasSuffix(c.Path, "/"+transactionsDirectory+"/ranges")
 	}

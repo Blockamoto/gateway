@@ -104,10 +104,11 @@ func TestTablePeerPolicyOfflineLiveCatchup(t *testing.T) {
 	raw := rawRunRequest(t, a, 0, 2)
 	raw.Follow = true
 	var tracks []fieldRunTrack
-	for _, id := range append([]string{coinTrack}, locatorIDs[:]...) {
+	// Chain State follows the three Transactions fields. Let the
+	// controller derive it from their common continuous checkpoint.
+	for _, id := range append([]string{transactionsValue, transactionsScript}, locatorIDs[:]...) {
 		x := fieldSelect(t, a, id, 0, 2, true)
 		x.AllowPeers = true
-		x.Amounts, x.Scripts = id == coinTrack, id == coinTrack
 		tracks = append(tracks, x)
 	}
 	fieldPost(t, mux, fieldRunRequest{Action: "start", Raw: &raw, Tracks: tracks}, 200)
@@ -160,6 +161,9 @@ func TestTablePeerPolicyOfflineLiveCatchup(t *testing.T) {
 	saved := a.rawRange.snapshot()
 	if saved.ID != waiting.ID || last.ID != initial.ID || saved.Through != 3 || timelinePeerRequests(a) != 2 {
 		t.Fatal("wrong admission or duplicate download", saved, last)
+	}
+	if tip := checkedTipTest(t, a).tip(); tip.Height != 3 {
+		t.Fatal("Chain State did not follow the reconnected tracks", tip)
 	}
 }
 

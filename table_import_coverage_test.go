@@ -175,4 +175,24 @@ func TestTableImportMultipleSecondaryBatches(t *testing.T) {
 			t.Fatalf("wrong lookup for page %d", i)
 		}
 	}
+	// Verify through the same store as a real search. A good manifest
+	// cannot vouch for a damaged page of the last lookup shard.
+	book, err := pin.transactionBook()
+	import079TestMust(t, err)
+	checked := 0
+	for _, r := range book.Results {
+		if r.kind() == txKeyShard {
+			checked++
+			if checked == tableSegmentPageSize+2 {
+				f := fixtureBlob(t, pin, r.Section)
+				f.change(t, f.size-1)
+				if err = j.indexImportedKeys(); err == nil {
+					t.Fatal("accepted changed search bytes")
+				}
+			}
+		}
+	}
+	if checked != tableSegmentPageSize+2 {
+		t.Fatal("missing shared lookup pieces", checked)
+	}
 }

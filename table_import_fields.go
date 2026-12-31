@@ -24,6 +24,16 @@ func import079CloseWatches(s *tableSegments) {
 		}
 		*seal = segmentSeal{}
 	}
+	// A range seal borrows its watch from the shared directory cache.
+	// The offline importer owns this app. Close that watch before
+	// publishing the checked folder, including after a verify-only pass.
+	c := &s.app.txFiles
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.guard != nil {
+		c.guard.close()
+	}
+	c.guard, c.epoch, c.byName = nil, nil, nil
 }
 
 type import079Segment struct {
@@ -328,7 +338,7 @@ func (j *import079Job) verifyLookup(src secondarySource, table, field string, in
 				}
 			}
 			return nil
-		}); err != nil {
+		}, keyStore{pin, m}); err != nil {
 			return fmt.Errorf("read %s.%s lookup part %d: %w", table, field, i+1, err)
 		}
 		rows += int64(part.Rows)
@@ -341,7 +351,10 @@ func (j *import079Job) verifyLookup(src secondarySource, table, field string, in
 	return pin.check()
 }
 func import079VerifySources(ctx context.Context, a *app, st import079Segment) error {
-	service := newTableSegments(a)
+	// This independent cold read must not borrow the writer's verified
+	// prefixes or close its range watch when the verification completes.
+	reader := &app{dataDir: a.dataDir, headersPath: a.headersPath, sourcesOnly: a.sourcesOnly, settings: appSettings{NetworkDisabled: true, HeadersPaused: true, CoreDisabled: true, CoreMountDisabled: true}}
+	service := newTableSegments(reader)
 	defer import079CloseWatches(service)
 	var checked int
 	n := tableResumeMaxChunks

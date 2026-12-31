@@ -994,7 +994,7 @@ window.GatewayTableFormulas=(()=>{
       const indexes=node('div',null,'tf-actions');
       indexes.append(button('open-index-recipes','Index recipes',()=>{
         recipes.close();doc.dispatchEvent(new window.CustomEvent('gateway:index-recipes'));
-      },'Inspect or copy the locator, spender and UTXO definitions'));
+      },'Create a Timeline track or an independent index'));
       recipes.append(indexes);
     }
     function openRecipe(){

@@ -115,6 +115,10 @@ func (a *app) readCoinReport(ctx context.Context, q *coinRequest, revision strin
 		if e = p.pinTransactions(); e != nil {
 			return fail(e)
 		}
+		if !p.book.hasRole(coinTrack) {
+			r.Message = "Create a Chain State definition in Index recipes to derive the unspent set."
+			return r
+		}
 		end := p.book.commonThrough()
 		r.Derived = true
 		r.SourceHeight = &end

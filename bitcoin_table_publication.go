@@ -73,6 +73,7 @@ type tableStorePin struct {
 	txWrite            *txRangeWrite
 	txFields           bool
 	programs           indexBindings
+	roles              indexBindings // public Timeline consumers, independent of private recipe runs
 	namespace          string
 	app                *app
 	path               string

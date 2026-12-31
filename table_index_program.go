@@ -69,6 +69,7 @@ var indexV1Contract = indexDigest(struct {
 }{indexLanguage, wireFunctions.source, eventVariables, "u64-checked/v1;zero-based/full-block;absent=error;bitcoin-display-hash;txid=nonwitness;coin-key=wire+be32;row-order=wire;loc=3LE-v4;state=1"})
 
 type indexProgram struct {
+	timeline                                                                                                    bool // user definition supplies an exact Timeline result
 	options                                                                                                     []indexOption
 	keyed                                                                                                       *keyedProgram
 	definition                                                                                                  streamDefinition
@@ -104,6 +105,15 @@ func (p tableStorePin) program(id string) *indexProgram {
 	if plan := p.programs[id]; plan != nil {
 		return plan
 	}
+	if p.roles != nil {
+		return p.roles[id]
+	}
+	if p.fromSources() {
+		return nil
+	}
+	if id == timelineColumns {
+		return outputColumnProgram
+	}
 	return reviewedPrograms[id]
 }
 
@@ -112,12 +122,18 @@ func compileIndex(d streamDefinition) (*indexProgram, error) {
 }
 
 func compileBoundStream(d streamDefinition, columns bool) (*indexProgram, error) {
+	return bindIndexEvents(d, columns, false)
+}
+func bindIndexEvents(d streamDefinition, columns, replay bool) (*indexProgram, error) {
 	if d.Format != indexLanguage || strings.TrimSpace(d.Name) == "" || utf8.RuneCountInString(d.Name) > 70 || strings.ContainsAny(d.Name, "\x00\n\r\t") {
 		return nil, errors.New("give this revision a short name and a supported recipe format")
 	}
 	lib, e := tableexpr.New(d.Functions)
 	if e != nil {
 		return nil, e
+	}
+	if replay {
+		lib = lib.EventsOnly()
 	}
 	p := &indexProgram{definition: d}
 	p.hash = indexDigest(struct {
@@ -142,6 +158,16 @@ func compileBoundStream(d streamDefinition, columns bool) (*indexProgram, error)
 		}
 		variables := map[string]int{}
 		for _, n := range slots {
+			if replay {
+				switch n {
+				case rvTxBefore, rvTxStart, rvHasWitness, rvInputBytes, rvPriorInput, rvPriorOutput:
+					continue
+				case rvScriptAt:
+					if field != "script_start" {
+						continue
+					}
+				}
+			}
 			if n == rvOutputStart {
 				variables["output_start"] = n
 				continue

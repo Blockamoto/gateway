@@ -130,6 +130,9 @@ func (s *tableSegments) resizeIndexUndo(ctx context.Context, q stateUndoRequest,
 		if e = p.pinTransactions(); e != nil {
 			return e
 		}
+		if !p.book.hasRole(coinTrack) {
+			return errMissingRole
+		}
 	}
 	var head stateHead
 	if e = p.readCoins(ctx, func(_ *tableStateDB, h stateHead) error { head = h; return nil }); e != nil {

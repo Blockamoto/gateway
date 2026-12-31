@@ -80,7 +80,9 @@ func (prog *indexProgram) card(reviewed bool) streamCard {
 		p.programs = indexBindings{prog.id: prog}
 	}
 	path := statePath(p)
-	if isLocator(prog.id) {
+	if prog.id == timelineColumns {
+		path = p.rangesRoot()
+	} else if isLocator(prog.id) {
 		path = locatorPath(p, prog.id, "")
 		if p.packedLocator(prog.id) {
 			path = p.rangesRoot()

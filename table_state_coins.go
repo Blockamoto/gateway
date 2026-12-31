@@ -175,6 +175,9 @@ func (batch *stateBatch) orderedCoinProjection(ctx context.Context, b *blockView
 		}
 		r.input(i, in)
 		spending := plan.spend(&r.Row) != 0
+		if plan.timeline && spending == tx.Coinbase {
+			return errTimelineResult
+		}
 		if !spending || r.Err != nil {
 			r.V[rvPriorInput] += uint64(in.wireBytes)
 			return r.Err
@@ -184,6 +187,9 @@ func (batch *stateBatch) orderedCoinProjection(ctx context.Context, b *blockView
 			return e
 		}
 		r.V[rvPriorInput] += uint64(in.wireBytes)
+		if plan.timeline && prev != in.PrevVout {
+			return errTimelineResult
+		}
 		k, e := coinKey(in.PrevTxID, prev)
 		if e != nil {
 			return e
@@ -204,6 +210,9 @@ func (batch *stateBatch) orderedCoinProjection(ctx context.Context, b *blockView
 			allowed := plan.allowed(&checks)
 			if checks.Err != nil {
 				return checks.Err
+			}
+			if plan.timeline && (allowed != 0) != (old.Tx != 0 || b.Height-old.Height >= 100) {
+				return errTimelineResult
 			}
 			if allowed == 0 {
 				return fmt.Errorf("immature coinbase in transaction %d, input %d", tx.Index, i)
@@ -228,6 +237,12 @@ func (batch *stateBatch) orderedCoinProjection(ctx context.Context, b *blockView
 		}
 		outs += amount
 		keep := plan.include(&r.Row) != 0
+		if plan.timeline {
+			length := len(out.ScriptPubKey) / 2
+			if out.scriptOffset < 0 || out.scriptOffset > len(r.Raw)-length || amount != out.ValueSats || keep != bitcoinOutputEligible(b.Height, r.Raw[out.scriptOffset:out.scriptOffset+length]) {
+				return errTimelineResult
+			}
+		}
 		if !keep || r.Err != nil {
 			r.V[rvPriorOutput] += uint64(out.wireBytes)
 			return r.Err
@@ -240,6 +255,9 @@ func (batch *stateBatch) orderedCoinProjection(ctx context.Context, b *blockView
 		r.V[rvPriorOutput] += uint64(out.wireBytes)
 		if r.Err != nil || at > uint64(len(r.Raw)) || length > uint64(len(r.Raw))-at {
 			return tableexpr.ErrBounds
+		}
+		if plan.timeline && (number != uint32(i) || at != uint64(out.scriptOffset) || length != uint64(len(out.ScriptPubKey)/2)) {
+			return errTimelineResult
 		}
 		script := r.Raw[at : at+length]
 		if b.Height == 0 || p.Scripts && !bitcoinOutputEligible(b.Height, script) {
@@ -293,6 +311,9 @@ func (batch *stateBatch) orderedCoinProjection(ctx context.Context, b *blockView
 			balanced := plan.balanced(&checks)
 			if checks.Err != nil {
 				return checks.Err
+			}
+			if plan.timeline && (balanced != 0) != (total <= ins) {
+				return errTimelineResult
 			}
 			if balanced == 0 || total > ins || ins-total > utxoMaxMoney-fees {
 				return fmt.Errorf("transaction %d spends more than its inputs or exceeds the fee limit", tx.Index)

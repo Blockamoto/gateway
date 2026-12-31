@@ -1,6 +1,6 @@
 'use strict';
-// Table index recipes. Editing is local until Check and Save. A reviewed
-// definition has no write controls here. Copies get a separate result root.
+// Table index recipes. Editing is local until Check and Save. Reviewed
+// definitions can be assigned to compatible empty tracks or saved as private revisions.
 (function(win){
   const route='/api/v1/table/index-recipes';
   const text=n=>Number(n).toLocaleString('en-US');
@@ -10,10 +10,18 @@
   const names={transactions:'Transactions',inputs:'Inputs',outputs:'Outputs','inputs+outputs':'Inputs and outputs'};
   const storage={
     'positions+keys':'Positions and exact keys',
-    positions:'Positions by parent',
+    positions:'Positions by parent',columns:'Output fields',
     references:'Sorted references',
     current:'Current state and recovery',keyed:'Keyed state and recovery'
   };
+  const shapes=[
+    ['transactions','positions+keys','locators.transactions','Transaction Locators','start key','Use the first byte of each transaction and its non-witness transaction ID.'],
+    ['inputs','positions','locators.inputs','Input Locators','start','Locate the first byte of each input within the block.'],
+    ['outputs','positions','locators.outputs','Output Locators','start','Locate the first byte of each output within the block.'],
+    ['inputs','references','locators.spenders','Spends','include key transaction input','Link each previous output to its spending input. Skip the coinbase input.'],
+    ['outputs','columns','outputs','Value and Locking Script','transaction key value script_start script_length','Define the two output fields together. You can arm each one independently.'],
+    ['inputs+outputs','current',coin,'Chain State and Undo','remove_if remove_key create_if create_key value script_start script_length can_spend balanced','Replay Spends, Value and Locking Script. Gateway records Undo when your rules change an entry.']
+  ].map(([table,storage,id,title,keys,hint])=>({table,storage,id,title,fields:keys.split(' '),hint}));
   const labels={start:'Start byte',key:'Search key',include:'Keep row if',transaction:'Transaction position',input:'Input position',
     remove_if:'Spend if',remove_key:'Spend key',create_if:'Create if',create_key:'Creation key',value:'Value in sats',
     script_start:'Script start',script_length:'Script length',can_spend:'Spend condition',balanced:'Check amounts'};
@@ -37,6 +45,7 @@
     const groups=[['Transaction',tx]];
     if(d.table.includes('inputs'))groups.push(['Input','transaction_start, input_index, prior_inputs_bytes, previous_output']);
     if(d.table.includes('outputs'))groups.push(['Output','transaction_start, output_index, prior_outputs_bytes, value_sats, script_offset, script_length, first_byte']);
+    if(d.storage==='columns')groups.push(['Output bytes','output_start']);
     if(d.storage==='current')groups.push(['Spend condition','is_reward, age'],['Amount check','input_total, output_total']);
     if(d.storage==='keyed')groups.push(
       ['Block','subsidy, block_word0 through block_word3 (four words of the displayed block hash)'],
@@ -63,7 +72,7 @@
     head.append(title,close);nav.append(select,tabs);main.append(nav,content);
     shell.append(head,main,status,controls,file);box.append(shell);doc.body.append(box);
     let catalog,current,draft,checked,mode,round=0,request,task,busy=false,dirty=false;
-    let selectedId,restoreFocus;
+    let selectedId,restoreFocus,assigning=false;
     const note=(message,error=false)=>{
       status.dataset.error=String(error);status.textContent=message||'';status.hidden=!message;
     };
@@ -111,38 +120,103 @@
       catch(e){if(n===round&&box.open&&e.name!=='AbortError')note(e.message,true);}
       finally{if(n===round){busy=false;shell.removeAttribute('aria-busy');}}
     }
+    function adopt(lib){
+      catalog=lib;
+      if(lib.output_columns?.revision){
+        const manifest=lib.output_columns;
+        lib.programs.push({...manifest,reviewed:true,path:'Shared block ranges'});
+      }
+      if(lib.timeline){
+        const boot=doc.getElementById('index-bootstrap');
+        if(boot)boot.textContent=JSON.stringify({...JSON.parse(boot.textContent),timeline:lib.timeline});
+        doc.dispatchEvent(new win.CustomEvent('gateway:timeline-definitions',{detail:lib.timeline}));
+      }
+    }
+    // Starting here never copies a reviewed definition. The selected row
+    // and result type determine only the names and types of the empty slots.
+    function picker(){
+      clearTask();mode='choose';assigning=false;dirty=false;checked=null;draft=null;
+      tabs.replaceChildren();content.replaceChildren();controls.replaceChildren();content.scrollTop=0;
+      menu('new-track');
+      content.append(sub('Build a Timeline track'),
+        para('Start with a Bitcoin row and choose what to save. Enter your own formulas in the next step. The track will appear in Timeline after you save it.'));
+      function chooser(id,caption){
+        const el=node('select');el.id='tf-recipe-'+id;el.setAttribute('aria-label',caption);
+        content.append(label(caption,el));return el;
+      }
+      const rows=chooser('rows','Read from'),result=chooser('shape','Save as');
+      const option=(text,value)=>{const o=node('option',text);o.value=value;return o;};
+      rows.append(option('Choose rows…',''));
+      for(const [type,name] of Object.entries(names))rows.append(option(name,type));
+      const info=para('');content.append(info);
+      const next=btn('continue','Enter formulas',()=>{
+        const shape=shapes.find(r=>r.id===result.value&&r.table===rows.value);
+        if(!shape)return;
+        assigning=true;
+        draft={format:catalog.format,name:'',table:shape.table,storage:shape.storage,functions:[],fields:Object.fromEntries(shape.fields.map(k=>[k,'']))};
+        menu();show('definition');doc.getElementById('tf-recipe-name').focus();
+      },true);
+      result.onchange=()=>{
+        const s=shapes.find(r=>r.id===result.value);
+        info.textContent=s?s.hint:'';
+        next.disabled=!s;
+        note(s&&catalog.timeline.enabled.includes(s.id)?
+          'This track already has a definition. You can replace it only when the track is stopped and has no results.':
+          'Saving a definition does not start indexing.');
+      };
+      rows.onchange=()=>{
+        result.replaceChildren(option('Choose a result…',''));
+        for(const s of shapes.filter(s=>s.table===rows.value))result.append(option(s.title,s.id));
+        result.disabled=!rows.value;
+        if(result.options.length===2)result.selectedIndex=1;
+        result.onchange();
+      };
+      rows.onchange();
+      const other=node('div',null,'ir-local-actions');
+      other.append(btn('new-state','New state index…',newState),btn('import','Import…',()=>file.click()));
+      content.append(sub('Independent recipes'),para('Create your own keyed state and Undo, or load a saved recipe for review.'),other);
+      if(current)controls.append(btn('back','Back',()=>switchTo(current)));
+      controls.append(next);
+    }
+    function editAssignment(){
+      assigning=true;draft=JSON.parse(JSON.stringify(current.definition));
+      dirty=false;checked=null;menu();show('definition');doc.getElementById('tf-recipe-name').focus();
+    }
     function menu(wanted){
       select.replaceChildren();
       if(draft){
         const opt=node('option','Unsaved · '+draft.name);opt.value='editing';select.append(opt);
       }
       for(const reviewed of [true,false]){
-        const group=node('optgroup');group.label=reviewed?'Reviewed definitions':'Your saved revisions';
+        const group=node('optgroup');group.label=reviewed?'Timeline definitions':'Your saved revisions';
         for(const entry of catalog.programs.filter(x=>x.reviewed===reviewed)){
-          const o=node('option',(reviewed&&entry.id===coin?'Chain State · UTXO recipe':entry.definition.name)+(reviewed?'':' · '+short(entry.revision)));
+          const o=node('option',(reviewed&&entry.id===coin&&!catalog.timeline?.names[coin]?'Chain State · UTXO recipe':entry.definition.name)+(reviewed?'':' · '+short(entry.revision)));
           o.value=reviewed?entry.id:entry.revision;
           group.append(o);
         }
         if(group.children.length)select.append(group);
       }
       const create=node('optgroup');create.label='Create';
+      const start=node('option','New Timeline track…');start.value='new-track';create.append(start);
       const opt=node('option','New state index…');opt.value='new-keyed';create.append(opt);select.append(create);
       select.value=draft?'editing':wanted;
     }
     function switchTo(entry,tab='definition'){
-      current=entry;draft=null;dirty=false;checked=null;
+      current=entry;draft=null;dirty=false;checked=null;assigning=false;
+      if(!current){picker();return;}
       selectedId=entry.reviewed?entry.id:entry.revision;
       menu(selectedId);show(tab);
     }
     select.onchange=()=>{
       const chosen=catalog.programs.find(x=>(x.reviewed?x.id:x.revision)===select.value);
-      if(!chosen&&select.value!=='new-keyed')return;
+      if(!chosen&&!['new-keyed','new-track'].includes(select.value))return;
       if(dirty&&!win.confirm('Discard the unsaved changes to this recipe?')){select.value='editing';return;}
       if(chosen){switchTo(chosen);return;}
+      if(select.value==='new-track'){picker();return;}
       newState();
     };
     function newState(){
-      draft={name:'New state index',format:catalog.format,table:'inputs+outputs',storage:'keyed',functions:[],fields:{}};
+      assigning=false;draft={name:'New state index',format:catalog.format,table:'inputs+outputs',storage:'keyed',functions:[],fields:{}};
       dirty=false;checked=null;menu();show('definition');doc.getElementById('tf-recipe-name').select();
     }
     function describe(d){
@@ -166,7 +240,7 @@
       if(tab==='results')runPanel();
     }
     function fork(blank){
-      draft=JSON.parse(JSON.stringify(current.definition));
+      assigning=false;draft=JSON.parse(JSON.stringify(current.definition));
       if(blank){
         draft.name='New '+storage[draft.storage].toLowerCase();
         delete draft.answers;draft.functions=[];if(draft.storage==='keyed')draft.fields={};else for(const k of Object.keys(draft.fields))draft.fields[k]='';
@@ -206,7 +280,7 @@
       const run=btn('example-run','Preview row',()=>act(async ok=>{
         clear();
         if([height,tx,child].some(x=>!x.checkValidity()))throw Error('Use whole numbers starting at zero.');
-        const q={action:'preview',example:values(),definition:d};
+        const q={action:assigning||d.storage==='columns'||(!draft&&current?.reviewed)?'preview-track':'preview',example:values(),definition:d};
         const before=JSON.stringify(q);
         const v=await call(q);
         if(!ok()||before!==JSON.stringify({...q,example:values()}))return;
@@ -224,12 +298,18 @@
       const d=draft||current.definition;
       const edit=!!draft;
       const group=node('div',null,'ir-subhead');
-      group.append(line('span',edit?'New revision':current.reviewed?'Reviewed · read only':d.storage==='keyed'?'Custom state':'Saved copy','ir-kind'));
+      const assigned=!edit&&current.reviewed&&catalog.timeline?.names?.[current.id];
+      group.append(line('span',edit?(assigning?'Timeline track':'New revision'):assigned?'Your Timeline track':current.reviewed?'Reviewed · read only':d.storage==='keyed'?'Custom state':'Saved copy','ir-kind'));
       if(edit){
         const title=input('name','Recipe name',d.name);title.maxLength=70;
         title.oninput=()=>{draft.name=title.value;select.options[0].textContent='Unsaved · '+draft.name;invalidate();};group.append(title);
-      }else group.append(sub(current.reviewed&&current.id===coin?'Chain State · UTXO recipe':d.name));
-      if(!edit)group.append(btn('new-state','New state index…',newState));
+      }else group.append(sub(current.reviewed&&current.id===coin&&!assigned?'Chain State · UTXO recipe':d.name));
+      if(!edit)group.append(btn('new-track','New Timeline track…',picker),btn('new-state','New state index…',newState));
+      if(edit&&assigning){
+        const shape=shapes.find(s=>s.storage===d.storage&&s.table===d.table);
+        group.querySelector('input').placeholder='Name your track';
+        if(shape)group.append(para(shape.title+' · '+shape.hint));
+      }
       content.append(group,describe(d));
       const keys=d.storage==='keyed';
       if(keys)content.append(para('Each key stores a number and optional bytes. Gateway tracks changes for Undo. Choose a key and action for inputs, outputs or both. Leave unused events blank.'));
@@ -242,7 +322,7 @@
       fns.oninput=()=>{delete draft.answers;draft.functions=fns.value.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);invalidate();};
       functions.append(sub('Custom functions'),fns);
       if(edit)functions.append(para('One function per line. Use Table expressions with unsigned integers. JavaScript stays in workbook fields.'));
-      if(edit){
+      if(edit&&!assigning){
         const options=details('Add an Arm checkbox');
         options.append(para('Declare a question on its own line in Custom functions. Read its answer from a function or a field. Each choice keeps independent results. Editing declarations resets the choices to their defaults.'));
         pair(options,'Question','OPTION_BOOL("include_zero", "Include zero amounts?", false)');
@@ -254,7 +334,7 @@
           pair(options,'Retention inputs','height, removed, age, old_value, old_height, old_tx_index, old_size, key_number, state_count, state_total');
         }
         functions.append(options);
-      }else if(current.options?.length){
+      }else if(!edit&&current?.options?.length){
         const choices=details('Saved Arm options');
         for(const o of current.options)pair(choices,o.label,d.answers[o.key]?'On':'Off');
         functions.append(choices);
@@ -319,43 +399,65 @@
         const val=d.fields[k]??'',title=keys?keyFields[k][0]:labels[k]||k;
         const field=node('textarea');field.rows=Math.max(1,Math.ceil(val.length/74));field.spellcheck=false;
         field.id='tf-recipe-field-'+k;field.value=val;field.readOnly=!edit;
-        field.setAttribute('aria-label',title);field.placeholder=keys?keyFields[k][1]:current.definition.fields[k];
+        field.setAttribute('aria-label',title);field.placeholder=keys?keyFields[k][1]:assigning?'':current?.definition.fields[k]||'';
         field.oninput=()=>{if(keys&&field.value==='')delete draft.fields[k];else draft.fields[k]=field.value;invalidate();};
         fs.append(label(title,field));
       }
       content.append(fs);
       const help=details('Available inputs and functions');
-      for(const [title,vars] of variables(d))pair(help,title,vars);
+      const replay=(assigning||!edit&&current?.reviewed)&&d.storage==='current';
+      if(replay)help.append(para('Use saved events so the state can replay offline. Use script_offset only for Script start.'));
+      for(const [title,vars] of variables(d)){
+        const usable=replay?vars.split(', ').filter(x=>!['prior_transactions_bytes','transaction_start','has_witness','inputs_bytes','prior_inputs_bytes','prior_outputs_bytes'].includes(x)).join(', '):vars;
+        pair(help,title,usable);
+      }
       help.append(para('Use unsigned integers, + − * / %, comparisons, &&, || or !. Division rounds down. The first index and byte offset are zero.'));
-      if(d.storage.startsWith('positions'))help.append(para('Return one byte position inside the current row. Copies can point to a field within that row.'));
-      pair(help,'Byte reads','BYTE(offset), LE(offset, width), COMPACT_SIZE(offset)');
+      if(d.storage.startsWith('positions'))help.append(para(assigning?'Return the first byte of the row.':'Copies can point to any byte inside the current row.'));
+      if(!replay)pair(help,'Byte reads','BYTE(offset), LE(offset, width), COMPACT_SIZE(offset)');
       pair(help,'Other functions','IF(test, yes, no), AND(a,b), OR(a,b), NOT(test), COMPACT_SIZE_LEN(n)');
-      if(d.storage==='positions+keys')pair(help,'Search key','txid or wtxid');
+      if(d.storage==='positions+keys')pair(help,'Search key',assigning?'txid':'txid or wtxid');
       if(keys)help.append(para('Both events must use the same kind of key, a whole number or an output reference. The action can read the previous value. A failed check rejects the block.'));
-      if(keys||d.storage==='references'||d.storage==='current')pair(help,'Keys','OUTPOINT(previous_txid, previous_output) · OUTPOINT(txid, output_index)');
+      if(keys||d.storage==='references'||d.storage==='current'||d.storage==='columns')pair(help,'Keys','OUTPOINT(previous_txid, previous_output) · OUTPOINT(txid, output_index)');
       help.append(para('Prior byte counts include earlier siblings in the same parent. Input bytes exclude the input count and the witness. Invalid reads and arithmetic overflow stop the result before publication.'));
       content.append(previewPanel(d),help);
+      if(!edit&&current.reviewed){
+        const actions=node('div',null,'ir-local-actions');
+        actions.append(btn('assign','Edit Timeline definition…',editAssignment));
+        content.append(actions);
+      }
       if(!edit){
         content.append(identity(current));
-        controls.append(btn('import','Import…',()=>file.click()),btn('export','Export JSON',download),
-          btn('blank','Start blank',()=>fork(true)),btn('copy','Make a copy',()=>fork(false),true));
-        if(!catalog.warnings.length)note(current.reviewed&&current.id===coin?
+        controls.append(btn('import','Import…',()=>file.click()),btn('export','Export JSON',download));
+        if(d.storage!=='columns')controls.append(btn('blank','Start blank',()=>fork(true)),btn('copy','Make a copy',()=>fork(false),true));
+        if(!catalog.warnings.length)note(d.storage==='columns'?'Arm Value and Locking Script on the Transactions row.':current.reviewed&&current.id===coin?
           'Chain State follows Spends, Value and Locking Script. Copies run independently with their own saved fields.':
           current.reviewed?'The reviewed track stays on the Timeline. Copies save their own results.':'This revision is fixed. Make another copy to change the formulas.');
       }else{
         const discard=btn('discard','Discard',()=>{if(!dirty||win.confirm('Discard the changes to this revision?'))switchTo(current);});
         const verify=btn('check','Check formulas',()=>act(async ok=>{
           const exact=JSON.stringify(d);
-          const out=await call({action:'check',definition:d});
+          const out=await call({action:assigning?'check-track':'check',definition:d});
           if(!ok()||exact!==JSON.stringify(d))return;
           checked=out;save.disabled=false;
-          note('Formulas compiled. Save creates a separate definition. No blocks have been indexed.');
+          note(assigning?'Formulas compiled. Saving assigns this definition to the Timeline. Play checks the results against Bitcoin data.':'Formulas compiled. Save creates a separate definition. No blocks have been indexed.');
           const old=content.querySelector('.ir-checked');old?.remove();
           const review=identity(out);review.className='ir-checked';content.append(review);
         }));
-        const save=btn('save','Save revision',()=>act(async ok=>{
+        const save=btn('save',assigning?'Save to Timeline':'Save revision',()=>act(async ok=>{
           if(!checked)return;
           const fixed=checked;
+          if(assigning){
+            if(catalog.timeline.enabled.includes(fixed.id)&&!win.confirm('Replace the definition on this Timeline track? Gateway will refuse the change if the track is in use or already has results.'))return;
+            await call({action:'save-track',definition:d,id:fixed.id,revision:fixed.revision,profile:catalog.timeline.revision});
+            if(!ok())return;
+            const lib=await call();
+            if(!ok())return;
+            adopt(lib);
+            if(fixed!==checked){note('The checked version was saved. You have newer edits.',true);return;}
+            switchTo(lib.programs.find(p=>p.reviewed&&p.id===fixed.id));
+            note(fixed.id===coin?'Chain State is assigned. Run Spends, Value and Locking Script together from genesis.':'Saved to Timeline. Choose Arm and Play there to build this track.');
+            return;
+          }
           const value=await call({action:'save',definition:d,id:fixed.id,revision:fixed.revision});
           if(!ok()||fixed!==checked)return;
           const prior=catalog.programs.find(p=>!p.reviewed&&p.revision===value.revision);
@@ -375,7 +477,7 @@
     }
     function download(){
       const {definition,revision,contract}=current;
-      const content=JSON.stringify({definition,revision,contract},null,2)+'\n';
+      const content=JSON.stringify({definition,revision,contract,...(definition.storage==='columns'?{timeline:true}:{})},null,2)+'\n';
       const href=win.URL.createObjectURL(new Blob([content],{type:'application/json'}));
       const a=node('a');a.href=href;a.download='Gateway-index-'+short(revision)+'.json';
       a.click();win.setTimeout(()=>win.URL.revokeObjectURL(href),10000);
@@ -386,11 +488,12 @@
       const incoming=JSON.parse(await object.text());
       if(!ok())return;
       if(incoming.contract!==catalog.contract)throw Error('This file needs a different reader contract. Open it with the matching version.');
-      const copy=await call({action:'check',definition:incoming.definition});
+      const intoTimeline=incoming.timeline===true&&incoming.definition?.storage==='columns';
+      const copy=await call({action:intoTimeline?'check-track':'check',definition:incoming.definition});
       if(!ok())return;
       if(copy.revision!==incoming.revision)throw Error('The saved fingerprint differs. Check the original export.');
       current=catalog.programs.find(x=>x.reviewed&&x.id===copy.id)||current;
-      draft=copy.definition;dirty=true;checked=null;menu();show('definition');
+      assigning=intoTimeline;draft=copy.definition;dirty=true;checked=null;menu();show('definition');
       note('Inspect the imported functions and formulas before choosing Check formulas.');
     });
     function layoutPanel(){
@@ -407,7 +510,7 @@
       }
       content.append(codes,para('The input count and output count precede their rows. In a witness transaction, read one stack per input after the outputs. Position is the zero-based order of a row. The reader is pinned for source checks.'));
       controls.append(btn('back','Back to definition',()=>show('definition'),true));
-      note('Inspect the wire fields shared by all five recipes.');
+      note('Inspect the Bitcoin fields supplied to recipes.');
     }
     function runPanel(){
       const instance=round,entry=current,{definition:d,id,revision}=entry;
@@ -716,9 +819,9 @@
       act(async ok=>{
         const lib=await call();
         if(!ok())return;
-        catalog=lib;
+        adopt(lib);
         const entry=lib.programs.find(x=>x.id===id&&x.reviewed)||
-          lib.programs.find(x=>x.revision===selectedId&&!x.reviewed)||lib.programs[0];
+          lib.programs.find(x=>(x.reviewed?x.id:x.revision)===selectedId)||lib.programs[0];
         switchTo(entry);
       });
     }

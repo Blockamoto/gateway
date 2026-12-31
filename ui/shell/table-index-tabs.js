@@ -144,6 +144,12 @@
     const saved=host.GatewaySavedTables?.mount({doc,parent,footer,signal,display,open,main,redraw:drawTabs,selected:()=>selected,restore,model,position});
     const chain=host.GatewayChainState.mount({doc,parent,footer,signal,main,model});
     const chainKey=host.GatewayChainState.key;
+    const preset=JSON.parse(doc.getElementById('index-bootstrap')?.textContent||'{}').timeline;
+    let hasChain=!preset||preset.enabled.includes('state.utxo');
+    doc.addEventListener('gateway:timeline-definitions',e=>{
+      const next=e.detail?.enabled?.includes('state.utxo');
+      if(next!==undefined&&next!==hasChain){hasChain=next;drawTabs();}
+    },{signal});
     const chainSelected=()=>selected===chainKey;
     const savedName=()=>saved?.titleFor(selected);
     const active=()=>selected&&!chainSelected()&&!savedName()&&!paused&&!signal.aborted;
@@ -166,7 +172,7 @@
     }
     function drawTabs(){
       definitions=model.list();
-      const entries=[{id:'',name:'Blockchain'},{id:chainKey,name:'Chain State'},...(saved?.entries()||[]),...definitions];
+      const entries=[{id:'',name:'Blockchain'},...(hasChain?[{id:chainKey,name:'Chain State'}]:[]),...(saved?.entries()||[]),...definitions];
       const keys=new Set(entries.map(x=>x.id));
       for(const [key,tab] of tabMap)if(!keys.has(key)){tab.remove();tabMap.delete(key);memory.delete(key);}
       for(const [n,def] of entries.entries()){

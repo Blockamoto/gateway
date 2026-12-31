@@ -408,6 +408,27 @@ func (a *app) collectSegment(ctx context.Context, h tableSegmentHead, limit, max
 	to := min(h.Plan.To, from+int64(maxBlocks)-1)
 	// No new native chunk straddles two physical height ranges. A shared
 	// projection uses exactly the same bounded prefix for all participants.
+	if h.transactionColumns() {
+		work, _ := ctx.Value(fieldWorkKey{}).(fieldWorkBoundary)
+		pin := work.pin
+		if pin.roles == nil {
+			gatewayIndexFolderMu.RLock()
+			p, e := a.pinTableStoreLocked()
+			if e == nil {
+				e = p.resolveTimeline()
+			}
+			gatewayIndexFolderMu.RUnlock()
+			if e != nil {
+				return nil, "", e
+			}
+			pin = p
+		}
+		columns := pin.program(timelineColumns)
+		if columns == nil {
+			return nil, "", errMissingRole
+		}
+		ctx = context.WithValue(ctx, columnProgramKey{}, columns)
+	}
 	if h.transactionColumns() || hasRangeProjection(ctx) {
 		cut, e := a.transactionRangeEnd(from)
 		if e != nil {

@@ -89,8 +89,17 @@ func (a *app) previewIndex(ctx context.Context, plan *indexProgram, x *indexExam
 	add := func(key string, value any) { v.Fields = append(v.Fields, [2]string{key, fmt.Sprint(value)}) }
 	add("Row starts at", reference)
 	switch plan.id {
+	case timelineColumns:
+		value, at, length, e := r.outputFields(x.Child, &tx.Outputs[x.Child], outputValue|outputScript)
+		if e != nil || plan.childTx(&r.Row) != uint64(x.Tx) || r.Err != nil {
+			return z, errTimelineResult
+		}
+		add("Key", fmt.Sprintf("%s:%d", tx.TxID, x.Child))
+		add("Amount", fmt.Sprintf("%d sats", value))
+		add("Script starts at", at)
+		add("Script length", length)
 	case locatorTransactions, locatorInputs, locatorOutputs:
-		data, err := r.position(nil, reference, size, false)
+		data, err := r.position(nil, reference, size, plan.timeline)
 		if err != nil {
 			return z, err
 		}

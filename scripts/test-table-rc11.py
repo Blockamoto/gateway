@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise an isolated, offline RC11 desktop profile through the packaged app."""
+"""Exercise an isolated, offline shared-store desktop profile through the packaged app."""
 import argparse
 import hashlib
 import json
@@ -14,7 +14,9 @@ from table_sample import materialize
 
 HERE = Path(__file__).resolve().parent
 LIFE = runpy.run_path(str(HERE / "test-table-index-restart.py"))
-MARKER = "gateway-profile-rc11.json"
+EDITION = os.environ.get("GATEWAY_TEST_EDITION", "rc12")
+assert EDITION in ("rc12", "rc13")
+MARKER = "gateway-profile-" + EDITION + ".json"
 
 
 def digest(tree):
@@ -38,11 +40,11 @@ def run(source, width, stages, report):
                                cwd=root, timeout=15, capture_output=True,
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         assert probe.returncode and old == digest(profile), "Unmarked existing profile was changed"
-        (profile / MARKER).write_bytes(b'{"format":"gateway.profile/rc11","network":"mainnet","storage":7}\n')
+        (profile / MARKER).write_bytes(('{"format":"gateway.profile/'+EDITION+'","network":"mainnet","storage":8}\n').encode("ascii"))
         for stage in stages:
-            if (stage in ("offline", "review-offline", "engine-rollback", "engine-rebuild", "copy-reopen", "copy-clear", "transactions-reopen", "chain-state-reopen", "undo-reopen", "undo-check", "keyed-reopen", "history-reopen", "keyed-options-reopen", "keyed-history-reopen") or stage.startswith("engine") and stage.endswith("reopen")) and bodies.exists():
+            if (stage in ("offline", "from-sources-reopen", "review-offline", "engine-rollback", "engine-rebuild", "copy-reopen", "copy-clear", "transactions-reopen", "chain-state-reopen", "undo-reopen", "undo-check", "keyed-reopen", "history-reopen", "keyed-options-reopen", "keyed-history-reopen") or stage.startswith("engine") and stage.endswith("reopen")) and bodies.exists():
                 bodies.rename(root / "offline")
-            if stage in ("offline", "engine-rebuild", "keyed-reopen", "history-reopen", "keyed-options-reopen", "keyed-history-reopen"):
+            if stage in ("offline", "from-sources-reopen", "engine-rebuild", "keyed-reopen", "history-reopen", "keyed-options-reopen", "keyed-history-reopen"):
                 # A locators run can also save the raw segments. Move every
                 # source in this disposable fixture out of the reader's path.
                 segments = profile / "indexes" / "blocks"
@@ -54,7 +56,7 @@ def run(source, width, stages, report):
                 table = profile / "timeline" / "table-fields-v1"
                 book = table / "transactions-v1"
                 catalog = json.loads((book / "transactions.idx").read_bytes())
-                assert catalog["Format"] == 2 and len(catalog["Ranges"]) == 1
+                assert catalog["Format"] == 3 and len(catalog["Ranges"]) == 1
                 assert catalog["Spends"]["Pieces"] and catalog["Spends"]["Runs"] and catalog["Columns"]
                 assert not (book / "links").exists() and not (book / "data").exists()
                 assert not (book / "fixed" / "data").exists()
@@ -74,7 +76,8 @@ def run(source, width, stages, report):
                         sections.add(frame[4])
                     assert f.tell() == volume["Size"] and {1, 4, 5} <= sections
                 assert not (table / "utxo-v1").exists() and not bodies.exists()
-                (book / "unspent").rename(root / "detached-membership")
+                assert len(catalog["States"]) == 1 and not catalog["States"][0]["Recipe"]
+                (book / "state-v2").rename(root / "detached-membership")
             if stage in ("keyed-deep", "keyed-rollback", "keyed-return"):
                 # Use the same offline profile. Replace only the disposable
                 # header prefix, first too short and then exactly restorable.

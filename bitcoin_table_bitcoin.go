@@ -259,7 +259,11 @@ func (s *bitcoinFieldSet) columnProjection(ctx context.Context, b *blockView, sl
 	roles := outputColumnRoles(s.meta.Fields)
 	var outputRows *indexRows
 	if roles != 0 {
-		outputRows = beginIndex(b, outputColumnProgram)
+		program, _ := ctx.Value(columnProgramKey{}).(*indexProgram)
+		if program == nil {
+			program = outputColumnProgram
+		}
+		outputRows = beginIndex(b, program)
 	}
 	var field tableProjection
 	field.transaction = func(tx *transactionView) error {

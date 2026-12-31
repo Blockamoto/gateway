@@ -22,7 +22,7 @@ func TestRC11ProfileRequiresFreshOrOwned(t *testing.T) {
 	check := func() {
 		t.Helper()
 		for _, choice := range []string{"", profile} {
-			if path, err := rc11Profile(install, choice); err == nil || path != "" {
+			if path, err := candidateProfile(install, choice); err == nil || path != "" {
 				t.Fatalf("adopted older profile %q", choice)
 			}
 		}
@@ -35,13 +35,13 @@ func TestRC11ProfileRequiresFreshOrOwned(t *testing.T) {
 	if list, err := os.ReadDir(profile); err != nil || len(list) != 1 {
 		t.Fatalf("added files %v: %v", list, err)
 	}
-	if err := os.WriteFile(filepath.Join(profile, rc11ProfileFile), []byte("{}"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(profile, candidateProfileFile), []byte("{}"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	check()
 	separate := filepath.Join(install, "rc11")
 	for i := 0; i < 2; i++ {
-		got, err := rc11Profile(install, separate)
+		got, err := candidateProfile(install, separate)
 		if err != nil || got != separate {
 			t.Fatalf("profile %d %q %v", i, got, err)
 		}
@@ -50,7 +50,7 @@ func TestRC11ProfileRequiresFreshOrOwned(t *testing.T) {
 		}
 	}
 	empty := t.TempDir()
-	got, err := rc11Profile(empty, "")
+	got, err := candidateProfile(empty, "")
 	if err != nil || got != filepath.Join(empty, "Gateway Data") {
 		t.Fatalf("default %q %v", got, err)
 	}
@@ -58,7 +58,7 @@ func TestRC11ProfileRequiresFreshOrOwned(t *testing.T) {
 
 func TestRC11RefusesNestedProfileAndIndex(t *testing.T) {
 	base := t.TempDir()
-	mine, err := rc11Profile(base, "")
+	mine, err := candidateProfile(base, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestRC11RefusesNestedProfileAndIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, location := range []string{prior, child} {
-		if _, err = rc11Profile(base, filepath.Join(location, "candidate")); err == nil {
+		if _, err = candidateProfile(base, filepath.Join(location, "candidate")); err == nil {
 			t.Fatal("nested profile created", location)
 		}
 		if _, err = setGatewayIndexFolder(mine, location); err == nil {
@@ -99,7 +99,7 @@ func TestRC11RefusesNestedProfileAndIndex(t *testing.T) {
 }
 
 func TestRC11EmptyProfileHasNoImplicitIndexes(t *testing.T) {
-	root, err := rc11Profile(t.TempDir(), "")
+	root, err := candidateProfile(t.TempDir(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestRC11EmptyProfileHasNoImplicitIndexes(t *testing.T) {
 
 func TestRC11StoragePin(t *testing.T) {
 	dir := t.TempDir()
-	marker := filepath.Join(dir, rc11ProfileFile)
+	marker := filepath.Join(dir, candidateProfileFile)
 	read := func() string {
 		b, e := os.ReadFile(marker)
 		if e != nil {
@@ -128,19 +128,19 @@ func TestRC11StoragePin(t *testing.T) {
 		}
 		return string(b)
 	}
-	for _, before := range []string{rc11ProfileData, strings.ReplaceAll(rc11ProfileData, "rc11", "rc10"), strings.Replace(rc11ProfileData, "\"storage\":7", "\"storage\":6", 1)} {
+	for _, before := range []string{candidateProfileData, strings.ReplaceAll(candidateProfileData, strings.ToLower(gatewayCandidate), "rc10"), strings.Replace(candidateProfileData, "\"storage\":8", "\"storage\":6", 1)} {
 		if err := os.WriteFile(marker, []byte(before), 0600); err != nil {
 			t.Fatal(err)
 		}
-		_, err := rc11Profile(t.TempDir(), dir)
-		if (err == nil) != (before == rc11ProfileData) || (pinRC11Storage(dir) == nil) != (before == rc11ProfileData) || read() != before {
+		_, err := candidateProfile(t.TempDir(), dir)
+		if (err == nil) != (before == candidateProfileData) || (pinCandidateStorage(dir) == nil) != (before == candidateProfileData) || read() != before {
 			t.Fatal("unexpected marker handling", err)
 		}
 	}
 	if err := os.WriteFile(marker, []byte("{}"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := pinRC11Storage(dir); err == nil || read() != "{}" {
+	if err := pinCandidateStorage(dir); err == nil || read() != "{}" {
 		t.Fatal("accepted or changed unknown profile")
 	}
 }

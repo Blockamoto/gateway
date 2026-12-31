@@ -27,20 +27,23 @@ const transactionsFormat = 3
 const transactionBookLimit = locatorHeadLimit + (2 * tableSegmentMaxHeads * tableSegmentMaxHeadBytes) + 4096
 
 type transactionsBook struct {
-	Format   int
-	Genesis  string
-	Layout   string
-	Spends   locatorHead
-	States   []stateOwner   `json:",omitempty"`
-	Lookups  []historyOwner `json:",omitempty"`
-	Columns  []tableSegmentHead
-	Ranges   []txRange      `json:",omitempty"`
-	History  *outputHistory `json:",omitempty"`
-	Revision string
+	SourcesOnly bool             `json:",omitempty"`
+	Roles       []streamManifest `json:",omitempty"`
+	Format      int
+	Genesis     string
+	Layout      string
+	Spends      locatorHead
+	States      []stateOwner   `json:",omitempty"`
+	Lookups     []historyOwner `json:",omitempty"`
+	Columns     []tableSegmentHead
+	Ranges      []txRange      `json:",omitempty"`
+	History     *outputHistory `json:",omitempty"`
+	Revision    string
 }
 
 func transactionsLayout() string {
-	return indexDigest([]string{outputColumnProgram.hash, reviewedPrograms[locatorSpenders].hash,
+	return indexDigest([]string{indexV1Contract, reviewedPrograms[locatorTransactions].hash, reviewedPrograms[locatorInputs].hash,
+		reviewedPrograms[locatorOutputs].hash, outputColumnProgram.hash, reviewedPrograms[locatorSpenders].hash,
 		reviewedPrograms[coinTrack].hash, outputMagic})
 }
 
@@ -90,9 +93,9 @@ func (b *transactionsBook) valid() bool {
 	if b.History != nil && (b.Format != transactionsFormat || !b.History.valid()) {
 		return false
 	}
-	if (b.Format != transactionsFormat && b.Format != 1) || !b.validRanges() || b.Format == 1 && len(b.Ranges) != 0 || b.Genesis != genesisHashDisplay || b.Layout != transactionsLayout() ||
+	if (b.Format != transactionsFormat && b.Format != 1) || !b.validRanges() || b.Format == 1 && len(b.Ranges) != 0 || b.Genesis != genesisHashDisplay || b.Layout != b.timelineLayout() ||
 		len(b.Columns) > 2*tableSegmentMaxHeads || b.Spends.ID != locatorSpenders ||
-		b.Revision != b.digest() || !b.Spends.valid() || !b.validLookups() || !b.validStates() {
+		b.Revision != b.digest() || !b.Spends.valid() || !b.validLookups() || !b.validStates() || !b.validTimeline() {
 		return false
 	}
 	var last string
@@ -119,13 +122,19 @@ func (p tableStorePin) transactionBook() (transactionsBook, error) {
 		if _, e := os.Lstat(filepath.Join(p.transactionsRoot(), "catalogued")); !errors.Is(e, os.ErrNotExist) {
 			return transactionsBook{}, fmt.Errorf("missing Transactions directory: %w", errTableSegmentDamage)
 		}
-		return emptyTransactions(), nil
+		b := emptyTransactions()
+		if p.fromSources() {
+			b.SourcesOnly = true
+			b.Layout = b.timelineLayout()
+			b.Revision = b.digest()
+		}
+		return b, nil
 	}
 	if err != nil {
 		return transactionsBook{}, err
 	}
 	var b transactionsBook
-	if json.Unmarshal(raw, &b) != nil || !b.valid() {
+	if json.Unmarshal(raw, &b) != nil || b.SourcesOnly != p.fromSources() || !b.valid() {
 		return transactionsBook{}, fmt.Errorf("invalid or incompatible Transactions index: %w", errTableSegmentDamage)
 	}
 	canonical, _ := json.Marshal(b)
@@ -168,7 +177,7 @@ func (p tableStorePin) publishTransactions(ctx context.Context, b *transactionsB
 	}
 	sort.Slice(b.Columns, func(i, j int) bool { return b.Columns[i].id() < b.Columns[j].id() })
 	b.Revision = b.digest()
-	if !b.valid() {
+	if b.SourcesOnly != p.fromSources() || !b.valid() {
 		return errTableSegmentDamage
 	}
 	raw, e := json.Marshal(b)

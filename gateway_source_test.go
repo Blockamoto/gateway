@@ -399,7 +399,7 @@ func TestGatewaySourceSparseAndDisconnected(t *testing.T) {
 		t.Fatal("header-only page borrowed metadata")
 	}
 
-	if _, e := rc11Profile(t.TempDir(), root); e == nil {
+	if _, e := candidateProfile(t.TempDir(), root); e == nil {
 		t.Fatal("mounted archive became writable")
 	}
 	if next := a.settings; next.GatewaySourceDir == "" || next.public().GatewaySourceDir == previous.GatewaySourceDir {

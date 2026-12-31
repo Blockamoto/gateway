@@ -51,7 +51,7 @@ func (v *fieldRunView) useTransactions(pin tableStorePin) (bool, error) {
 // never an independently armed track or a reason to download a block.
 func (f *fieldRunner) prepareTransactions(ctx context.Context, v blockHashLookup) error {
 	f.source = nil
-	if f.pin.legacyTransactions || len(f.pin.programs) != 0 {
+	if f.pin.legacyTransactions || len(f.pin.programs) != 0 || f.pin.program(coinTrack) == nil {
 		return nil
 	}
 	var selected byte
@@ -108,7 +108,10 @@ func (f *fieldRunner) newSecondaryBatch() (*stateBatch, error) {
 	if e != nil {
 		return nil, e
 	}
-	b.program = reviewedPrograms[coinTrack]
+	b.program = f.pin.program(coinTrack)
+	if b.program == nil {
+		return nil, errMissingRole
+	}
 	b.source = f.source
 	if f.restored {
 		b.source.undo = undoColumnView{db: f.coinStore.db, through: f.tip}

@@ -28,7 +28,14 @@ type fn struct {
 	args []string
 	body ast.Expr
 }
-type Library struct{ defs map[string]fn }
+type Library struct {
+	defs      map[string]fn
+	eventOnly bool
+}
+
+// EventsOnly rejects byte reads, including calls hidden inside helpers.
+// Replaying a saved projection gives us ordered events, not a wire block.
+func (lib *Library) EventsOnly() *Library { return &Library{defs: lib.defs, eventOnly: true} }
 
 var ErrBounds = errors.New("index formula read outside the block or overflowed")
 
@@ -200,6 +207,9 @@ func (c *compiler) build(x ast.Expr, env map[string]bind, depth int) (bind, erro
 		return pack(eval, a.cost+b.cost+1)
 	case *ast.CallExpr:
 		name, ok := v.Fun.(*ast.Ident)
+		if ok && c.lib.eventOnly && (name.Name == "BYTE" || name.Name == "LE" || name.Name == "COMPACT_SIZE") {
+			return bind{}, errors.New("this state must replay from saved fields without raw bytes")
+		}
 		if !ok || v.Ellipsis.IsValid() || len(v.Args) > 12 {
 			return bind{}, errors.New("use a named function")
 		}

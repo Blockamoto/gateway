@@ -34,6 +34,9 @@ func reviewedIndexCompatibility() *recipeCompatibility {
 }
 
 type compatibilityView struct {
+	Candidate               string               `json:"candidate,omitempty"`
+	SourcesOnly             bool                 `json:"sources_only"`
+	ProfileStorage          int                  `json:"profile_storage,omitempty"`
 	IndexOptions            string               `json:"index_options,omitempty"`
 	OutputHistory           string               `json:"output_history,omitempty"`
 	TransactionsIndex       int                  `json:"transactions_index,omitempty"`
@@ -126,7 +129,10 @@ func currentCompatibility() compatibilityView {
 		c.OutputDirectory = outputMagic
 		c.SpendsManifest = outputDirectoryFormat
 		c.ReadableSpendsManifests = []int{3, locatorFormat, outputDirectoryFormat}
-		c.Note = "RC11 fresh profiles only. Earlier profiles and automatic upgrades are unsupported. Raw blocks preserve Bitcoin serialization inside Gateway segments. Optional locator tracks use three-byte block-relative offsets. The Transactions index stores Spends, Value and Locking Script in a shared file for each permanent block range. Chain State lists unspent positions through their common checked prefix. Verification checks header and body commitments, without full consensus validation."
+		c.Candidate = gatewayCandidate
+		c.SourcesOnly = candidateStartsBlank()
+		c.ProfileStorage = 8
+		c.Note = gatewayCandidate + " requires a separate profile. Verified header and raw block sources stay independent. Locator positions, spend links and output fields use shared height ranges. Chain State and recipe results have separate keys and Undo in one database. Verification covers header and body commitments, without full consensus validation."
 	}
 	return c
 }

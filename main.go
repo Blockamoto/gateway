@@ -18,6 +18,7 @@ import (
 )
 
 type app struct {
+	sourcesOnly            bool // A clean profile starts with checked headers and the raw-block source.
 	indexSpace             indexBudget
 	rawRange               rawRangeController
 	fieldRun               fieldRunController
@@ -146,7 +147,7 @@ type app struct {
 
 func main() {
 	if tableMobileBuild == "" && tableSeedSHA256 == "" {
-		portablePreviewBuild = "RC11"
+		portablePreviewBuild = gatewayCandidate
 		if len(os.Args) > 1 && (os.Args[1] == "table-import" || os.Args[1] == "migrate-079") {
 			fatalIf(fmt.Errorf("earlier profiles need a separate migration tool. This is a fresh-install candidate"))
 		}
@@ -233,7 +234,7 @@ func main() {
 	fatalIf(lockErr)
 	defer profileLock.Close()
 	if tableMobileBuild == "" && (tableSeedSHA256 == "" || *dataFlag != "") {
-		fatalIf(pinRC11Storage(dataDir))
+		fatalIf(pinCandidateStorage(dataDir))
 	}
 	if e := cleanup.Mark(dataDir, "profile"); e != nil {
 		fmt.Fprintln(os.Stderr, "Profile ownership warning:", e)
@@ -255,7 +256,7 @@ func main() {
 		preferred = append(preferred, normalizePeer(*peerFlag))
 	}
 
-	a := &app{asyncIndex: true,
+	a := &app{asyncIndex: true, sourcesOnly: candidateStartsBlank(),
 		dataDir:     dataDir,
 		headersPath: filepath.Join(dataDir, "headers", "headers.bin"),
 		preferred:   preferred,
@@ -408,12 +409,12 @@ func main() {
 		a.startWindowsTray(url)
 	}
 
-	fmt.Println("Gateway Client v" + appVersion + " RC11")
+	fmt.Println("Gateway Client v" + appVersion + " " + gatewayCandidate)
 	fmt.Println("Gateway Client: explore Bitcoin blocks and fetch only the data you request.")
 	fmt.Println("UI:", url)
 	fmt.Println("Data:", dataDir)
 	fmt.Println("Bitcoin P2P supplies headers and requested blocks. Gateway peerhood is locked in this testing build.")
-	fmt.Println("Fresh-install candidate. Use a separate profile for RC11.")
+	fmt.Println("Fresh-install candidate. Use a separate profile for " + gatewayCandidate + ".")
 	fmt.Printf("Local API: v%d · skin API v%d · skin %s\n", localAPIVersion, skinAPIVersion, a.activeSkinName())
 	fmt.Println()
 
@@ -532,7 +533,7 @@ func chooseDataDir(s string) (string, error) {
 	if tableSeedSHA256 != "" && s == "" {
 		return tableDesktopProfile(filepath.Dir(exe))
 	}
-	return rc11Profile(filepath.Dir(exe), s)
+	return candidateProfile(filepath.Dir(exe), s)
 }
 func fatalIf(err error) {
 	if err != nil {

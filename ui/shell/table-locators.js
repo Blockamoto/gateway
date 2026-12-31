@@ -92,9 +92,11 @@
         const sections=[['Output position',program('locators.outputs')],['Value and Locking Script',book.output_columns],['Spends',program('locators.spenders')]];
         body.replaceChildren();
         for(const [title,entry] of sections){
-          const {functions,fields}=entry.definition;
-          body.append(node('strong',title),node('pre',[...functions,'',...Object.entries(fields).map(([key,expr])=>key+' = '+expr)].join('\n')));
+          if(!entry?.revision)continue;
+          const {functions=[],fields}=entry.definition;
+          body.append(node('strong',title),node('pre',[...(functions||[]),'',...Object.entries(fields).map(([key,expr])=>key+' = '+expr)].join('\n')));
         }
+        if(!body.children.length)body.append(node('p','Define a Timeline track in Index recipes first.'));
         rules.dataset.loaded='true';reveal();
       }catch(e){body.textContent='Could not open the saved formulas. Close this section and try again.';}
     };

@@ -35,7 +35,7 @@ async function run(){
     for(let n=0;n<steps;n++){if(await fn())return;await page.waitForTimeout(150);}
     throw Error('Timed out · '+JSON.stringify(await status()));
   };
-  const screenshot=async suffix=>{if(report)await page.screenshot({path:path.join(report,'rc11-'+width+'-'+stage+suffix+'.png')});};
+  const screenshot=async suffix=>{if(report)await page.screenshot({path:path.join(report,(process.env.GATEWAY_TEST_EDITION||'rc12')+'-'+width+'-'+stage+suffix+'.png')});};
   const arm=async(row,on)=>{
     const key=row.locator('.tf-arm');
     if(await key.getAttribute('aria-pressed')!==String(on)){
@@ -109,7 +109,7 @@ async function run(){
     });
     if(stage==='setup'){
       await page.goto('/?setup=1',{waitUntil:'domcontentloaded'});
-      await page.getByText(/RC11 starts fresh/).first().waitFor({state:'visible'});
+      await page.getByText(/RC1[23] starts fresh/).first().waitFor({state:'visible'});
       await screenshot('-first');
       assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
     }
@@ -147,6 +147,81 @@ async function run(){
     };
     await checkGroup();
     await screenshot('-start');
+    if(stage==='from-sources'||stage==='from-sources-reopen'){
+      const dig=el('tf-index-recipes'),x=name=>el('tf-recipe-'+name),msg=dig.locator('.ir-status');
+      const custom=[
+        ['transactions',names[0],'Transactions by ID',{start:'header_bytes + COMPACT_SIZE_LEN(transaction_count) + prior_transactions_bytes',key:'txid'}],
+        ['inputs',names[1],'Input positions',{start:'transaction_start + 4 + 2 * has_witness + COMPACT_SIZE_LEN(input_count) + prior_inputs_bytes'}],
+        ['outputs',names[2],'Output positions',{start:'transaction_start + PREFIX(has_witness,input_count) + inputs_bytes + COMPACT_SIZE_LEN(output_count) + prior_outputs_bytes'},
+          'PREFIX(w, n) = 4 + 2 * w + COMPACT_SIZE_LEN(n)'],
+        ['inputs',names[3],'Spending inputs',{include:'coinbase == 0',key:'OUTPOINT(previous_txid,previous_output)',transaction:'tx_index',input:'input_index'}],
+        ['outputs','outputs','My output columns',{transaction:'tx_index',key:'OUTPOINT(txid,output_index)',value:'LE(output_start, 8)',script_start:'output_start + 8 + COMPACT_SIZE_LEN(script_length)',script_length:'COMPACT_SIZE(output_start + 8)'}],
+        ['inputs+outputs','state.utxo','Unspent outputs',{remove_if:'coinbase == 0',remove_key:'OUTPOINT(previous_txid,previous_output)',create_if:'height > 0 && script_length <= 10000 && (script_length == 0 || first_byte != 106)',create_key:'OUTPOINT(txid,output_index)',value:'value_sats',script_start:'script_offset',script_length:'script_length',can_spend:'is_reward == 0 || age >= 100',balanced:'input_total >= output_total'}]
+      ];
+      const open=async()=>{
+        await hit(el('tf-recipe'));
+        await hit(el('tf-open-index-recipes'));await dig.waitFor();
+      };
+      const fits=async()=>{
+        assert(await dig.evaluate(n=>[n,n.querySelector('.ir-content')].every(x=>x.scrollWidth<=x.clientWidth+2)));
+      };
+      if(stage==='from-sources'){
+        assert.deepEqual((await ids()).sort(),['source.block','source.header']);
+        assert.equal(await transactions.count(),0);
+        assert.equal(await el('tf-index-chain-state').count(),0);
+        const lib=await api('table/index-recipes');
+        assert.equal(lib.timeline.sources_only,true);
+        assert.equal(lib.programs.length,0);assert.equal(lib.output_columns.revision,'');
+        await open();await x('rows').waitFor();await screenshot('-picker');await fits();
+        for(const [rows,id,title,formulas,fn] of custom){
+          if(!await x('rows').isVisible())await hit(x('new-track'));
+          await x('rows').selectOption(rows);await x('shape').selectOption(id);
+          await hit(x('continue'));await x('name').waitFor();
+          assert.equal(await x('name').inputValue(),'');
+          assert.equal(await x('functions').inputValue(),'');
+          await x('name').fill(title);
+          if(fn)await x('functions').fill(fn);
+          for(const [name,expr] of Object.entries(formulas)){
+            assert.equal(await x('field-'+name).inputValue(),'');
+            await x('field-'+name).fill(expr);
+          }
+          if(id==='outputs'){
+            await dig.locator('summary').filter({hasText:'Try one local row'}).click();
+            await hit(x('example-run'));
+            await dig.locator('.ir-preview .ir-lookup-result').getByText('4000000000 sats').waitFor();
+            await screenshot('-output');await fits();
+          }
+          await hit(x('check'));
+          await until(async()=>{
+            if(await msg.getAttribute('data-error')==='true')throw Error(await msg.innerText());
+            return await x('save').isEnabled();
+          });
+          await hit(x('save'));
+          await until(async()=>{
+            if(await msg.getAttribute('data-error')==='true')throw Error(await msg.innerText());
+            return await x('list').inputValue()===id;
+          });
+          await fits();
+        }
+        await hit(x('close'));
+        assert.deepEqual((await ids()).sort(),base.slice().sort());
+        await toggle('transactions');await el('tf-undo-open').waitFor();
+        await screenshot('-all');
+        for(const id of names.slice(0,3))await arm(track(id),true);
+        await arm(transactions,true);await range(0,170);await play();
+      }
+      assert.deepEqual((await ids()).sort(),base.slice().sort());
+      const lib=await api('table/index-recipes');
+      for(const [,id,title] of custom)assert.equal(lib.timeline.names[id],title);
+      const v=await api('table/utxo');
+      assert.equal(v.height,170);assert.equal(v.rows,171);
+      await hit(el('timeline-collapse'));
+      await hit(el('tf-index-chain-state'));
+      await until(async()=>await el('tf-chain-count').textContent()==='171');
+      assert.equal(await el('tf-chain-total').textContent(),'850,000,000,000');
+      await screenshot('-chain-state');
+      assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
+    }
     if(stage==='history'||stage==='history-reopen'){
       await toggle('transactions');
       const dlg=el('tf-history-dialog'),policy=el('tf-history-prune'),consent=el('tf-history-consent');
@@ -403,7 +478,7 @@ async function run(){
       await dig.waitFor();await x('functions').waitFor();
       assert.equal(await sel.inputValue(),'locators.outputs');
       assert.equal(await x('functions').getAttribute('readonly'),'');
-      assert.equal(await sel.locator('optgroup').first().locator('option').count(),5);
+      assert.equal(await sel.locator('optgroup').first().locator('option').count(),6);
       const original=await x('functions').inputValue();
       assert.match(original,/OUTPUT_START/);await probe('-definition');
       await click('tab-layout');assert.match(await dig.innerText(),/item_count/);await probe('-wire');

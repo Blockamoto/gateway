@@ -35,7 +35,7 @@
     const checked=layers.filter(l=>l.armed).map(l=>({id:l.id,complete:true,coverage:l.ranges}));
     return {layers,completed:combineCoverage(checked).full};
   }
-  function catalogue(book,lookups=[]){
+  function catalogue(book,lookups=[],profile){
     const sheet=win.GatewayBitcoinSheet,formulas=win.GatewayBitcoinFormulas;
     const hidden=new Set(book.hidden),all=[...(win.GatewayTableSources?.tracks||[]),...(win.GatewayLocators?.tracks||[])];
     // Chain State follows Transactions. It is never a fourth selectable source.
@@ -70,10 +70,22 @@
       all.push(...native);
     }
     all.push(...(win.GatewayChildTracks?.catalogue()||[]));
-    return all;
+    if(!profile)return all;
+    const active=new Set(profile.enabled||[]);
+    return all.filter(f=>{
+      if(f.locator)return active.has(f.id);
+      if(transactionTracks.has(f.id))return active.has('outputs');
+      return true;
+    }).map(f=>profile.names?.[f.id]?{...f,name:profile.names[f.id]}:f);
   }
   function mount(layout,{doc,node,button,open,inspect,workbook,refresh}){
     const {host,drawLane,redraw,expand,reveal,showTable,markedRange,viewRange}=layout;
+    let profile=JSON.parse(doc.getElementById('index-bootstrap')?.textContent||'{}').timeline;
+    doc.addEventListener('gateway:timeline-definitions',event=>{
+      if(!event.detail||profile?.revision===event.detail.revision)return;
+      profile=event.detail;
+      if(model){lastSource='';update(model);}
+    });
     const titles={...win.GatewayBitcoinSheet.titles,headers:'Header',sources:'Bitcoin data',saved:'Saved data'};
     const preference='gateway.table.track-disclosure.v2';
     const branches=new Map(),tracks=new Map(),fields=new Map();
@@ -355,8 +367,9 @@
       let total=0;
       for(const f of positions.rows('sources')){addField(items,f,1);total++;}
       const transactions=positions.rows('transactions');
-      if(transactions.length||undo){
-        const count=transactions.length+(undo?1:0);
+      const recovery=undo&&(!profile||profile.enabled.includes('state.utxo'));
+      if(transactions.length||recovery){
+        const count=transactions.length+(recovery?1:0);
         const section=branch(items,'transactions',1,titles.transactions,count);
         if(locatorPanel?.openOutput){
           const lookup=button('output-row','Output',()=>locatorPanel.openOutput(),'Look up a saved output by position','tf-recipe-launch tf-output-row');
@@ -369,7 +382,7 @@
         for(const f of transactions)addField(section,f,2);
         // Undo is a managed child. Keep it out of Arm, Live, field ranges,
         // move menus and the parent's intersection of historical coverage.
-        if(undo){
+        if(recovery){
           const track=makeRow(section,2);
           attachLane(track,'transactions.undo','Chain State undo');
           undo.mount(track);
@@ -607,11 +620,11 @@
       model=next;
       const {book,savedSources,runs,segments}=model;
       const source=JSON.stringify([savedSources,runs,segments]);
-      const signature=JSON.stringify([book.fingerprint,book.hidden,win.GatewayChildTracks?.revision(),source,workbook.secondary?.()?.definitions]);
+      const signature=JSON.stringify([profile?.revision,book.fingerprint,book.hidden,win.GatewayChildTracks?.revision(),source,workbook.secondary?.()?.definitions]);
       if(structure!==signature||changedFields){
         structure=signature;
         // Hiding a Table column cannot hide or cancel its running job.
-        const native=catalogue({...book,hidden:[]},workbook.secondary?.()?.definitions);
+        const native=catalogue({...book,hidden:[]},workbook.secondary?.()?.definitions,profile);
         for(const f of native)if(f.child)titles[f.group]=f.child.name;
         // Keep the native catalogue for the writer. Play and the Timeline
         // share the same display names, including for already saved jobs.

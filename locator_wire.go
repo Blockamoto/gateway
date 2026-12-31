@@ -205,7 +205,7 @@ func (q *locatorBatch) projection(b *blockView, raw []byte, proof *verifiedBlock
 	if plan == nil || plan.id != q.ID {
 		return s, errLocatorDamage
 	}
-	pinned := plan == reviewedPrograms[q.ID]
+	pinned := plan.timeline || plan == reviewedPrograms[q.ID]
 	r := beginIndex(b, plan)
 	startKeys, n := len(q.Keys), 0
 	s.transaction = func(tx *transactionView) error {
@@ -268,6 +268,9 @@ func (q *locatorBatch) projection(b *blockView, raw []byte, proof *verifiedBlock
 		s.input = func(tx *transactionView, j int, in *inputView) error {
 			r.input(j, in)
 			include := plan.include(&r.Row) != 0
+			if pinned && include == tx.Coinbase {
+				return errTimelineResult
+			}
 			if !include || r.Err != nil {
 				r.V[rvPriorInput] += uint64(in.wireBytes)
 				return r.Err
@@ -283,6 +286,9 @@ func (q *locatorBatch) projection(b *blockView, raw []byte, proof *verifiedBlock
 			child, e := r.uint32(plan.childInput)
 			if e != nil {
 				return e
+			}
+			if pinned && (uint32(tx.Index) != parent || uint32(j) != child || prev != in.PrevVout) {
+				return errTimelineResult
 			}
 			if tx.Coinbase || uint64(parent) >= uint64(len(txs)) || uint64(child) >= uint64(len(txs[parent].Inputs)) {
 				return errLocatorDamage

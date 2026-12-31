@@ -20,7 +20,7 @@ func editIndex(id string) streamDefinition {
 // A reader, field or recipe change needs an explicit format decision before
 // an existing store can be extended. Reordering keys in the JSON is harmless.
 func TestRC11IndexContract(t *testing.T) {
-	raw, e := os.ReadFile("testdata/rc11-index-contract.json")
+	raw, e := os.ReadFile("testdata/rc12-index-contract.json")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -29,6 +29,13 @@ func TestRC11IndexContract(t *testing.T) {
 		t.Fatal(e)
 	}
 	have := reviewedIndexCompatibility()
+	// In RC12 the definition, like a user assignment, has its own identity.
+	// Check it also reproduces the older composite lock with the same locator.
+	prior, e := os.ReadFile("testdata/rc11-index-contract.json")
+	var old recipeCompatibility
+	if e != nil || json.Unmarshal(prior, &old) != nil || old.OutputColumns != indexDigest(struct{ Output, Position string }{have.OutputColumns, have.Definitions[locatorOutputs]}) {
+		t.Fatal("reviewed RC11 source no longer matches")
+	}
 	if have.Contract != want.Contract || have.OutputColumns != want.OutputColumns || !maps.Equal(have.Definitions, want.Definitions) {
 		t.Fatal("the reviewed recipe or reader changed. Check old data before updating the version lock")
 	}

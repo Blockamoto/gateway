@@ -15,6 +15,7 @@ import (
 const streamRoute = "/api/v1/table/index-recipes"
 
 type streamQuery struct {
+	Profile    string            `json:"profile,omitempty"`
 	Undo       *stateUndoRequest `json:"undo,omitempty"`
 	Point      *keyedQuery       `json:"point,omitempty"`
 	Example    *indexExample     `json:"example,omitempty"`
@@ -26,21 +27,19 @@ type streamQuery struct {
 	Track      *fieldRunTrack    `json:"track,omitempty"`
 }
 type streamLibrary struct {
-	Format   string         `json:"format"`
-	Contract string         `json:"contract"`
-	Layout   indexLayout    `json:"layout"`
-	Tip      int64          `json:"tip"`
-	Programs []streamCard   `json:"programs"`
-	Columns  streamManifest `json:"output_columns"`
-	Warnings []string       `json:"warnings"`
+	Timeline timelineOverview `json:"timeline"`
+	Format   string           `json:"format"`
+	Contract string           `json:"contract"`
+	Layout   indexLayout      `json:"layout"`
+	Tip      int64            `json:"tip"`
+	Programs []streamCard     `json:"programs"`
+	Columns  streamManifest   `json:"output_columns"`
+	Warnings []string         `json:"warnings"`
 }
 
 func (a *app) streamLibrary(ctx context.Context) (streamLibrary, error) {
 	view := streamLibrary{Format: indexLanguage, Contract: indexV1Contract, Layout: wireFunctions.source, Tip: -1, Warnings: []string{}}
-	view.Columns = outputColumnProgram.manifest()
-	for _, id := range append(slices.Clone(locatorIDs[:]), coinTrack) {
-		view.Programs = append(view.Programs, reviewedPrograms[id].card(true))
-	}
+	view.Programs = []streamCard{}
 	a.headerChainMu.RLock()
 	if v, e := a.openBlockHashesLocked(); e == nil {
 		view.Tip = v.headerCount - 1
@@ -52,6 +51,18 @@ func (a *app) streamLibrary(ctx context.Context) (streamLibrary, error) {
 	p, e := a.pinTableStoreLocked()
 	if e != nil {
 		return view, e
+	}
+	if e = p.resolveTimeline(); e != nil {
+		return view, e
+	}
+	view.Timeline = p.overview()
+	for _, id := range append(slices.Clone(locatorIDs[:]), coinTrack) {
+		if prog := p.program(id); prog != nil {
+			view.Programs = append(view.Programs, prog.card(true))
+		}
+	}
+	if prog := p.program(timelineColumns); prog != nil {
+		view.Columns = prog.manifest()
 	}
 	ids, e := p.programIDs()
 	if e != nil {
@@ -228,6 +239,8 @@ func (a *app) processStream(ctx context.Context, q streamQuery) (any, error) {
 		return nil, errors.New("unexpected state option")
 	}
 	switch q.Action {
+	case "check-track", "preview-track", "save-track":
+		return a.editTimeline(ctx, q)
 	case "undo":
 		if !statefulID(q.ID) || !recipeStoreHashValid(q.Revision) || q.Undo == nil || !q.Undo.valid() || q.Query != nil || q.Track != nil || q.Definition != nil || q.Example != nil {
 			return nil, errors.New("review this saved recipe and the exact changes to remove")

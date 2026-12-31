@@ -28,9 +28,8 @@ var outputColumnProgram = func() *indexProgram {
 	if err != nil || p.id != "outputs" {
 		panic(fmt.Sprintf("invalid output columns: %v", err))
 	}
-	// Keep the other v1 recipes stable. Bind this program specifically to
-	// the reviewed source of its output_start input, including the layout.
-	p.hash = indexDigest(struct{ Output, Position string }{p.hash, reviewedPrograms[locatorOutputs].hash})
+	// The track revision identifies its exact exported definition. The
+	// catalogue separately pins the common event source and byte contract.
 	return p
 }()
 
@@ -51,7 +50,13 @@ func outputColumnRoles(f bitcoinFields) (mask byte) {
 func (r *indexRows) outputFields(i int, out *outputView, mask byte) (uint64, int, int, error) {
 	r.output(i, out)
 	p := r.program
-	r.V[rvOutputStart] = reviewedPrograms[locatorOutputs].start(&r.Row)
+	// A user-authored pair can be the very first track. Its output_start
+	// comes directly from the checked parser even without an Output Locator.
+	if p.timeline {
+		r.V[rvOutputStart] = uint64(out.wireOffset)
+	} else {
+		r.V[rvOutputStart] = reviewedPrograms[locatorOutputs].start(&r.Row)
+	}
 	if r.Err != nil || r.V[rvOutputStart] != uint64(out.wireOffset) {
 		return 0, 0, 0, errTableSegmentDamage
 	}
@@ -72,3 +77,5 @@ func (r *indexRows) outputFields(i int, out *outputView, mask byte) (uint64, int
 	}
 	return value, at, size, nil
 }
+
+type columnProgramKey struct{}

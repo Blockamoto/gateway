@@ -10,12 +10,12 @@ import (
 	"strings"
 )
 
-const rc11ProfileFile = "gateway-profile-rc11.json"
-const rc11ProfileData = "{\"format\":\"gateway.profile/rc11\",\"network\":\"mainnet\",\"storage\":7}\n"
+var candidateProfileFile = "gateway-profile-" + strings.ToLower(gatewayCandidate) + ".json"
+var candidateProfileData = "{\"format\":\"gateway.profile/" + strings.ToLower(gatewayCandidate) + "\",\"network\":\"mainnet\",\"storage\":8}\n"
 
 // Never adopt an old profile. Check the marker again after taking the lock.
-func pinRC11Storage(root string) error {
-	path := filepath.Join(root, rc11ProfileFile)
+func pinCandidateStorage(root string) error {
+	path := filepath.Join(root, candidateProfileFile)
 	if err := updateapply.CheckPath(path); err != nil {
 		return err
 	}
@@ -24,10 +24,10 @@ func pinRC11Storage(root string) error {
 		return err
 	}
 	switch string(data) {
-	case rc11ProfileData:
-		return nil
+	case candidateProfileData:
+		return rejectForeignMarkers(root)
 	default:
-		return fmt.Errorf("Gateway profile marker changed before startup. Reopen the intended RC11 data folder")
+		return fmt.Errorf("Gateway profile marker changed before startup. Reopen the intended %s data folder", gatewayCandidate)
 	}
 }
 
@@ -39,7 +39,7 @@ func rejectNestedGatewayData(start, own string) error {
 		if own != "" && path == own {
 			return nil
 		}
-		for _, name := range []string{rc11ProfileFile, "gateway-profile-rc10.json", ".gateway-owned-profile.json", ".gateway-profile.lock",
+		for _, name := range []string{"gateway-profile-rc13.json", "gateway-profile-rc12.json", "gateway-profile-rc11.json", "gateway-profile-rc10.json", ".gateway-owned-profile.json", ".gateway-profile.lock",
 			"timeline-index-location.json", "alchemy-index-location.json", filepath.Join("headers", "headers.bin")} {
 			_, err := os.Lstat(filepath.Join(path, name))
 			if err == nil {
@@ -58,7 +58,7 @@ func rejectNestedGatewayData(start, own string) error {
 // The desktop candidate never adopts an older data directory. In particular,
 // do not call a legacy resolver here: resolution itself used to move files.
 // Check before profile locks, recovery helpers, settings and early CLI writes.
-func rc11Profile(install, choice string) (string, error) {
+func candidateProfile(install, choice string) (string, error) {
 	if strings.TrimSpace(choice) == "" {
 		choice = filepath.Join(install, "Gateway Data")
 	}
@@ -67,7 +67,7 @@ func rc11Profile(install, choice string) (string, error) {
 		return "", e
 	}
 	if root == filepath.Dir(root) || strings.HasPrefix(root, `\\`) {
-		return "", fmt.Errorf("choose a local RC11 data folder")
+		return "", fmt.Errorf("choose a local %s data folder", gatewayCandidate)
 	}
 	if e = updateapply.CheckPath(root); e != nil {
 		return "", e
@@ -85,11 +85,11 @@ func rc11Profile(install, choice string) (string, error) {
 	if e = updateapply.CheckPath(root); e != nil {
 		return "", e
 	}
-	marker := filepath.Join(root, rc11ProfileFile)
-	reject := fmt.Errorf("Gateway RC11 needs a new, empty data folder or an existing RC11 profile. Keep your earlier profile for the separate migration tool. No files were converted")
+	marker := filepath.Join(root, candidateProfileFile)
+	reject := fmt.Errorf("Gateway %s needs an empty data folder or its own existing profile. Keep earlier profiles separate. No files were converted", gatewayCandidate)
 	data, e := recipeStoreReadBounded(marker, 1024)
 	if e == nil {
-		if string(data) != rc11ProfileData {
+		if string(data) != candidateProfileData || rejectForeignMarkers(root) != nil {
 			return "", reject
 		}
 		return root, nil
@@ -113,7 +113,7 @@ func rc11Profile(install, choice string) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	if _, e = file.WriteString(rc11ProfileData); e == nil {
+	if _, e = file.WriteString(candidateProfileData); e == nil {
 		e = file.Sync()
 	}
 	if closeErr := file.Close(); e == nil {
@@ -123,4 +123,16 @@ func rc11Profile(install, choice string) (string, error) {
 		return "", e
 	}
 	return root, syncDirectory(root)
+}
+
+func rejectForeignMarkers(root string) error {
+	for _, name := range []string{"gateway-profile-rc13.json", "gateway-profile-rc12.json", "gateway-profile-rc11.json", "gateway-profile-rc10.json"} {
+		if name == candidateProfileFile {
+			continue
+		}
+		if _, e := os.Lstat(filepath.Join(root, name)); !errors.Is(e, os.ErrNotExist) {
+			return fmt.Errorf("the Gateway folder has a different profile marker")
+		}
+	}
+	return nil
 }

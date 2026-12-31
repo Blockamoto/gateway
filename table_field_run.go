@@ -316,7 +316,15 @@ func (a *app) fieldRunPin(tracks []fieldRunProgress, store string) (tableStorePi
 		err = pin.writable()
 	}
 	if err == nil {
+		if err = pin.resolveTimeline(); err != nil {
+			return none, err
+		}
 		for _, t := range tracks {
+			if t.Recipe == "" && t.Formula == "" {
+				if role := timelineRole(t.ID); role != "" && pin.program(role) == nil {
+					return none, errMissingRole
+				}
+			}
 			if t.Recipe != "" {
 				if err = pin.bindProgram(t.ID, t.Recipe); err != nil {
 					return none, err

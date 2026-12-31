@@ -7,7 +7,7 @@
  // within a milestone for this tab without changing the installer schema.
  const flowStages=[0,0,2,1,1,1];
  let core=false,recipe=null,recipeRevision;
- const mobile=JSON.parse($('gateway-bootstrap')?.textContent||'{}').mobile===true;
+ const boot=JSON.parse($('gateway-bootstrap')?.textContent||'{}'),mobile=boot.mobile===true,edition=boot.candidate||'Gateway';
  const steps=()=>[0,1,2,3,5];
  const event=(type,detail)=>window.dispatchEvent(new CustomEvent(type,{detail}));
  const embeddedPanel=document.body.classList.contains('workspace-service-document');
@@ -17,7 +17,7 @@
  let navigating=false,afterMove=null;
  function readyControls(){
   const locked=working&&!navigating;
-  $('setup-step').textContent=working?'Saving…':'GATEWAY  /  RC11 · FRESH INSTALL';
+  $('setup-step').textContent=working?'Saving…':'GATEWAY  /  '+edition+' · FRESH INSTALL';
   $('setup-next').disabled=working; $('setup-index').inert=locked;
   $('setup-body').inert=locked;
   $('gateway-setup').setAttribute('aria-busy',String(working));
@@ -106,7 +106,7 @@
  function updateRail(){
   const rail=$('setup-index'),sequence=steps(),n=sequence.indexOf(stage);
   $('setup-title').textContent=titles[stage];
-  $('setup-step').textContent=working?'Saving…':'GATEWAY  /  RC11 · FRESH INSTALL';
+  $('setup-step').textContent=working?'Saving…':'GATEWAY  /  '+edition+' · FRESH INSTALL';
   $('setup-core-options').hidden=!core;
   const spread=Math.max(n,sequence.length-1-n,1);
   for(const slot of rail.children){
@@ -155,7 +155,7 @@
     <strong id="source-label"></strong><small id="source-action"></small>
    </button>
    <p id="setup-source-note" aria-live="polite"></p>
-   <p class="small">RC11 starts fresh. Keep your previous profile. A separate migration tool is planned.</p>`;
+   <p class="small">${esc(edition)} starts fresh. Keep your earlier Gateway profiles separate.</p>`;
  }
  function folderView(s,source=snapshot){
   const chosen=!s.core_disabled||!s.core_mount_disabled,custom=chosen&&(s.onboarded||source.progress.completed||source.progress.stage>0);

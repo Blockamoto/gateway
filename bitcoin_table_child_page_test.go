@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
+
 	"testing"
 )
 
@@ -132,25 +132,10 @@ func TestSavedChildPages(t *testing.T) {
 	call(sources, `"limit":201`, 400)
 	// The duplicate contributes no visible cells. Even a directory cache hit
 	// must recheck its receipt bytes before serving any page.
-	dir, err := a.tableRunDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(dir, duplicate.ID+".bin")
-	payload, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	end := len(payload) - 1
-	payload[end] ^= 1
-	if err = os.WriteFile(path, payload, 0600); err != nil {
-		t.Fatal(err)
-	}
+	part := resultFixture(t, a, duplicate.ID, false)
+	part.change(t, part.size-1)
 	call(sources, `"limit":1`, 409)
-	payload[end] ^= 1
-	if err = os.WriteFile(path, payload, 0600); err != nil {
-		t.Fatal(err)
-	}
+	part.change(t, part.size-1)
 	call(sources, `"limit":1`, 200)
 	for _, bad := range []childPagePin{
 		save(0, "ID", "conflict", `["one","wrong"]`, "2", false),

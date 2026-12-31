@@ -16,6 +16,11 @@ func (p *retentionPlan) prepareRangeEdits() (*txRangeWrite, error) {
 			return e.pin.beginRangeWrite()
 		}
 	}
+	for _, r := range p.runs {
+		if r.section != "" {
+			return r.pin.beginRangeWrite()
+		}
+	}
 	return nil, nil
 }
 
@@ -83,6 +88,27 @@ func (p *retentionPlan) commitRangeEdits(ctx context.Context, s *tableSegments, 
 		}
 	}
 	dirty := make(map[int64]bool)
+	for _, r := range p.runs {
+		if r.section == "" {
+			continue
+		}
+		i, ok := w.book.resultAt(r.section)
+		if !ok || w.book.Results[i].Hash != r.digest {
+			return errStateChanged
+		}
+		old := w.book.Results[i]
+		sc, err := pin.openResult(old)
+		if err != nil {
+			return err
+		}
+		if err = verifyResult(ctx, sc, old); err != nil {
+			return err
+		}
+		first, _ := w.book.rangeAt(old.Height)
+		dirty[first] = true
+		w.book.Results = append(w.book.Results[:i], w.book.Results[i+1:]...)
+	}
+	liveResults := w.book.resultSections()
 	for _, v := range w.book.Ranges {
 		d, e := pin.volumeDirectory(v)
 		if e != nil {
@@ -95,5 +121,10 @@ func (p *retentionPlan) commitRangeEdits(ctx context.Context, s *tableSegments, 
 			}
 		}
 	}
-	return w.rewrite(ctx, dirty, func(v txSlot) bool { return v.kind >= txBoundaries || !affected[v.name] }, true)
+	return w.rewrite(ctx, dirty, func(v txSlot) bool {
+		if v.kind == txAttachment {
+			return liveResults[v.name]
+		}
+		return v.kind >= txBoundaries || !affected[v.name]
+	}, true)
 }

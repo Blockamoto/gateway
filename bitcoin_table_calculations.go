@@ -340,8 +340,13 @@ func readOpenTableRun(f *os.File, id string, withValues bool) (tableRunSummary, 
 	if !st.Mode().IsRegular() || st.Size() > tableRunRequestBytes+1024 || st.Size() < 0 {
 		return s, fmt.Errorf("invalid saved calculation file size or type")
 	}
+	return decodeTableRun(f, st.Size(), id, withValues)
+}
+func decodeTableRun(f io.Reader, size int64, id string, withValues bool) (tableRunSummary, error) {
+	var s tableRunSummary
+	var err error
 	all := sha256.New()
-	input := io.TeeReader(io.LimitReader(f, st.Size()+1), all)
+	input := io.TeeReader(io.LimitReader(f, size+1), all)
 	var h tableRunHeader
 	header := make([]byte, binary.Size(h))
 	var seal [32]byte
@@ -349,7 +354,7 @@ func readOpenTableRun(f *os.File, id string, withValues bool) (tableRunSummary, 
 		if _, err := io.Copy(io.Discard, input); err != nil {
 			return tableRunSummary{}, err
 		}
-		return tableRunSummary{ID: id, State: "damaged", Message: "The saved calculation is incomplete or damaged.", Bytes: st.Size(), Revision: hex.EncodeToString(all.Sum(nil))}, nil
+		return tableRunSummary{ID: id, State: "damaged", Message: "The saved calculation is incomplete or damaged.", Bytes: size, Revision: hex.EncodeToString(all.Sum(nil))}, nil
 	}
 	if _, err = io.ReadFull(input, header); err != nil {
 		return damaged()
@@ -384,7 +389,7 @@ func readOpenTableRun(f *os.File, id string, withValues bool) (tableRunSummary, 
 	}
 	if hex.EncodeToString(h.Genesis[:]) != genesisHashDisplay || hex.EncodeToString(h.ID[:]) != id ||
 		!tableRunBounds(s.SourceID, h.From, h.To) || h.DefinitionBytes > tableRunDefinitionBytes || h.DefinitionBytes == 0 || h.ValuesBytes == 0 ||
-		int64(len(header)+sha256.Size)+int64(h.DefinitionBytes)+int64(h.ValuesBytes) != st.Size() {
+		int64(len(header)+sha256.Size)+int64(h.DefinitionBytes)+int64(h.ValuesBytes) != size {
 		return damaged()
 	}
 	s.Definition = make(json.RawMessage, h.DefinitionBytes)
@@ -419,7 +424,7 @@ func readOpenTableRun(f *os.File, id string, withValues bool) (tableRunSummary, 
 	if n, err := io.Copy(io.Discard, input); err != nil || n != 0 {
 		return tableRunSummary{}, fmt.Errorf("saved calculation changed while reading")
 	}
-	s.ID, s.Bytes, s.Revision = id, st.Size(), hex.EncodeToString(all.Sum(nil))
+	s.ID, s.Bytes, s.Revision = id, size, hex.EncodeToString(all.Sum(nil))
 	return s, nil
 }
 

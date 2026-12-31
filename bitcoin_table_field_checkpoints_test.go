@@ -122,11 +122,8 @@ func TestTableFieldPointRecovery(t *testing.T) {
 	if got := fieldPointCall(t, h, read, 200); got.Version != final.Version {
 		t.Fatal("missing receipt")
 	}
-	dir, err := cold.tableRunDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = os.Remove(filepath.Join(dir, record.ID+".bin")); err != nil {
+	part := resultFixture(t, cold, record.ID, false)
+	if err := os.Remove(part.path); err != nil {
 		t.Fatal(err)
 	}
 	fieldPointCall(t, h, read, 409)

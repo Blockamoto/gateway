@@ -10,7 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
+
 	"time"
 )
 
@@ -49,9 +49,9 @@ func (service *tableSegments) saveTableRun(ctx context.Context, s tableRunSummar
 	if err != nil {
 		return s, 503, err
 	}
-	old, err := readTableRun(dir, s.ID, false)
+	old, err := pin.openRun(dir, s.ID, false)
 	if errors.Is(err, os.ErrNotExist) {
-		ids, e := listTableRunIDs(dir)
+		ids, e := pin.runIDs(dir)
 		if e != nil {
 			return s, 503, e
 		}
@@ -76,7 +76,7 @@ func (service *tableSegments) saveTableRun(ctx context.Context, s tableRunSummar
 		return s, 409, err
 	}
 	if s.Revision != old.Revision {
-		if err = pin.save(ctx, filepath.Join(dir, s.ID+".bin"), data); err != nil {
+		if err = pin.saveRun(ctx, dir, s, data, false); err != nil {
 			return s, 500, fmt.Errorf("cannot save calculation: %w", err)
 		}
 		if old.Revision != "" {
@@ -104,13 +104,20 @@ func (service *tableSegments) readTableRunsMode(ctx context.Context, query strin
 	// No other calculation request can replace a file until this scan finishes.
 	gatewayIndexFolderMu.RLock()
 	dir, err := a.tableRunDir()
+	var pin tableStorePin
+	if err == nil {
+		pin, err = a.pinTableStoreLocked()
+	}
+	if err == nil {
+		err = pin.pinTransactions()
+	}
 	gatewayIndexFolderMu.RUnlock()
 	if err != nil {
 		return nil, 503, err
 	}
 	ids := []string{id}
 	if id == "" {
-		ids, err = listTableRunIDs(dir)
+		ids, err = pin.runIDs(dir)
 		if err != nil {
 			return nil, 503, err
 		}
@@ -120,7 +127,7 @@ func (service *tableSegments) readTableRunsMode(ctx context.Context, query strin
 		if err = ctx.Err(); err != nil {
 			return nil, 503, err
 		}
-		row, e := readTableRun(dir, key, values && id != "")
+		row, e := pin.openRun(dir, key, values && id != "")
 		if errors.Is(e, os.ErrNotExist) {
 			return nil, 404, fmt.Errorf("the saved calculation is missing")
 		}

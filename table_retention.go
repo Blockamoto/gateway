@@ -53,8 +53,8 @@ type retentionEdit struct {
 	after  *tableSegmentHead
 }
 type retentionRemoval struct {
-	pin          tableStorePin
-	path, digest string
+	pin                   tableStorePin
+	path, digest, section string
 }
 type retentionPlan struct {
 	retentionReview
@@ -363,7 +363,7 @@ func (p tableStorePin) planRetention(ctx context.Context, q retentionRequest, ma
 		} else {
 			dir, err = p.app.tableRunDir()
 			if err == nil {
-				ids, err = listTableRunIDs(dir)
+				ids, err = p.runIDs(dir)
 			}
 		}
 		if err != nil {
@@ -377,7 +377,7 @@ func (p tableStorePin) planRetention(ctx context.Context, q retentionRequest, ma
 			if err := ctx.Err(); err != nil {
 				return out, err
 			}
-			row, err := readTableRun(dir, id, false)
+			row, err := p.openRun(dir, id, false)
 			if err != nil {
 				return out, err
 			}
@@ -427,7 +427,18 @@ func (p tableStorePin) planRetention(ctx context.Context, q retentionRequest, ma
 			} else if len(keys) > 0 {
 				out.block("Remove the lookup on this result in Indexes first.")
 			}
-			out.runs = append(out.runs, retentionRemoval{p, filepath.Join(dir, id+".bin"), row.Revision})
+			r := retentionRemoval{pin: p, path: filepath.Join(dir, id+".bin"), digest: row.Revision}
+			if !p.legacyTransactions {
+				b, er := p.transactionBook()
+				if er != nil {
+					return out, er
+				}
+				key := p.runPrefix() + id
+				if _, found := b.resultAt(key); found {
+					r.section = key
+				}
+			}
+			out.runs = append(out.runs, r)
 		}
 	}
 	return out, nil
@@ -592,6 +603,9 @@ func (p *retentionPlan) commit(ctx context.Context, s *tableSegments) error {
 		}
 	}
 	for _, r := range p.runs {
+		if r.section != "" {
+			continue
+		}
 		if err := r.pin.releaseChecked(ctx, r.path, r.digest, tableRunRequestBytes+1024); err != nil {
 			return err
 		}

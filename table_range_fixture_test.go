@@ -45,3 +45,73 @@ func (f fixtureSection) change(t *testing.T, at int) {
 	}
 	rewriteSegmentSameTime(t, f.path, f.offset+at)
 }
+
+func resultFixture(t *testing.T, a *app, id string, live bool) fixtureSection {
+	t.Helper()
+	pin, err := a.pinTableStoreLocked()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin.live = live
+	b, err := pin.transactionBook()
+	if err != nil {
+		t.Fatal(err)
+	}
+	i, ok := b.resultAt(pin.runPrefix() + id)
+	if !ok {
+		t.Fatal("missing shared calculation", id)
+	}
+	ref := b.Results[i]
+	chunk := fixtureBlob(t, pin, ref.Section)
+	if chunk.offset == 0 || int64(chunk.size) != ref.Size {
+		t.Fatal(chunk)
+	}
+	return chunk
+}
+
+func TestRC12ResultRemoval(t *testing.T) {
+	a, _, _ := tableHashFixture(t)
+	h := indexInterfaceHandler(a)
+	input := createSegment(t, h, 0, 1, []string{"header"})
+	input = segmentCall(t, h, input.step("advance"), 200)
+	var results []tableRunSummary
+	for _, name := range []string{"my first result", "another result"} {
+		r := makeRunExample("fields", name, input.ToHash, 1)
+		results = append(results, runCall(t, h, tableRunsRoute, requestSegmentRun(r, "", input), 200))
+	}
+	p := windowPin(t, a)
+	p.live = false
+	original, err := p.readHead(input.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	history := fixtureBlob(t, p, original.Tail[0].Hash)
+	for _, r := range results {
+		part := resultFixture(t, a, r.ID, false)
+		if part.path != history.path {
+			t.Fatal("result outside its block range", part)
+		}
+	}
+	svc := newTableSegments(a)
+	req := retentionRequest{Action: "review", Results: []string{results[0].ID}}
+	review, err := svc.retention(t.Context(), req)
+	if err != nil || len(review.Blockers) > 0 {
+		t.Fatal(review, err)
+	}
+	req.Action, req.Previous = "remove", review.Revision
+	if _, err = svc.retention(t.Context(), req); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(history.path); !os.IsNotExist(err) {
+		t.Fatal("previous generation still active", err)
+	}
+	again := indexInterfaceHandler(&app{dataDir: a.dataDir, headersPath: a.headersPath})
+	runCall(t, again, results[0].route(), "", 404)
+	current := segmentCall(t, again, input.step("resume"), 200)
+	if current.State != "ready" || current.Revision != input.Revision {
+		t.Fatal(current)
+	}
+	if row := runCall(t, again, results[1].route(), "", 200); row.State != "ready" || row.Values == nil {
+		t.Fatal("sibling lost", row)
+	}
+}

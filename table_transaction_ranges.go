@@ -95,6 +95,8 @@ func (s txSlot) valid(r txRange) bool {
 		return s.size <= tableSegmentPageSize*256 && s.fields == 0
 	case txBoundaries, txSearch:
 		return s.fields == outputSpend || s.fields == 0x10 || s.fields == 0x20 || s.fields == 0x40
+	case txAttachment:
+		return s.from == s.to && s.size <= txResultLimit(s.fields)
 	case txDirectoryPage:
 		return s.size == txPageBytes && s.fields == 0
 	}

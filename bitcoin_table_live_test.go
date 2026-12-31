@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
+
 	"strings"
 	"testing"
 )
@@ -238,6 +238,12 @@ func TestTableLiveReceiptIsolationAndProof(t *testing.T) {
 	if live.ID != snapshot.ID || live.Revision == snapshot.Revision {
 		t.Fatal("invalid namespace separation")
 	}
+	fixedRef := resultFixture(t, a, snapshot.ID, false)
+	liveRef := resultFixture(t, a, live.ID, true)
+	if fixedRef.path != liveRef.path || fixedRef.offset == liveRef.offset {
+		t.Fatal("expected distinct sections of the same range", fixedRef, liveRef)
+	}
+
 	runCall(t, h, tableLiveRunsRoute, requestSegmentRun(r, "", first), 409)
 	runCall(t, h, tableLiveRunsRoute, requestSegmentRun(r, live.Revision, first), 400)
 	head := liveCall(t, h, liveAppendBody(headers, 0, 1, fields, first.Revision), 200)
@@ -278,7 +284,7 @@ func TestTableLiveReceiptIsolationAndProof(t *testing.T) {
 			t.Fatal(err)
 		}
 		forged.Revision = recipeStoreHash(raw)
-		if err := os.WriteFile(filepath.Join(pin.liveRunsDir(), forged.ID+".bin"), raw, 0600); err != nil {
+		if err := pin.saveRun(t.Context(), pin.liveRunsDir(), forged, raw, false); err != nil {
 			t.Fatal(err)
 		}
 		if got := liveReceipt(t, h, forged); got.State != "stale" || got.Values != nil || got.CurrentSourceRevision != "" {

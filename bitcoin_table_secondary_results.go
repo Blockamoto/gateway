@@ -22,7 +22,7 @@ func (s *tableSegments) secondaryCalculationLocked(ctx context.Context, pin tabl
 		pin.live = true
 		dir = pin.liveRunsDir()
 	}
-	r, err := readTableRun(dir, src.ID, true)
+	r, err := pin.openRun(dir, src.ID, true)
 	if err != nil || r.Revision != src.Revision || r.State == "damaged" || live && !tableLiveDefinition(r) {
 		return empty, fmt.Errorf("the saved calculation changed or is damaged. Check its source and replay it")
 	}

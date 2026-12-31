@@ -151,13 +151,20 @@ func (s *tableSegments) validatePoint(ctx context.Context, q *fieldPointRequest,
 	if err != nil {
 		return err
 	}
+	pin, err := s.app.pinTableStoreLocked()
+	if err != nil {
+		return err
+	}
+	if err = pin.pinTransactions(); err != nil {
+		return err
+	}
 	// A read verifies every receipt. When a writer extends a checked prefix
 	// the immutable receipt references cannot change underneath this version.
 	for _, r := range p.Completed[skip:] {
 		if err = ctx.Err(); err != nil {
 			return err
 		}
-		item, e := readTableRun(dir, r.ID, false)
+		item, e := pin.openRun(dir, r.ID, false)
 		var d struct {
 			Mode string `json:"mode"`
 		}

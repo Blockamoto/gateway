@@ -196,27 +196,30 @@ func TestTableRunsConflictAndDamage(t *testing.T) {
 	}
 	runCall(t, h, saved.route(), "", 409)
 	latest := runList(t, h)[0]
-	dir, err := a.tableRunDir()
+	section := resultFixture(t, a, latest.ID, false)
+	file, err := os.ReadFile(section.path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dir, latest.ID+".bin")
-	original, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, position := range []int{0, len(original) / 2, len(original) - 4, -1, -2} {
-		broken := bytes.Clone(original)
-		if position < 0 {
-			broken = broken[:len(original)+position]
-		} else {
-			broken[position] ^= 1
+	original := file[section.offset : section.offset+section.size]
+	for _, n := range []int{1, 2} {
+		part := original[:len(original)-n]
+		got, e := decodeTableRun(bytes.NewReader(part), int64(len(part)), latest.ID, true)
+		if e != nil || got.State != "damaged" || got.Revision != recipeStoreHash(part) || got.Definition != nil {
+			t.Fatal("accepted a truncated receipt", got, e)
 		}
-		if err = os.WriteFile(path, broken, 0600); err != nil {
+	}
+	// Mutate the payload independently of its container. A truncated file
+	// affects the directory and must not be treated as a repairable receipt.
+	for _, pos := range []int{0, len(original) / 2, len(original) - 4} {
+		broken := bytes.Clone(file)
+		broken[section.offset+pos] ^= 1
+		if err = os.WriteFile(section.path, broken, 0600); err != nil {
 			t.Fatal(err)
 		}
 		damaged := runList(t, h)[0]
-		if damaged.State != "damaged" || damaged.Revision != recipeStoreHash(broken) || damaged.Definition != nil {
+		expected := recipeStoreHash(broken[section.offset : section.offset+section.size])
+		if damaged.State != "damaged" || damaged.Revision != expected || damaged.Definition != nil {
 			t.Fatal(damaged)
 		}
 		runCall(t, h, latest.route(), "", 409)
@@ -224,7 +227,7 @@ func TestTableRunsConflictAndDamage(t *testing.T) {
 			t.Fatal(got)
 		}
 		runCall(t, h, tableRunsRoute, r.request(latest.Revision, src.Revision), 409)
-		if raw, err := os.ReadFile(path); err != nil || !bytes.Equal(raw, broken) {
+		if raw, err := os.ReadFile(section.path); err != nil || !bytes.Equal(raw, broken) {
 			t.Fatal("implicit restore", err)
 		}
 	}
@@ -232,7 +235,14 @@ func TestTableRunsConflictAndDamage(t *testing.T) {
 	if got := runCall(t, h, tableRunsRoute, r.request(bad.Revision, src.Revision), 200); got.Revision != saved.Revision {
 		t.Fatal("explicit repair failed", got)
 	}
-	if err = os.Remove(path); err != nil {
+	service := newTableSegments(a)
+	q := retentionRequest{Action: "review", Results: []string{saved.ID}}
+	review, err := service.retention(t.Context(), q)
+	if err != nil || len(review.Blockers) != 0 {
+		t.Fatal(review, err)
+	}
+	q.Action, q.Previous = "remove", review.Revision
+	if _, err = service.retention(t.Context(), q); err != nil {
 		t.Fatal(err)
 	}
 	runCall(t, h, saved.route(), "", 404)

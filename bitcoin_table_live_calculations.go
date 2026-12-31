@@ -47,7 +47,7 @@ func (p tableStorePin) liveRunIDs(ctx context.Context) ([]string, int64, error) 
 	}
 	f, err := os.Open(dir)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, 0, nil
+		return p.resultIDs(nil, 0, tableLiveMaxRuns)
 	}
 	if err != nil {
 		return nil, 0, err
@@ -83,8 +83,7 @@ func (p tableStorePin) liveRunIDs(ctx context.Context) ([]string, int64, error) 
 			ids = append(ids, id)
 		}
 	}
-	sort.Strings(ids)
-	return ids, total, nil
+	return p.resultIDs(ids, total, tableLiveMaxRuns)
 }
 
 func tableLiveDefinition(row tableRunSummary) bool {
@@ -125,7 +124,7 @@ func (p tableStorePin) admitLiveRun(ctx context.Context, row tableRunSummary) (i
 			if err := ctx.Err(); err != nil {
 				return 503, err
 			}
-			old, err := readTableRun(p.liveRunsDir(), id, false)
+			old, err := p.openRun(p.liveRunsDir(), id, false)
 			if err != nil || old.State == "damaged" {
 				return 409, fmt.Errorf("cannot check the size of an existing Live calculation")
 			}
@@ -176,7 +175,7 @@ func (s *tableSegments) saveLiveRun(ctx context.Context, row tableRunSummary, pr
 	if row.State != "ready" {
 		return nil, 409, errors.New(row.Message)
 	}
-	if err = pin.save(ctx, filepath.Join(pin.liveRunsDir(), row.ID+".bin"), data); err != nil {
+	if err = pin.saveRun(ctx, pin.liveRunsDir(), row, data, h.Window != nil); err != nil {
 		return nil, 503, err
 	}
 	return tableLiveRun{row, true, h.Live}, 200, nil
@@ -239,6 +238,11 @@ func (s *tableSegments) readLive(ctx context.Context, id, revision string) (any,
 func (s *tableSegments) readLiveMode(ctx context.Context, id, revision string, values bool) (any, int, error) {
 	gatewayIndexFolderMu.RLock()
 	pin, err := s.app.pinTableStoreLocked()
+	pin.live = true
+	receiptPin := pin
+	if err == nil {
+		err = receiptPin.pinTransactions()
+	}
 	gatewayIndexFolderMu.RUnlock()
 	if err != nil {
 		return nil, 503, err
@@ -246,7 +250,7 @@ func (s *tableSegments) readLiveMode(ctx context.Context, id, revision string, v
 	pin.live = true
 	ids := []string{id}
 	if id == "" {
-		ids, _, err = pin.liveRunIDs(ctx)
+		ids, _, err = receiptPin.liveRunIDs(ctx)
 		if err != nil {
 			return nil, 503, err
 		}
@@ -258,7 +262,7 @@ func (s *tableSegments) readLiveMode(ctx context.Context, id, revision string, v
 		if err := ctx.Err(); err != nil {
 			return nil, 503, err
 		}
-		row, err := readTableRun(pin.liveRunsDir(), key, values && id != "")
+		row, err := receiptPin.openRun(pin.liveRunsDir(), key, values && id != "")
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, 404, fmt.Errorf("the Live calculation is missing")
 		}

@@ -109,7 +109,7 @@ func (a *app) refreshSavedSecondaries(ctx context.Context, pin tableStorePin, sr
 			return err
 		}
 		var receipt tableRunSummary
-		receipt, err = readTableRun(dir, src.ID, true)
+		receipt, err = pin.openRun(dir, src.ID, true)
 		if err != nil {
 			return err
 		}

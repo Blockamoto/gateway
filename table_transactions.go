@@ -35,6 +35,7 @@ type transactionsBook struct {
 	Spends      locatorHead
 	States      []stateOwner   `json:",omitempty"`
 	Lookups     []historyOwner `json:",omitempty"`
+	Results     []txResult     `json:",omitempty"`
 	Columns     []tableSegmentHead
 	Ranges      []txRange      `json:",omitempty"`
 	History     *outputHistory `json:",omitempty"`
@@ -112,7 +113,7 @@ func (b *transactionsBook) valid() bool {
 	}
 	if (b.Format != transactionsFormat && b.Format != 1) || !b.validRanges() || b.Format == 1 && len(b.Ranges) != 0 || b.Genesis != genesisHashDisplay || b.Layout != b.timelineLayout() ||
 		len(b.Columns) > 2*tableSegmentMaxHeads || b.Spends.ID != locatorSpenders ||
-		b.Revision != b.digest() || !b.Spends.valid() || !b.validLookups() || !b.validStates() || !b.validTimeline() {
+		b.Revision != b.digest() || !b.Spends.valid() || !b.validLookups() || !b.validStates() || !b.validResults() || !b.validTimeline() {
 		return false
 	}
 	var last string

@@ -5,8 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
-	"path/filepath"
+
 	"slices"
 	"strings"
 	"testing"
@@ -233,20 +232,8 @@ func TestGlobalSparseProjectionAndReceipts(t *testing.T) {
 	q.Where = nil
 	q.Sources = q.Sources[:3]
 	q.Limit = 1
-	dir, _ := a.tableRunDir()
-	entries, _ := os.ReadDir(dir)
-	hit := false
-	for _, e := range entries {
-		if strings.Contains(e.Name(), q.Sources[2].Source.ID) {
-			if err := os.WriteFile(filepath.Join(dir, e.Name()), []byte("bad"), 0600); err != nil {
-				t.Fatal(err)
-			}
-			hit = true
-		}
-	}
-	if !hit {
-		t.Fatal("no receipt")
-	}
+	part := resultFixture(t, a, q.Sources[2].Source.ID, false)
+	part.change(t, part.size-1)
 	callGlobalTable(t, h, q, 409)
 }
 

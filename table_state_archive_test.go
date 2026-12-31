@@ -68,8 +68,32 @@ func TestEngineArchiveReplay(t *testing.T) {
 		t.Fatal(e)
 	}
 	fieldHeaders(t, a, rawHeaders, int(end))
+	// Use the same public role-assignment route as the blank editor.
+	// The raw archive is opened read-only and never used as a result path.
+	timeline := os.Getenv("GATEWAY_ENGINE_EXTERNAL_STATE") == "timeline"
+	if timeline {
+		a.sourcesOnly = true
+		handler := fieldTest(t, a)
+		for _, d := range authoredTimeline() {
+			assignTimeline(t, handler, d, 200)
+		}
+		fieldRestart(t, a)
+	}
 	p := windowPin(t, a)
 	p.live = false
+	if timeline {
+		if e = p.resolveTimeline(); e != nil {
+			t.Fatal(e)
+		}
+		for _, id := range []string{locatorTransactions, locatorInputs, locatorOutputs, locatorSpenders, timelineColumns, coinTrack} {
+			prog := p.program(id)
+			if prog == nil || prog == reviewedPrograms[id] || prog == outputColumnProgram {
+				t.Fatal("expected user-assigned role", id)
+			}
+			t.Log("assigned", id, prog.hash)
+		}
+		ctx = context.WithValue(ctx, columnProgramKey{}, p.program(timelineColumns))
+	}
 	selection := fieldRunTrack{ID: coinTrack, Amounts: true, Scripts: true}
 	// Exercise a user-supplied recipe with exactly the same source, reference
 	// map and serialized coin digest as the built-in projection. The only
@@ -169,7 +193,7 @@ func TestEngineArchiveReplay(t *testing.T) {
 				t.Fatal(e)
 			}
 		}
-		if external {
+		if external || timeline {
 			batch.program = p.program(selection.ID)
 		}
 		rule, e := batch.stateProjection(ctx, &v)
@@ -178,9 +202,16 @@ func TestEngineArchiveReplay(t *testing.T) {
 		}
 		var tracks []*locatorBatch
 		for _, id := range locatorIDs {
-			tracks = append(tracks, &locatorBatch{ID: id, From: h})
+			tracks = append(tracks, &locatorBatch{ID: id, From: h, program: p.program(id)})
 		}
-		if e = projectCheckedBlock(ctx, &v, tracks, rule); e != nil {
+		sinks := []tableProjection{rule}
+		var set bitcoinFieldSet
+		if timeline {
+			columns := columnMask("outputs.value_sats") | columnMask("outputs.script_pubkey")
+			set.meta = newBitcoinFieldMeta(h, h, columns)
+			sinks = append(sinks, set.columnProjection(ctx, &v, 0, columns.readMask()))
+		}
+		if e = projectCheckedBlock(ctx, &v, tracks, sinks...); e != nil {
 			t.Fatal(h, e)
 		}
 		if sha256.Sum256(raw) != digest {
@@ -190,6 +221,10 @@ func TestEngineArchiveReplay(t *testing.T) {
 		inputs += uint64(v.InputCount)
 		outputs += uint64(v.OutputCount)
 		rawBytes += uint64(len(raw))
+		outputNumber := 0
+		if timeline && (len(set.outputs) != v.OutputCount || len(set.amounts) != v.OutputCount) {
+			t.Fatal("wrong number of output rows", h)
+		}
 		for i, tx := range v.Transactions {
 			if i > 0 {
 				for _, in := range tx.Inputs {
@@ -203,6 +238,13 @@ func TestEngineArchiveReplay(t *testing.T) {
 				}
 			}
 			for j, out := range tx.Outputs {
+				if timeline {
+					stored := set.outputs[outputNumber]
+					if set.amounts[outputNumber] != out.ValueSats || int(stored.Script.Offset) != out.scriptOffset || int(stored.Script.Size)*2 != len(out.ScriptPubKey) {
+						t.Fatal("user column differs from raw transaction", h, i, j)
+					}
+					outputNumber++
+				}
 				if h == 0 || len(out.ScriptPubKey) > 20000 || len(out.ScriptPubKey) >= 2 && out.ScriptPubKey[:2] == "6a" {
 					continue
 				}

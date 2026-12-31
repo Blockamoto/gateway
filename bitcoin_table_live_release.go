@@ -302,12 +302,41 @@ func (p tableStorePin) windowReleases(ctx context.Context, h *tableSegmentHead, 
 	through := map[string]int64{}
 	owner := h.id()
 	var total int64
-	for ids := receipts.ids; len(ids) > 0; {
-		rows, err := readWindowBatch(ctx, dir, ids)
+	var packedIDs []string
+	if !p.legacyTransactions {
+		if err = p.pinTransactions(); err != nil {
+			return nil, err
+		}
+		packedIDs, _, err = p.resultIDs(nil, 0, tableLiveMaxRuns-len(receipts.ids))
 		if err != nil {
 			return nil, err
 		}
-		ids = ids[len(rows):]
+		for _, id := range receipts.ids {
+			if _, ok := p.book.resultAt("l/" + id); ok {
+				return nil, errTableSegmentDamage
+			}
+		}
+	}
+	for ids := receipts.ids; len(ids) > 0 || len(packedIDs) > 0; {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		var rows []tableRunSummary
+		packed := len(ids) == 0
+		if packed {
+			row, err := p.openRun(receipts.dir, packedIDs[0], false)
+			if err != nil {
+				return nil, err
+			}
+			rows = []tableRunSummary{row}
+			packedIDs = packedIDs[1:]
+		} else {
+			rows, err = readWindowBatch(ctx, dir, ids)
+			if err != nil {
+				return nil, err
+			}
+			ids = ids[len(rows):]
+		}
 		for _, row := range rows {
 			if row.State == "damaged" || !tableLiveDefinition(row) || row.Bytes > tableLiveMaxReceipts-total {
 				return nil, fmt.Errorf("cannot verify a Live receipt before releasing saved data")
@@ -318,7 +347,7 @@ func (p tableStorePin) windowReleases(ctx context.Context, h *tableSegmentHead, 
 			}
 			wanted[row.SourceRevision] = -1
 			through[row.SourceRevision] = max(row.To, through[row.SourceRevision])
-			if !h.Window.owns(row) || row.From < drop.Ref.From {
+			if packed != (!p.legacyTransactions && h.rangeColumns()) || !h.Window.owns(row) || row.From < drop.Ref.From {
 				return nil, fmt.Errorf("unverified receipt for the rolling source")
 			}
 			if row.To == drop.Ref.To {
@@ -346,17 +375,19 @@ func (p tableStorePin) windowReleases(ctx context.Context, h *tableSegmentHead, 
 		return nil, err
 	}
 	// Inspect the body itself too, even if a warm watcher covered it.
-	path := p.segmentBlobPath(drop.Ref.Hash)
-	if err = updateapply.CheckPath(path); err != nil {
-		return nil, err
-	}
-	if info, problem := os.Lstat(path); problem != nil {
-		if committed && !shared && errors.Is(problem, os.ErrNotExist) {
-			return files, nil
+	if p.legacyTransactions || !h.rangeColumns() {
+		path := p.segmentBlobPath(drop.Ref.Hash)
+		if err = updateapply.CheckPath(path); err != nil {
+			return nil, err
 		}
-		return nil, problem
-	} else if !windowRegularFile(info) {
-		return nil, errTableSegmentDamage
+		if info, problem := os.Lstat(path); problem != nil {
+			if committed && !shared && errors.Is(problem, os.ErrNotExist) {
+				return files, nil
+			}
+			return nil, problem
+		} else if !windowRegularFile(info) {
+			return nil, errTableSegmentDamage
+		}
 	}
 	// Keep the Live format when verifying a pending drop. A header-only
 	// reference commits to the canonical file instead of a materialized chunk.
@@ -496,18 +527,20 @@ func (p tableStorePin) retiredWindowPage(ctx context.Context, h *tableSegmentHea
 	if err := heads.check(); err != nil {
 		return false, err
 	}
-	path := p.segmentBlobPath(d.Page)
-	if err := updateapply.CheckPath(path); err != nil {
-		return false, err
+	if p.legacyTransactions || !h.rangeColumns() {
+		path := p.segmentBlobPath(d.Page)
+		if err := updateapply.CheckPath(path); err != nil {
+			return false, err
+		}
+		info, err := os.Lstat(path)
+		if committed && !shared && errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil || !windowRegularFile(info) {
+			return false, errTableSegmentDamage
+		}
 	}
-	info, err := os.Lstat(path)
-	if committed && !shared && errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil || !windowRegularFile(info) {
-		return false, errTableSegmentDamage
-	}
-	check := tableSegmentHead{Plan: tableSegmentPlan{From: d.Ref.To - tableSegmentPageSize + 1}, Through: d.Ref.To, Window: &tableLiveWindow{}, Pages: []string{d.Page}}
+	check := tableSegmentHead{Plan: tableSegmentPlan{From: d.Ref.To - tableSegmentPageSize + 1, Fields: h.Plan.Fields}, Through: d.Ref.To, Window: &tableLiveWindow{}, Pages: []string{d.Page}}
 	refs, err := check.refs(p, 0)
 	if err != nil || refs[len(refs)-1] != d.Ref {
 		return false, errTableSegmentDamage

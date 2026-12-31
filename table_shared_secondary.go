@@ -11,7 +11,7 @@ import (
 )
 
 // Stable logical names. No user label becomes a path or a storage key.
-// Only a rolling source uses its own pending retirement protocol.
+// Only an independent raw-body window uses the loose retirement path.
 func (p tableStorePin) packedKeys(src secondarySource) bool {
 	if p.legacyTransactions || p.app == nil || p.namespace != timelineNamespace {
 		return false
@@ -22,7 +22,7 @@ func (p tableStorePin) packedKeys(src secondarySource) bool {
 	if src.Kind == "live" {
 		p.live = true
 		h, e := p.readHead(src.ID)
-		return e == nil && h.Window == nil
+		return e == nil && (h.Window == nil || h.rangeColumns())
 	}
 	if src.Kind == "live-calculation" {
 		if e := p.pinTransactions(); e != nil {

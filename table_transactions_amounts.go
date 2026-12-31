@@ -346,7 +346,7 @@ func (r *transactionReader) amount(ctx context.Context, at currentCoin, vout uin
 	}
 	for i := range p.book.Columns {
 		h := &p.book.Columns[i]
-		if at.Height < h.Plan.From || at.Height > h.Through || !h.Plan.Fields.has("outputs.value_sats") {
+		if !h.transactionColumns() || at.Height < h.Plan.From || at.Height > h.Through || !h.Plan.Fields.has("outputs.value_sats") {
 			continue
 		}
 		p.live = h.Live != ""

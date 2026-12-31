@@ -259,6 +259,9 @@ func (m secondaryManifest) save(ctx context.Context, pin tableStorePin) error {
 		return fmt.Errorf("the index catalogue is too large")
 	}
 	if pin.packedKeys(m.Source) {
+		if pin.resultEdit == nil {
+			pin.expiring = pin.expiringSource(m.Source)
+		}
 		return pin.storeResult(ctx, m.indexKey(), pin.keyHeight(m), raw)
 	}
 	return pin.save(ctx, m.path(pin), raw)
@@ -431,6 +434,7 @@ func (m secondaryManifest) drop(ctx context.Context, pin tableStorePin) error {
 
 func (m secondaryManifest) build(ctx context.Context, pin tableStorePin, d secondaryData, prior secondaryFile, repair bool) (err error) {
 	if pin.resultEdit == nil && pin.packedKeys(m.Source) {
+		pin.expiring = pin.expiringSource(m.Source)
 		return pin.editResults(ctx, d.To, false, func(batch tableStorePin) error {
 			return m.build(ctx, batch, d, prior, repair)
 		})

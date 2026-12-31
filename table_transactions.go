@@ -1,9 +1,8 @@
 package main
 
-// The Transactions index has one publication point for all three fields.
-// One append-only file per height range holds the dense columns, shapes,
-// reference pages, position directories and key-sorted Spends sections.
-// The unspent view is a consumer of the committed catalog.
+// One shared catalogue publishes the saved history of all Timeline
+// owners. Bounded parts hold column, lookup and calculation sections.
+// The unspent view is one consumer of the committed catalogue.
 //
 // Like Table, a writer publishes immutable objects first and then atomically
 // replaces the directory under gatewayIndexFolderMu. Each selection retains
@@ -86,11 +85,11 @@ func (p tableStorePin) oldTransactionPages() bool {
 }
 
 // Every durable projection or header receipt is addressable through
-// the same block range as output history. A rolling window has its own
-// retirement protocol. Serialized block bodies remain an independent source.
+// the same block range as output history. A rolling window keeps
+// its own retirement policy. Serialized bodies are independent sources.
 func (h *tableSegmentHead) rangeColumns() bool {
 	f := h.Plan.Fields
-	return h.Window == nil && f.has("header") && !f.has("block") && !f.has("expanded")
+	return f.has("header") && !f.has("block") && !f.has("expanded")
 }
 
 func (b *transactionsBook) hasOutputColumns() bool {
@@ -268,6 +267,12 @@ func (p tableStorePin) releaseColumnHeader(ctx context.Context, h *tableSegmentH
 
 func (p tableStorePin) windowHeadCatalogue(ctx context.Context) (tableWindowCatalogue, error) {
 	c, e := windowCatalogue(ctx, p.segmentsDir(), ".head", tableSegmentMaxHeads)
+	if !p.legacyTransactions && errors.Is(e, os.ErrNotExist) {
+		// A profile with only range-backed sources has no loose heads.
+		if _, stat := os.Lstat(p.segmentsDir()); errors.Is(stat, os.ErrNotExist) {
+			e = nil
+		}
+	}
 	if e == nil {
 		c.ids, e = p.transactionHeadIDs(c.ids)
 	}

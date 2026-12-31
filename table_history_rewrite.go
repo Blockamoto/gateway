@@ -121,6 +121,14 @@ func (s *tableSegments) compactHistory(ctx context.Context, p tableStorePin, vie
 	candidate.book = &w.book
 	keep := map[string]bool{}
 	for _, h := range w.book.Columns {
+		// Only an explicit window resume can release an interrupted
+		// append's outgoing reference. History pruning may run first.
+		if h.Window != nil && h.Window.Pending != nil {
+			keep[h.Window.Pending.Ref.Hash] = true
+			if page := h.Window.Pending.Page; page != "" {
+				keep[page] = true
+			}
+		}
 		if !h.valid(h.id()) {
 			return errTableSegmentDamage
 		}

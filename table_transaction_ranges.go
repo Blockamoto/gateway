@@ -51,6 +51,7 @@ type txRangePage struct {
 // coverage claim. Individual field heads carry actual verified coverage.
 type txRange struct {
 	First, Last int64
+	Expiring    bool `json:",omitempty"`
 	Generation  string
 	Size        int64
 	Tables      []string      `json:",omitempty"`

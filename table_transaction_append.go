@@ -98,12 +98,20 @@ func (t *txRangeWrite) startPart(ctx context.Context, first, last int64, rotate 
 			return nil, errTableSegmentDamage
 		}
 	} else if exists {
-		for i+1 < len(b.Ranges) && b.Ranges[i+1].First == first {
-			i++
+		// Expiring and long-lived data use the same section format. Choose
+		// a smaller part for expiry so moving a small window never copies
+		// gigabytes of unrelated history on each new height.
+		next, match := i, -1
+		for next < len(b.Ranges) && b.Ranges[next].First == first {
+			if b.Ranges[next].Expiring == p.expiring {
+				match = next
+			}
+			next++
 		}
-		if rotate {
-			i++
-			exists = false
+		if rotate || match < 0 {
+			i, exists = next, false
+		} else {
+			i = match
 		}
 	}
 	if exists && replace == nil {
@@ -118,6 +126,10 @@ func (t *txRangeWrite) startPart(ctx context.Context, first, last int64, rotate 
 		v.Tail = bytes.Clone(v.Tail)
 	} else {
 		v = newTxRange(first, last)
+		v.Expiring = p.expiring
+		if replace != nil {
+			v.Expiring = replace.Expiring
+		}
 		a := v.header()
 		if _, err = os.Lstat(p.rangePath(v)); !os.IsNotExist(err) {
 			return nil, errTableSegmentDamage
@@ -207,14 +219,19 @@ func (t *txRangeWrite) append(ctx context.Context, s txSlot, upper int64, measur
 	if s.from < first || s.to > last || s.to < s.from || upper < 1 || upper > locatorMaxPiece {
 		return errTableSegmentDamage
 	}
-	o, err := t.startVolume(ctx, first, last, false)
-	if err != nil {
-		return err
+	// Look for a shared object before allocating an empty part. For
+	// example, the exact same block can be retained indefinitely by a
+	// second track after it was first added to a rolling window.
+	var old txSlot
+	var source *os.File
+	var ok bool
+	var skip string
+	if o := t.open[first]; o != nil {
+		old, ok = o.find(s.name)
+		skip, source = o.v.Generation, o.f
 	}
-	old, ok := o.find(s.name)
-	source := o.f
 	if !ok {
-		v, other, found, e := t.book.findSection(t.p, s.from, s.name, o.v.Generation, nil)
+		v, other, found, e := t.book.findSection(t.p, s.from, s.name, skip, nil)
 		if e != nil {
 			return e
 		}
@@ -240,13 +257,21 @@ func (t *txRangeWrite) append(ctx context.Context, s txSlot, upper int64, measur
 		}
 		return nil
 	}
+	o, err := t.startVolume(ctx, first, last, false)
+	if err != nil {
+		return err
+	}
 	// A frame never straddles a part. Reserve enough room for the directory
 	// leaf as well. Rotation publishes together with the incoming section.
 	n := upper + txFrameBytes
 	if len(o.v.Tail)+txSlotBytes == txPageBytes {
 		n += txFrameBytes + txPageBytes
 	}
-	if o.v.Size+n > t.partLimit {
+	limit := t.partLimit
+	if o.v.Expiring {
+		limit = min(limit, max(int64(1<<20), txFileHeader+upper+txFrameBytes))
+	}
+	if o.v.Size+n > limit {
 		if t.partLimit < txFileHeader+upper+txFrameBytes || o.v.Size == txFileHeader {
 			return errTableSegmentDamage
 		}

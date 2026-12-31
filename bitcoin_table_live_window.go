@@ -139,7 +139,7 @@ func (h *tableSegmentHead) sealWindow(ctx context.Context, p tableStorePin) erro
 	for len(h.Tail) >= tableSegmentPageSize {
 		refs := h.Tail[:tableSegmentPageSize]
 		raw, _ := json.Marshal(refs)
-		digest, err := p.writeSegmentObject(ctx, raw)
+		digest, err := p.putTxPage(ctx, refs[len(refs)-1].To, raw)
 		if err != nil {
 			return err
 		}
@@ -171,6 +171,16 @@ func (s *tableSegments) appendWindow(ctx context.Context, pin tableStorePin, h *
 	last := hash256(part.headers[0].Header[:])
 	if reverseHex(last[:]) != h.Plan.ToHash {
 		return errTableSegmentDamage
+	}
+	if !pin.legacyTransactions && h.rangeColumns() {
+		pin.book = nil
+		pin.expiring = true
+		tx, err := pin.beginRangeWrite()
+		if err != nil {
+			return err
+		}
+		defer tx.close()
+		pin.book, pin.txWrite = &tx.book, tx
 	}
 	w := h.Window
 	if h.segments() == w.Keep {
@@ -212,6 +222,13 @@ func (s *tableSegments) appendWindow(ctx context.Context, pin tableStorePin, h *
 		return err
 	}
 	if w.Pending != nil {
+		// A just-sealed reference page can already be needed to validate
+		// the final prefix. It remains outside the published catalogue.
+		if pin.txWrite != nil {
+			if err := pin.txWrite.flush(ctx); err != nil {
+				return err
+			}
+		}
 		// Fail before publication on damaged, ambiguous or unsafe ownership.
 		// Repeat the inventory after publication for recovery and new claims.
 		remove, err := pin.windowReleases(ctx, h, false)
@@ -222,7 +239,7 @@ func (s *tableSegments) appendWindow(ctx context.Context, pin tableStorePin, h *
 			return err
 		}
 	}
-	if _, err := pin.writeSegmentObject(ctx, data); err != nil {
+	if _, err := pin.putTxBlob(ctx, txColumns, part, data); err != nil {
 		return err
 	}
 	return pin.writeHead(ctx, h)
@@ -277,6 +294,19 @@ func (s *tableSegments) finishWindow(ctx context.Context, pin tableStorePin, h *
 	remove, err := pin.windowReleases(ctx, &saved, true)
 	if err != nil {
 		return out, err
+	}
+	if !pin.legacyTransactions && saved.rangeColumns() {
+		if out = s.progress(ctx, pin, &saved); out.State != "ready" {
+			return out, fmt.Errorf("the rolling range changed during verification. %s", out.Message)
+		}
+		if err = pin.finishRangeWindow(ctx, &saved, remove); err != nil {
+			return out, err
+		}
+		*h = saved
+		mark := s.checks[id]
+		mark.revision = h.Checksum
+		s.checks[id] = mark
+		return s.progress(ctx, pin, h), nil
 	}
 	if err = pin.releaseWindowSecondaries(ctx, &saved, remove, true); err != nil {
 		return out, err

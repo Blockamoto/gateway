@@ -27,7 +27,9 @@ func (b *transactionsBook) commonThrough() int64 {
 			next := last
 			for i := range b.Columns {
 				h := &b.Columns[i]
-				if h.Plan.From <= last+1 && h.Through > next && outputColumnRoles(h.Plan.Fields)&role != 0 {
+				// Rolling data can serve a point read while present, but it cannot
+				// promise continuous coverage for the live set after its next slide.
+				if h.transactionColumns() && h.Plan.From <= last+1 && h.Through > next && outputColumnRoles(h.Plan.Fields)&role != 0 {
 					next = h.Through
 				}
 			}

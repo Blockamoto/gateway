@@ -175,7 +175,8 @@ func (s *tableSegments) saveLiveRun(ctx context.Context, row tableRunSummary, pr
 	if row.State != "ready" {
 		return nil, 409, errors.New(row.Message)
 	}
-	if err = pin.saveRun(ctx, pin.liveRunsDir(), row, data, h.Window != nil); err != nil {
+	pin.expiring = h.Window != nil && h.rangeColumns()
+	if err = pin.saveRun(ctx, pin.liveRunsDir(), row, data, h.Window != nil && !h.rangeColumns()); err != nil {
 		return nil, 503, err
 	}
 	return tableLiveRun{row, true, h.Live}, 200, nil

@@ -267,7 +267,7 @@ func (r *transactionReader) readColumnSet(ctx context.Context, height int64, rol
 	p := r.pin
 	for i := range p.book.Columns {
 		h := &p.book.Columns[i]
-		if height < h.Plan.From || height > h.Through || outputColumnRoles(h.Plan.Fields)&role == 0 {
+		if !h.transactionColumns() || height < h.Plan.From || height > h.Through || outputColumnRoles(h.Plan.Fields)&role == 0 {
 			continue
 		}
 		p.live = h.Live != ""

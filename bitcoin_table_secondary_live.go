@@ -67,7 +67,7 @@ func (p tableStorePin) releaseWindowSecondaries(ctx context.Context, h *tableSeg
 			}
 		}
 		if src != native {
-			row, err := readTableRun(p.liveRunsDir(), src.ID, false)
+			row, err := p.openRun(p.liveRunsDir(), src.ID, false)
 			drop := h.Window.Pending
 			if err != nil || row.Revision != src.Revision || row.SourceID != native.ID || !h.Window.owns(row) ||
 				row.To != drop.Ref.To || row.BlockHash != drop.Anchor || !tableLiveDefinition(row) {
@@ -152,18 +152,40 @@ func (m secondaryManifest) windowExpired(ctx context.Context, p tableStorePin, h
 func (p tableStorePin) retireWindowIndex(ctx context.Context, index secondaryFile, size int64, receipt, committed bool) error {
 	m := index.manifest
 	part := m.Pieces[0]
-	path := secondaryShardPath(m.shardDir(p), part.Shard.Digest)
-	err := p.checkWindowSecondaryFile(ctx, path, part.Shard.Bytes, committed, func(f *os.File) error {
-		reader, err := openSecondaryShard(f, m.binding(part.Revision), part.Shard)
-		if err != nil {
-			return err
-		}
+	checkPages := func(reader *secondaryShardReader) error {
 		for off := 0; off < reader.size; off += secondaryPageBytes {
 			if _, err := reader.page(ctx, &reader.rows, off); err != nil {
 				return err
 			}
 		}
 		return nil
+	}
+	if p.packedKeys(m.Source) {
+		if err := (keyStore{p, m}).read(ctx, m.binding(part.Revision), part.Shard, checkPages); err != nil {
+			return err
+		}
+		if !committed {
+			return nil
+		}
+		if p.resultEdit == nil {
+			return errStateChanged
+		}
+		if receipt {
+			return m.dropKeys(ctx, p, true)
+		}
+		m.Pieces = m.Pieces[1:]
+		if err := p.removeResults(ctx, true, func(key string) bool { return key == m.shardKey(part.Shard.Digest) }); err != nil {
+			return err
+		}
+		return m.save(ctx, p)
+	}
+	path := secondaryShardPath(m.shardDir(p), part.Shard.Digest)
+	err := p.checkWindowSecondaryFile(ctx, path, part.Shard.Bytes, committed, func(f *os.File) error {
+		reader, err := openSecondaryShard(f, m.binding(part.Revision), part.Shard)
+		if err != nil {
+			return err
+		}
+		return checkPages(reader)
 	})
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err

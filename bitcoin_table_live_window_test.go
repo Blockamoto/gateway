@@ -305,13 +305,21 @@ func TestTableLiveWindowPagedHead(t *testing.T) {
 		}
 	}
 	ctx := context.Background()
-	if err := head.sealWindow(ctx, p); err != nil {
+	p.expiring = true
+	tx, e := p.beginRangeWrite()
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer tx.close()
+	writer := p
+	writer.txWrite, writer.book = tx, &tx.book
+	if err := head.sealWindow(ctx, writer); err != nil {
 		t.Fatal(err)
 	}
 	if len(head.Tail) != 1 || len(head.Pages) != 32 {
 		t.Fatalf("unbounded window %d/%d", len(head.Tail), len(head.Pages))
 	}
-	if err := p.writeHead(ctx, &head); err != nil {
+	if err := writer.writeHead(ctx, &head); err != nil {
 		t.Fatal(err)
 	}
 	got, err := p.readHead(base)
@@ -367,6 +375,10 @@ func TestTableLiveWindowReceiptCapacity(t *testing.T) {
 		return requestSegmentRun(run, "", plain)
 	}
 	permanent := runCall(t, h, tableLiveRunsRoute, example(1), 200)
+	if err := os.MkdirAll(p.liveRunsDir(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	// Fill loose slots too. Both layouts count against the same limit.
 	// Populate the remaining slots directly to avoid running a full
 	// catalogue listing through the HTTP handler for each earlier save.
 	for i := 2; i < tableLiveMaxRuns; i++ {
@@ -424,11 +436,14 @@ func TestRC9PagedSlide(t *testing.T) {
 				t.Fatal(height, got, err)
 			}
 			if height == 255 {
-				retired = p.segmentBlobPath(got.Pages[0])
+				retired = got.Pages[0]
+				if f := fixtureBlob(t, p, retired); f.offset == 0 {
+					t.Fatal("reference page outside shared store")
+				}
 			}
 			if height >= keep+255 {
-				if _, err := os.Stat(retired); !os.IsNotExist(err) {
-					t.Fatal("old reference page retained", err)
+				if _, err := p.savedPage(&got, retired); err == nil {
+					t.Fatal("old reference page retained")
 				}
 			}
 			var reader tableChunkReader
@@ -452,5 +467,75 @@ func TestRC9PagedSlide(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestRC12WindowAndFixedSelection(t *testing.T) {
+	for _, order := range []string{"fixed-first", "window-first"} {
+		t.Run(order, func(t *testing.T) {
+			a, headers := tableBodyFixture(t, 2)
+			h, p := indexInterfaceHandler(a), windowPin(t, a)
+			var fixed, row tableSegmentStatus
+			fields := []string{"header"}
+			save := func() {
+				fixed = createSegment(t, h, 0, 0, fields)
+				fixed = segmentCall(t, h, fixed.step("advance"), 200)
+			}
+			if order == "fixed-first" {
+				save()
+			}
+			row = liveCall(t, h, windowBody(headers, 0, 0, fields, "", 1, genesisHashDisplay), 200)
+			if order == "window-first" {
+				save()
+			}
+			window, err := p.readHead(row.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f := p
+			f.live = false
+			full, err := f.readHead(fixed.ID)
+			if err != nil || len(full.Tail) != 1 || full.Tail[0] != window.Tail[0] {
+				t.Fatal("different reference", err)
+			}
+			ref := full.Tail[0].Hash
+			before := fixtureBlob(t, p, ref)
+			book, err := p.transactionBook()
+			if err != nil || before.offset == 0 || len(book.Ranges) != 1 || book.Ranges[0].Size <= txFileHeader {
+				t.Fatal("empty part or duplicate", err, book.Ranges)
+			}
+			receipt := windowReceipt(t, h, row)
+			after := liveCall(t, h, windowBody(headers, 0, 1, fields, row.Revision, 1, row.Owner), 200)
+			if after.State != "ready" || after.From != 1 || keyExists(t, p, "l/"+receipt.ID) {
+				t.Fatal(after)
+			}
+			keep := fixtureBlob(t, p, ref)
+			if order == "fixed-first" && keep != before {
+				t.Fatal("unrelated permanent part rewritten")
+			}
+			cold := indexInterfaceHandler(&app{dataDir: a.dataDir, headersPath: a.headersPath})
+			if got := segmentCall(t, cold, fixed.step("resume"), 200); got.State != "ready" || got.Revision != fixed.Revision {
+				t.Fatal(got)
+			}
+			if got := liveCall(t, cold, after.step("resume"), 200); got.State != "ready" || got.From != 1 || got.Revision != after.Revision {
+				t.Fatal(got)
+			}
+		})
+	}
+}
+
+func TestRC12WindowDoesNotAdvanceChainState(t *testing.T) {
+	a, headers := tableBodyFixture(t, 2)
+	p := windowPin(t, a)
+	h := indexInterfaceHandler(a)
+	fields := []string{"header", "transactions", "outputs", "value_sats", "script_pubkey"}
+	row := liveCall(t, h, windowBody(headers, 0, 0, fields, "", 2, genesisHashDisplay), 200)
+	book, err := p.transactionBook()
+	if err != nil || len(book.Columns) != 1 || !book.Columns[0].rangeColumns() || book.Columns[0].Window == nil {
+		t.Fatal("not a shared window", row, err)
+	}
+	book.Spends.Pieces = []locatorPiece{{From: 0, To: 0}}
+	if book.commonThrough() != -1 || book.hasOutputColumns() {
+		t.Fatal("expiring history counted as permanent")
 	}
 }

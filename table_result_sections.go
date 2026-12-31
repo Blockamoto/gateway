@@ -101,11 +101,12 @@ func (p tableStorePin) openResult(r txResult) (*txSection, error) {
 // The caller owns the folder publication lock. Clear the pinned snapshot
 // before appending so an unrelated change can never be overwritten.
 type resultEdit struct {
-	writer *txRangeWrite
-	dirty  map[int64]bool
-	added  map[string]bool
-	height int64
-	force  bool
+	writer  *txRangeWrite
+	dirty   map[int64]bool
+	added   map[string]bool
+	dropped map[string]bool
+	height  int64
+	force   bool
 }
 
 // All shards, page references and the lookup root become visible with a
@@ -145,7 +146,7 @@ func (p tableStorePin) editResults(ctx context.Context, at int64, force bool, ap
 	if len(batch.dirty) == 0 {
 		return w.commit(ctx)
 	}
-	return w.reclaimResults(ctx, batch.dirty, batch.force)
+	return w.reclaimResults(ctx, batch)
 }
 
 func (p tableStorePin) storeResult(ctx context.Context, key string, at int64, body []byte) error {
@@ -251,9 +252,14 @@ func (b *transactionsBook) resultSections() map[string]bool {
 	}
 	return keep
 }
-func (w *txRangeWrite) reclaimResults(ctx context.Context, dirty map[int64]bool, force bool) error {
+func (w *txRangeWrite) reclaimResults(ctx context.Context, batch *resultEdit) error {
 	live := w.book.resultSections()
-	return w.rewrite(ctx, dirty, func(s txSlot) bool { return s.kind != txAttachment || live[s.name] }, force)
+	return w.rewrite(ctx, batch.dirty, func(s txSlot) bool {
+		if s.kind == txAttachment {
+			return live[s.name]
+		}
+		return (s.kind != txColumns && s.kind != txTablePage) || !batch.dropped[s.name]
+	}, batch.force)
 }
 
 func (p tableStorePin) runPrefix() string {

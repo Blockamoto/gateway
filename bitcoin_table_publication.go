@@ -73,6 +73,7 @@ type tableStorePin struct {
 	txWrite            *txRangeWrite
 	resultEdit         *resultEdit
 	txFields           bool
+	expiring           bool // small range parts for selections with a rolling lifetime
 	programs           indexBindings
 	roles              indexBindings // public Timeline consumers, independent of private recipe runs
 	namespace          string

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -64,16 +65,10 @@ func TestSecondaryLiveRetainsKeys(t *testing.T) {
 			m := savedLiveIndex(t, p, q)
 			lookup := func(i int) fixtureSection {
 				digest := m.Pieces[i].Shard.Digest
-				if keep == 0 {
-					return keyFixture(t, p, m.shardKey(digest))
-				}
-				path := secondaryShardPath(m.shardDir(p), digest)
-				if existingSize(path) <= 0 {
-					t.Fatal("missing rolling key")
-				}
-				return fixtureSection{path, 0, int(existingSize(path))}
+				return keyFixture(t, p, m.shardKey(digest))
 			}
 			before := lookup(1)
+			names := keyNames(t, p, m)
 			head = next(head, 2)
 			secondaryCall(t, h, q, 409, nil)
 			checkLiveHeights(t, h, head, "index")
@@ -81,13 +76,20 @@ func TestSecondaryLiveRetainsKeys(t *testing.T) {
 			if fresh.Source.Revision != head.Revision || len(fresh.Pieces) != head.Segments {
 				t.Fatal("lookup did not advance", fresh)
 			}
-			if after := lookup(1); before != after || fresh.Pieces[1-int(head.From)].Shard != m.Pieces[1].Shard {
+			if after := lookup(1); keep == 0 && before != after || fresh.Pieces[1-int(head.From)].Shard != m.Pieces[1].Shard {
 				t.Fatal("retained keys rewritten")
 			}
-			if keep == 0 {
-				lookup(0)
-			} else if _, err := os.Stat(secondaryShardPath(m.shardDir(p), m.Pieces[0].Shard.Digest)); !os.IsNotExist(err) {
-				t.Fatal("wrong first shard retention", err)
+			seen := make(map[string]bool)
+			for _, name := range keyNames(t, p, fresh) {
+				seen[name] = true
+			}
+			for _, name := range names {
+				if strings.HasPrefix(name, m.shardKey(m.Pieces[1].Shard.Digest)+"/") && !seen[name] {
+					t.Fatal("retained shard was replaced")
+				}
+			}
+			if keyExists(t, p, m.shardKey(m.Pieces[0].Shard.Digest)) != (keep == 0) {
+				t.Fatal("wrong first shard retention")
 			}
 		})
 	}
@@ -108,6 +110,9 @@ func TestSecondaryLiveSharedAndReceipts(t *testing.T) {
 	second, other := start("second")
 	native, receipt := savedLiveIndex(t, p, secondaryLiveHeight(first)), savedLiveIndex(t, p, q)
 	unrelated := secondaryShardPath(receipt.shardDir(p), recipeStoreHash([]byte("unrelated")))
+	if err := os.MkdirAll(filepath.Dir(unrelated), 0700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(unrelated, []byte("unrelated"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -120,17 +125,16 @@ func TestSecondaryLiveSharedAndReceipts(t *testing.T) {
 	if page.Mode != "index" || len(page.Rows) != 1 {
 		t.Fatal("lost another owner's receipt", page)
 	}
-	for _, path := range []string{receipt.path(p), secondaryShardPath(receipt.shardDir(p), receipt.Pieces[0].Shard.Digest),
-		secondaryShardPath(native.shardDir(p), native.Pieces[0].Shard.Digest), filepath.Join(p.liveRunsDir(), q.Source.ID+".bin")} {
-		if _, err := os.Stat(path); !os.IsNotExist(err) {
-			t.Fatal("expired entry retained", path, err)
+	for _, key := range []string{receipt.indexKey(), receipt.shardKey(receipt.Pieces[0].Shard.Digest), native.shardKey(native.Pieces[0].Shard.Digest), "l/" + q.Source.ID} {
+		if keyExists(t, p, key) {
+			t.Fatal("expired entry retained", key)
 		}
 	}
 	if b, err := os.ReadFile(unrelated); err != nil || string(b) != "unrelated" {
 		t.Fatal("swept unknown file", err)
 	}
-	if _, err := os.Stat(p.segmentBlobPath(native.Pieces[0].Revision)); err != nil {
-		t.Fatal("lost shared primary", err)
+	if part := fixtureBlob(t, p, native.Pieces[0].Revision); part.offset == 0 {
+		t.Fatal("missing shared primary")
 	}
 }
 
@@ -198,7 +202,7 @@ func TestSecondaryLivePausedWindow(t *testing.T) {
 	if err := m.save(context.Background(), p); err != nil {
 		t.Fatal(err)
 	}
-	shard := secondaryShardPath(m.shardDir(p), m.Pieces[0].Shard.Digest)
+	shard := m.shardKey(m.Pieces[0].Shard.Digest)
 	head := first
 	for height := 1; height <= 2; height++ {
 		head = liveCall(t, h, windowBody(headers, height-1, height, []string{"header"}, head.Revision, 1, head.Owner), 200)
@@ -207,8 +211,8 @@ func TestSecondaryLivePausedWindow(t *testing.T) {
 		if !paused.Paused || len(paused.Pieces) != 0 || paused.Source.Revision == head.Revision {
 			t.Fatal(paused)
 		}
-		if _, err := os.Stat(shard); !os.IsNotExist(err) {
-			t.Fatal("paused lookup retained expired keys", err)
+		if keyExists(t, p, shard) {
+			t.Fatal("paused lookup retained expired keys")
 		}
 	}
 }
@@ -228,12 +232,12 @@ func TestSecondaryLiveRefusesUnsafeDrop(t *testing.T) {
 			if damage == "receipt" {
 				m = savedLiveIndex(t, p, receipt)
 			}
-			shard := secondaryShardPath(m.shardDir(p), m.Pieces[0].Shard.Digest)
+			shard := m.shardKey(m.Pieces[0].Shard.Digest)
 			switch damage {
 			case "catalogue":
-				rewriteSegmentSameTime(t, m.path(p), 30)
+				keyFixture(t, p, m.indexKey()).change(t, 30)
 			case "shard":
-				rewriteSegmentSameTime(t, shard, int(m.Pieces[0].Shard.Bytes)-1)
+				keyFixture(t, p, shard).change(t, int(m.Pieces[0].Shard.Bytes)-1)
 			case "binding":
 				m.Pieces[0].Revision = recipeStoreHash([]byte("unrelated"))
 				if err := m.save(context.Background(), p); err != nil {
@@ -249,23 +253,28 @@ func TestSecondaryLiveRefusesUnsafeDrop(t *testing.T) {
 			if saved, err := p.readHead(first.ID); err != nil || saved.Live != first.Revision || saved.Window.Pending != nil {
 				t.Fatal("unsafe release published a head", err)
 			}
-			for _, file := range []string{m.path(p), shard, filepath.Join(p.liveRunsDir(), receipt.Source.ID+".bin")} {
-				if _, err := os.Stat(file); err != nil {
-					t.Fatal("deleted before publication", file, err)
+			for _, key := range []string{m.indexKey(), shard, "l/" + receipt.Source.ID} {
+				if !keyExists(t, p, key) {
+					t.Fatal("deleted before publication", key)
 				}
 			}
 		})
 	}
 }
 
-// Stop at three durable points between committing the new head and removing
-// the old primary. Recovery must require explicit resume in a cold service.
+// Raw windows can stop between file removals. A shared window can
+// stop before (or during) the single change to its shared catalogue.
 func TestSecondaryLiveInterruptedRelease(t *testing.T) {
-	for _, stage := range []string{"publication", "shard", "catalogue"} {
+	for _, stage := range []string{"publication", "shard", "catalogue", "range", "range-abort"} {
 		t.Run(stage, func(t *testing.T) {
-			a, headers, _ := tableHashFixture(t)
+			a, headers := tableBodyFixture(t, 2)
 			h, p := indexInterfaceHandler(a), windowPin(t, a)
-			first := liveCall(t, h, windowBody(headers, 0, 0, []string{"header"}, "", 1, genesisHashDisplay), 200)
+			packed := stage == "range" || stage == "range-abort"
+			fields := []string{"header"}
+			if !packed {
+				fields = append(fields, "block")
+			}
+			first := liveCall(t, h, windowBody(headers, 0, 0, fields, "", 1, genesisHashDisplay), 200)
 			q := secondaryLiveHeight(first)
 			receipt := secondaryLiveText(windowReceipt(t, h, first))
 			secondaryBuildTest(t, h, q, "")
@@ -297,6 +306,23 @@ func TestSecondaryLiveInterruptedRelease(t *testing.T) {
 				t.Fatal(err)
 			}
 			switch stage {
+			case "range-abort":
+				files, e := p.windowReleases(ctx, &stored, true)
+				if e != nil {
+					t.Fatal(e)
+				}
+				p.expiring = true
+				if e = p.editResults(ctx, stored.Through, true, func(pin tableStorePin) error {
+					if e := pin.releaseWindowSecondaries(ctx, &stored, files, true); e != nil {
+						t.Fatal(e)
+					}
+					if e := pin.resultEdit.writer.flush(ctx); e != nil {
+						t.Fatal(e)
+					}
+					return context.Canceled
+				}); e != context.Canceled {
+					t.Fatal("interrupted staged removal", e)
+				}
 			case "shard":
 				if err = os.Remove(shard); err != nil {
 					t.Fatal(err)
@@ -320,11 +346,26 @@ func TestSecondaryLiveInterruptedRelease(t *testing.T) {
 			}
 			secondaryCall(t, cold, secondaryLiveHeight(pending), 409, nil)
 			primary := p.segmentBlobPath(ref.Hash)
+			if packed {
+				primary = fixtureBlob(t, p, ref.Hash).path
+				for _, key := range []string{m.shardKey(m.Pieces[0].Shard.Digest), r.indexKey(), r.shardKey(r.Pieces[0].Shard.Digest), "l/" + receipt.Source.ID} {
+					if !keyExists(t, p, key) {
+						t.Fatal("released before resume", key)
+					}
+				}
+			}
 			if _, err := os.Stat(primary); err != nil {
 				t.Fatal("read removed the primary", err)
 			}
 			finished := liveCall(t, cold, pending.step("resume"), 200)
 			checkLiveHeights(t, cold, finished, "index")
+			if packed {
+				for _, key := range []string{m.shardKey(m.Pieces[0].Shard.Digest), r.indexKey(), r.shardKey(r.Pieces[0].Shard.Digest), "l/" + receipt.Source.ID} {
+					if keyExists(t, p, key) {
+						t.Fatal("orphaned after resume", key)
+					}
+				}
+			}
 			for _, file := range []string{shard, primary, r.path(p), r.Source.dir(p), secondaryShardPath(r.shardDir(p), r.Pieces[0].Shard.Digest), filepath.Join(p.liveRunsDir(), receipt.Source.ID+".bin")} {
 				if _, err := os.Stat(file); !os.IsNotExist(err) {
 					t.Fatal("interrupted release left expired data", file, err)

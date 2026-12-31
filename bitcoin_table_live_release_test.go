@@ -214,7 +214,7 @@ func TestTableLiveWindowFolderAndObjectGuards(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := indexInterfaceHandler(a)
-	row := liveCall(t, h, windowBody(headers, 0, 0, []string{"header"}, "", 1, genesisHashDisplay), 200)
+	row := liveCall(t, h, windowBody(headers, 0, 0, []string{"header", "block"}, "", 1, genesisHashDisplay), 200)
 	p := windowPin(t, a)
 	head, err := p.readHead(row.ID)
 	if err != nil {
@@ -307,7 +307,7 @@ func TestTableLiveWindowChecksSealedPages(t *testing.T) {
 func TestTableLiveWindowPinnedReceiptDirectory(t *testing.T) {
 	a, headers := tableBodyFixture(t, 1)
 	h := indexInterfaceHandler(a)
-	src := liveCall(t, h, windowBody(headers, 0, 0, []string{"header"}, "", 1, genesisHashDisplay), 200)
+	src := liveCall(t, h, windowBody(headers, 0, 0, []string{"header", "block"}, "", 1, genesisHashDisplay), 200)
 	receipt := windowReceipt(t, h, src)
 	dir := windowPin(t, a).liveRunsDir()
 	ctx, cancel := context.WithCancel(context.Background())

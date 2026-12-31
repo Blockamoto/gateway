@@ -45,7 +45,7 @@ func rangeFieldRole(fields bitcoinFields) byte {
 	return txFieldSection
 }
 
-func (p tableStorePin) rangeHeader(ctx context.Context, ref tableSegmentRef) (*bitcoinFieldSet, error) {
+func (p tableStorePin) rangeSnapshot(ctx context.Context, ref tableSegmentRef, fields bitcoinFields) (*bitcoinFieldSet, error) {
 	file, e := p.section(ref.Hash, ref.From, txColumns)
 	if e != nil {
 		return nil, e
@@ -55,9 +55,27 @@ func (p tableStorePin) rangeHeader(ctx context.Context, ref tableSegmentRef) (*b
 		return nil, errTableSegmentDamage
 	}
 	if file.Size() == int64(headerViewSize) {
-		return p.openHeaderViewLocked(ctx, file, ref, 1)
+		return p.openHeaderViewLocked(ctx, file, ref, fields)
 	}
-	return loadBitcoinFieldSnapshot(ctx, file, ref.Hash, int(file.Size()))
+	// A range catalogue supplies the expected digest, not a hash of the
+	// bytes as they are today. Check the bytes before any decoded reuse.
+	raw := make([]byte, file.Size())
+	if _, e = io.ReadFull(file, raw); e != nil || recipeStoreHash(raw) != ref.Hash {
+		return nil, errTableSegmentDamage
+	}
+	s, e := decodeBitcoinFields(ctx, raw)
+	if e != nil {
+		return nil, e
+	}
+	if s.meta != newBitcoinFieldMeta(ref.From, ref.To, fields) || s.additional != 0 {
+		return nil, errTableSegmentDamage
+	}
+	for i := range s.headers {
+		if s.available(i) != fields {
+			return nil, errTableSegmentDamage
+		}
+	}
+	return s, nil
 }
 func (p tableStorePin) rangeColumn(ctx context.Context, ref tableSegmentRef, fields bitcoinFields) (*bitcoinFieldSet, error) {
 	return p.rangeColumnWithHeaders(ctx, ref, fields, nil)

@@ -202,9 +202,9 @@ func TestTableSegmentsDiskPause(t *testing.T) {
 			}
 			svc.space = func(dir string) (uint64, error) {
 				switch {
-				case stage == "preflight" && dir == pin.path, stage == "data" && filepath.Base(filepath.Dir(dir)) == "data", stage == "head" && dir == pin.segmentsDir():
+				case stage == "preflight" && dir == pin.path, stage == "data" && dir == pin.rangesRoot(), stage == "head" && dir == pin.transactionsRoot():
 					return tableStoreHeadroom, nil
-				case stage == "write-error" && dir == pin.segmentsDir():
+				case stage == "write-error" && dir == pin.transactionsRoot():
 					return 0, &os.PathError{Op: "write", Path: dir, Err: syscall.ENOSPC}
 				}
 				return tableAvailableSpace(dir)

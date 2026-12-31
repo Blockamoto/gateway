@@ -173,3 +173,78 @@ func failLookupSpace(s *tableSegments, p tableStorePin) func(*testing.T) {
 		}
 	}
 }
+
+func TestRC12SearchSharing(t *testing.T) {
+	a, _ := tableBodyFixture(t, 2)
+	h := indexInterfaceHandler(a)
+	in := createSegment(t, h, 0, 1, []string{"header", "transactions", "outputs", "value_sats"})
+	in = segmentCall(t, h, in.step("advance"), 200)
+	ex := makeRunExample("fields", "range and lookup", in.ToHash, 1)
+	// The calculation sample uses a nested object. Expose its exact
+	// integer using the query engine's supported scalar encoding.
+	ex.values = strings.Replace(ex.values, "$bigint", "$integer", 1)
+	row := runCall(t, h, tableRunsRoute, requestSegmentRun(ex, "", in), 200)
+	src := secondarySource{"segments", in.ID, in.Revision}
+	result := secondarySource{"calculation", row.ID, row.Revision}
+	queries := []secondaryRequest{
+		{Action: "filter", Source: src, Table: "outputs", Field: "value_sats"},
+		{Action: "filter", Source: src, Table: "transactions", Field: "txid"},
+		{Action: "filter", Source: result, Table: "rows", Field: "text"},
+		{Action: "filter", Source: result, Table: "rows", Field: "amount"},
+	}
+	var tags []string
+	for _, q := range queries {
+		i := secondaryBuildTest(t, h, q, "")
+		if i.State != "ready" || i.Keys == 0 {
+			t.Fatal("empty search", i)
+		}
+		tags = append(tags, i.ETag)
+	}
+	p := windowPin(t, a)
+	p.live = false
+	head, e := p.readHead(in.ID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	history := fixtureBlob(t, p, head.Tail[0].Hash)
+	if history.offset == 0 || resultFixture(t, a, row.ID, false).path != history.path {
+		t.Fatal("primary and result in different files", history)
+	}
+	if _, e = os.Lstat(p.secondaryDir()); !os.IsNotExist(e) {
+		t.Fatal("unexpected separate search store", e)
+	}
+	for _, q := range queries {
+		m := secondaryManifest{Source: q.Source, Table: q.Table, Field: q.Field}
+		f, err := loadSecondaryIndex(p, q.Source, m.id())
+		if err != nil || f.broken || len(f.manifest.Pieces) != 1 {
+			t.Fatal(f, err)
+		}
+		section := keyFixture(t, p, m.shardKey(f.manifest.Pieces[0].Shard.Digest))
+		if section.path != history.path || keyFixture(t, p, m.indexKey()).path != history.path {
+			t.Fatal("lookup outside shared range", q)
+		}
+	}
+	r := queries[2]
+	r.Action = "remove"
+	r.Previous = tags[3]
+	secondaryCall(t, h, r, 409, nil)
+	r.Previous = tags[2]
+	secondaryCall(t, h, r, 200, nil)
+	if _, e = os.Stat(history.path); !os.IsNotExist(e) {
+		t.Fatal("previous generation still active", e)
+	}
+	again := indexInterfaceHandler(&app{dataDir: a.dataDir, headersPath: a.headersPath})
+	if r := segmentCall(t, again, in.step("resume"), 200); r.State != "ready" || r.Revision != in.Revision {
+		t.Fatal(r)
+	}
+	for j, q := range queries {
+		var page secondaryPage
+		secondaryCall(t, again, q, 200, &page)
+		if len(page.Rows) == 0 || (page.Mode == "index") != (j != 2) {
+			t.Fatal(q, page)
+		}
+	}
+	if got := runCall(t, again, row.route(), "", 200); got.Revision != row.Revision || got.State != "ready" {
+		t.Fatal(got)
+	}
+}

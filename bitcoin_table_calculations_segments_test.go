@@ -78,7 +78,7 @@ func TestTableRunsSegmentSourceIsolation(t *testing.T) {
 		t.Fatal("stale single result")
 	}
 
-	// The anchor chunk survives. Lose the first chunk while the browser is open.
+	// The anchor chunk survives. Damage the first chunk while the browser is open.
 	pin, err := b.pinTableStoreLocked()
 	if err != nil {
 		t.Fatal(err)
@@ -87,9 +87,7 @@ func TestTableRunsSegmentSourceIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.Remove(pin.segmentBlobPath(head.Tail[0].Hash)); err != nil {
-		t.Fatal(err)
-	}
+	fixtureBlob(t, pin, head.Tail[0].Hash).change(t, 2)
 	if got := runCall(t, h, saved.route(), "", 200); got.State == "ready" {
 		t.Fatal("lost an earlier chunk")
 	}

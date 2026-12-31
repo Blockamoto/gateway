@@ -85,12 +85,12 @@ func (p tableStorePin) oldTransactionPages() bool {
 	return false
 }
 
-// Every durable table column and header receipt is addressable through
+// Every durable projection or header receipt is addressable through
 // the same block range as output history. A rolling window has its own
 // retirement protocol. Serialized block bodies remain an independent source.
 func (h *tableSegmentHead) rangeColumns() bool {
 	f := h.Plan.Fields
-	return h.Window == nil && (f.columnar() || f == 1) && !f.has("block") && !f.has("expanded")
+	return h.Window == nil && f.has("header") && !f.has("block") && !f.has("expanded")
 }
 
 func (b *transactionsBook) hasOutputColumns() bool {

@@ -360,8 +360,8 @@ func (h *tableSegmentHead) openChunkRef(ctx context.Context, p tableStorePin, r 
 			if !r.validShape(h) || r.Bytes < 1 || r.Bytes > bitcoinFieldMaxBytes {
 				return nil, r, errTableSegmentDamage
 			}
-			if h.Plan.Fields == 1 {
-				s, e := p.rangeHeader(ctx, r)
+			if !h.Plan.Fields.columnar() {
+				s, e := p.rangeSnapshot(ctx, r, h.Plan.Fields)
 				return s, r, e
 			}
 			s, e := p.rangeColumn(ctx, r, h.Plan.Fields)

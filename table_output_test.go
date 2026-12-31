@@ -169,15 +169,28 @@ func TestOutputStandaloneAndLaterFields(t *testing.T) {
 	a, _, b := readyFixture(t, 170)
 	fieldTest(t, a)
 	stateFillSources(t, a, b, -1)
-	buildOutputTracks(t, a, 170, locatorSpenders)
+	p := buildOutputTracks(t, a, 170, locatorSpenders)
+	before, err := readLocatorHead(p, locatorSpenders)
+	if err != nil || before.Revision == "" {
+		t.Fatal("missing spend revision", before.Revision, err)
+	}
 	r, e := a.savedOutput(t.Context(), 9, 0, 0)
 	if e != nil || r.State != "spent" || r.Mask != outputSpend || r.PositionSource != "spends" || r.Value != nil || r.Script != nil {
 		t.Fatal(r, e)
 	}
 	buildOutputTracks(t, a, 100, savedValueID)
-	buildOutputTracks(t, a, 170, savedScriptID)
+	p = buildOutputTracks(t, a, 170, savedScriptID)
+	after, err := readLocatorHead(p, locatorSpenders)
+	if err != nil || after.Revision != before.Revision {
+		t.Fatal("column backfill changed spend revision", before.Revision, after.Revision, err)
+	}
+	if err := os.Rename(filepath.Join(a.dataDir, "indexes", "sources"), filepath.Join(a.dataDir, "offline")); err != nil {
+		t.Fatal(err)
+	}
+	fieldRestart(t, a)
 	r, e = a.savedOutput(t.Context(), 9, 0, 0)
-	if e != nil || r.Mask != 7 || r.Value == nil || r.Script == nil || r.Spend == nil {
+	if e != nil || r.Mask != outputRoles || r.Value == nil || *r.Value != 5000000000 || r.Script == nil || len(*r.Script) != 134 ||
+		r.State != "spent" || r.Spend == nil || r.Spend.Height != 170 || r.Spend.Tx != 1 || r.Spend.Input == nil || *r.Spend.Input != 0 {
 		t.Fatal(r, e)
 	}
 	r, e = a.savedOutput(t.Context(), 170, 1, 1)

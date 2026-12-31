@@ -442,7 +442,13 @@ async function run(){
       assert.deepEqual(errors,[]);console.log('PASS',width,stage,'tabs, navigation, search, retained values, no writes');return;
     }
     assert.equal(await track('transactions.offset').count(),0);
-    for(const name of names)await track(name).waitFor({state:'visible'});
+    // Connecting the read-only source is possible before the first RC13
+    // assignment. These settings cases require the two source rows only.
+    if(['source-attach','source-overview','source-detach'].includes(stage)){
+      for(const id of ['source.header','source.block'])await track(id).waitFor({state:'visible'});
+    }else{
+      for(const name of names)await track(name).waitFor({state:'visible'});
+    }
     if(stage==='pending-coins'){
       try{
         assert.equal(await current.count(),0);

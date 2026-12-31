@@ -18,6 +18,10 @@ func archiveLocatorBatch064(s *indexStore, batch indexBatch, height int64, hash 
 	d := s.definition
 	switch d.ID {
 	case "tx-locator", "inscriptions", inscriptionLocatorIndex:
+	case "txo-spender":
+		if batch.Spenders == nil || !errors.Is(checkIndexConsumerPublication(context.Background(), s.profileRoot, d.ID), errIndexRunConsumerStopped) {
+			return errors.New("expected an archived spend batch with the live writer disabled")
+		}
 	default:
 		return fmt.Errorf("unexpected locator fixture %q", d.ID)
 	}
@@ -54,6 +58,12 @@ func archiveLocatorBatch064(s *indexStore, batch indexBatch, height int64, hash 
 		return err
 	}
 	head := indexHead{Commitment: c.Commitment, Retention: "ephemeral", Mode: s.head.Mode}
+	if d.ID == "txo-spender" {
+		head = cloneTXIOLayerCoverage(s.head)
+		head.Commitment, head.Retention = c.Commitment, "ephemeral"
+		updateTXIOLayerCoverage(&head, stored)
+		head.TXIOLayersHash = txioLayerCoverageHash(head)
+	}
 	if err = atomicWriteJSON(filepath.Join(s.dir, "head.json"), head); err != nil {
 		return err
 	}

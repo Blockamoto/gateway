@@ -84,7 +84,7 @@ func TestTableLiveAppendGuardAcrossPage(t *testing.T) {
 		}
 	}
 	var status tableSegmentStatus
-	var first string
+	var first fixtureSection
 	for height := 0; height <= last; height++ {
 		if height == 8 {
 			s.verifyBudget = 1
@@ -95,7 +95,7 @@ func TestTableLiveAppendGuardAcrossPage(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			first = pin.segmentBlobPath(head.Tail[0].Hash)
+			first = fixtureBlob(t, pin, head.Tail[0].Hash)
 			if s.checks[status.ID].seal.headers == nil {
 				t.Skip("filesystem lacks persistent notifications")
 			}
@@ -105,7 +105,7 @@ func TestTableLiveAppendGuardAcrossPage(t *testing.T) {
 		}
 	}
 	t.Logf("saved %d chunks with a one-byte recheck budget after warmup", last+1)
-	rewriteSegmentSameTime(t, first, 30)
+	first.change(t, 30)
 	scanRequest(t, h, status, "&scope=scan&height=1", 409)
 	if got := liveList(t, h); len(got.Sources) != 1 || got.Sources[0].State == "ready" {
 		t.Fatal("old source damage ignored", got)

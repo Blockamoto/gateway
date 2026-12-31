@@ -31,6 +31,7 @@ const (
 	txPageEntries         = 256
 	txSlotBytes           = txFrameBytes + 8
 	txPageBytes           = txPageEntries * txSlotBytes
+	txFieldSection  byte  = 0x80
 	txColumns       byte  = 1
 	txShape         byte  = 2
 	txTablePage     byte  = 3
@@ -89,7 +90,7 @@ func (s txSlot) valid(r txRange) bool {
 	}
 	switch s.kind {
 	case txColumns, txShape:
-		return s.fields != 0 && s.fields & ^(outputScript|outputValue) == 0 && s.size <= bitcoinFieldMaxBytes
+		return (s.fields == txFieldSection || s.fields != 0 && s.fields & ^(outputScript|outputValue) == 0) && s.size <= bitcoinFieldMaxBytes
 	case txTablePage:
 		return s.size <= tableSegmentPageSize*256 && s.fields == 0
 	case txBoundaries, txSearch:

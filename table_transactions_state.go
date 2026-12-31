@@ -67,7 +67,7 @@ func (r *chainStateRows) fields(ctx context.Context, row *outputRow) error {
 	var budget int64 = 256 << 20
 	for i := range p.book.Columns {
 		h := &p.book.Columns[i]
-		if row.Height < h.Plan.From || row.Height > h.Through {
+		if !h.transactionColumns() || row.Height < h.Plan.From || row.Height > h.Through {
 			continue
 		}
 		if err := ctx.Err(); err != nil {

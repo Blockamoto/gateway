@@ -84,6 +84,23 @@ func (p tableStorePin) oldTransactionPages() bool {
 	return false
 }
 
+// Every durable table column and header receipt is addressable through
+// the same block range as output history. A rolling window has its own
+// retirement protocol. Serialized block bodies remain an independent source.
+func (h *tableSegmentHead) rangeColumns() bool {
+	f := h.Plan.Fields
+	return h.Window == nil && (f.columnar() || f == 1) && !f.has("block") && !f.has("expanded")
+}
+
+func (b *transactionsBook) hasOutputColumns() bool {
+	for i := range b.Columns {
+		if b.Columns[i].transactionColumns() {
+			return true
+		}
+	}
+	return false
+}
+
 func (h *tableSegmentHead) transactionColumns() bool {
 	f := h.Plan.Fields
 	return h.Window == nil && outputColumnRoles(f) != 0 && !f.has("block") && !f.has("expanded")
@@ -102,7 +119,7 @@ func (b *transactionsBook) valid() bool {
 	for i := range b.Columns {
 		h := &b.Columns[i]
 		id := h.id()
-		if id <= last || !h.transactionColumns() || !h.valid(id) {
+		if id <= last || !h.rangeColumns() || !h.valid(id) {
 			return false
 		}
 		last = id
@@ -233,7 +250,7 @@ func (p tableStorePin) transactionHeadIDs(ids []string) ([]string, error) {
 
 func (p tableStorePin) releaseColumnHeader(ctx context.Context, h *tableSegmentHead) error {
 	id := h.id()
-	if p.legacyTransactions || !h.transactionColumns() {
+	if p.legacyTransactions || !h.rangeColumns() {
 		raw, _ := json.Marshal(h)
 		return p.releaseChecked(ctx, p.segmentHeadPath(id), recipeStoreHash(raw), tableSegmentMaxHeadBytes)
 	}

@@ -13,7 +13,7 @@ func (p tableStorePin) putTxBlob(ctx context.Context, kind byte, s *bitcoinField
 	if p.txWrite == nil {
 		return p.writeSegmentObject(ctx, b)
 	}
-	return p.txWrite.blob(ctx, kind, outputColumnRoles(s.meta.Fields), s.meta.From, s.meta.To, b)
+	return p.txWrite.blob(ctx, kind, rangeFieldRole(s.meta.Fields), s.meta.From, s.meta.To, b)
 }
 func (p tableStorePin) putTxPage(ctx context.Context, to int64, b []byte) (string, error) {
 	if p.txWrite == nil {
@@ -22,7 +22,7 @@ func (p tableStorePin) putTxPage(ctx context.Context, to int64, b []byte) (strin
 	return p.txWrite.blob(ctx, txTablePage, 0, to, to, b)
 }
 func (p tableStorePin) savedPage(h *tableSegmentHead, hash string) ([]byte, error) {
-	if !p.legacyTransactions && h.transactionColumns() {
+	if !p.legacyTransactions && h.rangeColumns() {
 		if e := p.pinTransactions(); e != nil {
 			return nil, e
 		}
@@ -38,6 +38,27 @@ func (p tableStorePin) savedPage(h *tableSegmentHead, hash string) ([]byte, erro
 	return recipeStoreReadBounded(p.segmentBlobPath(hash), tableSegmentPageSize*256)
 }
 
+func rangeFieldRole(fields bitcoinFields) byte {
+	if v := outputColumnRoles(fields); v != 0 {
+		return v
+	}
+	return txFieldSection
+}
+
+func (p tableStorePin) rangeHeader(ctx context.Context, ref tableSegmentRef) (*bitcoinFieldSet, error) {
+	file, e := p.section(ref.Hash, ref.From, txColumns)
+	if e != nil {
+		return nil, e
+	}
+	defer file.Close()
+	if file.slot.from != ref.From || file.slot.to != ref.To || file.slot.fields != txFieldSection || file.Size() != ref.Bytes || ref.Shape != "" {
+		return nil, errTableSegmentDamage
+	}
+	if file.Size() == int64(headerViewSize) {
+		return p.openHeaderViewLocked(ctx, file, ref, 1)
+	}
+	return loadBitcoinFieldSnapshot(ctx, file, ref.Hash, int(file.Size()))
+}
 func (p tableStorePin) rangeColumn(ctx context.Context, ref tableSegmentRef, fields bitcoinFields) (*bitcoinFieldSet, error) {
 	return p.rangeColumnWithHeaders(ctx, ref, fields, nil)
 }
@@ -50,7 +71,7 @@ func (p tableStorePin) rangeColumnWithHeaders(ctx context.Context, ref tableSegm
 		return nil, e
 	}
 	defer file.Close()
-	if file.slot.from != ref.From || file.slot.to != ref.To || file.slot.fields != outputColumnRoles(fields) || file.Size() > ref.Bytes {
+	if file.slot.from != ref.From || file.slot.to != ref.To || file.slot.fields != rangeFieldRole(fields) || file.Size() > ref.Bytes {
 		return nil, errTableSegmentDamage
 	}
 	if headers == nil {

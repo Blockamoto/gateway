@@ -6,7 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
-	"os"
+	"io"
 )
 
 // The normal content-addressed chunk reference commits to this receipt.
@@ -32,7 +32,7 @@ func (s *bitcoinFieldSet) encodeLiveSegment() ([]byte, error) {
 
 // Called with the selected chain pinned. Never cache a view across chain
 // changes. Older materialized chunks still use the original decoder.
-func (p tableStorePin) openHeaderViewLocked(ctx context.Context, f *os.File, r tableSegmentRef, fields bitcoinFields) (*bitcoinFieldSet, error) {
+func (p tableStorePin) openHeaderViewLocked(ctx context.Context, f io.ReaderAt, r tableSegmentRef, fields bitcoinFields) (*bitcoinFieldSet, error) {
 	if !bitcoinFieldBounds(r.From, r.To) || !fields.has("header") || len(fields.names()) != 1 || p.app == nil {
 		return nil, errTableSegmentDamage
 	}

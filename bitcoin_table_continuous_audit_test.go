@@ -95,7 +95,8 @@ func TestTableCheckpointAuditEarlierChunk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := pin.segmentBlobPath(head.Tail[0].Hash)
+	section := fixtureBlob(t, pin, head.Tail[0].Hash)
+	path := section.path
 	if rel, err := filepath.Rel(a.dataDir, path); err != nil || !filepath.IsLocal(rel) || updateapply.CheckPath(path) != nil {
 		t.Fatal("invalid fixture path", path)
 	}
@@ -107,7 +108,7 @@ func TestTableCheckpointAuditEarlierChunk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw[len(raw)/2] ^= 1
+	raw[section.offset+section.size/2] ^= 1
 	if err = os.WriteFile(path, raw, 0600); err != nil {
 		t.Fatal(err)
 	}

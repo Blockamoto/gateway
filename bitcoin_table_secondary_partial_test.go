@@ -145,7 +145,7 @@ func TestSecondaryPartialGuard(t *testing.T) {
 			secondaryBuildTest(t, h, q, "")
 			switch kind {
 			case "bytes":
-				rewriteSegmentSameTime(t, earlierSegmentBlob(t, a, run), 30)
+				earlierSegmentBlob(t, a, run).change(t, 30)
 			case "target":
 				rewriteSegmentSameTime(t, a.headersPath, 165)
 			case "tip":
@@ -212,6 +212,11 @@ func TestSecondaryPartialLargePrefix(t *testing.T) {
 		run = segmentCall(t, h, segmentLimit(run, 1), 200)
 	}
 	q := secondaryRequest{Action: "filter", Source: secondarySource{"segments", run.ID, run.Revision}, Table: "header", Field: "height"}
+	// Simulate a lost seal. A normal shared-range append now keeps
+	// the seal even when the prefix exceeds the recheck budget.
+	mark := s.checks[run.ID]
+	mark.seal = segmentSeal{}
+	s.checks[run.ID] = mark
 	if row := secondaryListedSource(t, h, q.Source); row.State == "partial" || len(row.Coverage) != 0 || s.checks[run.ID].checked != 2 {
 		t.Fatal("listing trusted or reset an unsealed large prefix", row)
 	}
@@ -228,7 +233,7 @@ func TestSecondaryPartialLargePrefix(t *testing.T) {
 		t.Fatal(item)
 	}
 	secondaryBuildTest(t, mux, q, "")
-	cold.watches.data.close()
+	a.txFiles.guard.close()
 	secondaryCall(t, mux, q, 409, nil)
 	if item := secondaryListedSource(t, mux, q.Source); item.State != "resume" || len(item.Coverage) != 0 {
 		t.Fatal(item)

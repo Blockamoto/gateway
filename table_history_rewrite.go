@@ -29,7 +29,7 @@ func (s *tableSegments) compactHistory(ctx context.Context, p tableStorePin, vie
 	replaced := make(map[string]bool)
 	for _, script := range []bool{true, false} {
 		for i, h := range before.Columns {
-			if h.Plan.Fields.has("outputs.script_pubkey") != script {
+			if !h.transactionColumns() || h.Plan.Fields.has("outputs.script_pubkey") != script {
 				continue
 			}
 			if e := ctx.Err(); e != nil {

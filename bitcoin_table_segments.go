@@ -157,7 +157,7 @@ func (p tableStorePin) readHead(id string) (tableSegmentHead, error) {
 	if err != nil {
 		return h, err
 	}
-	if json.Unmarshal(data, &h) != nil || !p.legacyTransactions && h.transactionColumns() || p.live != (h.Live != "") || !h.valid(id) {
+	if json.Unmarshal(data, &h) != nil || !p.legacyTransactions && h.rangeColumns() || p.live != (h.Live != "") || !h.valid(id) {
 		return h, errTableSegmentDamage
 	}
 	canonical, _ := json.Marshal(h)
@@ -204,7 +204,7 @@ func (p tableStorePin) writeHead(ctx context.Context, h *tableSegmentHead) error
 	if len(data) > tableSegmentMaxHeadBytes {
 		return fmt.Errorf("segment directory is too large")
 	}
-	if !p.legacyTransactions && h.transactionColumns() {
+	if !p.legacyTransactions && h.rangeColumns() {
 		if p.txWrite != nil {
 			p.txWrite.book.put(*h)
 			return p.txWrite.commit(ctx)
@@ -237,7 +237,7 @@ func (h *tableSegmentHead) append(ctx context.Context, p tableStorePin, fields *
 	if h.Window != nil || fields.meta.From != h.Through+1 || fields.meta.Fields != h.Plan.Fields || fields.meta.To > h.Plan.To {
 		return errTableSegmentDamage
 	}
-	if !p.legacyTransactions && h.transactionColumns() && p.txWrite == nil {
+	if !p.legacyTransactions && h.rangeColumns() && p.txWrite == nil {
 		w, e := p.beginRangeWrite()
 		if e != nil {
 			return e
@@ -352,13 +352,17 @@ func (h *tableSegmentHead) openChunk(ctx context.Context, p tableStorePin, chunk
 // hash-checked pages. Batched rechecks read a page once, then check each
 // referenced blob separately.
 func (h *tableSegmentHead) openChunkRef(ctx context.Context, p tableStorePin, r tableSegmentRef) (*bitcoinFieldSet, tableSegmentRef, error) {
-	if !p.legacyTransactions && h.transactionColumns() {
+	if !p.legacyTransactions && h.rangeColumns() {
 		if err := p.pinTransactions(); err != nil {
 			return nil, r, err
 		}
 		if p.book.Format == transactionsFormat {
-			if !r.validShape(h) || r.Bytes < int64(columnReceiptSize) || r.Bytes > bitcoinFieldMaxBytes {
+			if !r.validShape(h) || r.Bytes < 1 || r.Bytes > bitcoinFieldMaxBytes {
 				return nil, r, errTableSegmentDamage
+			}
+			if h.Plan.Fields == 1 {
+				s, e := p.rangeHeader(ctx, r)
+				return s, r, e
 			}
 			s, e := p.rangeColumn(ctx, r, h.Plan.Fields)
 			return s, r, e
@@ -429,7 +433,7 @@ func (a *app) collectSegment(ctx context.Context, h tableSegmentHead, limit, max
 		}
 		ctx = context.WithValue(ctx, columnProgramKey{}, columns)
 	}
-	if h.transactionColumns() || hasRangeProjection(ctx) {
+	if h.rangeColumns() || hasRangeProjection(ctx) {
 		cut, e := a.transactionRangeEnd(from)
 		if e != nil {
 			return nil, "", e

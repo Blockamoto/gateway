@@ -178,15 +178,7 @@ func TestRC9SharedExtraction(t *testing.T) {
 	if ref.Bytes >= 3*(80+80+29+8) {
 		t.Fatal("duplicated payload", ref)
 	}
-	file := pin.segmentBlobPath(ref.Hash)
-	broken, err := os.ReadFile(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	broken[len(broken)-1] ^= 1
-	if err = os.WriteFile(file, broken, 0600); err != nil {
-		t.Fatal(err)
-	}
+	fixtureBlob(t, pin, ref.Hash).change(t, 30)
 	if _, _, err = head.openChunk(context.Background(), pin, 0); err == nil {
 		t.Fatal("damaged column accepted")
 	}

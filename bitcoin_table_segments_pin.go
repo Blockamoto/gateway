@@ -70,7 +70,7 @@ func (s *tableSegments) confirmContent(ctx context.Context, pin tableStorePin, h
 // and identity intact and check the complete durable frontier, including the
 // same change guards, byte totals and header trace as a completed range.
 func (s *tableSegments) confirmSavedContent(ctx context.Context, pin tableStorePin, h *tableSegmentHead, probe segmentProbe, direct bool) error {
-	pin.txFields = !pin.legacyTransactions && h.transactionColumns()
+	pin.txFields = !pin.legacyTransactions && h.rangeColumns()
 	id := h.id()
 	mark, ok := s.checks[id]
 	if !ok || mark.revision != h.Checksum || mark.live != h.Live || mark.checked != h.segments() || mark.through != h.Through || mark.bytes != h.Bytes || mark.damaged != "" {
@@ -143,7 +143,7 @@ func (s *tableSegments) validateSegmentTraceLocked(ctx context.Context, pin tabl
 	if h.Plan.To >= v.headerCount {
 		return fmt.Errorf("missing selected headers")
 	}
-	ranged := !pin.legacyTransactions && h.transactionColumns()
+	ranged := !pin.legacyTransactions && h.rangeColumns()
 	if ranged {
 		if err := pin.pinTransactions(); err != nil {
 			return err
@@ -217,7 +217,7 @@ func (s *tableSegments) progress(ctx context.Context, pin tableStorePin, h *tabl
 }
 
 func (s *tableSegments) progressWithProbe(ctx context.Context, pin tableStorePin, h *tableSegmentHead, probe segmentProbe) tableSegmentStatus {
-	pin.txFields = !pin.legacyTransactions && h.transactionColumns()
+	pin.txFields = !pin.legacyTransactions && h.rangeColumns()
 	status := s.status(pin, h)
 	unavailable := func(err error) tableSegmentStatus {
 		status.State, status.Message = "unavailable", err.Error()

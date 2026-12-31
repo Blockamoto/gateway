@@ -71,7 +71,7 @@ func (b *transactionsBook) validTimeline() bool {
 	if !b.SourcesOnly {
 		return true
 	}
-	if len(b.Columns) > 0 && !b.hasRole(timelineColumns) {
+	if b.hasOutputColumns() && !b.hasRole(timelineColumns) {
 		return false
 	}
 	for _, id := range locatorIDs {
@@ -224,7 +224,7 @@ func (a *app) editTimeline(ctx context.Context, q streamQuery) (any, error) {
 		}
 	}
 	e = p.updateTransactions(ctx, func(b *transactionsBook) error {
-		if x.id == timelineColumns && len(b.Columns) > 0 {
+		if x.id == timelineColumns && b.hasOutputColumns() {
 			return inUse
 		}
 		if isLocator(x.id) {

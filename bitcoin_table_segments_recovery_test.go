@@ -159,12 +159,13 @@ func TestTableSegmentsBatchedRecheckDamage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := pin.segmentBlobPath(head.Tail[1].Hash)
+	chunk := fixtureBlob(t, pin, head.Tail[1].Hash)
+	path := chunk.path
 	original, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rewriteSegmentSameTime(t, path, 10)
+	chunk.change(t, 10)
 	_, h = tablePeerRoutes(&app{dataDir: a.dataDir, headersPath: a.headersPath})
 	broken := segmentCall(t, h, resumeBatch(row, 32), 200)
 	if broken.State != "damaged" || broken.Checked != 1 || broken.VerifiedThrough != 0 || broken.Revision != row.Revision {

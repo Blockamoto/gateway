@@ -204,7 +204,7 @@ func TestTableLiveLateWatchNotification(t *testing.T) {
 				return one
 			}
 			if n == 2 && damage {
-				rewriteSegmentSameTime(t, pin.segmentBlobPath(head.Tail[0].Hash), 30)
+				fixtureBlob(t, pin, head.Tail[0].Hash).change(t, 30)
 			}
 			return two
 		}

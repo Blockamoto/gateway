@@ -207,7 +207,7 @@ func (s *tableSegments) appendLive(ctx context.Context, req tableSegmentRequest)
 	// Force a fresh check of the written bucket even on a delayed event
 	// or an already present object left by an interrupted publication.
 	pin.observeTemp = nil
-	if !pin.legacyTransactions && h.transactionColumns() {
+	if !pin.legacyTransactions && h.rangeColumns() {
 		if err = s.checkWrittenTx(pin, ref, &mark); err != nil {
 			return nil, 409, err
 		}

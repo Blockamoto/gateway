@@ -312,7 +312,7 @@ func TestTableLiveDamageAndChainChange(t *testing.T) {
 			}
 			switch mode {
 			case "old data":
-				rewriteSegmentSameTime(t, pin.segmentBlobPath(stored.Tail[0].Hash), 30)
+				fixtureBlob(t, pin, stored.Tail[0].Hash).change(t, 30)
 			case "historical header":
 				// Keep both selected endpoints and file metadata identical.
 				rewriteSegmentSameTime(t, a.headersPath, 80+10)
@@ -414,12 +414,12 @@ func TestTableLiveWatchBudget(t *testing.T) {
 	if firstBucket == secondBucket {
 		t.Fatal("test needs two distinct fixture buckets")
 	}
-	if next.State != "ready" || next.Bytes <= s.verifyBudget || s.checks[first.ID].seal.live[firstBucket] != mark.seal.live[firstBucket] {
-		t.Fatal("unchanged bucket guard lost", next)
+	if next.State != "ready" || next.Bytes <= s.verifyBudget || s.checks[first.ID].seal.data != mark.seal.data {
+		t.Fatal("shared range guard lost", next)
 	}
 	// Altering a future read's *other* bucket with identical metadata
 	// revokes its trust. A later scan cannot inspect even the intact tip.
-	rewriteSegmentSameTime(t, pin.segmentBlobPath(before.Tail[0].Hash), 30)
+	fixtureBlob(t, pin, before.Tail[0].Hash).change(t, 30)
 	scanRequest(t, h, next, "&scope=scan&height=1", 409)
 	if got := liveList(t, h); len(got.Sources) != 1 || got.Sources[0].State == "ready" {
 		t.Fatal("bucket change went undetected", got)
@@ -508,7 +508,7 @@ func TestTableLivePrefixAcrossPages(t *testing.T) {
 	for i := int64(tableSegmentPageSize - 1); i <= tableSegmentPageSize; i++ {
 		head.Plan.To = i
 		part := &bitcoinFieldSet{meta: newBitcoinFieldMeta(i, i, 1), headers: []bitcoinHeaderRecord{{}}}
-		if err := head.append(ctx, pin, part, []byte{1}); err != nil {
+		if err := head.append(ctx, pin, part, []byte{byte(i)}); err != nil {
 			t.Fatal(err)
 		}
 		if i == tableSegmentPageSize-1 {
@@ -524,9 +524,7 @@ func TestTableLivePrefixAcrossPages(t *testing.T) {
 		proofs[boundary] != tableSegmentPageSize-1 || proofs[saved.Live] != tableSegmentPageSize || proofs[genesisHashDisplay] != -1 {
 		t.Fatal("incorrect historical proofs", err, proofs)
 	}
-	if err := os.WriteFile(pin.segmentBlobPath(saved.Pages[0]), []byte("broken"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	fixtureBlob(t, pin, saved.Pages[0]).change(t, 0)
 	if err := saved.livePrefixes(ctx, pin, proofs); !errors.Is(err, errTableSegmentDamage) {
 		t.Fatal("damaged page accepted as receipt proof", err)
 	}

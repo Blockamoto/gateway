@@ -151,7 +151,7 @@ func TestTableCheckpointColdRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	file := pin.segmentBlobPath(meta.Tail[0].Hash)
+	file := fixtureBlob(t, pin, meta.Tail[0].Hash).path
 	if rel, err := filepath.Rel(cold.dataDir, file); err != nil || !filepath.IsLocal(rel) || updateapply.CheckPath(file) != nil {
 		t.Fatal("unsafe fixture path", file)
 	}

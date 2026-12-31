@@ -250,7 +250,7 @@ func TestSecondaryBitcoinSegmentPages(t *testing.T) {
 				}
 			}
 		}
-		rewriteSegmentSameTime(t, pin.segmentBlobPath(data.Parts[0].Revision), 30)
+		fixtureBlob(t, pin, data.Parts[0].Revision).change(t, 30)
 		if _, err := data.Parts[0].Open(context.Background(), "outputs", "value_sats"); err == nil {
 			t.Fatal("served a modified chunk from a warm digest")
 		}
@@ -305,7 +305,7 @@ func TestSecondaryBitcoinChangedBeforePage(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	rewriteSegmentSameTime(t, earlierSegmentBlob(t, a, saved), 30)
+	earlierSegmentBlob(t, a, saved).change(t, 30)
 	checkSecondaryBitcoin(t, service, source, nil)
 }
 
@@ -343,7 +343,7 @@ func TestSecondaryBitcoinSealedPage(t *testing.T) {
 				t.Fatal(p, got, err)
 			}
 		}
-		rewriteSegmentSameTime(t, pin.segmentBlobPath(head.Pages[0]), 30)
+		fixtureBlob(t, pin, head.Pages[0]).change(t, 30)
 		if _, err := data.Parts[0].Open(context.Background(), "header", "height"); err == nil {
 			t.Fatal("served a chunk from a modified reference page")
 		}

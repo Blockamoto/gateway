@@ -106,6 +106,9 @@ func (p tableStorePin) reviewHistory(ctx context.Context, h stateHead) (historyR
 	for _, role := range []byte{outputScript, outputValue} {
 		var heads []tableSegmentHead
 		for _, head := range b.Columns {
+			if !head.transactionColumns() {
+				continue
+			}
 			if !nativeOutputColumns(head.Plan.Fields) {
 				q.Blocked = errHistoryLayout.Error()
 				return q, nil

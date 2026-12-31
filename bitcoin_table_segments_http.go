@@ -312,7 +312,7 @@ func (s *tableSegments) readSegment(ctx context.Context, query string, req *tabl
 	if previous != "" && h.revision() != previous {
 		return nil, 409, fmt.Errorf("saved progress changed. Reopen this range")
 	}
-	pin.txFields = !pin.legacyTransactions && h.transactionColumns()
+	pin.txFields = !pin.legacyTransactions && h.rangeColumns()
 	if pin.txFields {
 		if err = pin.pinTransactions(); err != nil {
 			return nil, 409, err
@@ -619,7 +619,7 @@ func (s *tableSegments) advance(ctx context.Context, req tableSegmentRequest) (a
 		if err != nil {
 			return nil, 409, err
 		}
-		if !pin.legacyTransactions && h.transactionColumns() {
+		if !pin.legacyTransactions && h.rangeColumns() {
 			if err = s.checkWrittenTx(pin, ref, &mark); err != nil {
 				return nil, 409, err
 			}

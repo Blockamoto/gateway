@@ -33,7 +33,7 @@ func rewriteSegmentSameTime(t *testing.T, path string, offset int) {
 	}
 }
 
-func earlierSegmentBlob(t *testing.T, a *app, src tableSegmentStatus) string {
+func earlierSegmentBlob(t *testing.T, a *app, src tableSegmentStatus) fixtureSection {
 	t.Helper()
 	p, err := a.pinTableStoreLocked()
 	if err != nil {
@@ -46,7 +46,7 @@ func earlierSegmentBlob(t *testing.T, a *app, src tableSegmentStatus) string {
 	if len(h.Tail) != 2 {
 		t.Fatalf("expected two chunks, got %d", len(h.Tail))
 	}
-	return p.segmentBlobPath(h.Tail[0].Hash)
+	return fixtureBlob(t, p, h.Tail[0].Hash)
 }
 
 func TestTableSegmentsSameStampLoss(t *testing.T) {
@@ -63,7 +63,7 @@ func TestTableSegmentsSameStampLoss(t *testing.T) {
 				h = indexInterfaceHandler(&app{dataDir: a.dataDir, headersPath: a.headersPath})
 				segmentCall(t, h, src.step("resume"), 200)
 			}
-			rewriteSegmentSameTime(t, path, 30)
+			path.change(t, 30)
 			switch mode {
 			case "scan":
 				scanRequest(t, h, src, "&scope=scan&height=1", 409)
@@ -127,6 +127,12 @@ func TestTableSegmentsLargeSourceBoundedVerification(t *testing.T) {
 	for range 2 {
 		src = segmentCall(t, h, segmentLimit(src, 1), 200)
 	}
+	// Shared ranges preserve the proof over our own writes. Break the
+	// proof deliberately to exercise bounded rechecking.
+	if src.State == "ready" {
+		a.txFiles.guard.close()
+		src = segmentCall(t, h, "?id="+src.ID, 200)
+	}
 	if src.State != "resume" || src.Through != 1 || src.Checked != 0 || src.VerifiedThrough != -1 {
 		t.Fatal(src)
 	}
@@ -134,7 +140,7 @@ func TestTableSegmentsLargeSourceBoundedVerification(t *testing.T) {
 		t.Fatal(first)
 	}
 	// A lost event queue invalidates the previous cursor even mid-resume.
-	service.watches.data.close()
+	a.txFiles.guard.close()
 	if state := segmentCall(t, h, "?id="+src.ID, 200); state.State != "resume" || state.Checked != 0 {
 		t.Fatal(state)
 	}
@@ -151,7 +157,7 @@ func TestTableSegmentsLargeSourceBoundedVerification(t *testing.T) {
 		scanRequest(t, h, src, "&scope=scan&height=1", 200)
 	}
 	path := earlierSegmentBlob(t, a, src)
-	rewriteSegmentSameTime(t, path, 30)
+	path.change(t, 30)
 	if state := segmentCall(t, h, "?id="+src.ID, 200); state.State != "resume" || state.Checked != 0 {
 		t.Fatal(state)
 	}
@@ -188,11 +194,11 @@ func TestTableSegmentsSealReuseAndRecovery(t *testing.T) {
 			t.Fatal("recreated a guard or lost verified data", err)
 		}
 	}
-	rewriteSegmentSameTime(t, path, 30)
+	path.change(t, 30)
 	if err = svc.confirmSegmentLocked(context.Background(), p, &head); err == nil {
 		t.Fatal("trusted an altered chunk")
 	}
-	rewriteSegmentSameTime(t, path, 30)
+	path.change(t, 30)
 	for range 2 {
 		if _, _, err := svc.read(context.Background(), "", &tableSegmentRequest{ID: src.ID, Previous: src.Revision}); err != nil {
 			t.Fatal(err)
@@ -250,11 +256,11 @@ func TestTableSegmentsDelayedNotification(t *testing.T) {
 			if err := service.confirmWithProbe(ctx, pin, &head, probe); err != nil {
 				t.Fatal("unchanged source failed verification", err)
 			}
-			path := pin.segmentBlobPath(head.Tail[0].Hash)
 			if strings.HasSuffix(mode, "-headers") {
-				path = a.headersPath
+				rewriteSegmentSameTime(t, a.headersPath, 30)
+			} else {
+				fixtureBlob(t, pin, head.Tail[0].Hash).change(t, 30)
 			}
-			rewriteSegmentSameTime(t, path, 30)
 			if err := service.confirmWithProbe(ctx, pin, &head, probe); err == nil {
 				t.Fatal("accepted modified data before the directory change arrived")
 			}
@@ -298,7 +304,7 @@ func TestTableSegmentsNoticeDuringResume(t *testing.T) {
 					return first
 				case 2:
 					if mode == "changed" {
-						rewriteSegmentSameTime(t, pin.segmentBlobPath(head.Tail[0].Hash), 30)
+						fixtureBlob(t, pin, head.Tail[0].Hash).change(t, 30)
 					}
 				case 3:
 					if mode == "unstable" {
@@ -414,7 +420,7 @@ func TestTableSegmentsUnavailableWatchAndRecovery(t *testing.T) {
 		t.Fatal("small range should rehash without notifications", row)
 	}
 	path := earlierSegmentBlob(t, a, src)
-	rewriteSegmentSameTime(t, path, 30)
+	path.change(t, 30)
 	if err = s.confirmWithProbe(ctx, pin, &head, missing); !errors.Is(err, errTableSegmentDamage) {
 		t.Fatalf("no-watch fallback failed to detect changed bytes: %v", err)
 	}

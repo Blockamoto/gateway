@@ -449,12 +449,12 @@ func (e *retentionEdit) stage(ctx context.Context, ranges *txRangeWrite) error {
 		n.Live = n.id()
 		n.Window.Seed = n.Live
 	}
-	if !p.legacyTransactions && h.transactionColumns() {
+	if !p.legacyTransactions && h.rangeColumns() {
 		if err := p.pinTransactions(); err != nil {
 			return err
 		}
 	}
-	if !p.legacyTransactions && n.transactionColumns() {
+	if !p.legacyTransactions && n.rangeColumns() {
 		if ranges == nil {
 			return errTableSegmentDamage
 		}
@@ -572,7 +572,7 @@ func (p *retentionPlan) commit(ctx context.Context, s *tableSegments) error {
 		}
 	}
 	for _, e := range p.edits {
-		if e.after != nil && (e.pin.legacyTransactions || !e.after.transactionColumns()) {
+		if e.after != nil && (e.pin.legacyTransactions || !e.after.rangeColumns()) {
 			if err := e.pin.writeHead(ctx, e.after); err != nil {
 				return err
 			}
@@ -609,7 +609,7 @@ func (p *retentionPlan) commit(ctx context.Context, s *tableSegments) error {
 			if e.pin.live != live {
 				continue
 			}
-			if !e.pin.legacyTransactions && e.before.transactionColumns() {
+			if !e.pin.legacyTransactions && e.before.rangeColumns() {
 				continue
 			}
 			pin = e.pin
@@ -646,7 +646,7 @@ func (p *retentionPlan) commit(ctx context.Context, s *tableSegments) error {
 			if e.pin.live != live {
 				continue
 			}
-			if !e.pin.legacyTransactions && e.before.transactionColumns() {
+			if !e.pin.legacyTransactions && e.before.rangeColumns() {
 				continue
 			}
 			id := e.before.id()

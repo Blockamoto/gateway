@@ -184,11 +184,11 @@ func TestTableSegmentsFindChangedEarlierData(t *testing.T) {
 				run = segmentCall(t, h, segmentLimit(run, 1), 200)
 			}
 			segmentFindRequest(t, h, run, findForward+"&limit=1", 200)
-			path := a.headersPath
 			if which == "chunk" {
-				path = earlierSegmentBlob(t, a, run)
+				earlierSegmentBlob(t, a, run).change(t, 30)
+			} else {
+				rewriteSegmentSameTime(t, a.headersPath, 30)
 			}
-			rewriteSegmentSameTime(t, path, 30)
 			segmentFindRequest(t, h, run, findForward+"&cursor=1", 409)
 		})
 	}
@@ -226,7 +226,7 @@ func TestTableSegmentsFindBoundaryContent(t *testing.T) {
 		}
 	}
 	find(200)
-	rewriteSegmentSameTime(t, earlierSegmentBlob(t, a, row), 30)
+	earlierSegmentBlob(t, a, row).change(t, 30)
 	find(409)
 	if _, ok := service.checks[row.ID]; ok {
 		t.Fatal("kept a damaged verification")

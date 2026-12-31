@@ -269,7 +269,7 @@ func (u undoColumnView) checkBoundary(ctx context.Context, p tableStorePin) erro
 	var cache transactionCache
 	for i := range p.book.Columns {
 		h := &p.book.Columns[i]
-		if h.Plan.From > u.through || h.Through < u.through {
+		if !h.transactionColumns() || h.Plan.From > u.through || h.Through < u.through {
 			continue
 		}
 		p.live = h.Live != ""

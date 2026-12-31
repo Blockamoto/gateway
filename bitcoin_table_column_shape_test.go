@@ -52,17 +52,17 @@ func TestRC9SharedShape(t *testing.T) {
 			if x.Shape != y.Shape || x.Hash == y.Hash {
 				t.Fatal("expected one shared hierarchy and two distinct field chunks", x, y)
 			}
-			path := p.segmentBlobPath(x.Shape)
-			data, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
+			shape := fixtureBlob(t, p, x.Shape)
+			if shape.offset == 0 {
+				t.Fatal("unpacked output shape")
 			}
 			for _, v := range []tableSegmentRef{x, y} {
-				if n := existingSize(p.segmentBlobPath(v.Hash)); n+int64(len(data)) != v.Bytes {
-					t.Fatalf("size %d + %d != %d", n, len(data), v.Bytes)
+				column := fixtureBlob(t, p, v.Hash)
+				if column.path != shape.path || int64(column.size+shape.size) != v.Bytes {
+					t.Fatalf("shape %v and column %v did not share a range, logical size %d", shape, column, v.Bytes)
 				}
 			}
-			t.Logf("%d bytes of output boundaries shared across %d transactions", len(data), len(original.Transactions))
+			t.Logf("%d bytes of output boundaries shared across %d transactions", shape.size, len(original.Transactions))
 			remove := func(field string) {
 				q := retentionRequest{Action: "review", Tracks: []string{field}}
 				v, err := service.retention(ctx, q)
@@ -79,22 +79,18 @@ func TestRC9SharedShape(t *testing.T) {
 			if s, _, e := amount.openChunk(ctx, p, 0); e != nil || s.amounts[0] != uint64(original.Transactions[0].Outputs[0].ValueSats) {
 				t.Fatal("removing one column affected its sibling", e)
 			}
-			wrong := append([]byte(nil), data...)
-			wrong[len(wrong)-1] ^= 1
-			if err = os.WriteFile(path, wrong, 0600); err != nil {
-				t.Fatal(err)
-			}
+			// Reclamation can move the surviving shape to a different generation.
+			shape = fixtureBlob(t, p, x.Shape)
+			shape.change(t, shape.size-1)
 			if _, _, e := amount.openChunk(ctx, p, 0); e == nil {
 				t.Fatal("accepted a changed shape")
 			}
-			if e := p.checkShape(x, int(x.Bytes)-len(data)); e == nil {
+			if e := p.checkRangeColumn(x); e == nil {
 				t.Fatal("trusted changed counts")
 			}
-			if err = os.WriteFile(path, data, 0600); err != nil {
-				t.Fatal(err)
-			}
+			shape.change(t, shape.size-1)
 			remove("outputs.value_sats")
-			if _, e := os.Stat(path); !os.IsNotExist(e) {
+			if _, e := os.Stat(shape.path); !os.IsNotExist(e) {
 				t.Fatal("last owner left its hierarchy behind", e)
 			}
 		})

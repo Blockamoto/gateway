@@ -335,10 +335,7 @@ func TestTableSegmentsSavedPages(t *testing.T) {
 			t.Fatal(i, ref, err)
 		}
 	}
-	path := pin.segmentBlobPath(actual.Pages[0])
-	if err = os.WriteFile(path, []byte("wrong page"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	fixtureBlob(t, pin, actual.Pages[0]).change(t, 0)
 	if _, err = actual.ref(pin, 0); !errors.Is(err, errTableSegmentDamage) {
 		t.Fatal(err)
 	}
@@ -372,7 +369,7 @@ func TestTableSegmentsInvalidRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	name := pin.segmentHeadPath(status.ID)
+	name := pin.transactionsPath()
 	if err = os.WriteFile(name, []byte("damaged"), 0600); err != nil {
 		t.Fatal(err)
 	}

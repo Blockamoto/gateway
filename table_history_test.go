@@ -52,6 +52,23 @@ func TestHistoryProtection(t *testing.T) {
 			} else {
 				buildOutputTracks(t, a, 170, locatorSpenders, transactionsValue, transactionsScript, locatorOutputs, locatorTransactions)
 			}
+			// Share the same physical generation with two unrelated owners.
+			// Pruning output history cannot detach their receipts or payloads.
+			var bystander []tableSegmentHead
+			for _, fields := range [][]string{{"header"}, {"header", "transactions.version", "inputs.sequence"}} {
+				st := createSegment(t, h, 9, 11, fields)
+				st = segmentCall(t, h, st.step("advance"), 200)
+				if st.State != "ready" {
+					t.Fatal(st)
+				}
+				p := windowPin(t, a)
+				p.live = false
+				other, err := p.readHead(st.ID)
+				if err != nil || !other.rangeColumns() || other.transactionColumns() {
+					t.Fatal(err, other)
+				}
+				bystander = append(bystander, other)
+			}
 			p := windowPin(t, a)
 			orig := currentReply(t, h, "")
 			if orig.Height != 170 {
@@ -98,6 +115,21 @@ func TestHistoryProtection(t *testing.T) {
 				pin := windowPin(t, a)
 				if err := pin.pinTransactions(); err != nil {
 					t.Fatal(err)
+				}
+				for _, saved := range bystander {
+					finite := pin
+					finite.live = false
+					cur, err := finite.readHead(saved.id())
+					if err != nil || cur.Checksum != saved.Checksum {
+						t.Fatal("unrelated receipt changed", err)
+					}
+					set, ref, err := cur.openChunk(ctx, finite, 0)
+					if err != nil || set.meta.From != 9 || ref.To != 11 || fixtureBlob(t, finite, ref.Hash).path != finite.rangePath(after.Ranges[0]) {
+						t.Fatal("unrelated field lost after pruning", err)
+					}
+					if _, err = set.verifyLocked(ctx, a); err != nil {
+						t.Fatal(err)
+					}
 				}
 				reader := transactionReader{pin: pin, cache: &a.fieldRun.service.transactions}
 				for _, n := range []int64{1, 10, 11, 9} {

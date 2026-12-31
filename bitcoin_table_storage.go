@@ -87,7 +87,7 @@ func checkBitcoinFieldRevision(path, previous string) error {
 	return nil
 }
 
-func loadBitcoinFieldSnapshot(ctx context.Context, file *os.File, revision string, n int) (*bitcoinFieldSet, error) {
+func loadBitcoinFieldSnapshot(ctx context.Context, file io.ReaderAt, revision string, n int) (*bitcoinFieldSet, error) {
 	bitcoinFieldCache.Lock()
 	defer bitcoinFieldCache.Unlock()
 	if revision == bitcoinFieldCache.revision && bitcoinFieldCache.set != nil {

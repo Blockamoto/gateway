@@ -12,7 +12,7 @@ func (p *retentionPlan) prepareRangeEdits() (*txRangeWrite, error) {
 		}
 		next := e.before
 		next.Plan.Fields = e.keep
-		if e.before.transactionColumns() || next.transactionColumns() {
+		if e.before.rangeColumns() || next.rangeColumns() {
 			return e.pin.beginRangeWrite()
 		}
 	}
@@ -27,7 +27,7 @@ func (p *retentionPlan) commitRangeEdits(ctx context.Context, s *tableSegments, 
 	pin.book = &w.book
 	affected := map[string]bool{}
 	for _, e := range p.edits {
-		if e.pin.legacyTransactions || !e.before.transactionColumns() {
+		if e.pin.legacyTransactions || !e.before.rangeColumns() {
 			continue
 		}
 		id := e.before.id()
@@ -53,7 +53,7 @@ func (p *retentionPlan) commitRangeEdits(ctx context.Context, s *tableSegments, 
 	}
 	for _, e := range p.edits {
 		h := e.after
-		if e.pin.legacyTransactions || h == nil || !h.transactionColumns() {
+		if e.pin.legacyTransactions || h == nil || !h.rangeColumns() {
 			continue
 		}
 		for j := 0; j <= len(h.Pages); j++ {
@@ -70,7 +70,7 @@ func (p *retentionPlan) commitRangeEdits(ctx context.Context, s *tableSegments, 
 		w.book.put(*h)
 		delete(s.checks, h.id())
 	}
-	if len(w.book.Columns) == 0 && w.book.History != nil {
+	if !w.book.hasOutputColumns() && w.book.History != nil {
 		if w.book.History.Prune {
 			w.book.History = &outputHistory{Prune: true}
 		} else {

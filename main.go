@@ -207,6 +207,13 @@ func main() {
 		return
 	}
 
+	// Reading a portable candidate's format contract requires no profile,
+	// lock or network. A command with explicit flags keeps the CLI path.
+	if portablePreviewBuild != "" && flag.NFlag() == 0 && flag.NArg() == 1 && (flag.Arg(0) == "compatibility" || flag.Arg(0) == "compat") {
+		fatalIf(printCLIJSON(currentCompatibility()))
+		return
+	}
+
 	mobileStage("profile")
 	dataDir, err := chooseDataDir(*dataFlag)
 	fatalIf(err)

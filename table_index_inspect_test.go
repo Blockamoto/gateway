@@ -27,7 +27,23 @@ func TestRC11ArchiveInspection(t *testing.T) {
 	}
 	ctx := t.Context()
 	a := &app{dataDir: root, headersPath: filepath.Join(root, "headers", "headers.bin")}
-	p := tableStorePin{app: a, path: root, namespace: timelineNamespace}
+	// Read only the two supported presets. The reader for an earlier
+	// candidate belongs to that candidate's own checkout.
+	data, err := os.ReadFile(filepath.Join(root, candidateProfileFile))
+	if err != nil || string(data) != candidateProfileData {
+		t.Fatal("expected a complete profile for", gatewayCandidate, err)
+	}
+	a.sourcesOnly = candidateStartsBlank()
+	p, err := a.pinTableStoreLocked()
+	if err != nil || p.legacyTransactions {
+		t.Fatal("unknown storage", err)
+	}
+	if err = p.pinTransactions(); err != nil {
+		t.Fatal(err)
+	}
+	if err = p.resolveTimeline(); err != nil {
+		t.Fatal(err)
+	}
 	v, e := a.openBlockHashesLocked()
 	if e != nil {
 		t.Fatal(e)

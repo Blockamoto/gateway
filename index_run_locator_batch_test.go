@@ -10,77 +10,99 @@ import (
 	"time"
 )
 
-func TestTimelineRunLocatorBatchDurableFinishWithoutSparseDuplicate(t *testing.T) {
-	a := runTestApp(t)
-	zero, one := int64(0), int64(1)
-	req := indexRunRequest{In: &zero, Out: &one, Consumers: []indexRunSelection{{Index: "tx-locator", Armed: true}}}
-	if _, err := a.startIndexRun(context.Background(), req, ""); err != nil {
+// Use the real Table collector, stopping between projection and publication.
+// Tests can change the selected headers or cancel a job in this interval
+// without relying on a race against the background worker.
+func stageTimelineLocators(t *testing.T, a *app, from, to int64, ids ...string) (*fieldRunner, *fieldProjectionGroup) {
+	t.Helper()
+	f := projectionRunner(t, a, to, ids...)
+	g := &fieldProjectionGroup{from: from, end: to, only: true, stateIndex: -1}
+	for i, id := range ids {
+		f.view.Tracks[i].fieldRunTrack = fieldSelect(t, a, id, from, to, false)
+		f.view.Tracks[i].Through = from - 1
+		g.indices = append(g.indices, i)
+		g.batches = append(g.batches, &locatorBatch{ID: id, From: from, program: f.pin.program(id)})
+	}
+	if _, err := f.readSources(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	d := waitRun(t, a)
-	p, _ := indexRunProgressFor(d.Run, "tx-locator")
-	if d.Run.State != "complete" || p.Height != 1 || p.AddedBlocks != 2 || p.StagedHeight != nil || p.StagedBlocks != 0 {
-		t.Fatal(d.Run, p)
+	work := fieldWorkBoundary{pin: f.pin, deadline: time.Now().Add(time.Minute), group: g}
+	ctx := context.WithValue(t.Context(), fieldWorkKey{}, work)
+	plan := tableSegmentHead{Plan: tableSegmentPlan{Fields: 3, From: from, To: to}, Through: from - 1}
+	part, blocked, err := a.collectSegment(ctx, plan, bitcoinFieldMaxBytes, int(to-from+1), nil)
+	if err != nil || blocked != "" || part == nil || !g.used || len(g.display) != int(to-from+1)*32 {
+		t.Fatalf("could not stage %d through %d: %s %v", from, to, blocked, err)
 	}
-	c := d.Run.Counts
-	if c.LocatorBatchFlushes != 1 || c.LocatorHeadWrites != 1 || c.LocatorActiveWrites != 1 || c.LocatorCommitWrites != 2 || c.LocatorRecordsWritten != 2 {
-		t.Fatal("physical batch writes", c)
+	for _, b := range g.batches {
+		if int64(len(b.Blocks)) != to-from+1 {
+			t.Fatal("incomplete projection", b.ID, len(b.Blocks))
+		}
 	}
-	if _, err := os.Stat(filepath.Join(a.dataDir, "indexes", "browse", "tx-locator", "head.json")); !os.IsNotExist(err) {
-		t.Fatal("coordinated source duplicated sparse membership", err)
+	return f, g
+}
+
+func TestTimelineRunLocatorBatchDurableFinishWithoutSparseDuplicate(t *testing.T) {
+	a, _, bodies, _ := tablePeerFixture(t)
+	h := fieldTest(t, a)
+	fieldTestBlocks(t, a, bodies, 1, 2, 3)
+	x := fieldSelect(t, a, locatorTransactions, 1, 3, false)
+	run := func(previous string) *fieldRunView {
+		t.Helper()
+		fieldPost(t, h, fieldRunRequest{Action: "start", Previous: previous, Tracks: []fieldRunTrack{x}}, 200)
+		return fieldWait(t, a, func(v *fieldRunView) bool { return v.State == "complete" })
 	}
-	s, err := indexStoreHead(a.dataDir, "tx-locator")
-	if err != nil || s.checkpoint == nil || s.checkpoint.Height != 1 {
-		t.Fatal(s, err)
+	done := run("")
+	saved := timelineLocatorRanges(t, a, x.ID, bitcoinSpan{1, 3})
+	if len(saved.Pieces) != 1 || done.Tracks[0].Through != 3 {
+		t.Fatal("partial or duplicated locator batch", saved, done)
+	}
+	for n := 1; n <= 3; n++ {
+		if err := os.Remove(filepath.Join(a.dataDir, "indexes", "sources", stateViewTest(t, bodies, int64(n)).Hash+".block")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fieldRestart(t, a)
+	again := run(done.ID)
+	after := timelineLocatorRanges(t, a, x.ID, bitcoinSpan{1, 3})
+	if again.Tracks[0].Through != 3 || after.Revision != saved.Revision || len(after.Pieces) != 1 {
+		t.Fatal("repeat selection did not reuse the durable batch", after, again)
+	}
+	for n := int64(1); n <= 3; n++ {
+		tx := stateViewTest(t, bodies, n).Transactions[0]
+		hits, _, err := a.locatorSearch(t.Context(), x.ID, tx.TxID, nil)
+		if err != nil || len(hits) != 1 || hits[0].Height != n {
+			t.Fatal("duplicate or missing saved transaction", n, hits, err)
+		}
 	}
 }
 
 func TestTimelineRunLocatorBatchPauseDiscardsOnlyStagedPrefix(t *testing.T) {
-	a := runTestApp(t)
-	zero, one := int64(0), int64(1)
-	a.indexRunSourceBlock = func(ctx context.Context, target blockTarget, retention string) (blockView, error) {
-		if target.Height == 1 {
-			<-ctx.Done()
-			return blockView{}, ctx.Err()
-		}
-		return a.indexSourceBlock(ctx, target, retention)
-	}
-	req := indexRunRequest{In: &zero, Out: &one, Consumers: []indexRunSelection{{Index: "tx-locator", Armed: true}}}
-	started, err := a.startIndexRun(context.Background(), req, "")
-	if err != nil {
+	a, _, bodies, _ := tablePeerFixture(t)
+	h := fieldTest(t, a)
+	fieldTestBlocks(t, a, bodies, 1, 2, 3, 4)
+	f, g := stageTimelineLocators(t, a, 1, 2, locatorTransactions)
+	if err := f.publishGroup(t.Context(), g); err != nil {
 		t.Fatal(err)
 	}
-	d := waitRunCondition(t, a, func(d indexRunDocument) bool {
-		if d.Run == nil {
-			return false
-		}
-		p, _ := indexRunProgressFor(d.Run, "tx-locator")
-		return p.StagedBlocks == 1
-	})
-	p, _ := indexRunProgressFor(d.Run, "tx-locator")
-	if p.Height != -1 || p.StagedHeight == nil || *p.StagedHeight != 0 || p.AddedBlocks != 0 {
-		t.Fatal("staging advertised as durable", p)
+	saved := timelineLocatorRanges(t, a, locatorTransactions, bitcoinSpan{1, 2})
+	release := holdTimelineWriter(t, a)
+	x := fieldSelect(t, a, locatorTransactions, 1, 4, false)
+	fieldPost(t, h, fieldRunRequest{Action: "start", Tracks: []fieldRunTrack{x}}, 200)
+	job := a.fieldRun.snapshot()
+	fieldPost(t, h, fieldRunRequest{Action: "pause", Previous: job.ID}, 200)
+	release()
+	paused := a.fieldRun.snapshot()
+	if paused.State != "paused" || paused.Tracks[0].Through > 2 {
+		t.Fatal("paused run advertised unpublished progress", paused)
 	}
-	if _, err = a.controlIndexRun(context.Background(), started.Run.ID, "pause"); err != nil {
-		t.Fatal(err)
+	if got := timelineLocatorRanges(t, a, x.ID, bitcoinSpan{1, 2}); got.Revision != saved.Revision {
+		t.Fatal("pause changed the earlier committed batch")
 	}
-	d = waitRun(t, a)
-	p, _ = indexRunProgressFor(d.Run, "tx-locator")
-	if p.Height != -1 || p.StagedHeight != nil || p.AddedBlocks != 0 {
-		t.Fatal("pause retained phantom progress", p)
-	}
-	s, err := indexStoreHead(a.dataDir, "tx-locator")
-	if err != nil || s.checkpoint != nil {
-		t.Fatal("pause published partial batch", s, err)
-	}
-	a.indexRunSourceBlock = nil
-	if _, err = a.controlIndexRun(context.Background(), started.Run.ID, "resume"); err != nil {
-		t.Fatal(err)
-	}
-	d = waitRun(t, a)
-	p, _ = indexRunProgressFor(d.Run, "tx-locator")
-	if d.Run.State != "complete" || p.Height != 1 || p.AddedBlocks != 2 || d.Run.Counts.LocatorBatchFlushes != 1 {
-		t.Fatal(d.Run, p)
+	fieldPost(t, h, fieldRunRequest{Action: "resume", Previous: paused.ID}, 200)
+	done := fieldWait(t, a, func(v *fieldRunView) bool { return v.State == "complete" })
+	after := timelineLocatorRanges(t, a, x.ID, bitcoinSpan{1, 4})
+	if done.Tracks[0].Through != 4 || len(after.Pieces) != 2 || after.Pieces[1].From != 3 {
+		t.Fatal("resume did not start at the first uncovered block", after, done)
 	}
 }
 
@@ -94,198 +116,146 @@ func TestTimelineRunLogicalBatchWindowsAreGenesisAligned(t *testing.T) {
 }
 
 func TestTimelineRunLocatorRestartDropsVolatileStagingMetadata(t *testing.T) {
-	a := runTestApp(t)
-	if _, err := a.prepareIndexRun(indexRunRequest{Consumers: []indexRunSelection{{Index: "tx-locator", Armed: true}}}); err != nil {
+	a, _, bodies, _ := tablePeerFixture(t)
+	h := fieldTest(t, a)
+	fieldTestBlocks(t, a, bodies, 1, 2)
+	x := fieldSelect(t, a, locatorOutputs, 1, 4, false)
+	fieldPost(t, h, fieldRunRequest{Action: "start", Tracks: []fieldRunTrack{x}}, 200)
+	waiting := fieldWait(t, a, func(v *fieldRunView) bool {
+		return v.Tracks[0].State == "waiting" && v.Tracks[0].Through == 2
+	})
+	fieldPost(t, h, fieldRunRequest{Action: "pause", Previous: waiting.ID}, 200)
+	saved := a.fieldRun.snapshot()
+	// Simulate a process that had displayed the whole range but had only
+	// published the first two blocks. UI progress cannot authorize skipping.
+	saved.Tracks[0].Through = 4
+	if err := saveFieldIntent(a.dataDir, *saved); err != nil {
 		t.Fatal(err)
 	}
-	height := int64(2)
-	a.indexRunMu.Lock()
-	a.indexRunState.Run = &indexRunRecord{ID: "interrupted-stage", State: "running", Request: a.indexRunState.Prepared, Consumers: []indexRunProgress{{Index: "tx-locator", Height: -1, StagedHeight: &height, StagedBlocks: 3, StagedBytes: 1234, StagedRecords: 3, LogicalBatchFrom: &height, LogicalBatchTo: &height}}}
-	err := a.persistIndexRunLocked()
-	a.indexRunMu.Unlock()
-	if err != nil {
-		t.Fatal(err)
+	fieldRestart(t, a)
+	paused := a.fieldRun.snapshot()
+	if paused.State != "paused" || paused.Tracks[0].Through != x.From-1 {
+		t.Fatal("restart trusted volatile progress", paused)
 	}
-	restarted := &app{dataDir: a.dataDir}
-	d := restarted.indexRunSnapshot()
-	p, _ := indexRunProgressFor(d.Run, "tx-locator")
-	if d.Run.State != "paused" || p.Height != -1 || p.StagedBlocks != 0 || p.StagedHeight != nil || p.LogicalBatchFrom != nil {
-		t.Fatal(d.Run, p)
-	}
+	fieldPost(t, h, fieldRunRequest{Action: "resume", Previous: paused.ID}, 200)
+	fieldWait(t, a, func(v *fieldRunView) bool {
+		return v.Tracks[0].State == "waiting" && v.Tracks[0].Through == 2
+	})
+	timelineLocatorRanges(t, a, x.ID, bitcoinSpan{1, 2})
 }
 
 func TestTimelineRunLocatorAuthorityChangeDropsUnselectedStaging(t *testing.T) {
-	a := runTestApp(t)
-	s, err := openIndexStoreContext(context.Background(), a.dataDir, "tx-locator")
-	if err != nil {
-		t.Fatal(err)
+	a, _, bodies, headers := tablePeerFixture(t)
+	fieldTest(t, a)
+	fieldTestBlocks(t, a, bodies, 1, 2, 3)
+	f, g := stageTimelineLocators(t, a, 1, 3, locatorTransactions, locatorInputs)
+	// Keep the range endpoints identical to exercise the interior check.
+	replaced := append([]byte(nil), headers...)
+	replaced[2*80+76] ^= 1
+	fieldHeaders(t, a, replaced, 6)
+	if err := f.publishGroup(t.Context(), g); err == nil {
+		t.Fatal("staged locators from a different header selection were published")
 	}
-	if err = s.BeginLocatorBatch(context.Background()); err != nil {
-		t.Fatal(err)
+	for _, track := range f.view.Tracks {
+		timelineLocatorRanges(t, a, track.ID)
+		if track.Through != 0 {
+			t.Fatal("rejection advanced the durable cursor", track)
+		}
 	}
-	b := utxoFixtureBlock(0, "", utxoFixtureCoinbase(998100, 50))
-	b.Hash = testID(998101)
-	if err = s.appendPreparedBlock(b, 0, "ephemeral", nil); err != nil {
-		t.Fatal(err)
+	fieldHeaders(t, a, headers, 6)
+	f, g = stageTimelineLocators(t, a, 1, 3, locatorTransactions, locatorInputs)
+	if err := f.publishGroup(t.Context(), g); err != nil {
+		t.Fatal("valid re-selection failed", err)
 	}
-	c := &indexRunConsumer{selection: indexRunSelection{Index: "tx-locator", Armed: true}, progress: indexRunProgress{Index: "tx-locator", From: 0, Height: 0, AddedBlocks: 1}, store: s}
-	if err = a.reconcileRunConsumer(context.Background(), c, a.currentChainAuthority()); err != nil {
-		t.Fatal(err)
-	}
-	if n, _, _ := s.LocatorBatchStats(); n != 0 || s.DurableCheckpoint() != nil || c.progress.AddedBlocks != 0 || c.progress.Height != -1 {
-		t.Fatal("unselected staged prefix survived", n, c.progress, s.DurableCheckpoint())
+	for _, track := range f.view.Tracks {
+		timelineLocatorRanges(t, a, track.ID, bitcoinSpan{1, 3})
 	}
 }
 
 func TestTimelineRunLocatorStageGuardReleasesPreparedBody(t *testing.T) {
-	a := runTestApp(t)
-	if _, err := a.prepareIndexRun(indexRunRequest{Consumers: []indexRunSelection{{Index: "tx-locator", Armed: true}}}); err != nil {
+	a, _, bodies, _ := tablePeerFixture(t)
+	fieldTest(t, a)
+	f := projectionRunner(t, a, 1, locatorTransactions)
+	if _, err := f.readSources(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	s, err := openIndexStoreContext(context.Background(), a.dataDir, "tx-locator")
-	if err != nil {
-		t.Fatal(err)
-	}
-	runCtx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	lean, release := a.indexRunLocatorBatchGuard(runCtx, "gc-stage", indexRunSelection{Index: "tx-locator", Armed: true}, indexRunProgress{Index: "tx-locator"}, 0, genesisHashDisplay, false)
-	defer release()
-	if err = s.BeginLocatorBatch(runCtx); err != nil {
-		t.Fatal(err)
-	}
+	g := &fieldProjectionGroup{from: 0, end: 1, only: true, used: true, stateIndex: -1,
+		indices: []int{0}, batches: []*locatorBatch{{ID: locatorTransactions, program: f.pin.program(locatorTransactions)}}}
 	collected := make(chan struct{})
 	func() {
-		p := &indexRunPrepared{block: utxoFixtureBlock(0, "", utxoFixtureCoinbase(998120, 50))}
-		p.block.verifiedRaw = make([]byte, 8<<20)
-		runtime.SetFinalizer(p, func(*indexRunPrepared) { close(collected) })
-		bodyCtx := context.WithValue(runCtx, indexRunPreparedKey{}, p)
-		bodyCtx = context.WithValue(bodyCtx, resolvedIngestionKey{}, &resolvedIngestionQueue{})
-		bodyCtx = context.WithValue(bodyCtx, indexRunPublicationKey{}, func() error { runtime.KeepAlive(p); return nil })
-		s.locatorContext = context.WithValue(bodyCtx, indexLocatorBatchGuardKey{}, lean)
-		if err := s.appendPreparedBlock(p.block, 0, "ephemeral", nil); err != nil {
+		b := stateViewTest(t, [][]byte{append([]byte(nil), bodies[0]...)}, 0)
+		runtime.SetFinalizer(b, func(*blockView) { close(collected) })
+		if err := g.project(t.Context(), b); err != nil {
 			t.Fatal(err)
 		}
-		s.locatorContext = nil // the next Apply replaces this one current-body context
+		// The next source turn may reuse its input buffer immediately.
+		clear(b.verifiedRaw)
 	}()
-	guard := s.locatorBatch.commits[0].guard
-	if guard.Value(indexRunPreparedKey{}) != nil || guard.Value(resolvedIngestionKey{}) != nil {
-		t.Fatal("staged guard retained full source context")
-	}
-	deadline := time.After(3 * time.Second)
+	deadline := time.After(5 * time.Second)
 	for {
 		runtime.GC()
 		select {
 		case <-collected:
-			runtime.KeepAlive(s)
-			cancel()
-			select {
-			case <-guard.Done():
-			case <-time.After(time.Second):
-				t.Fatal("lean guard lost run cancellation")
+			if err := g.project(t.Context(), stateViewTest(t, bodies, 1)); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.publishGroup(t.Context(), g); err != nil {
+				t.Fatal(err)
+			}
+			h := timelineLocatorRanges(t, a, locatorTransactions, bitcoinSpan{0, 1})
+			target := columnTarget(0, bodies[0][:80])
+			position, err := h.position(t.Context(), f.pin, target)
+			if err != nil || position.matches(target, bodies[0]) != nil {
+				t.Fatal("staged positions depended on the released source", err)
 			}
 			return
 		case <-deadline:
-			t.Fatal("staged guard retained the previous prepared body")
+			t.Fatal("staged projection retained the complete block")
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
 }
 
 func TestTimelineRunLocatorStageGuardRechecksCompactFences(t *testing.T) {
-	a := runTestApp(t)
-	d, err := a.prepareIndexRun(indexRunRequest{Consumers: []indexRunSelection{{Index: "tx-locator", Armed: true}}})
-	if err != nil {
-		t.Fatal(err)
+	a, _, bodies, _ := tablePeerFixture(t)
+	fieldTest(t, a)
+	fieldTestBlocks(t, a, bodies, 1, 2)
+	f, g := stageTimelineLocators(t, a, 1, 2, locatorTransactions)
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := f.publishGroup(cancelled, g); !errors.Is(err, context.Canceled) {
+		t.Fatal("cancelled job published a locator batch", err)
 	}
-	selection, _ := runSelection(d.Prepared, "tx-locator")
-	progress := indexRunProgress{Index: "tx-locator", AdmissionState: "admitted", From: 0, To: 1}
-	base := cloneIndexRunDocument(d)
-	base.Run = &indexRunRecord{ID: "compact-fence", State: "running", Request: d.Prepared, Consumers: []indexRunProgress{progress}}
-	save := func(doc indexRunDocument) {
-		a.indexRunMu.Lock()
-		a.indexRunState = doc
-		err := a.persistIndexRunLocked()
-		a.indexRunMu.Unlock()
-		if err != nil {
-			t.Fatal(err)
-		}
+	timelineLocatorRanges(t, a, locatorTransactions)
+	other := f.pin
+	other.namespace += "-other"
+	wrongStore := context.WithValue(t.Context(), fieldWorkKey{}, fieldWorkBoundary{pin: other})
+	if err := f.publishGroup(wrongStore, g); err == nil {
+		t.Fatal("a different Table store accepted staged locators")
 	}
-	save(base)
-	guard, release := a.indexRunLocatorBatchGuard(context.Background(), "compact-fence", selection, progress, 0, genesisHashDisplay, false)
-	defer release()
-	if err = checkIndexRunPublication(guard); err != nil {
-		t.Fatal("valid compact fence", err)
+	timelineLocatorRanges(t, a, locatorTransactions)
+	sameStore := context.WithValue(t.Context(), fieldWorkKey{}, fieldWorkBoundary{pin: f.pin})
+	if err := f.publishGroup(sameStore, g); err != nil {
+		t.Fatal("valid publication rejected", err)
 	}
-	for _, test := range []struct {
-		name   string
-		mutate func(*indexRunDocument)
-		want   error
-		allow  bool
-	}{
-		{"replacement run", func(d *indexRunDocument) { d.Run.ID = "replacement" }, errIndexRunConsumerStopped, false},
-		{"prepared Off", func(d *indexRunDocument) { d.Prepared.Consumers[0].Armed = false }, nil, true},
-		{"prepared options", func(d *indexRunDocument) { d.Prepared.Consumers[0].Mode = "full" }, nil, true},
-		{"requested Off", func(d *indexRunDocument) { d.Run.Request.Consumers[0].Armed = false }, errIndexRunAdmissionChanged, false},
-		{"requested options", func(d *indexRunDocument) { d.Run.Request.Consumers[0].Mode = "full" }, errIndexRunAdmissionChanged, false},
-		{"changed admission", func(d *indexRunDocument) { one := int64(1); d.Run.Consumers[0].EffectiveFrom = &one }, errIndexRunAdmissionChanged, false},
-		{"Raw staged", func(d *indexRunDocument) {
-			d.Prepared.Consumers = append(d.Prepared.Consumers, indexRunSelection{Index: "blocks", Armed: true, indexRunOptions: indexRunOptions{Mode: "lean"}})
-		}, nil, true},
-		{"Raw admitted", func(d *indexRunDocument) {
-			d.Run.Request.Consumers = append(d.Run.Request.Consumers, indexRunSelection{Index: "blocks", Armed: true, indexRunOptions: indexRunOptions{Mode: "lean"}})
-		}, nil, false},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			changed := cloneIndexRunDocument(base)
-			test.mutate(&changed)
-			save(changed)
-			err := checkIndexRunPublication(guard)
-			if test.allow {
-				if err != nil {
-					t.Fatal("staged choice changed admitted compact fence", err)
-				}
-				return
-			}
-			if err == nil || test.want != nil && !errors.Is(err, test.want) {
-				t.Fatal("stale compact fence published", err)
-			}
-		})
-	}
+	timelineLocatorRanges(t, a, locatorTransactions, bitcoinSpan{1, 2})
 }
 
 func TestResolvedCoordinatorOwnershipPreservesAdmittedScopeAndDependencyBodies(t *testing.T) {
-	a := runTestApp(t)
-	loc := indexRunSelection{Index: "tx-locator", Armed: true}
-	ins := indexRunSelection{Index: "inscriptions", Armed: true}
-	d, err := a.prepareIndexRun(indexRunRequest{Consumers: []indexRunSelection{loc, ins}})
-	if err != nil {
+	a, _, bodies, _ := tablePeerFixture(t)
+	if _, err := a.prepareIndexRun(indexRunRequest{Consumers: []indexRunSelection{{Index: "blocks", Armed: true}}}); err != nil {
 		t.Fatal(err)
 	}
-	loc, _ = runSelection(d.Prepared, "tx-locator")
-	a.indexRunMu.Lock()
-	a.indexRunState.Run = &indexRunRecord{ID: "owned-source", State: "running", Request: indexRunRequest{Consumers: []indexRunSelection{loc}}, Consumers: []indexRunProgress{{Index: "tx-locator", AdmissionState: "admitted", From: 0, To: 1, Height: -1}}}
-	err = a.persistIndexRunLocked()
-	a.indexRunMu.Unlock()
-	if err != nil {
-		t.Fatal(err)
+	owned := stateViewTest(t, bodies, 2)
+	ctx := context.WithValue(t.Context(), indexRunCoordinatorSourceKey{}, true)
+	ctx = context.WithValue(ctx, indexRunSourceOwnershipKey{}, indexRunSourceOwnership{"owned-source", owned.Height, owned.Hash})
+	if results := a.ingestResolvedVerifiedBlock(ctx, *owned); len(results) != 0 {
+		t.Fatal("an owned source was saved twice", results)
 	}
-	ctx := context.WithValue(context.Background(), indexRunSourceOwnershipKey{}, indexRunSourceOwnership{"owned-source", 0, genesisHashDisplay})
-	if _, err = a.fetchAndDecodeContext(ctx, "0"); err != nil {
-		t.Fatal(err)
+	rawWindowReceipt(t, a, 2, nil)
+	if results := a.ingestResolvedVerifiedBlock(ctx, *stateViewTest(t, bodies, 1)); len(results) != 1 || results[0].Index != "blocks" || results[0].State != "indexed" {
+		t.Fatal("dependency lost its own Raw Blocks consent", results)
 	}
-	_, locHead, err := a.browseStore("tx-locator")
-	if err != nil || len(locHead.Blocks) != 0 {
-		t.Fatal("scheduled locator body duplicated", locHead, err)
-	}
-	_, insHead, err := a.browseStore("inscriptions")
-	if err != nil || len(insHead.Blocks) != 0 {
-		t.Fatal("staged unselected track wrote into the active run", insHead, err)
-	}
-	if _, err = a.fetchAndDecodeContext(ctx, "1"); err != nil {
-		t.Fatal(err)
-	}
-	_, locHead, err = a.browseStore("tx-locator")
-	if err != nil || len(locHead.Blocks) != 1 {
-		t.Fatal("dependency body lost fanout", locHead, err)
-	}
+	rawWindowReceipt(t, a, 1, bodies[1])
+	rawWindowReceipt(t, a, 2, nil)
 }

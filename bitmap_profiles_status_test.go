@@ -1,123 +1,101 @@
 package main
 
 import (
-	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 )
 
-func TestBitmapUnbuiltCustomProfilesAppearInRealStatusAndTimeline(t *testing.T) {
+func TestBitmapSavedProfilesStayOutsideCurrentStatusAndTimeline(t *testing.T) {
 	a, _, _ := timelineFixture(t, 1)
+	ctx := t.Context()
 	district := bitmapTestCreateProfile(t, a.dataDir, "Own-body comparison", 0, true)
-	instances, err := bitmapProfileInstances(context.Background(), a.dataDir)
+	rules := bitmapReferenceAnswers("district")
+	rules["burns"] = 1
+	if _, err := bitmapSaveStoredProfile(ctx, a.dataDir, bitmapProfileRequest{Action: "save_draft", Kind: "district", Label: "Unimplemented burn policy", Rules: rules}); err != nil {
+		t.Fatal(err)
+	}
+	// A saved interpretation remains identifiable for compatibility. Its
+	// presence on disk cannot add a consumer to the current Timeline.
+	before, err := bitmapProfileInstances(ctx, a.dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A nonexecutable draft must not become a track merely because its settings
-	// have been saved alongside executable interpretations.
-	rules := bitmapReferenceAnswers("district")
-	rules["burns"] = 1
-	if _, err = bitmapSaveStoredProfile(context.Background(), a.dataDir, bitmapProfileRequest{Action: "save_draft", Kind: "district", Label: "Unimplemented burn policy", Rules: rules}); err != nil {
-		t.Fatal(err)
-	}
-	status := a.indexStatus()
-	definitions := map[string]indexDefinition{}
-	for _, d := range status.Definitions {
-		if _, duplicate := definitions[d.ID]; duplicate {
-			t.Fatal("duplicate runtime track", d.ID)
-		}
-		definitions[d.ID] = d
-		if strings.HasPrefix(d.ID, "bitmap-draft-") {
-			t.Fatal("nonexecutable draft became a timeline track", d)
-		}
-	}
 	custom := 0
-	for _, i := range instances {
+	for _, i := range before {
 		if !bitmapCustomConsumerID(i.ID) {
 			continue
 		}
 		custom++
-		d, ok := definitions[i.ID]
-		if !ok || d.Name != i.Label || d.Kind != i.Kind || d.ProfileHash != i.ProfileHash || d.RuleHash != i.ProfileHash || d.ConfigurationRevision != bitmapEffectiveConfigurationRevision(i) || d.Classification != bitmapProfileClassification(i) || d.Buildable || !d.Locked || d.LockReason == "" || d.StartHeight != i.StartHeight || d.DistrictInstance != i.DistrictInstance || d.DistrictProfileHash != i.DistrictProfileHash || d.ChainInstance != i.ChainInstance {
-			t.Fatal("unbuilt custom interpretation missing or mislabeled", i, d)
-		}
-		template, err := findIndexDefinition(i.ID)
-		if err != nil || d.RecipeHash != template.RuleHash {
-			t.Fatal("recipe identity confused with semantic profile", d, template, err)
-		}
-		wantDependencies := []string{"blocks"}
-		if i.Kind == "parcel" {
-			wantDependencies = []string{district.ID, "blocks"}
-		} else if i.Kind == "chain" {
-			wantDependencies = []string{district.ID}
-		}
-		if !reflect.DeepEqual(d.Dependencies, wantDependencies) {
-			t.Fatal("custom track depends on a different District", d)
-		}
-		track := timelineTrack(t, status.Timeline, i.ID)
-		if !track.Locked || len(track.Coverage) != 0 || len(track.RecordedCoverage) != 0 || track.PotentialFrom != i.StartHeight {
-			t.Fatal("unbuilt profile invented saved coverage", track)
-		}
-		for _, built := range status.Instances {
-			if built.Definition == i.ID {
-				t.Fatal("unbuilt profile advertised a checkpoint", built)
-			}
-		}
-		if _, err := os.Stat(bitmapDevelopmentDir(a.dataDir, i.ID)); !os.IsNotExist(err) {
-			t.Fatal("status created a derived consumer store", i.ID, err)
+		if i.Kind != "district" && i.DistrictInstance != district.ID {
+			t.Fatal("wrong parent in saved profile", i)
 		}
 	}
 	if custom != 3 {
-		t.Fatal("District, linked Parcel and Chain must all be visible", custom)
+		t.Fatal("fixture must include the district and both linked profiles", custom)
 	}
-	encoded, err := json.Marshal(definitions[district.ID])
-	var wire map[string]any
-	if err != nil || json.Unmarshal(encoded, &wire) != nil || wire["profile_hash"] != district.ProfileHash || wire["kind"] != "district" || wire["chain_instance"] != district.ChainInstance {
-		t.Fatal("workspace metadata absent from real status JSON", string(encoded), err)
+	status := a.indexStatus()
+	after, err := bitmapProfileInstances(ctx, a.dataDir)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(strings.Join(definitions[district.ID].Rules, " "), "own-body-ascii-ignore-media-v1") {
-		t.Fatal("custom body policy replaced by the fixed reference recipe")
+	if !reflect.DeepEqual(before, after) {
+		t.Fatal("reading current status modified saved profiles")
+	}
+	seen := make(map[string]bool)
+	for _, d := range status.Definitions {
+		if !releaseFeatureAvailable(d.ID) || seen[d.ID] {
+			t.Fatal("unexpected or duplicate definition", d.ID)
+		}
+		seen[d.ID] = true
+		timelineTrack(t, status.Timeline, d.ID)
+	}
+	if len(seen) != len(indexDefinitions()) || len(status.Timeline.Tracks) != len(seen) {
+		t.Fatal("saved profiles displaced current tracks", status.Timeline.Tracks)
+	}
+	for _, i := range status.Instances {
+		if !seen[i.Definition] {
+			t.Fatal("status exposed a hidden instance", i.Definition)
+		}
+	}
+	for _, i := range before {
+		if bitmapCustomConsumerID(i.ID) {
+			if _, err := os.Stat(bitmapDevelopmentDir(a.dataDir, i.ID)); !os.IsNotExist(err) {
+				t.Fatal("reading status created a derived store", i.ID, err)
+			}
+		}
 	}
 	if a.indexCancel != nil || a.indexJob.ID != "" || status.Run.Run != nil || status.Run.Configured || len(status.Jobs) != 0 {
-		t.Fatal("reading custom tracks started work", status.Run, status.Jobs)
+		t.Fatal("reading saved profiles started work", status.Run, status.Jobs)
 	}
 	for _, name := range []string{"run.json", "job.json", "queue.json"} {
 		if _, err := os.Stat(filepath.Join(a.dataDir, "indexes", name)); !os.IsNotExist(err) {
-			t.Fatal("custom status persisted an index job", name, err)
-		}
-	}
-	// A metadata rename changes the display after refresh, never its executable R.
-	if _, err := bitmapSaveStoredProfile(context.Background(), a.dataDir, bitmapProfileRequest{Action: "rename", ID: district.ID, Label: "Renamed comparison"}); err != nil {
-		t.Fatal(err)
-	}
-	for _, d := range a.indexStatus().Definitions {
-		if d.ID == district.ID && (d.Name != "Renamed comparison" || d.ProfileHash != district.ProfileHash) {
-			t.Fatal("refresh lost immutable profile identity", d)
+			t.Fatal("reading status persisted an index job", name, err)
 		}
 	}
 }
 
-func TestBitmapCustomStatusReportsDamagedRegistryWithoutDroppingBuiltins(t *testing.T) {
+func TestBitmapDamagedRegistryIsIsolatedFromCurrentStatus(t *testing.T) {
 	a, _, _ := timelineFixture(t, 1)
-	i := bitmapTestCreateProfile(t, a.dataDir, "Saved custom track", 1, false)
-	if err := os.WriteFile(bitmapProfilePath(a.dataDir), []byte("damaged registry"), 0600); err != nil {
+	before := a.indexStatus()
+	bitmapTestCreateProfile(t, a.dataDir, "Saved custom track", 1, false)
+	path := bitmapProfilePath(a.dataDir)
+	const damaged = "damaged registry"
+	if err := os.WriteFile(path, []byte(damaged), 0600); err != nil {
 		t.Fatal(err)
 	}
-	status := a.indexStatus()
-	foundBuiltin := false
-	for _, d := range status.Definitions {
-		if d.ID == "bitmap-districts" {
-			foundBuiltin = true
-		}
-		if d.ID == i.ID {
-			t.Fatal("unauthenticated custom interpretation remained executable", d)
-		}
+	// The compatibility reader must reject the damaged registry. The current
+	// catalogue has no dependency on that reader, even for a damaged profile.
+	if _, err := bitmapProfileInstances(t.Context(), a.dataDir); err == nil {
+		t.Fatal("invalid profile registry was accepted")
 	}
-	if !foundBuiltin || !strings.Contains(strings.Join(status.Errors, " "), "Bitmap profiles:") {
-		t.Fatal("damaged registry was silently ignored or hid builtins", status.Errors)
+	after := a.indexStatus()
+	if len(before.Definitions) == 0 || !reflect.DeepEqual(before.Definitions, after.Definitions) ||
+		!reflect.DeepEqual(before.Timeline.Tracks, after.Timeline.Tracks) || !reflect.DeepEqual(before.Errors, after.Errors) {
+		t.Fatal("an unused registry affected current Timeline status", after.Errors)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != damaged {
+		t.Fatal("status rewrote an unrelated registry", err)
 	}
 }

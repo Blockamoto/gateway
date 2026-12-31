@@ -132,7 +132,7 @@ func TestTimelineRunBitmapStaleRestoredRunCannotResumeFetchOrPublish(t *testing.
 		t.Fatal(err)
 	}
 	bound := a.indexRunBoundConsumerContext(ctx, old)
-	if err = checkIndexRunPublication(bound); err == nil || err.Error() != errBitmapComparisonDeferred.Error() {
+	if err = checkIndexRunPublication(bound); err == nil || err.Error() != releaseLockReason(i.ID) {
 		t.Fatal("publication accepted unavailable custom", err)
 	}
 	if err = consumer.Apply(bound, b, nil); err == nil {

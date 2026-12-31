@@ -20,23 +20,19 @@ async function run(){
     const stored=live||process.argv.includes('--stored-bodies');
     let revision=1,tx,changed=false;
     const reads=[];
-    const raw=stored||process.argv.includes('--raw-track'),geometry=raw||process.argv.includes('--geometry');
+    const geometry=process.argv.includes('--geometry');
     const blocks=process.argv.includes('--blocks');
     const saved={id:'a'.repeat(64),revision:'b'.repeat(64),from:0,to:3,through:3,next:4,fields:['header','block'],
       from_hash:'c'.repeat(64),to_hash:'d'.repeat(64),segments:1,bytes:1200,checked_segments:0,verified_through:-1,state:'resume'};
     const daemon={scope:'gateway_retained_raw',state:'complete',complete:true,ranges:[{from:0,to:0}],total_blocks:1};
     const rawTrack={armed:false,epoch:'test-epoch',locked:false};
-    const page=await context.newPage(),origin=geometry?'http://home.gateway':'https://gateway.test',errors=[];
+    const page=await context.newPage(),origin='http://home.gateway',errors=[];
     page.setDefaultTimeout(10000);
     page.on('pageerror',error=>errors.push(error.message));
     const settings={core_disabled:true,core_mount_disabled:true,network_disabled:true,onboarded:false};
     const progress={schema:2,stage:0,flow_stage:0,completed:false,browser:'edge',profile:'Default'};
     const system={supported:false,run_on_startup:false},companion={native_active:false,browsers:[],namespaces:[]};
-    const recipe={id:'base-recipe',title:'Base recipe',recipe:'blocks\ningredient decoded_header\ncollect decoded_header',
-      revision:'a'.repeat(64),semantic_hash:'b'.repeat(64),runnable:true,kind:'facts',coverage:[]};
-    const nodes=[],consumers=[],recipes=[];
-    let failPlacement=true;
-    const run={prepared:{in:0,consumers}};
+    const run={prepared:{in:0,consumers:[]}};
     await context.route('**/*',route=>{
       const request=route.request(),url=new URL(request.url()),p=url.pathname;
       const json=value=>route.fulfill({json:value});
@@ -44,11 +40,11 @@ async function run(){
       if(url.origin!==origin)return unexpected();
       const post=request.method()==='POST';
       if(live&&post&&p==='/api/v1/navigate')return json({ok:true});
-      if(raw&&post&&p==='/api/v1/table/retention'){
+      if(post&&p==='/api/v1/table/retention'){
         assert.deepEqual(request.postDataJSON().tracks,['source.block']);
         return json({ranges:[],blockers:[]});
       }
-      if(post&&!(stored&&p==='/api/v1/table/segments')&&!['/api/v1/table/raw-track','/api/v1/settings','/api/v1/setup','/api/v1/index/recipe-tracks','/api/v1/index/layout/hierarchy'].includes(p))return unexpected();
+      if(post&&!(stored&&p==='/api/v1/table/segments')&&!['/api/v1/table/raw-track','/api/v1/settings','/api/v1/setup'].includes(p))return unexpected();
       const body=post?request.postDataJSON():null;
       if(p==='/'||p==='/indexes'){
         const boot={version:'0.8.0-test',address:'.gateway',setup_first:!progress.completed};
@@ -66,14 +62,9 @@ async function run(){
           const {action,...changes}=body;
           Object.assign(progress,changes);
           // Simulate the profile transaction only when setup actually saves its recipe.
-          if(raw&&changes.first_recipe){
+          if(changes.first_recipe){
             rawTrack.armed=changes.first_recipe.blocks;
             progress.base_recipe_id=rawTrack.armed?'blocks':'headers';
-          }else if(changes.first_recipe){
-            recipes.push(recipe);
-            nodes.push({id:recipe.id,index:recipe.id,kind:'track',name:recipe.title});
-            consumers.push({index:recipe.id,recipe:true,armed:true});
-            Object.assign(progress,{base_recipe_id:recipe.id,base_recipe_revision:recipe.revision});
           }
         }else if(body?.action==='complete'){
           progress.completed=settings.onboarded=true;
@@ -85,7 +76,7 @@ async function run(){
         if(body)Object.assign(settings,body);
         return json({settings,core:{connected:false},core_store:{}});
       }
-      if(raw&&post&&p==='/api/v1/table/raw-track'){
+      if(post&&p==='/api/v1/table/raw-track'){
         assert.deepEqual(body,{armed:!blocks,epoch:rawTrack.epoch});
         rawTrack.armed=body.armed;
         rawTrack.locked=true;
@@ -104,11 +95,13 @@ async function run(){
         Object.assign(saved,{state:'ready',verified_through:3,checked_segments:1});
         return json(saved);
       }
-      if(geometry&&p==='/api/v1/table/locators')return json({stride:3,
+      if(p==='/api/v1/table/locators')return json({stride:3,
         tracks:['transactions','inputs','outputs','spenders'].map(name=>({
           id:'locators.'+name,state:'empty',coverage:[],permanent:[],rows:0,bytes:0,offset_bytes:0,search_bytes:0
         }))});
-      if(geometry&&p.startsWith('/api/v1/table/'))return json({state:'empty',jobs:[],runs:[],sources:[],items:[],rows:[]});
+      if(p==='/api/v1/table/utxo')return json({id:'state.utxo',state:'empty',height:-1,rows:0,coverage:[],
+        derived:true,undo_limit:288,undo_max:4096,depth:0,earliest:-1});
+      if(p.startsWith('/api/v1/table/'))return json({state:'empty',jobs:[],runs:[],sources:[],items:[],rows:[]});
       if(p==='/api/v1/settings/visited-blocks')return json({enabled:false});
       if(p==='/api/v1/network')return json({enabled:false,headers:{header_height:0,header_target_height:0}});
       if(p==='/api/v1/system/status')return json(system);
@@ -116,23 +109,11 @@ async function run(){
       if(p==='/api/v1/appearance')return json({theme:'light',default:'light'});
       if(p==='/api/v1/updates/status')return json({state:'not_configured',configured:false,channels:[]});
       if(p==='/api/v1/index/status'||p==='/api/v1/index/progress')return json({
-        table_revision:String(revision),raw_track:raw?rawTrack:undefined,definitions:[],instances:[],live:[],jobs:[],providers:[],timeline:stored?
+        table_revision:String(revision),raw_track:rawTrack,definitions:[],instances:[],live:[],jobs:[],providers:[],timeline:stored?
           {tip_height:3,tip_hash:saved.to_hash,tracks:[{id:'blocks',retained_coverage:daemon}]}:{tip_height:0,tracks:[]},run});
       if(p==='/api/v1/index/run')return json(run);
-      if(p==='/api/v1/index/recipe-tracks'){
-        if(!body)return json({recipes});
-        const prior=recipes.find(r=>r.id===body.id);
-        assert.equal(body.previous_revision,prior?.revision);
-        const entry={...recipe,...body,revision:(prior?'c':'b').repeat(64)};
-        if(prior)Object.assign(prior,entry);else recipes.push(entry);
-        return json({entry});
-      }
-      if(p==='/api/v1/index/layout/hierarchy'&&post){
-        if(failPlacement)return route.fulfill({status:409,json:{error:'Layout changed.'}});
-        assert.equal(body.expected_revision,nodes.length);
-        nodes.splice(0,nodes.length,...body.nodes);
-      }
-      if(p==='/api/v1/index/layout/hierarchy')return json({revision:nodes.length,nodes});
+      if(p==='/api/v1/index/recipe-tracks')return json({recipes:[]});
+      if(p==='/api/v1/index/layout/hierarchy')return json({revision:0,nodes:[]});
       if(p==='/api/v1/index/layout')return json({schema:3,order:{}});
       return unexpected();
     });
@@ -149,16 +130,19 @@ async function run(){
     assert.equal(progress.completed,true);
     assert.equal(progress.first_recipe.headers,true);
     assert.equal(progress.first_recipe.blocks,blocks);
-    if(raw){
+    assert.equal(progress.base_recipe_id,blocks?'blocks':'headers');
+    if(!geometry){
       const frame=page.frameLocator('#indexes-module'),row=frame.locator('[data-track-id="source.block"]');
       const arm=row.locator('.tf-arm');
       const blocksRow=frame.locator('[data-track-group="blocks"]');
       const verify=async (top,armed)=>{
         await frame.locator('[data-track-id="source.block"][data-armed="'+armed+'"]').waitFor({state:'attached'});
         assert.equal(await row.count(),1);
-        assert.equal(await arm.evaluate(el=>el.checked),armed);
+        assert.equal(await arm.getAttribute('aria-pressed'),String(armed));
         assert.equal(await row.locator('.tf-track-name').textContent(),'Raw Blocks');
-        assert.equal(await blocksRow.locator('.tf-arm,.tf-range,.tf-live,.tf-branch-actions').count(),0);
+        assert.equal(await blocksRow.locator('.tf-arm').count(),1);
+        assert.equal(await blocksRow.locator('.tf-live').count(),1);
+        assert.equal(await blocksRow.locator('.tf-range,.tf-branch-actions').count(),0);
         assert.equal(await blocksRow.getAttribute('data-track-id'),null);
         const position=await row.evaluate(el=>{
           const parent=el.closest('[data-track-children]');
@@ -167,7 +151,11 @@ async function run(){
         });
         assert.deepEqual(position,['blocks',top,!top]);
         assert.equal(await frame.locator('.presentation-row[data-index="blocks"]').count(),0);
-        assert.equal(recipes.length,0);
+        assert.equal(await frame.locator('.presentation-row[data-index="base-recipe"],[data-track-id="state.utxo"]').count(),0);
+        assert.equal(await frame.locator('[data-track-id="source.header"]').count(),1);
+        const section=frame.locator('[data-track-children="transactions"]');
+        assert.deepEqual(await section.locator('.tf-track-name').allTextContents(),['Spends','Value','Locking Script']);
+        assert.equal(await section.locator('[data-managed-track="transactions.undo"]').count(),1);
       };
       if(live){
         const panel=frame.locator('#indexed-fields-panel');
@@ -218,6 +206,10 @@ async function run(){
       await verify(true,blocks);
       const fieldArm=frame.locator('[data-track-id="locators.outputs"] .tf-arm');
       const move=async dest=>{
+        const toggle=frame.locator('#timeline-collapse');
+        if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
+        const branch=blocksRow.locator('.tf-branch-toggle').first();
+        if(await branch.getAttribute('aria-expanded')!=='true')await branch.click();
         await row.locator('.tf-track-drag').click();
         const dialog=frame.locator('.tf-track-move[open]');
         await dialog.locator('select').selectOption(dest);
@@ -227,7 +219,7 @@ async function run(){
       await verify(false,blocks);
       await arm.click();
       await verify(false,!blocks);
-      assert.equal(await fieldArm.evaluate(n=>n.checked),false);
+      assert.equal(await fieldArm.getAttribute('aria-pressed'),'false');
       await page.reload();
       await verify(false,!blocks);
       assert(await arm.isDisabled());
@@ -236,17 +228,6 @@ async function run(){
       assert.deepEqual(errors,[]);
       console.log('Single native Raw Blocks track, initial arm, move, switch, reload, lock and move back passed:',progress.base_recipe_id);
       return;
-    }
-    async function checkTimeline(first=false){
-      const frame=page.frameLocator('#indexes-module'),toggle=frame.locator('#timeline-collapse');
-      if(first)assert.equal(await toggle.getAttribute('aria-expanded'),'true','Enter reveals the track');
-      if(await toggle.getAttribute('aria-expanded')==='false')await toggle.click();
-      const row=frame.locator('.presentation-row[data-index="base-recipe"]');
-      await row.locator('.presentation-select').getByText('Base recipe',{exact:true}).waitFor();
-      assert.equal(await frame.locator('.presentation-row[data-index],.timeline-track').count(),1);
-      assert.equal(await page.locator('#gateway-setup').isVisible(),false);
-      assert.equal(recipes.length,1);
-      assert.deepEqual(errors,[]);
     }
     if(geometry){
       const frame=page.frameLocator('#indexes-module'),divider=frame.locator('#timeline-divider');
@@ -276,34 +257,6 @@ async function run(){
       console.log('Expanded timeline initially fits one third and can be dragged past halfway.',m);
       return;
     }
-    await checkTimeline(true);
-    await page.reload();
-    await checkTimeline();
-    const frame=page.frameLocator('#indexes-module'),title=frame.locator('#al-title'),feedback=frame.locator('#al-alert');
-    await frame.locator('#timeline-collapse').click();
-    await frame.locator('body').evaluate(el=>el.ownerDocument.dispatchEvent(new el.ownerDocument.defaultView.CustomEvent('gateway:table-recipe',
-      {detail:{title:'Header facts',height:0,recipe:'blocks\ningredient nonce\ncollect nonce'}})));
-    await title.fill('Header facts');
-    await title.press('Enter');
-    await feedback.filter({hasText:'Layout changed'}).waitFor();
-    assert.equal(recipes.length,2);
-    assert.equal(nodes.length,1);
-    failPlacement=false;
-    const add=frame.locator('[data-al-action="add"]');
-    await add.click();
-    await feedback.filter({hasText:'Added to the timeline'}).waitFor();
-    await frame.locator('.presentation-row[data-index] .presentation-select').getByText('Header facts',{exact:true}).waitFor();
-    await title.fill('Revised header facts');
-    await title.press('Enter');
-    await feedback.filter({hasText:'Recipe saved'}).waitFor();
-    await add.click();
-    await feedback.filter({hasText:'Already on the timeline'}).waitFor();
-    assert.equal(recipes.length,2);
-    assert.equal(nodes.length,2);
-    assert.equal(nodes[1].index,recipes[1].id);
-    assert.equal(consumers.length,1);
-    assert.deepEqual(errors,[]);
-    console.log('Fresh setup, Base track, reload, Enter, failed placement, retry and duplicate checks passed.');
   }finally{await browser.close();}
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});

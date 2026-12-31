@@ -1,101 +1,116 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
 func TestTimelineArmOwnsBrowseConsentAndLegacyAlias(t *testing.T) {
-	a, _, hashes := timelineFixture(t, 4)
+	a, _, bodies, _ := tablePeerFixture(t)
 	legacy := filepath.Join(a.dataDir, "indexes", "browse-policy.json")
 	if err := atomicWriteJSON(legacy, map[string]any{"schema": 1, "policies": map[string]bool{"tx-locator": true, "inscriptions": true}}); err != nil {
 		t.Fatal(err)
 	}
-	block := browseBlock073(t, 2, hashes[2])
-	if got := a.indexBrowsedBlock(context.Background(), block, nil); len(got) != 0 {
+	before, err := os.ReadFile(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := *stateViewTest(t, bodies, 2)
+	if got := a.indexBrowsedBlock(t.Context(), block, nil); len(got) != 0 {
 		t.Fatal("obsolete browse switches overrode an unconfigured timeline", got)
 	}
 	in := int64(1)
-	if _, err := a.prepareIndexRun(indexRunRequest{In: &in, Consumers: []indexRunSelection{{Index: "blocks", Armed: true}, {Index: "inscriptions", Armed: false}}}); err != nil {
+	if _, err := a.prepareIndexRun(indexRunRequest{In: &in, Consumers: []indexRunSelection{{Index: "blocks", Armed: true}}}); err != nil {
 		t.Fatal(err)
 	}
-	before, _ := os.ReadFile(legacy)
-	if _, err := a.setIndexBrowsePolicy(context.Background(), indexBrowseRequest{Index: "tx-locator", Enabled: boolPointer(true)}); err != nil {
-		t.Fatal(err)
+	if _, err := a.setIndexBrowsePolicy(t.Context(), indexBrowseRequest{Index: "tx-locator", Enabled: boolPointer(true)}); err == nil {
+		t.Fatal("obsolete browse alias accepted a locator write")
 	}
 	doc := a.indexRunSnapshot()
 	raw, _ := runSelection(doc.Prepared, "blocks")
-	locator, _ := runSelection(doc.Prepared, "tx-locator")
-	if doc.Run != nil || doc.Prepared.In == nil || *doc.Prepared.In != in || !raw.Armed || !locator.Armed {
-		t.Fatal("compatibility request changed another control or started a build", doc)
+	if doc.Run != nil || doc.Prepared.In == nil || *doc.Prepared.In != in || !raw.Armed || indexRunOptionalWorkAllowed(a.dataDir, "tx-locator") {
+		t.Fatal("rejected request changed consent or started a build", doc)
 	}
-	after, _ := os.ReadFile(legacy)
-	if string(before) != string(after) {
-		t.Fatal("compatibility alias rewrote a separate browse policy")
-	}
-	// The synthetic browse block has no verified raw bytes. Keep its TX
-	// consumer armed while turning Raw off; Raw-on production is exercised
-	// with authenticated bodies in the retention tests.
-	if _, err := a.prepareIndexRun(indexRunRequest{In: &in, Consumers: []indexRunSelection{{Index: "blocks", Armed: false}, {Index: "tx-locator", Armed: true}}}); err != nil {
-		t.Fatal(err)
-	}
-	if got := a.indexBrowsedBlock(context.Background(), block, nil); len(got) != 1 || got[0].Index != "tx-locator" || got[0].State != "indexed" {
-		t.Fatal("Arm did not own the explicit viewed-block fact", got)
+	if got := a.indexBrowsedBlock(t.Context(), block, nil); len(got) != 1 || got[0].Index != "blocks" || got[0].State != "indexed" {
+		t.Fatal("Raw was the only selected consumer", got)
 	}
 	if _, err := a.prepareIndexRun(indexRunRequest{}); err != nil {
 		t.Fatal(err)
 	}
-	if got := a.indexBrowsedBlock(context.Background(), browseBlock073(t, 3, hashes[3]), nil); len(got) != 0 {
-		t.Fatal("Off continued optional singleton writes", got)
+	if got := a.indexBrowsedBlock(t.Context(), *stateViewTest(t, bodies, 3), nil); len(got) != 0 {
+		t.Fatal("Off continued optional writes", got)
 	}
-	if _, present, err := a.browsedBatchContext(context.Background(), "tx-locator", 2, hashes[2]); err != nil || !present {
-		t.Fatal("Off hid retained singleton data", present, err)
+	target := columnTarget(2, bodies[2][:80])
+	if got, _, err := readIndexedRawBody(a.dataDir, target, nil); err != nil || !bytes.Equal(got, bodies[2]) {
+		t.Fatal("Off hid retained raw bytes", err)
+	}
+	if after, err := os.ReadFile(legacy); err != nil || !bytes.Equal(before, after) {
+		t.Fatal("obsolete browse policy was rewritten", err)
 	}
 }
 
 func TestTimelineBrowsePublicationRechecksArm(t *testing.T) {
-	a, _, hashes := timelineFixture(t, 4)
-	setBrowse073(t, a, "tx-locator", true)
-	block := browseBlock073(t, 2, hashes[2])
-	s := a.newBrowseStore("tx-locator")
-	staged, revoked := false, false
-	ctx := context.WithValue(context.Background(), indexRunPublicationKey{}, func() error {
-		path, err := s.packedLocatorPath(block.Transactions[0].TxID)
-		if err != nil {
-			return err
-		}
-		if receipt, err := readPackedLocatorReceipt(path); err == nil && receipt.Bytes > 0 && !revoked {
-			staged, revoked = true, true
+	a, _, bodies, _ := tablePeerFixture(t)
+	req := indexRunRequest{Consumers: []indexRunSelection{{Index: "blocks", Armed: true}}}
+	if _, err := a.prepareIndexRun(req); err != nil {
+		t.Fatal(err)
+	}
+	block := *stateViewTest(t, bodies, 2)
+	target := columnTarget(2, bodies[2][:80])
+	revoked := false
+	ctx := context.WithValue(t.Context(), indexRunPublicationKey{}, func() error {
+		if info, err := os.Stat(rawSegmentPath(a.dataDir, 0)); err == nil && info.Size() > 0 && !revoked {
+			revoked = true
 			_, err := a.prepareIndexRun(indexRunRequest{})
 			return err
 		}
 		return nil
 	})
-	got := a.indexBrowsedBlock(ctx, block, nil)
-	if len(got) != 1 || got[0].State != "off" || !staged || !revoked {
-		t.Fatal("final Off fence was not exercised after staging", got, staged, revoked)
+	if got := a.indexBrowsedBlock(ctx, block, nil); !revoked || len(got) != 0 {
+		t.Fatal("Off did not stop publication of the staged frame", got, revoked)
 	}
-	if _, present, err := a.browsedBatchContext(context.Background(), "tx-locator", 2, hashes[2]); err != nil || present {
-		t.Fatal("revoked singleton became visible", present, err)
+	if receipt, err := rawBodyCatalogReceipt(t.Context(), a.dataDir, target); err != nil || receipt != nil {
+		t.Fatal("revoked bytes became visible", receipt, err)
+	}
+	if _, err := a.prepareIndexRun(req); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.indexBrowsedBlock(t.Context(), block, nil); len(got) != 1 || got[0].State != "indexed" {
+		t.Fatal("retry after explicit Arm failed", got)
+	}
+	if raw, _, err := readIndexedRawBody(a.dataDir, target, nil); err != nil || !bytes.Equal(raw, bodies[2]) {
+		t.Fatal("retry did not publish the expected body", err)
 	}
 }
 
 func TestTimelineBrowseReusesCompleteIndexMembership(t *testing.T) {
-	a, _, hashes := timelineFixture(t, 4)
-	block := browseBlock073(t, 2, hashes[2])
-	setBrowse073(t, a, "tx-locator", true)
-	s, err := openIndexStore(a.dataDir, "tx-locator")
-	if err != nil {
-		t.Fatal(err)
+	a, bodies, p := locatorFixture(t, locatorTransactions)
+	before, err := readLocatorHead(p, locatorTransactions)
+	if err != nil || len(before.Pieces) != 1 {
+		t.Fatal("expected one committed locator range", before, err)
 	}
-	s.head.Mode = "lean"
-	if err = s.appendBlock(block, 2, "ephemeral"); err != nil {
-		t.Fatal(err)
+	height, tx := int64(170), 1
+	block := stateViewTest(t, bodies, height)
+	want := block.Transactions[tx]
+	for range 2 {
+		if got := a.indexBrowsedBlock(t.Context(), *block, nil); len(got) != 0 {
+			t.Fatal("navigation created a new consumer", got)
+		}
+		item, err := a.readLocator(t.Context(), locatorQuery{ID: locatorTransactions, Height: &height, Tx: &tx})
+		if err != nil || item.Transaction == nil || item.Transaction.TxID != want.TxID || item.Offset != want.wireOffset {
+			t.Fatal("saved transaction lookup failed", item, err)
+		}
+		hits, _, err := a.locatorSearch(t.Context(), locatorTransactions, want.TxID, nil)
+		if err != nil || len(hits) != 1 || hits[0].Height != height || hits[0].Tx != tx {
+			t.Fatal("missing or duplicate locator membership", hits, err)
+		}
 	}
-	if got := a.indexBrowsedBlock(context.Background(), block, nil); len(got) != 1 || got[0].State != "already_indexed" {
-		t.Fatal("complete same-block evidence was duplicated", got)
+	if after, err := readLocatorHead(p, locatorTransactions); err != nil || !reflect.DeepEqual(before, after) {
+		t.Fatal("browsing changed the committed range", err)
 	}
 	if _, err := os.Stat(filepath.Join(a.dataDir, "indexes", "browse", "tx-locator")); !os.IsNotExist(err) {
 		t.Fatal("navigation created a duplicate singleton store", err)

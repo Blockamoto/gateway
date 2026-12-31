@@ -4,14 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 )
@@ -70,80 +68,33 @@ func TestTimelineRunReconcileCacheIsAdapterAndAuthorityScoped(t *testing.T) {
 }
 
 func TestTimelineRunCurrentBoundaryJoinNoHiddenPrefixAndRawPromotion(t *testing.T) {
-	a := runTestApp(t)
-	entered, release := make(chan struct{}), make(chan struct{})
-	var releaseOnce sync.Once
-	defer releaseOnce.Do(func() { close(release) })
-	a.indexRunSourceBlock = func(ctx context.Context, target blockTarget, retention string) (blockView, error) {
-		if retention != "ephemeral" {
-			t.Errorf("source retained optional raw data: %s", retention)
-		}
-		if target.Height == 0 {
-			close(entered)
-			select {
-			case <-release:
-			case <-ctx.Done():
-				return blockView{}, ctx.Err()
-			}
-		}
-		return a.indexSourceBlock(ctx, target, retention)
-	}
-	zero, one := int64(0), int64(1)
-	req := indexRunRequest{In: &zero, Out: &one, Consumers: []indexRunSelection{{Index: "txo-spender", Armed: true}}}
-	started, err := a.startIndexRun(context.Background(), req, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	<-entered
-	joined, err := a.amendIndexRun(context.Background(), indexRunAmendment{RunID: started.Run.ID, AdmissionRevision: 1, Consumers: []indexRunSelection{{Index: "blocks", Armed: true}, {Index: "tx-locator", Armed: true}, {Index: "sat-state", Armed: true}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if joined.Run.AdmissionRevision != 2 || joined.Run.InitialTargetHeight != 1 || *joined.Run.Request.In != 0 || *joined.Run.Request.Out != 1 {
-		t.Fatal(joined.Run)
-	}
-	for _, id := range []string{"blocks", "tx-locator", "sat-state"} {
-		p, ok := indexRunProgressFor(joined.Run, id)
-		if !ok || p.EffectiveFrom == nil || *p.EffectiveFrom != 1 {
-			t.Fatal("wrong admission boundary", p)
-		}
-		if id == "sat-state" && (p.AdmissionState != "blocked" || !p.RequiresLeadIn) {
-			t.Fatal("missing prefix silently accepted", p)
-		}
-	}
-	if _, err = a.amendIndexRun(context.Background(), indexRunAmendment{RunID: started.Run.ID, AdmissionRevision: 1, Consumers: []indexRunSelection{{Index: "inscriptions", Armed: true}}}); err == nil {
-		t.Fatal("stale membership revision accepted")
-	}
-	releaseOnce.Do(func() { close(release) })
-	d := waitRunCondition(t, a, func(d indexRunDocument) bool {
-		if d.Run == nil {
-			return false
-		}
-		blocks, _ := indexRunProgressFor(d.Run, "blocks")
-		locators, _ := indexRunProgressFor(d.Run, "tx-locator")
-		return blocks.Height == 1 && locators.Height == 1
+	a, _, bodies, headers := tablePeerFixture(t)
+	h := fieldTest(t, a)
+	fieldHeaders(t, a, headers, 4)
+	fieldTestBlocks(t, a, bodies, 1, 2, 3, 4)
+	original := fieldSelect(t, a, locatorInputs, 1, 4, true)
+	fieldPost(t, h, fieldRunRequest{Action: "start", Tracks: []fieldRunTrack{original}}, 200)
+	before := fieldWait(t, a, func(v *fieldRunView) bool { return v.State == "following" && v.Tracks[0].Through == 4 })
+	saved := timelineLocatorRanges(t, a, original.ID, bitcoinSpan{1, 4})
+	raw := rawRunRequest(t, a, 3, 4)
+	raw.AllowPeers, raw.LocalOnly = false, true
+	join := fieldSelect(t, a, locatorTransactions, 3, 4, false)
+	q := fieldRunRequest{Action: "start", Previous: before.ID, Tracks: []fieldRunTrack{join}, Raw: &raw}
+	fieldPost(t, h, q, 200)
+	fieldPost(t, h, q, 409)
+	rawRangeWait(t, a, "complete")
+	fieldWait(t, a, func(v *fieldRunView) bool {
+		return v.State == "following" && len(v.Tracks) == 2 && v.Tracks[1].Through == 4
 	})
-	if d.Run.Counts.SourceReads != 2 {
-		t.Fatal("joining repeated source work", d.Run.Counts)
+	for _, n := range []int64{1, 2} {
+		rawWindowReceipt(t, a, n, nil)
 	}
-	if _, err = a.controlIndexRun(context.Background(), d.Run.ID, "pause"); err != nil {
-		t.Fatal(err)
+	for _, n := range []int64{3, 4} {
+		rawWindowReceipt(t, a, n, bodies[n])
 	}
-	d = waitRun(t, a)
-	for _, id := range []string{"blocks", "tx-locator"} {
-		s, err := indexStoreHead(a.dataDir, id)
-		if err != nil || s.checkpoint == nil || s.checkpoint.From != 1 || s.checkpoint.Height != 1 {
-			t.Fatal(id, s, err)
-		}
-	}
-	if _, err = os.Stat(filepath.Join(a.dataDir, "indexes", "sat-state", "head.json")); !os.IsNotExist(err) {
-		t.Fatal("blocked Sat join wrote state", err)
-	}
-	if _, err = a.controlIndexRun(context.Background(), d.Run.ID, "stop"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = a.amendIndexRun(context.Background(), indexRunAmendment{RunID: d.Run.ID, AdmissionRevision: d.Run.AdmissionRevision, Consumers: []indexRunSelection{{Index: "inscriptions", Armed: true}}}); err == nil {
-		t.Fatal("join revived stopped run")
+	timelineLocatorRanges(t, a, join.ID, bitcoinSpan{3, 4})
+	if got := timelineLocatorRanges(t, a, original.ID, bitcoinSpan{1, 4}); got.Revision != saved.Revision {
+		t.Fatal("joining a narrower range rewrote the existing locator")
 	}
 }
 
@@ -206,133 +157,90 @@ func TestSelectedCoreCapturedHeightDoesNotQueryNewLatestTip(t *testing.T) {
 	}
 }
 
-func TestTimelineRunExtensionDuringBitmapPublicationIsNotTerminal(t *testing.T) {
-	a := runTestApp(t)
-	b, next := inventoryLiveMainnetBlocks080(t)
-	installInventoryLiveHeader080(t, a, b)
-	a.indexRunSourceBlock = func(ctx context.Context, target blockTarget, retention string) (blockView, error) {
-		installInventoryLiveHeader080(t, a, next)
-		return b, nil
-	}
-	first := b.Height
-	req := indexRunRequest{In: &first, Out: &first, Consumers: []indexRunSelection{{Index: bitmapCanonicalDistrictID, Armed: true}}}
-	if _, err := a.startIndexRun(context.Background(), req, ""); err != nil {
+func TestTimelineRunExtensionDuringLocatorPublicationIsNotTerminal(t *testing.T) {
+	a, _, bodies, headers := tablePeerFixture(t)
+	fieldTest(t, a)
+	fieldHeaders(t, a, headers, 3)
+	fieldTestBlocks(t, a, bodies, 1, 2, 3)
+	f, g := stageTimelineLocators(t, a, 1, 3, locatorTransactions, locatorOutputs)
+	// A plain extension leaves all three staged header commitments valid.
+	fieldHeaders(t, a, headers, 4)
+	if err := f.publishGroup(t.Context(), g); err != nil {
 		t.Fatal(err)
 	}
-	d := waitRecipeSparseLargeRun(t, a)
-	if d.Run.State != "complete" || d.Run.Counts.SourceReads != 1 || d.Run.Counts.OrderedSourceVerifications != 1 || d.Run.Counts.InscriptionExtractions != 0 {
-		t.Fatal(d.Run)
-	}
-	for _, p := range d.Run.Consumers {
-		if p.Height != b.Height || p.State != "complete" {
-			t.Fatal(p)
+	for _, track := range f.view.Tracks {
+		if track.Through != 3 || track.State == "error" {
+			t.Fatal("extension changed the finite approval", track)
 		}
+		timelineLocatorRanges(t, a, track.ID, bitcoinSpan{1, 3})
 	}
 }
 
 func TestTimelineRunPausedJoinWaitsAndPreservesLiveAndFiniteChoices(t *testing.T) {
-	a := runTestApp(t)
-	t.Cleanup(func() {
-		a.indexMu.Lock()
-		if a.indexCancel != nil {
-			a.indexCancel()
-		}
-		a.indexMu.Unlock()
+	a, _, bodies, headers := tablePeerFixture(t)
+	h := fieldTest(t, a)
+	fieldHeaders(t, a, headers, 3)
+	fieldTestBlocks(t, a, bodies, 1, 2, 3)
+	live := fieldSelect(t, a, locatorOutputs, 1, 3, true)
+	finite := fieldSelect(t, a, locatorInputs, 2, 3, false)
+	fieldPost(t, h, fieldRunRequest{Action: "start", Tracks: []fieldRunTrack{live}}, 200)
+	v := fieldWait(t, a, func(v *fieldRunView) bool { return v.State == "following" })
+	fieldPost(t, h, fieldRunRequest{Action: "pause", Previous: v.ID}, 200)
+	paused := a.fieldRun.snapshot()
+	join := fieldRunRequest{Action: "start", Previous: paused.ID, Tracks: []fieldRunTrack{finite}}
+	fieldPost(t, h, join, 409)
+	fieldRestart(t, a)
+	got := a.fieldRun.snapshot()
+	if got.State != "paused" || got.ID != paused.ID || len(got.Tracks) != 1 || !got.Tracks[0].Follow {
+		t.Fatal("paused selection changed", got)
+	}
+	timelineLocatorRanges(t, a, finite.ID)
+	fieldPost(t, h, fieldRunRequest{Action: "resume", Previous: got.ID}, 200)
+	join.Previous = a.fieldRun.snapshot().ID
+	fieldPost(t, h, join, 200)
+	done := fieldWait(t, a, func(v *fieldRunView) bool {
+		return v.State == "following" && len(v.Tracks) == 2 && v.Tracks[1].State == "complete"
 	})
-	zero := int64(0)
-	req := indexRunRequest{In: &zero, Consumers: []indexRunSelection{{Index: "txo-spender", Armed: true, Live: true}}}
-	started, err := a.startIndexRun(context.Background(), req, "")
-	if err != nil {
-		t.Fatal(err)
+	if done.Tracks[1].Follow || done.Tracks[1].Through != 3 || !done.Tracks[0].Follow {
+		t.Fatal("the resumed job mixed Live and fixed choices", done)
 	}
-	waiting := waitRunCondition(t, a, func(d indexRunDocument) bool {
-		return d.Run != nil && d.Run.State == "waiting" && d.Run.Counts.SourceReads == 2
-	})
-	if _, err = a.controlIndexRun(context.Background(), started.Run.ID, "pause"); err != nil {
-		t.Fatal(err)
-	}
-	paused := waitRun(t, a)
-	joined, err := a.amendIndexRun(context.Background(), indexRunAmendment{RunID: paused.Run.ID, AdmissionRevision: effectiveIndexRunAdmissionRevision(paused.Run), Consumers: []indexRunSelection{{Index: "tx-locator", Armed: true, Live: true}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	p, _ := indexRunProgressFor(joined.Run, "tx-locator")
-	if joined.Run.State != "paused" || p.AdmissionState != "pending" || p.EffectiveFrom == nil || *p.EffectiveFrom != 2 || joined.Run.InitialTargetHeight != waiting.Run.InitialTargetHeight {
-		t.Fatal(joined.Run, p)
-	}
-	if _, err = a.startIndexRun(context.Background(), req, ""); err == nil {
-		t.Fatal("Start replaced a paused interval without Stop")
-	}
-	a.indexMu.Lock()
-	active := a.indexCancel != nil
-	a.indexMu.Unlock()
-	if active {
-		t.Fatal("paused amendment started a writer")
-	}
-	if _, err = os.Stat(filepath.Join(a.dataDir, "indexes", "tx-locator", "head.json")); !os.IsNotExist(err) {
-		t.Fatal("pending join wrote while paused", err)
-	}
-	if _, err = a.controlIndexRun(context.Background(), joined.Run.ID, "resume"); err != nil {
-		t.Fatal(err)
-	}
-	waitRunCondition(t, a, func(d indexRunDocument) bool { return d.Run != nil && d.Run.State == "waiting" })
-	if _, err = a.controlIndexRun(context.Background(), joined.Run.ID, "pause"); err != nil {
-		t.Fatal(err)
-	}
-	final := waitRun(t, a)
-	if final.Run.Counts.SourceReads != 2 {
-		t.Fatal("paused join backfilled old blocks", final.Run.Counts)
-	}
-	for _, id := range []string{"txo-spender", "tx-locator"} {
-		selection, _ := runSelection(final.Run.Request, id)
-		if !selection.Live || !selection.Armed {
-			t.Fatal("Resume changed admitted choices", selection)
-		}
-	}
-	if final.Run.Request.Out != nil || *final.Run.Request.In != 0 || final.Run.InitialTargetHeight != 1 {
-		t.Fatal("amendment changed accepted interval", final.Run)
-	}
+	timelineLocatorRanges(t, a, finite.ID, bitcoinSpan{2, 3})
 }
 
 func TestTimelineRunRequiredOriginIsExplicitAndCannotBeSkipped(t *testing.T) {
-	a := runTestApp(t)
-	b := bitmapDevelopmentFixtureBlock(bitmapDevelopmentStart+1, "", "0.bitmap")
-	installRunProtocolHeader(t, a, &b)
-	first, last := b.Height, b.Height
-	request := indexRunRequest{In: &first, Out: &last, Consumers: []indexRunSelection{{Index: bitmapCanonicalDistrictID, Armed: true}, {Index: "utxo-state", Armed: true}, {Index: "sat-state", Armed: true}}}
-	plan, err := a.planIndexRun(context.Background(), request)
-	if err != nil || plan.Ready {
-		t.Fatal(plan, err)
-	}
-	for _, p := range plan.Consumers {
-		origin := int64(0)
-		if p.Index == bitmapCanonicalDistrictID {
-			origin = bitmapDevelopmentStart
+	a, _, bodies, _ := tablePeerFixture(t)
+	h := fieldTest(t, a)
+	fieldTestBlocks(t, a, bodies, 2, 3)
+	// Missing genesis is allowed for a range lookup, never for state.
+	for _, id := range []string{coinTrack, keyedTrack} {
+		state := fieldSelect(t, a, id, 2, 3, true)
+		if id == keyedTrack {
+			state.Recipe = state.FromHash
 		}
-		if p.RangeMode != "complete_prefix" || p.OriginHeight == nil || *p.OriginHeight != origin || p.NextRequiredHeight == nil || *p.NextRequiredHeight != origin || p.State != "needs_prerequisite" || !p.RequiresLeadIn {
-			t.Fatal("required beginning was not explicit", p)
+		if err := state.valid(); err == nil || !strings.Contains(err.Error(), "continuous chain from genesis") {
+			t.Fatal("missing continuous-prefix diagnostic", id, err)
+		}
+		state.From, state.FromHash = 0, genesisHashDisplay
+		if err := state.valid(); err != nil {
+			t.Fatal("valid genesis origin rejected", id, err)
 		}
 	}
-	if _, err = a.startIndexRun(context.Background(), request, ""); err == nil {
-		t.Fatal("one-click Start skipped the required origin")
+	req := fieldRunRequest{Action: "start"}
+	for _, id := range []string{locatorSpenders, transactionsValue, transactionsScript} {
+		req.Tracks = append(req.Tracks, fieldSelect(t, a, id, 2, 3, false))
 	}
-	if a.indexRunSnapshot().Run != nil {
-		t.Fatal("blocked start installed an admitted run")
-	}
-	w := indexInterfaceCall(indexInterfaceHandler(a), "POST", "/api/v1/index/run/start", fmt.Sprintf(`{"request":{"in":%d,"out":%d,"consumers":[{"index":%q,"armed":true}]}}`, first, last, bitmapCanonicalDistrictID))
-	var response struct {
-		Error string       `json:"error"`
-		Plan  indexRunPlan `json:"plan"`
-	}
-	if w.Code != 409 || json.Unmarshal(w.Body.Bytes(), &response) != nil || response.Plan.Ready || len(response.Plan.Consumers) != 1 || response.Plan.Consumers[0].OriginHeight == nil || response.Plan.Consumers[0].Dependencies == nil {
-		t.Fatal("blocked one-click Start omitted inline requirements", w.Code, w.Body.String())
+	fieldPost(t, h, req, 200)
+	fieldWait(t, a, func(v *fieldRunView) bool { return v.State == "complete" })
+	timelineLocatorRanges(t, a, locatorSpenders, bitcoinSpan{2, 3})
+	if tip := checkedTipTest(t, a).tip(); tip.Height != -1 || tip.Rows != 0 {
+		t.Fatal("partial output history invented a Chain State prefix", tip)
 	}
 }
 
 func TestTimelineRunPublicationFencesNewJoinAndDurableStopBeforeCancel(t *testing.T) {
 	a := runTestApp(t)
 	zero := int64(0)
-	request := indexRunRequest{In: &zero, Out: &zero, Consumers: []indexRunSelection{{Index: "tx-locator", Armed: true}}}
+	request := indexRunRequest{In: &zero, Out: &zero, Consumers: []indexRunSelection{{Index: "blocks", Armed: true}}}
 	plan, err := a.planIndexRun(context.Background(), request)
 	if err != nil {
 		t.Fatal(err)
@@ -350,8 +258,8 @@ func TestTimelineRunPublicationFencesNewJoinAndDurableStopBeforeCancel(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = a.amendIndexRun(context.Background(), indexRunAmendment{RunID: "guard-test", AdmissionRevision: 1, Consumers: []indexRunSelection{{Index: "blocks", Armed: true}}}); err == nil {
-		t.Fatal("legacy run guessed an unrecorded processing boundary")
+	if _, err = a.amendIndexRun(context.Background(), indexRunAmendment{RunID: "guard-test", AdmissionRevision: 1, Consumers: []indexRunSelection{{Index: "blocks", Armed: true}}}); err == nil || !strings.Contains(err.Error(), "no recorded join boundary") {
+		t.Fatal("expected a refusal to guess the processing boundary of an older run", err)
 	}
 	guarded := a.indexRunBoundConsumerContext(context.Background(), p)
 	if err = checkIndexRunPublication(guarded); err != nil {

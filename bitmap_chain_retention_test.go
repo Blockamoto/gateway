@@ -9,9 +9,9 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
-	"sync"
 	"testing"
-	"time"
+
+	"./internal/testlink"
 )
 
 func TestTimelineRunOutcomeCountersReadLegacyChecksum(t *testing.T) {
@@ -30,201 +30,25 @@ func TestTimelineRunOutcomeCountersReadLegacyChecksum(t *testing.T) {
 	}
 }
 
-func TestTimelineRunLiveFairnessIdleNewTipAndSameHeightReorg(t *testing.T) {
-	ctx := context.Background()
-	a := runTestApp(t)
-	t.Cleanup(func() {
-		if t.Failed() {
-			if raw, err := json.MarshalIndent(a.indexRunSnapshot().Run, "", "  "); err == nil {
-				t.Log(string(raw))
-			}
-		}
-	})
-	live, _ := bitmapCanonicalInstance(bitmapCanonicalDistrictID)
-	var err error
-	producer := bitmapTestConsumer(t, a.dataDir, live.ID)
-	blocks := map[int64]blockView{}
-	// Nine historical cohorts exceed the scheduler's eight-cohort Live turn
-	// interval, so the fairness assertion cannot pass from ordinary completion.
-	for i := int64(0); i < 9; i++ {
-		b := ownedFairnessProtocolSlot080(t, a, bitmapDevelopmentStart+i, i)
-		blocks[b.Height] = b
-		if err = producer.Apply(ctx, b, nil); err != nil {
-			t.Fatal(err)
-		}
-	}
-	started, release := make(chan struct{}), make(chan struct{})
-	var mu sync.Mutex
-	calls := []int64{}
-	a.indexRunSourceBlock = func(ctx context.Context, target blockTarget, _ string) (blockView, error) {
-		mu.Lock()
-		calls = append(calls, target.Height)
-		first := len(calls) == 1
-		mu.Unlock()
-		if first {
-			close(started)
-			select {
-			case <-release:
-			case <-ctx.Done():
-				return blockView{}, ctx.Err()
-			}
-		}
-		mu.Lock()
-		b, have := blocks[target.Height]
-		mu.Unlock()
-		if !have || b.Hash != target.HashDisplay {
-			return blockView{}, fmt.Errorf("fixture source unavailable")
-		}
-		return b, nil
-	}
-	from := bitmapDevelopmentStart
-	// Fair scheduling does not need the separate conventional-ID enrichment.
-	req := indexRunRequest{In: &from, Consumers: []indexRunSelection{{Index: "inscriptions", Armed: true, indexRunOptions: indexRunOptions{ConventionalIDs: boolPointer(false)}}, {Index: live.ID, Armed: true, Live: true}}}
-	p, err := a.planIndexRun(ctx, req)
-	if err != nil || !p.Ready {
-		t.Fatal(p, err)
-	}
-	if _, err = a.startIndexRun(ctx, req, p.PlanID); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("historical consumer did not start")
-	}
-	b := ownedFairnessProtocolSlot080(t, a, bitmapDevelopmentStart+9, 9)
-	mu.Lock()
-	blocks[b.Height] = b
-	mu.Unlock()
-	close(release)
-	waiting := waitRunCondition(t, a, func(d indexRunDocument) bool {
-		if d.Run == nil || d.Run.State != "waiting" {
-			return false
-		}
-		for _, c := range d.Run.Consumers {
-			if c.Index == live.ID {
-				return c.Height == b.Height
-			}
-		}
-		return false
-	})
-	mu.Lock()
-	seenTip, seenEnd := -1, -1
-	for n, h := range calls {
-		if h == b.Height && seenTip < 0 {
-			seenTip = n
-		}
-		if h == b.Height-1 && seenEnd < 0 {
-			seenEnd = n
-		}
-	}
-	mu.Unlock()
-	if seenTip < 0 || seenEnd >= 0 && seenTip > seenEnd {
-		t.Fatal("old historical frontier starved caught-up Live work", calls)
-	}
-	for _, c := range waiting.Run.Consumers {
-		if c.Index == "inscriptions" && c.Height != b.Height-1 {
-			t.Fatal("finite consumer followed Live target", c)
-		}
-	}
-	storedBefore, err := os.ReadFile(indexRunPath(a.dataDir))
-	if err != nil {
-		t.Fatal(err)
-	}
-	counts := waiting.Run.Counts
-	time.Sleep(1200 * time.Millisecond)
-	storedAfter, _ := os.ReadFile(indexRunPath(a.dataDir))
-	idle := a.indexRunSnapshot()
-	if !reflect.DeepEqual(counts, idle.Run.Counts) || string(storedBefore) != string(storedAfter) {
-		t.Fatal("idle Live did work or rewrote unchanged run state", counts, idle.Run.Counts)
-	}
-	// Replace the bounded branch at unchanged tip height with disjoint genuine
-	// early bodies. Both branches retain their own predecessor links; these
-	// protocol-height scheduler slots do not represent a real mainnet fork.
-	scratch := runTestApp(t)
-	replacements := []blockView{}
-	for i := int64(0); i < 10; i++ {
-		replacements = append(replacements, ownedFairnessProtocolSlot080(t, scratch, bitmapDevelopmentStart+i, i+10))
-	}
-	replacement := replacements[len(replacements)-1]
-	a.headerChainMu.Lock()
-	mu.Lock()
-	f, e := os.OpenFile(a.headersPath, os.O_WRONLY, 0600)
-	if e != nil {
-		mu.Unlock()
-		a.headerChainMu.Unlock()
-		t.Fatal(e)
-	}
-	for _, block := range replacements {
-		_, e = f.WriteAt(block.verifiedRaw[:80], block.Height*80)
-		if e != nil {
-			break
-		}
-		blocks[block.Height] = block
-	}
-	closeErr := f.Close()
-	a.setStatus(func(s *appStatus) { s.TipHash = replacement.Hash })
-	mu.Unlock()
-	a.headerChainMu.Unlock()
-	if e != nil || closeErr != nil {
-		t.Fatal(e, closeErr)
-	}
-	reorg := waitRunCondition(t, a, func(d indexRunDocument) bool {
-		if d.Run == nil || d.Run.State != "waiting" {
-			return false
-		}
-		for _, c := range d.Run.Consumers {
-			if c.Index == live.ID {
-				return c.Height == b.Height && c.BlockHash == replacement.Hash
-			}
-		}
-		return false
-	})
-	if reorg.Run.Counts.SourceReads != counts.SourceReads+10 || reorg.Run.Counts.OrderedSourceVerifications != counts.OrderedSourceVerifications+10 || reorg.Run.Counts.InscriptionExtractions != 0 {
-		t.Fatal("same-height branch replacement did not share exactly ten owned steps", counts, reorg.Run.Counts)
-	}
-	if _, err = a.controlIndexRun(ctx, reorg.Run.ID, "pause"); err != nil {
-		t.Fatal(err)
-	}
-	paused := waitRun(t, a)
-	if got, ok := runSelection(paused.Run.Request, live.ID); !ok || !got.Live {
-		t.Fatal("pause changed Live consent")
-	}
-	if got, _ := runSelection(paused.Run.Request, "inscriptions"); got.Live {
-		t.Fatal("pause changed finite consent")
-	}
-	if _, err = a.controlIndexRun(ctx, paused.Run.ID, "resume"); err != nil {
-		t.Fatal(err)
-	}
-	waitRunCondition(t, a, func(d indexRunDocument) bool { return d.Run != nil && d.Run.State == "waiting" })
-	if _, err = a.controlIndexRun(ctx, paused.Run.ID, "pause"); err != nil {
-		t.Fatal(err)
-	}
-	resumed := waitRun(t, a)
-	if !reflect.DeepEqual(paused.Run.Request, resumed.Run.Request) {
-		t.Fatal("Resume changed admitted per-track Live choices")
-	}
-}
-
 func TestTimelineRunLegacyStoppedPolicyPreventsImplicitRecreation(t *testing.T) {
 	a := &app{dataDir: t.TempDir()}
-	if !indexRunOptionalWorkAllowed(a.dataDir, "txo-spender") {
-		t.Fatal("missing legacy policy changed default")
+	const retired = "txo-spender"
+	if indexRunOptionalWorkAllowed(a.dataDir, retired) {
+		t.Fatal("missing policy enabled a retired writer")
 	}
-	if err := a.writeIndexLivePolicy(indexLivePolicy{Index: "txo-spender", Stopped: true, Paused: true, Retention: "ephemeral"}); err != nil {
-		t.Fatal(err)
+	for _, stopped := range []bool{true, false} {
+		if err := a.writeIndexLivePolicy(indexLivePolicy{Index: retired, Stopped: stopped, Paused: stopped, Retention: "ephemeral"}); err != nil {
+			t.Fatal(err)
+		}
+		if indexRunOptionalWorkAllowed(a.dataDir, retired) || !indexRunOptionalWorkAllowed(a.dataDir, "blocks") {
+			t.Fatal("old policy bypassed availability or disabled Raw Blocks", stopped)
+		}
 	}
-	if indexRunOptionalWorkAllowed(a.dataDir, "txo-spender") {
-		t.Fatal("deleted legacy store can be recreated implicitly")
+	if _, err := a.prepareIndexRun(indexRunRequest{Consumers: []indexRunSelection{{Index: retired, Armed: true}}}); err == nil {
+		t.Fatal("retired writer accepted new work")
 	}
-	if !indexRunOptionalWorkAllowed(a.dataDir, "inscriptions") {
-		t.Fatal("one deletion stopped unrelated index")
-	}
-	if _, err := a.prepareIndexRun(indexRunRequest{Consumers: []indexRunSelection{{Index: "txo-spender", Armed: true}}}); err != nil {
-		t.Fatal(err)
-	}
-	if !indexRunOptionalWorkAllowed(a.dataDir, "txo-spender") {
-		t.Fatal("explicit configured arming did not supersede legacy stop")
+	if a.indexRunSnapshot().Configured || indexRunOptionalWorkAllowed(a.dataDir, retired) {
+		t.Fatal("rejected request left work configured")
 	}
 }
 
@@ -249,7 +73,7 @@ func TestTimelineRunDisabledChainPreservesSavedOutcomesWithoutSourceWork(t *test
 	}
 	from, to := int64(1), int64(3)
 	req := indexRunRequest{In: &from, Out: &to, Consumers: []indexRunSelection{{Index: chain.id, Armed: true}}}
-	if _, err := a.planIndexRun(ctx, req); err == nil || !strings.Contains(err.Error(), "methodology is being developed") {
+	if _, err := a.planIndexRun(ctx, req); err == nil || err.Error() != releaseLockReason(chain.id) {
 		t.Fatal("chain plan was admitted", err)
 	}
 	if _, err := a.startIndexRun(ctx, req, ""); err == nil {
@@ -677,9 +501,7 @@ func TestBitmapChainReceiptWriteRejectsDescendantLink(t *testing.T) {
 	if err := os.MkdirAll(chain.dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, filepath.Join(chain.dir, "source-receipts")); err != nil {
-		t.Skip("directory links unavailable", err)
-	}
+	testlink.Make(t, outside, filepath.Join(chain.dir, "source-receipts"))
 	if err := chain.ApplyRetainedOutcome(ctx, b.Height); err == nil || chain.head != nil {
 		t.Fatal("linked receipt path published or escaped", err)
 	}

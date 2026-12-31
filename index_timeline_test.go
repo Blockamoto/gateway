@@ -108,9 +108,10 @@ func TestTimelineKeepsCheckpointAndProviderRangesSeparateFromRawPossession(t *te
 	if len(blocks.Coverage) != 0 || !reflect.DeepEqual(blocks.RecordedCoverage, []heightInterval{{0, 4}}) || !reflect.DeepEqual(blocks.ReportedCoverage, []heightInterval{{0, 1000}}) {
 		t.Fatal(blocks)
 	}
-	inscriptions := timelineTrack(t, view, "inscriptions")
-	if inscriptions.Locked || !reflect.DeepEqual(inscriptions.Coverage, []heightInterval{{2, 4}}) || !releaseFeatureAvailable("inscriptions") {
-		t.Fatal(inscriptions)
+	for _, track := range view.Tracks {
+		if track.ID == "inscriptions" {
+			t.Fatal("a saved instance added a retired track to the catalogue", track)
+		}
 	}
 	instances[0].Checkpoint.BlockHash = strings.Repeat("f", 64)
 	view = a.indexTimeline(indexDefinitions(), providers, instances)
@@ -215,8 +216,8 @@ func TestTimelineBoundedInspectionAndMetadataErrorsWithholdUnknownGaps(t *testin
 	for n := 0; n <= timelineSourceLimit; n++ {
 		a.cacheIndex.Blocks[fmt.Sprintf("entry-%05d", n)] = cachedBlockEntry{Hash: hashes[0], Height: 0, Prefix: "missing"}
 	}
-	view := a.indexTimeline(indexDefinitions(), nil, nil, "inscriptions: head could not be read")
-	for _, id := range []string{"blocks", "inscriptions"} {
+	view := a.indexTimeline(indexDefinitions(), nil, nil, "headers: head could not be read")
+	for _, id := range []string{"blocks", "headers"} {
 		track := timelineTrack(t, view, id)
 		if track.CoverageComplete || len(track.Gaps) != 0 {
 			t.Fatal("partial inspection invented absence", track)
@@ -296,20 +297,34 @@ func TestTimelineConfiguredMountMustFinishInventoryBeforeClaimingGaps(t *testing
 }
 
 func TestTimelineExplicitInstanceGapsAreNeverPaintedAsIndexed(t *testing.T) {
-	a, _, hashes := timelineFixture(t, 10)
-	instances := []indexInstance{{Definition: "inscriptions", Coverage: []heightInterval{{1, 8}}, Gaps: []heightInterval{{6, 6}, {2, 3}, {3, 4}, {12, 20}}, Checkpoint: &indexCheckpoint{From: 1, Height: 8, BlockHash: hashes[8]}}}
-	track := timelineTrack(t, a.indexTimeline(indexDefinitions(), nil, instances), "inscriptions")
+	a, raws, hashes := timelineFixture(t, 10)
+	instances := []indexInstance{{Definition: "blocks", Coverage: []heightInterval{{1, 8}}, Gaps: []heightInterval{{6, 6}, {2, 3}, {3, 4}, {12, 20}}, Checkpoint: &indexCheckpoint{From: 1, Height: 8, BlockHash: hashes[8]}}}
 	want := []heightInterval{{1, 1}, {5, 5}, {7, 8}}
+	track := timelineTrack(t, a.indexTimeline(indexDefinitions(), nil, instances), "blocks")
+	if len(track.Coverage) != 0 || !reflect.DeepEqual(track.RecordedCoverage, want) || !reflect.DeepEqual(track.Gaps, []heightInterval{{0, 9}}) {
+		t.Fatal("recorded ranges alone cannot supply raw blocks", track)
+	}
+	for _, height := range []int{1, 5, 7, 8} {
+		timelineWrite(t, filepath.Join(a.dataDir, "indexes", "sources", hashes[height]+".block"), raws[height])
+	}
+	track = timelineTrack(t, a.indexTimeline(indexDefinitions(), nil, instances), "blocks")
 	if !reflect.DeepEqual(track.Coverage, want) || !reflect.DeepEqual(track.RecordedCoverage, want) {
 		t.Fatal("explicit gaps were filled", track)
 	}
 	if !reflect.DeepEqual(track.Gaps, []heightInterval{{0, 0}, {2, 4}, {6, 6}, {9, 9}}) {
 		t.Fatal(track.Gaps)
 	}
+	found := false
 	for _, source := range track.Sources {
-		if source.Kind == "committed_records" && !reflect.DeepEqual(source.Ranges, want) {
-			t.Fatal("source detail filled explicit gaps", source)
+		if source.Kind == "committed_records" {
+			found = true
+			if !reflect.DeepEqual(source.Ranges, want) {
+				t.Fatal("source detail filled explicit gaps", source)
+			}
 		}
+	}
+	if !found {
+		t.Fatal("committed coverage missing from source detail")
 	}
 	if !reflect.DeepEqual(instances[0].Coverage, []heightInterval{{1, 8}}) || len(instances[0].Gaps) != 4 {
 		t.Fatal("projection mutated source instance")

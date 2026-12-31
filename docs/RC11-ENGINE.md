@@ -168,6 +168,7 @@ The recipe fingerprint covers the saved definition, including its functions, plu
 
 ## Reproduce the checks from source
 
+- `go test -count=1 -run Timeline .` exercises the current Table tracks, source selection, interrupted writes, restart and rejection of retired controls. Keep the pattern unanchored to include tests with Timeline later in their names. `node scripts/test-index-timeline.js` checks coverage and selection. With Playwright and Chromium available, run `node scripts/test-setup-timeline.js` first with no flags and then with `--blocks` to check both setup choices.
 - `go test -run '^Test(Keyed|RecipeUndo)' .` covers the external recipes, first changes, invalid writes, live limits, copy isolation and rollback. Browser stages `keyed keyed-reopen` enter the unspent formulas in a blank editor, exercise an independent numeric index and reopen with raw blocks offline.
 - To compare an archive with the external example, run `TestEngineArchiveReplay` with `GATEWAY_ENGINE_EXTERNAL_STATE=unspent`, `GATEWAY_ENGINE_READ_ONLY_ARCHIVE` pointing to a local Gateway profile and `GATEWAY_ENGINE_LAST_HEIGHT` between 170 and 250000. Supply the matching recorded Bitcoin Core `hash_serialized_3` as `GATEWAY_ENGINE_REFERENCE_DIGEST` to verify that checkpoint. This bounded test builds in temporary storage.
 - The layout and definitions live in `table_wire_v1.json`, `table_indexes_v1.json` and `table_output_v1.json`. The pinned fingerprints live in `testdata/rc11-index-contract.json`.

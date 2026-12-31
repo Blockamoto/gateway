@@ -69,8 +69,8 @@ func TestRawSegmentsV3ExactRestartBlockOnlyAndExplicitLocator(t *testing.T) {
 		if e != nil || !bytes.Equal(got, raws[h]) || decoded.Transactions[0].TxID != v.Transactions[0].TxID {
 			t.Fatal("cold exact bytes", e)
 		}
-		if _, found, e := a.indexedTransaction(v.Transactions[0].TxID); e != nil || found {
-			t.Fatal("Raw created or scanned tx hash lookup", found, e)
+		if hits, _, e := a.locatorSearch(t.Context(), locatorTransactions, v.Transactions[0].TxID, nil); e != nil || len(hits) != 0 {
+			t.Fatal("Raw created or scanned tx hash lookup", hits, e)
 		}
 	}
 	shard, _ := graphShardPath(cold.dir, cold.locatorKind(), views[0].Transactions[0].TxID)
@@ -80,18 +80,23 @@ func TestRawSegmentsV3ExactRestartBlockOnlyAndExplicitLocator(t *testing.T) {
 	if _, e = os.Stat(filepath.Join(a.dataDir, "indexes", "blocks", "bodies-v2")); !os.IsNotExist(e) {
 		t.Fatal("Raw wrote per-body files", e)
 	}
-	locator, e := openIndexStore(a.dataDir, "tx-locator")
-	if e != nil {
-		t.Fatal(e)
-	}
+	// The Table runner owns explicit transaction search. Do not reactivate
+	// the retired tx-locator consumer just to resolve a retained body.
+	mux := fieldTest(t, a)
+	tr := fieldSelect(t, a, locatorTransactions, 0, 1, false)
+	fieldPost(t, mux, fieldRunRequest{Action: "start", Tracks: []fieldRunTrack{tr}}, 200)
+	fieldWait(t, a, func(v *fieldRunView) bool { return v.State == "complete" })
+	fieldRestart(t, a)
 	for _, v := range views {
-		if e = locator.appendBlock(v, 0, "ephemeral"); e != nil {
-			t.Fatal(e)
+		want := v.Transactions[0]
+		hits, _, err := a.locatorSearch(t.Context(), locatorTransactions, want.TxID, nil)
+		if err != nil || len(hits) != 1 || hits[0].Height != v.Height || hits[0].Tx != 0 {
+			t.Fatal("explicit locator search", hits, err)
 		}
-	}
-	r, found, e := a.indexedTransaction(views[1].Transactions[0].TxID)
-	if e != nil || !found || !r.TransactionVerified || r.Height != 1 {
-		t.Fatal("explicit Locator lost retained body resolution", r, found, e)
+		r, err := a.readLocator(t.Context(), locatorQuery{ID: locatorTransactions, Height: &hits[0].Height, Tx: &hits[0].Tx, Verify: true})
+		if err != nil || r.Verification != "body_checked" || r.Transaction == nil || r.Transaction.TxID != want.TxID || r.Offset != want.wireOffset {
+			t.Fatal("explicit Locator lost retained body resolution", r, err)
+		}
 	}
 	rows, complete, e := rawSegmentInventory(context.Background(), a.dataDir)
 	if e != nil || !complete || len(rows) != 2 {
@@ -284,12 +289,31 @@ func TestRawSegmentsV3LegacyContinuationDoesNotMigrateOrBackfill(t *testing.T) {
 	if !bytes.Equal(before, after) {
 		t.Fatal("Raw continued by adding tx reverse rows")
 	}
-	r, found, e := a.indexedTransaction(views[0].Transactions[0].TxID)
-	if e != nil || !found || !r.TransactionVerified {
-		t.Fatal("legacy reverse compatibility lost", found, e)
+	// Check the old shard directly. Its data must still validate even though
+	// a retired Explorer request can no longer expose it as a new track.
+	txid := views[0].Transactions[0].TxID
+	records, e := s.bitcoinLocatorRecordsReadOnly(t.Context(), txid)
+	if e != nil || len(records) != 1 || records[0].Commit != old || records[0].Height != 0 || records[0].TxIndex != 0 {
+		t.Fatal("legacy reverse compatibility lost", records, e)
 	}
-	if _, found, e = a.indexedTransaction(views[1].Transactions[0].TxID); e != nil || found {
-		t.Fatal("legacy continuation backfilled modern Raw txs", found, e)
+	b, active, e := a.validatedLocatorBatch(t.Context(), s, records[0])
+	if e != nil || !active || b.Bitcoin == nil || !reusableBitcoinEvidence(b.Bitcoin) {
+		t.Fatal("legacy reverse pointer no longer resolves to checked evidence", active, e)
+	}
+	decoded, e := a.decodedIndexBlockContext(t.Context(), s, b)
+	if e != nil || len(decoded.Transactions) != 1 || decoded.Transactions[0].TxID != txid {
+		t.Fatal("legacy transaction resolution", e)
+	}
+	if newer, err := s.bitcoinLocatorRecordsReadOnly(t.Context(), views[1].Transactions[0].TxID); err != nil || len(newer) != 0 {
+		t.Fatal("legacy continuation backfilled modern Raw txs", newer, err)
+	}
+	for _, v := range views {
+		if hits, _, err := a.locatorSearch(t.Context(), locatorTransactions, v.Transactions[0].TxID, nil); err != nil || len(hits) != 0 {
+			t.Fatal("a raw-only profile acquired a Timeline search result", hits, err)
+		}
+	}
+	if now, err := os.ReadFile(shard); err != nil || !bytes.Equal(before, now) {
+		t.Fatal("legacy lookup modified the shard", err)
 	}
 	if _, e = os.Stat(filepath.Join(a.dataDir, "indexes", "blocks", "storage-v2.json")); !os.IsNotExist(e) {
 		t.Fatal("implicit migration root created", e)

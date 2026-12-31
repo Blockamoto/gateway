@@ -213,6 +213,29 @@ async function run(){
       assert.deepEqual((await ids()).sort(),base.slice().sort());
       const lib=await api('table/index-recipes');
       for(const [,id,title] of custom)assert.equal(lib.timeline.names[id],title);
+      // The new roles must feed each other's actions, including a genuine
+      // round trip to the original output with the local bodies available.
+      // After restart only the shared index is available for the saved row.
+      const lookup=el('tf-locator-dialog');
+      const act=label=>hit(lookup.getByRole('button',{name:label,exact:true}));
+      await hit(transactions.locator('.tf-output-row'));await lookup.waitFor();
+      await el('tf-locator-height').fill('9');await el('tf-locator-tx').fill('0');
+      await el('tf-locator-child').fill('0');await act('Look up');
+      await lookup.getByText(/Block 170 · TX 1 · input 0/).first().waitFor();
+      assert.match(await lookup.innerText(),/5,000,000,000 sats/);
+      assert.match(await lookup.innerText(),/41[0-9a-f]{130}ac/);
+      await screenshot('-saved-spend');
+      if(stage==='from-sources'){
+        await act('Read spending input');
+        await lookup.getByText('Previous TXID',{exact:true}).waitFor();
+        await act('Find previous transaction');
+        await lookup.getByText('Block 9 · TX 0',{exact:true}).waitFor();
+        await act('Read previous output 0');
+        await lookup.getByText('5,000,000,000 sats',{exact:true}).waitFor();
+        await act('View saved output row');
+        await lookup.getByText(/Block 170 · TX 1 · input 0/).first().waitFor();
+      }
+      await act('Close');
       const v=await api('table/utxo');
       assert.equal(v.height,170);assert.equal(v.rows,171);
       await hit(el('timeline-collapse'));

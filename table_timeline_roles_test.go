@@ -192,3 +192,171 @@ func TestRC12NoHiddenFallback(t *testing.T) {
 		}
 	}
 }
+
+// The same six assignments must support sparse historical ranges and a
+// single continuing Live job. No recipe copies or installed definitions.
+func runAssigned(t *testing.T, a *app, h http.Handler, from, to int64, live bool) string {
+	t.Helper()
+	req := fieldRunRequest{Action: "start", Previous: a.fieldRun.snapshot().ID}
+	for _, id := range []string{locatorTransactions, locatorInputs, locatorOutputs, locatorSpenders, transactionsValue, transactionsScript} {
+		req.Tracks = append(req.Tracks, fieldSelect(t, a, id, from, to, live))
+	}
+	fieldPost(t, h, req, 200)
+	state := "complete"
+	if live {
+		state = "following"
+	}
+	return waitAssigned(t, a, state, to)
+}
+
+func waitAssigned(t *testing.T, a *app, state string, to int64) string {
+	t.Helper()
+	return fieldWait(t, a, func(v *fieldRunView) bool {
+		if v.State != state || len(v.Tracks) != 6 {
+			return false
+		}
+		for _, r := range v.Tracks {
+			if r.Through != to {
+				return false
+			}
+		}
+		return true
+	}).ID
+}
+
+func TestRC12AssignedLiveAndGap(t *testing.T) {
+	a, _, blocks := readyFixture(t, 170)
+	a.sourcesOnly = true
+	h := fieldTest(t, a)
+	headers, err := os.ReadFile(a.headersPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fieldHeaders(t, a, headers, 169)
+	stateFillSources(t, a, blocks, 170)
+	for _, def := range authoredTimeline() {
+		assignTimeline(t, h, def, 200)
+	}
+	runAssigned(t, a, h, 9, 9, false)
+	row, err := a.savedOutput(t.Context(), 9, 0, 0)
+	if err != nil || row.Through == nil || *row.Through != 9 || row.State != "unknown" || row.Value == nil || *row.Value != 5000000000 {
+		t.Fatal("sparse output", row, err)
+	}
+	if c := currentReply(t, h, ""); c.Current || c.Rows != 0 {
+		t.Fatal("advanced across a gap", c)
+	}
+	job := runAssigned(t, a, h, 0, 169, true)
+	if c := currentReply(t, h, ""); !c.Current || c.Rows != 169 || c.Height != 169 {
+		t.Fatal("backfill", c)
+	}
+	row, err = a.savedOutput(t.Context(), 9, 0, 0)
+	if err != nil || row.State != "unspent" {
+		t.Fatal("unexpected initial coin", row, err)
+	}
+	installTableBody(t, a, blocks[170])
+	fieldHeaders(t, a, headers, 170)
+	if waitAssigned(t, a, "following", 170) != job {
+		t.Fatal("new job replaced Live")
+	}
+	row, err = a.savedOutput(t.Context(), 9, 0, 0)
+	if err != nil || row.State != "spent" || row.Spend == nil || row.Spend.Height != 170 || row.Spend.Tx != 1 {
+		t.Fatal("missing Live spend", row, err)
+	}
+	if c := currentReply(t, h, ""); !c.Current || c.Rows != 171 || c.Height != 170 || c.Total == nil || *c.Total != 850000000000 || c.Depth != 170 {
+		t.Fatal("wrong Live state", c)
+	}
+}
+
+// Exercise both historical duplicate transaction IDs and a witness block
+// through user-assigned public roles with deliberate gaps between ranges.
+func TestRC12AssignedArchive(t *testing.T) {
+	root := os.Getenv("GATEWAY_RC9_SAMPLE_ROOT")
+	if root == "" {
+		t.Skip("requires a read-only Bitcoin sample")
+	}
+	a, _, _ := readyFixture(t, 1)
+	a.sourcesOnly = true
+	ctx := t.Context()
+	headers, err := os.ReadFile(filepath.Join(root, "headers", "headers.bin"))
+	const modern int64 = 908657
+	if err != nil || len(headers) < int(modern+2)*80 {
+		t.Fatal("missing sample headers", err)
+	}
+	fieldHeaders(t, a, headers, int(modern+1))
+	a.primeHeaderStatus()
+	h := fieldTest(t, a)
+	for _, def := range authoredTimeline() {
+		assignTimeline(t, h, def, 200)
+	}
+	var block blockView
+	for _, height := range []int64{91880, 91842, 91812, 91722, modern} {
+		block = rc9ArchiveSample(t, height)
+		installTableBody(t, a, block.verifiedRaw)
+		runAssigned(t, a, h, height, height, false)
+	}
+	a.closeFieldRun()
+	if e := os.Rename(filepath.Join(a.dataDir, "indexes", "sources"), filepath.Join(a.dataDir, "offline")); e != nil {
+		t.Fatal(e)
+	}
+	// Reopen with no block, page, lookup, state or programme cache.
+	a = &app{dataDir: a.dataDir, headersPath: a.headersPath, sourcesOnly: true}
+	a.settings.NetworkDisabled = true
+	a.primeHeaderStatus()
+	h = fieldTest(t, a)
+	for _, at := range []int64{91722, 91812} {
+		next, _ := bip30ReplacementHeight(at)
+		original, e := a.savedOutput(ctx, at, 0, 0)
+		if e != nil || original.State != "replaced" || original.TxID == "" {
+			t.Fatal(at, original, e)
+		}
+		replacement, e := a.savedOutput(ctx, next, 0, 0)
+		if e != nil || replacement.TxID != original.TxID || replacement.State != "unknown" {
+			t.Fatal(next, replacement, e)
+		}
+		matches, _, e := a.locatorSearch(ctx, locatorTransactions, original.TxID, nil)
+		if e != nil || len(matches) != 2 || matches[0].Height != at || matches[1].Height != next {
+			t.Fatal("reused ID", at, matches, e)
+		}
+	}
+	checked := 0
+	for i, tx := range block.Transactions {
+		if !tx.Segwit || tx.Coinbase || tx.TxID == tx.WTxID {
+			continue
+		}
+		j := len(tx.Outputs) - 1
+		output := tx.Outputs[j]
+		r, e := a.savedOutput(ctx, modern, i, j)
+		if e != nil || r.TxID != tx.TxID || r.Value == nil || *r.Value != output.ValueSats || r.Script == nil || *r.Script != output.ScriptPubKey {
+			t.Fatal("witness output", i, r, e)
+		}
+		height := modern
+		input := len(tx.Inputs) - 1
+		in := tx.Inputs[input]
+		hits, _, e := a.locatorSearch(ctx, locatorSpenders, in.PrevTxID, &in.PrevVout)
+		if e != nil || len(hits) != 1 || hits[0].Height != modern || hits[0].Tx != i || hits[0].Input == nil || *hits[0].Input != input {
+			t.Fatal("spending input", i, input, hits, e)
+		}
+		for _, test := range []struct {
+			id    string
+			child *int
+			want  int
+		}{
+			{locatorTransactions, nil, tx.wireOffset}, {locatorInputs, &input, in.wireOffset}, {locatorOutputs, &j, output.wireOffset},
+		} {
+			found, e := a.readLocator(ctx, locatorQuery{ID: test.id, Height: &height, Tx: &i, Child: test.child})
+			if e != nil || found.Verification != "location_only" || found.Offset != test.want {
+				t.Fatal("witness position", test.id, test.want, found, e)
+			}
+		}
+		checked++
+		if checked == 12 {
+			break
+		}
+	}
+	if checked != 12 {
+		t.Fatal("witness sample incomplete", checked)
+	}
+	if c := currentReply(t, h, ""); c.Current || c.Rows != 0 {
+		t.Fatal("sparse history produced state", c)
+	}
+}

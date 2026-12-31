@@ -116,7 +116,7 @@ def copy_prefix(source, profile, tip):
     print(f"Copied {count:,} raw frames in {len(parts)} files", flush=True)
 
 
-def run_tracks(api, headers, tip, ids=TRACKS):
+def run_tracks(api, headers, tip, ids=TRACKS, *, timeout=3 * 3600):
     def anchor(h):
         return hashlib.sha256(hashlib.sha256(headers[h*80:h*80+80]).digest()).digest()[::-1].hex()
     args = [dict(id=key, fields=["header", key], to=tip, to_hash=anchor(tip),
@@ -131,7 +131,7 @@ def run_tracks(api, headers, tip, ids=TRACKS):
             return
         assert job["state"] not in ("error", "paused", "blocked"), job
         now = time.monotonic()
-        assert now - begin < 3 * 3600, job
+        assert now - begin < timeout, job
         if now - last > 30:
             print(int(now - begin), "seconds", [i["through"] for i in job["tracks"]], flush=True)
             last = now
@@ -143,6 +143,12 @@ def state(api, tip, earliest=None):
     assert r["current"] and r["height"] == tip and r["derived"], r
     start = max(0, tip - 288) if earliest is None else earliest
     assert r["undo"] == tip - start and r["earliest"] == start, r
+    # Spot checks against independently replayed checkpoints. The optional
+    # TestRC12PublishedCoins additionally verifies every live key and value.
+    known = {170: (171, 850_000_000_000), 8760: (8344, 43_800_000_000_000),
+             100000: (71888, 499_990_000_000_000), 250000: (6802755, 1_149_986_480_131_183)}
+    if tip in known:
+        assert (r["rows"], r["total_sats"]) == known[tip], r
     return {k: r[k] for k in ("rows", "total_sats", "height", "block_hash", "undo")}
 
 
@@ -162,7 +168,7 @@ def invoke(client, *args):
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
-def exercise(client, root, archive, tip):
+def exercise(client, root, archive, tip, timeout):
     folder = root / "probe"
     folder.mkdir()
     exe = folder / ("GatewayClient.exe" if os.name == "nt" else "gateway-client")
@@ -211,7 +217,7 @@ def exercise(client, root, archive, tip):
             assert lib["output_columns"]["revision"] == expected["output_columns"]
         if not archive:
             TEST["capture"](api, tip)
-        run_tracks(api, headers, tip)
+        run_tracks(api, headers, tip, timeout=timeout)
         before = state(api, tip)
         script = check_rows(api)
         print("PASS indexed", before, flush=True)
@@ -253,7 +259,10 @@ if __name__ == "__main__":
     parser.add_argument("--work", type=Path)
     parser.add_argument("--archive", type=Path)
     parser.add_argument("--through", type=int, default=170)
+    parser.add_argument("--timeout", type=int, default=10800, help="Maximum seconds for the initial build")
     args = parser.parse_args()
+    if args.timeout < 1:
+        parser.error("Timeout must be positive")
     if not __debug__:
         parser.error("Assertions must be enabled")
     if not 170 <= args.through <= 250000 or not args.archive and args.through != 170:
@@ -263,8 +272,8 @@ if __name__ == "__main__":
         if args.archive and root.is_relative_to(args.archive.resolve()):
             parser.error("Use a workspace outside the archive")
         root.mkdir(parents=True)
-        report = exercise(args.client, root, args.archive, args.through)
+        report = exercise(args.client, root, args.archive, args.through, args.timeout)
         (root / "result.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     else:
         with tempfile.TemporaryDirectory(prefix="gateway-shared-") as tmp:
-            exercise(args.client, Path(tmp), args.archive, args.through)
+            exercise(args.client, Path(tmp), args.archive, args.through, args.timeout)

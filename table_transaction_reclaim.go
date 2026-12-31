@@ -28,16 +28,13 @@ func (t *txRangeWrite) planSpends(runs []locatorPiece, fresh *locatorPart, split
 	return append(keep, local...), work
 }
 
-func (t *txRangeWrite) publishSpends(ctx context.Context, prior locatorHead) error {
+func (t *txRangeWrite) publishLookups(ctx context.Context, prior, h locatorHead) error {
 	if err := t.flush(ctx); err != nil {
 		return err
 	}
-	live := make(map[string]bool)
-	h := &t.book.Spends
-	for _, group := range [][]locatorPiece{h.Pieces, h.Runs} {
-		for _, r := range group {
-			live[r.Name] = true
-		}
+	live, err := t.book.locatorSections()
+	if err != nil {
+		return err
 	}
 	dirty := make(map[int64]bool)
 	for _, group := range [][]locatorPiece{prior.Pieces, prior.Runs} {
@@ -51,7 +48,7 @@ func (t *txRangeWrite) publishSpends(ctx context.Context, prior locatorHead) err
 	if len(dirty) == 0 {
 		return t.commit(ctx)
 	}
-	return t.rewrite(ctx, dirty, func(s txSlot) bool { return s.kind != txBoundaries && s.kind != txSearch || live[s.name] }, len(live) == 0 || len(h.Pieces) > 0 && h.Pieces[len(h.Pieces)-1].Keep != 0)
+	return t.rewrite(ctx, dirty, func(s txSlot) bool { return s.kind != txBoundaries && s.kind != txSearch || live[s.name] }, len(h.Pieces) == 0 || h.Pieces[len(h.Pieces)-1].Keep != 0)
 }
 
 // Active runs sometimes replace a small number of sorted pages. Batch the
@@ -83,7 +80,10 @@ func (t *txRangeWrite) rewrite(ctx context.Context, dirty map[int64]bool, keep f
 			if err := t.noteRanges(ctx, v); err != nil {
 				return err
 			}
-			i := t.book.rangeIndex(v.First)
+			i := t.book.partIndex(v)
+			if i < 0 {
+				return errTableSegmentDamage
+			}
 			t.book.Ranges = slices.Delete(t.book.Ranges, i, i+1)
 		} else {
 			if e = t.retain(ctx, v, slots); e != nil {
@@ -104,7 +104,8 @@ func (t *txRangeWrite) retain(ctx context.Context, v txRange, slots []txSlot) er
 	}
 	defer source.Close()
 	sort.Slice(slots, func(i, j int) bool { return slots[i].offset < slots[j].offset })
-	if _, e = t.startVolume(ctx, v.First, v.Last, true); e != nil {
+	out, e := t.startPart(ctx, v.First, v.Last, false, &v)
+	if e != nil {
 		return e
 	}
 	sums := make(map[string]string, len(slots))
@@ -127,7 +128,7 @@ func (t *txRangeWrite) retain(ctx context.Context, v txRange, slots []txSlot) er
 	if err := t.flush(ctx); err != nil {
 		return err
 	}
-	current := t.book.Ranges[t.book.rangeIndex(v.First)]
+	current := out.v
 	f, err := t.p.openVolume(current)
 	if err != nil {
 		return err

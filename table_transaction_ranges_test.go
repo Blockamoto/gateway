@@ -12,7 +12,7 @@ import (
 // Standalone codec tests create synthetic pieces without a locator head.
 // Put them through the same physical writer used by the actual head.
 func publishTestPiece(ctx context.Context, r *locatorPiece, p tableStorePin, id string, parts []*locatorPart) error {
-	if !p.sharedSpends(id) {
+	if !p.packedLocator(id) {
 		return r.publish(ctx, p, id, parts)
 	}
 	w, err := p.beginRangeWrite()
@@ -38,7 +38,7 @@ func testTxSpan(t *testing.T, p tableStorePin, name string, from int64, kind byt
 }
 func testLocatorSpan(t *testing.T, p tableStorePin, id string, r locatorPiece) (string, int64, int64) {
 	t.Helper()
-	if p.sharedSpends(id) {
+	if p.packedLocator(id) {
 		return testTxSpan(t, p, r.Name, r.From, r.sectionKind())
 	}
 	name := locatorPath(p, id, r.Name+".loc")

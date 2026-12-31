@@ -115,12 +115,12 @@ func (r locatorPiece) open(p tableStorePin, id string) (*locatorPart, error) {
 		io.Closer
 	}
 	var err error
-	if p.sharedSpends(id) {
+	if p.packedLocator(id) {
 		if err = p.pinTransactions(); err != nil {
 			return nil, err
 		}
 		if p.book.Format == transactionsFormat {
-			f, err = p.openSpendsSection(r)
+			f, err = p.openLocatorSection(id, r)
 			if err != nil {
 				return nil, err
 			}

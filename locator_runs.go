@@ -163,7 +163,7 @@ func (h locatorHead) visitSearch(ctx context.Context, p tableStorePin, key []byt
 	if len(key) < 4 || len(key) != locatorKeyWidth(h.ID) {
 		return errLocatorDamage
 	}
-	if p.sharedSpends(h.ID) {
+	if p.packedLocator(h.ID) {
 		if e := p.pinTransactions(); e != nil {
 			return e
 		}

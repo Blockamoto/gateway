@@ -155,9 +155,7 @@ func TestOutputJoinedHistory(t *testing.T) {
 				}
 			}
 			if shared {
-				if e = os.Rename(locatorPath(p, locatorTransactions, ""), filepath.Join(a.dataDir, "tx-offline")); e != nil {
-					t.Fatal(e)
-				}
+				detachLookup(t, p, locatorTransactions)
 				r, e = a.savedOutput(ctx, 9, 0, 0)
 				if e != nil || r.State != "unknown" || r.Spend != nil || r.Value == nil || r.Script == nil || r.TxID != "" {
 					t.Fatal("missing dependency", r, e)

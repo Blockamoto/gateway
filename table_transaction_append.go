@@ -17,11 +17,12 @@ import (
 // a column and shape, or a Spends directory and its search pages. Each batch
 // is independently recoverable. The common coverage advances only after both.
 type txRangeWrite struct {
-	p       tableStorePin
-	book    transactionsBook
-	open    map[int64]*txOutput
-	proof   *txChangeProof
-	pending txPending
+	p         tableStorePin
+	book      transactionsBook
+	open      map[int64]*txOutput
+	proof     *txChangeProof
+	pending   txPending
+	partLimit int64
 }
 
 type txOutput struct {
@@ -47,7 +48,7 @@ func (p tableStorePin) beginRangeWrite() (*txRangeWrite, error) {
 	if e = p.recoverRanges(context.Background(), b); e != nil {
 		return nil, e
 	}
-	return &txRangeWrite{p: p, book: b, open: make(map[int64]*txOutput)}, nil
+	return &txRangeWrite{p: p, book: b, open: make(map[int64]*txOutput), partLimit: txPartBytes}, nil
 }
 
 func newTxRange(first, last int64) txRange {
@@ -55,12 +56,16 @@ func newTxRange(first, last int64) txRange {
 	rand.Read(id[:])
 	return txRange{First: first, Last: last, Generation: hex.EncodeToString(id[:]), Size: txFileHeader}
 }
-func (t *txRangeWrite) startVolume(ctx context.Context, first, last int64, replace bool) (*txOutput, error) {
+func (t *txRangeWrite) startVolume(ctx context.Context, first, last int64, rotate bool) (*txOutput, error) {
+	return t.startPart(ctx, first, last, rotate, nil)
+}
+
+func (t *txRangeWrite) startPart(ctx context.Context, first, last int64, rotate bool, replace *txRange) (*txOutput, error) {
 	if first < 0 || last < first || last > 1<<31-1 {
 		return nil, errTableSegmentDamage
 	}
 	if out := t.open[first]; out != nil {
-		if out.v.Last != last || replace {
+		if out.v.Last != last || replace != nil || rotate {
 			return nil, errTableSegmentDamage
 		}
 		return out, nil
@@ -87,7 +92,21 @@ func (t *txRangeWrite) startVolume(ctx context.Context, first, last int64, repla
 	if exists && (b.Ranges[i].First != first || b.Ranges[i].Last != last) {
 		return nil, errTableSegmentDamage
 	}
-	if exists && !replace {
+	if replace != nil {
+		i = b.partIndex(*replace)
+		if i < 0 || !exists || replace.First != first || replace.Last != last || rotate {
+			return nil, errTableSegmentDamage
+		}
+	} else if exists {
+		for i+1 < len(b.Ranges) && b.Ranges[i+1].First == first {
+			i++
+		}
+		if rotate {
+			i++
+			exists = false
+		}
+	}
+	if exists && replace == nil {
 		v = b.Ranges[i]
 		d, err = p.volumeDirectory(v)
 		if err != nil {
@@ -192,22 +211,53 @@ func (t *txRangeWrite) append(ctx context.Context, s txSlot, upper int64, measur
 	if err != nil {
 		return err
 	}
-	if old, ok := o.find(s.name); ok {
+	old, ok := o.find(s.name)
+	source := o.f
+	if !ok {
+		v, other, found, e := t.book.findSection(t.p, s.from, s.name, o.v.Generation, nil)
+		if e != nil {
+			return e
+		}
+		if found {
+			source, e = t.p.openVolume(v)
+			if e != nil {
+				return e
+			}
+			defer source.Close()
+			old, ok = other, true
+		}
+	}
+	if ok {
 		if s.kind != old.kind || s.kind != txShape && (s.from != old.from || s.to != old.to) || old.size != upper || s.kind >= txBoundaries {
 			return errTableSegmentDamage
 		}
-		if e := old.check(o.f); e != nil {
+		if e := old.check(source); e != nil {
 			return e
 		}
 		raw := make([]byte, old.size)
-		if _, e := o.f.ReadAt(raw, old.offset+txFrameBytes); e != nil || recipeStoreHash(raw) != s.name {
+		if _, e := source.ReadAt(raw, old.offset+txFrameBytes); e != nil || recipeStoreHash(raw) != s.name {
 			return errTableSegmentDamage
 		}
 		return nil
 	}
+	// A frame never straddles a part. Reserve enough room for the directory
+	// leaf as well. Rotation publishes together with the incoming section.
 	n := upper + txFrameBytes
 	if len(o.v.Tail)+txSlotBytes == txPageBytes {
 		n += txFrameBytes + txPageBytes
+	}
+	if o.v.Size+n > t.partLimit {
+		if t.partLimit < txFileHeader+upper+txFrameBytes || o.v.Size == txFileHeader {
+			return errTableSegmentDamage
+		}
+		if err = t.flush(ctx); err != nil {
+			return err
+		}
+		o, err = t.startVolume(ctx, first, last, true)
+		if err != nil {
+			return err
+		}
+		n = upper + txFrameBytes
 	}
 	if err = t.p.checkSpace(t.p.rangesRoot(), n); err != nil {
 		return err
@@ -240,6 +290,10 @@ func (t *txRangeWrite) append(ctx context.Context, s txSlot, upper int64, measur
 		return err
 	}
 	o.added[s.name] = s
+	// Expose the individual unpublished frames to the fault-injection observer.
+	if t.proof == nil && t.p.observeTemp != nil {
+		t.p.observeTemp(o.f.Name(), s.name)
+	}
 	if s.kind == txTablePage {
 		v.Tables = append(v.Tables, s.name)
 	}
@@ -323,8 +377,8 @@ func (t *txRangeWrite) flush(ctx context.Context) error {
 		if err != nil || !windowRegularFile(st) || st.Size() != out.v.Size {
 			return errTableSegmentDamage
 		}
-		i := t.book.rangeIndex(first)
-		if i == len(t.book.Ranges) || t.book.Ranges[i].First != first {
+		i := t.book.partIndex(out.v)
+		if i < 0 {
 			return errTableSegmentDamage
 		}
 		t.book.Ranges[i] = out.v

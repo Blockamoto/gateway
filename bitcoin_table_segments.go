@@ -408,7 +408,7 @@ func (a *app) collectSegment(ctx context.Context, h tableSegmentHead, limit, max
 	to := min(h.Plan.To, from+int64(maxBlocks)-1)
 	// No new native chunk straddles two physical height ranges. A shared
 	// projection uses exactly the same bounded prefix for all participants.
-	if h.transactionColumns() || hasNativeSpends(ctx) {
+	if h.transactionColumns() || hasRangeProjection(ctx) {
 		cut, e := a.transactionRangeEnd(from)
 		if e != nil {
 			return nil, "", e

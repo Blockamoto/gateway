@@ -37,7 +37,11 @@ func streamSave(t *testing.T, h http.Handler, d streamDefinition) streamCard {
 	var c streamCard
 	q := streamQuery{Action: "check", Definition: &d}
 	streamCall(t, h, "", q, 200, &c)
-	if c.Reviewed || !strings.Contains(c.Path, "/"+copyDirectory+"/"+revisionFolder(c.Revision)+"/") || !recipeStoreHashValid(c.Contract) {
+	matches := strings.Contains(c.Path, "/"+copyDirectory+"/"+revisionFolder(c.Revision)+"/")
+	if isLocator(c.ID) {
+		matches = strings.HasSuffix(c.Path, "/"+transactionsDirectory+"/ranges")
+	}
+	if c.Reviewed || !matches || !recipeStoreHashValid(c.Contract) {
 		t.Fatal("bad copy", c)
 	}
 	q.Action = "save"
@@ -165,6 +169,10 @@ func TestRC11RecipeSharedRunAndRestart(t *testing.T) {
 	v := streamWait(t, a, "following")
 	fieldWait(t, a, func(v *fieldRunView) bool { return v.State == "following" })
 	p := windowPin(t, a)
+	book, err := p.transactionBook()
+	if err != nil || len(book.Ranges) != 1 || len(book.Lookups) != 7 || len(book.Columns) == 0 || len(book.Spends.Runs) == 0 {
+		t.Fatal("expected one physical range for the 4 built-in and 4 private locator tracks and output history", len(book.Lookups), len(book.Ranges), err)
+	}
 	var reopened streamLibrary
 	streamCall(t, mux, "", nil, 200, &reopened)
 	if len(reopened.Programs) != 10 {
@@ -197,6 +205,8 @@ func TestRC11RecipeSharedRunAndRestart(t *testing.T) {
 		if e != nil {
 			t.Fatal(id, e)
 		}
+		requirePackedLocator(t, p, head)
+		requirePackedLocator(t, other, copied)
 		for h := int64(0); h <= 170; h++ {
 			target, e := a.blockHashTarget(h)
 			if e != nil {

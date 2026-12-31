@@ -86,9 +86,9 @@ func readLocatorHead(p tableStorePin, id string) (locatorHead, error) {
 	if !isLocator(id) {
 		return h, errLocatorDamage
 	}
-	if p.sharedSpends(id) {
+	if p.packedLocator(id) {
 		b, e := p.transactionBook()
-		return b.Spends, e
+		return b.lookup(id, p.revisionFor(id)), e
 	}
 	data, err := recipeStoreReadBounded(locatorPath(p, id, "head.json"), locatorHeadLimit)
 	if errors.Is(err, os.ErrNotExist) {
@@ -224,7 +224,7 @@ func (h locatorHead) replaceAt(ctx context.Context, p tableStorePin, keep []loca
 	if current.Revision != h.Revision {
 		return fmt.Errorf("locator coverage changed. Review this track again")
 	}
-	if p.sharedSpends(h.ID) {
+	if p.packedLocator(h.ID) {
 		w, e := p.beginRangeWrite()
 		if e != nil {
 			return e
@@ -336,8 +336,8 @@ func (h locatorHead) replaceAt(ctx context.Context, p tableStorePin, keep []loca
 		return fmt.Errorf("too many separate locator ranges. Review the selected coverage")
 	}
 	if p.txWrite != nil {
-		p.txWrite.book.Spends = next
-		return p.txWrite.publishSpends(ctx, h)
+		p.txWrite.book.putLookup(next, p.revisionFor(h.ID))
+		return p.txWrite.publishLookups(ctx, h, next)
 	}
 	if err = p.publishLocatorHead(ctx, next, raw, h.Revision); err != nil {
 		return err
@@ -431,7 +431,7 @@ func (h locatorHead) append(ctx context.Context, p tableStorePin, t fieldRunTrac
 			return fmt.Errorf("locator range already saved")
 		}
 	}
-	if p.sharedSpends(h.ID) {
+	if p.packedLocator(h.ID) {
 		b, e := p.transactionBook()
 		if e != nil {
 			return e

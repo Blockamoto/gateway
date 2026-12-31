@@ -82,7 +82,7 @@ func (prog *indexProgram) card(reviewed bool) streamCard {
 	path := statePath(p)
 	if isLocator(prog.id) {
 		path = locatorPath(p, prog.id, "")
-		if p.sharedSpends(prog.id) {
+		if p.packedLocator(prog.id) {
 			path = p.rangesRoot()
 		}
 	}

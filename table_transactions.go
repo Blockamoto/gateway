@@ -23,7 +23,7 @@ import (
 
 const transactionsDirectory = "transactions-v1"
 const transactionsFile = "transactions.idx"
-const transactionsFormat = 2
+const transactionsFormat = 3
 const transactionBookLimit = locatorHeadLimit + (2 * tableSegmentMaxHeads * tableSegmentMaxHeadBytes) + 4096
 
 type transactionsBook struct {
@@ -31,6 +31,7 @@ type transactionsBook struct {
 	Genesis  string
 	Layout   string
 	Spends   locatorHead
+	Lookups  []historyOwner `json:",omitempty"`
 	Columns  []tableSegmentHead
 	Ranges   []txRange      `json:",omitempty"`
 	History  *outputHistory `json:",omitempty"`
@@ -90,7 +91,7 @@ func (b *transactionsBook) valid() bool {
 	}
 	if (b.Format != transactionsFormat && b.Format != 1) || !b.validRanges() || b.Format == 1 && len(b.Ranges) != 0 || b.Genesis != genesisHashDisplay || b.Layout != transactionsLayout() ||
 		len(b.Columns) > 2*tableSegmentMaxHeads || b.Spends.ID != locatorSpenders ||
-		b.Revision != b.digest() || !b.Spends.valid() {
+		b.Revision != b.digest() || !b.Spends.valid() || !b.validLookups() {
 		return false
 	}
 	var last string
@@ -181,7 +182,7 @@ func (p tableStorePin) publishTransactions(ctx context.Context, b *transactionsB
 	}
 	marker := filepath.Join(p.transactionsRoot(), "catalogued")
 	if _, e = os.Lstat(marker); errors.Is(e, os.ErrNotExist) {
-		return p.save(ctx, marker, []byte("Gateway Transactions 2\n"))
+		return p.save(ctx, marker, []byte("Gateway shared index 3\n"))
 	}
 	return e
 }
@@ -246,14 +247,14 @@ func (p tableStorePin) windowHeadCatalogue(ctx context.Context) (tableWindowCata
 }
 
 func (p tableStorePin) publishLocatorHead(ctx context.Context, h locatorHead, raw []byte, before string) error {
-	if !p.sharedSpends(h.ID) {
+	if !p.packedLocator(h.ID) {
 		return p.save(ctx, locatorPath(p, h.ID, "head.json"), raw)
 	}
 	return p.updateTransactions(ctx, func(b *transactionsBook) error {
-		if b.Spends.Revision != before {
+		if b.lookup(h.ID, p.revisionFor(h.ID)).Revision != before {
 			return errLocatorDamage
 		}
-		b.Spends = h
+		b.putLookup(h, p.revisionFor(h.ID))
 		return nil
 	})
 }

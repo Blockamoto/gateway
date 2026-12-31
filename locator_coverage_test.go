@@ -9,7 +9,8 @@ import (
 )
 
 func TestLocatorCoverageDirectory(t *testing.T) {
-	p := tableStorePin{path: t.TempDir()}
+	// Exercise the loose-file compatibility reader directly.
+	p := tableStorePin{path: t.TempDir(), legacyTransactions: true}
 	h := locatorHead{ID: locatorTransactions}
 	ctx := t.Context()
 	if e := h.checkFiles(ctx, p); e != nil {

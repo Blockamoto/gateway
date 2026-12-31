@@ -44,7 +44,7 @@ func TestLocatorBandPublicationRecovery(t *testing.T) {
 	defer cancel()
 	files := 0
 	fault.observeTemp = func(path, name string) {
-		if filepath.Ext(path) == ".loc" {
+		if filepath.Ext(path) == ".gwt" {
 			files++
 			if files == 4 {
 				cancel()
@@ -71,10 +71,7 @@ func TestLocatorBandPublicationRecovery(t *testing.T) {
 	if e != nil || len(next.Runs) != locatorBands+1 {
 		t.Fatal("wrong replacement", len(next.Runs), e)
 	}
-	names, e := filepath.Glob(locatorPath(p, id, "*.loc"))
-	if e != nil || len(names) != len(next.Runs)+len(next.Pieces) {
-		t.Fatal("unpublished pieces not reclaimed", len(names), e)
-	}
+	requirePackedLocator(t, p, next)
 	for _, key := range q.Keys {
 		hits, _, e := a.locatorSearch(ctx, id, hex.EncodeToString(key[:32]), nil)
 		if e != nil || len(hits) != 1 || hits[0].Height != int64(binary.BigEndian.Uint32(key[32:])) || hits[0].Tx != int(binary.BigEndian.Uint16(key[36:])) {

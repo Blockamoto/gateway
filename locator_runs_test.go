@@ -62,7 +62,7 @@ func TestLocatorConsolidatedSparseIDs(t *testing.T) {
 	defer cancel()
 	n := 0
 	fault.observeTemp = func(path, name string) {
-		if filepath.Ext(path) == ".loc" {
+		if filepath.Ext(path) == ".gwt" {
 			n++
 			if n == 2 {
 				cancel()
@@ -83,25 +83,18 @@ func TestLocatorConsolidatedSparseIDs(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	files, _ := filepath.Glob(locatorPath(p, id, "*.loc"))
-	var disk int64
-	for _, file := range files {
-		st, e := os.Stat(file)
-		if e != nil {
-			t.Fatal(e)
-		}
-		disk += st.Size()
-	}
+	disk := requirePackedLocator(t, p, saved)
 	states, e := a.locatorInventory(ctx)
-	if e != nil || states[0].Bytes != disk || len(files) != len(saved.Pieces)+len(saved.Runs) {
+	if e != nil || states[0].Bytes != disk {
 		t.Fatal("unaccounted files", disk, states, e)
 	}
 	if e = saved.replace(ctx, p, nil, nil); e != nil {
 		t.Fatal(e)
 	}
-	files, _ = filepath.Glob(locatorPath(p, id, "*.loc"))
-	if len(files) != 0 {
-		t.Fatal("search runs survived removal", files)
+	clean, e := p.transactionBook()
+	files, _ := filepath.Glob(filepath.Join(p.rangesRoot(), "*.gwt"))
+	if e != nil || len(clean.Ranges) != 0 || len(files) != 0 {
+		t.Fatal("search runs survived removal", files, e)
 	}
 }
 
@@ -181,6 +174,8 @@ func TestLocatorTopDirectory(t *testing.T) {
 	a, _, _ := readyFixture(t, 1)
 	p := windowPin(t, a)
 	p.live = false
+	// This sparse test file spans a million heights and has no production catalogue.
+	p.legacyTransactions = true
 	id := locatorTransactions
 	pages := locatorDirectoryFanout*locatorDirectoryFanout + 1
 	r := locatorPiece{Search: true, Rows: int64(pages * locatorPageRows), From: 0, To: 1000000, Name: indexDigest("top directory")}
@@ -310,7 +305,7 @@ func TestLocatorSequentialMergeChecksEveryPage(t *testing.T) {
 				t.Fatal("cursor did not end", err)
 			}
 			// Damage the final page of an original source. The failed merge
-			// must never publish a new .loc file or replace the good one.
+			// must never publish a new section or replace the good one.
 			name, offset, _ := testLocatorSpan(t, p, id, parts[3].locatorPiece)
 			f, err := os.OpenFile(name, os.O_WRONLY, 0)
 			if err != nil {
@@ -324,7 +319,7 @@ func TestLocatorSequentialMergeChecksEveryPage(t *testing.T) {
 			if err = publishTestPiece(t.Context(), &out, p, id, parts); !errors.Is(err, errLocatorDamage) {
 				t.Fatal("accepted damaged source", err)
 			}
-			if p.sharedSpends(id) {
+			if p.packedLocator(id) {
 				if _, e := p.section(out.Name, out.From, txSearch); e == nil {
 					t.Fatal("published corrupt output")
 				}

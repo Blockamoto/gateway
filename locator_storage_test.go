@@ -78,14 +78,14 @@ func TestLocatorCompactAndRecover(t *testing.T) {
 	if err != nil || len(matches) != 1 || matches[0].Height != 170 || matches[0].Tx != 1 {
 		t.Fatal(err, matches)
 	}
-	path := locatorPath(p, id, h.Pieces[0].Name+".loc")
+	path, off, size := testLocatorSpan(t, p, id, h.Pieces[0])
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// A flipped leaf affects only reads that depend on that leaf.
 	damaged := bytes.Clone(raw)
-	damaged[len(raw)-h.Pieces[0].directorySize(id)] ^= 1
+	damaged[off+size-int64(h.Pieces[0].directorySize(id))] ^= 1
 	if err = os.WriteFile(path, damaged, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -93,6 +93,59 @@ func TestLocatorCompactAndRecover(t *testing.T) {
 		t.Fatal(e)
 	}
 	if err = os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	w, err := p.beginRangeWrite()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := w.startVolume(ctx, txRangeStride, 2*txRangeStride-1, false)
+	if err != nil {
+		w.close()
+		t.Fatal(err)
+	}
+	abandonedPart := out.f.Name()
+	w.close()
+	retry, err := p.beginRangeWrite()
+	if err != nil {
+		t.Fatal(err)
+	}
+	retry.close()
+	if _, err := os.Stat(abandonedPart); !os.IsNotExist(err) {
+		t.Fatal("abandoned range not reclaimed", err)
+	}
+	if check, err := os.ReadFile(path); err != nil || !bytes.Equal(raw, check) {
+		t.Fatal("recovery altered live range", err)
+	}
+	requirePackedLocator(t, p, h)
+}
+
+func TestLocatorLegacyPending(t *testing.T) {
+	a, _, blocks := readyFixture(t, 1)
+	p := windowPin(t, a)
+	if err := os.MkdirAll(filepath.Join(p.programRoot(), locatorDirectory, "spenders"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	p = windowPin(t, a)
+	if !p.legacyTransactions {
+		t.Fatal("expected a legacy folder")
+	}
+	p.live = false
+	id := locatorTransactions
+	h, err := readLocatorHead(p, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = h.append(t.Context(), p, fieldRunTrack{ID: id, From: 0, To: 1}, locatorBatchForTest(t, blocks, id, 0, 1)); err != nil {
+		t.Fatal(err)
+	}
+	h, err = readLocatorHead(p, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, _, _ := testLocatorSpan(t, p, id, h.Pieces[0])
+	raw, err := os.ReadFile(path)
+	if err != nil {
 		t.Fatal(err)
 	}
 	unused := indexDigest("abandoned write")
@@ -232,7 +285,7 @@ func TestLocatorLargeDirectory(t *testing.T) {
 	item := locatorPiece{Search: true, Rows: raw.Rows, From: raw.From, To: raw.To}
 	item.Name = indexDigest("QA large lookup")
 	ctx := context.Background()
-	if err := item.publish(ctx, p, batch.ID, []*locatorPart{raw}); err != nil {
+	if err := publishTestPiece(ctx, &item, p, batch.ID, []*locatorPart{raw}); err != nil {
 		t.Fatal(err)
 	}
 	reader, err := item.open(p, batch.ID)

@@ -181,7 +181,7 @@ func TestLocatorCorruptionIsRejected(t *testing.T) {
 	ctx := context.Background()
 	h, _ := readLocatorHead(p, locatorOutputs)
 	r := h.Pieces[0]
-	path := locatorPath(p, h.ID, r.Name+".loc")
+	path, off, n := testLocatorSpan(t, p, h.ID, r)
 	orig, e := os.ReadFile(path)
 	if e != nil {
 		t.Fatal(e)
@@ -193,8 +193,8 @@ func TestLocatorCorruptionIsRejected(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	cases := map[int]int64{0: 168, len(orig) - 1: 168}
-	groupStart := len(locatorMagic)
+	cases := map[int]int64{int(off): 168, int(off+n) - 1: 168}
+	groupStart := int(off) + len(locatorMagic)
 	for height := r.From; height <= r.To; height++ {
 		group, err := reader.block(height)
 		if err != nil {

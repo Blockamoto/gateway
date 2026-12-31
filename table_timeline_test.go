@@ -316,18 +316,13 @@ func TestTimelineRunSharedProjectionRequiresLocatorEvidence(t *testing.T) {
 		}
 	}
 	check()
-	folder, detached := locatorPath(p, locatorTransactions, ""), filepath.Join(a.dataDir, "detached")
-	if err := os.Rename(folder, detached); err != nil {
-		t.Fatal(err)
-	}
+	restore := detachLookup(t, p, locatorTransactions)
 	fieldRestart(t, a)
 	row, err := a.savedOutput(t.Context(), 9, 0, 0)
 	if err != nil || row.State != "unknown" || row.Spend != nil || row.TxID != "" || row.Value == nil || row.Script == nil {
 		t.Fatal("missing evidence invented spend status or hid independent fields", row, err)
 	}
-	if err := os.Rename(detached, folder); err != nil {
-		t.Fatal(err)
-	}
+	restore()
 	check()
 }
 

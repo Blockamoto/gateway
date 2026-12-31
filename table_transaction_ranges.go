@@ -23,6 +23,7 @@ import (
 
 const (
 	txRangeStride   int64 = 4096
+	txPartBytes     int64 = (4 << 30) - 1
 	txRangeMagic          = "GWTXR01\n"
 	txFrameMagic          = "TXF1"
 	txFileHeader          = 48
@@ -44,7 +45,8 @@ type txRangePage struct {
 }
 
 // Old imports may have wider ranges to retain complete, already compressed
-// search runs. Ranges never overlap. The last height is a reservation, not a
+// search runs. Parts of the same interval are adjacent. Distinct intervals
+// cannot overlap. The last height is a reservation, not a
 // coverage claim. Individual field heads carry actual verified coverage.
 type txRange struct {
 	First, Last int64
@@ -91,7 +93,7 @@ func (s txSlot) valid(r txRange) bool {
 	case txTablePage:
 		return s.size <= tableSegmentPageSize*256 && s.fields == 0
 	case txBoundaries, txSearch:
-		return s.fields == outputSpend
+		return s.fields == outputSpend || s.fields == 0x10 || s.fields == 0x20 || s.fields == 0x40
 	case txDirectoryPage:
 		return s.size == txPageBytes && s.fields == 0
 	}
@@ -128,6 +130,18 @@ type txFileCache struct {
 func (b *transactionsBook) rangeIndex(height int64) int {
 	return sort.Search(len(b.Ranges), func(i int) bool { return b.Ranges[i].Last >= height })
 }
+
+// Each bounded part has a distinct filename. Reclaiming one part must
+// never replace the first (or last) sibling of the same interval by accident.
+func (b *transactionsBook) partIndex(v txRange) int {
+	for i := b.rangeIndex(v.First); i < len(b.Ranges) && b.Ranges[i].First == v.First; i++ {
+		if b.Ranges[i].Generation == v.Generation && b.Ranges[i].Last == v.Last {
+			return i
+		}
+	}
+	return -1
+}
+
 func (b *transactionsBook) rangeAt(height int64) (int64, int64) {
 	i := b.rangeIndex(height)
 	if i < len(b.Ranges) && b.Ranges[i].First <= height {
@@ -148,9 +162,10 @@ func (b *transactionsBook) validRanges() bool {
 	if len(b.Ranges) > 100000 {
 		return false
 	}
-	last := int64(-1)
+	first, last := int64(-1), int64(-1)
+	names := make(map[string]bool)
 	for _, v := range b.Ranges {
-		if v.First <= last || v.First > v.Last || v.Last > 1<<31-1 || len(v.Generation) != 16 || v.Size < txFileHeader+txFrameBytes || v.Size > 1<<48 ||
+		if v.First < 0 || v.First <= last && (v.First != first || v.Last != last) || names[v.Generation] || v.First > v.Last || v.Last > 1<<31-1 || len(v.Generation) != 16 || v.Size < txFileHeader+txFrameBytes || v.Size > txPartBytes ||
 			len(v.Tail)%txSlotBytes != 0 || len(v.Tail) >= txPageBytes || len(v.Pages) > 65536 || len(v.Pages)+len(v.Tail) == 0 {
 			return false
 		}
@@ -169,7 +184,8 @@ func (b *transactionsBook) validRanges() bool {
 			}
 			prev = page.Offset + txFrameBytes + txPageBytes
 		}
-		last = v.Last
+		first, last = v.First, v.Last
+		names[v.Generation] = true
 	}
 	return true
 }
@@ -283,17 +299,10 @@ func (p tableStorePin) section(name string, at int64, kind byte) (*txSection, er
 			return nil, e
 		}
 	}
-	b := p.book
-	i := b.rangeIndex(at)
-	if i == len(b.Ranges) || b.Ranges[i].First > at {
-		return nil, errTableSegmentDamage
-	}
-	v := b.Ranges[i]
-	d, e := p.volumeDirectory(v)
+	v, s, ok, e := p.book.findSection(p, at, name, "", nil)
 	if e != nil {
 		return nil, e
 	}
-	s, ok := d.entries[name]
 	if !ok || s.kind != kind || kind != txShape && kind != txTablePage && (at < s.from || at > s.to) {
 		return nil, errTableSegmentDamage
 	}
@@ -322,4 +331,38 @@ func (p tableStorePin) txReadBytes(name string, at int64, kind byte, limit int64
 		return nil, errTableSegmentDamage
 	}
 	return raw, nil
+}
+
+// Look up a frame within one logical range. A writer can skip its open
+// (potentially uncommitted) part. A batch check can share the verified
+// directories and avoid reopening every file for each saved locator piece.
+func (b *transactionsBook) findSection(p tableStorePin, at int64, name, skip string, verified map[int]*txFileDirectory) (txRange, txSlot, bool, error) {
+	for i := b.rangeIndex(at); i < len(b.Ranges) && b.Ranges[i].First <= at; i++ {
+		v := b.Ranges[i]
+		if skip == v.Generation {
+			continue
+		}
+		d := verified[i]
+		if d == nil {
+			if verified != nil {
+				f, err := p.openVolume(v)
+				if err != nil {
+					return txRange{}, txSlot{}, false, err
+				}
+				f.Close()
+			}
+			var err error
+			d, err = p.volumeDirectory(v)
+			if err != nil {
+				return txRange{}, txSlot{}, false, err
+			}
+			if verified != nil {
+				verified[i] = d
+			}
+		}
+		if s, ok := d.entries[name]; ok {
+			return v, s, true, nil
+		}
+	}
+	return txRange{}, txSlot{}, false, nil
 }

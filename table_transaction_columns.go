@@ -108,20 +108,20 @@ func (p tableStorePin) amountSpan(ctx context.Context, ref tableSegmentRef, key 
 	return nil
 }
 
-func (t *txRangeWrite) locator(ctx context.Context, r *locatorPiece, write func(io.Writer) error) error {
+func (t *txRangeWrite) locator(ctx context.Context, id string, r *locatorPiece, write func(io.Writer) error) error {
 	kind := txBoundaries
 	if r.Search {
 		kind = txSearch
 	}
-	s := txSlot{kind: kind, fields: outputSpend, name: r.Name, from: r.From, to: r.To}
-	return t.append(ctx, s, r.bytes(locatorSpenders), func() int64 { return r.bytes(locatorSpenders) }, write)
+	s := txSlot{kind: kind, fields: locatorRole(id), name: r.Name, from: r.From, to: r.To}
+	return t.append(ctx, s, r.bytes(id), func() int64 { return r.bytes(id) }, write)
 }
 
-func hasNativeSpends(ctx context.Context) bool {
+func hasRangeProjection(ctx context.Context) bool {
 	w, _ := ctx.Value(fieldWorkKey{}).(fieldWorkBoundary)
 	if w.group != nil {
 		for _, b := range w.group.batches {
-			if b.outputs != 0 {
+			if isLocator(b.ID) {
 				return true
 			}
 		}
@@ -148,44 +148,29 @@ func (a *app) transactionRangeEnd(from int64) (int64, error) {
 
 func (p tableStorePin) saveLocatorPiece(ctx context.Context, id string, r *locatorPiece, write func(io.Writer) error) error {
 	if p.txWrite != nil {
-		if !p.sharedSpends(id) {
+		if !p.packedLocator(id) {
 			return errLocatorDamage
 		}
-		return p.txWrite.locator(ctx, r, write)
+		return p.txWrite.locator(ctx, id, r, write)
 	}
-	if p.sharedSpends(id) {
+	if p.packedLocator(id) {
 		return errLocatorDamage
 	}
 	return p.publishMeasured(ctx, locatorPath(p, id, r.Name+".loc"), r.bytes(id), func() int64 { return r.bytes(id) }, write)
 }
 
-func (p tableStorePin) checkSpendsRanges(ctx context.Context, h locatorHead) error {
+func (p tableStorePin) checkLocatorRanges(ctx context.Context, h locatorHead) error {
 	volumes := make(map[int]*txFileDirectory)
 	for _, group := range [][]locatorPiece{h.Pieces, h.Runs} {
 		for _, r := range group {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			i := p.book.rangeIndex(r.From)
-			if i == len(p.book.Ranges) {
-				return errLocatorDamage
+			_, s, ok, err := p.book.findSection(p, r.From, r.Name, "", volumes)
+			if err != nil {
+				return err
 			}
-			d := volumes[i]
-			if d == nil {
-				v := p.book.Ranges[i]
-				f, e := p.openVolume(v)
-				if e != nil {
-					return e
-				}
-				f.Close()
-				d, e = p.volumeDirectory(v)
-				if e != nil {
-					return e
-				}
-				volumes[i] = d
-			}
-			s, ok := d.entries[r.Name]
-			if !ok || !r.matchesFrame(s) {
+			if !ok || !r.matchesFrame(h.ID, s) {
 				return errLocatorDamage
 			}
 		}
@@ -199,16 +184,16 @@ func (r locatorPiece) sectionKind() byte {
 	}
 	return txBoundaries
 }
-func (r locatorPiece) matchesFrame(s txSlot) bool {
-	return s.name == r.Name && s.kind == r.sectionKind() && s.from == r.From && s.to == r.To && s.size == r.bytes(locatorSpenders)
+func (r locatorPiece) matchesFrame(id string, s txSlot) bool {
+	return s.name == r.Name && s.kind == r.sectionKind() && s.from == r.From && s.to == r.To && s.fields == locatorRole(id) && s.size == r.bytes(id)
 }
 
-func (p tableStorePin) openSpendsSection(r locatorPiece) (*txSection, error) {
+func (p tableStorePin) openLocatorSection(id string, r locatorPiece) (*txSection, error) {
 	s, e := p.section(r.Name, r.From, r.sectionKind())
 	if e != nil {
 		return nil, e
 	}
-	if !r.matchesFrame(s.slot) {
+	if !r.matchesFrame(id, s.slot) {
 		s.Close()
 		return nil, errLocatorDamage
 	}

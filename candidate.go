@@ -2,7 +2,7 @@ package main
 
 // Both editions use the same engine. Only the profile preset changes for
 // the isolated rebuild exercise. A test binary can override the preset.
-var gatewayCandidate = "RC12"
+var gatewayCandidate = "RC13"
 
 func candidateStartsBlank() bool {
 	switch gatewayCandidate {

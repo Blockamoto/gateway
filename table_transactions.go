@@ -150,6 +150,14 @@ func (p tableStorePin) transactionBook() (transactionsBook, error) {
 	if err != nil {
 		return transactionsBook{}, err
 	}
+	// A warm reader must still detect a removed or modified file, even
+	// if its size and timestamp have not changed. Never cache a read
+	// permission or a filesystem decision.
+	if p.app != nil {
+		if c := p.app.catalogue.Load(); c != nil && c.book.SourcesOnly == p.fromSources() && bytes.Equal(c.canonical, raw) {
+			return c.book.clone(), nil
+		}
+	}
 	var b transactionsBook
 	if json.Unmarshal(raw, &b) != nil || b.SourcesOnly != p.fromSources() || !b.valid() {
 		return transactionsBook{}, fmt.Errorf("invalid or incompatible Transactions index: %w", errTableSegmentDamage)
@@ -157,6 +165,12 @@ func (p tableStorePin) transactionBook() (transactionsBook, error) {
 	canonical, _ := json.Marshal(b)
 	if !bytes.Equal(canonical, raw) {
 		return transactionsBook{}, errTableSegmentDamage
+	}
+	if p.app != nil {
+		// The decoded book belongs to the cache. Callers can stage
+		// edits without changing a later read of the same revision.
+		p.app.catalogue.Store(&checkedCatalogue{canonical: raw, book: b})
+		return b.clone(), nil
 	}
 	return b, nil
 }

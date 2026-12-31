@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"errors"
 	"os"
 	"testing"
 )
@@ -148,5 +150,143 @@ func TestRC12BoundedParts(t *testing.T) {
 	bad.Ranges[1] = bad.Ranges[0]
 	if bad.validRanges() {
 		t.Fatal("accepted duplicate file")
+	}
+}
+
+func TestRC12WarmCatalogue(t *testing.T) {
+	a, _, blocks := readyFixture(t, 170)
+	fieldTest(t, a)
+	stateFillSources(t, a, blocks, -1)
+	p := buildOutputTracks(t, a, 170, locatorTransactions, locatorInputs, locatorOutputs, locatorSpenders, transactionsValue, transactionsScript)
+	p.book = nil
+	a.catalogue.Store(nil)
+	for range 3 {
+		b, err := p.transactionBook()
+		if err != nil || !b.valid() || a.catalogue.Load() == nil || len(b.Lookups) != 3 || len(b.Ranges) != 1 || !b.hasOutputColumns() {
+			t.Fatal("read staged or incomplete data", err)
+		}
+		// Stress both the first cold return and subsequent cache hits.
+		b.Ranges[0].Generation = ""
+		b.Ranges[0].Tail[0] ^= 1
+		b.Lookups[0].Head.Pieces[0].Rows++
+		b.Spends.Pieces[0].From++
+		b.Columns[0].Tail[0].Hash = ""
+	}
+	// Same length and timestamp should never pass the identity check.
+	path := p.transactionsPath()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := bytes.Replace(raw, []byte("Revision"), []byte("Revisiox"), 1)
+	if bytes.Equal(changed, raw) {
+		t.Fatal("missing revision")
+	}
+	if err = os.WriteFile(path, changed, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = p.transactionBook(); !errors.Is(err, errTableSegmentDamage) {
+		t.Fatal("warm cache hid altered content", err)
+	}
+	if err = os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = p.transactionBook(); !errors.Is(err, errTableSegmentDamage) {
+		t.Fatal("warm cache hid missing directory", err)
+	}
+}
+
+func TestRC12CatalogueEditsIsolated(t *testing.T) {
+	b := transactionsBook{
+		Roles:   []streamManifest{{Definition: streamDefinition{Answers: optionAnswers{"retain": true}, Functions: []string{"original"}, Fields: map[string]string{"value": "1"}}}},
+		States:  []stateOwner{{ID: "active"}},
+		Results: []txResult{{Key: "before"}},
+		Columns: []tableSegmentHead{{Pages: []string{"a"}, Window: &tableLiveWindow{Owner: "balance", Pending: &tableWindowDrop{Anchor: "b"}}}},
+		Ranges:  []txRange{{Tables: []string{"v"}, Pages: []txRangePage{{Hash: "c"}}}},
+		Spends:  locatorHead{Runs: []locatorPiece{{Name: "x"}}},
+		History: &outputHistory{Through: 181},
+	}
+	digest := b.digest()
+	other := b.clone()
+	if digest != other.digest() {
+		t.Fatal("changed representation on read")
+	}
+	def := &other.Roles[0].Definition
+	def.Answers["retain"] = false
+	def.Functions[0] = "replacement"
+	def.Fields["value"] = "2"
+	other.States[0].ID = ""
+	other.Results[0].Key = ""
+	other.Columns[0].Pages[0] = ""
+	other.Columns[0].Window.Owner = ""
+	other.Columns[0].Window.Pending.Anchor = ""
+	other.Ranges[0].Tables[0] = ""
+	other.Ranges[0].Pages[0].Hash = ""
+	other.Spends.Runs[0].Name = ""
+	other.History.Through = 182
+	if b.digest() != digest {
+		t.Fatal("edits leaked into the original catalogue")
+	}
+}
+
+// Metadata shared during a read cannot authorize a different track's tip or
+// section. A subsequent status request must check the backing file again.
+func TestRC12CommonLocatorRead(t *testing.T) {
+	ctx := t.Context()
+	a, _, blocks := readyFixture(t, 170)
+	fieldTest(t, a)
+	stateFillSources(t, a, blocks, -1)
+	p := buildOutputTracks(t, a, 170, locatorTransactions, locatorInputs, locatorOutputs, locatorSpenders)
+	p.book = nil
+	name := func() string {
+		a.headerChainMu.RLock()
+		defer a.headerChainMu.RUnlock()
+		gatewayIndexFolderMu.RLock()
+		defer gatewayIndexFolderMu.RUnlock()
+		v, err := a.openBlockHashesLocked()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer v.close()
+		checks := locatorChecks{pin: p, chain: v}
+		in, err := checks.read(ctx, locatorInputs)
+		if err != nil || len(in.Pieces) == 0 {
+			t.Fatal(err)
+		}
+		out, err := checks.read(ctx, locatorOutputs)
+		if err != nil || len(out.Pieces) == 0 || len(checks.volumes) != 1 || len(checks.anchors) == 0 {
+			t.Fatal(err)
+		}
+		corrupt := out
+		corrupt.Pieces = []locatorPiece{out.Pieces[0]}
+		corrupt.Pieces[0].Tip = "incorrect tip"
+		if err = checks.coverage(ctx, corrupt); !errors.Is(err, errLocatorStale) {
+			t.Fatal("reused a neighbour's tip", err)
+		}
+		corrupt.Pieces[0] = out.Pieces[0]
+		corrupt.Pieces[0].Name = in.Pieces[0].Name
+		if err = checks.coverage(ctx, corrupt); !errors.Is(err, errLocatorDamage) {
+			t.Fatal("accepted a neighbour's section", err)
+		}
+		return p.rangePath(checks.pin.book.Ranges[0])
+	}()
+	if err := os.Rename(name, name+".offline"); err != nil {
+		t.Fatal(err)
+	}
+	inventory, err := a.locatorInventory(ctx)
+	if err != nil || len(inventory) != 4 {
+		t.Fatal(inventory, err)
+	}
+	for _, track := range inventory {
+		if track.State != "unavailable" {
+			t.Fatal("missing file was still reported available", track)
+		}
 	}
 }

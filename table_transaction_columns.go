@@ -198,8 +198,7 @@ func (p tableStorePin) saveLocatorPiece(ctx context.Context, id string, r *locat
 	return p.publishMeasured(ctx, locatorPath(p, id, r.Name+".loc"), r.bytes(id), func() int64 { return r.bytes(id) }, write)
 }
 
-func (p tableStorePin) checkLocatorRanges(ctx context.Context, h locatorHead) error {
-	volumes := make(map[int]*txFileDirectory)
+func (p tableStorePin) checkLocatorRanges(ctx context.Context, h locatorHead, volumes map[int]*txFileDirectory) error {
 	for _, group := range [][]locatorPiece{h.Pieces, h.Runs} {
 		for _, r := range group {
 			if err := ctx.Err(); err != nil {

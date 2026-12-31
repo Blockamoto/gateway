@@ -105,6 +105,19 @@ func recipeStoreReadBounded(path string, limit int64) ([]byte, error) {
 	if !info.Mode().IsRegular() || info.Size() < 0 || info.Size() > limit {
 		return nil, fmt.Errorf("recipe store file exceeds bound or is not regular")
 	}
+	// Avoid repeatedly growing and copying buffers for busy catalogues.
+	// Keep the allocation hint bounded even if the directory is damaged.
+	if n := info.Size(); n >= 4096 && n <= 16<<20 {
+		buf := make([]byte, n+1)
+		count, e := io.ReadFull(f, buf)
+		if e == io.ErrUnexpectedEOF && int64(count) == n {
+			return buf[:count], nil
+		}
+		if e != nil && e != io.ErrUnexpectedEOF && e != io.EOF {
+			return nil, e
+		}
+		return nil, fmt.Errorf("recipe store file extent changed")
+	}
 	b, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil {
 		return nil, err

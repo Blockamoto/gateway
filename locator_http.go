@@ -92,23 +92,21 @@ func (a *app) locatorInventory(ctx context.Context) ([]locatorStatus, error) {
 	}
 	defer v.close()
 	out := make([]locatorStatus, 0, len(locatorIDs))
+	checks := locatorChecks{pin: p, chain: v}
 	for _, id := range locatorIDs {
-		h, err := readLocatorHead(p, id)
+		h, err := checks.read(ctx, id)
 		s := locatorHead{ID: id}.status()
 		if err == nil {
-			err = h.checkCoverage(ctx, p, v)
-			if err == nil {
-				s = h.status()
-			} else if errors.Is(err, errLocatorStale) && p.sharedSpends(id) {
-				if err = p.pinTransactions(); err == nil {
-					err = p.withUndoPrefix(ctx, v, func(u undoColumnView) error {
-						s = h.recoveredStatus(u.through)
-						return nil
-					})
-					if err == nil {
-						out = append(out, s)
-						continue
-					}
+			s = h.status()
+		} else if errors.Is(err, errLocatorStale) && p.sharedSpends(id) {
+			if err = p.pinTransactions(); err == nil {
+				err = p.withUndoPrefix(ctx, v, func(u undoColumnView) error {
+					s = h.recoveredStatus(u.through)
+					return nil
+				})
+				if err == nil {
+					out = append(out, s)
+					continue
 				}
 			}
 		}

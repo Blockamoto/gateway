@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -26,6 +27,7 @@ type app struct {
 	recipeOutputs          tableStateSlot
 	currentOutputs         tableStateSlot
 	txFiles                txFileCache
+	catalogue              atomic.Pointer[checkedCatalogue]
 	mobileDNS              *mobileResolver
 	shippedHashes          []byte // immutable before workers start
 	tableBlockCache        tableBlockCache

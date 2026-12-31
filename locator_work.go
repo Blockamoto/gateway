@@ -11,23 +11,67 @@ import (
 // The existing field-run controller owns Play, pause, restart, Live, permission
 // to fetch and retention. There is no autonomous locator crawler. Input bytes
 // are shared by the tracks that actually approved this range and source.
+// One examination of the selected tracks holds both read locks. The
+// catalogue, header anchors and file directories are common to that
+// examination. Every owner still has to prove its own tips and sections.
+// Drop this object before releasing either lock.
+type locatorChecks struct {
+	pin     tableStorePin
+	chain   blockHashLookup
+	anchors map[int64]string
+	volumes map[int]*txFileDirectory
+}
+
+func (c *locatorChecks) read(ctx context.Context, id string) (locatorHead, error) {
+	if c.pin.packedLocator(id) {
+		if e := c.pin.pinTransactions(); e != nil {
+			return locatorHead{}, e
+		}
+	}
+	h, e := readLocatorHead(c.pin, id)
+	if e == nil {
+		e = c.coverage(ctx, h)
+	}
+	return h, e
+}
+
 func (h locatorHead) checkCoverage(ctx context.Context, p tableStorePin, v blockHashLookup) error {
+	c := locatorChecks{pin: p, chain: v}
+	return c.coverage(ctx, h)
+}
+
+func (c *locatorChecks) coverage(ctx context.Context, h locatorHead) error {
 	for _, part := range h.Pieces {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		t, err := v.at(part.To)
-		if err != nil || !t.LocalHeader || t.HashDisplay != part.Tip {
+		anchor, ok := c.anchors[part.To]
+		if !ok {
+			t, err := c.chain.at(part.To)
+			if err != nil || !t.LocalHeader {
+				return errLocatorStale
+			}
+			anchor = t.HashDisplay
+			if c.anchors == nil {
+				c.anchors = make(map[int64]string)
+			}
+			c.anchors[part.To] = anchor
+		}
+		if anchor != part.Tip {
 			return errLocatorStale
 		}
 	}
-	return h.checkFiles(ctx, p)
+	return c.files(ctx, h)
 }
 
-// Validate one directory snapshot per track. Rewalking every parent of
-// every piece on each turn gets progressively more expensive during catch-up.
 // The actual piece reader still checks its own path and verifies its bytes.
 func (h locatorHead) checkFiles(ctx context.Context, p tableStorePin) error {
+	c := locatorChecks{pin: p}
+	return c.files(ctx, h)
+}
+
+func (c *locatorChecks) files(ctx context.Context, h locatorHead) error {
+	p := c.pin
 	if len(h.Pieces)+len(h.Runs) == 0 {
 		return nil
 	}
@@ -39,7 +83,10 @@ func (h locatorHead) checkFiles(ctx context.Context, p tableStorePin) error {
 			return e
 		}
 		if p.book.Format == transactionsFormat {
-			return p.checkLocatorRanges(ctx, h)
+			if c.volumes == nil {
+				c.volumes = make(map[int]*txFileDirectory)
+			}
+			return p.checkLocatorRanges(ctx, h, c.volumes)
 		}
 	}
 	path := locatorPath(p, h.ID, "")
@@ -95,6 +142,7 @@ func (f *fieldRunner) readLocatorSources(ctx context.Context, v blockHashLookup)
 	if f.locators == nil {
 		f.locators = make(map[string]locatorHead)
 	}
+	checks := locatorChecks{pin: f.pin, chain: v}
 	for i := range f.view.Tracks {
 		t := &f.view.Tracks[i]
 		if !isLocator(t.ID) || t.State == "error" {
@@ -103,10 +151,7 @@ func (f *fieldRunner) readLocatorSources(ctx context.Context, v blockHashLookup)
 		if f.restored && trackRole(t.fieldRunTrack) == outputSpend && t.Owner == "" && !t.Secondary {
 			continue
 		}
-		h, err := readLocatorHead(f.pin, t.ID)
-		if err == nil {
-			err = h.checkCoverage(ctx, f.pin, v)
-		}
+		h, err := checks.read(ctx, t.ID)
 		if err != nil {
 			t.State = "error"
 			t.Message = err.Error()

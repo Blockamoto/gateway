@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -123,4 +124,58 @@ func locatorRole(id string) byte {
 		return 0x40
 	}
 	return 0
+}
+
+// Retain at most one validated directory per client. It carries no file
+// handles or information about the state of any range file or header.
+type checkedCatalogue struct {
+	canonical []byte
+	book      transactionsBook
+}
+
+func (b transactionsBook) clone() transactionsBook {
+	b.Roles = slices.Clone(b.Roles)
+	for i := range b.Roles {
+		d := &b.Roles[i].Definition
+		d.Answers = maps.Clone(d.Answers)
+		d.Functions = slices.Clone(d.Functions)
+		d.Fields = maps.Clone(d.Fields)
+	}
+	detach := func(h *locatorHead) {
+		h.Pieces = slices.Clone(h.Pieces)
+		h.Runs = slices.Clone(h.Runs)
+	}
+	detach(&b.Spends)
+	b.States = slices.Clone(b.States)
+	b.Lookups = slices.Clone(b.Lookups)
+	for i := range b.Lookups {
+		detach(&b.Lookups[i].Head)
+	}
+	b.Results = slices.Clone(b.Results)
+	b.Columns = slices.Clone(b.Columns)
+	for i := range b.Columns {
+		h := &b.Columns[i]
+		h.Pages = slices.Clone(h.Pages)
+		h.Tail = slices.Clone(h.Tail)
+		if h.Window != nil {
+			w := *h.Window
+			if w.Pending != nil {
+				d := *w.Pending
+				w.Pending = &d
+			}
+			h.Window = &w
+		}
+	}
+	b.Ranges = slices.Clone(b.Ranges)
+	for i := range b.Ranges {
+		r := &b.Ranges[i]
+		r.Tables = slices.Clone(r.Tables)
+		r.Pages = slices.Clone(r.Pages)
+		r.Tail = slices.Clone(r.Tail)
+	}
+	if b.History != nil {
+		h := *b.History
+		b.History = &h
+	}
+	return b
 }

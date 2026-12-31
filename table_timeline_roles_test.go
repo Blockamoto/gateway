@@ -140,7 +140,7 @@ func TestRC12FromSources(t *testing.T) {
 }
 
 func TestRC12NoHiddenFallback(t *testing.T) {
-	for _, i := range []int{0, 3, 4, 5} {
+	for i := range authoredTimeline() {
 		d := authoredTimeline()[i]
 		t.Run(d.Name, func(t *testing.T) {
 			a, _, blocks := readyFixture(t, 10)
@@ -151,6 +151,12 @@ func TestRC12NoHiddenFallback(t *testing.T) {
 			switch i {
 			case 0:
 				d.Fields["start"] = "header_bytes + 2 + prior_transactions_bytes"
+			case 1:
+				d.Fields["start"] += " + 1"
+				ids = []string{locatorInputs}
+			case 2:
+				d.Fields["start"] += " + 1"
+				ids = []string{locatorOutputs}
 			case 3:
 				d.Fields["include"] = "1"
 				ids = []string{locatorSpenders}

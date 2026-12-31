@@ -7,6 +7,15 @@ A user creates a track, chooses its rules and starts indexing. Gateway places th
 
 RC12 is the storage release candidate. RC13 is the isolated rebuild exercise. The test for RC13 is whether a user starting with Headers and Raw Blocks can reconstruct the other tracks using the editor. Keep those built-in tracks available in RC12 so the user has a reference to compare against.
 
+### RC13 readiness is an RC12 requirement
+
+Aim for zero engine, storage or interface changes between the two candidates. Only the starting profile should have to change. The later audit is a check for gaps. Any gaps already known belong in RC12.
+
+1. Start an isolated profile with the two sources and no preselected derived tracks, fields, results or inherited formulas. Preserve the ordinary RC12 profile and its reference definitions.
+2. From the public editor choose the row source, the result shape, keys, fields and functions. Build Transaction, Input and Output Locators, Spends, Value, Locking Script and the state rules. Generate Undo through the same state mechanism as for any other index.
+3. Bind user definitions to the real Timeline and its consumers. One transaction definition must support address-by-position and ID search. A saved Value or Locking Script must supply the output view, and a spending link must open its input. The state rules must feed the Chain State tab. Use ordinary Arm, Live, retention and recovery controls.
+4. Compare against the reference profile at the same checkpoint. Include gaps, reused transaction IDs, witness transactions, offline restart, rollback, replay and a new block. Report any remaining dependency on a built-in definition explicitly.
+
 ## One store, two ways to write
 
 | Part | What belongs here | What happens when a new block arrives |

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"./internal/updateapply"
 	"cmp"
 	"context"
 	"fmt"
@@ -149,7 +148,7 @@ func (c *globalCursor) index() error {
 			if m.Table != c.binding.Table || m.Field != c.filter || m.Source != src || m.pieceCount() != c.data.partCount() {
 				return errSecondaryShard
 			}
-			if err := updateapply.CheckPath(m.shardDir(p.pin)); err != nil {
+			if err := m.checkShardDir(p.pin); err != nil {
 				return err
 			}
 			c.lookup = m
@@ -315,7 +314,7 @@ func (c *globalCursor) load() error {
 			if piece.outside(seek) {
 				continue
 			}
-			hits, err := readSecondaryShard(p.ctx, m.shardDir(p.pin), m.binding(part.Revision), piece.Shard, seek, int(piece.Rows))
+			hits, err := readSecondaryShard(p.ctx, m.shardDir(p.pin), m.binding(part.Revision), piece.Shard, seek, int(piece.Rows), keyStore{p.pin, *m})
 			if err != nil {
 				return err
 			}

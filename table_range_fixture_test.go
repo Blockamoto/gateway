@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -113,5 +114,62 @@ func TestRC12ResultRemoval(t *testing.T) {
 	}
 	if row := runCall(t, again, results[1].route(), "", 200); row.State != "ready" || row.Values == nil {
 		t.Fatal("sibling lost", row)
+	}
+}
+
+func keyFixture(t *testing.T, p tableStorePin, key string) fixtureSection {
+	t.Helper()
+	b, e := p.transactionBook()
+	if e != nil {
+		t.Fatal(e)
+	}
+	i, ok := b.resultAt(key)
+	if !ok {
+		t.Fatal("missing lookup section", key)
+	}
+	return fixtureBlob(t, p, b.Results[i].Section)
+}
+func keyExists(t *testing.T, p tableStorePin, key string) bool {
+	t.Helper()
+	b, e := p.transactionBook()
+	if e != nil {
+		t.Fatal(e)
+	}
+	_, ok := b.resultAt(key)
+	return ok
+}
+func keyNames(t *testing.T, p tableStorePin, m secondaryManifest) []string {
+	t.Helper()
+	b, e := p.transactionBook()
+	if e != nil {
+		t.Fatal(e)
+	}
+	var names []string
+	for _, r := range b.Results {
+		if strings.HasPrefix(r.Key, m.shardKey("")) || strings.HasPrefix(r.Key, m.pageKey("")) {
+			names = append(names, r.Key+"/"+r.Section)
+		}
+	}
+	return names
+}
+
+// Exhaust space only for the optional update, immediately after the
+// primary range has written its new section.
+func failLookupSpace(s *tableSegments, p tableStorePin) func(*testing.T) {
+	calls := 0
+	s.space = func(path string) (uint64, error) {
+		if path == p.rangesRoot() {
+			calls++
+			if calls > 1 {
+				return 0, nil
+			}
+		}
+		return 1 << 33, nil
+	}
+	return func(t *testing.T) {
+		s.space = nil
+		if calls < 2 {
+			t.Fatal("expected a blocked secondary write", calls)
+		}
 	}
 }

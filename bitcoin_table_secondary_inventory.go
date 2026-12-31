@@ -26,19 +26,30 @@ type storedLookups struct {
 }
 
 func (p tableStorePin) indexedDirectories(ctx context.Context) (map[string]bool, error) {
+	found := make(map[string]bool)
+	if !p.legacyTransactions {
+		b, e := p.transactionBook()
+		if e != nil {
+			return nil, e
+		}
+		for _, r := range b.Results {
+			if r.kind() == txKeyManifest {
+				found[r.Key[2:2+secondaryFolderDigits]] = true
+			}
+		}
+	}
 	dir := p.secondaryDir()
 	if err := updateapply.CheckPath(dir); err != nil {
 		return nil, err
 	}
 	f, err := os.Open(dir)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return found, nil
 	}
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	found := make(map[string]bool)
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err

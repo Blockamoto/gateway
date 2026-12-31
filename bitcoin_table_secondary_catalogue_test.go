@@ -73,14 +73,7 @@ func TestSecondarySequenceRestartAndInterruptedCommit(t *testing.T) {
 		}
 	}
 	names := func() []string {
-		entries, err := os.ReadDir(m.shardDir(pin))
-		if err != nil {
-			t.Fatal(err)
-		}
-		names := make([]string, 0, len(entries))
-		for _, entry := range entries {
-			names = append(names, entry.Name())
-		}
+		names := keyNames(t, pin, m)
 		return names
 	}
 	before := names()
@@ -169,27 +162,24 @@ func TestSecondarySequenceRestartAndInterruptedCommit(t *testing.T) {
 		t.Fatal("skipped a replaced page")
 	}
 	d.sequence.pages[0] = old
-	path := now.cataloguePath(pin, now.Directory.Pages[0].Digest)
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rewriteSegmentSameTime(t, path, 30)
+	page := keyFixture(t, pin, now.pageKey(now.Directory.Pages[0].Digest))
+	page.change(t, 30)
 	if _, err = readSequenceTest(t, pin, m).manifest.piece(ctx, pin, 0); err == nil {
 		t.Fatal("read damaged directory page")
 	}
-	if err = os.WriteFile(path, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
+	page.change(t, 30)
 	// Removing one bounded index must not walk through unrelated files.
-	extra := filepath.Join(now.shardDir(pin), "unowned")
+	extra := filepath.Join(pin.rangesRoot(), "unowned")
 	if err = os.WriteFile(extra, []byte("keep"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err = readSequenceTest(t, pin, m).manifest.drop(ctx, pin); err != nil {
 		t.Fatal(err)
 	}
-	if got := names(); !slices.Equal(got, []string{"unowned"}) {
+	if raw, e := os.ReadFile(extra); e != nil || string(raw) != "keep" {
+		t.Fatal("removed unrelated file", e)
+	}
+	if got := names(); len(got) != 0 {
 		t.Fatal(got)
 	}
 }
@@ -255,8 +245,8 @@ func TestSecondarySequenceRepairAfterRestart(t *testing.T) {
 		t.Fatal("cancelled repair advanced the saved head")
 	}
 	for _, piece := range original.manifest.Pieces {
-		if _, err := os.Stat(secondaryShardPath(m.shardDir(pin), piece.Shard.Digest)); err != nil {
-			t.Fatal("cancelled repair unlinked a retained shard", err)
+		if !keyExists(t, pin, m.shardKey(piece.Shard.Digest)) {
+			t.Fatal("cancelled repair unlinked a retained shard")
 		}
 	}
 	if err := m.build(ctx, pin, d, retried, false); err != nil {
@@ -266,8 +256,8 @@ func TestSecondarySequenceRepairAfterRestart(t *testing.T) {
 	if completed.tag != original.tag {
 		t.Fatal("repaired manifest is not reproducible")
 	}
-	if _, err := os.Stat(m.cataloguePath(pin, reload.manifest.Directory.RepairBase)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("backup left behind", err)
+	if keyExists(t, pin, m.pageKey(reload.manifest.Directory.RepairBase)) {
+		t.Fatal("backup left behind")
 	}
 	if err := m.build(ctx, pin, d, completed, true); err != nil {
 		t.Fatal(err)
@@ -275,8 +265,8 @@ func TestSecondarySequenceRepairAfterRestart(t *testing.T) {
 	if err := readSequenceTest(t, pin, m).manifest.drop(ctx, pin); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(m.shardDir(pin)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("removing a paused repair left owned files behind", err)
+	if len(keyNames(t, pin, m)) != 0 {
+		t.Fatal("removing a paused repair left owned files behind")
 	}
 }
 
@@ -369,7 +359,7 @@ func TestSecondarySequenceMaximumOrdinal(t *testing.T) {
 	// A cached group is local to a single request. A new request must
 	// detect changed directory contents even with an unchanged timestamp.
 	lastGroup := f.manifest.Directory.Groups[len(f.manifest.Directory.Groups)-1]
-	rewriteSegmentSameTime(t, m.cataloguePath(pin, lastGroup), 20)
+	keyFixture(t, pin, m.pageKey(lastGroup)).change(t, 20)
 	if _, err := readSequenceTest(t, pin, m).manifest.piece(ctx, pin, n-1); err == nil {
 		t.Fatal("used a damaged group")
 	}

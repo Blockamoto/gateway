@@ -2,7 +2,7 @@ package main
 
 import (
 	"bytes"
-	"os"
+
 	"strings"
 	"testing"
 )
@@ -21,8 +21,8 @@ func TestTableVerifySavedRangesReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := (secondaryManifest{Source: q.Source, Table: q.Table, Field: q.Field}).path(pin)
-	first, err := os.ReadFile(path)
+	path := (secondaryManifest{Source: q.Source, Table: q.Table, Field: q.Field}).indexKey()
+	first, err := pin.resultBytes(path, secondaryMaxManifest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func TestTableVerifySavedRangesReadOnly(t *testing.T) {
 		t.Fatal(next)
 	}
 	// Leave the lookup at its preceding revision, as after interruption.
-	if err := os.WriteFile(path, first, 0600); err != nil {
+	if err := pin.storeResult(t.Context(), path, 0, first); err != nil {
 		t.Fatal(err)
 	}
 	window := liveCall(t, h, windowBody(headers, 0, 0, fields, "", 1, genesisHashDisplay), 200)
@@ -50,7 +50,7 @@ func TestTableVerifySavedRangesReadOnly(t *testing.T) {
 	if last.State != "ready" || last.Revision != next.Revision || last.Checked != 2 {
 		t.Fatal(last)
 	}
-	if b, err := os.ReadFile(path); err != nil || !bytes.Equal(b, first) {
+	if b, err := pin.resultBytes(path, secondaryMaxManifest); err != nil || !bytes.Equal(b, first) {
 		t.Fatal("verification changed a stale lookup", err)
 	}
 	got := liveCall(t, cold, window.step("verify"), 200)

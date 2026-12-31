@@ -71,6 +71,7 @@ type tableStorePin struct {
 	legacyTransactions bool
 	book               *transactionsBook
 	txWrite            *txRangeWrite
+	resultEdit         *resultEdit
 	txFields           bool
 	programs           indexBindings
 	roles              indexBindings // public Timeline consumers, independent of private recipe runs

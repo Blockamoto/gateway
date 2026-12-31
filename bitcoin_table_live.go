@@ -126,6 +126,7 @@ func (s *tableSegments) appendLive(ctx context.Context, req tableSegmentRequest)
 	s.app.headerChainMu.RLock()
 	gatewayIndexFolderMu.RLock()
 	pin, err := s.app.pinTableStoreLocked()
+	pin.space = s.space
 	pin.live = true
 	var h tableSegmentHead
 	code := 503

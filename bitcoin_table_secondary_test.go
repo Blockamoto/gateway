@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
+
 	"reflect"
 	"slices"
 	"strings"
@@ -262,19 +262,9 @@ func TestSecondaryFilterDamageAndRepair(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{secondaryShardPath(m.shardDir(pin), prior.manifest.Pieces[0].Shard.Digest), m.path(pin)} {
-		b, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		info, _ := os.Stat(path)
-		b[len(b)-2] ^= 1
-		if err := os.WriteFile(path, b, 0600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
-			t.Fatal(err)
-		}
+	for _, key := range []string{m.shardKey(prior.manifest.Pieces[0].Shard.Digest), m.indexKey()} {
+		part := keyFixture(t, pin, key)
+		part.change(t, part.size-2)
 		secondaryCall(t, h, q, 409, nil)
 		var desc secondaryDescription
 		secondaryCall(t, h, secondaryRequest{Action: "describe", Source: src}, 200, &desc)
@@ -343,7 +333,7 @@ func TestSecondaryFilterGuards(t *testing.T) {
 	if err = m.build(ctx, pin, secondaryData{}, secondaryFile{}, false); err == nil {
 		t.Fatal("published cancelled lookup")
 	}
-	if _, err := os.Stat(m.path(pin)); !os.IsNotExist(err) {
+	if keyExists(t, pin, m.indexKey()) {
 		t.Fatal("unexpected publication", err)
 	}
 }
@@ -376,14 +366,7 @@ func TestSecondaryBuildResumeAndCancellation(t *testing.T) {
 		return f
 	}
 	files := func() []string {
-		items, err := os.ReadDir(m.shardDir(pin))
-		if err != nil && !os.IsNotExist(err) {
-			t.Fatal(err)
-		}
-		var names []string
-		for _, item := range items {
-			names = append(names, item.Name())
-		}
+		names := keyNames(t, pin, m)
 		return names
 	}
 	cancelAt := func(n int, repair bool) {

@@ -62,11 +62,18 @@ func TestSecondaryLiveRetainsKeys(t *testing.T) {
 			}
 			secondaryBuildTest(t, h, q, "")
 			m := savedLiveIndex(t, p, q)
-			retained := secondaryShardPath(m.shardDir(p), m.Pieces[1].Shard.Digest)
-			before, err := os.Stat(retained)
-			if err != nil {
-				t.Fatal(err)
+			lookup := func(i int) fixtureSection {
+				digest := m.Pieces[i].Shard.Digest
+				if keep == 0 {
+					return keyFixture(t, p, m.shardKey(digest))
+				}
+				path := secondaryShardPath(m.shardDir(p), digest)
+				if existingSize(path) <= 0 {
+					t.Fatal("missing rolling key")
+				}
+				return fixtureSection{path, 0, int(existingSize(path))}
 			}
+			before := lookup(1)
 			head = next(head, 2)
 			secondaryCall(t, h, q, 409, nil)
 			checkLiveHeights(t, h, head, "index")
@@ -74,10 +81,12 @@ func TestSecondaryLiveRetainsKeys(t *testing.T) {
 			if fresh.Source.Revision != head.Revision || len(fresh.Pieces) != head.Segments {
 				t.Fatal("lookup did not advance", fresh)
 			}
-			if after, err := os.Stat(retained); err != nil || !os.SameFile(before, after) || fresh.Pieces[1-int(head.From)].Shard != m.Pieces[1].Shard {
-				t.Fatal("retained keys rewritten", err)
+			if after := lookup(1); before != after || fresh.Pieces[1-int(head.From)].Shard != m.Pieces[1].Shard {
+				t.Fatal("retained keys rewritten")
 			}
-			if _, err := os.Stat(secondaryShardPath(m.shardDir(p), m.Pieces[0].Shard.Digest)); os.IsNotExist(err) != (keep > 0) {
+			if keep == 0 {
+				lookup(0)
+			} else if _, err := os.Stat(secondaryShardPath(m.shardDir(p), m.Pieces[0].Shard.Digest)); !os.IsNotExist(err) {
 				t.Fatal("wrong first shard retention", err)
 			}
 		})
@@ -157,7 +166,9 @@ func TestSecondaryLiveNoExtraDownloads(t *testing.T) {
 
 func TestSecondaryLiveRefreshFailure(t *testing.T) {
 	a, headers, _ := tableHashFixture(t)
-	h, p := indexInterfaceHandler(a), windowPin(t, a)
+	svc, h := tablePeerRoutes(a)
+	h.HandleFunc(tableSecondaryRoute, svc.handleSecondary)
+	p := windowPin(t, a)
 	next := func(to int, rev string) tableSegmentStatus {
 		return liveCall(t, h, liveAppendBody(headers, 0, to, []string{"header"}, rev), 200)
 	}
@@ -165,25 +176,14 @@ func TestSecondaryLiveRefreshFailure(t *testing.T) {
 	q := secondaryLiveHeight(first)
 	secondaryBuildTest(t, h, q, "")
 	m := savedLiveIndex(t, p, q)
-	dir := m.shardDir(p)
-	if err := os.Rename(dir, dir+".offline"); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(dir, []byte("occupied"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	allow := failLookupSpace(svc, p)
 	// Optional maintenance cannot roll back the append or serve old values.
 	second := next(1, first.Revision)
 	checkLiveHeights(t, h, second, "scan")
 	if old := savedLiveIndex(t, p, q); old.Seal != m.Seal {
 		t.Fatal("failed refresh advanced the catalogue")
 	}
-	if err := os.Remove(dir); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(dir+".offline", dir); err != nil {
-		t.Fatal(err)
-	}
+	allow(t)
 	checkLiveHeights(t, h, next(2, second.Revision), "index")
 }
 

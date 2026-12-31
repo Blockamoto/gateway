@@ -5,8 +5,6 @@ import (
 	"context"
 	"fmt"
 	"unicode/utf8"
-
-	"./internal/updateapply"
 )
 
 // The column decoder has already validated the JSON and isolated this
@@ -123,10 +121,10 @@ func (s *tableSegments) childIndexedSeek(ctx context.Context, src secondarySourc
 		return nil, true, nil
 	}
 	dir := m.shardDir(pin)
-	if err = updateapply.CheckPath(dir); err != nil {
+	if err = m.checkShardDir(pin); err != nil {
 		return nil, false, err
 	}
-	entries, err := readSecondaryShard(ctx, dir, m.binding(src.Revision), piece.Shard, seek, int(piece.Rows))
+	entries, err := readSecondaryShard(ctx, dir, m.binding(src.Revision), piece.Shard, seek, int(piece.Rows), keyStore{pin, m})
 	if err != nil {
 		return nil, false, err
 	}

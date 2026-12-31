@@ -11,8 +11,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-
-	"./internal/updateapply"
 )
 
 type secondaryRequest struct {
@@ -231,7 +229,7 @@ func (q secondaryRequest) filter(ctx context.Context, pin tableStorePin, d secon
 		if index.Source != q.Source || index.Table != q.Table || index.Field != q.Field || index.pieceCount() != d.partCount() {
 			return out, errSecondaryShard
 		}
-		if err := updateapply.CheckPath(index.shardDir(pin)); err != nil {
+		if err := index.checkShardDir(pin); err != nil {
 			return out, err
 		}
 	}
@@ -267,7 +265,7 @@ func (q secondaryRequest) filter(ctx context.Context, pin tableStorePin, d secon
 			if p.outside(base) {
 				continue
 			}
-			entries, err := readSecondaryPage(ctx, index.shardDir(pin), index.binding(part.Revision), p.Shard, seek, limit+1, base, &out.Total)
+			entries, err := readSecondaryPage(ctx, index.shardDir(pin), index.binding(part.Revision), p.Shard, seek, limit+1, base, &out.Total, keyStore{pin, *index})
 			if err != nil {
 				return out, fmt.Errorf("unable to check the saved keys. Rebuild this index")
 			}

@@ -90,6 +90,13 @@ func (m secondaryManifest) path(pin tableStorePin) string {
 	return filepath.Join(m.Source.dir(pin), m.id()+".json")
 }
 
+func (m secondaryManifest) checkShardDir(pin tableStorePin) error {
+	if pin.packedKeys(m.Source) {
+		return nil // Checked with the range handle when the section is opened.
+	}
+	return updateapply.CheckPath(m.shardDir(pin))
+}
+
 func (m secondaryManifest) shardDir(pin tableStorePin) string {
 	return filepath.Join(m.Source.dir(pin), m.id()[:secondaryFolderDigits])
 }
@@ -179,6 +186,9 @@ func (f secondaryFile) info(src secondarySource, d secondaryData) secondaryInfo 
 }
 
 func secondaryIndexIDs(pin tableStorePin, src secondarySource) ([]string, error) {
+	if pin.packedKeys(src) {
+		return pin.keyIDs(src)
+	}
 	dir := src.dir(pin)
 	if err := updateapply.CheckPath(dir); err != nil {
 		return nil, err
@@ -219,8 +229,14 @@ func loadSecondaryIndex(pin tableStorePin, src secondarySource, id string) (seco
 	if !recipeStoreHashValid(id) {
 		return secondaryFile{}, errSecondaryShard
 	}
-	path := filepath.Join(src.dir(pin), id+".json")
-	raw, err := recipeStoreReadBounded(path, secondaryMaxManifest)
+	var raw []byte
+	var err error
+	damaged := false
+	if pin.packedKeys(src) {
+		raw, damaged, err = pin.indexRoot(src.indexPrefix() + id)
+	} else {
+		raw, err = recipeStoreReadBounded(filepath.Join(src.dir(pin), id+".json"), secondaryMaxManifest)
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return secondaryFile{}, nil
 	}
@@ -228,7 +244,7 @@ func loadSecondaryIndex(pin tableStorePin, src secondarySource, id string) (seco
 		return secondaryFile{}, err
 	}
 	record := secondaryFile{tag: recipeStoreHash(raw)}
-	if json.Unmarshal(raw, &record.manifest) != nil || !record.manifest.valid(src, id) {
+	if damaged || json.Unmarshal(raw, &record.manifest) != nil || !record.manifest.valid(src, id) {
 		// Never use paths or ordinals from damaged metadata.
 		record.broken = true
 		record.manifest = secondaryManifest{Source: src}
@@ -241,6 +257,9 @@ func (m secondaryManifest) save(ctx context.Context, pin tableStorePin) error {
 	raw, err := json.Marshal(m)
 	if err != nil || len(raw) > secondaryMaxManifest || m.Directory != nil && len(raw) > secondaryCatalogueLimit {
 		return fmt.Errorf("the index catalogue is too large")
+	}
+	if pin.packedKeys(m.Source) {
+		return pin.storeResult(ctx, m.indexKey(), pin.keyHeight(m), raw)
 	}
 	return pin.save(ctx, m.path(pin), raw)
 }
@@ -300,7 +319,11 @@ func (m secondaryManifest) collect(ctx context.Context, pin tableStorePin, part 
 	if uint64(size+len(entries)*8+secondaryDirectorySize(size+len(entries)*8)+(1<<20)) > free {
 		return p, fmt.Errorf("insufficient free space to save secondary keys")
 	}
-	p.Shard, err = writeSecondaryShard(ctx, dir, m.binding(p.Revision), entries, pin)
+	if pin.packedKeys(m.Source) {
+		p.Shard, err = m.saveKeyShard(ctx, pin, part, entries)
+	} else {
+		p.Shard, err = writeSecondaryShard(ctx, dir, m.binding(p.Revision), entries, pin)
+	}
 	return p, err
 }
 
@@ -310,6 +333,19 @@ func (m secondaryManifest) collect(ctx context.Context, pin tableStorePin, part 
 func (m secondaryManifest) release(pin tableStorePin, keep []secondaryPiece) error {
 	if len(m.Pieces) == 0 {
 		return nil
+	}
+	if pin.packedKeys(m.Source) {
+		expired := make(map[string]bool, len(m.Pieces))
+		for _, part := range m.Pieces {
+			expired[m.shardKey(part.Shard.Digest)] = true
+		}
+		for _, part := range keep {
+			delete(expired, m.shardKey(part.Shard.Digest))
+		}
+		if len(expired) == 0 {
+			return nil
+		}
+		return pin.removeResults(context.Background(), false, func(k string) bool { return expired[k] })
 	}
 	dir := m.shardDir(pin)
 	if err := pin.writable(); err != nil {
@@ -369,6 +405,9 @@ func (m secondaryManifest) drop(ctx context.Context, pin tableStorePin) error {
 	if err := pin.writable(); err != nil {
 		return err
 	}
+	if pin.packedKeys(m.Source) {
+		return m.dropKeys(ctx, pin, true)
+	}
 	if err := updateapply.CheckPath(m.path(pin)); err != nil {
 		return err
 	}
@@ -391,6 +430,11 @@ func (m secondaryManifest) drop(ctx context.Context, pin tableStorePin) error {
 }
 
 func (m secondaryManifest) build(ctx context.Context, pin tableStorePin, d secondaryData, prior secondaryFile, repair bool) (err error) {
+	if pin.resultEdit == nil && pin.packedKeys(m.Source) {
+		return pin.editResults(ctx, d.To, false, func(batch tableStorePin) error {
+			return m.build(ctx, batch, d, prior, repair)
+		})
+	}
 	if prior.tag == "" {
 		ids, err := secondaryIndexIDs(pin, m.Source)
 		if err != nil {
@@ -422,7 +466,7 @@ func (m secondaryManifest) build(ctx context.Context, pin tableStorePin, d secon
 	// is still current. A sync error can occur after an atomic replacement.
 	pending := m
 	defer func() {
-		if err == nil || len(pending.Pieces) == 0 || prior.broken {
+		if pin.resultEdit != nil || err == nil || len(pending.Pieces) == 0 || prior.broken {
 			return
 		}
 		current, checkErr := loadSecondaryIndex(pin, m.Source, m.id())

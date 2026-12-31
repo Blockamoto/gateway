@@ -277,7 +277,7 @@ func (q secondaryRequest) selectRows(ctx context.Context, pin tableStorePin, d s
 				}
 				seek.After = &entries[len(entries)-1]
 			}
-		})
+		}, keyStore{pin, *index})
 		if err != nil {
 			return out, err
 		}

@@ -186,7 +186,20 @@ func writeSecondaryShard(ctx context.Context, dir, binding string, entries []sec
 }
 
 func encodeSecondaryShard(ctx context.Context, file *os.File, binding string, entries []secondaryEntry, order []uint32, keyBytes int) (secondaryShard, error) {
-	var zero secondaryShard
+	if _, err := file.Seek(int64(secondaryDirectorySize(8*len(order)+keyBytes)), io.SeekStart); err != nil {
+		return secondaryShard{}, err
+	}
+	meta, err := encodeSecondaryPages(ctx, file, binding, entries, order, keyBytes)
+	if err != nil {
+		return secondaryShard{}, err
+	}
+	if _, err = file.WriteAt(meta, 0); err != nil {
+		return secondaryShard{}, err
+	}
+	sum := sha256.Sum256(meta)
+	return secondaryShard{Digest: hex.EncodeToString(sum[:]), Count: uint32(len(order)), Bytes: int64(len(meta) + 8*len(order) + keyBytes)}, ctx.Err()
+}
+func encodeSecondaryPages(ctx context.Context, file io.Writer, binding string, entries []secondaryEntry, order []uint32, keyBytes int) ([]byte, error) {
 	size := len(order)*8 + keyBytes
 	metaSize := secondaryDirectorySize(size)
 	meta := make([]byte, secondaryShardHeader, metaSize)
@@ -195,11 +208,6 @@ func encodeSecondaryShard(ctx context.Context, file *os.File, binding string, en
 	copy(meta[len(secondaryShardMagic):], raw)
 	binary.LittleEndian.PutUint32(meta[secondaryShardHeader-8:], uint32(len(order)))
 	binary.LittleEndian.PutUint32(meta[secondaryShardHeader-4:], uint32(keyBytes))
-	if _, err := file.Seek(int64(metaSize), io.SeekStart); err != nil {
-		return zero, err
-	}
-	// Reserve the directory, then stream each page once. Large keys can
-	// cross any number of pages without requiring a second copy of the shard.
 	page := make([]byte, 0, secondaryPageBytes)
 	flush := func() error {
 		if err := ctx.Err(); err != nil {
@@ -218,7 +226,7 @@ func encodeSecondaryShard(ctx context.Context, file *os.File, binding string, en
 		page = binary.LittleEndian.AppendUint32(page, end)
 		if len(page) == secondaryPageBytes {
 			if err := flush(); err != nil {
-				return zero, err
+				return nil, err
 			}
 		}
 	}
@@ -229,21 +237,17 @@ func encodeSecondaryShard(ctx context.Context, file *os.File, binding string, en
 			key = key[n:]
 			if len(page) == secondaryPageBytes {
 				if err := flush(); err != nil {
-					return zero, err
+					return nil, err
 				}
 			}
 		}
 	}
 	if len(page) > 0 {
 		if err := flush(); err != nil {
-			return zero, err
+			return nil, err
 		}
 	}
-	if _, err := file.WriteAt(meta, 0); err != nil {
-		return zero, err
-	}
-	sum := sha256.Sum256(meta)
-	return secondaryShard{Digest: hex.EncodeToString(sum[:]), Count: uint32(len(order)), Bytes: int64(len(meta) + size)}, ctx.Err()
+	return meta, ctx.Err()
 }
 
 type secondaryShardPage struct {
@@ -460,11 +464,11 @@ func (r *secondaryShardReader) rangeCount(ctx context.Context, bounds secondaryS
 	return last - first, ctx.Err()
 }
 
-func readSecondaryShard(ctx context.Context, dir, binding string, shard secondaryShard, seek secondarySeek, limit int) ([]secondaryEntry, error) {
-	return readSecondaryPage(ctx, dir, binding, shard, seek, limit, secondarySeek{}, nil)
+func readSecondaryShard(ctx context.Context, dir, binding string, shard secondaryShard, seek secondarySeek, limit int, stores ...keyStore) ([]secondaryEntry, error) {
+	return readSecondaryPage(ctx, dir, binding, shard, seek, limit, secondarySeek{}, nil, stores...)
 }
 
-func readSecondaryPage(ctx context.Context, dir, binding string, shard secondaryShard, seek secondarySeek, limit int, bounds secondarySeek, total *int64) ([]secondaryEntry, error) {
+func readSecondaryPage(ctx context.Context, dir, binding string, shard secondaryShard, seek secondarySeek, limit int, bounds secondarySeek, total *int64, stores ...keyStore) ([]secondaryEntry, error) {
 	if limit < 0 {
 		return nil, errSecondaryShard
 	}
@@ -480,14 +484,17 @@ func readSecondaryPage(ctx context.Context, dir, binding string, shard secondary
 		var err error
 		result, err = reader.seek(ctx, seek, limit)
 		return err
-	})
+	}, stores...)
 	return result, err
 }
 
 // Keep the validated file handle and page cache through a bounded traversal.
-func withSecondaryShard(ctx context.Context, dir, binding string, shard secondaryShard, visit func(*secondaryShardReader) error) error {
+func withSecondaryShard(ctx context.Context, dir, binding string, shard secondaryShard, visit func(*secondaryShardReader) error, stores ...keyStore) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if len(stores) > 0 && stores[0].p.packedKeys(stores[0].m.Source) {
+		return stores[0].read(ctx, binding, shard, visit)
 	}
 	path := secondaryShardPath(dir, shard.Digest)
 	if path == "" || !secondaryShardHash(binding) {

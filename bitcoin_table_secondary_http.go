@@ -156,11 +156,21 @@ func (s *tableSegments) secondary(ctx context.Context, q secondaryRequest) (any,
 	}
 	s.app.headerChainMu.RLock()
 	defer s.app.headerChainMu.RUnlock()
-	gatewayIndexFolderMu.RLock()
-	defer gatewayIndexFolderMu.RUnlock()
+	if q.Action == "filter" || q.Action == "describe" {
+		gatewayIndexFolderMu.RLock()
+		defer gatewayIndexFolderMu.RUnlock()
+	} else {
+		gatewayIndexFolderMu.Lock()
+		defer gatewayIndexFolderMu.Unlock()
+	}
 	pin, err := s.app.pinTableStoreLocked()
 	if err != nil {
 		return nil, err
+	}
+	if q.Action == "filter" || q.Action == "describe" {
+		if err = pin.pinTransactions(); err != nil {
+			return nil, err
+		}
 	}
 	data, err := s.secondaryOpenLocked(ctx, pin, q.Source)
 	if err != nil {

@@ -2,12 +2,8 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"os"
 	"time"
-
-	"./internal/updateapply"
 )
 
 // A long run only grows. A rolling release removes expired pieces before
@@ -77,21 +73,11 @@ func maintainSecondaryIndexes(ctx context.Context, pin tableStorePin, src second
 }
 
 // Called only after the primary commit under its existing folder and chain
-// locks. Avoid decoding any source when there is no secondary index folder.
+// locks. Decode a source only when it has a saved lookup.
 func (a *app) refreshSavedSecondaries(ctx context.Context, pin tableStorePin, src secondarySource) error {
-	dir := src.dir(pin)
-	if err := updateapply.CheckPath(dir); err != nil {
+	ids, err := secondaryIndexIDs(pin, src)
+	if err != nil || len(ids) == 0 {
 		return err
-	}
-	info, err := os.Stat(dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("the index location is unavailable")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()

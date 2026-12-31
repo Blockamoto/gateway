@@ -83,11 +83,8 @@ func TestSecondaryPartialLongRun(t *testing.T) {
 	if err != nil || len(index.manifest.Pieces) != 1 {
 		t.Fatal(index, err)
 	}
-	firstPath := secondaryShardPath(manifest.shardDir(pin), index.manifest.Pieces[0].Shard.Digest)
-	before, err := os.Stat(firstPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	firstKey := manifest.shardKey(index.manifest.Pieces[0].Shard.Digest)
+	before := keyFixture(t, pin, firstKey)
 	run = segmentCall(t, h, run.step("advance"), 200)
 	if run.State != "blocked" || run.Through != 1 {
 		t.Fatal(run)
@@ -126,7 +123,7 @@ func TestSecondaryPartialLongRun(t *testing.T) {
 	q.Source.Revision, q.Cursor = run.Revision, page.Next
 	secondaryCall(t, h, q, 409, nil)
 	check("", "index")
-	if after, err := os.Stat(firstPath); err != nil || !os.SameFile(before, after) {
+	if after := keyFixture(t, pin, firstKey); before != after {
 		t.Fatal("rewrote old keys", err)
 	}
 }
@@ -161,7 +158,9 @@ func TestSecondaryPartialGuard(t *testing.T) {
 
 func TestSecondaryPartialRefreshRecovery(t *testing.T) {
 	a, _, _ := tableHashFixture(t)
-	h := indexInterfaceHandler(a)
+	svc, hh := tablePeerRoutes(a)
+	hh.HandleFunc(tableSecondaryRoute, svc.handleSecondary)
+	var h http.Handler = hh
 	run := createSegment(t, h, 0, 2, []string{"header"})
 	run = segmentCall(t, h, segmentLimit(run, 1), 200)
 	q := secondaryRequest{Action: "filter", Source: secondarySource{"segments", run.ID, run.Revision}, Table: "header", Field: "height"}
@@ -170,14 +169,7 @@ func TestSecondaryPartialRefreshRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := secondaryManifest{Source: q.Source, Table: q.Table, Field: q.Field}
-	dir := m.shardDir(pin)
-	if err = os.Rename(dir, dir+".offline"); err != nil {
-		t.Fatal(err)
-	}
-	if err = os.WriteFile(dir, []byte("occupied"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	allow := failLookupSpace(svc, pin)
 	run = segmentCall(t, h, segmentLimit(run, 1), 200)
 	q.Source.Revision = run.Revision
 	var page secondaryPage
@@ -185,12 +177,7 @@ func TestSecondaryPartialRefreshRecovery(t *testing.T) {
 	if run.State != "active" || page.Mode != "scan" || page.Total != 2 || !page.Partial {
 		t.Fatal("optional refresh interrupted progress or served stale keys", run, page)
 	}
-	if err = os.Remove(dir); err != nil {
-		t.Fatal(err)
-	}
-	if err = os.Rename(dir+".offline", dir); err != nil {
-		t.Fatal(err)
-	}
+	allow(t)
 	h = indexInterfaceHandler(&app{dataDir: a.dataDir, headersPath: a.headersPath})
 	for range 2 {
 		secondaryCall(t, h, q, 409, nil)

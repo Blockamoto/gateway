@@ -147,7 +147,7 @@ func (m secondaryManifest) readCatalogue(pin tableStorePin, hash string, to any)
 	if !recipeStoreHashValid(hash) {
 		return errSecondaryShard
 	}
-	raw, err := recipeStoreReadBounded(m.cataloguePath(pin, hash), secondaryCatalogueLimit)
+	raw, err := m.readPageBytes(pin, hash)
 	if err != nil || recipeStoreHash(raw) != hash || json.Unmarshal(raw, to) != nil {
 		return errSecondaryShard
 	}
@@ -251,13 +251,16 @@ func (m secondaryManifest) writeCatalogue(ctx context.Context, pin tableStorePin
 	}
 	hash := recipeStoreHash(raw)
 	path := m.cataloguePath(pin, hash)
-	existing, err := recipeStoreReadBounded(path, secondaryCatalogueLimit)
+	existing, err := m.readPageBytes(pin, hash)
 	if errors.Is(err, os.ErrNotExist) {
 		pending.pages = append(pending.pages, hash)
 	} else if err != nil {
 		return "", err
 	} else if bytes.Equal(existing, raw) {
 		return hash, nil
+	}
+	if pin.packedKeys(m.Source) {
+		return hash, pin.storeResult(ctx, m.pageKey(hash), pin.keyHeight(m), raw)
 	}
 	return hash, pin.save(ctx, path, raw)
 }
@@ -349,7 +352,7 @@ func (m secondaryManifest) buildSequence(ctx context.Context, pin tableStorePin,
 	}
 	var pending secondaryPending
 	defer func() {
-		if err == nil || prior.broken || len(pending.pieces)+len(pending.pages) == 0 {
+		if pin.resultEdit != nil || err == nil || prior.broken || len(pending.pieces)+len(pending.pages) == 0 {
 			return
 		}
 		current, checkErr := loadSecondaryIndex(pin, m.Source, m.id())
@@ -469,6 +472,9 @@ func (m secondaryManifest) repairBase(pin tableStorePin) (secondaryManifest, err
 // Release page metadata only after its shard deletions have succeeded.
 // No wildcard enumeration: files not named by the sealed head stay put.
 func (m secondaryManifest) releaseAll(ctx context.Context, pin tableStorePin) error {
+	if pin.packedKeys(m.Source) {
+		return m.dropKeys(ctx, pin, false)
+	}
 	var objects []string
 	if m.Directory != nil && m.Directory.RepairBase != "" {
 		base, err := m.repairBase(pin)
@@ -519,6 +525,13 @@ func (m secondaryManifest) releasePieces(ctx context.Context, pin tableStorePin,
 func (m secondaryManifest) removeCatalogueFiles(pin tableStorePin, hashes []string) error {
 	if len(hashes) == 0 {
 		return nil
+	}
+	if pin.packedKeys(m.Source) {
+		expired := make(map[string]bool, len(hashes))
+		for _, hash := range hashes {
+			expired[m.pageKey(hash)] = true
+		}
+		return pin.removeResults(context.Background(), false, func(k string) bool { return expired[k] })
 	}
 	if err := pin.writable(); err != nil {
 		return err

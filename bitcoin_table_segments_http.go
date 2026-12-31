@@ -272,8 +272,14 @@ func (s *tableSegments) readSegment(ctx context.Context, query string, req *tabl
 	}
 	s.app.headerChainMu.RLock()
 	defer s.app.headerChainMu.RUnlock()
-	gatewayIndexFolderMu.RLock()
-	defer gatewayIndexFolderMu.RUnlock()
+	// A resume may finish a committed window or append a shared lookup.
+	if req != nil && req.Action != "verify" {
+		gatewayIndexFolderMu.Lock()
+		defer gatewayIndexFolderMu.Unlock()
+	} else {
+		gatewayIndexFolderMu.RLock()
+		defer gatewayIndexFolderMu.RUnlock()
+	}
 	pin, err := s.app.pinTableStoreLocked()
 	if err != nil {
 		return nil, 503, err

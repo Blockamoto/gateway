@@ -462,6 +462,9 @@ func (r *secondaryBitcoinRow) value(field string) any {
 		}
 	}
 	if o := r.output; o != nil {
+		if s.prunedAt(int(r.index)) {
+			return nil
+		}
 		switch field {
 		case "value_sats":
 			return s.amounts[r.index]

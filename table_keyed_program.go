@@ -37,9 +37,13 @@ const (
 	kvWord1
 	kvWord2
 	kvWord3
+	kvRemoved
+	kvOldBytes
+	kvNumber
 )
 
 var keyVariables = map[int]string{
+	kvRemoved: "removed", kvOldBytes: "old_size", kvNumber: "key_number",
 	kvExists: "exists", kvOld: "old_value", kvOldHeight: "old_height", kvOldTx: "old_tx_index", kvOldReward: "old_coinbase",
 	kvSet: "write", kvRemove: "erase", kvSkip: "skip", kvReject: "reject",
 	kvTotal: "state_total", kvRows: "state_count", kvInputs: "block_inputs", kvOutputs: "block_outputs",
@@ -59,6 +63,7 @@ type keyRule struct {
 }
 
 type keyedProgram struct {
+	retain              tableexpr.Formula
 	input, output       *keyRule
 	width               int
 	txCheck, blockCheck tableexpr.Formula
@@ -140,6 +145,9 @@ func compileKeyed(d streamDefinition, lib *tableexpr.Library, tx, in, out []int)
 	}
 	spec.input = rule("input", "previous_txid", in)
 	spec.output = rule("output", "txid", out)
+	if expr := field("retain"); expr != "" {
+		spec.retain = compile("retain", expr, []int{rvHeight, rvAge, kvRemoved, kvOldBytes, kvOld, kvOldHeight, kvOldTx, kvNumber, kvTotal, kvRows})
+	}
 	spec.txCheck = calc("tx_check", "1", slices.Concat(tx, common, after, []int{rvSpent, rvCreated}))
 	spec.blockCheck = calc("block_check", "1", slices.Concat(block, after, []int{kvInputs, kvOutputs, kvReward}))
 	if problem != nil {
@@ -157,7 +165,7 @@ func compileKeyed(d streamDefinition, lib *tableexpr.Library, tx, in, out []int)
 }
 
 func keyedField(k string) bool {
-	if k == "tx_check" || k == "block_check" {
+	if k == "tx_check" || k == "block_check" || k == "retain" {
 		return true
 	}
 	prefix, kind, _ := strings.Cut(k, "_")

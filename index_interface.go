@@ -39,6 +39,7 @@ func (a *app) registerIndexRoutes(mux *http.ServeMux) {
 	mux.HandleFunc(coinRoute, a.handleCurrentOutputs)
 	mux.HandleFunc(chainStateRoute, a.handleChainState)
 	mux.HandleFunc(stateUndoRoute, service.handleStateUndo)
+	mux.HandleFunc(historyRoute, service.handleOutputHistory)
 	mux.HandleFunc(outputRowRoute, a.handleOutputRow)
 	mux.HandleFunc("/api/v1/table/raw-track/release", service.releaseShared)
 	mux.HandleFunc(tableRunsRoute, service.handleRuns)

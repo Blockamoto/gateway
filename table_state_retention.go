@@ -107,6 +107,7 @@ func undoKey(height int64) []byte { return binary.BigEndian.AppendUint32([]byte{
 // the next block. Nothing reaches readers until all rows and the new head
 // are in a single synchronous write. nil means remove, never the amount zero.
 type stateBatch struct {
+	history map[string][]byte
 	source  *transactionReader
 	amounts map[string]uint64 // pending outputs only; never journalled
 	program *indexProgram
@@ -281,6 +282,9 @@ func (t *stateTransition) finish() error {
 			}
 			continue
 		}
+		if err := t.retainPrevious(c.key, c.before, edit.value); err != nil {
+			return err
+		}
 		receiptValue(d, edit.value)
 		if edit.value == nil && edit.fresh {
 			delete(b.dirty, c.key)
@@ -361,6 +365,12 @@ func (b *stateBatch) rewind(ctx context.Context) error {
 	}
 	b.charge += int64(len(raw) + len(changes)*48)
 	for _, c := range changes {
+		if b.hasHistory() && c.before != nil {
+			if b.history == nil {
+				b.history = make(map[string][]byte)
+			}
+			b.history[string(priorEntryKey(c.key, tip.Height))] = nil
+		}
 		b.dirty[c.key] = stateEdit{value: c.before}
 	}
 	b.logs[tip.Height] = nil
@@ -401,6 +411,16 @@ func (b *stateBatch) encode(ctx context.Context) (*leveldb.Batch, error) {
 			batch.Delete([]byte(k))
 		} else {
 			batch.Put([]byte(k), edit.value)
+		}
+	}
+	for k, v := range b.history {
+		if e := ctx.Err(); e != nil {
+			return nil, e
+		}
+		if v == nil {
+			batch.Delete([]byte(k))
+		} else {
+			batch.Put([]byte(k), v)
 		}
 	}
 	for h, v := range b.logs {

@@ -33,6 +33,7 @@ type streamManifest struct {
 	Definition streamDefinition `json:"definition"`
 }
 type streamCard struct {
+	Options []indexOption `json:"options,omitempty"`
 	streamManifest
 	Stateful bool   `json:"stateful"`
 	KeyType  string `json:"key_type,omitempty"`
@@ -85,7 +86,7 @@ func (prog *indexProgram) card(reviewed bool) streamCard {
 			path = p.rangesRoot()
 		}
 	}
-	c := streamCard{streamManifest: prog.manifest(), Reviewed: reviewed, Stateful: prog.stateful(), Path: filepath.ToSlash(filepath.Join(timelineNamespace, path))}
+	c := streamCard{Options: prog.options, streamManifest: prog.manifest(), Reviewed: reviewed, Stateful: prog.stateful(), Path: filepath.ToSlash(filepath.Join(timelineNamespace, path))}
 	if prog.keyed != nil {
 		c.KeyType = "number"
 		if prog.keyed.width == 36 {

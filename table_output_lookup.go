@@ -33,6 +33,7 @@ type outputRow struct {
 	// Row is local to this block, never a global counter or raw byte offset.
 	Row            int           `json:"row"`
 	Mask           byte          `json:"columns"`
+	Pruned         byte          `json:"pruned,omitempty"`
 	Value          *uint64       `json:"value_sats,omitempty"`
 	Script         *string       `json:"script_pubkey,omitempty"`
 	Spend          *locatorMatch `json:"spend,omitempty"`
@@ -91,6 +92,11 @@ func (r *outputRow) column(s *bitcoinFieldSet) error {
 		return err
 	}
 	roles := outputColumnRoles(s.meta.Fields)
+	if s.prunedAt(j) {
+		r.Pruned |= roles &^ r.Mask
+		return nil
+	}
+	r.Pruned &^= roles
 	if roles&outputValue != 0 {
 		v := s.amounts[j]
 		if r.Value != nil && *r.Value != v {

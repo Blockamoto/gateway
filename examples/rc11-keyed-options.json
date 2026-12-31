@@ -1,0 +1,27 @@
+{
+  "definition": {
+    "name": "Output totals with history",
+    "format": "gateway.index/1",
+    "table": "inputs+outputs",
+    "storage": "keyed",
+    "functions": [
+      "OPTION_BOOL(\"prune\", \"Prune replaced totals?\", false)",
+      "OPTION_BOOL(\"rewards\", \"Include coinbase outputs?\", true)",
+      "INCLUDE(mined) = !mined || OPTION(\"rewards\")",
+      "KEEP(on) = !on"
+    ],
+    "fields": {
+      "output_when": "height > 0 && INCLUDE(coinbase)",
+      "output_key": "0",
+      "output_action": "write",
+      "output_value": "old_value + value_sats",
+      "retain": "KEEP(OPTION(\"prune\"))"
+    },
+    "answers": {
+      "prune": false,
+      "rewards": true
+    }
+  },
+  "revision": "33a039c9cba8b405502f86f6a32f50e56ba9c8d56dbec7327a3522c4c0b1e47f",
+  "contract": "6b46b20bb3d779f6ead77f9a3455ad9fc761e4a9dcf54c4aac52d631085a751c"
+}

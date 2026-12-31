@@ -34,6 +34,8 @@ func reviewedIndexCompatibility() *recipeCompatibility {
 }
 
 type compatibilityView struct {
+	IndexOptions            string               `json:"index_options,omitempty"`
+	OutputHistory           string               `json:"output_history,omitempty"`
 	TransactionsIndex       int                  `json:"transactions_index,omitempty"`
 	ChainState              string               `json:"chain_state,omitempty"`
 	OutputDirectory         string               `json:"output_directory,omitempty"`
@@ -118,6 +120,8 @@ func currentCompatibility() compatibilityView {
 		c.MinimumCompatibleApp = appVersion
 		c.IndexRecipes = reviewedIndexCompatibility()
 		c.TransactionsIndex = transactionsFormat
+		c.IndexOptions = optionContract
+		c.OutputHistory = historyContract
 		c.ChainState = positionPolicy
 		c.OutputDirectory = outputMagic
 		c.SpendsManifest = outputDirectoryFormat

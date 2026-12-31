@@ -165,6 +165,12 @@ func (s *bitcoinFieldSet) writeColumns(parts *columnParts) ([]byte, error) {
 		return s.encodeFullColumns()
 	}
 	b := s.columnReceipt()
+	if s.pruned != nil {
+		if parts != nil || !nativeOutputColumns(f) || !s.validHoles() {
+			return nil, errTableSegmentDamage
+		}
+		copy(b, sparseMagic)
+	}
 	pos := len(b)
 	lane := func(i int) {
 		if parts != nil && len(b) > pos {
@@ -264,14 +270,23 @@ func (s *bitcoinFieldSet) writeColumns(parts *columnParts) ([]byte, error) {
 		}
 	}
 	lane(12)
+	if s.pruned != nil {
+		b = appendHoles(b, s.pruned)
+	}
 	if f.has("outputs.value_sats") {
-		for _, v := range s.amounts {
+		for j, v := range s.amounts {
+			if s.prunedAt(j) {
+				continue
+			}
 			b = binary.LittleEndian.AppendUint64(b, v)
 		}
 	}
 	lane(13)
 	if f.has("outputs.script_pubkey") || f.scope("operations") {
-		for _, o := range s.outputs {
+		for j, o := range s.outputs {
+			if s.prunedAt(j) {
+				continue
+			}
 			blob(o.Script)
 		}
 	}
@@ -350,6 +365,13 @@ func (p tableStorePin) decodeColumnImage(ctx context.Context, r tableSegmentRef,
 		headers = headers[80:]
 	}
 	receipt := s.columnReceipt()
+	if string(raw[:len(columnMagic)]) == sparseMagic {
+		if r.Shape != "" || p.book == nil || !nativeOutputColumns(f) || p.book.History == nil || p.book.History.Removed == 0 {
+			return nil, errTableSegmentDamage
+		}
+		copy(receipt, sparseMagic)
+		s.pruned = []byte{}
+	}
 	if r.Shape != "" {
 		receipt = shapeReceipt(receipt, r.Shape)
 	}
@@ -538,9 +560,15 @@ func (s *bitcoinFieldSet) decodeColumns(ctx context.Context, data []byte) error 
 			s.inputs[j].Script = blob()
 		}
 	}
+	if s.pruned != nil && !s.readHoles(&c) {
+		return errTableSegmentDamage
+	}
 	if f.has("outputs.value_sats") {
 		s.amounts = make([]uint64, no)
 		for j := range s.amounts {
+			if s.prunedAt(j) {
+				continue
+			}
 			if b := c.take(8); b != nil {
 				s.amounts[j] = binary.LittleEndian.Uint64(b)
 			}
@@ -548,6 +576,9 @@ func (s *bitcoinFieldSet) decodeColumns(ctx context.Context, data []byte) error 
 	}
 	if f.has("outputs.script_pubkey") || f.scope("operations") {
 		for j := range s.outputs {
+			if s.prunedAt(j) {
+				continue
+			}
 			s.outputs[j].Script = blob()
 		}
 	}

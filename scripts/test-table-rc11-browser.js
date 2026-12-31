@@ -38,7 +38,15 @@ async function run(){
   const screenshot=async suffix=>{if(report)await page.screenshot({path:path.join(report,'rc11-'+width+'-'+stage+suffix+'.png')});};
   const arm=async(row,on)=>{
     const key=row.locator('.tf-arm');
-    if(await key.getAttribute('aria-pressed')!==String(on))await hit(key);
+    if(await key.getAttribute('aria-pressed')!==String(on)){
+      await hit(key);
+      if(on&&await el('tf-history-dialog').isVisible()){
+        await el('tf-history-prune').waitFor();
+        const single=ws.locator('#tf-history-dialog button').filter({hasText:'Arm just this field'});
+        await hit(await single.isVisible()?single:ws.locator('#tf-history-dialog button').filter({hasText:'Arm all Transactions tracks'}));
+        await el('tf-history-dialog').waitFor({state:'hidden'});
+      }
+    }
     await until(async()=>await key.getAttribute('aria-pressed')===String(on));
   };
   const range=async(a,b)=>{
@@ -139,6 +147,60 @@ async function run(){
     };
     await checkGroup();
     await screenshot('-start');
+    if(stage==='history'||stage==='history-reopen'){
+      await toggle('transactions');
+      const dlg=el('tf-history-dialog'),policy=el('tf-history-prune'),consent=el('tf-history-consent');
+      const action=name=>dlg.getByRole('button',{name,exact:true});
+      const openHistory=async()=>{
+        await hit(transactions.locator('.tf-branch-actions'));
+        await hit(ws.locator('.tf-branch-menu').getByRole('button',{name:'Output history…'}));
+      };
+      const closed=()=>dlg.waitFor({state:'hidden'});
+      const verify=async()=>{
+        const state=await api('table/utxo');
+        assert.equal(state.rows,171);assert.equal(state.total_sats,850000000000);
+        assert.equal(state.undo,0);assert(state.current);
+        const old=await page.evaluate(async()=>await (await fetch('/api/v1/table/output-row',{
+          method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({height:9,tx_index:0,vout:0})})).json());
+        assert.equal(old.pruned,3,JSON.stringify(old));assert(old.spend);assert.equal(old.value_sats,undefined);assert.equal(old.script_pubkey,undefined);
+      };
+      if(stage==='history'){
+        await hit(track(history[0]).locator('.tf-arm'));await policy.waitFor();
+        assert.equal(await policy.isChecked(),false);
+        await hit(policy);await hit(action('Cancel'));await closed();
+        assert.equal((await status()).armed,0);
+        await hit(track(history[1]).locator('.tf-arm'));await policy.waitFor();
+        assert.equal(await policy.isChecked(),false);
+        assert(await action('Arm just this field').isVisible());await hit(policy);
+        assert(await dlg.evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+        await screenshot('-arming');await hit(action('Arm all Transactions tracks'));await closed();
+        assert.equal((await status()).armed,3);
+        await range(0,170);await play();
+        await until(async()=>(await api('table/utxo')).current);
+        await openHistory();await policy.waitFor();
+        assert(await policy.isChecked());assert(!await consent.isVisible());
+        await screenshot('-protected');await hit(action('Cancel'));await closed();
+        await hit(el('tf-undo-open'));await until(async()=>await el('tf-undo-depth').isEnabled());
+        await el('tf-undo-depth').fill('0');await hit(el('tf-undo-agree'));await hit(el('tf-undo-save'));
+        await until(async()=>/Saved\./.test(await el('tf-undo-status').innerText()));
+        await hit(el('tf-undo-close'));
+        await openHistory();await consent.waitFor();
+        assert(await action('Prune now').isDisabled());await hit(consent);await screenshot('-confirm');
+        assert(await action('Prune now').isEnabled());
+        await hit(action('Prune now'));
+        await until(async()=>/Released history/.test(await el('tf-history-status').innerText()));
+        await hit(action('Cancel'));await closed();
+      }else{
+        await openHistory();await policy.waitFor();
+        assert(await policy.isChecked());assert(!await consent.isVisible());
+        assert.match(await dlg.innerText(),/already pruned/);await screenshot('-saved');
+        await hit(policy);await hit(action('Save choice'));await policy.waitFor();
+        assert(!await policy.isChecked());assert.match(await dlg.innerText(),/requires a rebuild/);
+        await hit(action('Cancel'));await closed();
+      }
+      await verify();
+      assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
+    }
     if(['undo','undo-reopen','undo-check'].includes(stage)){
       await toggle('transactions');
       const row=draft.locator('[data-managed-track="transactions.undo"]'),dialog=el('tf-undo-dialog');
@@ -316,6 +378,7 @@ async function run(){
       };
       const run=async()=>{
         await click('review');
+        if(stage==='keyed-options'||stage==='keyed-history')await click('accept-options');
         await x('start').waitFor();
         assert.match(await dig.locator('.ir-review').innerText(),/Local data only/);
         await probe('-review');
@@ -366,6 +429,72 @@ async function run(){
           await hit(u('close'));await dialog.waitFor({state:'hidden'});
           await until(async()=>await x('undo').isEnabled()&&(await x('undo').innerText()).includes(after?' / '+after:'Off'));
         };
+        if(stage==='keyed-history'||stage==='keyed-history-reopen'){
+          const sample=fixture('history');
+          if(stage==='keyed-history'){
+            await click('new-state');
+            assert.equal(await x('functions').inputValue(),'');
+            await x('name').fill(sample.definition.name);
+            await x('functions').fill(sample.definition.functions.join('\n'));
+            for(const [k,v] of Object.entries(sample.definition.fields))await x('field-'+k).fill(v);
+            await compile();
+            assert.equal(await sel.inputValue(),sample.revision);
+            await run();
+          }else{
+            await selected(sample.revision);await click('tab-results');await x('lookup').waitFor();
+          }
+          await x('before').fill('170');await byKey(funding,/5000000000/);
+          await probe('-funding-retained');
+          await x('before').fill('');await byKey(payment,/4000000000/);
+          if(stage==='keyed-history'){
+            await click('review');await x('option-prune_spent').waitFor();
+            assert(!await x('option-prune_spent').isChecked());
+            await hit(x('option-prune_spent'));await click('accept-options');
+            await until(async()=>await sel.inputValue()!==sample.revision&&await x('review').isEnabled());
+            await run();
+          }else{
+            const other=(await sel.locator('option').evaluateAll(ns=>ns.map(n=>n.value))).find(k=>k!==sample.revision&&/^[0-9a-f]{64}$/.test(k));
+            assert(other);await selected(other);await click('tab-results');await x('lookup').waitFor();
+          }
+          await x('before').fill('170');await byKey(funding,/No retained change/);
+          await x('before').fill('');await byKey(payment,/4000000000/);
+          assert.match(await x('undo').innerText(),/170\s*\/\s*288/);
+          await probe('-payment-live');await click('close');
+          assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
+        }
+        if(stage==='keyed-options'||stage==='keyed-options-reopen'){
+          const group=fixture('options'),after=dig.locator('.ir-lookup-result');
+          if(stage==='keyed-options'){
+            await click('new-state');
+            await x('name').fill(group.definition.name);await x('functions').fill(group.definition.functions.join('\n'));
+            for(const [k,v] of Object.entries(group.definition.fields))await x('field-'+k).fill(v);
+            await probe('-definition');await compile();
+            assert.equal(await sel.inputValue(),group.revision);
+            await run();
+            await x('number').fill('0');await x('before').fill('170');await click('lookup');
+            await until(async()=>/845000000000/.test(await after.innerText()));
+            await probe('-retained');
+            await click('review');await x('option-prune').waitFor();
+            assert(!await x('option-prune').isChecked());assert(await x('option-rewards').isChecked());
+            await hit(x('option-prune'));await hit(x('option-rewards'));
+            await probe('-choices');await click('accept-options');
+            await until(async()=>await sel.inputValue()!==group.revision&&await x('review').isEnabled());
+            await run();assert.match(await dig.locator('.ir-result').first().innerText(),/5000000000/);
+          }else{
+            await selected(group.revision);await click('tab-results');await x('lookup').waitFor();
+            await x('number').fill('0');await x('before').fill('170');await click('lookup');
+            await until(async()=>/845000000000/.test(await after.innerText()));
+            const other=(await sel.locator('option').evaluateAll(ns=>ns.map(n=>n.value))).find(k=>k!==group.revision&&/^[0-9a-f]{64}$/.test(k));
+            assert(other);await selected(other);await click('tab-results');await x('lookup').waitFor();
+          }
+          await x('number').fill('0');await x('before').fill('170');await click('lookup');
+          await until(async()=>/No retained change/.test(await after.innerText()));
+          await x('before').fill('');await click('lookup');await until(async()=>/5000000000/.test(await after.innerText()));
+          await click('review');await x('option-prune').waitFor();
+          assert(await x('option-prune').isChecked());assert(!await x('option-rewards').isChecked());
+          await probe('-isolated');await click('cancel-options');await click('close');
+          assert.deepEqual(errors,[]);console.log('PASS',width,stage);return;
+        }
         const unspent=fixture('unspent'),totals=fixture('totals');
         if(stage==='keyed'){
           if(width===390)await selected('new-keyed');else await click('new-state');

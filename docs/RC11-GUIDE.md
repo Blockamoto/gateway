@@ -64,7 +64,7 @@ In **Recipes → Index recipes**, choose **New state index…**. A state index k
 
 ### Recreate unspent outputs
 
-The two JSON files beside this guide are optional imports. Gateway leaves them alone until you choose **Import…** in a saved or reviewed definition. In a source checkout look in `examples/`. You can also type the same functions and field formulas into a blank state index.
+The four JSON files beside this guide are optional imports. Gateway leaves them alone until you choose **Import…** in a saved or reviewed definition. In a source checkout look in `examples/`. You can also type the same functions and field formulas into a blank state index.
 
 - **rc11-keyed-unspent.json** processes ordinary spending inputs and eligible outputs in transaction order. Each key identifies an output by transaction ID and output number. Its entry holds the amount and script. The recipe includes maturity checks, amount checks and both historical duplicate coinbase exceptions.
 - **rc11-keyed-totals.json** groups output totals by the first byte of each locking script. Empty scripts have their own key. It demonstrates repeated updates to a number without any UTXO-specific rule.
@@ -84,6 +84,33 @@ The **Table** workspace starts with two fixed tabs. **Blockchain** opens the blo
 3. Expand the script or transaction ID to read its full value. Choose the block number to open the corresponding local output in **Blockchain**. That jump can require local block data. The saved Chain State values remain readable without the block.
 
 Each answer applies to the **checked block** shown. Later spends may be unknown. A missing entry alone cannot prove a spend. **Index details** shows retained fields and recovery depth. If a checkpoint changes while paging, refresh before continuing. A branch change can require recovery first.
+
+### Give your own track a checkbox
+
+Start at **Recipes → Index recipes → New state index**. You can use a checkbox in any condition. For example, a running total can include or skip coinbase outputs. In the functions editor, put each declaration on a separate line.
+
+```text
+OPTION_BOOL("prune", "Prune replaced totals?", false)
+OPTION_BOOL("rewards", "Include coinbase outputs?", true)
+INCLUDE(mined) = !mined || OPTION("rewards")
+KEEP(on) = !on
+```
+
+Use these fields and leave the other event fields blank.
+
+| Field | Formula |
+| --- | --- |
+| `output_when` | `height > 0 && INCLUDE(coinbase)` |
+| `output_key` | `0` |
+| `output_action` | `write` |
+| `output_value` | `old_value + value_sats` |
+| Keep previous entry if (`retain`) | `KEEP(OPTION("prune"))` |
+
+1. Check and save. Select **Arm & review** and keep the defaults. Use an offline sample to run through block 170. Look up numeric key **0** with **Before change at block** set to **170**. Expect **845000000000** satoshis, the value before the first change in that block.
+2. Open **Arm & review** again. Select pruning and untick coinbase rewards. Select **Use separate revision**, then review and run the new version from block 0. Its current key **0** shows **5000000000** satoshis. The same historical lookup finds no retained change. The first revision still has its own history.
+3. For an unspent index, try **rc11-keyed-history.json**. Its checkbox keeps or skips the old entry when a spend removes a key. Both choices keep the same current coins and support Undo. **rc11-keyed-options.json** contains the running total above.
+
+For a custom track, the formula decides whether to save an extra copy when a key changes. Leave the retention field blank for current entries and Undo alone. A lookup needs the exact block that changed the key. Options travel with the saved definition. A different answer selects a separate revision and can take additional disk space. It never silently clears an earlier revision.
 
 ### Set the Undo window
 
@@ -106,9 +133,22 @@ When you upgrade an existing profile, let Transactions resume with its checked h
 
 In the selected Table folder, open `timeline/table-fields-v1/transactions-v1/`. Each file in `ranges/` holds **Spends**, **Value** and **Locking Script** for one block range, according to the fields you selected. The numbers in a filename reserve a height interval. Check the Timeline for actual coverage. `transactions.idx` points to the committed sections. Chain State keeps its searchable list of unspent positions and recovery records in `unspent/`.
 
-For example, the output created in block 170 keeps its value and script there. When an input in block 181 spends it, the link belongs to block 181. The spend removes the output from Chain State. The original amount and script stay available in history.
+For example, the output created in block 170 keeps its value and script there. When an input in block 181 spends it, the link belongs to block 181. The spend removes the output from Chain State. By default, the original amount and script stay available in history.
 
-Count the range files, catalog and Chain State together when measuring disk use. Spent outputs remain in history. The Undo limit controls only the recovery records.
+Count the range files, catalog and Chain State together when measuring disk use. The Undo limit controls recovery records. Releasing spent output history is a separate action.
+
+### Release old spent amounts and scripts
+
+Gateway keeps **full output history** by default. The built-in Transactions choice applies to Value and Locking Script together. Spends keeps the link to the spending input. Unspent outputs, Undo, the block archive and locators stay in place.
+
+1. When arming a transaction field, choose just that field or **Arm all Transactions tracks**. Use **Transactions → ⋯ → Output history** to revisit the shared choice. Saving **Prune spent output history?** only enables review.
+2. Wait for Spends, Value, Locking Script and Chain State to cover the same blocks from genesis. Open **Output history**. Check the recovery boundary and number of eligible outputs. A spend is eligible only once the oldest recoverable state already includes that spend.
+3. To release the displayed entries, confirm the count and select **Prune now**. Gateway checks the current block, protected positions and saved history before publishing the replacement files. If the review changed, refresh and read it again. Index updates wait during this operation. Allow space for temporary copies of the affected ranges.
+4. Check that Chain State still shows the same live coins at the same block. An old spent output can now show a spending input with pruned fields. Run a fresh review to release later eligible spends. Switching to full history affects future retention. Previously removed fields require a rebuild from the original blocks.
+
+For example, a coin created at block 170 and spent at block 181 must still be recoverable at block 468 with 288 changes saved. Undo can return to block 180. At block 469 the oldest available state is 181, so that coin is eligible for release.
+
+Use a disposable profile to try this. An older build may reject a catalog with a saved history choice or pruned fields. Keep a verified copy before pruning if you need to go back. Custom track checkboxes only affect the recipe that defines them.
 
 ## Read one output across the Transactions tracks
 

@@ -32,7 +32,8 @@ type transactionsBook struct {
 	Layout   string
 	Spends   locatorHead
 	Columns  []tableSegmentHead
-	Ranges   []txRange `json:",omitempty"`
+	Ranges   []txRange      `json:",omitempty"`
+	History  *outputHistory `json:",omitempty"`
 	Revision string
 }
 
@@ -84,6 +85,9 @@ func (h *tableSegmentHead) transactionColumns() bool {
 }
 
 func (b *transactionsBook) valid() bool {
+	if b.History != nil && (b.Format != transactionsFormat || !b.History.valid()) {
+		return false
+	}
 	if (b.Format != transactionsFormat && b.Format != 1) || !b.validRanges() || b.Format == 1 && len(b.Ranges) != 0 || b.Genesis != genesisHashDisplay || b.Layout != transactionsLayout() ||
 		len(b.Columns) > 2*tableSegmentMaxHeads || b.Spends.ID != locatorSpenders ||
 		b.Revision != b.digest() || !b.Spends.valid() {

@@ -229,7 +229,7 @@ def build(stage, headers):
             for name in ("VERSION.txt", "LICENSE", "GO-LICENSE.txt", "THIRD-PARTY-NOTICES.txt"):
                 shutil.copyfile(src / name, root / name)
             # Ordinary example imports. The client never loads them automatically.
-            for name in ("rc11-keyed-unspent.json", "rc11-keyed-totals.json"):
+            for name in ("rc11-keyed-unspent.json", "rc11-keyed-totals.json", "rc11-keyed-history.json", "rc11-keyed-options.json"):
                 sample = src / "examples" / name
                 data = json.loads(sample.read_text(encoding="utf-8"))
                 require(data["definition"]["storage"] == "keyed" and data["contract"] == receipt["contract"],
@@ -254,6 +254,7 @@ def build(stage, headers):
                             transactions_index=2, chain_state="transactions.unspent.v1",
                             undo_optional=True, index_recipes=receipt,
                             custom_state_contract="gateway.keyed/1", custom_undo_max=4096,
+                            index_options="gateway.index.options/1", output_history="gateway.output-history/1",
                             locator_format=4, readable_locator_formats=[3, 4],
                             spends_manifest=5, readable_spends_manifests=[3, 4, 5], output_directory="GWOUT01",
                             locator_bytes=3, raw_block_format="bitcoin-serialized-block",

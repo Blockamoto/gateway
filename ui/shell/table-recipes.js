@@ -25,7 +25,8 @@
     output_when:['Process output if','height > 0'],output_key:['Output key','OUTPOINT(txid, output_index)'],
     output_action:['Output action','write'],output_value:['Output value','value_sats'],
     output_start:['Output byte offset','script_offset'],output_length:['Output byte count','script_length'],
-    tx_check:['Check after transaction','1'],block_check:['Check after block','1']
+    tx_check:['Check after transaction','1'],block_check:['Check after block','1'],
+    retain:['Keep previous entry if','!OPTION("prune") || !removed']
   };
   const slotNames={
     block:'Block header and count',transaction:'Transaction start',input:'Input',after_inputs:'After inputs',
@@ -168,7 +169,7 @@
       draft=JSON.parse(JSON.stringify(current.definition));
       if(blank){
         draft.name='New '+storage[draft.storage].toLowerCase();
-        draft.functions=[];if(draft.storage==='keyed')draft.fields={};else for(const k of Object.keys(draft.fields))draft.fields[k]='';
+        delete draft.answers;draft.functions=[];if(draft.storage==='keyed')draft.fields={};else for(const k of Object.keys(draft.fields))draft.fields[k]='';
       }else draft.name=('My '+draft.name).slice(0,70);
       dirty=false;checked=null;menu();show('definition');
       const title=doc.getElementById('tf-recipe-name');title.focus();title.select();
@@ -238,10 +239,27 @@
       fns.value=lines.join('\n');fns.id='tf-recipe-functions';fns.spellcheck=false;
       fns.readOnly=!edit;fns.placeholder='MY_FUNCTION(position) = position + 8';
       fns.setAttribute('aria-label','Custom functions');
-      fns.oninput=()=>{draft.functions=fns.value.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);invalidate();};
+      fns.oninput=()=>{delete draft.answers;draft.functions=fns.value.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);invalidate();};
       functions.append(sub('Custom functions'),fns);
       if(edit)functions.append(para('One function per line. Use Table expressions with unsigned integers. JavaScript stays in workbook fields.'));
-      if(!edit&&lines.length&&workbook?.addIndexFunctions){
+      if(edit){
+        const options=details('Add an Arm checkbox');
+        options.append(para('Declare a question on its own line in Custom functions. Read its answer from a function or a field. Each choice keeps independent results. Editing declarations resets the choices to their defaults.'));
+        pair(options,'Question','OPTION_BOOL("include_zero", "Include zero amounts?", false)');
+        pair(options,'Use in a rule','value_sats > 0 || OPTION("include_zero")');
+        if(keys){
+          pair(options,'History question','OPTION_BOOL("prune", "Prune previous values?", false)');
+          pair(options,'Keep previous entry if','!OPTION("prune")');
+          options.append(para('An empty retention rule keeps only the current entry and Undo. A true rule archives the value at the start of a block when the key changes. A false rule omits that copy. Undo always protects the recovery window.'));
+          pair(options,'Retention inputs','height, removed, age, old_value, old_height, old_tx_index, old_size, key_number, state_count, state_total');
+        }
+        functions.append(options);
+      }else if(current.options?.length){
+        const choices=details('Saved Arm options');
+        for(const o of current.options)pair(choices,o.label,d.answers[o.key]?'On':'Off');
+        functions.append(choices);
+      }
+      if(!edit&&lines.length&&!current.options?.length&&workbook?.addIndexFunctions){
         const share=btn('share','Copy functions to Table',()=>act(async valid=>{
           const count=await workbook.addIndexFunctions(d.functions);
           if(valid())note(count?count+' '+(count===1?'function added':'functions added')+' to this browser’s Table workbook.':'These functions already exist in Table.');
@@ -294,6 +312,9 @@
           if(k==='input_when')fs.append(sub('Inputs'));
           if(k==='output_when')fs.append(sub('Outputs'));
           if(k==='tx_check')fs.append(sub('Checks'));
+          if(k==='retain'){
+            fs.append(sub('Optional history'),para('Leave blank for current entries and Undo only. Return 1 to keep a previous entry or 0 to prune it. The live entry and Undo are independent.'));
+          }
         }
         const val=d.fields[k]??'',title=keys?keyFields[k][0]:labels[k]||k;
         const field=node('textarea');field.rows=Math.max(1,Math.ceil(val.length/74));field.spellcheck=false;
@@ -416,7 +437,41 @@
       const confirm=node('div',null,'ir-review');
       confirm.hidden=true;
       const cancel=()=>{confirm.hidden=true;confirm.replaceChildren();};
-      const review=btn('review','Review run',()=>act(reviewRun),true);
+      const options=entry.options||[];
+      const review=btn('review',options.length?'Arm & review…':'Review run',()=>options.length?armOptions():act(reviewRun),true);
+      function armOptions(){
+        cancel();
+        const items=options.map(o=>({...o,...check('option-'+o.key,o.label,d.answers[o.key])}));
+        const body=node('div',null,'ir-options');
+        body.append(sub('Arm options'),para('These questions are defined by this recipe. A different answer selects separate results and its own saved settings.'));
+        for(const item of items)body.append(item.el);
+        const go=btn('accept-options','Review run',()=>act(async valid=>{
+          const answers=Object.fromEntries(items.map(o=>[o.key,o.c.checked]));
+          if(items.every(o=>answers[o.key]===d.answers[o.key]))return reviewRun(valid);
+          const definition={...d,answers};
+          const fixed=await call({action:'check',definition});
+          if(!valid())return;
+          const choice=await call({action:'save',definition,id:fixed.id,revision:fixed.revision});
+          if(!valid())return;
+          const saved=catalog.programs.find(x=>!x.reviewed&&x.revision===choice.revision);
+          if(!saved)catalog.programs.push(choice);
+          const keep=[first.value,last.value,follow.c.checked,peers.c.checked,amounts.c.checked,scripts.c.checked];
+          switchTo(saved||choice,'results');
+          const get=k=>doc.getElementById('tf-recipe-'+k);
+          get('from').value=keep[0];get('to').value=keep[1];
+          for(const [i,k] of ['follow','peers','values','scripts'].entries())if(get(k))get(k).checked=keep[i+2];
+          get('to').dispatchEvent(new win.Event('input',{bubbles:true}));
+          note('Selected separate results. Check the recovery settings and review this selection before starting.');
+        }),true);
+        function update(){
+          go.textContent=items.every(o=>o.c.checked===d.answers[o.key])?'Review run':'Use separate revision';
+        }
+        for(const item of items)item.c.onchange=update;
+        const controls=node('div',null,'ir-local-actions');
+        controls.append(btn('cancel-options','Cancel',cancel),go);
+        confirm.replaceChildren(body,controls);confirm.hidden=false;
+        items[0].c.focus();confirm.scrollIntoView({block:'nearest'});
+      }
       const remove=btn('remove','Clear result…',()=>act(clearReview));remove.hidden=true;
       controls.append(remove,review);
       plan.append(sub('Index a range'),range,settings,retention,selection);
@@ -431,6 +486,11 @@
       configure.disabled=true;
       if(withState)recovery.append(configure,boundary);
       content.append(header,summary,live,buttons);
+      if(options.length){
+        const applied=node('div',null,'ir-result');
+        for(const o of options)pair(applied,o.label,d.answers[o.key]?'On':'Off');
+        content.append(applied);
+      }
       if(withState)content.append(recovery);
       content.append(plan,disclosure,confirm);
       const runop=(action,previous,track)=>act(async ok=>{
@@ -542,6 +602,7 @@
         const flags=withState?[approved.amounts?'Value':'',approved.scripts?'Locking script':'',approved.no_undo?'Undo off':'Undo · '+text(approved.undo_limit)+' blocks'].filter(Boolean).join(' · '):'';
         confirm.replaceChildren(sub(forKeys?'Review this index':'Review this copy'),line('strong',d.name+' · '+text(approved.from)+' – '+text(approved.to)+(approved.follow?' · Live':'')),
           para([source,flags].filter(Boolean).join(' · ')),para('Reuses checked blocks and saved coverage of this revision. Writes separate results without copying the archive.'),para(cost));
+        for(const o of options)pair(confirm,o.label,d.answers[o.key]?'On':'Off');
         pair(confirm,'Folder',entry.path);
         confirm.append(c);confirm.hidden=false;start.focus();confirm.scrollIntoView({block:'nearest'});
       }
@@ -563,6 +624,7 @@
         confirm.hidden=false;c.firstChild.focus();confirm.scrollIntoView({block:'nearest'});
       }
       const byNumber=forKeys&&entry.key_type==='number';
+      const previous=input('before','Before change at block','','number');previous.min='1';previous.required=false;
       const number=input('number','Numeric key','');number.inputMode='numeric';number.maxLength=20;
       const useID=forCoins||d.storage==='references'||forKeys&&!byNumber;
       const txKey=d.storage==='positions+keys';
@@ -593,7 +655,8 @@
           return;
         }
         const rows=result.entries||[];
-        output.append(para((rows.length?text(rows.length)+(rows.length===1?' entry':' entries'):'No matching keys')+' at block '+text(result.height)+'.'));
+        if(point.before!=null)output.append(para((rows.length?'Saved entry before the change at block ':'No retained change for this key at block ')+text(point.before)+'.'));
+        else output.append(para((rows.length?text(rows.length)+(rows.length===1?' entry':' entries'):'No matching keys')+' at block '+text(result.height)+'.'));
         for(const row of rows){
           const item=node('div',null,'ir-result');
           pair(item,'Key',row.key);pair(item,'Value',row.value);
@@ -607,7 +670,11 @@
       const lookup=btn('lookup','Look up',()=>act(async valid=>{
         const byKey=useID||txKey&&hash.value.trim()!=='';
         const field=el=>{if(!el.checkValidity())throw Error('Enter a non-negative whole number.');return el.valueAsNumber;};
-        if(forKeys)return readKeys(valid,byNumber?{number:number.value.trim()}:{txid:hash.value.trim().toLowerCase(),vout:field(child)});
+        if(forKeys){
+          const point=byNumber?{number:number.value.trim()}:{txid:hash.value.trim().toLowerCase(),vout:field(child)};
+          if(previous.value!=='')point.before=field(previous);
+          return readKeys(valid,point);
+        }
         const q=byKey?{id,txid:hash.value.trim().toLowerCase(),...(useID?{vout:field(child)}:{})}:
           {id,height:field(height),tx_index:field(row),...(!txKey?{child_index:field(child)}:{})};
         output.replaceChildren();
@@ -632,6 +699,7 @@
         note('Result from this revision only.');output.scrollIntoView({block:'nearest'});
       }),true);
       if(!byNumber)query.append(coords);
+      if(forKeys&&d.fields.retain)query.append(label('Before change at block · blank for current',previous),para('Historical lookup requires a retained change at that exact block. Show keys lists current entries.'));
       const queryButtons=node('div',null,'ir-local-actions');queryButtons.append(lookup);
       if(forKeys)queryButtons.append(btn('browse','Show keys',()=>act(ok=>readKeys(ok,{}))));
       query.append(queryButtons,output);

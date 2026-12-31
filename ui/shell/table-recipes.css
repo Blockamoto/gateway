@@ -102,3 +102,6 @@
   #tf-index-recipes .ir-content{scrollbar-gutter:auto}
   #tf-index-recipes .ir-local-actions{gap:4px 12px}
 }
+.ir-options{display:grid;gap:8px;min-width:0;overflow-wrap:anywhere}
+.ir-options label{cursor:pointer;white-space:normal;min-width:0}
+.ir-options input[type=checkbox]{flex:none;accent-color:var(--accent)}

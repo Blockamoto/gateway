@@ -62,6 +62,13 @@ func (j *bitcoinColumnJoin) addSelected(s *bitcoinFieldSet, height int64, f bitc
 		part.inputs = s.inputs[start[1]:end[1]]
 	}
 	if f.scope("outputs") {
+		if s.pruned != nil {
+			for i := start[2]; i < end[2]; i++ {
+				if s.prunedAt(int(i)) {
+					return errPrunedOutput
+				}
+			}
+		}
 		part.outputs = s.outputs[start[2]:end[2]]
 		if f.has("outputs.value_sats") {
 			part.amounts = s.amounts[start[2]:end[2]]

@@ -160,6 +160,8 @@ def check(before, candidate):
             assert {p["id"]: p["revision"] for p in lib["programs"] if p["reviewed"]} == expected["definitions"]
             runtime = json.loads((b / "compatibility.json").read_text(encoding="utf-8"))
             assert runtime["index_recipes"] == expected
+            assert runtime["index_options"] == "gateway.index.options/1"
+            assert runtime["output_history"] == "gateway.output-history/1"
             assert runtime["transactions_index"] == 2 and runtime["chain_state"] == "transactions.unspent.v1"
             assert runtime["output_directory"] == "GWOUT01" and runtime["spends_manifest"] == 5
             assert runtime["readable_spends_manifests"] == [3, 4, 5]

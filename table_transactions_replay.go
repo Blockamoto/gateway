@@ -367,6 +367,9 @@ func (b *storedTransactionBlock) project(ctx context.Context, batch *stateBatch,
 		}
 		tx.Outputs = make([]outputView, int(a.OutputCount))
 		for j := range tx.Outputs {
+			if scripts.prunedAt(int(d.OutputStart)+j) || values.prunedAt(int(a.OutputStart)+j) {
+				return errPrunedOutput
+			}
 			raw := scripts.scriptBytes(scripts.outputs[int(d.OutputStart)+j].Script)
 			tx.Outputs[j] = outputView{N: j, ValueSats: values.amounts[int(a.OutputStart)+j], ScriptPubKey: hex.EncodeToString(raw), scriptOffset: len(payload)}
 			payload = append(payload, raw...)

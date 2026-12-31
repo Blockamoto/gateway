@@ -33,6 +33,11 @@ type valueSlice struct {
 type valueDirectory struct {
 	starts []int
 	pages  []valueSlice
+	// For sparse chunks, ordinal starts and the on-disk presence lane
+	// suffice. Do not retain a second bitmap or a copy of any amounts.
+	spans            []uint32
+	maskAt, maskSize uint32
+	dense            bool
 }
 
 const transactionReadStride = 1024
@@ -66,6 +71,16 @@ func (c *transactionCache) remember(ref tableSegmentRef, s *bitcoinFieldSet) {
 	}
 	cursor := shapeAt + len(s.headers)*4
 	var buf []byte
+	var mask []byte
+	if s.pruned != nil {
+		if ref.Shape != "" || !s.validHoles() {
+			return
+		}
+		mask = appendHoles(nil, s.pruned)
+		d.maskSize = uint32(len(mask))
+		d.dense = mask[0] == 0
+	}
+	var packed uint32
 	for _, head := range s.headers {
 		d.starts = append(d.starts, len(d.pages))
 		first := int(head.Start[0])
@@ -85,10 +100,23 @@ func (c *transactionCache) remember(ref tableSegmentRef, s *bitcoinFieldSet) {
 			if right <= left || right > len(s.amounts) {
 				return
 			}
-			page := valueSlice{counts: uint32(cursor), size: uint32(len(buf)), values: uint32(8 * left), length: uint32(8 * (right - left))}
+			page := valueSlice{counts: uint32(cursor), size: uint32(len(buf)), values: packed}
 			cursor += len(buf)
-			for _, value := range s.amounts[left:right] {
+			for j, value := range s.amounts[left:right] {
+				if s.prunedAt(left + j) {
+					continue
+				}
 				buf = binary.LittleEndian.AppendUint64(buf, value)
+			}
+			page.length = uint32(len(buf)) - page.size
+			packed += page.length
+			if mask != nil {
+				d.spans = append(d.spans, uint32(left))
+				if d.dense {
+					buf = append(buf, mask[1+left/8:1+(right+7)/8]...)
+				} else {
+					buf = append(buf, mask...)
+				}
 			}
 			page.digest = sha256.Sum256(buf)
 			d.pages = append(d.pages, page)
@@ -96,6 +124,11 @@ func (c *transactionCache) remember(ref tableSegmentRef, s *bitcoinFieldSet) {
 	}
 	d.starts = append(d.starts, len(d.pages))
 	at := cursor
+	if mask != nil {
+		d.spans = append(d.spans, uint32(len(s.amounts)))
+		d.maskAt = uint32(cursor)
+		at += len(mask)
+	}
 	if ref.Shape != "" {
 		at = columnReceiptSize
 	}
@@ -114,7 +147,7 @@ func (c *transactionCache) remember(ref tableSegmentRef, s *bitcoinFieldSet) {
 		c.bytes = 0
 	}
 	c.byRef[ref] = d
-	c.bytes += cap(d.starts)*8 + cap(d.pages)*48 + 320
+	c.bytes += cap(d.starts)*8 + cap(d.pages)*48 + cap(d.spans)*4 + 320
 }
 
 func readTransactionSpan(ctx context.Context, path string, off uint32, dst []byte) error {
@@ -153,12 +186,33 @@ func (d *valueDirectory) amount(ctx context.Context, p tableStorePin, ref tableS
 	if shape == "" {
 		shape = ref.Hash
 	}
-	b := make([]byte, int(page.size)+int(page.length))
+	var first, width, maskAt, maskSize uint32
+	if d.maskSize > 0 {
+		first = d.spans[pageIndex]
+		end := d.spans[pageIndex+1]
+		width = end - first
+		maskAt, maskSize = d.maskAt, d.maskSize
+		if d.dense {
+			maskAt += 1 + first/8
+			maskSize = (end+7)/8 - first/8
+		}
+	} else {
+		width = page.length / 8
+	}
+	b := make([]byte, int(page.size+page.length+maskSize))
 	if err := p.amountSpan(ctx, ref, shape, page.counts, b[:page.size]); err != nil {
 		return 0, err
 	}
-	if err := p.amountSpan(ctx, ref, ref.Hash, page.values, b[page.size:]); err != nil {
-		return 0, err
+	if page.length != 0 {
+		if err := p.amountSpan(ctx, ref, ref.Hash, page.values, b[page.size:page.size+page.length]); err != nil {
+			return 0, err
+		}
+	}
+	mask := b[page.size+page.length:]
+	if maskSize > 0 {
+		if err := p.amountSpan(ctx, ref, ref.Hash, maskAt, mask); err != nil {
+			return 0, err
+		}
 	}
 	if sha256.Sum256(b) != page.digest {
 		return 0, errTableSegmentDamage
@@ -167,7 +221,7 @@ func (d *valueDirectory) amount(ctx context.Context, p tableStorePin, ref tableS
 	var index uint64
 	for j := 0; j <= at.Tx%transactionReadStride; j++ {
 		count, n := binary.Uvarint(shapeBytes)
-		if n < 1 || count == 0 || count > uint64(page.length/8) {
+		if n < 1 || count == 0 || count > uint64(width) {
 			return 0, errTableSegmentDamage
 		}
 		shapeBytes = shapeBytes[n:]
@@ -179,6 +233,45 @@ func (d *valueDirectory) amount(ctx context.Context, p tableStorePin, ref tableS
 			break
 		}
 		index += count
+	}
+	if index >= uint64(width) {
+		return 0, errTableSegmentDamage
+	}
+	if maskSize != 0 {
+		var skipped uint64
+		if d.dense {
+			// Count gaps only from the start of this page.
+			off := uint64(first & 7)
+			if mask[(off+index)/8]&(1<<((off+index)&7)) != 0 {
+				return 0, errPrunedOutput
+			}
+			for j := off; j < off+index; j++ {
+				skipped += uint64((mask[j/8] >> (j & 7)) & 1)
+			}
+		} else {
+			c := columnReader{b: mask[1:]}
+			at := int64(-1)
+			for {
+				gap := c.count()
+				if c.bad {
+					return 0, errTableSegmentDamage
+				}
+				if gap == 0 {
+					break
+				}
+				at += int64(gap)
+				if at == int64(first)+int64(index) {
+					return 0, errPrunedOutput
+				}
+				if at > int64(first)+int64(index) {
+					break
+				}
+				if at >= int64(first) {
+					skipped++
+				}
+			}
+		}
+		index -= skipped
 	}
 	if index >= uint64(page.length/8) {
 		return 0, errTableSegmentDamage

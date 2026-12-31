@@ -168,8 +168,8 @@
         message.textContent='Block '+fmt(data.height)+' · transaction '+fmt(data.tx_index)+' · output '+fmt(data.vout);
         const label={spent:'Spent',unspent:'Unspent',unknown:'Unknown',excluded:'Excluded',replaced:'Replaced'}[data.state]||'Unknown';
         const m=data.spend;
-        add('Value',data.value_sats==null?'Not saved':fmt(data.value_sats)+' sats');
-        add('Locking Script',data.script_pubkey==null?'Not saved':data.script_pubkey||'(empty)',data.script_pubkey!=null);
+        add('Value',data.value_sats==null?(data.pruned&1?'Pruned':'Not saved'):fmt(data.value_sats)+' sats');
+        add('Locking Script',data.script_pubkey==null?(data.pruned&2?'Pruned':'Not saved'):data.script_pubkey||'(empty)',data.script_pubkey!=null);
         add('Spends',m?'Block '+fmt(m.height)+' · TX '+fmt(m.tx_index)+' · input '+fmt(m.input_index):label);
         if(data.detail)result.append(node('p',data.detail,'tf-locator-hint'));
         if(data.spends_through!=null)add('Spends checked','Through block '+fmt(data.spends_through));

@@ -168,6 +168,10 @@ func (s *bitcoinFieldSet) outputRow(i uint32) bitcoinRow {
 	o := &s.outputs[i]
 	r := s.txIdentity(o.Tx)
 	r["output_index"], r["offset"], r["length"] = o.Index, o.Offset, o.Length
+	if s.prunedAt(int(i)) {
+		r["pruned"] = true
+		return r
+	}
 	r["script_offset"], r["script_length"], r["spendable"] = o.Script.Offset, o.Script.Size, o.Eligible == 1
 	if s.meta.Fields.has("value_sats") {
 		r["value_sats"] = s.amounts[i]

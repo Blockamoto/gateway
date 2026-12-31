@@ -117,6 +117,7 @@ const (
 // The order directories retain *all* occurrences, including repeated IDs.
 // The outpoint lookup uses the encoded prevout, not transaction row order.
 type bitcoinFieldSet struct {
+	pruned        []byte // Missing spent output fields, indexed by the original position.
 	columnDigests []byte
 	additional    bitcoinFields
 	segments      map[int64]*bitcoinFieldSet

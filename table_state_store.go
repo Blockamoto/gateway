@@ -456,7 +456,11 @@ func (f *fieldRunner) openCoins(ctx context.Context) (*stateBatch, error) {
 			if e != nil {
 				return nil, e
 			}
-			return newStateBatch(f.coinStore.db, h, policy)
+			batch, err := newStateBatch(f.coinStore.db, h, policy)
+			if err == nil {
+				batch.program = p.program(t.ID)
+			}
+			return batch, err
 		}
 	}
 	return nil, errStateChanged

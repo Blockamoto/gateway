@@ -16,6 +16,7 @@ import (
 // Numbers exposed to the browser are decimal strings so a full 64-bit key
 // or value survives round trips even above the JavaScript safe integer range.
 type keyedQuery struct {
+	Before   *int64  `json:"before,omitempty"`
 	Number   *string `json:"number,omitempty"`
 	TxID     string  `json:"txid,omitempty"`
 	Vout     *uint32 `json:"vout,omitempty"`
@@ -71,14 +72,29 @@ func (q keyedQuery) read(ctx context.Context, r *keyedReport, d *tableStateDB, h
 		default:
 			return errors.New("choose a key matching the saved recipe")
 		}
-		raw, e := d.db.Get([]byte(key), nil)
+		query := []byte(key)
+		if q.Before != nil {
+			if *q.Before < 1 || *q.Before > h.tip().Height {
+				return errors.New("select a change block inside the saved range")
+			}
+			query = priorEntryKey(key, *q.Before)
+		}
+		raw, e := d.db.Get(query, nil)
 		if errors.Is(e, leveldb.ErrNotFound) {
 			return nil
 		}
 		if e != nil {
 			return e
 		}
+		if q.Before != nil {
+			if _, e := decodeKeyed(raw, *q.Before-1); e != nil {
+				return e
+			}
+		}
 		return r.appendEntry([]byte(key), raw)
+	}
+	if q.Before != nil {
+		return errors.New("supply one key for a historical lookup")
 	}
 	if (q.After != "") != (q.Revision != "") || q.Revision != "" && (q.Revision != h.Revision || len(q.After) != 2*w) {
 		return errStateChanged
@@ -98,6 +114,9 @@ func (q keyedQuery) read(ctx context.Context, r *keyedReport, d *tableStateDB, h
 			return e
 		}
 		k := it.Key()
+		if priorEntryPrefix(k, w) {
+			break
+		}
 		if len(k) != w {
 			if string(k) == string(stateHeadKey) || len(k) == 5 && (k[0] == 'u' || k[0] == 'f') {
 				continue
@@ -141,6 +160,9 @@ func (a *app) readKeyedReport(ctx context.Context, revision string, q *keyedQuer
 		return keyedReport{}, e
 	}
 	defer v.close()
+	if q != nil && q.Before != nil && p.customState().keyed.retain == nil {
+		return keyedReport{}, errors.New("this revision keeps no extra history")
+	}
 	r.Tip = v.headerCount - 1
 	e = p.readCoinData(ctx, q == nil, func(d *tableStateDB, h stateHead) error {
 		r.UndoMax = maxStateUndo

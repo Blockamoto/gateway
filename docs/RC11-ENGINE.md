@@ -119,6 +119,22 @@ Open **New state index** to define rules independently of the five reviewed reci
 
 The author supplies the state transition. The engine saves the first prior entry for each changed key, verifies checkpoints and applies reversals. Setting the limit to zero leaves the current entries intact. Enabling Undo later begins with the next block. A change beyond the window requires a rebuild. This feature leaves full Transactions history in place.
 
+#### Author-defined options and retained entries
+
+In `functions`, `OPTION_BOOL("prune_spent","Prune spent output history?",false)` declares one checkbox. The compiler binds `OPTION("prune_spent")` in a field or a helper function to the selected Boolean before checking the expression. Use up to 16 distinct labels and keys. Keys start with a lower-case letter and allow up to 40 lower-case letters, digits and underscores. Answers, defaults, labels and source belong to the immutable definition. Definitions without options preserve their existing fingerprints.
+
+A keyed index can define `retain`. For example, `!OPTION("prune_spent") || !removed` keeps replacements and conditionally skips removals. The engine evaluates it once per changed key that existed at the start of a block. It sees the earlier value and payload, the change height, the prior creation position, age, key number and state totals. A zero skips the historical copy. A nonzero result stores the earlier entry under the key and change height. Formula errors abort the write. Newly created keys have no prior entry. Multiple writes within a block preserve the first prior value at most once.
+
+Historical rows have their own key range in that revision. Current paging and totals exclude them. Undo keeps its own receipt. Reversing a block also clears the historical rows produced by that block. The editor's **Before change at block** requests an exact change. It does not reconstruct arbitrary points in time.
+
+#### Reclaiming built-in output history
+
+The Transactions dialog uses the same declaration and condition as the unspent history example. The engine owns recovery checks and range-file replacement. Choosing a policy stores the answer. Only a separately confirmed request can rewrite existing ranges. Every further reclaim needs another review. Full history is the default.
+
+The review binds the store and both catalog and state revisions. Reclaim requires continuous native Value and Locking Script coverage and matching Spends and Chain State checkpoints. It rejects pending recovery, incomplete coverage, overlapping plans and stale approvals. Gateway reads the saved Undo records into a temporary view at the oldest supported checkpoint. It checks protected positions against full outpoint identities, verifies the live count and total there, and reconciles eligible gaps with the spending records. Outputs that cannot enter Chain State and historical coinbase replacements are excluded.
+
+A gap marks missing bytes independently of a real zero amount or empty script. Rewriting keeps every original output position and the later spend reference. A replacement is staged and read back before the catalog switches. The job needs temporary memory for protected positions and space for replacement files. Profiles above the current safety bounds fail before publication. An earlier reader can reject the new metadata or sparse encoding.
+
 #### Writing a state definition
 
 Use `format = gateway.index/1`, `table = inputs+outputs` and `storage = keyed`. Each entry contains its last write height and transaction position, an unsigned 64-bit number and optional bytes. Input events run before the outputs of their transaction. A later transaction sees earlier writes in the same block.

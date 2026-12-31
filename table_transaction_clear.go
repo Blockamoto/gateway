@@ -70,6 +70,13 @@ func (p *retentionPlan) commitRangeEdits(ctx context.Context, s *tableSegments, 
 		w.book.put(*h)
 		delete(s.checks, h.id())
 	}
+	if len(w.book.Columns) == 0 && w.book.History != nil {
+		if w.book.History.Prune {
+			w.book.History = &outputHistory{Prune: true}
+		} else {
+			w.book.History = nil
+		}
+	}
 	for _, h := range w.book.Columns {
 		if err := h.eachObject(ctx, pin, func(k string) { delete(affected, k) }); err != nil {
 			return err

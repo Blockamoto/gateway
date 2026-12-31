@@ -391,7 +391,7 @@
       const join=['locators.spenders','outputs.value_sats','outputs.script_pubkey'].every(id=>chosen.some(f=>f.id===id));
       heading.textContent=inspect?'Indexing status':'Index fields';
       description.textContent=inspect?s.summary:join?
-        'Spends, Value and Locking Script share one Transactions index. Chain State follows their continuous coverage from genesis. Spent outputs keep their original values and scripts.':
+        'Spends, Value and Locking Script share one Transactions index. Chain State follows their continuous coverage from genesis. To review pruning, open Transactions → ⋯ → Output history.':
         chosen.some(f=>jobs.state(f.id).historyFrom!=null)?
         'History fields start at their required first block, even when Global In is later. Check each range before starting. A gap pauses that field.':chosen.length?
         chosen.every(f=>f.historyHint||f.id==='locators.spenders')?
@@ -465,11 +465,105 @@
     let activeMenu;
     fieldMenu.onclose=()=>{activeMenu=null;};
     const retention=win.GatewayTableRetention?.create({doc,node,button,jobs,layout,columns,paint});
-    function setSelection(ids,on){
+    const txIds=['locators.spenders','outputs.value_sats','outputs.script_pubkey'];
+    const history=node('dialog',null,'tf-live-editor tf-undo-editor tf-history-editor');
+    history.id='tf-history-dialog';history.setAttribute('aria-labelledby','tf-history-title');
+    doc.body.append(history);
+    let historyReader,writing=false;
+    history.addEventListener('cancel',e=>{if(writing)e.preventDefault();});
+    history.onclose=()=>{historyReader?.abort();historyReader=null;paint();};
+    function showHistory(ids){
+      if(history.open)return;
+      paint();
+      const title=node('h2','Output history');title.id='tf-history-title';
+      const intro=node('p','One choice covers Value and Locking Script. Spends keeps its links. Raw Blocks and Undo keep their own settings.');
+      const content=node('div',null,'tf-history-detail'),status=node('p','Reading the saved selection…');
+      status.setAttribute('role','status');status.id='tf-history-status';
+      const buttons=node('div',null,'tf-move-actions');
+      const close=button('history-close','Cancel',()=>history.close());
+      const reload=button('history-refresh','Refresh',()=>read());
+      buttons.append(close);history.replaceChildren(title,intro,content,status,buttons);
+      history.showModal();
+      const ctl=historyReader=new AbortController();
+      async function request(body){
+        const response=await win.fetch('/api/v1/table/output-history',{
+          method:'POST',credentials:'same-origin',cache:'no-store',signal:ctl.signal,
+          headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
+        });
+        const data=await response.json();
+        if(!response.ok||!data.review||data.question?.key!=='prune_spent')
+          throw Error(data.error||'Cannot verify output history. Refresh to try again.');
+        return data;
+      }
+      const fmt=n=>Number(n).toLocaleString('en-US');
+      async function read(body={action:'review'},armIds){
+        if(writing)return;
+        writing=body.action!=='review';
+        const applying=body.action==='apply';
+        close.disabled=writing;reload.disabled=true;
+        const stop=button('history-stop','Stop',()=>{ctl.abort();history.close();layout.notice('Refresh output history to check the last saved selection.');});
+        buttons.replaceChildren(applying?stop:close);
+        content.replaceChildren();
+        status.textContent=applying?'Checking every live position and rewriting the affected ranges. Keep Gateway open. Index updates wait for this job.':writing?'Saving the choice…':'Checking saved history…';
+        try{
+          const v=await request(body);
+          if(!history.open||ctl!==historyReader)return;
+          if(armIds){
+            history.close();setSelection(armIds,true,true);return;
+          }
+          render(v);
+          status.textContent=applying?'Released history for '+fmt(body.discard)+(body.discard===1?' spent output.':' spent outputs.'):writing?'History choice saved. Review before releasing any data.':'';
+          if(applying){refreshRetained?.();paint();}
+        }catch(e){
+          if(ctl!==historyReader||ctl.signal.aborted)return;
+          status.textContent=e.message;buttons.replaceChildren(close,reload);
+        }finally{writing=false;close.disabled=false;reload.disabled=false;}
+      }
+      function render(v){
+        const check=node('input');check.type='checkbox';check.checked=v.prune;check.id='tf-history-prune';
+        const line=node('label',null,'tf-history-choice');
+        line.append(check,node('strong',v.question.label));
+        const help=node('p'),scope=node('p');
+        const facts=node('div',null,'tf-undo-facts');
+        const fact=(label,value)=>{const cell=node('div');cell.append(node('span',label),node('strong',value));facts.append(cell);};
+        fact('Undo saved',fmt(v.saved)+' / '+fmt(v.depth));
+        fact('Earliest restore',v.through<0?'Waiting':'Block '+fmt(v.through));
+        const spent=n=>fmt(n)+(n===1?' spent output':' spent outputs');
+        const existing=node('p',v.removed?spent(v.removed)+' already pruned. Restoring earlier amounts and scripts requires a rebuild from blocks.':'');
+        existing.hidden=!v.removed;
+        const save=targets=>read({action:'choose',review:v.review,prune:check.checked},targets);
+        const current=button('history-save',ids?'Arm just this field':'Save choice',()=>save(ids));
+        const all=button('history-all','Arm all Transactions tracks',()=>save(txIds));
+        const consent=node('label',null,'tf-history-choice tf-history-confirm'),ok=node('input');
+        ok.type='checkbox';ok.id='tf-history-consent';
+        consent.append(ok,node('span','Remove saved amounts and scripts for '+spent(v.eligible)+'. I understand that restoring them requires the original blocks.'));
+        const apply=button('history-apply','Prune now',()=>read({action:'apply',review:v.review,prune:true,discard:v.eligible}));
+        const hint=node('p','This checks the complete index and can take a long time. Live indexing waits until the check and rewrite finish. You may need temporary space for another copy of the affected ranges.');
+        function update(){
+          help.textContent=check.checked?'Keep every unspent output and anything Undo can restore. Use Prune now after review to release eligible data. Saving alone removes nothing.':'Keep full output history going forward, including spent amounts and scripts.';
+          const eligible=check.checked&&v.prune&&!v.blocked&&v.eligible>0;
+          scope.textContent=v.blocked||(check.checked&&!v.prune?'Save this choice first. Open Transactions → ⋯ → Output history to review eligible outputs.':
+            'At block '+fmt(v.height)+', '+fmt(v.rows)+' live outputs stay protected. '+spent(v.eligible)+(v.eligible===1?' is':' are')+' eligible through block '+fmt(v.through)+'.');
+          ok.checked=false;consent.hidden=hint.hidden=apply.hidden=!eligible;apply.disabled=true;
+          current.hidden=!!ids&&ids.length>1;
+          current.disabled=!ids&&check.checked===v.prune;
+          all.hidden=!ids;
+        }
+        check.onchange=update;
+        ok.onchange=()=>{apply.disabled=!ok.checked;};
+        update();
+        content.replaceChildren(line,help,facts,scope,existing,hint,consent);
+        buttons.replaceChildren(close,reload,current,all,apply);
+      }
+      read();
+    }
+    const historyMenu=button('history-open','Output history…',()=>{fieldMenu.close();showHistory(null);});
+    function setSelection(ids,on,reviewed=false){
       const changing=ids.filter(id=>{
         const s=jobs.state(id);
         return s.available&&!s.armLocked&&s.armed!==on;
       });
+      if(on&&!reviewed&&changing.length&&ids.every(id=>txIds.includes(id)))return showHistory(ids);
       if(!on&&retention&&changing.length)return retention.choose(changing);
       batch(changing,id=>jobs.arm(id,on));
     }
@@ -481,11 +575,12 @@
     }
     const armFields=button(null,'Arm fields below',()=>setFields(true));
     const disarmFields=button(null,'Disarm fields below',()=>setFields(false));
-    buttons.append(button(null,'Cancel',()=>fieldMenu.close()),disarmFields,armFields);
+    buttons.append(button(null,'Cancel',()=>fieldMenu.close()),historyMenu,disarmFields,armFields);
     fieldMenu.append(menuTitle,menuNote,buttons);doc.body.append(fieldMenu);
     function groupMenu(track){
       const menu=button(null,null,()=>{
         activeMenu=track;
+        historyMenu.hidden=track.row.dataset.trackGroup!=='transactions'&&!track.controlIds.some(id=>txIds.includes(id));
         const editable=track.controlIds.map(id=>jobs.state(id)).filter(s=>s.available&&!s.armLocked);
         armFields.textContent='Arm fields below';
         disarmFields.textContent='Disarm fields below';

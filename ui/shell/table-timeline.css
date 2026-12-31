@@ -435,3 +435,15 @@ button.tf-rc9-danger:hover{background:#ab1616!important}
 :is(#tf-locator-dialog,#tf-coins-dialog) .tf-locator-pair code{font-size:11px;overflow-y:auto;max-height:100px}
 :is(#tf-locator-dialog,#tf-coins-dialog) .tf-locator-pair strong{font-variant-numeric:tabular-nums;font-weight:600}
 :is(#tf-locator-dialog,#tf-coins-dialog) .tf-locator-result button{font-size:11px}
+
+/* The protection summary stays with the choice on narrow screens. */
+.tf-history-editor label.tf-history-choice{display:flex;align-items:flex-start;justify-content:flex-start;gap:9px;font-size:13px;line-height:1.45;cursor:pointer;margin:13px 0;overflow-wrap:anywhere}
+.tf-history-editor label.tf-history-choice input[type=checkbox]{flex:none;align-self:flex-start;min-height:16px;padding:0;max-width:16px;min-width:16px;width:16px;height:16px;margin:2px 0;accent-color:var(--accent)}
+.tf-history-editor .tf-history-confirm{padding:10px;border:1px solid var(--line);border-radius:7px}
+.tf-history-editor .tf-history-detail p{font-size:12px}
+.tf-history-editor .tf-undo-facts{margin-block:12px}
+.tf-history-editor .tf-move-actions{display:flex;flex-wrap:wrap;gap:8px}
+.tf-history-editor .tf-move-actions button{white-space:normal;min-height:32px}
+.tf-history-editor [hidden],.tf-branch-menu button[hidden]{display:none!important}
+.tf-history-editor #tf-history-status:empty{display:none}
+.tf-history-editor .tf-move-actions button:is(#tf-history-all,#tf-history-save):enabled{border-color:var(--accent);color:var(--accent)}

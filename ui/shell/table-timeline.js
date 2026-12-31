@@ -12,8 +12,8 @@
   // Showing output history here must never start a job or select UTXO options.
   const transactionTracks=new Map([
     ['locators.spenders',{}],
-    ['outputs.value_sats',{name:'Value',historyHint:'Keep values in satoshis for spent and unspent outputs.'}],
-    ['outputs.script_pubkey',{name:'Locking Script',historyHint:'Keep locking scripts for spent and unspent outputs.'}]
+    ['outputs.value_sats',{name:'Value',historyHint:'Save values for spent and unspent outputs. History controls what stays after a spend.'}],
+    ['outputs.script_pubkey',{name:'Locking Script',historyHint:'Save scripts for spent and unspent outputs. History controls what stays after a spend.'}]
   ]);
   function timelineRows(columns,pinned,hasWork){
     return columns.filter(f=>f.group!=='headers'&&

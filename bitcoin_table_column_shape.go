@@ -72,7 +72,7 @@ func shapeReceipt(receipt []byte, shape string) []byte {
 // not overwrite a previous source, even when a save is interrupted.
 func (p tableStorePin) writeColumnChunk(ctx context.Context, s *bitcoinFieldSet, data []byte, allowShared bool) (tableSegmentRef, error) {
 	ref := tableSegmentRef{From: s.meta.From, To: s.meta.To, Bytes: int64(len(data))}
-	if allowShared {
+	if allowShared && s.pruned == nil {
 		split, err := s.shapePrefix(data)
 		if err != nil {
 			return ref, err

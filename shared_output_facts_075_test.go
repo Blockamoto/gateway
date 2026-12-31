@@ -82,6 +82,71 @@ func Test075SharedFactCollectionOnlyDeletesUnownedPages(t *testing.T) {
 	}
 }
 
+// These checks read historical TXIO translations and optional layers. Build
+// a private archive with the original codec. The old Timeline writer must
+// stay off, including while these compatibility checks run.
+func archiveTXIOBlock075(t *testing.T, s *indexStore, block blockView) {
+	t.Helper()
+	if s.definition.ID != "txo-spender" {
+		t.Fatal("unexpected archived index", s.definition.ID)
+	}
+	spends, err := s.deriveTXIOBlock(block)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch := indexBatch{PreviousBlockHash: block.PreviousBlockHash, Spenders: spends}
+	if err = archiveLocatorBatch064(s, batch, block.Height, block.Hash); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The public Timeline cannot browse a retired TXIO index. Read its archived
+// pointers, verifying both the write commitment and the selected block.
+func archivedTXIOLink075(t *testing.T, a *app, parent string, number uint32) indexSpendRecord {
+	t.Helper()
+	ctx := t.Context()
+	s, err := indexStoreHead(a.dataDir, "txo-spender")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := strconv.Itoa(int(number))
+	source, err := s.bridgeTXIOCreationAccess(ctx, inputView{PrevTxID: parent, PrevVout: number}, 101, false)
+	if err != nil || source.Position != v+".0.0" {
+		t.Fatal("missing creation alias", source, err)
+	}
+	read := func(direction, position string) indexSpendRecord {
+		t.Helper()
+		ptrs, err := s.bitcoinLocatorRecordsReadOnly(ctx, txioKey(direction, position))
+		if err != nil || len(ptrs) != 1 {
+			t.Fatal(direction, "expected one stored link", ptrs, err)
+		}
+		b, valid, err := a.validatedLocatorBatch(ctx, s, ptrs[0])
+		if err != nil || !valid || b.Spenders == nil || b.Spenders.Version != 3 {
+			t.Fatal(direction, "invalid archived spend batch", err)
+		}
+		i := ptrs[0].TxIndex
+		if direction == "output" {
+			i -= len(b.Spenders.Rows)
+		}
+		if i < 0 || i >= len(b.Spenders.Rows) {
+			t.Fatalf("%s pointer outside its section: %d", direction, i)
+		}
+		row, err := s.expandedTXIORow(ctx, b, i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	out := read("output", source.Position)
+	back := read("input", "i"+v+".1.1")
+	if back.Output != source.Position || back.PrevTxID != parent || back.Vin != int(number) ||
+		out.Output != back.Output || out.PrevTxID != back.PrevTxID || out.TxID != back.TxID ||
+		out.Vin != back.Vin || out.TxIndex != back.TxIndex {
+		t.Fatal("archived spend does not resolve both ways", out, back)
+	}
+	return out
+}
+
 func Test075TXIOExternalParentTranslationSurvivesRestart(t *testing.T) {
 	a, _ := testAppWithGenesis(t)
 	a.settings.CoreDisabled = true
@@ -96,9 +161,7 @@ func Test075TXIOExternalParentTranslationSurvivesRestart(t *testing.T) {
 		return txioCreation{"0.0.0", genesisHashDisplay}, nil
 	}
 	b := txioTestBlock(t, a, 1, genesisHashDisplay, 1, transactionView{TxID: spender, Inputs: []inputView{{PrevTxID: parent}}})
-	if e = s.appendBlock(b, 1, "ephemeral"); e != nil {
-		t.Fatal(e)
-	}
+	archiveTXIOBlock075(t, s, b)
 	batch, e := s.readBatch(s.head.Commitment)
 	if e != nil {
 		t.Fatal(e)
@@ -110,13 +173,9 @@ func Test075TXIOExternalParentTranslationSurvivesRestart(t *testing.T) {
 		t.Fatal(e)
 	}
 	cold := &app{dataDir: a.dataDir, headersPath: a.headersPath, settings: a.settings, status: a.getStatus(), cacheIndex: newCacheIndex()}
-	got, e := cold.lookupIndexSpender(context.Background(), parent+":0")
-	if e != nil || len(got.Rows) != 1 || got.Rows[0].TxID != spender || got.Rows[0].TxIndex != 1 {
-		t.Fatal("external parent alias lost", got, e)
-	}
-	back, e := cold.lookupTXIO(context.Background(), "input", "i0.1.1")
-	if e != nil || len(back.Rows) != 1 || back.Rows[0].Output != "0.0.0" || back.Rows[0].PrevTxID != parent {
-		t.Fatal("external backward link lost", back, e)
+	got := archivedTXIOLink075(t, cold, parent, 0)
+	if got.TxID != spender || got.TxIndex != 1 {
+		t.Fatal("external parent alias lost", got)
 	}
 }
 
@@ -136,12 +195,10 @@ func Test075TXIOOutputAliasesAreNotTransactionIncarnations(t *testing.T) {
 		return txioCreation{strconv.Itoa(int(in.PrevVout)) + ".0.0", genesisHashDisplay}, nil
 	}
 	b := txioTestBlock(t, a, 1, genesisHashDisplay, 1, transactionView{TxID: strings.Repeat("b", 64), Inputs: inputs})
-	if e = s.appendBlock(b, 1, "ephemeral"); e != nil {
-		t.Fatal(e)
-	}
-	got, e := a.lookupIndexSpender(context.Background(), parent+":128")
-	if e != nil || len(got.Rows) != 1 || got.Rows[0].Vin != 128 {
-		t.Fatal("output aliases counted as creation incarnations", got, e)
+	archiveTXIOBlock075(t, s, b)
+	got := archivedTXIOLink075(t, a, parent, 128)
+	if got.Vin != 128 || got.TxID != b.Transactions[1].TxID || got.TxIndex != 1 {
+		t.Fatal("output aliases counted as creation incarnations", got)
 	}
 	creation, e := s.bridgeTXIOCreation(context.Background(), inputView{PrevTxID: parent, PrevVout: 128}, 101)
 	if e != nil || creation.Position != "128.0.0" {
@@ -156,9 +213,7 @@ func Test075TXIOEnrichmentBackfillsWithoutRewritingSpends(t *testing.T) {
 		t.Fatal(e)
 	}
 	b := txioTestBlock(t, a, 1, genesisHashDisplay, 1, transactionView{TxID: strings.Repeat("a", 64), Inputs: []inputView{{PrevTxID: strings.Repeat("b", 64)}}, Outputs: []outputView{{N: 0, ValueSats: 9, ScriptPubKey: "51"}}})
-	if e = s.appendBlock(b, 1, "ephemeral"); e != nil {
-		t.Fatal(e)
-	}
+	archiveTXIOBlock075(t, s, b)
 	before, e := s.readBatch(s.head.Commitment)
 	if e != nil {
 		t.Fatal(e)
